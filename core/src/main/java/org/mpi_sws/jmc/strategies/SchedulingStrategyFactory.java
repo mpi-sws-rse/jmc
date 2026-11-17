@@ -26,6 +26,7 @@ public class SchedulingStrategyFactory {
         validStrategies.add("random");
         validStrategies.add("mp-random");
         validStrategies.add("must");
+        validStrategies.add("mp-state");
         validStrategies.add("pct");
         validStrategies.add("fair-pct");
         validStrategies.add("trust");
@@ -59,6 +60,8 @@ public class SchedulingStrategyFactory {
         } else if (name.equals("mp-random")) {
             return new org.mpi_sws.jmc.strategies.mp.MpRandomSchedulingStrategy(
                     config.getSeed(), config.getReportPath());
+        } else if (name.equals("mp-state")) {
+            return new org.mpi_sws.jmc.strategies.state.StateStrategy(config.getSeed(), config.getReportPath());
         } else if (name.equals("must")) {
             return new org.mpi_sws.jmc.strategies.must.MustStrategy(
                     config.getSeed(), config.getReportPath());

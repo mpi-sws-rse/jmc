@@ -41,6 +41,8 @@ public final class TraceEvent {
         CHOOSE_REQUEST,
         /** A send whose emission is deferred. */
         DEFERRED_SEND,
+        /** An await that was requested and has not completed. */
+        AWAIT_REQUEST,
         /** An await of a task that ended blocked; never answered. */
         AWAIT_OF_BLOCKED,
         /** A failed assume; never answered. */
@@ -202,6 +204,16 @@ public final class TraceEvent {
      */
     public static TraceEvent deferredSend(CommunicationModel model, long dst, ValueKey value, long sendIndex) {
         return new TraceEvent(Kind.DEFERRED_SEND, list(model, dst, value), list(sendIndex), null);
+    }
+
+    /**
+     * An await that was requested and has not completed.
+     *
+     * @param target the awaited task
+     * @return the request
+     */
+    public static TraceEvent awaitRequest(long target) {
+        return of(Kind.AWAIT_REQUEST, target);
     }
 
     /**
