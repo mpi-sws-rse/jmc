@@ -1,0 +1,119 @@
+package org.mpi_sws.jmc.jmtref;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * One complete run of one thread: the memory events it emits, in order, for one sequence of
+ * values received at its reads, and its final registers.
+ */
+public final class ThreadRun {
+
+  /** Event type: a read, including a failed compare-and-exchange. */
+  public static final int R = 0;
+
+  /** Event type: a write. */
+  public static final int W = 1;
+
+  /** Event type: an update (successful compare-and-exchange), both a read and a write. */
+  public static final int U = 2;
+
+  final int[] typ;
+  final int[] loc;
+  final int[] rd;
+  final int[] wr;
+  final Map<String, Integer> regs;
+
+  private ThreadRun(List<int[]> events, Map<String, Integer> regs) {
+    int n = events.size();
+    typ = new int[n];
+    loc = new int[n];
+    rd = new int[n];
+    wr = new int[n];
+    for (int i = 0; i < n; i++) {
+      int[] e = events.get(i);
+      typ[i] = e[0];
+      loc[i] = e[1];
+      rd[i] = e[2];
+      wr[i] = e[3];
+    }
+    this.regs = regs;
+  }
+
+  int size() {
+    return typ.length;
+  }
+
+  /**
+   * Enumerates all runs of a thread in which every read of location {@code x} receives a value
+   * from {@code answers[x]}.
+   */
+  static List<ThreadRun> enumerate(List<Stmt> body, int[][] answers, int omega) {
+    List<ThreadRun> out = new ArrayList<>();
+    step(new Cont(body, 0, null), new HashMap<>(), new ArrayList<>(), answers, omega, out);
+    return out;
+  }
+
+  private record Cont(List<Stmt> body, int idx, Cont next) {}
+
+  private static void step(
+      Cont cont,
+      Map<String, Integer> env,
+      List<int[]> events,
+      int[][] answers,
+      int omega,
+      List<ThreadRun> out) {
+    Cont c = cont;
+    Expr.Env lookup = (tid, reg) -> env.getOrDefault(reg, 0);
+    while (true) {
+      if (c == null) {
+        out.add(new ThreadRun(events, env));
+        return;
+      }
+      if (c.idx == c.body.size()) {
+        c = c.next;
+        continue;
+      }
+      Stmt s = c.body.get(c.idx);
+      Cont rest = new Cont(c.body, c.idx + 1, c.next);
+      if (s instanceof Stmt.Assign a) {
+        env.put(a.reg(), a.expr().eval(lookup, omega));
+        c = rest;
+      } else if (s instanceof Stmt.Store st) {
+        events.add(new int[] {W, st.loc(), 0, st.expr().eval(lookup, omega)});
+        c = rest;
+      } else if (s instanceof Stmt.If f) {
+        boolean taken = f.cond().eval(lookup, omega) != 0;
+        c = new Cont(taken ? f.thenBranch() : f.elseBranch(), 0, rest);
+      } else if (s instanceof Stmt.Load l) {
+        for (int v : answers[l.loc()]) {
+          Map<String, Integer> env2 = new HashMap<>(env);
+          List<int[]> events2 = new ArrayList<>(events);
+          env2.put(l.reg(), v);
+          events2.add(new int[] {R, l.loc(), v, 0});
+          step(rest, env2, events2, answers, omega, out);
+        }
+        return;
+      } else if (s instanceof Stmt.Cax x) {
+        int expected = x.expected().eval(lookup, omega);
+        int update = x.update().eval(lookup, omega);
+        for (int v : answers[x.loc()]) {
+          Map<String, Integer> env2 = new HashMap<>(env);
+          List<int[]> events2 = new ArrayList<>(events);
+          env2.put(x.reg(), v);
+          if (v == expected) {
+            events2.add(new int[] {U, x.loc(), v, update});
+          } else {
+            events2.add(new int[] {R, x.loc(), v, 0});
+          }
+          step(rest, env2, events2, answers, omega, out);
+        }
+        return;
+      } else {
+        throw new IllegalStateException("statement " + s);
+      }
+    }
+  }
+}
