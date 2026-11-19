@@ -1,0 +1,110 @@
+package org.mpi_sws.jmc.jmtref;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Random;
+
+/**
+ * Generator of small random programs: two or three threads over two or three locations, each
+ * plain or volatile, with loads, stores of constants and of expressions over the values read,
+ * conditionals on the values read, and compare-and-exchange on volatile locations. A program has
+ * at most {@code maxAccesses} memory-access statements, counting both branches of a conditional.
+ */
+public final class RandomPrograms {
+
+  private final Random rnd;
+  private final int maxAccesses;
+  private int accesses;
+  private int nextReg;
+  private int numLocs;
+  private boolean[] isVolatile;
+
+  private RandomPrograms(Random rnd, int maxAccesses) {
+    this.rnd = rnd;
+    this.maxAccesses = maxAccesses;
+  }
+
+  /** Generates the program determined by {@code seed}. */
+  public static Program generate(long seed, int maxAccesses) {
+    return new RandomPrograms(new Random(seed), maxAccesses).program("random-" + seed);
+  }
+
+  private Program program(String name) {
+    numLocs = 2 + rnd.nextInt(2);
+    isVolatile = new boolean[numLocs];
+    int[] initial = new int[numLocs];
+    List<String> locs = new ArrayList<>();
+    for (int x = 0; x < numLocs; x++) {
+      isVolatile[x] = rnd.nextInt(3) == 0;
+      initial[x] = rnd.nextInt(5) == 0 ? 1 : 0;
+      locs.add("x" + x);
+    }
+    int numThreads = 2 + rnd.nextInt(2);
+    List<List<Stmt>> threads = new ArrayList<>();
+    for (int t = 0; t < numThreads; t++) {
+      threads.add(new ArrayList<>());
+    }
+    // Every thread gets one access; the remaining ones go to random threads.
+    List<List<String>> regs = new ArrayList<>();
+    for (int t = 0; t < numThreads; t++) {
+      regs.add(new ArrayList<>());
+      threads.get(t).add(statement(regs.get(t), true));
+    }
+    while (accesses < maxAccesses && rnd.nextInt(8) != 0) {
+      int t = rnd.nextInt(numThreads);
+      threads.get(t).add(statement(regs.get(t), true));
+    }
+    return new Program(name, threads, locs, isVolatile, initial, null, false);
+  }
+
+  private Stmt statement(List<String> regs, boolean allowIf) {
+    // Without a register the thread loads (or stores a constant); with one it mostly uses it:
+    // kinds 0-2 conditional, 3-4 load, 5-8 store, 9 compare-and-exchange.
+    int kind = regs.isEmpty() ? 3 + rnd.nextInt(4) : rnd.nextInt(10);
+    if (allowIf && kind < 3 && accesses + 1 < maxAccesses) {
+      Expr cond =
+          Expr.bin(Expr.Op.EQ, Expr.reg(pick(regs)), Expr.konst(rnd.nextInt(3)));
+      List<String> inner = new ArrayList<>(regs);
+      List<Stmt> thenBranch = List.of(statement(inner, false));
+      List<Stmt> elseBranch =
+          rnd.nextBoolean() && accesses < maxAccesses
+              ? List.of(statement(new ArrayList<>(regs), false))
+              : List.of();
+      return new Stmt.If(cond, thenBranch, elseBranch);
+    }
+    accesses++;
+    int loc = rnd.nextInt(numLocs);
+    if (kind < 5 || regs.isEmpty() && kind < 6) {
+      String reg = "r" + nextReg++;
+      regs.add(reg);
+      return new Stmt.Load(reg, loc);
+    }
+    if (kind == 9 && isVolatile[loc]) {
+      String reg = "r" + nextReg++;
+      Stmt s = new Stmt.Cax(reg, loc, Expr.konst(rnd.nextInt(2)), value(regs));
+      regs.add(reg);
+      return s;
+    }
+    return new Stmt.Store(loc, value(regs));
+  }
+
+  private Expr value(List<String> regs) {
+    int kind = regs.isEmpty() ? 0 : rnd.nextInt(6);
+    switch (kind) {
+      case 0:
+        return Expr.konst(1 + rnd.nextInt(2));
+      case 1:
+      case 2:
+      case 3:
+        return Expr.reg(pick(regs));
+      case 4:
+        return Expr.bin(Expr.Op.BOR, Expr.reg(pick(regs)), Expr.konst(1));
+      default:
+        return Expr.bin(Expr.Op.ADD, Expr.reg(pick(regs)), Expr.konst(1));
+    }
+  }
+
+  private String pick(List<String> regs) {
+    return regs.get(rnd.nextInt(regs.size()));
+  }
+}

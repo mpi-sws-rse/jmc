@@ -26,3 +26,11 @@ application {
 tasks.test {
     useJUnitPlatform()
 }
+
+tasks.register<JavaExec>("theoremCheck") {
+    description = "Tests the stage-state statements on random programs: -Pargs=\"<programs> <first seed> [max accesses] [max states]\""
+    classpath = sourceSets["main"].runtimeClasspath
+    mainClass.set("org.mpi_sws.jmc.jmtref.TheoremCheck")
+    args = (project.findProperty("args") as String? ?: "100 1").split(" ")
+    maxHeapSize = "8g"
+}

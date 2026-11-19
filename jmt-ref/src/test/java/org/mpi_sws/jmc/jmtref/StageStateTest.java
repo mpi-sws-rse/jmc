@@ -1,0 +1,86 @@
+package org.mpi_sws.jmc.jmtref;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.List;
+import org.junit.jupiter.api.Test;
+
+/**
+ * The relation between valid executions and stage states, on the program whose valid execution
+ * needs two reads in one stage and on randomly generated programs.
+ */
+class StageStateTest {
+
+  private static final String BATCH =
+      "Java batch\n"
+          + "{ x = 0; y = 0; 0:X=x; 0:Y=y; 1:X=x; 1:Y=y; }\n"
+          + "Thread0 { int a = X.get(); int b = X.get(); if (a == b) { Y.set(1); } }\n"
+          + "Thread1 { int c = Y.get(); if (c == 1) { X.set(1); } }\n"
+          + "exists (0:a=1 /\\ 0:b=1 /\\ 1:c=1)";
+
+  private static Exec batchTarget(List<Exec> all) {
+    Program p = Litmus.parse(BATCH);
+    return all.stream()
+        .filter(e -> p.condition().eval(e::register, 4) != 0)
+        .findFirst()
+        .orElseThrow();
+  }
+
+  @Test
+  void twoReadsMustBeCommittedTogether() {
+    List<Exec> all = Executions.enumerate(Litmus.parse(BATCH), 4);
+    Exec target = batchTarget(all);
+    assertTrue(new Justifier(all).isValid(target));
+    assertTrue(new Justifier(all, Justifier.Batches.SINGLE_WRITES).isValid(target));
+    assertFalse(new Justifier(all, Justifier.Batches.SINGLE_ACTIONS).isValid(target));
+  }
+
+  @Test
+  void statementsHoldOnTheBatchProgram() {
+    TheoremCheck.Outcome o = TheoremCheck.check(Litmus.parse(BATCH), 4, 1_000_000);
+    assertTrue(o.complete());
+    assertEquals(List.of(), o.violations());
+  }
+
+  private static final String VOLATILE =
+      "Java volatile\n"
+          + "{ x = 0; y = 0; v = 0; 0:X=x; 0:V=v; 1:V=v; 1:Y=y; 2:Y=y; 2:X=x; 3:V=v; }\n"
+          + "Thread0 { int a = X.get(); if (a == 1) { V.setVolatile(1); } }\n"
+          + "Thread1 { int s = V.getVolatile(); Y.set(1); }\n"
+          + "Thread2 { int t = Y.get(); X.set(t); }\n"
+          + "Thread3 { V.setVolatile(2); }\n"
+          + "exists (0:a=1 /\\ 1:s=2 /\\ 2:t=1)";
+
+  @Test
+  void statementsHoldOnTheProgramWhoseValidityDependsOnTheSynchronizationOrder() {
+    TheoremCheck.Outcome o = TheoremCheck.check(Litmus.parse(VOLATILE), 4, 2_000_000);
+    assertTrue(o.complete());
+    assertTrue(o.valid() < o.executions(), "the program has an invalid execution");
+    assertEquals(List.of(), o.violations());
+  }
+
+  @Test
+  void leavingOutAConditionIsDetected() {
+    for (String condition : List.of("I1", "F4", "F5", "F7")) {
+      int violated = 0;
+      for (long seed = 1000; seed < 1100; seed++) {
+        Program p = RandomPrograms.generate(seed, 6);
+        violated += TheoremCheck.check(p, 4, 20_000, condition).violations().isEmpty() ? 0 : 1;
+      }
+      assertTrue(violated > 0, "no violation without " + condition);
+    }
+  }
+
+  @Test
+  void statementsHoldOnRandomPrograms() {
+    int complete = 0;
+    for (long seed = 1; seed <= 300; seed++) {
+      TheoremCheck.Outcome o = TheoremCheck.check(RandomPrograms.generate(seed, 5), 4, 20_000);
+      assertEquals(List.of(), o.violations(), "seed " + seed);
+      complete += o.complete() ? 1 : 0;
+    }
+    assertTrue(complete >= 150, "complete searches: " + complete);
+  }
+}

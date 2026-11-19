@@ -42,7 +42,18 @@ public final class Justifier {
 
   private record State(long commit, long frozen) {}
 
+  /** Restrictions on the set of keys that one stage may commit. */
+  public enum Batches {
+    /** No restriction. */
+    ANY,
+    /** A stage commits one write that is not a read, or any set of reads (updates included). */
+    SINGLE_WRITES,
+    /** A stage commits at most one key. */
+    SINGLE_ACTIONS
+  }
+
   private final List<Exec> all;
+  private final Batches batches;
 
   /**
    * Creates a justifier.
@@ -50,7 +61,18 @@ public final class Justifier {
    * @param all all consistent executions of the program
    */
   public Justifier(List<Exec> all) {
+    this(all, Batches.ANY);
+  }
+
+  /**
+   * Creates a justifier that searches only for justifications whose stages commit the given kind
+   * of sets.
+   *
+   * @param all all consistent executions of the program
+   */
+  public Justifier(List<Exec> all, Batches batches) {
     this.all = all;
+    this.batches = batches;
   }
 
   /** Whether {@code target} has a justification. */
@@ -196,6 +218,12 @@ public final class Justifier {
       Map<Integer, Integer> edgeIndex,
       List<State> out) {
     if (from == fresh.size()) {
+      long added = commit & ~s.commit;
+      long writeOnly = added & e.writes & ~e.reads;
+      if (batches == Batches.SINGLE_WRITES && writeOnly != 0 && Long.bitCount(added) != 1
+          || batches == Batches.SINGLE_ACTIONS && Long.bitCount(added) > 1) {
+        return false;
+      }
       long frozen = s.frozen;
       for (int edge : e.frozen(commit)) {
         Integer i = edgeIndex.get(edge);
@@ -214,9 +242,8 @@ public final class Justifier {
       return true;
     }
     int k = fresh.get(from);
-    long added = commit & ~s.commit;
     boolean ok = true;
-    for (long m = added; m != 0 && ok; m &= m - 1) {
+    for (long m = commit & ~s.commit; m != 0 && ok; m &= m - 1) {
       int j = Long.numberOfTrailingZeros(m);
       ok = related(target, e, j, k) && related(target, e, k, j);
     }
