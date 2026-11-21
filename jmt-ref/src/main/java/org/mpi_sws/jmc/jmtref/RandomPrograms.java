@@ -19,14 +19,27 @@ public final class RandomPrograms {
   private int numLocs;
   private boolean[] isVolatile;
 
-  private RandomPrograms(Random rnd, int maxAccesses) {
+  private final boolean mostlyVolatile;
+
+  private RandomPrograms(Random rnd, int maxAccesses, boolean mostlyVolatile) {
     this.rnd = rnd;
     this.maxAccesses = maxAccesses;
+    this.mostlyVolatile = mostlyVolatile;
   }
 
   /** Generates the program determined by {@code seed}. */
   public static Program generate(long seed, int maxAccesses) {
-    return new RandomPrograms(new Random(seed), maxAccesses).program("random-" + seed);
+    return generate(seed, maxAccesses, false);
+  }
+
+  /**
+   * As {@link #generate(long, int)}. With {@code mostlyVolatile} two of three locations are
+   * volatile and the program has three or four threads, so that executions differ in their
+   * synchronization order more often.
+   */
+  public static Program generate(long seed, int maxAccesses, boolean mostlyVolatile) {
+    return new RandomPrograms(new Random(seed), maxAccesses, mostlyVolatile)
+        .program("random-" + seed);
   }
 
   private Program program(String name) {
@@ -35,11 +48,11 @@ public final class RandomPrograms {
     int[] initial = new int[numLocs];
     List<String> locs = new ArrayList<>();
     for (int x = 0; x < numLocs; x++) {
-      isVolatile[x] = rnd.nextInt(3) == 0;
+      isVolatile[x] = mostlyVolatile ? rnd.nextInt(3) != 0 : rnd.nextInt(3) == 0;
       initial[x] = rnd.nextInt(5) == 0 ? 1 : 0;
       locs.add("x" + x);
     }
-    int numThreads = 2 + rnd.nextInt(2);
+    int numThreads = (mostlyVolatile ? 3 : 2) + rnd.nextInt(2);
     List<List<Stmt>> threads = new ArrayList<>();
     for (int t = 0; t < numThreads; t++) {
       threads.add(new ArrayList<>());

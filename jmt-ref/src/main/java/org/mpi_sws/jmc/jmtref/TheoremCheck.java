@@ -26,7 +26,7 @@ import java.util.Set;
  * </ol>
  *
  * <p>Command line: {@code TheoremCheck <programs> <first seed> [max accesses] [max states]
- * [omitted condition]} checks randomly generated programs and prints the first violations and a
+ * [omitted condition or "none"] ["volatile"]} checks randomly generated programs and prints the first violations and a
  * summary. With an omitted condition (see {@link StageSearch}) violations are expected.
  */
 public final class TheoremCheck {
@@ -121,7 +121,8 @@ public final class TheoremCheck {
     long firstSeed = Long.parseLong(args[1]);
     int maxAccesses = args.length > 2 ? Integer.parseInt(args[2]) : 6;
     int maxStates = args.length > 3 ? Integer.parseInt(args[3]) : 200_000;
-    String omitted = args.length > 4 ? args[4] : null;
+    String omitted = args.length > 4 && !args[4].equals("none") ? args[4] : null;
+    boolean mostlyVolatile = args.length > 5 && args[5].equals("volatile");
     int complete = 0;
     int incomplete = 0;
     int rejected = 0;
@@ -134,7 +135,7 @@ public final class TheoremCheck {
     long states = 0;
     Set<Integer> shapes = new HashSet<>();
     for (long seed = firstSeed; seed < firstSeed + programs; seed++) {
-      Program program = RandomPrograms.generate(seed, maxAccesses);
+      Program program = RandomPrograms.generate(seed, maxAccesses, mostlyVolatile);
       Outcome o;
       try {
         o = check(program, 4, maxStates, omitted);

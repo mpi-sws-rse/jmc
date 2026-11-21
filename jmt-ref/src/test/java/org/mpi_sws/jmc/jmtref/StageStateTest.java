@@ -73,6 +73,42 @@ class StageStateTest {
     }
   }
 
+  private static final String SOURCE_OUTSIDE =
+      "Java source-outside\n"
+          + "{ x = 0; y = 0; q = 0; 0:X=x; 0:Y=y; 0:Q=q; 1:X=x; 2:Q=q; 2:Y=y; }\n"
+          + "Thread0 { int c = Y.get(); if (c == 0) { X.set(1); } int a = X.get(); Q.set(a); }\n"
+          + "Thread1 { X.set(2); }\n"
+          + "Thread2 { int d = Q.get(); if (d == 2) { Y.set(1); } }\n"
+          + "exists (0:c=1 /\\ 0:a=2 /\\ 2:d=2)";
+
+  private static final String FROZEN_EDGE =
+      "Java frozen-edge\n"
+          + "{ v = 0; x = 0; q = 0; 0:V=v; 1:V=v; 1:Q=q; 1:X=x; 2:X=x; 2:Q=q; }\n"
+          + "Thread0 { V.setVolatile(1); }\n"
+          + "Thread1 { int s = V.getVolatile(); int p = Q.get(); if (s == 1) { X.set(1); } else { X.set(p); } }\n"
+          + "Thread2 { int t = X.get(); Q.set(t); }\n"
+          + "exists (1:s=0 /\\ 1:p=1 /\\ 2:t=1)";
+
+  private static boolean detected(String program, String condition) {
+    TheoremCheck.Outcome o = TheoremCheck.check(Litmus.parse(program), 4, 1_000_000, condition);
+    assertTrue(o.complete());
+    return !o.violations().isEmpty();
+  }
+
+  /**
+   * In the first program a read can be committed early only while it reads from a write of its
+   * own thread that the target execution does not contain. In the second, a write can be
+   * committed only in an execution whose synchronization order the target execution reverses.
+   */
+  @Test
+  void conditionsOnTheSourceAndOnFrozenEdgesAreNeeded() {
+    assertFalse(detected(SOURCE_OUTSIDE, null));
+    assertTrue(detected(SOURCE_OUTSIDE, "I2"));
+    assertFalse(detected(FROZEN_EDGE, null));
+    assertTrue(detected(FROZEN_EDGE, "I3"));
+    assertTrue(detected(FROZEN_EDGE, "F8"));
+  }
+
   @Test
   void statementsHoldOnRandomPrograms() {
     int complete = 0;
