@@ -34,3 +34,11 @@ tasks.register<JavaExec>("theoremCheck") {
     args = (project.findProperty("args") as String? ?: "100 1").split(" ")
     maxHeapSize = "8g"
 }
+
+tasks.register<JavaExec>("parentCheck") {
+    description = "Experiment on parent functions for stage states: -Pargs=\"<programs> <first seed> [max accesses] [max states]\""
+    classpath = sourceSets["main"].runtimeClasspath
+    mainClass.set("org.mpi_sws.jmc.jmtref.ParentCheck")
+    args = (project.findProperty("args") as String? ?: "100 1").split(" ")
+    maxHeapSize = "8g"
+}

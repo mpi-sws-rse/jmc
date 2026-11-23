@@ -132,6 +132,24 @@ public final class StageSearch {
     return true;
   }
 
+  /** Whether {@code s} is a stage state, reachable or not. */
+  boolean isStage(State s) {
+    return isStageState(s);
+  }
+
+  /** Whether there is a step from the stage state {@code s} to the stage state {@code t}. */
+  boolean isStep(State s, State t) {
+    Exec next = all.get(t.exec);
+    if (t.before != s.commit || !stepConditions(s, next) || !isStageState(t)) {
+      return false;
+    }
+    TreeSet<Integer> frozen = new TreeSet<>(s.frozen);
+    for (int edge : next.frozen(t.commit)) {
+      frozen.add(edge);
+    }
+    return t.frozen.equals(List.copyOf(frozen));
+  }
+
   /** The well-formedness conditions of a stage state, including (I1) to (I3). */
   private boolean isStageState(State s) {
     Exec e = all.get(s.exec);
