@@ -119,4 +119,47 @@ class StageStateTest {
     }
     assertTrue(complete >= 150, "complete searches: " + complete);
   }
+
+  private static final String OWN_WRITE =
+      "Java own-write\n"
+          + "{ x = 0; 0:X=x; 1:X=x; }\n"
+          + "Thread0 { X.set(1); int a = X.get(); }\n"
+          + "Thread1 { X.set(2); }\n"
+          + "exists (0:a=2)";
+
+  /**
+   * The set of reachable stage states is not closed under removing a committed write that no
+   * committed read reads from. In the target execution the read reads the write of the other
+   * thread, and the state with all actions committed is reachable. The write of the read's own
+   * thread is the only happens-before-earlier write the read can be committed with, so no
+   * reachable state has the read committed and that write not committed, although the target
+   * execution with only the initialization event, the other write and the read committed
+   * satisfies (I1) to (I3).
+   */
+  @Test
+  void aCommittedWriteThatNoReadUsesCannotAlwaysBeRemoved() {
+    Program p = Litmus.parse(OWN_WRITE);
+    List<Exec> all = Executions.enumerate(p, 4);
+    Exec target =
+        all.stream().filter(e -> p.condition().eval(e::register, 4) != 0).findFirst().orElseThrow();
+    long read = target.reads;
+    long own = 0;
+    for (long m = target.writes & ~1L & ~target.reads; m != 0; m &= m - 1) {
+      int k = Long.numberOfTrailingZeros(m);
+      if (target.value[target.eventOf[k]] == 1) {
+        own = 1L << k;
+      }
+    }
+    assertEquals(1, Long.bitCount(read));
+    assertEquals(1, Long.bitCount(own));
+    StageSearch search = new StageSearch(all, 1_000_000);
+    assertTrue(search.run());
+    int index = all.indexOf(target);
+    assertTrue(
+        search.reachable().stream()
+            .anyMatch(s -> s.exec() == index && search.isAccepting(s) && s.before() == s.commit()));
+    for (StageSearch.State s : search.reachable()) {
+      assertTrue((s.commit() & read) == 0 || (s.commit() & own) != 0, s.toString());
+    }
+  }
 }
