@@ -196,6 +196,30 @@ public final class ParentCheck {
     return true;
   }
 
+  /**
+   * Whether every given frozen edge that {@code e} does not freeze for {@code commit} has a
+   * cause in {@code before}: a key that is the target of the edge or happens after it. Such an
+   * edge was frozen at an earlier state, whose second commit set lies inside {@code before}.
+   */
+  private static boolean olderEdgesHaveCause(
+      Exec e, List<Integer> frozen, long before, long commit) {
+    int[] own = e.frozen(commit);
+    for (int edge : frozen) {
+      boolean older = true;
+      for (int o : own) {
+        if (o == edge) {
+          older = false;
+          break;
+        }
+      }
+      int y = edge % 64;
+      if (older && (before & ((1L << y) | e.hbOf(y))) == 0) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   /** Orders candidate parents of {@code s} by the size of the batch, then the batch, then the execution. */
   private static Comparator<StageSearch.State> smallestBatch(StageSearch.State s) {
     return Comparator.<StageSearch.State>comparingInt(t -> Long.bitCount(s.commit() & ~t.before()))
@@ -229,6 +253,7 @@ public final class ParentCheck {
           StageSearch.State t = new StageSearch.State(j, sub | 1L, s.commit(), frozen);
           if (search.isStage(t)
               && containsAll(frozen, parent.frozen(s.commit()))
+              && olderEdgesHaveCause(parent, frozen, t.before(), s.commit())
               && sourcesClosed(parent, t.before())
               && hasHistory(all, parent, t.before())
               && search.isStep(t, s)) {
