@@ -66,6 +66,34 @@ public final class ParentCheck {
   static final java.util.concurrent.atomic.AtomicLong noFactor =
       new java.util.concurrent.atomic.AtomicLong();
 
+  /** Candidate parents, by kind of program (0: no synchronization actions). */
+  static final java.util.concurrent.atomic.AtomicLong[] candidateCount = counters();
+
+  /** Candidate parents that are not reachable. */
+  static final java.util.concurrent.atomic.AtomicLong[] unreachableCandidates = counters();
+
+  /** States with a candidate parent that is not reachable. */
+  static final java.util.concurrent.atomic.AtomicLong[] statesWithUnreachableCandidate =
+      counters();
+
+  private static java.util.concurrent.atomic.AtomicLong[] counters() {
+    return new java.util.concurrent.atomic.AtomicLong[] {
+      new java.util.concurrent.atomic.AtomicLong(), new java.util.concurrent.atomic.AtomicLong()
+    };
+  }
+
+  /** Stage states, of programs without synchronization actions, that satisfy the conditions. */
+  static final java.util.concurrent.atomic.AtomicLong conditionStates =
+      new java.util.concurrent.atomic.AtomicLong();
+
+  /** Those that are not reachable. */
+  static final java.util.concurrent.atomic.AtomicLong conditionsNotReachable =
+      new java.util.concurrent.atomic.AtomicLong();
+
+  /** Reachable states that do not satisfy the conditions. */
+  static final java.util.concurrent.atomic.AtomicLong reachableNotConditions =
+      new java.util.concurrent.atomic.AtomicLong();
+
   private static final int LEAST = 0;
   private static final int SAME = 1;
 
@@ -115,40 +143,75 @@ public final class ParentCheck {
     return true;
   }
 
+  /** Whether the key {@code w} is {@code init} or a write of both executions with one value. */
+  private static boolean sameWrite(Exec x, Exec e, int w) {
+    return w == 0
+        || ((x.writes & e.writes & (1L << w)) != 0
+            && e.value[e.eventOf[w]] == x.value[x.eventOf[w]]);
+  }
+
   /**
-   * Whether every read of the first commit set whose source in {@code e} is not
-   * happens-before-earlier has, in some execution, a happens-before-earlier source that lies in
-   * the first commit set and is a write of {@code e} with the same value, and in that execution
-   * every read outside the first commit set reads a happens-before-earlier write. A read is
-   * committed while it reads such a write, and that write is committed before it.
+   * Whether the keys of the first commit set can be listed so that each key {@code k} has a
+   * witness: an execution that contains {@code k} and agrees with {@code e} on the keys listed
+   * before {@code k}, in the following sense. Every read of the witness whose source is not
+   * happens-before-earlier is listed before {@code k} and has its source of {@code e}; every
+   * write listed before {@code k} has its value of {@code e}; the happens-before order on the
+   * keys listed up to {@code k} is that of {@code e}. If {@code k} is a write, it has its value
+   * of {@code e} in the witness. If {@code k} is a read, its sources in the witness and in
+   * {@code e} are listed before it, and the first is happens-before-earlier.
+   *
+   * <p>The witness of {@code k} is the execution of the state that commits {@code k}.
    */
   private static boolean hasHistory(List<Exec> all, Exec e, long before) {
-    for (long m = before & e.unjustified; m != 0; m &= m - 1) {
-      int r = Long.numberOfTrailingZeros(m);
-      boolean found = false;
-      for (Exec x : all) {
-        // In the witness, every read outside the commit set reads a
-        // happens-before-earlier write.
-        if ((x.reads & (1L << r)) == 0
-            || (x.unjustified & (1L << r)) != 0
-            || (x.unjustified & ~before) != 0) {
+    long todo = before & ~1L;
+    long done = 1L;
+    boolean progress = true;
+    while (todo != 0 && progress) {
+      progress = false;
+      for (long m = todo; m != 0; m &= m - 1) {
+        int k = Long.numberOfTrailingZeros(m);
+        long bit = 1L << k;
+        boolean read = (e.reads & bit) != 0;
+        if (read && (done & (1L << e.source[e.eventOf[k]])) == 0) {
           continue;
         }
-        int w = x.source[x.eventOf[r]];
-        if ((before & (1L << w)) == 0) {
-          continue;
+        for (Exec x : all) {
+          if ((x.actions & bit) == 0 || (x.unjustified & ~done) != 0 || (done & ~x.actions) != 0) {
+            continue;
+          }
+          if (((x.reads & bit) != 0) != read || ((x.writes ^ e.writes) & bit) != 0) {
+            continue;
+          }
+          if ((e.writes & bit) != 0 && !sameWrite(x, e, k)) {
+            continue;
+          }
+          if (read
+              && ((x.unjustified & bit) != 0 || (done & (1L << x.source[x.eventOf[k]])) == 0)) {
+            continue;
+          }
+          boolean agree = true;
+          for (long u = x.unjustified; u != 0 && agree; u &= u - 1) {
+            int q = Long.numberOfTrailingZeros(u);
+            agree = (e.reads & (1L << q)) != 0 && e.source[e.eventOf[q]] == x.source[x.eventOf[q]];
+          }
+          long upTo = done | bit;
+          for (long u = upTo & ~1L; u != 0 && agree; u &= u - 1) {
+            int q = Long.numberOfTrailingZeros(u);
+            agree = (x.hbOf(q) & upTo) == (e.hbOf(q) & upTo);
+            if (agree && q != k && (e.writes & (1L << q)) != 0) {
+              agree = sameWrite(x, e, q);
+            }
+          }
+          if (agree) {
+            done |= bit;
+            todo &= ~bit;
+            progress = true;
+            break;
+          }
         }
-        if (w == 0
-            || ((e.writes & (1L << w)) != 0 && e.value[e.eventOf[w]] == x.value[x.eventOf[w]])) {
-          found = true;
-          break;
-        }
-      }
-      if (!found) {
-        return false;
       }
     }
-    return true;
+    return todo == 0;
   }
 
   /** The sorted sets of edges that contain {@code low} and lie inside {@code high}. */
@@ -356,6 +419,39 @@ public final class ParentCheck {
           .computeIfAbsent(List.of((long) s.exec(), s.before(), s.commit()), k -> new ArrayList<>())
           .add(s);
     }
+    if (!sync) {
+      // Without synchronization actions no edge is frozen. Compare the reachable states with
+      // the stage states in which every read of the first commit set reads a write of that set
+      // and has a history.
+      for (int j = 0; j < all.size(); j++) {
+        Exec x = all.get(j);
+        long keys = x.actions & ~1L;
+        for (long commit = keys; ; commit = (commit - 1) & keys) {
+          for (long before = commit; ; before = (before - 1) & commit) {
+            StageSearch.State t = new StageSearch.State(j, before | 1L, commit | 1L, List.of());
+            if (search.isStage(t)) {
+              boolean k = sourcesClosed(x, t.before()) && hasHistory(all, x, t.before());
+              boolean r = reach.contains(t);
+              if (k && !r) {
+                conditionsNotReachable.incrementAndGet();
+              }
+              if (r && !k) {
+                reachableNotConditions.incrementAndGet();
+              }
+              if (k) {
+                conditionStates.incrementAndGet();
+              }
+            }
+            if (before == 0) {
+              break;
+            }
+          }
+          if (commit == 0) {
+            break;
+          }
+        }
+      }
+    }
     int needRule = 0;
     int needFactor = 0;
     for (StageSearch.State s : reach) {
@@ -411,6 +507,20 @@ public final class ParentCheck {
                 .min(smallestBatch);
         if (first.isEmpty()) {
           first = preds.stream().min(smallestBatch);
+        }
+        if (choice == LEAST) {
+          int g = sync ? 1 : 0;
+          candidateCount[g].addAndGet(preds.size());
+          boolean bad = false;
+          for (StageSearch.State t : preds) {
+            if (!reach.contains(t)) {
+              unreachableCandidates[g].incrementAndGet();
+              bad = true;
+            }
+          }
+          if (bad) {
+            statesWithUnreachableCandidate[g].incrementAndGet();
+          }
         }
         Optional<StageSearch.State> second = choose(all, s, preds);
         if (first.isEmpty() || !reach.contains(first.get())) {
@@ -497,6 +607,13 @@ public final class ParentCheck {
             + (search.reachable().contains(t) ? " REACHABLE" : "")
             + (ok ? "" : " (no frozen edges make it reachable)"));
       }
+      for (StageSearch.State t : preds) {
+        if (!search.reachable().contains(t)) {
+          System.out.println("unreachable candidate of state exec " + s.exec() + " commit "
+              + Long.toBinaryString(s.commit()) + " frozen " + s.frozen() + ": exec " + t.exec()
+              + " before " + Long.toBinaryString(t.before()) + " frozen " + t.frozen());
+        }
+      }
       Optional<StageSearch.State> pick = choose(all, s, preds);
       boolean pickHasStep = pick.isPresent() && search.reachable().contains(pick.get());
       if (false) {
@@ -554,6 +671,30 @@ public final class ParentCheck {
                 + Long.toBinaryString(shape.get(1)) + " commit "
                 + Long.toBinaryString(shape.get(2)));
           }
+        }
+      }
+    }
+    // Stage states without frozen edges that satisfy the conditions and are not reachable.
+    int gaps = 0;
+    for (int j = 0; j < all.size() && !hasSynchronization(all); j++) {
+      Exec x = all.get(j);
+      long keys = x.actions & ~1L;
+      for (long commit = keys; ; commit = (commit - 1) & keys) {
+        for (long before = commit; ; before = (before - 1) & commit) {
+          StageSearch.State t = new StageSearch.State(j, before | 1L, commit | 1L, List.of());
+          if (search.isStage(t) && sourcesClosed(x, t.before())
+              && hasHistory(all, x, t.before()) && !search.reachable().contains(t)
+              && gaps++ < 12) {
+            System.out.println("conditions hold, unreachable: exec " + j + " before "
+                + Long.toBinaryString(t.before()) + " commit "
+                + Long.toBinaryString(t.commit()));
+          }
+          if (before == 0) {
+            break;
+          }
+        }
+        if (commit == 0) {
+          break;
         }
       }
     }
@@ -618,7 +759,15 @@ public final class ParentCheck {
     List<String> plainExamples = new ArrayList<>();
     List<String> factorExamples = new ArrayList<>();
     for (long seed = first; seed < first + programs; seed++) {
+      long unreachableBefore = unreachableCandidates[0].get();
+      long gapBefore = conditionsNotReachable.get() + reachableNotConditions.get();
       Outcome o = check(RandomPrograms.generate(seed, maxAccesses, mostlyVolatile), 4, maxStates);
+      if (conditionsNotReachable.get() + reachableNotConditions.get() > gapBefore) {
+        System.out.println("seed " + seed + ": conditions and reachability differ");
+      }
+      if (unreachableCandidates[0].get() > unreachableBefore) {
+        System.out.println("seed " + seed + ": unreachable candidate, no synchronization actions");
+      }
       if (!o.complete()) {
         continue;
       }
@@ -672,6 +821,16 @@ public final class ParentCheck {
     System.out.println(
         "states (E, C', C) with no reachable (E, C', C') that has a step, any frozen edges: "
             + noFactor.get());
+    for (int g = 0; g < 2; g++) {
+      System.out.println(
+          "candidate parents, programs " + group[g] + ": " + candidateCount[g].get()
+              + ", unreachable: " + unreachableCandidates[g].get()
+              + ", states with one: " + statesWithUnreachableCandidate[g].get());
+    }
+    System.out.println(
+        "stage states with the conditions, no synchronization actions: " + conditionStates.get()
+            + ", not reachable: " + conditionsNotReachable.get()
+            + "; reachable without the conditions: " + reachableNotConditions.get());
     System.out.println("seeds with a failure of 'sources first', frozen edges ignored: " + examples);
     System.out.println(
         "seeds without synchronization actions with a failure of 'sources first': "
