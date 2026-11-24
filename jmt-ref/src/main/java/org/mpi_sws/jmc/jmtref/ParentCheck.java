@@ -59,6 +59,13 @@ public final class ParentCheck {
   private static final java.util.concurrent.atomic.AtomicLong noLeastFrozen =
       new java.util.concurrent.atomic.AtomicLong();
 
+  /**
+   * States {@code (E, C', C)} with no reachable state {@code (E, C', C')}, with any frozen edges,
+   * that has a step to them.
+   */
+  static final java.util.concurrent.atomic.AtomicLong noFactor =
+      new java.util.concurrent.atomic.AtomicLong();
+
   private static final int LEAST = 0;
   private static final int SAME = 1;
 
@@ -102,6 +109,42 @@ public final class ParentCheck {
     for (long m = before & e.reads; m != 0; m &= m - 1) {
       int r = Long.numberOfTrailingZeros(m);
       if ((before & (1L << e.source[e.eventOf[r]])) == 0) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Whether every read of the first commit set whose source in {@code e} is not
+   * happens-before-earlier has, in some execution, a happens-before-earlier source that lies in
+   * the first commit set and is a write of {@code e} with the same value, and in that execution
+   * every read outside the first commit set reads a happens-before-earlier write. A read is
+   * committed while it reads such a write, and that write is committed before it.
+   */
+  private static boolean hasHistory(List<Exec> all, Exec e, long before) {
+    for (long m = before & e.unjustified; m != 0; m &= m - 1) {
+      int r = Long.numberOfTrailingZeros(m);
+      boolean found = false;
+      for (Exec x : all) {
+        // In the witness, every read outside the commit set reads a
+        // happens-before-earlier write.
+        if ((x.reads & (1L << r)) == 0
+            || (x.unjustified & (1L << r)) != 0
+            || (x.unjustified & ~before) != 0) {
+          continue;
+        }
+        int w = x.source[x.eventOf[r]];
+        if ((before & (1L << w)) == 0) {
+          continue;
+        }
+        if (w == 0
+            || ((e.writes & (1L << w)) != 0 && e.value[e.eventOf[w]] == x.value[x.eventOf[w]])) {
+          found = true;
+          break;
+        }
+      }
+      if (!found) {
         return false;
       }
     }
@@ -156,6 +199,17 @@ public final class ParentCheck {
       Exec e = all.get(s.exec());
       if (s.before() != s.commit()) {
         needFactor++;
+        boolean some = false;
+        for (StageSearch.State t :
+            shapes.getOrDefault(List.of((long) s.exec(), s.before(), s.before()), List.of())) {
+          if (search.isStep(t, s)) {
+            some = true;
+            break;
+          }
+        }
+        if (!some) {
+          noFactor.incrementAndGet();
+        }
         for (int choice = 0; choice < 2; choice++) {
           StageSearch.State t =
               new StageSearch.State(
@@ -180,7 +234,10 @@ public final class ParentCheck {
           long rest = s.commit() & ~1L;
           for (long sub = (rest - 1) & rest; ; sub = (sub - 1) & rest) {
             StageSearch.State t = new StageSearch.State(j, sub | 1L, s.commit(), frozen);
-            if (search.isStage(t) && sourcesClosed(parent, t.before()) && search.isStep(t, s)) {
+            if (search.isStage(t)
+                && sourcesClosed(parent, t.before())
+                && hasHistory(all, parent, t.before())
+                && search.isStep(t, s)) {
               preds.add(t);
             }
             if (sub == 0) {
@@ -312,7 +369,10 @@ public final class ParentCheck {
         for (long sub = (rest - 1) & rest; ; sub = (sub - 1) & rest) {
           StageSearch.State t =
               new StageSearch.State(j, sub | 1L, s.commit(), frozenOf(LEAST, s, e, parent, 0));
-          if (search.isStage(t) && sourcesClosed(parent, t.before()) && search.isStep(t, s)) {
+          if (search.isStage(t)
+                && sourcesClosed(parent, t.before())
+                && hasHistory(all, parent, t.before())
+                && search.isStep(t, s)) {
             preds.add(t);
             boolean ok = shapes.contains(List.of((long) j, t.before(), t.commit()));
             lines.add("  candidate exec " + j + " batch "
@@ -347,6 +407,65 @@ public final class ParentCheck {
             + Long.toBinaryString(s.commit()) + ": rule picks exec " + pick.get().exec()
             + " batch " + Long.toBinaryString(s.commit() & ~pick.get().before()));
         lines.forEach(System.out::println);
+        // The reachable states with the picked execution whose commit sets lie inside the
+        // picked ones and are maximal for inclusion.
+        int pj = pick.get().exec();
+        long pb = pick.get().before();
+        long pc = pick.get().commit();
+        List<List<Long>> inside = new ArrayList<>();
+        for (List<Long> shape : shapes) {
+          if (shape.get(0) == pj && (shape.get(1) & ~pb) == 0 && (shape.get(2) & ~pc) == 0) {
+            inside.add(shape);
+          }
+        }
+        for (List<Long> shape : shapes) {
+          if (shape.get(0) == pj && Long.bitCount(shape.get(2)) <= 4) {
+            System.out.println("  reachable with the picked execution: before "
+                + Long.toBinaryString(shape.get(1)) + " commit "
+                + Long.toBinaryString(shape.get(2)));
+          }
+        }
+        for (List<Long> shape : inside) {
+          boolean maximal = true;
+          for (List<Long> other : inside) {
+            if (!other.equals(shape)
+                && (shape.get(1) & ~other.get(1)) == 0
+                && (shape.get(2) & ~other.get(2)) == 0) {
+              maximal = false;
+            }
+          }
+          if (maximal) {
+            System.out.println("  reachable inside the pick: before "
+                + Long.toBinaryString(shape.get(1)) + " commit "
+                + Long.toBinaryString(shape.get(2)));
+          }
+        }
+      }
+    }
+    // The states (E, C', C) for which (E, C', C') with the least frozen edges is unreachable or
+    // has no step to them, with the reachable states (E, C', C') that do have a step.
+    int printed = 0;
+    for (StageSearch.State s : search.reachable()) {
+      if (s.before() == s.commit() || printed >= 5) {
+        continue;
+      }
+      Exec e = all.get(s.exec());
+      StageSearch.State least =
+          new StageSearch.State(
+              s.exec(), s.before(), s.before(), frozenOf(LEAST, s, e, e, s.before()));
+      if (search.reachable().contains(least) && search.isStep(least, s)) {
+        continue;
+      }
+      printed++;
+      System.out.println("state exec " + s.exec() + " before "
+          + Long.toBinaryString(s.before()) + " commit " + Long.toBinaryString(s.commit())
+          + " frozen " + s.frozen() + ": least frozen " + least.frozen()
+          + (search.reachable().contains(least) ? " reachable, no step" : " unreachable"));
+      for (StageSearch.State t : search.reachable()) {
+        if (t.exec() == s.exec() && t.before() == s.before() && t.commit() == s.before()) {
+          System.out.println("  reachable with frozen " + t.frozen()
+              + (search.isStep(t, s) ? ", has a step" : ", no step"));
+        }
       }
     }
     for (int j = 0; j < all.size(); j++) {
@@ -381,6 +500,8 @@ public final class ParentCheck {
     int[][] programsSourcesFirst = new int[2][2];
     int[][] programsFactor = new int[2][2];
     List<String> examples = new ArrayList<>();
+    List<String> plainExamples = new ArrayList<>();
+    List<String> factorExamples = new ArrayList<>();
     for (long seed = first; seed < first + programs; seed++) {
       Outcome o = check(RandomPrograms.generate(seed, maxAccesses, mostlyVolatile), 4, maxStates);
       if (!o.complete()) {
@@ -401,6 +522,12 @@ public final class ParentCheck {
       }
       if (o.sourcesFirstFailuresAnyFrozen()[LEAST] > 0 && examples.size() < 10) {
         examples.add("seed " + seed);
+      }
+      if (!o.synchronization() && o.sourcesFirstFailuresAnyFrozen()[LEAST] > 0) {
+        plainExamples.add("seed " + seed);
+      }
+      if (o.factorFailures()[LEAST] > 0) {
+        factorExamples.add("seed " + seed);
       }
     }
     String[] group = {"without synchronization actions", "with synchronization actions"};
@@ -427,6 +554,14 @@ public final class ParentCheck {
     System.out.println(
         "states whose chosen parent is reachable with several sets of frozen edges, none least: "
             + noLeastFrozen.get());
+    System.out.println(
+        "states (E, C', C) with no reachable (E, C', C') that has a step, any frozen edges: "
+            + noFactor.get());
     System.out.println("seeds with a failure of 'sources first', frozen edges ignored: " + examples);
+    System.out.println(
+        "seeds without synchronization actions with a failure of 'sources first': "
+            + plainExamples);
+    System.out.println(
+        "seeds where (E, C', C') with the least frozen edges fails: " + factorExamples);
   }
 }
