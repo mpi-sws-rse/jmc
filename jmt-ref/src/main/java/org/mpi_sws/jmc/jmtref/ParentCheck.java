@@ -170,57 +170,74 @@ public final class ParentCheck {
    * <p>The witness of {@code k} is the execution of the state that commits {@code k}.
    */
   private static boolean hasHistory(List<Exec> all, Exec e, long before) {
-    long todo = before & ~1L;
-    long done = 1L;
-    boolean progress = true;
-    while (todo != 0 && progress) {
-      progress = false;
-      for (long m = todo; m != 0; m &= m - 1) {
-        int k = Long.numberOfTrailingZeros(m);
-        long bit = 1L << k;
-        boolean read = (e.reads & bit) != 0;
-        if (read && (done & (1L << e.source[e.eventOf[k]])) == 0) {
-          continue;
-        }
-        for (Exec x : all) {
-          if ((x.actions & bit) == 0 || (x.unjustified & ~done) != 0 || (done & ~x.actions) != 0) {
-            continue;
-          }
-          if (((x.reads & bit) != 0) != read || ((x.writes ^ e.writes) & bit) != 0) {
-            continue;
-          }
-          if ((e.writes & bit) != 0 && !sameWrite(x, e, k)) {
-            continue;
-          }
-          if (read
-              && ((x.unjustified & bit) != 0 || (done & (1L << x.source[x.eventOf[k]])) == 0)) {
-            continue;
-          }
-          boolean agree = true;
-          for (long u = STRICT ? (done & x.reads) | x.unjustified : x.unjustified;
-              u != 0 && agree;
-              u &= u - 1) {
-            int q = Long.numberOfTrailingZeros(u);
-            agree = (e.reads & (1L << q)) != 0 && e.source[e.eventOf[q]] == x.source[x.eventOf[q]];
-          }
-          long upTo = done | bit;
-          for (long u = upTo & ~1L; u != 0 && agree; u &= u - 1) {
-            int q = Long.numberOfTrailingZeros(u);
-            agree = (x.hbOf(q) & upTo) == (e.hbOf(q) & upTo);
-            if (agree && q != k && (e.writes & (1L << q)) != 0) {
-              agree = sameWrite(x, e, q);
-            }
-          }
-          if (agree) {
-            done |= bit;
-            todo &= ~bit;
-            progress = true;
-            break;
-          }
-        }
+    return hasHistory(all, e, before & ~1L, 1L, new java.util.HashSet<>());
+  }
+
+  /**
+   * Whether the keys {@code todo} can be listed after the keys {@code done}. A key that has a
+   * witness after one list may have none after a longer one, so all orders are tried; {@code
+   * dead} holds the sets {@code done} from which the listing cannot be completed.
+   */
+  private static boolean hasHistory(
+      List<Exec> all, Exec e, long todo, long done, Set<Long> dead) {
+    if (todo == 0) {
+      return true;
+    }
+    if (dead.contains(done)) {
+      return false;
+    }
+    for (long m = todo; m != 0; m &= m - 1) {
+      long bit = Long.lowestOneBit(m);
+      if (hasWitness(all, e, Long.numberOfTrailingZeros(m), done)
+          && hasHistory(all, e, todo & ~bit, done | bit, dead)) {
+        return true;
       }
     }
-    return todo == 0;
+    dead.add(done);
+    return false;
+  }
+
+  /** Whether the key {@code k} has a witness after the listed keys {@code done}. */
+  private static boolean hasWitness(List<Exec> all, Exec e, int k, long done) {
+    long bit = 1L << k;
+    boolean read = (e.reads & bit) != 0;
+    if (read && (done & (1L << e.source[e.eventOf[k]])) == 0) {
+      return false;
+    }
+    for (Exec x : all) {
+      if ((x.actions & bit) == 0 || (x.unjustified & ~done) != 0 || (done & ~x.actions) != 0) {
+        continue;
+      }
+      if (((x.reads & bit) != 0) != read || ((x.writes ^ e.writes) & bit) != 0) {
+        continue;
+      }
+      if ((e.writes & bit) != 0 && !sameWrite(x, e, k)) {
+        continue;
+      }
+      if (read
+          && ((x.unjustified & bit) != 0 || (done & (1L << x.source[x.eventOf[k]])) == 0)) {
+        continue;
+      }
+      boolean agree = true;
+      for (long u = STRICT ? (done & x.reads) | x.unjustified : x.unjustified;
+          u != 0 && agree;
+          u &= u - 1) {
+        int q = Long.numberOfTrailingZeros(u);
+        agree = (e.reads & (1L << q)) != 0 && e.source[e.eventOf[q]] == x.source[x.eventOf[q]];
+      }
+      long upTo = done | bit;
+      for (long u = upTo & ~1L; u != 0 && agree; u &= u - 1) {
+        int q = Long.numberOfTrailingZeros(u);
+        agree = (x.hbOf(q) & upTo) == (e.hbOf(q) & upTo);
+        if (agree && q != k && (e.writes & (1L << q)) != 0) {
+          agree = sameWrite(x, e, q);
+        }
+      }
+      if (agree) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /** The sorted sets of edges that contain {@code low} and lie inside {@code high}. */
@@ -634,6 +651,20 @@ public final class ParentCheck {
           }
         }
       }
+      if (pick.isEmpty()) {
+        System.out.println("state exec " + s.exec() + " commit "
+            + Long.toBinaryString(s.commit()) + " frozen " + s.frozen() + ": no candidate");
+        for (StageSearch.State t : search.reachable()) {
+          if (search.isStep(t, s)) {
+            Exec x = all.get(t.exec());
+            System.out.println("  reachable with a step: exec " + t.exec() + " before "
+                + Long.toBinaryString(t.before()) + " commit " + Long.toBinaryString(t.commit())
+                + " frozen " + t.frozen()
+                + (sourcesClosed(x, t.before()) ? "" : ", sources not closed")
+                + (hasHistory(all, x, t.before()) ? "" : ", no history"));
+          }
+        }
+      }
       if (pick.isPresent() && !pickHasStep) {
         System.out.println("state exec " + s.exec() + " commit "
             + Long.toBinaryString(s.commit()) + ": rule picks exec " + pick.get().exec()
@@ -681,6 +712,18 @@ public final class ParentCheck {
                 + Long.toBinaryString(shape.get(2)));
           }
         }
+      }
+    }
+    // Reachable states whose first commit set does not satisfy the conditions.
+    int missing = 0;
+    for (StageSearch.State s : search.reachable()) {
+      Exec x = all.get(s.exec());
+      if (!hasSynchronization(all)
+          && !(sourcesClosed(x, s.before()) && hasHistory(all, x, s.before()))
+          && missing++ < 12) {
+        System.out.println("reachable, conditions fail: exec " + s.exec() + " before "
+            + Long.toBinaryString(s.before()) + " commit " + Long.toBinaryString(s.commit())
+            + (sourcesClosed(x, s.before()) ? "" : ", sources not closed"));
       }
     }
     // Stage states without frozen edges that satisfy the conditions and are not reachable.
