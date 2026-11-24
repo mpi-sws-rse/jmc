@@ -51,3 +51,11 @@ tasks.register<JavaExec>("cycleCheck") {
     args = (project.findProperty("args") as String? ?: "100 1").split(" ")
     maxHeapSize = "8g"
 }
+
+tasks.register<JavaExec>("commitGraphCheck") {
+    description = "Experiment on committed graphs: -Pargs=\"<programs> <first seed> [max accesses] [max states]\""
+    classpath = sourceSets["main"].runtimeClasspath
+    mainClass.set("org.mpi_sws.jmc.jmtref.CommitGraphCheck")
+    args = (project.findProperty("args") as String? ?: "100 1").split(" ")
+    maxHeapSize = "8g"
+}
