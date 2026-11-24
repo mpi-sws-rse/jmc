@@ -55,6 +55,10 @@ public final class ParentCheck {
       int[] sourcesFirstFailures,
       int[] sourcesFirstFailuresAnyFrozen) {}
 
+  /** States whose chosen parent has reachable versions but none with least frozen edges. */
+  private static final java.util.concurrent.atomic.AtomicLong noLeastFrozen =
+      new java.util.concurrent.atomic.AtomicLong();
+
   private static final int LEAST = 0;
   private static final int SAME = 1;
 
@@ -137,9 +141,11 @@ public final class ParentCheck {
     }
     Set<StageSearch.State> reach = search.reachable();
     // The reachable states without their frozen edges.
-    Set<List<Long>> shapes = new java.util.HashSet<>();
+    java.util.Map<List<Long>, List<StageSearch.State>> shapes = new java.util.HashMap<>();
     for (StageSearch.State s : reach) {
-      shapes.add(List.of((long) s.exec(), s.before(), s.commit()));
+      shapes
+          .computeIfAbsent(List.of((long) s.exec(), s.before(), s.commit()), k -> new ArrayList<>())
+          .add(s);
     }
     int needRule = 0;
     int needFactor = 0;
@@ -232,11 +238,25 @@ public final class ParentCheck {
         if (second.isEmpty() || !reach.contains(second.get())) {
           sourcesFirst[choice]++;
         }
-        if (second.isEmpty()
-            || !shapes.contains(
-                List.of(
-                    (long) second.get().exec(), second.get().before(), second.get().commit()))) {
+        // The reachable states with the execution and commit sets of the chosen state, and
+        // any frozen edges, that have a step to the given state.
+        List<StageSearch.State> withStep = new ArrayList<>();
+        if (second.isPresent()) {
+          StageSearch.State c = second.get();
+          for (StageSearch.State t :
+              shapes.getOrDefault(List.of((long) c.exec(), c.before(), c.commit()), List.of())) {
+            if (search.isStep(t, s)) {
+              withStep.add(t);
+            }
+          }
+        }
+        if (withStep.isEmpty()) {
           anyFrozen[choice]++;
+        } else if (choice == LEAST
+            && withStep.stream()
+                .noneMatch(
+                    t -> withStep.stream().allMatch(u -> u.frozen().containsAll(t.frozen())))) {
+          noLeastFrozen.incrementAndGet();
         }
       }
     }
@@ -400,10 +420,13 @@ public final class ParentCheck {
             "    'sources first' chooses an unreachable state: " + sourcesFirst[g][c]
                 + " (programs: " + programsSourcesFirst[g][c] + ")");
         System.out.println(
-            "    the same, when the frozen edges of the chosen state are ignored: "
+            "    no reachable state with the chosen execution and commit sets has a step: "
                 + anyFrozen[g][c]);
       }
     }
+    System.out.println(
+        "states whose chosen parent is reachable with several sets of frozen edges, none least: "
+            + noLeastFrozen.get());
     System.out.println("seeds with a failure of 'sources first', frozen edges ignored: " + examples);
   }
 }
