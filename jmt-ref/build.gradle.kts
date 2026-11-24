@@ -72,6 +72,7 @@ tasks.register<JavaExec>("readTreeExplorer") {
     description = "Stateless explorer of valid executions against the reference search: -Pargs=\"<programs> <first seed> [max accesses] [max states]\""
     classpath = sourceSets["main"].runtimeClasspath
     mainClass.set("org.mpi_sws.jmc.jmtref.ReadTreeExplorer")
+    systemProperty("jmtref.noObligations", (project.findProperty("noObligations") as String?) ?: "false")
     args = (project.findProperty("args") as String? ?: "100 1").split(" ")
     maxHeapSize = "8g"
 }

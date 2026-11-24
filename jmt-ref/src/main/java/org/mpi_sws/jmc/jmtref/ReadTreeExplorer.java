@@ -25,6 +25,12 @@ import java.util.TreeMap;
  * occur in both runs with the same values, and the pinned keys of a thread keep their order) and
  * the <em>parent</em> of the new run is the current run. The parent of a run removes the
  * greatest pinned read for which the run without that pin is accepted and the local step holds.
+ *
+ * <p>Each pinned read carries an <em>obligation</em>: its default source at the time it was
+ * pinned, with the value that source had. A run is accepted only if every obligation still
+ * occurs with its value. Without obligations the explorer reports executions that are not valid
+ * (see {@link #changedDefaultSource}). The state of the explorer is the run with its
+ * obligations; one execution may be reached with several sets of obligations.
  */
 public final class ReadTreeExplorer {
 
@@ -40,8 +46,17 @@ public final class ReadTreeExplorer {
     final Map<String, Event> byKey = new HashMap<>();
     final TreeMap<String, Pin> pins;
 
-    Run(TreeMap<String, Pin> pins) {
+    /** For each pinned read, its default source when it was pinned, with the value it had. */
+    final TreeMap<String, Pin> obligations;
+
+    Run(TreeMap<String, Pin> pins, TreeMap<String, Pin> obligations) {
       this.pins = pins;
+      this.obligations = obligations;
+    }
+
+    /** The execution with its obligations: identifies the state of the explorer. */
+    String state() {
+      return signature() + "| " + obligations;
     }
 
     /** The reads with their sources, the writes with their values: identifies the execution. */
@@ -62,14 +77,18 @@ public final class ReadTreeExplorer {
   long otherParent;
   final List<String> visited = new ArrayList<>();
 
+  /** The states met. With {@code exhaustive} every state is explored once, without parents. */
+  final Set<String> states = new HashSet<>();
+  boolean exhaustive;
+
   ReadTreeExplorer(Program program, int omega) {
     this.program = program;
     this.omega = omega;
   }
 
   /** Runs the program under {@code pins}; null if the run is not accepted. */
-  Run run(TreeMap<String, Pin> pins) {
-    Run out = new Run(pins);
+  Run run(TreeMap<String, Pin> pins, TreeMap<String, Pin> obligations) {
+    Run out = new Run(pins, obligations);
     Set<String> used = new HashSet<>();
     for (int t = 0; t < program.threads().size(); t++) {
       Map<String, Integer> env = new HashMap<>();
@@ -89,8 +108,25 @@ public final class ReadTreeExplorer {
         return null;
       }
     }
+    if (WITH_OBLIGATIONS) {
+      for (Map.Entry<String, Pin> o : obligations.entrySet()) {
+        Event r = out.byKey.get(o.getKey());
+        String u = o.getValue().write();
+        if (u.equals("init")) {
+          continue;
+        }
+        Event w = out.byKey.get(u);
+        if (w == null || w.isRead || w.loc != r.loc || w.tid != r.tid || w.index > r.index
+            || w.value != o.getValue().value()) {
+          return null;
+        }
+      }
+    }
     return out;
   }
+
+  private static final boolean WITH_OBLIGATIONS =
+      !Boolean.getBoolean("jmtref.noObligations");
 
   private void runBody(
       List<Stmt> body,
@@ -179,6 +215,9 @@ public final class ReadTreeExplorer {
     // The pinned keys of a thread keep their order.
     List<String> pinned = new ArrayList<>();
     pinned.add(u);
+    for (Pin o : t.obligations.values()) {
+      pinned.add(o.write());
+    }
     for (Map.Entry<String, Pin> p : t.pins.entrySet()) {
       pinned.add(p.getKey());
       pinned.add(p.getValue().write());
@@ -205,8 +244,12 @@ public final class ReadTreeExplorer {
     for (String r : t.pins.descendingKeySet()) {
       TreeMap<String, Pin> fewer = new TreeMap<>(t.pins);
       fewer.remove(r);
-      Run s = run(fewer);
-      if (s != null && isLocalStep(s, t, r)) {
+      TreeMap<String, Pin> fewerObligations = new TreeMap<>(t.obligations);
+      fewerObligations.remove(r);
+      Run s = run(fewer, fewerObligations);
+      if (s != null
+          && isLocalStep(s, t, r)
+          && s.byKey.get(r).source.equals(t.obligations.get(r).write())) {
         return s;
       }
     }
@@ -215,6 +258,7 @@ public final class ReadTreeExplorer {
 
   void explore(Run s) {
     visited.add(s.signature());
+    states.add(s.state());
     for (Event r : s.events) {
       if (!r.isRead || s.pins.containsKey(r.key)) {
         continue;
@@ -229,7 +273,9 @@ public final class ReadTreeExplorer {
         attempts++;
         TreeMap<String, Pin> more = new TreeMap<>(s.pins);
         more.put(r.key, pin);
-        Run t = run(more);
+        TreeMap<String, Pin> moreObligations = new TreeMap<>(s.obligations);
+        moreObligations.put(r.key, new Pin(r.source, r.value));
+        Run t = run(more, moreObligations);
         if (t == null) {
           rejectedRuns++;
           continue;
@@ -238,8 +284,14 @@ public final class ReadTreeExplorer {
           rejectedSteps++;
           continue;
         }
+        if (exhaustive) {
+          if (states.add(t.state())) {
+            explore(t);
+          }
+          continue;
+        }
         Run p = parent(t);
-        if (p == null || !p.signature().equals(s.signature())) {
+        if (p == null || !p.state().equals(s.state())) {
           otherParent++;
           continue;
         }
@@ -275,8 +327,67 @@ public final class ReadTreeExplorer {
     return sb.toString();
   }
 
-  /** Entry point: {@code <programs> <first seed> [max accesses] [max states]}. */
+  /**
+   * A program on which a later pin changes the value of the default source of an earlier pinned
+   * read: {@code r = x; z = r; q = z; y = q || z = 5 || s = y; x = s}.
+   */
+  static Program changedDefaultSource() {
+    // Locations: z = 0, y = 1, x = 2. The thread with r and q is the last one, so that the key
+    // of r is the greatest pinned key.
+    List<Stmt> first =
+        List.of(
+            new Stmt.Load("r", 2),
+            new Stmt.Store(0, Expr.reg("r")),
+            new Stmt.Load("q", 0),
+            new Stmt.Store(1, Expr.reg("q")));
+    List<Stmt> second = List.of(new Stmt.Store(0, Expr.konst(5)));
+    List<Stmt> third = List.of(new Stmt.Load("s", 1), new Stmt.Store(2, Expr.reg("s")));
+    return new Program(
+        "changed-default-source",
+        List.of(second, third, first),
+        List.of("z", "y", "x"),
+        new boolean[3],
+        new int[3],
+        null,
+        false);
+  }
+
+  private static void example(Program program) {
+    List<Exec> all = Executions.enumerate(program, 4);
+    StageSearch search = new StageSearch(all, 5_000_000);
+    System.out.println("reference search complete: " + search.run());
+    Set<String> validSet = new HashSet<>();
+    for (StageSearch.State s : search.reachable()) {
+      validSet.add(signature(all.get(s.exec())));
+    }
+    ReadTreeExplorer explorer = new ReadTreeExplorer(program, 4);
+    explorer.explore(explorer.run(new TreeMap<>(), new TreeMap<>()));
+    Set<String> seen = new HashSet<>(explorer.visited);
+    ReadTreeExplorer all2 = new ReadTreeExplorer(program, 4);
+    all2.exhaustive = true;
+    all2.explore(all2.run(new TreeMap<>(), new TreeMap<>()));
+    System.out.println("executions: " + all.size() + ", valid: " + validSet.size()
+        + ", visited: " + explorer.visited.size() + ", distinct: " + seen.size()
+        + ", states by parent rule: " + explorer.states.size()
+        + ", states reachable: " + all2.states.size());
+    for (String v : seen) {
+      if (!validSet.contains(v)) {
+        System.out.println("visited, not valid: " + v);
+      }
+    }
+    for (String v : validSet) {
+      if (!seen.contains(v)) {
+        System.out.println("valid, not visited: " + v);
+      }
+    }
+  }
+
+  /** Entry point: {@code <programs> <first seed> [max accesses] [max states]}, or example. */
   public static void main(String[] args) {
+    if (args[0].equals("example")) {
+      example(changedDefaultSource());
+      return;
+    }
     int programs = Integer.parseInt(args[0]);
     long first = Long.parseLong(args[1]);
     int maxAccesses = args.length > 2 ? Integer.parseInt(args[2]) : 6;
@@ -293,6 +404,11 @@ public final class ReadTreeExplorer {
     long rejectedRuns = 0;
     long rejectedSteps = 0;
     long otherParent = 0;
+    long reachableStates = 0;
+    long parentStates = 0;
+    long reachableExecutions = 0;
+    long reachableNotValid = 0;
+    long statesMissed = 0;
     List<String> examples = new ArrayList<>();
     for (long seed = first; seed < first + programs; seed++) {
       Program program = RandomPrograms.generate(seed, maxAccesses, false);
@@ -319,7 +435,7 @@ public final class ReadTreeExplorer {
       }
       ReadTreeExplorer explorer = new ReadTreeExplorer(program, 4);
       try {
-        explorer.explore(explorer.run(new TreeMap<>()));
+        explorer.explore(explorer.run(new TreeMap<>(), new TreeMap<>()));
       } catch (IllegalStateException unsupported) {
         // A compare-and-exchange; the explorer handles loads and stores only.
         complete--;
@@ -327,6 +443,23 @@ public final class ReadTreeExplorer {
         continue;
       }
       Set<String> seen = new HashSet<>(explorer.visited);
+      ReadTreeExplorer every = new ReadTreeExplorer(program, 4);
+      every.exhaustive = true;
+      every.explore(every.run(new TreeMap<>(), new TreeMap<>()));
+      reachableStates += every.states.size();
+      parentStates += explorer.states.size();
+      Set<String> everyExecution = new HashSet<>(every.visited);
+      reachableExecutions += everyExecution.size();
+      for (String v : everyExecution) {
+        if (!validSet.contains(v)) {
+          reachableNotValid++;
+        }
+      }
+      for (String v : every.states) {
+        if (!explorer.states.contains(v)) {
+          statesMissed++;
+        }
+      }
       valid += validSet.size();
       visited += explorer.visited.size();
       duplicates += explorer.visited.size() - seen.size();
@@ -352,6 +485,10 @@ public final class ReadTreeExplorer {
     System.out.println("  visited twice: " + duplicates);
     System.out.println("  valid, not visited: " + missing);
     System.out.println("  visited, not valid: " + notValid);
+    System.out.println("  states reachable (no parent rule): " + reachableStates
+        + ", their executions: " + reachableExecutions + ", not valid: " + reachableNotValid);
+    System.out.println("  states visited with the parent rule: " + parentStates
+        + ", reachable states not visited: " + statesMissed);
     System.out.println("  candidate pins tried: " + attempts);
     System.out.println("    run not accepted: " + rejectedRuns);
     System.out.println("    no local step: " + rejectedSteps);
