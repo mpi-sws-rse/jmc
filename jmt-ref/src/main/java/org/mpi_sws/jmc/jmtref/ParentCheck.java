@@ -94,6 +94,13 @@ public final class ParentCheck {
   static final java.util.concurrent.atomic.AtomicLong reachableNotConditions =
       new java.util.concurrent.atomic.AtomicLong();
 
+  /**
+   * With the system property {@code jmtref.strict}, a witness must agree with the execution of
+   * the state on the sources of all reads listed before, not only of those whose source in the
+   * witness is not happens-before-earlier.
+   */
+  private static final boolean STRICT = Boolean.getBoolean("jmtref.strict");
+
   private static final int LEAST = 0;
   private static final int SAME = 1;
 
@@ -190,7 +197,9 @@ public final class ParentCheck {
             continue;
           }
           boolean agree = true;
-          for (long u = x.unjustified; u != 0 && agree; u &= u - 1) {
+          for (long u = STRICT ? (done & x.reads) | x.unjustified : x.unjustified;
+              u != 0 && agree;
+              u &= u - 1) {
             int q = Long.numberOfTrailingZeros(u);
             agree = (e.reads & (1L << q)) != 0 && e.source[e.eventOf[q]] == x.source[x.eventOf[q]];
           }
