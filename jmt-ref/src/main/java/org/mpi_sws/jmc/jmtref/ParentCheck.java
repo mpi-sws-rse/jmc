@@ -582,7 +582,7 @@ public final class ParentCheck {
   }
 
   /** One line per action of an execution: key, kind, source or value, later keys. */
-  private static String describe(Exec e) {
+  static String describe(Exec e) {
     StringBuilder out = new StringBuilder();
     for (long m = e.actions & ~1L; m != 0; m &= m - 1) {
       int k = Long.numberOfTrailingZeros(m);

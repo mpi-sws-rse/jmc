@@ -114,6 +114,20 @@ public final class CommitGraphCheck {
     long unreachablePredecessors = 0;
     long graphsWithUnreachablePredecessor = 0;
     long largestKeyFails = 0;
+    long parentFails = 0;
+    long cores = 0;
+    long corePredecessors = 0;
+    long coreUnreachablePredecessors = 0;
+    long ancestorGraphs = 0;
+    long ancestorCores = 0;
+    long ancestorSuccessors = 0;
+    long ancestorChildren = 0;
+    long noMaximalPredecessor = 0;
+    // Index: 0 maximal write, 1 maximal read, 2 other write, 3 other read; "maximal" means that
+    // no committed key is happens-before-later than the removed key.
+    long[] predecessorKinds = new long[4];
+    long[] unreachableKinds = new long[4];
+    boolean show = args.length > 4 && args[4].equals("show");
     long smallestKeyFails = 0;
     List<String> witnessExamples = new ArrayList<>();
     List<String> validExamples = new ArrayList<>();
@@ -138,6 +152,15 @@ public final class CommitGraphCheck {
       }
       complete++;
       stageStates += search.reachable().size();
+      if (show) {
+        for (int t = 0; t < program.threads().size(); t++) {
+          System.out.println("thread " + t + ": " + program.threads().get(t));
+        }
+        for (int j = 0; j < all.size(); j++) {
+          System.out.println("execution " + j);
+          System.out.print(ParentCheck.describe(all.get(j)));
+        }
+      }
       boolean[] isValid = new boolean[all.size()];
       for (StageSearch.State s : search.reachable()) {
         isValid[s.exec()] = true;
@@ -227,6 +250,77 @@ public final class CommitGraphCheck {
           }
         }
       }
+      // The parent of a reachable graph: the predecessor that removes the largest maximal key;
+      // if no predecessor removes a maximal key (the graph is a core), the reachable
+      // predecessor that removes the largest key.
+      java.util.Map<Node, Node> parent = new java.util.HashMap<>();
+      for (Node n : reach) {
+        if (n.keys() == 1L) {
+          continue;
+        }
+        Exec w = all.get(n.exec());
+        Node best = null;
+        boolean bestMaximal = false;
+        for (Node p : preds.get(n)) {
+          long k = n.keys() & ~p.keys();
+          boolean maximal = (w.hbOf(Long.numberOfTrailingZeros(k)) & n.keys()) == 0;
+          if (!maximal && !reach.contains(p)) {
+            continue;
+          }
+          if (best == null
+              || (maximal && !bestMaximal)
+              || (maximal == bestMaximal
+                  && Long.compareUnsigned(k, n.keys() & ~best.keys()) > 0)) {
+            best = p;
+            bestMaximal = maximal;
+          }
+        }
+        if (best == null || !reach.contains(best)) {
+          parentFails++;
+        } else {
+          parent.put(n, best);
+        }
+        if (!bestMaximal) {
+          cores++;
+          for (Node p : preds.get(n)) {
+            corePredecessors++;
+            if (!reach.contains(p)) {
+              coreUnreachablePredecessors++;
+            }
+          }
+        }
+      }
+      // The ancestors of the complete graphs.
+      Set<Node> ancestors = new HashSet<>();
+      for (Node n : reach) {
+        if (n.keys() == all.get(n.exec()).actions) {
+          for (Node c = n; c != null && ancestors.add(c); c = parent.get(c)) {
+            if (c != n && c.keys() != 1L && !parent.containsKey(c)) {
+              break;
+            }
+          }
+        }
+      }
+      ancestorGraphs += ancestors.size();
+      for (Node n : ancestors) {
+        if (parent.containsKey(n) && n.keys() != 1L) {
+          Exec w = all.get(n.exec());
+          boolean someMaximal = false;
+          for (Node p : preds.get(n)) {
+            long k = n.keys() & ~p.keys();
+            someMaximal |= (w.hbOf(Long.numberOfTrailingZeros(k)) & n.keys()) == 0;
+          }
+          if (!someMaximal) {
+            ancestorCores++;
+          }
+        }
+        for (Node t : succs.get(n)) {
+          ancestorSuccessors++;
+          if (ancestors.contains(t) && n.equals(parent.get(t))) {
+            ancestorChildren++;
+          }
+        }
+      }
       // Predecessors of reachable graphs.
       for (Node n : reach) {
         if (n.keys() == 1L) {
@@ -236,18 +330,36 @@ public final class CommitGraphCheck {
         boolean bad = false;
         Node largest = null;
         Node smallest = null;
+        Exec w = all.get(n.exec());
+        boolean someMaximal = false;
         for (Node p : preds.get(n)) {
+          long k = n.keys() & ~p.keys();
+          int key = Long.numberOfTrailingZeros(k);
+          boolean maximal = (w.hbOf(key) & n.keys()) == 0;
+          boolean isRead = (w.reads & k) != 0;
+          int kind = (maximal ? 0 : 2) + (isRead ? 1 : 0);
+          predecessorKinds[kind]++;
+          someMaximal |= maximal;
           if (!reach.contains(p)) {
             unreachablePredecessors++;
+            unreachableKinds[kind]++;
             bad = true;
+            if (show) {
+              System.out.println("graph execution " + n.exec() + " keys "
+                  + Long.toBinaryString(n.keys()) + ": unreachable predecessor execution "
+                  + p.exec() + " without key " + key + (isRead ? " (read" : " (write")
+                  + (maximal ? ", maximal)" : ", not maximal)"));
+            }
           }
-          long k = n.keys() & ~p.keys();
           if (largest == null || Long.compareUnsigned(k, n.keys() & ~largest.keys()) > 0) {
             largest = p;
           }
           if (smallest == null || Long.compareUnsigned(k, n.keys() & ~smallest.keys()) < 0) {
             smallest = p;
           }
+        }
+        if (!someMaximal) {
+          noMaximalPredecessor++;
         }
         if (bad) {
           graphsWithUnreachablePredecessor++;
@@ -276,7 +388,23 @@ public final class CommitGraphCheck {
     System.out.println("  reachable committed graphs, not initial: " + needParent);
     System.out.println("  unreachable predecessors of reachable graphs: "
         + unreachablePredecessors + " (graphs: " + graphsWithUnreachablePredecessor + ")");
+    String[] kind = {"maximal write", "maximal read", "other write", "other read"};
+    for (int i = 0; i < 4; i++) {
+      System.out.println("    removed key is a " + kind[i] + ": " + predecessorKinds[i]
+          + " predecessors, unreachable " + unreachableKinds[i]);
+    }
+    System.out.println("  reachable graphs without a predecessor that removes a maximal key: "
+        + noMaximalPredecessor);
     System.out.println("  predecessor without the largest key is unreachable: " + largestKeyFails);
+    System.out.println("  parent rule (largest maximal key, else largest key of a reachable"
+        + " predecessor) fails: " + parentFails);
+    System.out.println("  cores (no predecessor removes a maximal key): " + cores
+        + ", their predecessors: " + corePredecessors + ", unreachable: "
+        + coreUnreachablePredecessors);
+    System.out.println("  ancestors of complete graphs: " + ancestorGraphs + ", cores among them: "
+        + ancestorCores);
+    System.out.println("  successors of ancestors: " + ancestorSuccessors
+        + ", of which children that are ancestors: " + ancestorChildren);
     System.out.println("  predecessor without the smallest key is unreachable: "
         + smallestKeyFails);
     System.out.println("second witness: " + witnessExamples);
