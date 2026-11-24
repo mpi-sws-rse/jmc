@@ -267,8 +267,8 @@ public final class ReadTreeExplorer {
   /**
    * The parent of a run with at least one pin, or null: the run without the first batch of pinned
    * reads, in the order of {@link #batches} on the pinned reads from the greatest key down, for
-   * which the run is accepted, every read of the batch has its obligation as default source, and
-   * the local step holds.
+   * which the run is accepted, every read of the batch has its obligation as default source, the
+   * local step holds, and the run without the batch is reachable.
    */
   Run parent(Run t) {
     for (List<String> batch : batches(new ArrayList<>(t.pins.descendingKeySet()))) {
@@ -289,11 +289,36 @@ public final class ReadTreeExplorer {
             && s.byKey.get(r).source.equals(t.obligations.get(r).write())
             && s.byKey.get(r).value == t.obligations.get(r).value();
       }
-      if (ok) {
+      if (ok && (!EXACT || isReachable(s))) {
         return s;
       }
     }
     return null;
+  }
+
+  /** Whether the parent must be reachable; otherwise any accepted predecessor is taken. */
+  private static final boolean EXACT = !Boolean.getBoolean("jmtref.cheapParent");
+
+  /** Number of reachability decisions that were not answered from the table. */
+  long decisions;
+
+  private final Map<String, Boolean> reachable = new HashMap<>();
+
+  /**
+   * Whether a state is reachable: it has no pin, or it has a parent. The decision ranges over
+   * the subsets of the pinned reads of the state; its obligations are fixed.
+   */
+  boolean isReachable(Run s) {
+    if (s.pins.isEmpty()) {
+      return true;
+    }
+    Boolean known = reachable.get(s.state());
+    if (known == null) {
+      decisions++;
+      known = parent(s) != null;
+      reachable.put(s.state(), known);
+    }
+    return known;
   }
 
   void explore(Run s) {
@@ -485,6 +510,7 @@ public final class ReadTreeExplorer {
     long rejectedRuns = 0;
     long rejectedSteps = 0;
     long otherParent = 0;
+    long decisions = 0;
     long reachableStates = 0;
     long parentStates = 0;
     long reachableExecutions = 0;
@@ -548,6 +574,7 @@ public final class ReadTreeExplorer {
       rejectedRuns += explorer.rejectedRuns;
       rejectedSteps += explorer.rejectedSteps;
       otherParent += explorer.otherParent;
+      decisions += explorer.decisions;
       long miss = validSet.stream().filter(v -> !seen.contains(v)).count();
       long extra = seen.stream().filter(v -> !validSet.contains(v)).count();
       missing += miss;
@@ -574,6 +601,7 @@ public final class ReadTreeExplorer {
     System.out.println("    run not accepted: " + rejectedRuns);
     System.out.println("    no local step: " + rejectedSteps);
     System.out.println("    another parent: " + otherParent);
+    System.out.println("  reachability decisions: " + decisions);
     System.out.println("programs with a difference: " + programsWithDifference + " " + examples);
   }
 }
