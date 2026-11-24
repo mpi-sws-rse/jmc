@@ -239,17 +239,57 @@ public final class ReadTreeExplorer {
     return true;
   }
 
-  /** The parent of a run with at least one pin, or null. */
+  /** The greatest number of reads pinned in one step. */
+  private static final int BATCH = Integer.getInteger("jmtref.batch", 1);
+
+  /** The subsets of {@code keys} with 1 to {@code BATCH} elements: smaller first, then greater keys first. */
+  private static List<List<String>> batches(List<String> keys) {
+    List<List<String>> out = new ArrayList<>();
+    for (int size = 1; size <= BATCH && size <= keys.size(); size++) {
+      choose(keys, size, 0, new ArrayList<>(), out);
+    }
+    return out;
+  }
+
+  private static void choose(
+      List<String> keys, int size, int from, List<String> chosen, List<List<String>> out) {
+    if (chosen.size() == size) {
+      out.add(new ArrayList<>(chosen));
+      return;
+    }
+    for (int i = from; i < keys.size(); i++) {
+      chosen.add(keys.get(i));
+      choose(keys, size, i + 1, chosen, out);
+      chosen.remove(chosen.size() - 1);
+    }
+  }
+
+  /**
+   * The parent of a run with at least one pin, or null: the run without the first batch of pinned
+   * reads, in the order of {@link #batches} on the pinned reads from the greatest key down, for
+   * which the run is accepted, every read of the batch has its obligation as default source, and
+   * the local step holds.
+   */
   Run parent(Run t) {
-    for (String r : t.pins.descendingKeySet()) {
+    for (List<String> batch : batches(new ArrayList<>(t.pins.descendingKeySet()))) {
       TreeMap<String, Pin> fewer = new TreeMap<>(t.pins);
-      fewer.remove(r);
       TreeMap<String, Pin> fewerObligations = new TreeMap<>(t.obligations);
-      fewerObligations.remove(r);
+      for (String r : batch) {
+        fewer.remove(r);
+        fewerObligations.remove(r);
+      }
       Run s = run(fewer, fewerObligations);
-      if (s != null
-          && isLocalStep(s, t, r)
-          && s.byKey.get(r).source.equals(t.obligations.get(r).write())) {
+      if (s == null) {
+        continue;
+      }
+      boolean ok = true;
+      for (String r : batch) {
+        ok = ok
+            && isLocalStep(s, t, r)
+            && s.byKey.get(r).source.equals(t.obligations.get(r).write())
+            && s.byKey.get(r).value == t.obligations.get(r).value();
+      }
+      if (ok) {
         return s;
       }
     }
@@ -259,45 +299,60 @@ public final class ReadTreeExplorer {
   void explore(Run s) {
     visited.add(s.signature());
     states.add(s.state());
+    List<String> reads = new ArrayList<>();
     for (Event r : s.events) {
-      if (!r.isRead || s.pins.containsKey(r.key)) {
-        continue;
-      }
-      List<Pin> options = new ArrayList<>();
-      for (Event w : s.events) {
-        if (!w.isRead && w.loc == r.loc && w.tid != r.tid) {
-          options.add(new Pin(w.key, w.value));
-        }
-      }
-      for (Pin pin : options) {
-        attempts++;
-        TreeMap<String, Pin> more = new TreeMap<>(s.pins);
-        more.put(r.key, pin);
-        TreeMap<String, Pin> moreObligations = new TreeMap<>(s.obligations);
-        moreObligations.put(r.key, new Pin(r.source, r.value));
-        Run t = run(more, moreObligations);
-        if (t == null) {
-          rejectedRuns++;
-          continue;
-        }
-        if (!isLocalStep(s, t, r.key)) {
-          rejectedSteps++;
-          continue;
-        }
-        if (exhaustive) {
-          if (states.add(t.state())) {
-            explore(t);
-          }
-          continue;
-        }
-        Run p = parent(t);
-        if (p == null || !p.state().equals(s.state())) {
-          otherParent++;
-          continue;
-        }
-        explore(t);
+      if (r.isRead && !s.pins.containsKey(r.key)) {
+        reads.add(r.key);
       }
     }
+    for (List<String> batch : batches(reads)) {
+      extend(s, batch, 0, new TreeMap<>(s.pins));
+    }
+  }
+
+  /** Tries every choice of new sources for the reads of {@code batch} from position {@code i}. */
+  private void extend(Run s, List<String> batch, int i, TreeMap<String, Pin> more) {
+    if (i < batch.size()) {
+      Event r = s.byKey.get(batch.get(i));
+      for (Event w : s.events) {
+        if (!w.isRead && w.loc == r.loc && w.tid != r.tid) {
+          more.put(r.key, new Pin(w.key, w.value));
+          extend(s, batch, i + 1, more);
+          more.remove(r.key);
+        }
+      }
+      return;
+    }
+    attempts++;
+    TreeMap<String, Pin> pins = new TreeMap<>(more);
+    TreeMap<String, Pin> obligations = new TreeMap<>(s.obligations);
+    for (String key : batch) {
+      Event r = s.byKey.get(key);
+      obligations.put(key, new Pin(r.source, r.value));
+    }
+    Run t = run(pins, obligations);
+    if (t == null) {
+      rejectedRuns++;
+      return;
+    }
+    for (String key : batch) {
+      if (!isLocalStep(s, t, key)) {
+        rejectedSteps++;
+        return;
+      }
+    }
+    if (exhaustive) {
+      if (states.add(t.state())) {
+        explore(t);
+      }
+      return;
+    }
+    Run p = parent(t);
+    if (p == null || !p.state().equals(s.state())) {
+      otherParent++;
+      return;
+    }
+    explore(t);
   }
 
   /** The signature of an enumerated execution, in the format of {@link Run#signature}. */
@@ -352,6 +407,31 @@ public final class ReadTreeExplorer {
         false);
   }
 
+  /**
+   * A program with a valid execution in which two reads must receive their final sources in the
+   * same stage: {@code r1 = x; r2 = y; z = (r1 == r2) || s = z; x = s; y = s}, all reads 1.
+   */
+  static Program simultaneousReads() {
+    List<Stmt> first =
+        List.of(
+            new Stmt.Load("r1", 0),
+            new Stmt.Load("r2", 1),
+            new Stmt.Store(2, Expr.bin(Expr.Op.EQ, Expr.reg("r1"), Expr.reg("r2"))));
+    List<Stmt> second =
+        List.of(
+            new Stmt.Load("s", 2),
+            new Stmt.Store(0, Expr.reg("s")),
+            new Stmt.Store(1, Expr.reg("s")));
+    return new Program(
+        "simultaneous-reads",
+        List.of(first, second),
+        List.of("x", "y", "z"),
+        new boolean[3],
+        new int[3],
+        null,
+        false);
+  }
+
   private static void example(Program program) {
     List<Exec> all = Executions.enumerate(program, 4);
     StageSearch search = new StageSearch(all, 5_000_000);
@@ -385,7 +465,8 @@ public final class ReadTreeExplorer {
   /** Entry point: {@code <programs> <first seed> [max accesses] [max states]}, or example. */
   public static void main(String[] args) {
     if (args[0].equals("example")) {
-      example(changedDefaultSource());
+      example(args.length > 1 && args[1].equals("simultaneous")
+          ? simultaneousReads() : changedDefaultSource());
       return;
     }
     int programs = Integer.parseInt(args[0]);

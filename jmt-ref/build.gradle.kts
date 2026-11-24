@@ -73,6 +73,7 @@ tasks.register<JavaExec>("readTreeExplorer") {
     classpath = sourceSets["main"].runtimeClasspath
     mainClass.set("org.mpi_sws.jmc.jmtref.ReadTreeExplorer")
     systemProperty("jmtref.noObligations", (project.findProperty("noObligations") as String?) ?: "false")
+    systemProperty("jmtref.batch", (project.findProperty("batch") as String?) ?: "1")
     args = (project.findProperty("args") as String? ?: "100 1").split(" ")
     maxHeapSize = "8g"
 }
