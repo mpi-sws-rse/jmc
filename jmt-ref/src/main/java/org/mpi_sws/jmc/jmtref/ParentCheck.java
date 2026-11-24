@@ -5,45 +5,58 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeSet;
 
 /**
  * An experiment on <em>parent functions</em> for the stage states of {@link StageSearch}.
  *
  * <p>A parent function maps every reachable non-initial stage state to a stage state that has a
  * step to it, using the state alone. An exploration that visits every reachable state once can be
- * built from a parent function whose values are reachable. This class computes, for a program
- * without synchronization actions (so that no edge is ever frozen), all stage states that have a
- * step to a reachable state, and reports how many of them are not reachable and how often two
- * candidate rules choose such a state.
+ * built from a parent function whose values are reachable. This class evaluates candidate rules on
+ * all reachable states of a program and counts the states at which a rule chooses an unreachable
+ * state.
  *
- * <p>Only states {@code (E, C, C)} need a rule. For a state {@code (E, C', C)} with {@code C'}
- * smaller than {@code C}, the state {@code (E, C', C')} has a step to it and is reachable; this is
- * checked. A predecessor of {@code (E, C, C)} is a stage state {@code (E-, C'', C)} in which
- * every read of {@code C''} reads from a write of {@code C''} (a property of all reachable
- * states); its
- * <em>batch</em> is {@code C \ C''}. Predecessors with an empty batch are not considered.
+ * <p>For a state {@code (E, C', C, Z)} with {@code C'} smaller than {@code C} the candidate parent
+ * is {@code (E, C', C', Z')}. For a state {@code (E, C, C, Z)} a candidate parent is a state
+ * {@code (E-, C'', C, Z-)} with a step to it whose <em>batch</em> {@code C \ C''} is not empty.
+ * Candidates are restricted by a property of all reachable states that is not a condition of a
+ * stage state: every read of the first commit set reads from a write of that set.
+ *
+ * <p>The set of frozen edges of the parent is chosen in one of two ways. With {@code F} the
+ * edges that the commit set of the given state freezes in its execution: <em>least</em> is
+ * {@code Z \ F} together with the edges the parent's own commit set freezes; <em>same</em> is
+ * {@code Z}.
+ *
+ * <p>Among the candidates of a state {@code (E, C, C, Z)}:
  *
  * <ul>
  *   <li>Rule "write first": if a write that no committed read reads from can be the batch with
- *       {@code E- = E}, take the one with the largest key; otherwise take a predecessor with a
+ *       {@code E- = E}, take the one with the largest key; otherwise take a candidate with a
  *       smallest batch.
- *   <li>Rule "sources first": if there is a predecessor with {@code E- ≠ E} (some read of the
- *       batch changes its source), take one with a smallest batch; otherwise take a predecessor
- *       with {@code E- = E} and a smallest batch, the largest key first.
+ *   <li>Rule "sources first": if there is a candidate in which a read of the batch has another
+ *       source than in {@code E}, take one with a smallest batch; otherwise take a candidate with
+ *       {@code E- = E} and a smallest batch none of whose keys happens before a committed read
+ *       with a source that is not happens-before-earlier, the largest key first; otherwise a
+ *       candidate with {@code E- = E} and a smallest batch; otherwise any candidate with a
+ *       smallest batch.
  * </ul>
  */
 public final class ParentCheck {
 
-  /** The outcome for one program. */
+  /** The outcome for one program; the arrays are indexed by the choice of frozen edges. */
   public record Outcome(
-      boolean applicable,
+      boolean complete,
+      boolean synchronization,
       int reachable,
       int needRule,
-      int withUnreachablePredecessor,
-      int factorFailures,
-      int writeFirstFailures,
-      int sourcesFirstFailures,
-      String example) {}
+      int needFactor,
+      int[] factorFailures,
+      int[] writeFirstFailures,
+      int[] sourcesFirstFailures,
+      int[] sourcesFirstFailuresAnyFrozen) {}
+
+  private static final int LEAST = 0;
+  private static final int SAME = 1;
 
   private ParentCheck() {}
 
@@ -69,109 +82,166 @@ public final class ParentCheck {
     return false;
   }
 
-  /**
-   * Whether every read committed before the current stage reads from a write committed before
-   * the current stage. Every reachable state has this property, by (F7) and (F5); it is not a
-   * condition of a stage state.
-   */
-  private static boolean sourcesClosed(Exec e, StageSearch.State t) {
-    for (long m = t.before() & e.reads; m != 0; m &= m - 1) {
+  /** Whether some read of {@code batch} has different sources in {@code a} and {@code b}. */
+  private static boolean changesSource(Exec a, Exec b, long batch) {
+    for (long m = batch & a.reads; m != 0; m &= m - 1) {
       int r = Long.numberOfTrailingZeros(m);
-      if ((t.before() & (1L << e.source[e.eventOf[r]])) == 0) {
+      if (a.source[a.eventOf[r]] != b.source[b.eventOf[r]]) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** Whether every read of the first commit set reads from a write of that set. */
+  private static boolean sourcesClosed(Exec e, long before) {
+    for (long m = before & e.reads; m != 0; m &= m - 1) {
+      int r = Long.numberOfTrailingZeros(m);
+      if ((before & (1L << e.source[e.eventOf[r]])) == 0) {
         return false;
       }
     }
     return true;
   }
 
+  /**
+   * The frozen edges of a candidate parent with execution {@code parent} and commit set {@code
+   * commit} of the state {@code s} with execution {@code e}.
+   */
+  private static List<Integer> frozenOf(
+      int choice, StageSearch.State s, Exec e, Exec parent, long commit) {
+    if (choice == SAME) {
+      return s.frozen();
+    }
+    TreeSet<Integer> out = new TreeSet<>(s.frozen());
+    for (int edge : e.frozen(s.commit())) {
+      out.remove(edge);
+    }
+    for (int edge : parent.frozen(commit)) {
+      out.add(edge);
+    }
+    return List.copyOf(out);
+  }
+
   /** Runs the experiment on one program. */
   public static Outcome check(Program program, int omega, int maxStates) {
     List<Exec> all = Executions.enumerate(program, omega);
     StageSearch search = new StageSearch(all, maxStates);
-    if (hasSynchronization(all) || !search.run()) {
-      return new Outcome(false, 0, 0, 0, 0, 0, 0, null);
+    boolean sync = hasSynchronization(all);
+    int[] factor = new int[2];
+    int[] writeFirst = new int[2];
+    int[] sourcesFirst = new int[2];
+    int[] anyFrozen = new int[2];
+    if (!search.run()) {
+      return new Outcome(false, sync, 0, 0, 0, factor, writeFirst, sourcesFirst, anyFrozen);
     }
     Set<StageSearch.State> reach = search.reachable();
+    // The reachable states without their frozen edges.
+    Set<List<Long>> shapes = new java.util.HashSet<>();
+    for (StageSearch.State s : reach) {
+      shapes.add(List.of((long) s.exec(), s.before(), s.commit()));
+    }
     int needRule = 0;
-    int withUnreachable = 0;
-    int factorFailures = 0;
-    int writeFirstFailures = 0;
-    int sourcesFirstFailures = 0;
-    String example = null;
+    int needFactor = 0;
     for (StageSearch.State s : reach) {
       if (s.commit() == 1L) {
         continue;
       }
+      Exec e = all.get(s.exec());
       if (s.before() != s.commit()) {
-        StageSearch.State factor =
-            new StageSearch.State(s.exec(), s.before(), s.before(), List.of());
-        if (!reach.contains(factor) || !search.isStep(factor, s)) {
-          factorFailures++;
+        needFactor++;
+        for (int choice = 0; choice < 2; choice++) {
+          StageSearch.State t =
+              new StageSearch.State(
+                  s.exec(), s.before(), s.before(), frozenOf(choice, s, e, e, s.before()));
+          if (!reach.contains(t) || !search.isStep(t, s)) {
+            factor[choice]++;
+          }
         }
         continue;
       }
       needRule++;
-      List<StageSearch.State> preds = new ArrayList<>();
-      for (int j = 0; j < all.size(); j++) {
-        long rest = s.commit() & ~1L;
-        for (long sub = (rest - 1) & rest; ; sub = (sub - 1) & rest) {
-          StageSearch.State t = new StageSearch.State(j, sub | 1L, s.commit(), List.of());
-          if (search.isStage(t) && sourcesClosed(all.get(j), t) && search.isStep(t, s)) {
-            preds.add(t);
-          }
-          if (sub == 0) {
-            break;
-          }
-        }
-      }
-      boolean bad = preds.stream().anyMatch(t -> !reach.contains(t));
-      withUnreachable += bad ? 1 : 0;
-      Exec e = all.get(s.exec());
       Comparator<StageSearch.State> smallestBatch =
           Comparator.<StageSearch.State>comparingInt(
                   t -> Long.bitCount(s.commit() & ~t.before()))
               .thenComparing(t -> -(s.commit() & ~t.before()))
               .thenComparingInt(StageSearch.State::exec);
-
-      Optional<StageSearch.State> writeFirst =
-          preds.stream()
-              .filter(t -> t.exec() == s.exec())
-              .filter(
-                  t -> {
-                    long batch = s.commit() & ~t.before();
-                    int k = Long.numberOfTrailingZeros(batch);
-                    return Long.bitCount(batch) == 1
-                        && (e.writes & ~e.reads & batch) != 0
-                        && !isUsed(e, s.commit(), k);
-                  })
-              .min(smallestBatch);
-      if (writeFirst.isEmpty()) {
-        writeFirst = preds.stream().min(smallestBatch);
-      }
-      Optional<StageSearch.State> sourcesFirst =
-          preds.stream().filter(t -> t.exec() != s.exec()).min(smallestBatch);
-      if (sourcesFirst.isEmpty()) {
-        sourcesFirst = preds.stream().min(smallestBatch);
-      }
-      if (writeFirst.isEmpty() || !reach.contains(writeFirst.get())) {
-        writeFirstFailures++;
-      }
-      if (sourcesFirst.isEmpty() || !reach.contains(sourcesFirst.get())) {
-        sourcesFirstFailures++;
-        if (example == null) {
-          example = program.name() + ": state " + s + ", chosen " + sourcesFirst.orElse(null);
+      for (int choice = 0; choice < 2; choice++) {
+        List<StageSearch.State> preds = new ArrayList<>();
+        for (int j = 0; j < all.size(); j++) {
+          Exec parent = all.get(j);
+          List<Integer> frozen = frozenOf(choice, s, e, parent, s.commit());
+          long rest = s.commit() & ~1L;
+          for (long sub = (rest - 1) & rest; ; sub = (sub - 1) & rest) {
+            StageSearch.State t = new StageSearch.State(j, sub | 1L, s.commit(), frozen);
+            if (search.isStage(t) && sourcesClosed(parent, t.before()) && search.isStep(t, s)) {
+              preds.add(t);
+            }
+            if (sub == 0) {
+              break;
+            }
+          }
+        }
+        Optional<StageSearch.State> first =
+            preds.stream()
+                .filter(t -> t.exec() == s.exec())
+                .filter(
+                    t -> {
+                      long batch = s.commit() & ~t.before();
+                      int k = Long.numberOfTrailingZeros(batch);
+                      return Long.bitCount(batch) == 1
+                          && (e.writes & ~e.reads & batch) != 0
+                          && !isUsed(e, s.commit(), k);
+                    })
+                .min(smallestBatch);
+        if (first.isEmpty()) {
+          first = preds.stream().min(smallestBatch);
+        }
+        Optional<StageSearch.State> second =
+            preds.stream()
+                .filter(t -> changesSource(all.get(t.exec()), e, s.commit() & ~t.before()))
+                .min(smallestBatch);
+        if (second.isEmpty()) {
+          // A key is free if it does not happen before a committed read whose source is not
+          // happens-before-earlier.
+          second =
+              preds.stream()
+                  .filter(t -> t.exec() == s.exec())
+                  .filter(
+                      t -> {
+                        long batch = s.commit() & ~t.before();
+                        for (long m = batch; m != 0; m &= m - 1) {
+                          if ((e.hbOf(Long.numberOfTrailingZeros(m)) & e.unjustified & s.commit())
+                              != 0) {
+                            return false;
+                          }
+                        }
+                        return true;
+                      })
+                  .min(smallestBatch);
+        }
+        if (second.isEmpty()) {
+          second = preds.stream().filter(t -> t.exec() == s.exec()).min(smallestBatch);
+        }
+        if (second.isEmpty()) {
+          second = preds.stream().min(smallestBatch);
+        }
+        if (first.isEmpty() || !reach.contains(first.get())) {
+          writeFirst[choice]++;
+        }
+        if (second.isEmpty() || !reach.contains(second.get())) {
+          sourcesFirst[choice]++;
+        }
+        if (second.isEmpty()
+            || !shapes.contains(
+                List.of(
+                    (long) second.get().exec(), second.get().before(), second.get().commit()))) {
+          anyFrozen[choice]++;
         }
       }
     }
     return new Outcome(
-        true,
-        reach.size(),
-        needRule,
-        withUnreachable,
-        factorFailures,
-        writeFirstFailures,
-        sourcesFirstFailures,
-        example);
+        true, sync, reach.size(), needRule, needFactor, factor, writeFirst, sourcesFirst, anyFrozen);
   }
 
   /** One line per action of an execution: key, kind, source or value, later keys. */
@@ -181,111 +251,159 @@ public final class ParentCheck {
       int k = Long.numberOfTrailingZeros(m);
       int ev = e.eventOf[k];
       boolean read = (e.reads & (1L << k)) != 0;
-      out.append("    key ").append(k).append(read ? " read from key " + e.source[ev]
-              + " value " + e.valueRead[ev] : " write value " + e.value[ev])
+      out.append("    key ").append(k)
+          .append(read ? " read from key " + e.source[ev] + " value " + e.valueRead[ev] : "")
+          .append((e.writes & (1L << k)) != 0 ? " write value " + e.value[ev] : "")
           .append(", happens before keys ").append(Long.toBinaryString(e.hbOf(k)))
           .append('\n');
     }
     return out.toString();
   }
 
-  /** Prints the first states of one program at which the rule "sources first" fails. */
-  private static void show(long seed, int maxAccesses) {
-    Program program = RandomPrograms.generate(seed, maxAccesses);
+  /**
+   * Prints the states {@code (E, C, C)} of one program that have a candidate parent but no
+   * reachable state among the candidates preferred by the rule "sources first", with all
+   * candidates. Frozen edges are ignored.
+   */
+  private static void show(long seed, int maxAccesses, boolean mostlyVolatile) {
+    Program program = RandomPrograms.generate(seed, maxAccesses, mostlyVolatile);
     for (int t = 0; t < program.threads().size(); t++) {
       System.out.println("thread " + t + ": " + program.threads().get(t));
     }
     List<Exec> all = Executions.enumerate(program, 4);
     StageSearch search = new StageSearch(all, 1_000_000);
     search.run();
-    Set<StageSearch.State> reach = search.reachable();
-    int shown = 0;
-    for (StageSearch.State s : reach) {
-      if (s.commit() == 1L || s.before() != s.commit() || shown == 3) {
+    Set<List<Long>> shapes = new java.util.HashSet<>();
+    for (StageSearch.State s : search.reachable()) {
+      shapes.add(List.of((long) s.exec(), s.before(), s.commit()));
+    }
+    Set<List<Long>> seen = new java.util.HashSet<>();
+    for (StageSearch.State s : search.reachable()) {
+      if (s.commit() == 1L || s.before() != s.commit()
+          || !seen.add(List.of((long) s.exec(), s.commit()))) {
         continue;
       }
+      Exec e = all.get(s.exec());
       List<String> lines = new ArrayList<>();
-      boolean otherExec = false;
-      boolean sameExecUnreachable = false;
+      List<StageSearch.State> preds = new ArrayList<>();
       for (int j = 0; j < all.size(); j++) {
+        Exec parent = all.get(j);
         long rest = s.commit() & ~1L;
         for (long sub = (rest - 1) & rest; ; sub = (sub - 1) & rest) {
-          StageSearch.State t = new StageSearch.State(j, sub | 1L, s.commit(), List.of());
-          if (search.isStage(t) && sourcesClosed(all.get(j), t) && search.isStep(t, s)) {
-            otherExec |= j != s.exec();
-            sameExecUnreachable |= j == s.exec() && !reach.contains(t);
-            lines.add("  predecessor exec " + j + " batch "
+          StageSearch.State t =
+              new StageSearch.State(j, sub | 1L, s.commit(), frozenOf(LEAST, s, e, parent, 0));
+          if (search.isStage(t) && sourcesClosed(parent, t.before()) && search.isStep(t, s)) {
+            preds.add(t);
+            boolean ok = shapes.contains(List.of((long) j, t.before(), t.commit()));
+            lines.add("  candidate exec " + j + " batch "
                 + Long.toBinaryString(s.commit() & ~t.before())
-                + (reach.contains(t) ? " reachable" : " UNREACHABLE"));
+                + (changesSource(parent, e, s.commit() & ~t.before()) ? " changes a source" : "")
+                + (ok ? " reachable" : " UNREACHABLE"));
           }
           if (sub == 0) {
             break;
           }
         }
       }
-      if (!otherExec && sameExecUnreachable) {
-        shown++;
+      Comparator<StageSearch.State> smallestBatch =
+          Comparator.<StageSearch.State>comparingInt(
+                  t -> Long.bitCount(s.commit() & ~t.before()))
+              .thenComparing(t -> -(s.commit() & ~t.before()))
+              .thenComparingInt(StageSearch.State::exec);
+      Optional<StageSearch.State> pick =
+          preds.stream()
+              .filter(t -> changesSource(all.get(t.exec()), e, s.commit() & ~t.before()))
+              .min(smallestBatch);
+      if (pick.isEmpty()) {
+        pick = preds.stream().filter(t -> t.exec() == s.exec()).min(smallestBatch);
+      }
+      if (pick.isEmpty()) {
+        pick = preds.stream().min(smallestBatch);
+      }
+      if (pick.isPresent()
+          && !shapes.contains(
+              List.of((long) pick.get().exec(), pick.get().before(), pick.get().commit()))) {
         System.out.println("state exec " + s.exec() + " commit "
-            + Long.toBinaryString(s.commit()));
-        System.out.print(describe(all.get(s.exec())));
+            + Long.toBinaryString(s.commit()) + ": rule picks exec " + pick.get().exec()
+            + " batch " + Long.toBinaryString(s.commit() & ~pick.get().before()));
         lines.forEach(System.out::println);
       }
     }
+    for (int j = 0; j < all.size(); j++) {
+      System.out.println("execution " + j);
+      System.out.print(describe(all.get(j)));
+    }
   }
 
-  /** Entry point: {@code <programs> <first seed> [max accesses] [max states]}. */
+  /** Entry point: {@code <programs> <first seed> [max accesses] [max states] ["volatile"]}. */
   public static void main(String[] args) {
     if (args[0].equals("show")) {
-      show(Long.parseLong(args[1]), args.length > 2 ? Integer.parseInt(args[2]) : 6);
+      show(
+          Long.parseLong(args[1]),
+          args.length > 2 ? Integer.parseInt(args[2]) : 6,
+          args.length > 3 && args[3].equals("volatile"));
       return;
     }
     int programs = Integer.parseInt(args[0]);
     long first = Long.parseLong(args[1]);
     int maxAccesses = args.length > 2 ? Integer.parseInt(args[2]) : 6;
     int maxStates = args.length > 3 ? Integer.parseInt(args[3]) : 100_000;
-    int applicable = 0;
-    int programsWithUnreachable = 0;
-    int programsWriteFirst = 0;
-    int programsSourcesFirst = 0;
-    long reachable = 0;
-    long needRule = 0;
-    long withUnreachable = 0;
-    long factor = 0;
-    long writeFirst = 0;
-    long sourcesFirst = 0;
+    boolean mostlyVolatile = args.length > 4 && args[4].equals("volatile");
+    // Index 0: programs without synchronization actions; index 1: the others.
+    int[] complete = new int[2];
+    long[] reachable = new long[2];
+    long[] needRule = new long[2];
+    long[] needFactor = new long[2];
+    long[][] factor = new long[2][2];
+    long[][] writeFirst = new long[2][2];
+    long[][] sourcesFirst = new long[2][2];
+    long[][] anyFrozen = new long[2][2];
+    int[][] programsSourcesFirst = new int[2][2];
+    int[][] programsFactor = new int[2][2];
     List<String> examples = new ArrayList<>();
     for (long seed = first; seed < first + programs; seed++) {
-      Outcome o = check(RandomPrograms.generate(seed, maxAccesses), 4, maxStates);
-      if (!o.applicable()) {
+      Outcome o = check(RandomPrograms.generate(seed, maxAccesses, mostlyVolatile), 4, maxStates);
+      if (!o.complete()) {
         continue;
       }
-      applicable++;
-      reachable += o.reachable();
-      needRule += o.needRule();
-      withUnreachable += o.withUnreachablePredecessor();
-      factor += o.factorFailures();
-      writeFirst += o.writeFirstFailures();
-      sourcesFirst += o.sourcesFirstFailures();
-      programsWithUnreachable += o.withUnreachablePredecessor() > 0 ? 1 : 0;
-      programsWriteFirst += o.writeFirstFailures() > 0 ? 1 : 0;
-      programsSourcesFirst += o.sourcesFirstFailures() > 0 ? 1 : 0;
-      if (o.example() != null && examples.size() < 5) {
-        examples.add("seed " + seed + " " + o.example());
+      int g = o.synchronization() ? 1 : 0;
+      complete[g]++;
+      reachable[g] += o.reachable();
+      needRule[g] += o.needRule();
+      needFactor[g] += o.needFactor();
+      for (int c = 0; c < 2; c++) {
+        factor[g][c] += o.factorFailures()[c];
+        writeFirst[g][c] += o.writeFirstFailures()[c];
+        sourcesFirst[g][c] += o.sourcesFirstFailures()[c];
+        anyFrozen[g][c] += o.sourcesFirstFailuresAnyFrozen()[c];
+        programsFactor[g][c] += o.factorFailures()[c] > 0 ? 1 : 0;
+        programsSourcesFirst[g][c] += o.sourcesFirstFailures()[c] > 0 ? 1 : 0;
+      }
+      if (o.sourcesFirstFailuresAnyFrozen()[LEAST] > 0 && examples.size() < 10) {
+        examples.add("seed " + seed);
       }
     }
-    System.out.println("programs without synchronization, search complete: " + applicable);
-    System.out.println("reachable states: " + reachable);
-    System.out.println("states (E, C, C), not initial: " + needRule);
-    System.out.println(
-        "  with an unreachable predecessor: " + withUnreachable
-            + " (programs: " + programsWithUnreachable + ")");
-    System.out.println("failures of (E, C', C') for states (E, C', C): " + factor);
-    System.out.println(
-        "rule 'write first' chooses an unreachable state: " + writeFirst
-            + " (programs: " + programsWriteFirst + ")");
-    System.out.println(
-        "rule 'sources first' chooses an unreachable state: " + sourcesFirst
-            + " (programs: " + programsSourcesFirst + ")");
-    examples.forEach(System.out::println);
+    String[] group = {"without synchronization actions", "with synchronization actions"};
+    String[] choice = {"least", "same"};
+    for (int g = 0; g < 2; g++) {
+      System.out.println("programs " + group[g] + ", search complete: " + complete[g]);
+      System.out.println("  reachable states: " + reachable[g]);
+      System.out.println("  states (E, C', C), C' smaller than C: " + needFactor[g]);
+      System.out.println("  states (E, C, C), not initial: " + needRule[g]);
+      for (int c = 0; c < 2; c++) {
+        System.out.println("  frozen edges of the parent: " + choice[c]);
+        System.out.println(
+            "    (E, C', C') unreachable or without a step: " + factor[g][c]
+                + " (programs: " + programsFactor[g][c] + ")");
+        System.out.println("    'write first' chooses an unreachable state: " + writeFirst[g][c]);
+        System.out.println(
+            "    'sources first' chooses an unreachable state: " + sourcesFirst[g][c]
+                + " (programs: " + programsSourcesFirst[g][c] + ")");
+        System.out.println(
+            "    the same, when the frozen edges of the chosen state are ignored: "
+                + anyFrozen[g][c]);
+      }
+    }
+    System.out.println("seeds with a failure of 'sources first', frozen edges ignored: " + examples);
   }
 }
