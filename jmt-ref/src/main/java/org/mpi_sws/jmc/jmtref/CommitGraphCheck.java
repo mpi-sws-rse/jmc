@@ -119,6 +119,9 @@ public final class CommitGraphCheck {
     long corePredecessors = 0;
     long coreUnreachablePredecessors = 0;
     long ancestorGraphs = 0;
+    long ownAncestors = 0;
+    long ownDiffers = 0;
+    List<String> ownExamples = new ArrayList<>();
     long ancestorCores = 0;
     long ancestorSuccessors = 0;
     long ancestorChildren = 0;
@@ -302,6 +305,24 @@ public final class CommitGraphCheck {
         }
       }
       ancestorGraphs += ancestors.size();
+      // A graph is an ancestor of its own completion (all keys of its witness committed) or not.
+      for (Node n : reach) {
+        Node c = new Node(n.exec(), all.get(n.exec()).actions);
+        while (c != null && Long.bitCount(c.keys()) > Long.bitCount(n.keys())) {
+          c = parent.get(c);
+        }
+        boolean own = n.equals(c);
+        if (own) {
+          ownAncestors++;
+        }
+        if (own != ancestors.contains(n)) {
+          ownDiffers++;
+          if (ownExamples.size() < 10) {
+            ownExamples.add("seed " + seed + " execution " + n.exec() + " keys "
+                + Long.toBinaryString(n.keys()));
+          }
+        }
+      }
       for (Node n : ancestors) {
         if (parent.containsKey(n) && n.keys() != 1L) {
           Exec w = all.get(n.exec());
@@ -403,6 +424,8 @@ public final class CommitGraphCheck {
         + coreUnreachablePredecessors);
     System.out.println("  ancestors of complete graphs: " + ancestorGraphs + ", cores among them: "
         + ancestorCores);
+    System.out.println("  graphs that are ancestors of their own completion: " + ownAncestors
+        + "; ancestors that are not, or the converse: " + ownDiffers + " " + ownExamples);
     System.out.println("  successors of ancestors: " + ancestorSuccessors
         + ", of which children that are ancestors: " + ancestorChildren);
     System.out.println("  predecessor without the smallest key is unreachable: "

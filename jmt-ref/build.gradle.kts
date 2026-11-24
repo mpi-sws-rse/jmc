@@ -59,3 +59,11 @@ tasks.register<JavaExec>("commitGraphCheck") {
     args = (project.findProperty("args") as String? ?: "100 1").split(" ")
     maxHeapSize = "8g"
 }
+
+tasks.register<JavaExec>("readTreeCheck") {
+    description = "Experiment on a tree of valid executions: -Pargs=\"<programs> <first seed> [max accesses] [max states]\""
+    classpath = sourceSets["main"].runtimeClasspath
+    mainClass.set("org.mpi_sws.jmc.jmtref.ReadTreeCheck")
+    args = (project.findProperty("args") as String? ?: "100 1").split(" ")
+    maxHeapSize = "8g"
+}
