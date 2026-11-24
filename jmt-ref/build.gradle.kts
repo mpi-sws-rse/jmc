@@ -43,3 +43,11 @@ tasks.register<JavaExec>("parentCheck") {
     args = (project.findProperty("args") as String? ?: "100 1").split(" ")
     maxHeapSize = "8g"
 }
+
+tasks.register<JavaExec>("cycleCheck") {
+    description = "Compares validity with acyclicity of program order and reads-from: -Pargs=\"<programs> <first seed> [max accesses] [max states] [volatile]\""
+    classpath = sourceSets["main"].runtimeClasspath
+    mainClass.set("org.mpi_sws.jmc.jmtref.CycleCheck")
+    args = (project.findProperty("args") as String? ?: "100 1").split(" ")
+    maxHeapSize = "8g"
+}

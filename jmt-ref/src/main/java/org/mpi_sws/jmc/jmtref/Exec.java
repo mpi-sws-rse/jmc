@@ -62,6 +62,9 @@ public final class Exec {
   /** The run of each thread; gives the final registers. */
   final ThreadRun[] runs;
 
+  /** The thread of each event. */
+  final int[] tid;
+
   Exec(
       ThreadRun[] runs,
       int[] keyOf,
@@ -74,6 +77,7 @@ public final class Exec {
       long[] soEv,
       long[] swEv) {
     this.runs = runs;
+    this.tid = tidOf;
     this.size = keyOf.length;
     this.keyOf = keyOf;
     this.eventOf = new byte[64];
