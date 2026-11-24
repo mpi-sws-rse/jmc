@@ -151,6 +151,23 @@ public final class ParentCheck {
     return true;
   }
 
+  /** The sorted sets of edges that contain {@code low} and lie inside {@code high}. */
+  private static List<List<Integer>> between(List<Integer> low, List<Integer> high) {
+    List<Integer> free = new ArrayList<>(high);
+    free.removeAll(low);
+    List<List<Integer>> out = new ArrayList<>();
+    for (int mask = 0; mask < (1 << free.size()); mask++) {
+      TreeSet<Integer> set = new TreeSet<>(low);
+      for (int i = 0; i < free.size(); i++) {
+        if ((mask & (1 << i)) != 0) {
+          set.add(free.get(i));
+        }
+      }
+      out.add(List.copyOf(set));
+    }
+    return out;
+  }
+
   /**
    * The frozen edges of a candidate parent with execution {@code parent} and commit set {@code
    * commit} of the state {@code s} with execution {@code e}.
@@ -168,6 +185,130 @@ public final class ParentCheck {
       out.add(edge);
     }
     return List.copyOf(out);
+  }
+
+  private static boolean containsAll(List<Integer> set, int[] edges) {
+    for (int edge : edges) {
+      if (!set.contains(edge)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /** Orders candidate parents of {@code s} by the size of the batch, then the batch, then the execution. */
+  private static Comparator<StageSearch.State> smallestBatch(StageSearch.State s) {
+    return Comparator.<StageSearch.State>comparingInt(t -> Long.bitCount(s.commit() & ~t.before()))
+        .thenComparing(t -> -(s.commit() & ~t.before()))
+        .thenComparingInt(StageSearch.State::exec);
+  }
+
+  /** The frozen edges of the state that its own execution does not freeze. */
+  private static List<Integer> foreign(Exec e, StageSearch.State s) {
+    List<Integer> out = new ArrayList<>(s.frozen());
+    for (int edge : e.frozen(s.commit())) {
+      out.remove(Integer.valueOf(edge));
+    }
+    return out;
+  }
+
+  /**
+   * The candidate parents of a state {@code (E, C, C)}: the stage states with the second commit
+   * set {@code C}, a smaller first commit set, one of the given sets of frozen edges that
+   * contains the edges their execution freezes for {@code C}, the two other necessary conditions
+   * for reachability, and a step to the state.
+   */
+  private static List<StageSearch.State> candidates(
+      StageSearch search, List<Exec> all, StageSearch.State s, List<List<Integer>> frozens) {
+    List<StageSearch.State> preds = new ArrayList<>();
+    long rest = s.commit() & ~1L;
+    for (int j = 0; j < all.size(); j++) {
+      Exec parent = all.get(j);
+      for (List<Integer> frozen : frozens) {
+        for (long sub = (rest - 1) & rest; ; sub = (sub - 1) & rest) {
+          StageSearch.State t = new StageSearch.State(j, sub | 1L, s.commit(), frozen);
+          if (search.isStage(t)
+              && containsAll(frozen, parent.frozen(s.commit()))
+              && sourcesClosed(parent, t.before())
+              && hasHistory(all, parent, t.before())
+              && search.isStep(t, s)) {
+            preds.add(t);
+          }
+          if (sub == 0) {
+            break;
+          }
+        }
+      }
+    }
+    return preds;
+  }
+
+  /**
+   * The rule "sources first". In this order: a parent in which a read of the batch has another
+   * source; a parent in another execution that freezes an edge the execution of the state does
+   * not freeze; a parent in the same execution whose batch has no end of such an edge and does
+   * not happen before a committed read whose source is not happens-before-earlier; a parent in
+   * the same execution; any parent.
+   * Within a class, the smallest batch, then the fewest frozen edges. A parent in the same
+   * execution has the frozen edges of the state.
+   */
+  private static Optional<StageSearch.State> choose(
+      List<Exec> all, StageSearch.State s, List<StageSearch.State> preds) {
+    Exec e = all.get(s.exec());
+    Comparator<StageSearch.State> smallestBatch = smallestBatch(s);
+    List<Integer> foreign = foreign(e, s);
+    // The keys at the ends of those edges. They were committed in an earlier execution.
+    long ends = 0;
+    for (int edge : foreign) {
+      ends |= (1L << (edge >> 6)) | (1L << (edge & 63));
+    }
+    final long foreignEnds = ends;
+    Optional<StageSearch.State> second =
+        preds.stream()
+            .filter(t -> changesSource(all.get(t.exec()), e, s.commit() & ~t.before()))
+            .min(smallestBatch.thenComparingInt(t -> t.frozen().size()));
+    if (second.isEmpty()) {
+      second =
+          preds.stream()
+              .filter(t -> t.exec() != s.exec())
+              .filter(
+                  t -> {
+                    for (int edge : all.get(t.exec()).frozen(s.commit())) {
+                      if (foreign.contains(edge)) {
+                        return true;
+                      }
+                    }
+                    return false;
+                  })
+              .min(smallestBatch.thenComparingInt(t -> t.frozen().size()));
+    }
+    if (second.isEmpty()) {
+      second =
+          preds.stream()
+              .filter(t -> t.exec() == s.exec() && t.frozen().equals(s.frozen()))
+              .filter(
+                  t -> {
+                    long batch = s.commit() & ~t.before();
+                    if ((batch & foreignEnds) != 0) {
+                      return false;
+                    }
+                    for (long m = batch; m != 0; m &= m - 1) {
+                      if ((e.hbOf(Long.numberOfTrailingZeros(m)) & e.unjustified & s.commit())
+                          != 0) {
+                        return false;
+                      }
+                    }
+                    return true;
+                  })
+              .min(smallestBatch);
+    }
+    if (second.isEmpty()) {
+      second = preds.stream().filter(t -> t.exec() == s.exec() && t.frozen().equals(s.frozen())).min(smallestBatch);
+    }
+    if (second.isEmpty()) {
+      second = preds.stream().min(smallestBatch.thenComparingInt(t -> t.frozen().size()));
+    }
+    return second;
   }
 
   /** Runs the experiment on one program. */
@@ -221,30 +362,16 @@ public final class ParentCheck {
         continue;
       }
       needRule++;
-      Comparator<StageSearch.State> smallestBatch =
-          Comparator.<StageSearch.State>comparingInt(
-                  t -> Long.bitCount(s.commit() & ~t.before()))
-              .thenComparing(t -> -(s.commit() & ~t.before()))
-              .thenComparingInt(StageSearch.State::exec);
+      Comparator<StageSearch.State> smallestBatch = smallestBatch(s);
+      List<Integer> foreign = foreign(e, s);
       for (int choice = 0; choice < 2; choice++) {
-        List<StageSearch.State> preds = new ArrayList<>();
-        for (int j = 0; j < all.size(); j++) {
-          Exec parent = all.get(j);
-          List<Integer> frozen = frozenOf(choice, s, e, parent, s.commit());
-          long rest = s.commit() & ~1L;
-          for (long sub = (rest - 1) & rest; ; sub = (sub - 1) & rest) {
-            StageSearch.State t = new StageSearch.State(j, sub | 1L, s.commit(), frozen);
-            if (search.isStage(t)
-                && sourcesClosed(parent, t.before())
-                && hasHistory(all, parent, t.before())
-                && search.isStep(t, s)) {
-              preds.add(t);
-            }
-            if (sub == 0) {
-              break;
-            }
-          }
-        }
+        // With the choice "same" the parent has the frozen edges of the state. Otherwise it
+        // has any set between the edges that the execution of the state does not freeze and
+        // all edges of the state.
+        List<StageSearch.State> preds =
+            candidates(
+                search, all, s,
+                choice == SAME ? List.of(s.frozen()) : between(foreign, s.frozen()));
         Optional<StageSearch.State> first =
             preds.stream()
                 .filter(t -> t.exec() == s.exec())
@@ -260,35 +387,7 @@ public final class ParentCheck {
         if (first.isEmpty()) {
           first = preds.stream().min(smallestBatch);
         }
-        Optional<StageSearch.State> second =
-            preds.stream()
-                .filter(t -> changesSource(all.get(t.exec()), e, s.commit() & ~t.before()))
-                .min(smallestBatch);
-        if (second.isEmpty()) {
-          // A key is free if it does not happen before a committed read whose source is not
-          // happens-before-earlier.
-          second =
-              preds.stream()
-                  .filter(t -> t.exec() == s.exec())
-                  .filter(
-                      t -> {
-                        long batch = s.commit() & ~t.before();
-                        for (long m = batch; m != 0; m &= m - 1) {
-                          if ((e.hbOf(Long.numberOfTrailingZeros(m)) & e.unjustified & s.commit())
-                              != 0) {
-                            return false;
-                          }
-                        }
-                        return true;
-                      })
-                  .min(smallestBatch);
-        }
-        if (second.isEmpty()) {
-          second = preds.stream().filter(t -> t.exec() == s.exec()).min(smallestBatch);
-        }
-        if (second.isEmpty()) {
-          second = preds.stream().min(smallestBatch);
-        }
+        Optional<StageSearch.State> second = choose(all, s, preds);
         if (first.isEmpty() || !reach.contains(first.get())) {
           writeFirst[choice]++;
         }
@@ -357,56 +456,47 @@ public final class ParentCheck {
     Set<List<Long>> seen = new java.util.HashSet<>();
     for (StageSearch.State s : search.reachable()) {
       if (s.commit() == 1L || s.before() != s.commit()
-          || !seen.add(List.of((long) s.exec(), s.commit()))) {
+          || !seen.add(List.of((long) s.exec(), s.commit(), (long) s.frozen().hashCode()))) {
         continue;
       }
       Exec e = all.get(s.exec());
       List<String> lines = new ArrayList<>();
-      List<StageSearch.State> preds = new ArrayList<>();
-      for (int j = 0; j < all.size(); j++) {
-        Exec parent = all.get(j);
-        long rest = s.commit() & ~1L;
-        for (long sub = (rest - 1) & rest; ; sub = (sub - 1) & rest) {
-          StageSearch.State t =
-              new StageSearch.State(j, sub | 1L, s.commit(), frozenOf(LEAST, s, e, parent, 0));
-          if (search.isStage(t)
-                && sourcesClosed(parent, t.before())
-                && hasHistory(all, parent, t.before())
-                && search.isStep(t, s)) {
-            preds.add(t);
-            boolean ok = shapes.contains(List.of((long) j, t.before(), t.commit()));
-            lines.add("  candidate exec " + j + " batch "
-                + Long.toBinaryString(s.commit() & ~t.before())
-                + (changesSource(parent, e, s.commit() & ~t.before()) ? " changes a source" : "")
-                + (ok ? " reachable" : " UNREACHABLE"));
-          }
-          if (sub == 0) {
+      List<StageSearch.State> preds = candidates(search, all, s, between(foreign(e, s), s.frozen()));
+      for (StageSearch.State t : preds) {
+        boolean ok = shapes.contains(List.of((long) t.exec(), t.before(), t.commit()));
+        lines.add("  candidate exec " + t.exec() + " batch "
+            + Long.toBinaryString(s.commit() & ~t.before())
+            + (changesSource(all.get(t.exec()), e, s.commit() & ~t.before())
+                ? " changes a source" : "")
+            + " frozen " + t.frozen()
+            + (search.reachable().contains(t) ? " REACHABLE" : "")
+            + (ok ? "" : " (no frozen edges make it reachable)"));
+      }
+      Optional<StageSearch.State> pick = choose(all, s, preds);
+      boolean pickHasStep = pick.isPresent() && search.reachable().contains(pick.get());
+      if (false) {
+        for (StageSearch.State t : search.reachable()) {
+          if (t.exec() == pick.get().exec() && t.before() == pick.get().before()
+              && t.commit() == pick.get().commit() && search.isStep(t, s)) {
+            pickHasStep = true;
             break;
           }
         }
       }
-      Comparator<StageSearch.State> smallestBatch =
-          Comparator.<StageSearch.State>comparingInt(
-                  t -> Long.bitCount(s.commit() & ~t.before()))
-              .thenComparing(t -> -(s.commit() & ~t.before()))
-              .thenComparingInt(StageSearch.State::exec);
-      Optional<StageSearch.State> pick =
-          preds.stream()
-              .filter(t -> changesSource(all.get(t.exec()), e, s.commit() & ~t.before()))
-              .min(smallestBatch);
-      if (pick.isEmpty()) {
-        pick = preds.stream().filter(t -> t.exec() == s.exec()).min(smallestBatch);
-      }
-      if (pick.isEmpty()) {
-        pick = preds.stream().min(smallestBatch);
-      }
-      if (pick.isPresent()
-          && !shapes.contains(
-              List.of((long) pick.get().exec(), pick.get().before(), pick.get().commit()))) {
+      if (pick.isPresent() && !pickHasStep) {
         System.out.println("state exec " + s.exec() + " commit "
             + Long.toBinaryString(s.commit()) + ": rule picks exec " + pick.get().exec()
-            + " batch " + Long.toBinaryString(s.commit() & ~pick.get().before()));
+            + " batch " + Long.toBinaryString(s.commit() & ~pick.get().before())
+            + " frozen " + pick.get().frozen());
         lines.forEach(System.out::println);
+        System.out.println("  frozen edges of the state: " + s.frozen());
+        for (StageSearch.State t : search.reachable()) {
+          if (t.exec() == pick.get().exec() && t.before() == pick.get().before()
+              && t.commit() == pick.get().commit()) {
+            System.out.println("  the pick is reachable with frozen " + t.frozen()
+                + (search.isStep(t, s) ? ", has a step" : ", no step"));
+          }
+        }
         // The reachable states with the picked execution whose commit sets lie inside the
         // picked ones and are maximal for inclusion.
         int pj = pick.get().exec();
@@ -531,7 +621,7 @@ public final class ParentCheck {
       }
     }
     String[] group = {"without synchronization actions", "with synchronization actions"};
-    String[] choice = {"least", "same"};
+    String[] choice = {"any subset", "same"};
     for (int g = 0; g < 2; g++) {
       System.out.println("programs " + group[g] + ", search complete: " + complete[g]);
       System.out.println("  reachable states: " + reachable[g]);
