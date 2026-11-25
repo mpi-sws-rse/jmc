@@ -321,8 +321,45 @@ public final class ReadTreeExplorer {
     return known;
   }
 
+  /**
+   * Whether no reachable state has the execution of {@code t} with obligations that are smaller
+   * in the order of their printed form. An execution is reported at its canonical state only.
+   * The candidates give each pinned read init or a write of its thread before it.
+   */
+  boolean isCanonical(Run t) {
+    List<String> reads = new ArrayList<>(t.pins.keySet());
+    return !hasSmaller(t, reads, 0, new TreeMap<>());
+  }
+
+  private boolean hasSmaller(Run t, List<String> reads, int i, TreeMap<String, Pin> chosen) {
+    if (i == reads.size()) {
+      if (chosen.toString().compareTo(t.obligations.toString()) >= 0) {
+        return false;
+      }
+      Run other = run(new TreeMap<>(t.pins), new TreeMap<>(chosen));
+      return other != null && isReachable(other);
+    }
+    Event r = t.byKey.get(reads.get(i));
+    chosen.put(r.key, new Pin("init", Expr.norm(program.initial()[r.loc], omega)));
+    if (hasSmaller(t, reads, i + 1, chosen)) {
+      return true;
+    }
+    for (Event w : t.events) {
+      if (!w.isRead && w.loc == r.loc && w.tid == r.tid && w.index < r.index) {
+        chosen.put(r.key, new Pin(w.key, w.value));
+        if (hasSmaller(t, reads, i + 1, chosen)) {
+          return true;
+        }
+      }
+    }
+    chosen.remove(r.key);
+    return false;
+  }
+
   void explore(Run s) {
-    visited.add(s.signature());
+    if (exhaustive || isCanonical(s)) {
+      visited.add(s.signature());
+    }
     states.add(s.state());
     List<String> reads = new ArrayList<>();
     for (Event r : s.events) {
