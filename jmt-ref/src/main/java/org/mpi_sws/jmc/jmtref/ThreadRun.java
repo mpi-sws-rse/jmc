@@ -42,6 +42,11 @@ public final class ThreadRun {
     this.regs = regs;
   }
 
+  /** A run given by its events, each {@code {type, location, value read, value written}}. */
+  static ThreadRun of(List<int[]> events, Map<String, Integer> regs) {
+    return new ThreadRun(events, regs);
+  }
+
   int size() {
     return typ.length;
   }

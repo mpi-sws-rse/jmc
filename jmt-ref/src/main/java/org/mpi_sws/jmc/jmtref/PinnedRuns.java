@@ -1,0 +1,467 @@
+package org.mpi_sws.jmc.jmtref;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.function.Consumer;
+
+/**
+ * Generates, by running the program, the consistent executions in which a given set of reads
+ * (the <em>pinned</em> reads) read given writes with given values and are the only reads whose
+ * source is not happens-before-earlier.
+ *
+ * <p>The generator schedules the volatile accesses one at a time; the schedule is the
+ * synchronization order. Between two volatile accesses a thread runs alone. A volatile read
+ * receives the value of the last volatile write of its location in the schedule. A plain read
+ * that is not pinned branches over the writes of its location that are maximal among its
+ * happens-before predecessors; these are known when the read runs, because happens-before enters
+ * a thread only at its volatile reads. A pinned read receives the value of its pin; whether the
+ * pinned write occurs, writes this value, and is not happens-before-related to the read is
+ * checked when the run is complete.
+ *
+ * <p>No value is guessed: the values come from the program and from the pins. Different
+ * schedules and different choices give different executions, so no execution is generated
+ * twice.
+ */
+final class PinnedRuns {
+
+  /** A pin: the key of the write read and the value read. */
+  record Pin(int source, int value) {}
+
+  private record Cont(List<Stmt> body, int idx, Cont next) {}
+
+  private static final class State {
+    int n = 1;
+    final int[] tid = new int[64];
+    final int[] typ = new int[64];
+    final int[] loc = new int[64];
+    final int[] rd = new int[64];
+    final int[] wr = new int[64];
+    final int[] rf = new int[64];
+    final int[] key = new int[64];
+    final boolean[] pinned = new boolean[64];
+    /** For each event, its happens-before predecessors (as events). */
+    final long[] pred = new long[64];
+    final int[] order = new int[64];
+    int orderLen;
+    Cont[] cont;
+    List<Map<String, Integer>> env = new ArrayList<>();
+    List<Map<String, Integer>> rank = new ArrayList<>();
+    int[] last;
+
+    State copy() {
+      State s = new State();
+      s.n = n;
+      for (int[][] pair : new int[][][] {
+        {tid, s.tid}, {typ, s.typ}, {loc, s.loc}, {rd, s.rd}, {wr, s.wr}, {rf, s.rf},
+        {key, s.key}, {order, s.order}
+      }) {
+        System.arraycopy(pair[0], 0, pair[1], 0, 64);
+      }
+      System.arraycopy(pinned, 0, s.pinned, 0, 64);
+      System.arraycopy(pred, 0, s.pred, 0, 64);
+      s.orderLen = orderLen;
+      s.cont = cont.clone();
+      s.last = last.clone();
+      for (int t = 0; t < env.size(); t++) {
+        s.env.add(new HashMap<>(env.get(t)));
+        s.rank.add(new HashMap<>(rank.get(t)));
+      }
+      return s;
+    }
+  }
+
+  private final Program program;
+  private final int omega;
+  private final Map<String, Integer> keys;
+  private final Map<Integer, Pin> pins;
+  private final int threads;
+  private final List<Exec> out = new ArrayList<>();
+  /** The number of complete runs, including those rejected by the final check of the pins. */
+  private long runs;
+
+  private PinnedRuns(Program program, int omega, Map<String, Integer> keys, Map<Integer, Pin> pins) {
+    this.program = program;
+    this.omega = omega;
+    this.keys = keys;
+    this.pins = pins;
+    this.threads = program.threads().size();
+  }
+
+  /**
+   * The executions of {@code program} that realize {@code pins}.
+   *
+   * @param keys the numbering of the keys; new keys are added
+   * @param pins for each pinned read (a key), its pin
+   * @param runs if not null, {@code runs[0]} is increased by the number of complete runs
+   */
+  static List<Exec> generate(
+      Program program, int omega, Map<String, Integer> keys, Map<Integer, Pin> pins, long[] runs) {
+    PinnedRuns g = new PinnedRuns(program, omega, keys, pins);
+    State s = new State();
+    s.tid[0] = -1;
+    s.typ[0] = ThreadRun.W;
+    s.loc[0] = -1;
+    s.rf[0] = -1;
+    s.cont = new Cont[g.threads];
+    s.last = new int[g.threads];
+    for (int t = 0; t < g.threads; t++) {
+      s.cont[t] = new Cont(program.threads().get(t), 0, null);
+      s.env.add(new HashMap<>());
+      s.rank.add(new HashMap<>());
+    }
+    g.start(s, 0);
+    if (runs != null) {
+      runs[0] += g.runs;
+    }
+    return g.out;
+  }
+
+  /** Runs the threads from {@code t} on up to their first volatile access, then schedules. */
+  private void start(State s, int t) {
+    if (t == threads) {
+      schedule(s);
+    } else {
+      runThread(s, t, s2 -> start(s2, t + 1));
+    }
+  }
+
+  /** Every thread is finished or stands before a volatile access: choose the next one. */
+  private void schedule(State s) {
+    boolean done = true;
+    for (int t = 0; t < threads; t++) {
+      if (s.cont[t] != null) {
+        done = false;
+        State s2 = s.copy();
+        syncStep(s2, t);
+        runThread(s2, t, this::schedule);
+      }
+    }
+    if (done) {
+      finish(s);
+    }
+  }
+
+  private Integer peekKey(State s, int t, int typ, int loc) {
+    String similar = t + ":" + typ + ":" + loc;
+    return keys.get(similar + ":" + s.rank.get(t).getOrDefault(similar, 0));
+  }
+
+  private int addEvent(State s, int t, int typ, int loc, int rd, int wr, int rf, boolean pinned) {
+    if (s.n > 62) {
+      throw new IllegalArgumentException("more than 63 events in one execution");
+    }
+    int e = s.n++;
+    String similar = t + ":" + typ + ":" + loc;
+    int k = s.rank.get(t).merge(similar, 1, Integer::sum) - 1;
+    s.key[e] = keys.computeIfAbsent(similar + ":" + k, x -> keys.size());
+    if (s.key[e] > 63) {
+      throw new IllegalArgumentException("more than 63 keys");
+    }
+    s.tid[e] = t;
+    s.typ[e] = typ;
+    s.loc[e] = loc;
+    s.rd[e] = rd;
+    s.wr[e] = wr;
+    s.rf[e] = rf;
+    s.pinned[e] = pinned;
+    s.pred[e] = s.pred[s.last[t]] | (1L << s.last[t]) | 1L;
+    s.last[t] = e;
+    return e;
+  }
+
+  private int initial(int loc) {
+    return Expr.norm(program.initial()[loc], omega);
+  }
+
+  /** Runs thread {@code t} up to its next volatile access or its end; branches at plain reads. */
+  private void runThread(State s, int t, Consumer<State> k) {
+    Cont c = s.cont[t];
+    Map<String, Integer> env = s.env.get(t);
+    Expr.Env lookup = (tid, reg) -> env.getOrDefault(reg, 0);
+    while (true) {
+      if (c == null) {
+        s.cont[t] = null;
+        k.accept(s);
+        return;
+      }
+      if (c.idx == c.body.size()) {
+        c = c.next;
+        continue;
+      }
+      Stmt st = c.body.get(c.idx);
+      Cont rest = new Cont(c.body, c.idx + 1, c.next);
+      if (st instanceof Stmt.Assign a) {
+        env.put(a.reg(), a.expr().eval(lookup, omega));
+        c = rest;
+      } else if (st instanceof Stmt.If f) {
+        boolean taken = f.cond().eval(lookup, omega) != 0;
+        c = new Cont(taken ? f.thenBranch() : f.elseBranch(), 0, rest);
+      } else if (st instanceof Stmt.Store w) {
+        if (program.isVolatile()[w.loc()]) {
+          s.cont[t] = c;
+          k.accept(s);
+          return;
+        }
+        addEvent(s, t, ThreadRun.W, w.loc(), 0, w.expr().eval(lookup, omega), -1, false);
+        c = rest;
+      } else {
+        boolean cax = st instanceof Stmt.Cax;
+        int loc = cax ? ((Stmt.Cax) st).loc() : ((Stmt.Load) st).loc();
+        if (program.isVolatile()[loc]) {
+          s.cont[t] = c;
+          k.accept(s);
+          return;
+        }
+        String reg = cax ? ((Stmt.Cax) st).reg() : ((Stmt.Load) st).reg();
+        int expected = cax ? ((Stmt.Cax) st).expected().eval(lookup, omega) : 0;
+        int update = cax ? ((Stmt.Cax) st).update().eval(lookup, omega) : 0;
+        // Options: {type, value, source event or -1 for a pinned read}.
+        List<int[]> options = new ArrayList<>();
+        long before = s.pred[s.last[t]] | (1L << s.last[t]) | 1L;
+        long writes = 0;
+        for (int w = 1; w < s.n; w++) {
+          if ((before & (1L << w)) != 0 && s.typ[w] != ThreadRun.R && s.loc[w] == loc) {
+            writes |= 1L << w;
+          }
+        }
+        List<int[]> justified = new ArrayList<>();
+        if (writes == 0) {
+          justified.add(new int[] {0, initial(loc)});
+        }
+        for (long m = writes; m != 0; m &= m - 1) {
+          int w = Long.numberOfTrailingZeros(m);
+          boolean maximal = true;
+          for (long m2 = writes; m2 != 0; m2 &= m2 - 1) {
+            maximal &= (s.pred[Long.numberOfTrailingZeros(m2)] & (1L << w)) == 0;
+          }
+          if (maximal) {
+            justified.add(new int[] {w, s.wr[w]});
+          }
+        }
+        for (int[] j : justified) {
+          int typ = cax && j[1] == expected ? ThreadRun.U : ThreadRun.R;
+          Integer key = peekKey(s, t, typ, loc);
+          if (key == null || !pins.containsKey(key)) {
+            options.add(new int[] {typ, j[1], j[0]});
+          }
+        }
+        for (int typ : cax ? new int[] {ThreadRun.R, ThreadRun.U} : new int[] {ThreadRun.R}) {
+          Integer key = peekKey(s, t, typ, loc);
+          Pin pin = key == null ? null : pins.get(key);
+          if (pin != null && (!cax || (typ == ThreadRun.U) == (pin.value() == expected))) {
+            options.add(new int[] {typ, pin.value(), -1});
+          }
+        }
+        for (int[] o : options) {
+          State s2 = s.copy();
+          s2.env.get(t).put(reg, o[1]);
+          addEvent(s2, t, o[0], loc, o[1], o[0] == ThreadRun.U ? update : 0, o[2], o[2] < 0);
+          s2.cont[t] = rest;
+          runThread(s2, t, k);
+        }
+        return;
+      }
+    }
+  }
+
+  /** Performs the volatile access thread {@code t} stands before. */
+  private void syncStep(State s, int t) {
+    Cont c = s.cont[t];
+    Map<String, Integer> env = s.env.get(t);
+    Expr.Env lookup = (tid, reg) -> env.getOrDefault(reg, 0);
+    Stmt st = c.body.get(c.idx);
+    int e;
+    if (st instanceof Stmt.Store w) {
+      e = addEvent(s, t, ThreadRun.W, w.loc(), 0, w.expr().eval(lookup, omega), -1, false);
+    } else {
+      boolean cax = st instanceof Stmt.Cax;
+      int loc = cax ? ((Stmt.Cax) st).loc() : ((Stmt.Load) st).loc();
+      String reg = cax ? ((Stmt.Cax) st).reg() : ((Stmt.Load) st).reg();
+      int expected = cax ? ((Stmt.Cax) st).expected().eval(lookup, omega) : 0;
+      int update = cax ? ((Stmt.Cax) st).update().eval(lookup, omega) : 0;
+      int src = 0;
+      long sync = 0;
+      for (int i = 0; i < s.orderLen; i++) {
+        int a = s.order[i];
+        if (s.typ[a] != ThreadRun.R && s.loc[a] == loc) {
+          src = a;
+          sync |= s.pred[a] | (1L << a);
+        }
+      }
+      int v = src == 0 ? initial(loc) : s.wr[src];
+      boolean isUpdate = cax && v == expected;
+      e = addEvent(s, t, isUpdate ? ThreadRun.U : ThreadRun.R, loc, v, isUpdate ? update : 0,
+          src, false);
+      s.pred[e] |= sync;
+      env.put(reg, v);
+    }
+    s.order[s.orderLen++] = e;
+    s.cont[t] = new Cont(c.body, c.idx + 1, c.next);
+  }
+
+  /** Checks the pins of a complete run and records the execution. */
+  private void finish(State s) {
+    runs++;
+    int n = s.n;
+    int[] eventOf = new int[64];
+    Arrays.fill(eventOf, -1);
+    int pinnedEvents = 0;
+    for (int e = 0; e < n; e++) {
+      eventOf[s.key[e]] = e;
+      if (s.pinned[e]) {
+        pinnedEvents++;
+      }
+    }
+    if (pinnedEvents != pins.size()) {
+      return;
+    }
+    for (int r = 1; r < n; r++) {
+      if (!s.pinned[r]) {
+        continue;
+      }
+      Pin pin = pins.get(s.key[r]);
+      int w = pin.source() < 0 || pin.source() > 63 ? -1 : eventOf[pin.source()];
+      if (w <= 0 || w == r || s.typ[w] == ThreadRun.R || s.loc[w] != s.loc[r]
+          || s.wr[w] != pin.value() || (s.pred[w] & (1L << r)) != 0
+          || (s.pred[r] & (1L << w)) != 0) {
+        return;
+      }
+      s.rf[r] = w;
+    }
+    long[] hb = new long[n];
+    long[] so = new long[n];
+    long[] sw = new long[n];
+    for (int y = 0; y < n; y++) {
+      for (long m = s.pred[y]; m != 0; m &= m - 1) {
+        hb[Long.numberOfTrailingZeros(m)] |= 1L << y;
+      }
+    }
+    for (int i = 0; i < s.orderLen; i++) {
+      int a = s.order[i];
+      for (int j = i + 1; j < s.orderLen; j++) {
+        int b = s.order[j];
+        so[a] |= 1L << b;
+        if (s.typ[a] != ThreadRun.R && s.typ[b] != ThreadRun.W && s.loc[a] == s.loc[b]) {
+          sw[a] |= 1L << b;
+        }
+      }
+    }
+    ThreadRun[] rs = new ThreadRun[threads];
+    for (int t = 0; t < threads; t++) {
+      List<int[]> events = new ArrayList<>();
+      for (int e = 1; e < n; e++) {
+        if (s.tid[e] == t) {
+          events.add(new int[] {s.typ[e], s.loc[e], s.rd[e], s.wr[e]});
+        }
+      }
+      rs[t] = ThreadRun.of(events, s.env.get(t));
+    }
+    out.add(new Exec(rs, Arrays.copyOf(s.key, n), Arrays.copyOf(s.tid, n),
+        Arrays.copyOf(s.typ, n), Arrays.copyOf(s.rf, n), Arrays.copyOf(s.rd, n),
+        Arrays.copyOf(s.wr, n), hb, so, sw));
+  }
+
+  /** The pins of an execution: its unjustified reads with their sources and values. */
+  static Map<Integer, Pin> pinsOf(Exec e) {
+    Map<Integer, Pin> pins = new TreeMap<>();
+    for (long m = e.unjustified; m != 0; m &= m - 1) {
+      int r = Long.numberOfTrailingZeros(m);
+      int ev = e.eventOf[r];
+      pins.put(r, new Pin(e.source[ev], e.valueRead[ev]));
+    }
+    return pins;
+  }
+
+  /** A description of an execution that identifies it among the executions of a program. */
+  static String signature(Exec e) {
+    StringBuilder sb = new StringBuilder();
+    for (long m = e.actions; m != 0; m &= m - 1) {
+      int k = Long.numberOfTrailingZeros(m);
+      int ev = e.eventOf[k];
+      long bit = 1L << k;
+      sb.append(k).append(':').append(e.source[ev]).append(':')
+          .append(k != 0 && (e.writes & bit) != 0 ? e.value[ev] : 0).append(':')
+          .append((e.reads & bit) != 0 ? e.valueRead[ev] : 0).append(':')
+          .append(e.so[ev]).append(':').append(e.hb[ev]).append(' ');
+    }
+    return sb.toString();
+  }
+
+  /**
+   * Entry point: {@code <programs> <first seed> [max accesses] ["volatile"]}. For every program
+   * and every set of pins of one of its executions, compares the generated executions with the
+   * executions of the reference enumeration that have these pins.
+   */
+  public static void main(String[] args) {
+    int programs = Integer.parseInt(args[0]);
+    long first = Long.parseLong(args[1]);
+    int maxAccesses = args.length > 2 ? Integer.parseInt(args[2]) : 6;
+    boolean mostlyVolatile = args.length > 3 && args[3].equals("volatile");
+    long done = 0;
+    long skipped = 0;
+    long executions = 0;
+    long pinSets = 0;
+    long generated = 0;
+    long missing = 0;
+    long extra = 0;
+    long twice = 0;
+    long[] runs = new long[1];
+    List<String> examples = new ArrayList<>();
+    for (long seed = first; seed < first + programs; seed++) {
+      Program program = RandomPrograms.generate(seed, maxAccesses, mostlyVolatile);
+      Map<String, Integer> keys = new HashMap<>();
+      List<Exec> all;
+      try {
+        all = Executions.enumerate(program, 4, keys);
+      } catch (IllegalArgumentException ex) {
+        skipped++;
+        continue;
+      }
+      done++;
+      executions += all.size();
+      Map<Map<Integer, Pin>, Set<String>> expected = new HashMap<>();
+      expected.put(new TreeMap<>(), new HashSet<>());
+      for (Exec e : all) {
+        expected.computeIfAbsent(pinsOf(e), p -> new HashSet<>()).add(signature(e));
+      }
+      for (Map.Entry<Map<Integer, Pin>, Set<String>> entry : expected.entrySet()) {
+        pinSets++;
+        Set<String> got = new HashSet<>();
+        for (Exec e : generate(program, 4, keys, entry.getKey(), runs)) {
+          generated++;
+          if (!got.add(signature(e))) {
+            twice++;
+          }
+        }
+        long before = missing + extra;
+        for (String sig : entry.getValue()) {
+          if (!got.contains(sig)) {
+            missing++;
+          }
+        }
+        for (String sig : got) {
+          if (!entry.getValue().contains(sig)) {
+            extra++;
+          }
+        }
+        if (missing + extra > before && examples.size() < 10) {
+          examples.add("seed " + seed + " pins " + entry.getKey());
+        }
+      }
+    }
+    System.out.println("programs: " + done + " (skipped: " + skipped + ")");
+    System.out.println("executions of the reference: " + executions);
+    System.out.println("sets of pins: " + pinSets);
+    System.out.println("generated executions: " + generated + " (complete runs: " + runs[0] + ")");
+    System.out.println("  generated twice: " + twice);
+    System.out.println("  of the reference, not generated: " + missing);
+    System.out.println("  generated, not of the reference: " + extra);
+    System.out.println("differences: " + examples);
+  }
+}

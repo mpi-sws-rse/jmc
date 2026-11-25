@@ -87,3 +87,11 @@ tasks.register<JavaExec>("lazyCheck") {
     args = (project.findProperty("args") as String? ?: "100 1").split(" ")
     maxHeapSize = "8g"
 }
+
+tasks.register<JavaExec>("pinnedRuns") {
+    description = "Generator of the executions that realize a set of pinned reads, against the reference enumeration: -Pargs=\"<programs> <first seed> [max accesses] [volatile]\""
+    classpath = sourceSets["main"].runtimeClasspath
+    mainClass.set("org.mpi_sws.jmc.jmtref.PinnedRuns")
+    args = (project.findProperty("args") as String? ?: "100 1").split(" ")
+    maxHeapSize = "8g"
+}

@@ -38,12 +38,13 @@ public final class Executions {
   private final int omega;
   private final int threads;
   private final int locs;
-  private final Map<String, Integer> keys = new HashMap<>();
+  private final Map<String, Integer> keys;
   private final List<Exec> all = new ArrayList<>();
   private List<List<ThreadRun>> runs;
   private List<Map<Long, int[]>> writersOf;
 
-  private Executions(Program program, int omega) {
+  private Executions(Program program, int omega, Map<String, Integer> keys) {
+    this.keys = keys;
     this.program = program;
     this.omega = omega;
     this.threads = program.threads().size();
@@ -58,7 +59,16 @@ public final class Executions {
    *     execution has more than 63 events
    */
   public static List<Exec> enumerate(Program program, int omega) {
-    Executions e = new Executions(program, omega);
+    return enumerate(program, omega, new HashMap<>());
+  }
+
+  /**
+   * As {@link #enumerate(Program, int)}; the numbering of the keys is written to {@code keys}
+   * (the name of a key is {@code thread:type:location:rank}), so that other generators of
+   * executions of the same program can use the same numbers.
+   */
+  static List<Exec> enumerate(Program program, int omega, Map<String, Integer> keys) {
+    Executions e = new Executions(program, omega, keys);
     e.computeRuns();
     e.join();
     return e.all;
