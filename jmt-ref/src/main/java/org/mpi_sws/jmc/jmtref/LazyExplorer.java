@@ -40,6 +40,12 @@ public final class LazyExplorer {
    */
   private static final boolean EXTEND = Boolean.getBoolean("jmtref.extend");
 
+  /**
+   * Whether a step is tried only between executions whose synchronization orders agree on the
+   * volatile accesses they have in common. Experiment: not known to be complete.
+   */
+  private static final boolean SAME_ORDER = Boolean.getBoolean("jmtref.sameOrder");
+
   private final Program program;
   private final Map<String, Integer> keys = new HashMap<>();
   private final List<Exec> execs = new ArrayList<>();
@@ -94,6 +100,23 @@ public final class LazyExplorer {
     return out;
   }
 
+  /** Whether the synchronization orders agree on the common actions (see SAME_ORDER). */
+  private boolean agree(int i, int j) {
+    if (!SAME_ORDER) {
+      return true;
+    }
+    Exec a = execs.get(i);
+    Exec b = execs.get(j);
+    long common = a.actions & b.actions;
+    for (long m = common; m != 0; m &= m - 1) {
+      int k = Long.numberOfTrailingZeros(m);
+      if ((a.soOf(k) & common) != (b.soOf(k) & common)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   private int locOf(int key) {
     for (Map.Entry<String, Integer> entry : keys.entrySet()) {
       if (entry.getValue() == key) {
@@ -136,7 +159,9 @@ public final class LazyExplorer {
       next.sort(Comparator.comparing(signatures::get));
       for (int i : next) {
         LazyCheck.Lazy t =
-            LazyCheck.step(search, execs, s, execs.get(i).unjustified & ~e.unjustified, i);
+            agree(s.exec(), i)
+                ? LazyCheck.step(search, execs, s, execs.get(i).unjustified & ~e.unjustified, i)
+                : null;
         if (t != null) {
           out.add(t);
         }
@@ -165,7 +190,7 @@ public final class LazyExplorer {
       }
       for (Map<Integer, PinnedRuns.Pin> pins : choices) {
         for (int i : generate(pins)) {
-          LazyCheck.Lazy t = LazyCheck.step(search, execs, s, batch, i);
+          LazyCheck.Lazy t = agree(s.exec(), i) ? LazyCheck.step(search, execs, s, batch, i) : null;
           if (t != null) {
             out.add(t);
           }
@@ -195,6 +220,9 @@ public final class LazyExplorer {
         }
       }
       for (int j : generate(fewerPins)) {
+        if (!agree(j, c.exec())) {
+          continue;
+        }
         for (int mask = 0; mask < (1 << n); mask++) {
           List<Integer> z = new ArrayList<>();
           for (int i = 0; i < n; i++) {
