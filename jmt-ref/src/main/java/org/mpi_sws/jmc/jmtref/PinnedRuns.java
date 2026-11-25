@@ -45,6 +45,11 @@ final class PinnedRuns {
     final int[] rf = new int[64];
     final int[] key = new int[64];
     final boolean[] pinned = new boolean[64];
+    /** For a read pinned by choice (not by the given pins): the key of its write, else -1. */
+    final int[] chosen = new int[64];
+    int chosenCount;
+    /** A committed write received a value different from the required one. */
+    boolean dead;
     /** For each event, its happens-before predecessors (as events). */
     final long[] pred = new long[64];
     final int[] order = new int[64];
@@ -59,13 +64,15 @@ final class PinnedRuns {
       s.n = n;
       for (int[][] pair : new int[][][] {
         {tid, s.tid}, {typ, s.typ}, {loc, s.loc}, {rd, s.rd}, {wr, s.wr}, {rf, s.rf},
-        {key, s.key}, {order, s.order}
+        {key, s.key}, {order, s.order}, {chosen, s.chosen}
       }) {
         System.arraycopy(pair[0], 0, pair[1], 0, 64);
       }
       System.arraycopy(pinned, 0, s.pinned, 0, 64);
       System.arraycopy(pred, 0, s.pred, 0, 64);
       s.orderLen = orderLen;
+      s.chosenCount = chosenCount;
+      s.dead = dead;
       s.cont = cont.clone();
       s.last = last.clone();
       for (int t = 0; t < env.size(); t++) {
@@ -82,6 +89,14 @@ final class PinnedRuns {
   private final Map<Integer, Pin> pins;
   private final int threads;
   private final List<Exec> out = new ArrayList<>();
+  /** Extension mode: the execution whose reads may be pinned by choice, or null. */
+  private Exec base;
+  /** Extension mode: the keys whose reads keep their sources and whose writes keep values. */
+  private long committed;
+  /** Extension mode: the greatest number of reads pinned by choice. */
+  private int maxChosen;
+  /** Extension mode: for each location, the non-initial writes of {@code base} (keys). */
+  private Map<Integer, List<Integer>> writesAt;
   /** The number of complete runs, including those rejected by the final check of the pins. */
   private long runs;
 
@@ -103,23 +118,58 @@ final class PinnedRuns {
   static List<Exec> generate(
       Program program, int omega, Map<String, Integer> keys, Map<Integer, Pin> pins, long[] runs) {
     PinnedRuns g = new PinnedRuns(program, omega, keys, pins);
+    g.begin();
+    if (runs != null) {
+      runs[0] += g.runs;
+    }
+    return g.out;
+  }
+
+  /**
+   * The <em>extensions</em> of an execution {@code base}: the executions in which the
+   * unjustified reads of {@code base} keep their sources and values, between 1 and
+   * {@code maxChosen} further reads of {@code base} outside {@code committed} are unjustified
+   * and read writes of {@code base} with the values these writes have in {@code base}, and
+   * every write in {@code committed} has its value of {@code base}. One search: a plain read
+   * branches over its justified sources and over the writes of {@code base} of its location;
+   * a run is abandoned when a committed write receives another value.
+   *
+   * @param locOf the location of each key
+   */
+  static List<Exec> extensions(
+      Program program, int omega, Map<String, Integer> keys, Exec base, long committed,
+      int maxChosen, int[] locOf, long[] runs) {
+    PinnedRuns g = new PinnedRuns(program, omega, keys, pinsOf(base));
+    g.base = base;
+    g.committed = committed;
+    g.maxChosen = maxChosen;
+    g.writesAt = new HashMap<>();
+    for (long m = base.writes & ~1L; m != 0; m &= m - 1) {
+      int k = Long.numberOfTrailingZeros(m);
+      g.writesAt.computeIfAbsent(locOf[k], x -> new ArrayList<>()).add(k);
+    }
+    g.begin();
+    if (runs != null) {
+      runs[0] += g.runs;
+    }
+    return g.out;
+  }
+
+  private void begin() {
     State s = new State();
     s.tid[0] = -1;
     s.typ[0] = ThreadRun.W;
     s.loc[0] = -1;
     s.rf[0] = -1;
-    s.cont = new Cont[g.threads];
-    s.last = new int[g.threads];
-    for (int t = 0; t < g.threads; t++) {
+    Arrays.fill(s.chosen, -1);
+    s.cont = new Cont[threads];
+    s.last = new int[threads];
+    for (int t = 0; t < threads; t++) {
       s.cont[t] = new Cont(program.threads().get(t), 0, null);
       s.env.add(new HashMap<>());
       s.rank.add(new HashMap<>());
     }
-    g.start(s, 0);
-    if (runs != null) {
-      runs[0] += g.runs;
-    }
-    return g.out;
+    start(s, 0);
   }
 
   /** Runs the threads from {@code t} on up to their first volatile access, then schedules. */
@@ -133,6 +183,9 @@ final class PinnedRuns {
 
   /** Every thread is finished or stands before a volatile access: choose the next one. */
   private void schedule(State s) {
+    if (s.dead) {
+      return;
+    }
     boolean done = true;
     for (int t = 0; t < threads; t++) {
       if (s.cont[t] != null) {
@@ -170,6 +223,11 @@ final class PinnedRuns {
     s.wr[e] = wr;
     s.rf[e] = rf;
     s.pinned[e] = pinned;
+    s.chosen[e] = -1;
+    if (base != null && typ != ThreadRun.R && (committed & (1L << s.key[e])) != 0
+        && (base.eventOf[s.key[e]] < 0 || base.value[base.eventOf[s.key[e]]] != wr)) {
+      s.dead = true;
+    }
     s.pred[e] = s.pred[s.last[t]] | (1L << s.last[t]) | 1L;
     s.last[t] = e;
     return e;
@@ -181,6 +239,9 @@ final class PinnedRuns {
 
   /** Runs thread {@code t} up to its next volatile access or its end; branches at plain reads. */
   private void runThread(State s, int t, Consumer<State> k) {
+    if (s.dead) {
+      return;
+    }
     Cont c = s.cont[t];
     Map<String, Integer> env = s.env.get(t);
     Expr.Env lookup = (tid, reg) -> env.getOrDefault(reg, 0);
@@ -258,10 +319,27 @@ final class PinnedRuns {
             options.add(new int[] {typ, pin.value(), -1});
           }
         }
+        // Extension mode: pin the read by choice to a write of the base execution.
+        if (base != null && s.chosenCount < maxChosen) {
+          for (int w : writesAt.getOrDefault(loc, List.of())) {
+            int v = base.value[base.eventOf[w]];
+            int typ = cax && v == expected ? ThreadRun.U : ThreadRun.R;
+            Integer key = peekKey(s, t, typ, loc);
+            if (key != null && key != w && !pins.containsKey(key)
+                && (base.reads & ~committed & (1L << key)) != 0) {
+              options.add(new int[] {typ, v, -2 - w});
+            }
+          }
+        }
         for (int[] o : options) {
           State s2 = s.copy();
           s2.env.get(t).put(reg, o[1]);
-          addEvent(s2, t, o[0], loc, o[1], o[0] == ThreadRun.U ? update : 0, o[2], o[2] < 0);
+          int e =
+              addEvent(s2, t, o[0], loc, o[1], o[0] == ThreadRun.U ? update : 0, o[2], o[2] < 0);
+          if (o[2] <= -2) {
+            s2.chosen[e] = -2 - o[2];
+            s2.chosenCount++;
+          }
           s2.cont[t] = rest;
           runThread(s2, t, k);
         }
@@ -318,14 +396,15 @@ final class PinnedRuns {
         pinnedEvents++;
       }
     }
-    if (pinnedEvents != pins.size()) {
+    if (s.dead || pinnedEvents != pins.size() + s.chosenCount
+        || base != null && s.chosenCount == 0) {
       return;
     }
     for (int r = 1; r < n; r++) {
       if (!s.pinned[r]) {
         continue;
       }
-      Pin pin = pins.get(s.key[r]);
+      Pin pin = s.chosen[r] >= 0 ? new Pin(s.chosen[r], s.rd[r]) : pins.get(s.key[r]);
       int w = pin.source() < 0 || pin.source() > 63 ? -1 : eventOf[pin.source()];
       if (w <= 0 || w == r || s.typ[w] == ThreadRun.R || s.loc[w] != s.loc[r]
           || s.wr[w] != pin.value() || (s.pred[w] & (1L << r)) != 0

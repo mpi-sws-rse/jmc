@@ -34,6 +34,12 @@ public final class LazyExplorer {
    */
   private static final boolean CACHE = Boolean.getBoolean("jmtref.cacheRuns");
 
+  /**
+   * Whether the successors of a state come from one search for the extensions of its
+   * execution, instead of one call of the generator for each batch and each choice of writes.
+   */
+  private static final boolean EXTEND = Boolean.getBoolean("jmtref.extend");
+
   private final Program program;
   private final Map<String, Integer> keys = new HashMap<>();
   private final List<Exec> execs = new ArrayList<>();
@@ -49,6 +55,8 @@ public final class LazyExplorer {
   private final Map<Map<Integer, PinnedRuns.Pin>, List<Integer>> generatedFor = new HashMap<>();
   /** The complete runs of the first call for each set of pins. */
   private long firstCallRuns;
+  /** The complete runs of the searches for extensions. */
+  private long extensionRuns;
 
   private LazyExplorer(Program program) {
     this.program = program;
@@ -111,6 +119,30 @@ public final class LazyExplorer {
   private List<LazyCheck.Lazy> successors(LazyCheck.Lazy s) {
     Exec e = execs.get(s.exec());
     List<LazyCheck.Lazy> out = new ArrayList<>();
+    if (EXTEND) {
+      generatorCalls++;
+      int[] locs = new int[64];
+      for (long m = e.actions; m != 0; m &= m - 1) {
+        locs[Long.numberOfTrailingZeros(m)] = locOf(Long.numberOfTrailingZeros(m));
+      }
+      long before = runs[0];
+      List<Integer> next = new ArrayList<>();
+      for (Exec x :
+          PinnedRuns.extensions(
+              program, 4, keys, e, LazyCheck.keys(e, s.obligations()), BATCH, locs, runs)) {
+        next.add(intern(x));
+      }
+      extensionRuns += runs[0] - before;
+      next.sort(Comparator.comparing(signatures::get));
+      for (int i : next) {
+        LazyCheck.Lazy t =
+            LazyCheck.step(search, execs, s, execs.get(i).unjustified & ~e.unjustified, i);
+        if (t != null) {
+          out.add(t);
+        }
+      }
+      return out;
+    }
     for (long batch : batches(e.reads & ~LazyCheck.keys(e, s.obligations()))) {
       List<Map<Integer, PinnedRuns.Pin>> choices = new ArrayList<>();
       choices.add(PinnedRuns.pinsOf(e));
@@ -282,6 +314,7 @@ public final class LazyExplorer {
     long[] completeRuns = new long[2];
     long[] pinSets = new long[2];
     long[] firstRuns = new long[2];
+    long[] extRuns = new long[2];
     long[] candidates = new long[2];
     long[] decisions = new long[2];
     long[] generated = new long[2];
@@ -335,6 +368,7 @@ public final class LazyExplorer {
       completeRuns[g] += x.runs[0];
       pinSets[g] += x.generatedFor.size();
       firstRuns[g] += x.firstCallRuns;
+      extRuns[g] += x.extensionRuns;
       candidates[g] += x.candidates;
       decisions[g] += x.reachable.size();
       generated[g] += x.execs.size();
@@ -366,6 +400,7 @@ public final class LazyExplorer {
           + completeRuns[g]);
       System.out.println("  distinct sets of pins asked for: " + pinSets[g]
           + ", complete runs of their first calls: " + firstRuns[g]);
+      System.out.println("  complete runs of the searches for extensions: " + extRuns[g]);
       System.out.println("  candidate predecessors tried: " + candidates[g]
           + ", reachability decisions: " + decisions[g]);
     }

@@ -101,6 +101,7 @@ tasks.register<JavaExec>("lazyExplorer") {
     classpath = sourceSets["main"].runtimeClasspath
     mainClass.set("org.mpi_sws.jmc.jmtref.LazyExplorer")
     systemProperty("jmtref.cacheRuns", (project.findProperty("cacheRuns") as String?) ?: "false")
+    systemProperty("jmtref.extend", (project.findProperty("extend") as String?) ?: "false")
     systemProperty("jmtref.batch", (project.findProperty("batch") as String?) ?: "2")
     args = (project.findProperty("args") as String? ?: "100 1").split(" ")
     maxHeapSize = "8g"
