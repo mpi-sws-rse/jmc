@@ -82,7 +82,20 @@ public final class LazyExplorer {
 
   /** The executions that realize the pins, as indices, ordered by their signatures. */
   private List<Integer> generate(Map<Integer, PinnedRuns.Pin> pins) {
+    return generate(pins, null);
+  }
+
+  /** As {@link #generate(Map)}; with SAME_ORDER, only schedules that agree with {@code like}. */
+  private List<Integer> generate(Map<Integer, PinnedRuns.Pin> pins, Exec like) {
     generatorCalls++;
+    if (SAME_ORDER && like != null) {
+      List<Integer> out = new ArrayList<>();
+      for (Exec e : PinnedRuns.generate(program, 4, keys, pins, like, runs)) {
+        out.add(intern(e));
+      }
+      out.sort(Comparator.comparing(signatures::get));
+      return out;
+    }
     List<Integer> known = generatedFor.get(pins);
     if (known != null && CACHE) {
       return known;
@@ -152,7 +165,8 @@ public final class LazyExplorer {
       List<Integer> next = new ArrayList<>();
       for (Exec x :
           PinnedRuns.extensions(
-              program, 4, keys, e, LazyCheck.keys(e, s.obligations()), BATCH, locs, runs)) {
+              program, 4, keys, e, LazyCheck.keys(e, s.obligations()), BATCH, locs, SAME_ORDER,
+              runs)) {
         next.add(intern(x));
       }
       extensionRuns += runs[0] - before;
@@ -189,7 +203,7 @@ public final class LazyExplorer {
         choices = more;
       }
       for (Map<Integer, PinnedRuns.Pin> pins : choices) {
-        for (int i : generate(pins)) {
+        for (int i : generate(pins, e)) {
           LazyCheck.Lazy t = agree(s.exec(), i) ? LazyCheck.step(search, execs, s, batch, i) : null;
           if (t != null) {
             out.add(t);
@@ -219,7 +233,7 @@ public final class LazyExplorer {
           fewer.add(o);
         }
       }
-      for (int j : generate(fewerPins)) {
+      for (int j : generate(fewerPins, next)) {
         if (!agree(j, c.exec())) {
           continue;
         }

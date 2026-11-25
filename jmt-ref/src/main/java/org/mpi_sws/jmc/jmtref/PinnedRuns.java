@@ -54,6 +54,8 @@ final class PinnedRuns {
     final long[] pred = new long[64];
     final int[] order = new int[64];
     int orderLen;
+    /** The keys of the scheduled volatile accesses. */
+    long scheduled;
     Cont[] cont;
     List<Map<String, Integer>> env = new ArrayList<>();
     List<Map<String, Integer>> rank = new ArrayList<>();
@@ -71,6 +73,7 @@ final class PinnedRuns {
       System.arraycopy(pinned, 0, s.pinned, 0, 64);
       System.arraycopy(pred, 0, s.pred, 0, 64);
       s.orderLen = orderLen;
+      s.scheduled = scheduled;
       s.chosenCount = chosenCount;
       s.dead = dead;
       s.cont = cont.clone();
@@ -97,6 +100,11 @@ final class PinnedRuns {
   private int maxChosen;
   /** Extension mode: for each location, the non-initial writes of {@code base} (keys). */
   private Map<Integer, List<Integer>> writesAt;
+  /**
+   * If not null: only schedules that agree with the synchronization order of this execution
+   * on the volatile accesses they have in common with it.
+   */
+  private Exec orderBase;
   /** The number of complete runs, including those rejected by the final check of the pins. */
   private long runs;
 
@@ -117,7 +125,19 @@ final class PinnedRuns {
    */
   static List<Exec> generate(
       Program program, int omega, Map<String, Integer> keys, Map<Integer, Pin> pins, long[] runs) {
+    return generate(program, omega, keys, pins, null, runs);
+  }
+
+  /**
+   * As {@link #generate(Program, int, Map, Map, long[])}, restricted to the executions whose
+   * synchronization order agrees with that of {@code orderBase} on the common volatile accesses
+   * (no restriction if it is null).
+   */
+  static List<Exec> generate(
+      Program program, int omega, Map<String, Integer> keys, Map<Integer, Pin> pins,
+      Exec orderBase, long[] runs) {
     PinnedRuns g = new PinnedRuns(program, omega, keys, pins);
+    g.orderBase = orderBase;
     g.begin();
     if (runs != null) {
       runs[0] += g.runs;
@@ -135,11 +155,14 @@ final class PinnedRuns {
    * a run is abandoned when a committed write receives another value.
    *
    * @param locOf the location of each key
+   * @param sameOrder whether only the extensions are wanted whose synchronization order
+   *     agrees with that of {@code base} on the common volatile accesses
    */
   static List<Exec> extensions(
       Program program, int omega, Map<String, Integer> keys, Exec base, long committed,
-      int maxChosen, int[] locOf, long[] runs) {
+      int maxChosen, int[] locOf, boolean sameOrder, long[] runs) {
     PinnedRuns g = new PinnedRuns(program, omega, keys, pinsOf(base));
+    g.orderBase = sameOrder ? base : null;
     g.base = base;
     g.committed = committed;
     g.maxChosen = maxChosen;
@@ -380,6 +403,10 @@ final class PinnedRuns {
       env.put(reg, v);
     }
     s.order[s.orderLen++] = e;
+    if (orderBase != null && (orderBase.soOf(s.key[e]) & s.scheduled) != 0) {
+      s.dead = true;
+    }
+    s.scheduled |= 1L << s.key[e];
     s.cont[t] = new Cont(c.body, c.idx + 1, c.next);
   }
 
