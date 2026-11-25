@@ -78,3 +78,12 @@ tasks.register<JavaExec>("readTreeExplorer") {
     args = (project.findProperty("args") as String? ?: "100 1").split(" ")
     maxHeapSize = "8g"
 }
+
+tasks.register<JavaExec>("lazyCheck") {
+    description = "Lazy stage paths against the reference search: -Pargs=\"<programs> <first seed> [max accesses] [max states] [volatile]\""
+    classpath = sourceSets["main"].runtimeClasspath
+    mainClass.set("org.mpi_sws.jmc.jmtref.LazyCheck")
+    systemProperty("jmtref.batch", (project.findProperty("batch") as String?) ?: "2")
+    args = (project.findProperty("args") as String? ?: "100 1").split(" ")
+    maxHeapSize = "8g"
+}
