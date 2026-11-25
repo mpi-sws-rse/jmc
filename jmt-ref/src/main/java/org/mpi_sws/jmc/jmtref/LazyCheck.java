@@ -12,13 +12,15 @@ import java.util.TreeSet;
  *
  * <p>A <em>lazy state</em> is an execution with one <em>obligation</em> for each of its
  * unjustified reads (a write, or the initialization event) and a set of frozen edges. Its commit
- * set holds the initialization event, the unjustified reads, their sources and their
- * obligations; it stands for the stage state whose two commit sets are this set.
+ * set is the least set that holds the initialization event, the unjustified reads, their
+ * obligations, and the source of each of its reads; it stands for the stage state whose two
+ * commit sets are this set.
  *
  * <p>A <em>lazy step</em> chooses a batch of reads outside the commit set and an execution in
  * which exactly these reads become unjustified. The obligation of a read of the batch is its
  * source in the old execution. The step commits the sources of the batch in the old and in the
- * new execution, then the batch, then changes the execution: three steps of stage states.
+ * new execution (with the sources of their reads, sources first), then the batch, then changes
+ * the execution: three steps of stage states if no source is an update of a plain location.
  *
  * <p>The experiment compares the executions of the lazy states reachable from the initial states
  * with the valid executions of the reference search, and counts the candidate predecessors of
@@ -44,13 +46,28 @@ public final class LazyCheck {
   /** The commit set of a lazy state. */
   static long keys(Exec e, List<Integer> obligations) {
     long k = 1L | e.unjustified;
-    for (long m = e.unjustified; m != 0; m &= m - 1) {
-      k |= 1L << e.source[e.eventOf[Long.numberOfTrailingZeros(m)]];
-    }
     for (int o : obligations) {
       k |= 1L << (o % 64);
     }
-    return k;
+    return closure(e, k);
+  }
+
+  /**
+   * The least set that contains {@code k} and the source of each of its reads. Without updates
+   * of plain locations this adds the sources of the unjustified reads only; with them, a
+   * source or an obligation may be an update, which is a read with a source of its own.
+   */
+  static long closure(Exec e, long k) {
+    while (true) {
+      long more = k;
+      for (long m = k & e.reads; m != 0; m &= m - 1) {
+        more |= 1L << e.source[e.eventOf[Long.numberOfTrailingZeros(m)]];
+      }
+      if (more == k) {
+        return k;
+      }
+      k = more;
+    }
   }
 
   /** The subsets of {@code keys} with 1 to {@code BATCH} elements, as bit masks. */
@@ -91,28 +108,54 @@ public final class LazyCheck {
     if ((sources & ~e.actions) != 0) {
       return null;
     }
-    long k1 = k | sources;
+    long k1 = closure(e, k | sources);
     long k2 = k1 | batch;
-    StageSearch.State s0 = new StageSearch.State(s.exec(), k, k, s.frozen());
-    StageSearch.State a =
-        new StageSearch.State(s.exec(), k, k1, with(s.frozen(), e.frozen(k1)));
+    StageSearch.State a = new StageSearch.State(s.exec(), k, k, s.frozen());
+    if (!search.isStage(a)) {
+      return null;
+    }
+    // Commit the new keys of k1 in layers: a read is committed after its source. Without
+    // updates of plain locations there is one layer.
+    long done = k;
+    do {
+      long layer = 0;
+      for (long m = k1 & ~done; m != 0; m &= m - 1) {
+        int x = Long.numberOfTrailingZeros(m);
+        if ((e.reads & (1L << x)) == 0 || (done & (1L << e.source[e.eventOf[x]])) != 0) {
+          layer |= 1L << x;
+        }
+      }
+      if (layer == 0 && done != k1) {
+        return null;
+      }
+      StageSearch.State a2 =
+          new StageSearch.State(
+              s.exec(), done, done | layer, with(a.frozen(), e.frozen(done | layer)));
+      if (!search.isStep(a, a2)) {
+        return null;
+      }
+      a = a2;
+      done |= layer;
+    } while (done != k1);
     StageSearch.State b =
         new StageSearch.State(s.exec(), k1, k2, with(a.frozen(), e.frozen(k2)));
     StageSearch.State c = new StageSearch.State(i, k2, k2, with(b.frozen(), next.frozen(k2)));
-    if (!search.isStage(s0) || !search.isStep(s0, a) || !search.isStep(a, b)
-        || !search.isStep(b, c)) {
+    if (!search.isStep(a, b) || !search.isStep(b, c)) {
       return null;
     }
     return new Lazy(i, List.copyOf(obligations), c.frozen());
   }
 
-  /** Entry point: {@code <programs> <first seed> [max accesses] [max states] ["volatile"]}. */
+  /**
+   * Entry point: {@code <programs> <first seed> [max accesses] [max states] [mode]}, with the
+   * modes of {@link RandomPrograms#generate(long, int, String)}.
+   */
   public static void main(String[] args) {
     int programs = Integer.parseInt(args[0]);
     long first = Long.parseLong(args[1]);
     int maxAccesses = args.length > 2 ? Integer.parseInt(args[2]) : 6;
     int maxStates = args.length > 3 ? Integer.parseInt(args[3]) : 100_000;
-    boolean mostlyVolatile = args.length > 4 && args[4].equals("volatile");
+    String mode = args.length > 4 ? args[4] : null;
     String[] group = {"without synchronization actions", "with synchronization actions"};
     int[] complete = new int[2];
     long[] valid = new long[2];
@@ -130,7 +173,7 @@ public final class LazyCheck {
     long[] severalExecutions = new long[2];
     List<String> examples = new ArrayList<>();
     for (long seed = first; seed < first + programs; seed++) {
-      Program program = RandomPrograms.generate(seed, maxAccesses, mostlyVolatile);
+      Program program = RandomPrograms.generate(seed, maxAccesses, mode);
       List<Exec> all = Executions.enumerate(program, 4);
       StageSearch search = new StageSearch(all, maxStates);
       if (!search.run()) {

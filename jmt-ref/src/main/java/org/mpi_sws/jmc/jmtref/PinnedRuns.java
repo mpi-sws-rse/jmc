@@ -394,7 +394,8 @@ final class PinnedRuns {
   }
 
   /**
-   * Entry point: {@code <programs> <first seed> [max accesses] ["volatile"]}. For every program
+   * Entry point: {@code <programs> <first seed> [max accesses] [mode]}, with the modes of
+   * {@link RandomPrograms#generate(long, int, String)}. For every program
    * and every set of pins of one of its executions, compares the generated executions with the
    * executions of the reference enumeration that have these pins.
    */
@@ -402,7 +403,7 @@ final class PinnedRuns {
     int programs = Integer.parseInt(args[0]);
     long first = Long.parseLong(args[1]);
     int maxAccesses = args.length > 2 ? Integer.parseInt(args[2]) : 6;
-    boolean mostlyVolatile = args.length > 3 && args[3].equals("volatile");
+    String mode = args.length > 3 ? args[3] : null;
     long done = 0;
     long skipped = 0;
     long executions = 0;
@@ -414,7 +415,7 @@ final class PinnedRuns {
     long[] runs = new long[1];
     List<String> examples = new ArrayList<>();
     for (long seed = first; seed < first + programs; seed++) {
-      Program program = RandomPrograms.generate(seed, maxAccesses, mostlyVolatile);
+      Program program = RandomPrograms.generate(seed, maxAccesses, mode);
       Map<String, Integer> keys = new HashMap<>();
       List<Exec> all;
       try {

@@ -20,11 +20,14 @@ public final class RandomPrograms {
   private boolean[] isVolatile;
 
   private final boolean mostlyVolatile;
+  private final boolean plainUpdates;
 
-  private RandomPrograms(Random rnd, int maxAccesses, boolean mostlyVolatile) {
+  private RandomPrograms(
+      Random rnd, int maxAccesses, boolean mostlyVolatile, boolean plainUpdates) {
     this.rnd = rnd;
     this.maxAccesses = maxAccesses;
     this.mostlyVolatile = mostlyVolatile;
+    this.plainUpdates = plainUpdates;
   }
 
   /** Generates the program determined by {@code seed}. */
@@ -38,7 +41,19 @@ public final class RandomPrograms {
    * synchronization order more often.
    */
   public static Program generate(long seed, int maxAccesses, boolean mostlyVolatile) {
-    return new RandomPrograms(new Random(seed), maxAccesses, mostlyVolatile)
+    return new RandomPrograms(new Random(seed), maxAccesses, mostlyVolatile, false)
+        .program("random-" + seed);
+  }
+
+  /**
+   * As {@link #generate(long, int)} for the mode {@code null}; the mode {@code "volatile"} is
+   * {@link #generate(long, int, boolean)} with mostly volatile locations; in the mode
+   * {@code "updates"} compare-and-exchange is twice as frequent and also placed on plain
+   * locations.
+   */
+  public static Program generate(long seed, int maxAccesses, String mode) {
+    return new RandomPrograms(
+            new Random(seed), maxAccesses, "volatile".equals(mode), "updates".equals(mode))
         .program("random-" + seed);
   }
 
@@ -92,7 +107,7 @@ public final class RandomPrograms {
       regs.add(reg);
       return new Stmt.Load(reg, loc);
     }
-    if (kind == 9 && isVolatile[loc]) {
+    if (kind == 9 && isVolatile[loc] || plainUpdates && kind >= 8) {
       String reg = "r" + nextReg++;
       Stmt s = new Stmt.Cax(reg, loc, Expr.konst(rnd.nextInt(2)), value(regs));
       regs.add(reg);

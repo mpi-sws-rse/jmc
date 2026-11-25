@@ -189,13 +189,34 @@ public final class LazyExplorer {
     }
   }
 
-  /** Entry point: {@code <programs> <first seed> [max accesses] [max states] ["volatile"]}. */
+  /**
+   * {@code r = z} in one thread, {@code z = 5; s = cax(z, 5, 1)} in another, {@code z} plain.
+   * In the execution with {@code r = 1} the read reads the update, and the update reads the
+   * write of 5, which is neither a source nor an obligation of an unjustified read.
+   */
+  static Program updateAsSource() {
+    List<Stmt> first = List.of(new Stmt.Load("r", 0));
+    List<Stmt> second =
+        List.of(
+            new Stmt.Store(0, Expr.konst(5)),
+            new Stmt.Cax("s", 0, Expr.konst(5), Expr.konst(1)));
+    return new Program(
+        "update-as-source", List.of(first, second), List.of("z"), new boolean[] {false},
+        new int[] {0}, null, false);
+  }
+
+  /**
+   * Entry point: {@code <programs> <first seed> [max accesses] [max states] [mode]} with the
+   * modes of {@link RandomPrograms#generate(long, int, String)}, or {@code example} for the
+   * program {@link #updateAsSource}.
+   */
   public static void main(String[] args) {
-    int programs = Integer.parseInt(args[0]);
-    long first = Long.parseLong(args[1]);
+    boolean example = args[0].equals("example");
+    int programs = example ? 1 : Integer.parseInt(args[0]);
+    long first = example ? 0 : Long.parseLong(args[1]);
     int maxAccesses = args.length > 2 ? Integer.parseInt(args[2]) : 6;
     int maxStates = args.length > 3 ? Integer.parseInt(args[3]) : 100_000;
-    boolean mostlyVolatile = args.length > 4 && args[4].equals("volatile");
+    String mode = args.length > 4 ? args[4] : null;
     String[] group = {"without synchronization actions", "with synchronization actions"};
     int[] complete = new int[2];
     long[] valid = new long[2];
@@ -213,7 +234,8 @@ public final class LazyExplorer {
     long[] all2 = new long[2];
     List<String> examples = new ArrayList<>();
     for (long seed = first; seed < first + programs; seed++) {
-      Program program = RandomPrograms.generate(seed, maxAccesses, mostlyVolatile);
+      Program program =
+          example ? updateAsSource() : RandomPrograms.generate(seed, maxAccesses, mode);
       List<Exec> all = Executions.enumerate(program, 4);
       StageSearch reference = new StageSearch(all, maxStates);
       if (!reference.run()) {
