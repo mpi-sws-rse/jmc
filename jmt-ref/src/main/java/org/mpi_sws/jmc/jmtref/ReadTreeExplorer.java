@@ -489,6 +489,51 @@ public final class ReadTreeExplorer {
 
   /** Entry point: {@code <programs> <first seed> [max accesses] [max states]}, or example. */
   public static void main(String[] args) {
+    if (args[0].equals("litmus")) {
+      // One line per litmus file: the explorer against the reference search.
+      for (int i = 1; i < args.length; i++) {
+        String name = args[i].substring(args[i].lastIndexOf('/') + 1);
+        try {
+          Program program =
+              Litmus.parse(java.nio.file.Files.readString(java.nio.file.Path.of(args[i])));
+          List<Exec> all = Executions.enumerate(program, 4);
+          boolean sync = false;
+          for (Exec e : all) {
+            for (long[] rel : new long[][] {e.so, e.sw}) {
+              for (long m : rel) {
+                sync |= m != 0;
+              }
+            }
+          }
+          if (sync) {
+            System.out.println(name + ": skipped, synchronization actions");
+            continue;
+          }
+          StageSearch search = new StageSearch(all, 5_000_000);
+          if (!search.run()) {
+            System.out.println(name + ": skipped, reference search incomplete");
+            continue;
+          }
+          Set<String> validSet = new HashSet<>();
+          for (StageSearch.State st : search.reachable()) {
+            validSet.add(signature(all.get(st.exec())));
+          }
+          ReadTreeExplorer explorer = new ReadTreeExplorer(program, 4);
+          explorer.explore(explorer.run(new TreeMap<>(), new TreeMap<>()));
+          Set<String> seen = new HashSet<>(explorer.visited);
+          long miss = validSet.stream().filter(v -> !seen.contains(v)).count();
+          long extra = seen.stream().filter(v -> !validSet.contains(v)).count();
+          System.out.println(name + ": executions " + all.size() + ", valid " + validSet.size()
+              + ", visited " + explorer.visited.size() + ", twice "
+              + (explorer.visited.size() - seen.size()) + ", missing " + miss + ", not valid "
+              + extra + ", candidates " + explorer.attempts + ", decisions "
+              + explorer.decisions + (miss + extra > 0 ? "  DIFFERENT" : ""));
+        } catch (RuntimeException | java.io.IOException ex) {
+          System.out.println(name + ": skipped, " + ex);
+        }
+      }
+      return;
+    }
     if (args[0].equals("example")) {
       example(args.length > 1 && args[1].equals("simultaneous")
           ? simultaneousReads() : changedDefaultSource());
