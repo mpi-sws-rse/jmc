@@ -28,6 +28,12 @@ public final class LazyExplorer {
 
   private static final int BATCH = Integer.getInteger("jmtref.batch", 2);
 
+  /**
+   * Whether the generated executions of a set of pins are kept and reused. The counts of the
+   * entry point do not depend on it, only the running time does.
+   */
+  private static final boolean CACHE = Boolean.getBoolean("jmtref.cacheRuns");
+
   private final Program program;
   private final Map<String, Integer> keys = new HashMap<>();
   private final List<Exec> execs = new ArrayList<>();
@@ -39,6 +45,10 @@ public final class LazyExplorer {
   private final long[] runs = new long[1];
   private long candidates;
   private long generatorCalls;
+  /** The generated executions of each set of pins asked for so far (measurement only). */
+  private final Map<Map<Integer, PinnedRuns.Pin>, List<Integer>> generatedFor = new HashMap<>();
+  /** The complete runs of the first call for each set of pins. */
+  private long firstCallRuns;
 
   private LazyExplorer(Program program) {
     this.program = program;
@@ -59,11 +69,20 @@ public final class LazyExplorer {
   /** The executions that realize the pins, as indices, ordered by their signatures. */
   private List<Integer> generate(Map<Integer, PinnedRuns.Pin> pins) {
     generatorCalls++;
+    List<Integer> known = generatedFor.get(pins);
+    if (known != null && CACHE) {
+      return known;
+    }
+    long before = runs[0];
     List<Integer> out = new ArrayList<>();
     for (Exec e : PinnedRuns.generate(program, 4, keys, pins, runs)) {
       out.add(intern(e));
     }
     out.sort(Comparator.comparing(signatures::get));
+    if (known == null) {
+      firstCallRuns += runs[0] - before;
+      generatedFor.put(new TreeMap<>(pins), out);
+    }
     return out;
   }
 
@@ -228,6 +247,8 @@ public final class LazyExplorer {
     long[] withFrozen = new long[2];
     long[] calls = new long[2];
     long[] completeRuns = new long[2];
+    long[] pinSets = new long[2];
+    long[] firstRuns = new long[2];
     long[] candidates = new long[2];
     long[] decisions = new long[2];
     long[] generated = new long[2];
@@ -276,6 +297,8 @@ public final class LazyExplorer {
       states[g] += x.visited.size();
       calls[g] += x.generatorCalls;
       completeRuns[g] += x.runs[0];
+      pinSets[g] += x.generatedFor.size();
+      firstRuns[g] += x.firstCallRuns;
       candidates[g] += x.candidates;
       decisions[g] += x.reachable.size();
       generated[g] += x.execs.size();
@@ -305,6 +328,8 @@ public final class LazyExplorer {
       System.out.println("  distinct executions generated: " + generated[g]);
       System.out.println("  calls of the generator: " + calls[g] + ", complete runs: "
           + completeRuns[g]);
+      System.out.println("  distinct sets of pins asked for: " + pinSets[g]
+          + ", complete runs of their first calls: " + firstRuns[g]);
       System.out.println("  candidate predecessors tried: " + candidates[g]
           + ", reachability decisions: " + decisions[g]);
     }
