@@ -225,16 +225,49 @@ public final class LazyExplorer {
   }
 
   /**
+   * {@code r1 = x; r2 = y; r3 = w; z = ((r1 == r2) + (r2 == r3) == 2)} in one thread,
+   * {@code s = z; x = s; y = s; w = s} in another, all locations plain. In the execution in
+   * which every read receives 1, the reads r1, r2, r3 become unjustified in the same step: with
+   * one or two of them reading 1 the committed write of z would write 0.
+   */
+  static Program threeSimultaneousReads() {
+    Expr both =
+        Expr.bin(
+            Expr.Op.EQ,
+            Expr.bin(
+                Expr.Op.ADD,
+                Expr.bin(Expr.Op.EQ, Expr.reg("r1"), Expr.reg("r2")),
+                Expr.bin(Expr.Op.EQ, Expr.reg("r2"), Expr.reg("r3"))),
+            Expr.konst(2));
+    List<Stmt> first =
+        List.of(
+            new Stmt.Load("r1", 0),
+            new Stmt.Load("r2", 1),
+            new Stmt.Load("r3", 2),
+            new Stmt.Store(3, both));
+    List<Stmt> second =
+        List.of(
+            new Stmt.Load("s", 3),
+            new Stmt.Store(0, Expr.reg("s")),
+            new Stmt.Store(1, Expr.reg("s")),
+            new Stmt.Store(2, Expr.reg("s")));
+    return new Program(
+        "three-simultaneous-reads", List.of(first, second), List.of("x", "y", "w", "z"),
+        new boolean[4], new int[4], null, false);
+  }
+
+  /**
    * Entry point: {@code <programs> <first seed> [max accesses] [max states] [mode]} with the
    * modes of {@link RandomPrograms#generate(long, int, String)}, or {@code example} for the
-   * program {@link #updateAsSource}.
+   * program {@link #updateAsSource}, {@code example three} for
+   * {@link #threeSimultaneousReads}.
    */
   public static void main(String[] args) {
     boolean example = args[0].equals("example");
     int programs = example ? 1 : Integer.parseInt(args[0]);
     long first = example ? 0 : Long.parseLong(args[1]);
-    int maxAccesses = args.length > 2 ? Integer.parseInt(args[2]) : 6;
-    int maxStates = args.length > 3 ? Integer.parseInt(args[3]) : 100_000;
+    int maxAccesses = !example && args.length > 2 ? Integer.parseInt(args[2]) : 6;
+    int maxStates = !example && args.length > 3 ? Integer.parseInt(args[3]) : 100_000;
     String mode = args.length > 4 ? args[4] : null;
     String[] group = {"without synchronization actions", "with synchronization actions"};
     int[] complete = new int[2];
@@ -256,7 +289,10 @@ public final class LazyExplorer {
     List<String> examples = new ArrayList<>();
     for (long seed = first; seed < first + programs; seed++) {
       Program program =
-          example ? updateAsSource() : RandomPrograms.generate(seed, maxAccesses, mode);
+          example
+              ? (args.length > 1 && args[1].equals("three") ? threeSimultaneousReads()
+                  : updateAsSource())
+              : RandomPrograms.generate(seed, maxAccesses, mode);
       List<Exec> all = Executions.enumerate(program, 4);
       StageSearch reference = new StageSearch(all, maxStates);
       if (!reference.run()) {
