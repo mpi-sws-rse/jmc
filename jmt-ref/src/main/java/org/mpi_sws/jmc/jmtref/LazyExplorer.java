@@ -46,6 +46,13 @@ public final class LazyExplorer {
    */
   private static final boolean SAME_ORDER = Boolean.getBoolean("jmtref.sameOrder");
 
+  /**
+   * Weaker restriction (property value {@code sw}): the executions agree on the
+   * synchronizes-with edges between common actions; the order of two volatile writes may differ.
+   * Applied after generation only.
+   */
+  private static final boolean SAME_SW = "sw".equals(System.getProperty("jmtref.sameOrder"));
+
   private final Program program;
   private final Map<String, Integer> keys = new HashMap<>();
   private final List<Exec> execs = new ArrayList<>();
@@ -115,12 +122,21 @@ public final class LazyExplorer {
 
   /** Whether the synchronization orders agree on the common actions (see SAME_ORDER). */
   private boolean agree(int i, int j) {
-    if (!SAME_ORDER) {
+    if (!SAME_ORDER && !SAME_SW) {
       return true;
     }
     Exec a = execs.get(i);
     Exec b = execs.get(j);
     long common = a.actions & b.actions;
+    if (SAME_SW) {
+      for (long m = common; m != 0; m &= m - 1) {
+        int k = Long.numberOfTrailingZeros(m);
+        if ((a.sw[a.eventOf[k]] & common) != (b.sw[b.eventOf[k]] & common)) {
+          return false;
+        }
+      }
+      return true;
+    }
     for (long m = common; m != 0; m &= m - 1) {
       int k = Long.numberOfTrailingZeros(m);
       if ((a.soOf(k) & common) != (b.soOf(k) & common)) {
@@ -331,6 +347,28 @@ public final class LazyExplorer {
   }
 
   /**
+   * {@code vol = 5}, {@code vol = 0}, {@code v = vol; r = x; y = v + r} and
+   * {@code t = y; x = t} in four threads, {@code vol} volatile. Target: {@code vol = 5} before
+   * {@code vol = 0} before the read of {@code vol}, so {@code v = 0}, with {@code r = 5},
+   * {@code y = 5}, {@code t = 5}. The write of y gets the value 5 first with the two volatile
+   * writes in the other order ({@code v = 5}, {@code r = 0}); so the synchronization order of
+   * two volatile writes changes along every path to the target.
+   */
+  static Program changedOrder() {
+    List<Stmt> a2 = List.of(new Stmt.Store(0, Expr.konst(5)));
+    List<Stmt> a1 = List.of(new Stmt.Store(0, Expr.konst(0)));
+    List<Stmt> second =
+        List.of(
+            new Stmt.Load("v", 0),
+            new Stmt.Load("r", 1),
+            new Stmt.Store(2, Expr.bin(Expr.Op.ADD, Expr.reg("v"), Expr.reg("r"))));
+    List<Stmt> third = List.of(new Stmt.Load("t", 2), new Stmt.Store(1, Expr.reg("t")));
+    return new Program(
+        "changed-order", List.of(a2, a1, second, third), List.of("vol", "x", "y"),
+        new boolean[] {true, false, false}, new int[3], null, false);
+  }
+
+  /**
    * Entry point: {@code <programs> <first seed> [max accesses] [max states] [mode]} with the
    * modes of {@link RandomPrograms#generate(long, int, String)}, or {@code example} for the
    * program {@link #updateAsSource}, {@code example three} for
@@ -366,6 +404,7 @@ public final class LazyExplorer {
       Program program =
           example
               ? (args.length > 1 && args[1].equals("three") ? threeSimultaneousReads()
+                  : args.length > 1 && args[1].equals("order") ? changedOrder()
                   : updateAsSource())
               : RandomPrograms.generate(seed, maxAccesses, mode);
       List<Exec> all = Executions.enumerate(program, 4);
