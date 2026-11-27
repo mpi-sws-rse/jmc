@@ -105,6 +105,11 @@ final class PinnedRuns {
    * on the volatile accesses they have in common with it.
    */
   private Exec orderBase;
+  /**
+   * If true, {@code orderBase} restricts less: a volatile read that is an action of it may
+   * follow a volatile write that is an action of it only if the two synchronize in it.
+   */
+  private boolean edgesOnly;
   /** The number of complete runs, including those rejected by the final check of the pins. */
   private long runs;
 
@@ -125,18 +130,21 @@ final class PinnedRuns {
    */
   static List<Exec> generate(
       Program program, int omega, Map<String, Integer> keys, Map<Integer, Pin> pins, long[] runs) {
-    return generate(program, omega, keys, pins, null, runs);
+    return generate(program, omega, keys, pins, null, false, runs);
   }
 
   /**
    * As {@link #generate(Program, int, Map, Map, long[])}, restricted to the executions whose
    * synchronization order agrees with that of {@code orderBase} on the common volatile accesses
-   * (no restriction if it is null).
+   * (no restriction if it is null); with {@code edgesOnly}, restricted less: a common volatile
+   * read follows a common volatile write of its location only if they synchronize in
+   * {@code orderBase}.
    */
   static List<Exec> generate(
       Program program, int omega, Map<String, Integer> keys, Map<Integer, Pin> pins,
-      Exec orderBase, long[] runs) {
+      Exec orderBase, boolean edgesOnly, long[] runs) {
     PinnedRuns g = new PinnedRuns(program, omega, keys, pins);
+    g.edgesOnly = edgesOnly;
     g.orderBase = orderBase;
     g.begin();
     if (runs != null) {
@@ -160,9 +168,10 @@ final class PinnedRuns {
    */
   static List<Exec> extensions(
       Program program, int omega, Map<String, Integer> keys, Exec base, long committed,
-      int maxChosen, int[] locOf, boolean sameOrder, long[] runs) {
+      int maxChosen, int[] locOf, boolean sameOrder, boolean edgesOnly, long[] runs) {
     PinnedRuns g = new PinnedRuns(program, omega, keys, pinsOf(base));
-    g.orderBase = sameOrder ? base : null;
+    g.edgesOnly = edgesOnly;
+    g.orderBase = sameOrder || edgesOnly ? base : null;
     g.base = base;
     g.committed = committed;
     g.maxChosen = maxChosen;
@@ -403,8 +412,18 @@ final class PinnedRuns {
       env.put(reg, v);
     }
     s.order[s.orderLen++] = e;
-    if (orderBase != null && (orderBase.soOf(s.key[e]) & s.scheduled) != 0) {
+    if (orderBase != null && !edgesOnly && (orderBase.soOf(s.key[e]) & s.scheduled) != 0) {
       s.dead = true;
+    }
+    if (orderBase != null && edgesOnly && s.typ[e] != ThreadRun.W
+        && orderBase.eventOf[s.key[e]] >= 0) {
+      for (int i = 0; i < s.orderLen - 1; i++) {
+        int a = s.order[i];
+        if (s.typ[a] != ThreadRun.R && s.loc[a] == s.loc[e] && orderBase.eventOf[s.key[a]] >= 0
+            && !orderBase.isSw(s.key[a], s.key[e])) {
+          s.dead = true;
+        }
+      }
     }
     s.scheduled |= 1L << s.key[e];
     s.cont[t] = new Cont(c.body, c.idx + 1, c.next);

@@ -49,7 +49,8 @@ public final class LazyExplorer {
   /**
    * Weaker restriction (property value {@code sw}): the executions agree on the
    * synchronizes-with edges between common actions; the order of two volatile writes may differ.
-   * Applied after generation only.
+   * The generator abandons a run when a common volatile read follows a common volatile write
+   * that does not synchronize with it; the remaining cases are filtered after generation.
    */
   private static final boolean SAME_SW = "sw".equals(System.getProperty("jmtref.sameOrder"));
 
@@ -95,9 +96,9 @@ public final class LazyExplorer {
   /** As {@link #generate(Map)}; with SAME_ORDER, only schedules that agree with {@code like}. */
   private List<Integer> generate(Map<Integer, PinnedRuns.Pin> pins, Exec like) {
     generatorCalls++;
-    if (SAME_ORDER && like != null) {
+    if ((SAME_ORDER || SAME_SW) && like != null) {
       List<Integer> out = new ArrayList<>();
-      for (Exec e : PinnedRuns.generate(program, 4, keys, pins, like, runs)) {
+      for (Exec e : PinnedRuns.generate(program, 4, keys, pins, like, SAME_SW, runs)) {
         out.add(intern(e));
       }
       out.sort(Comparator.comparing(signatures::get));
@@ -182,7 +183,7 @@ public final class LazyExplorer {
       for (Exec x :
           PinnedRuns.extensions(
               program, 4, keys, e, LazyCheck.keys(e, s.obligations()), BATCH, locs, SAME_ORDER,
-              runs)) {
+              SAME_SW, runs)) {
         next.add(intern(x));
       }
       extensionRuns += runs[0] - before;
