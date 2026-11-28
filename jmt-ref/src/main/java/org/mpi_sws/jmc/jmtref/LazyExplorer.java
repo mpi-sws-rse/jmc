@@ -71,6 +71,9 @@ public final class LazyExplorer {
   private long firstCallRuns;
   /** The complete runs of the searches for extensions. */
   private long extensionRuns;
+  /** The executions reported: one entry for each visited state that is canonical. */
+  private final List<Integer> reports = new ArrayList<>();
+  private long canonicityCandidates;
 
   private LazyExplorer(Program program) {
     this.program = program;
@@ -284,8 +287,90 @@ public final class LazyExplorer {
     return known;
   }
 
+  private static int compare(List<Integer> a, List<Integer> b) {
+    for (int i = 0; i < Math.min(a.size(), b.size()); i++) {
+      if (!a.get(i).equals(b.get(i))) {
+        return Integer.compare(a.get(i), b.get(i));
+      }
+    }
+    return Integer.compare(a.size(), b.size());
+  }
+
+  /**
+   * Whether {@code s} is the least reachable lazy state with its execution, in the order that
+   * compares the obligations and then the frozen edges. The other lazy states with this
+   * execution are enumerated: an obligation of a read is the initialization event or a write
+   * of its location, and the frozen edges are a set of synchronizes-with edges.
+   */
+  private boolean isCanonical(LazyCheck.Lazy s) {
+    Exec e = execs.get(s.exec());
+    if (e.unjustified == 0) {
+      return true;
+    }
+    List<List<Integer>> obligations = new ArrayList<>();
+    obligations.add(new ArrayList<>());
+    for (long m = e.unjustified; m != 0; m &= m - 1) {
+      int r = Long.numberOfTrailingZeros(m);
+      int loc = locOf(r);
+      List<List<Integer>> more = new ArrayList<>();
+      for (long w = e.writes; w != 0; w &= w - 1) {
+        int k = Long.numberOfTrailingZeros(w);
+        if (k == r || k != 0 && locOf(k) != loc) {
+          continue;
+        }
+        for (List<Integer> o : obligations) {
+          List<Integer> o2 = new ArrayList<>(o);
+          o2.add(64 * r + k);
+          more.add(o2);
+        }
+      }
+      obligations = more;
+    }
+    // Frozen edges are synchronizes-with edges of the execution (they may come from earlier
+    // executions of the path, so they need not be sufficient edges of this one).
+    List<Integer> all = new ArrayList<>();
+    for (long m = e.actions; m != 0; m &= m - 1) {
+      int x = Long.numberOfTrailingZeros(m);
+      for (long m2 = e.sw[e.eventOf[x]]; m2 != 0; m2 &= m2 - 1) {
+        all.add(64 * x + Long.numberOfTrailingZeros(m2));
+      }
+    }
+    java.util.Collections.sort(all);
+    int n = all.size();
+    if (n > 20) {
+      throw new IllegalStateException("more than 20 synchronization edges");
+    }
+    int[] edges = all.stream().mapToInt(Integer::intValue).toArray();
+    for (List<Integer> o : obligations) {
+      java.util.Collections.sort(o);
+      int c = compare(o, s.obligations());
+      if (c > 0) {
+        continue;
+      }
+      for (int mask = 0; mask < (1 << n); mask++) {
+        List<Integer> z = new ArrayList<>();
+        for (int i = 0; i < n; i++) {
+          if ((mask & (1 << i)) != 0) {
+            z.add(edges[i]);
+          }
+        }
+        if (c == 0 && compare(z, s.frozen()) >= 0) {
+          continue;
+        }
+        canonicityCandidates++;
+        if (isReachable(new LazyCheck.Lazy(s.exec(), List.copyOf(o), List.copyOf(z)))) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
   private void explore(LazyCheck.Lazy s) {
     visited.add(s);
+    if (isCanonical(s)) {
+      reports.add(s.exec());
+    }
     for (LazyCheck.Lazy t : successors(s)) {
       if (s.equals(parent(t))) {
         explore(t);
@@ -396,6 +481,9 @@ public final class LazyExplorer {
     long[] pinSets = new long[2];
     long[] firstRuns = new long[2];
     long[] extRuns = new long[2];
+    long[] reportCount = new long[2];
+    long[] reportedTwice = new long[2];
+    long[] canonicity = new long[2];
     long[] candidates = new long[2];
     long[] decisions = new long[2];
     long[] generated = new long[2];
@@ -451,6 +539,9 @@ public final class LazyExplorer {
       pinSets[g] += x.generatedFor.size();
       firstRuns[g] += x.firstCallRuns;
       extRuns[g] += x.extensionRuns;
+      reportCount[g] += x.reports.size();
+      reportedTwice[g] += x.reports.size() - new HashSet<>(x.reports).size();
+      canonicity[g] += x.canonicityCandidates;
       candidates[g] += x.candidates;
       decisions[g] += x.reachable.size();
       generated[g] += x.execs.size();
@@ -483,6 +574,9 @@ public final class LazyExplorer {
       System.out.println("  distinct sets of pins asked for: " + pinSets[g]
           + ", complete runs of their first calls: " + firstRuns[g]);
       System.out.println("  complete runs of the searches for extensions: " + extRuns[g]);
+      System.out.println("  reports (canonical states): " + reportCount[g] + ", executions"
+          + " reported twice: " + reportedTwice[g] + ", states tried for canonicity: "
+          + canonicity[g]);
       System.out.println("  candidate predecessors tried: " + candidates[g]
           + ", reachability decisions: " + decisions[g]);
     }
