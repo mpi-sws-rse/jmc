@@ -45,12 +45,12 @@ class SplitWeffTest {
      * cases (every complete A3 or r_ss K 1 run of the base gave exactly these): every complete run must equal
      * them. The A3 fingerprint and items digest cover the program identity and typed graph encodings, which
      * carry the fixture's class name; they were re-derived when the fixtures moved to {@code mp.fixtures}, with
-     * the summaries digest unchanged.
+     * the summaries digest unchanged, and again when the fingerprint layout version became {@code j8-fp-3}.
      */
     static final String BASE_A3 = "dc=30 db=0 ran=30 bi=0 summaries=05feb1587d2cd50a247113b6fda67c7d"
-            + " fingerprint=9bed5e60c2ab4b39 itemsDigest=6771a4ac3dd6aa9089f0053284f68f0a";
-    static final String BASE_RSS = "dc=3 db=0 ran=3 bi=0 summaries=- fingerprint=ea3394eba0690e5d"
-            + " itemsDigest=f10f902a04f31e5df039c5f272186c48";
+            + " fingerprint=112c8575476093ea itemsDigest=e7990c107205d9468b9a0628bffb220c";
+    static final String BASE_RSS = "dc=3 db=0 ran=3 bi=0 summaries=- fingerprint=8bb5ed70f82d66e9"
+            + " itemsDigest=1aa3f30537e5c9c1e3bc0200991a6a37";
 
     /** One run's set-up and observations. */
     static final class H {

@@ -59,8 +59,9 @@ class J1GoldenExtraTest {
         });
     }
 
-    static final String SPAWN_BEFORE_JOIN = "{\"statuses\":{\"a\":\"done\",\"b\":\"done\"},\"words\":{\"a\":[{\"r\":null}],"
-            + "\"b\":[{\"r\":null}]},\"counts\":[0,0]}";
+    /** Two receives of ⊥: not in the words. */
+    static final String SPAWN_BEFORE_JOIN = "{\"statuses\":{\"a\":\"done\",\"b\":\"done\"},\"words\":{\"a\":[],"
+            + "\"b\":[]},\"counts\":[]}";
 
     @Test
     void m2_golden_spawnBeforeJoin() throws Exception {
@@ -71,9 +72,9 @@ class J1GoldenExtraTest {
 
     @Test
     void m2_detects_spawnBeforeJoin_mutatedLine() {
-        J1GoldenTest.mutant("M2 spawn before join, mutated line", () -> {
+        J1GoldenTest.mutant("M2 spawn before join, mutated line (⊥ written as an observation)", () -> {
             J1GoldenTest.Run r = J1GoldenTest.run(new SpawnBeforeJoin(), 100, SEED);
-            J1GoldenTest.assertLines(J1GoldenTest.set(SPAWN_BEFORE_JOIN.replace("[0,0]", "[0,1]")), r, 100);
+            J1GoldenTest.assertLines(J1GoldenTest.set(SPAWN_BEFORE_JOIN.replace("\"a\":[],", "\"a\":[{\"r\":null}],")), r, 100);
         });
     }
 

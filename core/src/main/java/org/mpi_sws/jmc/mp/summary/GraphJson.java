@@ -24,13 +24,19 @@ import java.util.Set;
  * {@code chooseBoolean}, index 0 is true); {@code {"e":"TJOIN","child":c}}; {@code {"e":"END"}},
  * {@code {"e":"BLK"}}, or {@code {"e":"ERROR","msg":m}} last. {@code V} is the summary encoding of the
  * value; a value the encoder refuses is {@code {"opaque":<toString>}}, allowed only for a send that no
- * visible thread performs or reads.
+ * visible thread performs or reads. A send or receive marked invisible ends with
+ * {@code ,"hidden":true}; no member otherwise.
  *
  * <p>Pure: no I/O, no runtime.
  */
 public final class GraphJson {
 
     private GraphJson() {}
+
+    /** The {@code ,"hidden":true} member of an invisible send or receive, else nothing. */
+    private static String hidden(MpLabel label) {
+        return label.hidden() ? ",\"hidden\":true" : "";
+    }
 
     /**
      * The {@code threads} array of the graph.
@@ -130,16 +136,16 @@ public final class GraphJson {
                         MpValueEncoder.quote(o, String.valueOf(s.value()));
                         v = o.append('}').toString();
                     }
-                    sb.append(v).append('}');
+                    sb.append(v).append(hidden(s)).append('}');
                 } else if (last instanceof MpLabel.Recv r) {
                     sb.append("{\"e\":\"RECV\",\"mode\":\"").append(r.blocking() ? "block" : "try")
                             .append("\",\"rf\":");
                     Optional<EventKey> rf = g.rf(e.key());
                     if (rf.isPresent()) {
                         sb.append('[').append(tidOf.get(rf.get().tid())).append(',').append(kOf.get(rf.get()))
-                                .append("]}");
+                                .append(']').append(hidden(r)).append('}');
                     } else if (g.readsBottom(e.key())) {
-                        sb.append("null}");
+                        sb.append("null").append(hidden(r)).append('}');
                     } else {
                         throw new IllegalArgumentException(
                                 "receive " + e.key() + " reads neither a send nor ⊥; not a complete graph");

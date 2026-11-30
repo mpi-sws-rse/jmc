@@ -18,13 +18,48 @@ package org.mpi_sws.jmc.mp.events;
 public sealed interface MpLabel {
 
     /**
+     * Whether this event is marked invisible: a send or receive whose call passed
+     * {@code Visibility.INVISIBLE}. A hidden event is not in any word of the summary; it still
+     * orders events causally. Other labels are never hidden.
+     *
+     * @return {@code true} for an invisible send or receive
+     */
+    default boolean hidden() {
+        return false;
+    }
+
+    /**
      * {@code S^M(t, v)}: a send of {@code value} to {@code dst} under {@code model}.
      *
      * @param model the communication model
      * @param dst the destination process
      * @param value the message
+     * @param annotation the visibility the call gave the send ({@link Annotation#DEFAULT} for the
+     *     plain {@code Channel.send})
      */
-    record Send(CommunicationModel model, Tid dst, MpMessage value) implements MpLabel {}
+    record Send(CommunicationModel model, Tid dst, MpMessage value, Annotation annotation) implements MpLabel {
+
+        /** Checks the annotation. */
+        public Send {
+            java.util.Objects.requireNonNull(annotation, "annotation");
+        }
+
+        /**
+         * An unannotated send.
+         *
+         * @param model the communication model
+         * @param dst the destination process
+         * @param value the message
+         */
+        public Send(CommunicationModel model, Tid dst, MpMessage value) {
+            this(model, dst, value, Annotation.DEFAULT);
+        }
+
+        @Override
+        public boolean hidden() {
+            return annotation == Annotation.INVISIBLE;
+        }
+    }
 
     /**
      * {@code R^{M,β}(vals)}: a receive under {@code model}; {@code blocking} is the attribute
@@ -33,8 +68,30 @@ public sealed interface MpLabel {
      *
      * @param model the communication model
      * @param blocking whether the receive blocks when nothing is deliverable
+     * @param annotation the visibility the call gave the receive, fixed before it reads
      */
-    record Recv(CommunicationModel model, boolean blocking) implements MpLabel {}
+    record Recv(CommunicationModel model, boolean blocking, Annotation annotation) implements MpLabel {
+
+        /** Checks the annotation. */
+        public Recv {
+            java.util.Objects.requireNonNull(annotation, "annotation");
+        }
+
+        /**
+         * An unannotated receive.
+         *
+         * @param model the communication model
+         * @param blocking whether the receive blocks when nothing is deliverable
+         */
+        public Recv(CommunicationModel model, boolean blocking) {
+            this(model, blocking, Annotation.DEFAULT);
+        }
+
+        @Override
+        public boolean hidden() {
+            return annotation == Annotation.INVISIBLE;
+        }
+    }
 
     /**
      * {@code ND^S(v)}: a nondeterministic choice among {@code optionCount} options, of which the

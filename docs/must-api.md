@@ -47,6 +47,15 @@ Optional<MpMessage> r = Channel.tryRecv(M);           // non-blocking
   wrappers notify under `CD`, so `must` refuses monitors too). `mp-random` supports all four, and monitors.
 - **`tryRecv`** returns `Optional.empty()` for "nothing received", and the strategy may choose that outcome *even when
   a message is pending*: an empty `tryRecv` is a behaviour, not a failure. Must explores the empty outcome first.
+  An empty `tryRecv` is not an observation: it is not in the exported word (it stays in witnesses).
+- **Per-event visibility.** Every send and receive has a twin taking a `Visibility` after the model:
+  `Channel.send(M, Visibility.INVISIBLE, dst, msg)`, `Channel.recv(M, Visibility.INVISIBLE, Ack.class)`, and so on.
+  An `INVISIBLE` event is left out of the exported words, on any process; the causal counts still go through it, so a
+  visible thread can relay through hidden hops and export only its wire events. `VISIBLE` is allowed only on a
+  declared visible role (an export or online run fails otherwise; a counting run, which has no roles, does not
+  check) and observes the same as the plain call. Visibility changes nothing
+  in the exploration, is fixed by the call before a receive reads, and must be the same when an event is replayed
+  (a change is reported as nondeterminism). Graph files mark a hidden event with `"hidden":true`.
 - **Guards** must be pure and deterministic, read only their argument and captured locals or final fields, never call
   the JMC API (not even `MpProcess.self()`; capture the id before the receive) and never throw. A guard that throws
   fails the receiver.

@@ -1,5 +1,6 @@
 package org.mpi_sws.jmc.strategies.must.split;
 
+import org.mpi_sws.jmc.mp.events.Annotation;
 import org.mpi_sws.jmc.mp.events.EventKey;
 import org.mpi_sws.jmc.mp.events.MpLabel;
 import org.mpi_sws.jmc.mp.events.Tid;
@@ -42,7 +43,9 @@ import java.util.function.LongFunction;
  * <p>Anything else ({@code null}, other numeric wrappers, arrays, sets, non-record classes) is
  * refused with an {@link IllegalArgumentException} that names the outermost record (the message
  * class) and the field path to the refused value, as {@code MpValueEncoder} does. Labels: {@code send(model, dst
- * name, value)}, {@code recv(model, blocking)}, {@code nondet(optionCount, chosen)}, {@code
+ * name, value)}, {@code recv(model, blocking)} (each with a last
+ * field, the annotation's constant name, when it is not {@code DEFAULT}: a program without annotations encodes as
+ * before), {@code nondet(optionCount, chosen)}, {@code
  * block()}; an {@code Error} label is refused. An event is {@code K(name, index)}.
  *
  * <p>For example, the label {@code send(P2P, m/0, Deposit(m/1, 100))} of a record {@code
@@ -205,9 +208,16 @@ public final class TypedGraphEncoding {
      */
     public static String label(MpLabel label, LongFunction<String> names) {
         if (label instanceof MpLabel.Send s) {
+            if (s.annotation() != Annotation.DEFAULT) {
+                return composite("send", s.model().name(), name(s.dst().raw(), names), value(s.value(), names),
+                        s.annotation().name());
+            }
             return composite("send", s.model().name(), name(s.dst().raw(), names), value(s.value(), names));
         }
         if (label instanceof MpLabel.Recv r) {
+            if (r.annotation() != Annotation.DEFAULT) {
+                return composite("recv", r.model().name(), Boolean.toString(r.blocking()), r.annotation().name());
+            }
             return composite("recv", r.model().name(), Boolean.toString(r.blocking()));
         }
         if (label instanceof MpLabel.Nondet n) {

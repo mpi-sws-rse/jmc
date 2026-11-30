@@ -54,7 +54,7 @@ class WitnessFormatTest {
         int i = WitnessSupport.parse(t.get(0)).iteration();
         assertEquals(lines(
                 "uncovered summary (iteration " + i + "): {\"statuses\":{\"c\":\"done\",\"srv\":\"done\"},\"words\":{\"c\":"
-                        + "[{\"s\":{\"t\":\"A\",\"f\":[1]}}],\"srv\":[{\"r\":null}]},\"counts\":[0,0],\"n\":1}",
+                        + "[{\"s\":{\"t\":\"A\",\"f\":[1]}}],\"srv\":[]},\"counts\":[0],\"n\":1}",
                 "thread \"main\"[tid=0]:",
                 "\t(0, 0): BEGIN",
                 "\t(0, 1): TCREATE(1:\"srv\")",

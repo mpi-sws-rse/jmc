@@ -1723,6 +1723,12 @@ public final class MpLauncher {
         }
     }
 
+    /** Whether an event's {@code hidden} member is the literal {@code true}, its only allowed value. */
+    private static boolean isTrue(JsonObject e) {
+        JsonElement h = e.get("hidden");
+        return h.isJsonPrimitive() && h.getAsJsonPrimitive().isBoolean() && h.getAsBoolean();
+    }
+
     private static boolean keysAre(JsonObject o, String... keys) {
         return new ArrayList<>(o.keySet()).equals(List.of(keys));
     }
@@ -1937,8 +1943,11 @@ public final class MpLauncher {
                 boolean shape = switch (kind) {
                     case "BEGIN", "END", "BLK" -> keysAre(e, "e");
                     case "TCREATE", "TJOIN" -> keysAre(e, "e", "child") && isInt(e.get("child"));
-                    case "SEND" -> keysAre(e, "e", "to", "v") && isInt(e.get("to"));
-                    case "RECV" -> keysAre(e, "e", "mode", "rf") && isString(e.get("mode"))
+                    case "SEND" -> (keysAre(e, "e", "to", "v") || keysAre(e, "e", "to", "v", "hidden") && isTrue(e))
+                            && isInt(e.get("to"));
+                    case "RECV" -> (keysAre(e, "e", "mode", "rf")
+                            || keysAre(e, "e", "mode", "rf", "hidden") && isTrue(e))
+                            && isString(e.get("mode"))
                             && Set.of("block", "try").contains(e.get("mode").getAsString())
                             && nullOr(e.get("rf"), x -> x.isJsonArray() && x.getAsJsonArray().size() == 2
                             && isInt(x.getAsJsonArray().get(0)) && isInt(x.getAsJsonArray().get(1)));

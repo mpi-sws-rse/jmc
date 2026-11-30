@@ -383,8 +383,9 @@ class MpLauncherExportTest {
         mutant("M3 control", () -> checkUnawaited(J1 + "AwaitAllNormal", 2));
     }
 
-    private static final String AB_NB = "{\"statuses\":{\"a\":\"done\",\"b\":\"done\"},\"words\":{\"a\":[{\"r\":null}],"
-            + "\"b\":[{\"r\":null}]},\"counts\":[0,0],\"n\":";
+    /** Two receives of ⊥: not in the words. */
+    private static final String AB_NB = "{\"statuses\":{\"a\":\"done\",\"b\":\"done\"},\"words\":{\"a\":[],"
+            + "\"b\":[]},\"counts\":[],\"n\":";
 
     @Test
     void m3_awaitAllFailing_assertionReachesChecker() throws Exception {
