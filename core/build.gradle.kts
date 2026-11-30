@@ -93,6 +93,25 @@ tasks.test {
     useJUnitPlatform()
 }
 
+// The Must API's tests with process bodies on virtual threads (-Djmc.mp.virtualThreads=true) and one carrier
+// thread. Needs a JDK 21 or later, given as -Pjdk21=<its home>; not part of `check`.
+tasks.register<Test>("testVirtualThreads") {
+    description = "Runs the api.mp tests with process bodies on virtual threads (needs -Pjdk21=<JDK 21 home>)."
+    group = "verification"
+    useJUnitPlatform()
+    testClassesDirs = sourceSets.test.get().output.classesDirs
+    classpath = sourceSets.test.get().runtimeClasspath
+    filter.includeTestsMatching("org.mpi_sws.jmc.api.mp.*")
+    val jdk21 = providers.gradleProperty("jdk21")
+    onlyIf("needs -Pjdk21") { jdk21.isPresent }
+    if (jdk21.isPresent) {
+        executable = "${jdk21.get()}/bin/java"
+    }
+    systemProperty("jmc.mp.virtualThreads", "true")
+    systemProperty("jdk.virtualThreadScheduler.parallelism", "1")
+    systemProperty("jdk.virtualThreadScheduler.maxPoolSize", "1")
+}
+
 publishing {
     publications {
         create<MavenPublication>("maven") {

@@ -363,6 +363,282 @@ class MpStaleLifecycleTest {
                 "a process calling runMain must fail the run: " + o);
     }
 
+    /**
+     * The current process comes from the package's own mapping, set by the harness, not from the thread's class:
+     * inside a process body it is that process, on main it is none, before the process starts and after it ends
+     * too. Derived: main sees {@code null} before, after the spawn and after the await (four entries, the body's
+     * and main's second in either order); the body sees its own
+     * {@code MpThread} (the same object as {@code Thread.currentThread()} on today's platform threads). On platform
+     * threads both lookups agree, so this test does not tell the mapping from the class test; the nested case below
+     * checks that the mapping is restored, not cleared, when a nested harness ends.
+     */
+    @Test
+    void current_isTheProcessInItsBody_noneOnMain() {
+        List<String> seen = java.util.Collections.synchronizedList(new ArrayList<>());
+        Outcome o = await(start("mapping-current", 1, 7L, () -> {
+            seen.add("main-before " + (MpThread.current() == null));
+            MpProcess.Handle p = MpProcess.spawn("p", () -> {
+                MpThread c = MpThread.current();
+                System.out.println("mapping: mode: virtual threads " + MpThread.virtualThreads() + ", body on "
+                        + Thread.currentThread() + ", JDK " + Runtime.version().feature());
+                seen.add("body " + (c != null && c.runningThread() == Thread.currentThread() && "p".equals(c.role())
+                        && isVirtual(Thread.currentThread()) == MpThread.virtualThreads()));
+            });
+            seen.add("main-spawned " + (MpThread.current() == null));
+            p.await();
+            seen.add("main-after " + (MpThread.current() == null));
+        }), 60);
+        System.out.println("mapping: current " + o + " " + seen);
+        assertTrue(o.failure() == null, "the run must pass: " + o);
+        // the body's entry and main's second one may come in either order
+        assertEquals(java.util.Set.of("main-before true", "main-spawned true", "body true", "main-after true"),
+                java.util.Set.copyOf(seen));
+        assertEquals(4, seen.size());
+    }
+
+    /** {@code Thread.isVirtual()}, false on a JDK without it. */
+    static boolean isVirtual(Thread t) {
+        try {
+            return (Boolean) Thread.class.getMethod("isVirtual").invoke(t);
+        } catch (ReflectiveOperationException e) {
+            return false;
+        }
+    }
+
+    /**
+     * An await returns only after the thread that ran the process has ended, in either mode: the process records
+     * its own {@code MpThread}, and once main's await returns, its running thread is {@code TERMINATED} (with
+     * virtual threads: the virtual thread, not the never-started {@code MpThread} object, whose state stays {@code
+     * NEW}). Three processes, each awaited, over 20 iterations.
+     */
+    @Test
+    void await_returnsAfterTheRunningThreadEnded() {
+        List<String> seen = java.util.Collections.synchronizedList(new ArrayList<>());
+        Outcome o = await(start("mapping-await-ended", 20, 7L, () -> {
+            for (int i = 0; i < 3; i++) {
+                java.util.concurrent.atomic.AtomicReference<MpThread> self = new java.util.concurrent.atomic.AtomicReference<>();
+                MpProcess.Handle p = MpProcess.spawn("p" + i, () -> self.set(MpThread.current()));
+                p.await();
+                Thread running = self.get().runningThread();
+                if (running.getState() != Thread.State.TERMINATED
+                        || (MpThread.virtualThreads() && (running == self.get() || !isVirtual(running)))) {
+                    seen.add("p" + i + " running " + running + " " + running.getState());
+                }
+            }
+        }), 120);
+        System.out.println("mapping: await-ended " + o + " " + seen);
+        assertTrue(o.failure() == null, "the run must pass: " + o);
+        assertEquals(List.of(), seen);
+    }
+
+    record Go(int v) implements MpMessage {}
+
+    /**
+     * A joiner that holds a shared {@code MpThread} can join it while its starter is still inside {@code start()};
+     * the join must still wait for the thread that ran the process. Main creates {@code t}, hands it to {@code j} (a
+     * {@code Go} message) and starts it; {@code j} joins {@code t}. Two test hooks open the window:
+     * <ul>
+     *   <li>with the flag, main is held right after the virtual thread starts, where a publication after the start
+     *       would still be pending, until {@code j}'s join returned (at most 200 ms);
+     *   <li>{@code t}'s thread, once its harness returned, stays alive until {@code j}'s join returned (at most
+     *       200 ms).
+     * </ul>
+     * Derived: a join that waits for the running thread returns only after that thread ended, so right after it
+     * returns, {@code t.runningThread()} is TERMINATED (with the flag, a virtual thread, not {@code t} itself). A join
+     * that found no published thread (it joined the never-started {@code t} and returned at once) sees the running
+     * thread still alive. With the flag, at least one of the 100 iterations must have {@code j} enter the join while
+     * main is held, or the window was not opened.
+     */
+    @Test
+    void sharedProcess_joinWhileTheStarterIsInsideStart_waitsForTheRunningThread() {
+        List<String> bad = java.util.Collections.synchronizedList(new ArrayList<>());
+        java.util.concurrent.atomic.AtomicInteger exposed = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.concurrent.atomic.AtomicReference<CountDownLatch> returned = new java.util.concurrent.atomic.AtomicReference<>();
+        java.util.concurrent.atomic.AtomicBoolean held = new java.util.concurrent.atomic.AtomicBoolean();
+        MpThread.afterVirtualStartForTesting = () -> {
+            CountDownLatch l = returned.get();
+            if (l != null) {
+                held.set(true);
+                try {
+                    l.await(200, TimeUnit.MILLISECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                } finally {
+                    held.set(false);
+                }
+            }
+        };
+        MpThread.afterHarnessForTesting = () -> {
+            MpThread self = MpThread.current();
+            CountDownLatch l = returned.get();
+            if (l != null && self != null && "t".equals(self.role())) {
+                try {
+                    l.await(200, TimeUnit.MILLISECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        };
+        try {
+            Outcome o = await(start("mapping-shared-join", 100, 11L, () -> {
+                CountDownLatch l = new CountDownLatch(1);
+                returned.set(l);
+                java.util.concurrent.atomic.AtomicReference<MpThread> shared = new java.util.concurrent.atomic.AtomicReference<>();
+                MpProcess.Handle j = MpProcess.spawn("j", () -> {
+                    Channel.recv(M, Go.class);
+                    MpThread t = shared.get();
+                    if (held.get()) {
+                        exposed.incrementAndGet();
+                    }
+                    try {
+                        t.join1();
+                    } catch (InterruptedException e) {
+                        throw new IllegalStateException(e);
+                    }
+                    Thread running = t.runningThread();
+                    Thread.State state = running.getState();
+                    l.countDown();
+                    if (state != Thread.State.TERMINATED
+                            || (MpThread.virtualThreads() && (running == t || !isVirtual(running)))) {
+                        bad.add("running " + running + " " + state);
+                    }
+                });
+                MpThread t = new MpThread(() -> {}, "t");
+                shared.set(t);
+                Channel.send(M, j.tid(), new Go(1));
+                t.start();
+                j.await();
+                returned.set(null);
+            }), 300);
+            System.out.println("mapping: shared-join " + o + " virtual " + MpThread.virtualThreads() + " exposed "
+                    + exposed.get() + " bad " + bad.size() + " " + bad.stream().limit(3).toList());
+            assertTrue(o.failure() == null, "the run must pass: " + o);
+            assertEquals(List.of(), bad);
+            if (MpThread.virtualThreads()) {
+                assertTrue(exposed.get() > 0, "no iteration had the joiner enter the join while the starter was held");
+            }
+        } finally {
+            MpThread.afterVirtualStartForTesting = null;
+            MpThread.afterHarnessForTesting = null;
+        }
+    }
+
+    /**
+     * A process spawns and awaits a process of its own (with the flag: a virtual parent starting and awaiting a
+     * virtual child), over 10 iterations. Derived, per iteration and in this order: the parent's entry, the child's
+     * body, the parent after its await; each sees itself as the current process, running on its running thread (a
+     * virtual one exactly when the flag is set); main is no process before and after.
+     */
+    @Test
+    void nestedSpawn_parentAwaitsItsChild_inOrderWithMapping() {
+        List<String> seen = java.util.Collections.synchronizedList(new ArrayList<>());
+        Outcome o = await(start("mapping-nested-spawn", 10, 13L, () -> {
+            seen.add("main " + (MpThread.current() == null));
+            MpProcess.Handle p = MpProcess.spawn("p", () -> {
+                seen.add("p start " + mapped("p"));
+                MpProcess.Handle c = MpProcess.spawn("c", () -> seen.add("c body " + mapped("c")));
+                c.await();
+                seen.add("p after await " + mapped("p"));
+            });
+            p.await();
+            seen.add("main end " + (MpThread.current() == null));
+        }), 180);
+        System.out.println("mapping: nested-spawn " + o + " virtual " + MpThread.virtualThreads() + " " + seen.size());
+        assertTrue(o.failure() == null, "the run must pass: " + o);
+        List<String> one = List.of("main true", "p start true", "c body true", "p after await true", "main end true");
+        List<String> expected = new ArrayList<>();
+        for (int i = 0; i < 10; i++) {
+            expected.addAll(one);
+        }
+        assertEquals(expected, seen);
+    }
+
+    /** Whether the calling thread runs the process with this role, mapped and of the kind the flag selects. */
+    static boolean mapped(String role) {
+        MpThread c = MpThread.current();
+        return c != null && role.equals(c.role()) && c.runningThread() == Thread.currentThread()
+                && isVirtual(Thread.currentThread()) == MpThread.virtualThreads();
+    }
+
+    /**
+     * On a JDK without virtual threads, setting {@link MpThread#VIRTUAL_THREADS_PROPERTY} makes loading the class
+     * fail with a cause that names the property. Run in a child JVM of the same JDK (the property is read when the
+     * class loads); skipped on a JDK that has virtual threads.
+     */
+    @Test
+    void virtualThreadsFlag_onAJdkWithout_failsNamingTheProperty() throws Exception {
+        org.junit.jupiter.api.Assumptions.assumeTrue(Runtime.version().feature() < 21,
+                "this JDK has virtual threads");
+        String javaBin = java.nio.file.Path.of(System.getProperty("java.home"), "bin", "java").toString();
+        Process child = new ProcessBuilder(javaBin, "-D" + MpThread.VIRTUAL_THREADS_PROPERTY + "=true", "-cp",
+                System.getProperty("java.class.path"), LoadMpThread.class.getName())
+                .redirectErrorStream(true).start();
+        String out;
+        try {
+            child.getOutputStream().close();
+            Future<byte[]> read = POOL.submit(() -> child.getInputStream().readAllBytes());
+            assertTrue(child.waitFor(60, TimeUnit.SECONDS), "the child JVM must end within 60 s");
+            out = new String(read.get(10, TimeUnit.SECONDS), java.nio.charset.StandardCharsets.UTF_8);
+        } finally {
+            child.destroyForcibly();
+        }
+        System.out.println("mapping: flag on JDK " + Runtime.version().feature() + ": " + out.trim());
+        // the child's own output only; logging configuration messages may come before it
+        List<String> result = out.lines().filter(l -> l.startsWith("ExceptionInInitializerError cause: ")
+                || l.equals("loaded") || l.startsWith("not found: ")).toList();
+        assertEquals(List.of("ExceptionInInitializerError cause: java.lang.IllegalStateException: "
+                + MpThread.VIRTUAL_THREADS_PROPERTY + " is set but this JVM (" + System.getProperty("java.version")
+                + ") has no virtual threads"), result);
+    }
+
+    /** The child JVM of {@link #virtualThreadsFlag_onAJdkWithout_failsNamingTheProperty}: loads {@link MpThread}. */
+    static final class LoadMpThread {
+        public static void main(String[] args) {
+            try {
+                Class.forName("org.mpi_sws.jmc.api.mp.MpThread");
+                System.out.println("loaded");
+            } catch (ExceptionInInitializerError e) {
+                System.out.println("ExceptionInInitializerError cause: " + e.getCause());
+            } catch (ClassNotFoundException e) {
+                System.out.println("not found: " + e);
+            }
+        }
+    }
+
+    /**
+     * A {@code run()} called inside a process body on the process of an earlier run (its harness returns at once:
+     * its iteration is over) leaves the caller the current process. Derived: after the nested call, {@code q}'s body
+     * still sees itself as current and {@code MpProcess.runMain} is still refused there; had the nested harness
+     * cleared the mapping, the caller would count as main and runMain would run.
+     */
+    @Test
+    void current_nestedRunOfAnOlderProcess_keepsTheCallerCurrent() {
+        java.util.concurrent.atomic.AtomicReference<MpThread> older = new java.util.concurrent.atomic.AtomicReference<>();
+        Outcome first = await(start("mapping-nested-1", 1, 7L, () -> {
+            MpProcess.Handle p = MpProcess.spawn("p", () -> older.set(MpThread.current()));
+            p.await();
+        }), 60);
+        assertTrue(first.failure() == null && older.get() != null, "the first run must pass and record p: " + first);
+        List<String> seen = java.util.Collections.synchronizedList(new ArrayList<>());
+        Outcome o = await(start("mapping-nested-2", 1, 7L, () -> {
+            MpProcess.Handle q = MpProcess.spawn("q", () -> {
+                MpThread self = MpThread.current();
+                older.get().run();
+                seen.add("current " + (MpThread.current() == self && self != null && "q".equals(self.role())));
+                try {
+                    MpProcess.runMain(() -> {});
+                    seen.add("runMain refused false");
+                } catch (IllegalStateException e) {
+                    seen.add("runMain refused true");
+                }
+            });
+            q.await();
+        }), 60);
+        System.out.println("mapping: nested " + o + " " + seen);
+        assertTrue(o.failure() == null, "the run must pass: " + o);
+        assertEquals(List.of("current true", "runMain refused true"), seen);
+    }
+
     // ------------------------------------------------------------------ round 04 (Codex J7a round 02)
 
     /**
