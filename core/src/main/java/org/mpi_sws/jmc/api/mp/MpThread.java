@@ -15,6 +15,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Predicate;
@@ -127,6 +128,31 @@ public final class MpThread extends Thread {
      */
     private static final AtomicLong EPOCH = new AtomicLong();
 
+    /**
+     * The process whose harness is running on the calling thread, or none: set when {@link #run()} starts and
+     * restored to what it was when {@code run()} returns (so a {@code run()} called inside another harness leaves
+     * the outer process current). The package resolves the current process through this mapping, never through the
+     * class of {@link Thread#currentThread()}, so that the thread a process runs on need not be an {@code
+     * MpThread}.
+     *
+     * <p>On a thread started by {@link #start()} this answers exactly as the old class test did while the harness
+     * runs. One case differs: {@code run()} called directly (not through {@code start()}) on main or on another
+     * thread runs the harness as that process, so for its duration the caller counts as that process ({@link
+     * MpProcess#runMain} refuses, the stale check applies). Programs written against the Must API never call {@code
+     * run()} themselves; {@link MpProcess} starts every process.
+     */
+    private static final ThreadLocal<MpThread> CURRENT = new ThreadLocal<>();
+
+    /**
+     * The process running on the calling thread.
+     *
+     * @return the process, or {@code null} on any thread that is not running a process harness (main included,
+     *     outside a direct {@code run()} call)
+     */
+    static MpThread current() {
+        return CURRENT.get();
+    }
+
     /** Process threads started and not yet returned from {@link #run()}; guarded by itself. */
     private static final Set<MpThread> ALIVE = new HashSet<>();
 
@@ -152,6 +178,41 @@ public final class MpThread extends Thread {
         }
         staleWaitMillis = millis;
     }
+
+    /**
+     * The system property that runs process bodies on virtual threads: {@code -Djmc.mp.virtualThreads=true}. Off by
+     * default. Needs a JDK with virtual threads (21 or later); on an older JDK loading this class fails, the cause
+     * naming the property. Read once, when the class is loaded.
+     *
+     * <p>On JDK 21 a virtual thread that parks while holding a monitor pins its carrier, and one in {@code
+     * Object.wait} holds its carrier too (the scheduler may add a carrier to compensate, up to its maximum pool
+     * size). The hand-off does neither: the scheduler releases its monitors before a task parks on its future. {@link
+     * #awaitOlderThreads} calls {@code Object.wait}, only while threads of an earlier iteration are alive.
+     */
+    public static final String VIRTUAL_THREADS_PROPERTY = "jmc.mp.virtualThreads";
+
+    /**
+     * The factory of virtual threads when {@link #VIRTUAL_THREADS_PROPERTY} is set, else {@code null}. Looked up
+     * reflectively once, so that the class still compiles for Java 17.
+     */
+    private static final ThreadFactory VIRTUAL = Boolean.getBoolean(VIRTUAL_THREADS_PROPERTY) ? virtualFactory() : null;
+
+    private static ThreadFactory virtualFactory() {
+        try {
+            Object builder = Thread.class.getMethod("ofVirtual").invoke(null);
+            return (ThreadFactory) Class.forName("java.lang.Thread$Builder").getMethod("factory").invoke(builder);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(VIRTUAL_THREADS_PROPERTY + " is set but this JVM ("
+                    + System.getProperty("java.version") + ") has no virtual threads", e);
+        }
+    }
+
+    /**
+     * With {@link #VIRTUAL_THREADS_PROPERTY}: the virtual thread that runs this process's {@link #run()}, set by
+     * {@link #start()}; this {@code Thread} object itself is then never started. {@code null} otherwise, and before
+     * the start.
+     */
+    private volatile Thread carrier;
 
     /** What ended the body, other than JMC control flow; rethrown to the joiner by {@link #join1()}. */
     private volatile Throwable failure;
@@ -281,7 +342,7 @@ public final class MpThread extends Thread {
     public void start() {
         exitIfStale();
         Long current = JmcRuntime.currentTask();
-        if (getState() == State.NEW) {
+        if (VIRTUAL == null ? getState() == State.NEW : carrier == null) {
             // The started process inherits the starter's causal past, which need not be the
             // creator's. Thread.start() orders this write before run() reads it.
             startedBy = current;
@@ -293,7 +354,11 @@ public final class MpThread extends Thread {
             added = ALIVE.add(this);
         }
         try {
-            super.start();
+            if (VIRTUAL == null) {
+                super.start();
+            } else {
+                startVirtual();
+            }
         } catch (RuntimeException | Error e) {
             if (added) {
                 // No harness will run to remove it: a failed start must not hold up later
@@ -309,12 +374,73 @@ public final class MpThread extends Thread {
         exitIfStale();
     }
 
+    /**
+     * Starts {@link #run()} on a new virtual thread, refusing a second start as {@link Thread#start()} does.
+     * Synchronized so that two racing starts cannot both create one.
+     */
+    private synchronized void startVirtual() {
+        if (carrier != null) {
+            throw new IllegalThreadStateException();
+        }
+        Thread t = VIRTUAL.newThread(this);
+        // Published before the thread can run, so that a joiner that learns of the process's end through the
+        // runtime always finds the thread to join; withdrawn if the start fails.
+        carrier = t;
+        try {
+            t.start();
+        } catch (RuntimeException | Error e) {
+            carrier = null;
+            throw e;
+        }
+        Runnable hook = afterVirtualStartForTesting;
+        if (hook != null) {
+            hook.run();
+        }
+    }
+
+    /**
+     * Run on the starting thread right after a virtual thread starts, for tests only: it holds the starter where a
+     * publication after the start would still be pending. {@code null} outside tests.
+     */
+    static volatile Runnable afterVirtualStartForTesting;
+
+    /**
+     * Run by {@link #run()} after the harness returned, before the thread ends, for tests only: it keeps a finished
+     * process's thread alive, so that a join that does not wait for that thread is seen. {@code null} outside tests.
+     */
+    static volatile Runnable afterHarnessForTesting;
+
+    /**
+     * The thread that runs this process's {@link #run()} once started: the virtual thread with {@link
+     * #VIRTUAL_THREADS_PROPERTY}, else this thread.
+     */
+    Thread runningThread() {
+        Thread c = carrier;
+        return c != null ? c : this;
+    }
+
+    /** Whether process bodies run on virtual threads ({@link #VIRTUAL_THREADS_PROPERTY}). */
+    static boolean virtualThreads() {
+        return VIRTUAL != null;
+    }
+
     /** The harness; see the class comment. */
     @Override
     public void run() {
+        MpThread outer = CURRENT.get();
+        CURRENT.set(this);
         try {
             harness();
         } finally {
+            Runnable hook = afterHarnessForTesting;
+            if (hook != null) {
+                hook.run();
+            }
+            if (outer == null) {
+                CURRENT.remove();
+            } else {
+                CURRENT.set(outer);
+            }
             synchronized (ALIVE) {
                 ALIVE.remove(this);
                 ALIVE.notifyAll();
@@ -400,7 +526,12 @@ public final class MpThread extends Thread {
             LOGGER.error("Failed to join task : {}", e.getMessage());
         }
         exitIfStale();
-        super.join(0L);
+        Thread c = carrier;
+        if (c != null) {
+            c.join(0L);
+        } else {
+            super.join(0L);
+        }
         exitIfStale();
         if (endedBlocked) {
             awaitBlocked(requestingTask);
@@ -518,7 +649,8 @@ public final class MpThread extends Thread {
      * this package's shared state.
      */
     static void exitIfStale() {
-        if (Thread.currentThread() instanceof MpThread t && t.epoch != EPOCH.get()) {
+        MpThread t = CURRENT.get();
+        if (t != null && t.epoch != EPOCH.get()) {
             throw new Stale(t.taskId);
         }
     }

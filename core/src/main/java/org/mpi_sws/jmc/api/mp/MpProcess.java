@@ -49,7 +49,7 @@ public final class MpProcess {
      * @throws HaltExecutionException if the strategy delivers a fault detected on another task
      */
     public static void runMain(Runnable body) {
-        if (Thread.currentThread() instanceof MpThread) {
+        if (MpThread.current() != null) {
             // Main only: a process thread never runs a program's main body.
             throw new IllegalStateException("MpProcess.runMain is for the program's main task, not a process");
         }
