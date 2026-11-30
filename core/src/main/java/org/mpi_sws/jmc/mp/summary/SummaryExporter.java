@@ -13,22 +13,22 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Optional;
 
 /**
  * Turns a complete execution graph into its {@link Summary}, and writes the file header — the
  * JMC side of the summary format shared with TraceForge.
  *
  * <ul>
- *   <li><b>words</b>: per visible role, the sends and receives of that role's thread in program
- *       order; a send observes its value only (no destination), a receive the value of the send it
- *       reads, or {@code null} for ⊥. Nondet and Block labels are not observations and do not
- *       count as positions.</li>
+ *   <li><b>words</b>: per visible role, the observed events of that role's thread in program
+ *       order ({@link #observed}): a send observes its value only (no destination), a receive the
+ *       value of the send it reads. A send or receive marked invisible ({@link MpLabel#hidden()}), a
+ *       non-blocking receive that read ⊥, and Nondet and Block labels are not observations and do
+ *       not count as positions.</li>
  *   <li><b>statuses</b>: from the thread's last graph event — a {@link MpLabel.Block} gives
  *       {@code blocked}, an {@link MpLabel.Error} {@code err}, anything else (or no event)
  *       {@code done}. Never from the runtime's task state.</li>
  *   <li><b>counts</b>: roles in the format's order; for each visible event {@code e} of a role and
- *       each <em>other</em> visible role in that order, the number of that role's visible events
+ *       each <em>other</em> visible role in that order, the number of that role's observed events
  *       {@code a} with {@code a porf e} ({@link ExecutionGraph#porfBefore}, transitive, through
  *       invisible events). This is TraceForge's {@code OrdCounts::of} computation, without
  *       distinguishing the byte width of the counts.</li>
@@ -80,22 +80,20 @@ public final class SummaryExporter {
             List<String> word = new ArrayList<>();
             List<EventKey> keys = new ArrayList<>();
             for (GraphEvent e : events) {
+                if (e.isRecv() && g.rf(e.key()).isEmpty() && !g.readsBottom(e.key())) {
+                    throw new IllegalArgumentException(
+                            "receive " + e.key() + " reads neither a send nor ⊥; not a complete graph");
+                }
+                if (!observed(g, e)) {
+                    continue;
+                }
                 if (e.label() instanceof MpLabel.Send s) {
                     word.add("{\"s\":" + encoder.encode(s.value()) + "}");
-                    keys.add(e.key());
-                } else if (e.isRecv()) {
-                    Optional<EventKey> rf = g.rf(e.key());
-                    if (rf.isPresent()) {
-                        MpLabel.Send s = (MpLabel.Send) g.event(rf.get()).label();
-                        word.add("{\"r\":" + encoder.encode(s.value()) + "}");
-                    } else if (g.readsBottom(e.key())) {
-                        word.add("{\"r\":null}");
-                    } else {
-                        throw new IllegalArgumentException(
-                                "receive " + e.key() + " reads neither a send nor ⊥; not a complete graph");
-                    }
-                    keys.add(e.key());
+                } else {
+                    MpLabel.Send s = (MpLabel.Send) g.event(g.rf(e.key()).get()).label();
+                    word.add("{\"r\":" + encoder.encode(s.value()) + "}");
                 }
+                keys.add(e.key());
             }
             words.put(r, word);
             visibleEvents.put(r, keys);
@@ -119,6 +117,25 @@ public final class SummaryExporter {
             }
         }
         return new Summary(roles, statuses, words, counts);
+    }
+
+    /**
+     * Whether an event of a visible role's thread is an observation: a send, or a receive that read
+     * a send, not marked invisible. A receive that read ⊥ is never observed (both tools leave it out
+     * of the word); every event, observed or not, still orders the others through porf.
+     *
+     * @param g the graph
+     * @param e an event of {@code g}
+     * @return whether {@code e} is in its thread's word
+     */
+    public static boolean observed(ExecutionGraph g, GraphEvent e) {
+        if (e.label().hidden()) {
+            return false;
+        }
+        if (e.label() instanceof MpLabel.Send) {
+            return true;
+        }
+        return e.isRecv() && g.rf(e.key()).isPresent();
     }
 
     /**

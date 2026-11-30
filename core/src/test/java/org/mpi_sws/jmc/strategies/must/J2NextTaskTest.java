@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonPrimitive;
 import org.junit.jupiter.api.Test;
+import org.mpi_sws.jmc.mp.events.Annotation;
 import org.mpi_sws.jmc.runtime.scheduling.SchedulingChoice;
 import org.mpi_sws.jmc.runtime.scheduling.SchedulingChoiceValue;
 import org.mpi_sws.jmc.strategies.tracker.TrackActiveTasksStrategy;
@@ -98,7 +99,7 @@ class J2NextTaskTest {
             }
             for (Long st : new ArrayList<>(runtimeOfStable.keySet())) {
                 if (r.nextInt(3) == 0) {
-                    parked.put(st, parkedCtor.newInstance(null, null, true, null, false));
+                    parked.put(st, parkedCtor.newInstance(null, null, true, null, false, Annotation.DEFAULT));
                 }
                 if (r.nextInt(2) == 0) {
                     answers.put(st, new V(r.nextInt(100)));

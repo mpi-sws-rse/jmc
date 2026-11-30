@@ -3,6 +3,7 @@ package org.mpi_sws.jmc.strategies.mp;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import org.mpi_sws.jmc.mp.events.Annotation;
 import org.mpi_sws.jmc.mp.events.Envelope;
 import org.mpi_sws.jmc.mp.events.MpMessage;
 import org.mpi_sws.jmc.mp.events.Tid;
@@ -101,6 +102,20 @@ public final class GraphReplayStrategy extends MpRandomSchedulingStrategy {
             throw new IllegalArgumentException("a value names task " + tid.raw() + ", which has no name");
         }
         return r;
+    }
+
+    /**
+     * Whether a replayed send or receive's hidden-ness differs from the graph's {@code "hidden":true}
+     * member. The file does not tell an unannotated event from one marked {@code VISIBLE}; only
+     * {@code INVISIBLE} is compared.
+     */
+    private static boolean visibilityDiffers(JsonObject e, Map<String, Object> ps) {
+        return e.has("hidden") != (ps.get("annotation") == Annotation.INVISIBLE);
+    }
+
+    /** The deviation text of one side of a {@code visibility} deviation. */
+    private static String visibilityText(boolean hidden) {
+        return hidden ? "hidden" : "visible";
     }
 
     /**
@@ -269,6 +284,10 @@ public final class GraphReplayStrategy extends MpRandomSchedulingStrategy {
                     record(ti, k, "value", text(e), actual);
                     return;
                 }
+                if (visibilityDiffers(e, ps)) {
+                    record(ti, k, "visibility", visibilityText(e.has("hidden")), visibilityText(!e.has("hidden")));
+                    return;
+                }
                 sends.put(ti + "," + k, new long[] {task, count});
                 advance(ti);
             }
@@ -292,6 +311,11 @@ public final class GraphReplayStrategy extends MpRandomSchedulingStrategy {
                 String mode = e.get("mode").getAsString();
                 if (mode.equals("block") != blocking) {
                     record(ti, pos.get(ti), "event", text(e), actual);
+                    return;
+                }
+                if (visibilityDiffers(e, ps)) {
+                    record(ti, pos.get(ti), "visibility", visibilityText(e.has("hidden")),
+                            visibilityText(!e.has("hidden")));
                     return;
                 }
                 JsonElement rf = e.get("rf");

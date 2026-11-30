@@ -31,7 +31,7 @@ import java.util.function.LongFunction;
 public final class StackFingerprint {
 
     /** The version of the text's layout; changes whenever the layout does. */
-    public static final String VERSION = "j8-fp-2";
+    public static final String VERSION = "j8-fp-3";
 
     private StackFingerprint() {}
 

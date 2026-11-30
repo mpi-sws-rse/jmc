@@ -204,7 +204,8 @@ class J1GoldenTest {
     // ------------------------------------------------------------------ C2(a): S+R^nb under asyn
 
     static final String V7 = "{\"t\":\"V\",\"f\":[7]}";
-    static final String SRNB_BOTTOM = "{\"statuses\":{\"r\":\"done\",\"s\":\"done\"},\"words\":{\"r\":[{\"r\":null}],\"s\":[{\"s\":" + V7 + "}]},\"counts\":[0,0]}";
+    // A non-blocking receive that read ⊥ is not in the word (and not counted).
+    static final String SRNB_BOTTOM = "{\"statuses\":{\"r\":\"done\",\"s\":\"done\"},\"words\":{\"r\":[],\"s\":[{\"s\":" + V7 + "}]},\"counts\":[0]}";
     static final String SRNB_READ = "{\"statuses\":{\"r\":\"done\",\"s\":\"done\"},\"words\":{\"r\":[{\"r\":" + V7 + "}],\"s\":[{\"s\":" + V7 + "}]},\"counts\":[1,0]}";
 
     @Test
@@ -220,7 +221,7 @@ class J1GoldenTest {
         mutant("C2a", () -> {
             Run r = run(new SRnb(), 400, SEED);
             // mutation: a bottom read counted as if it read s's send
-            assertLines(set(SRNB_BOTTOM.replace("[0,0]", "[1,0]"), SRNB_READ), r, 400);
+            assertLines(set(SRNB_BOTTOM.replace("[0]", "[1]"), SRNB_READ), r, 400);
         });
     }
 

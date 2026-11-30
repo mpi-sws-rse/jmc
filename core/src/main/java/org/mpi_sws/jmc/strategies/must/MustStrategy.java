@@ -7,6 +7,7 @@ import org.mpi_sws.jmc.api.mp.Monitors;
 import org.mpi_sws.jmc.api.mp.MpThread;
 import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
 import org.mpi_sws.jmc.mp.consistency.MpConsistency;
+import org.mpi_sws.jmc.mp.events.Annotation;
 import org.mpi_sws.jmc.mp.events.CommunicationModel;
 import org.mpi_sws.jmc.mp.events.EventKey;
 import org.mpi_sws.jmc.mp.events.MpLabel;
@@ -163,7 +164,8 @@ public class MustStrategy extends TrackActiveTasksStrategy {
             Predicate<MpMessage> guard,
             boolean blocking,
             EventKey waitingFor,
-            boolean guided) {}
+            boolean guided,
+            Annotation annotation) {}
 
     /** The exploration stack of alternatives still to explore (the top is the head). */
     private final Deque<Item> stack = new ArrayDeque<>();
@@ -1121,9 +1123,11 @@ public class MustStrategy extends TrackActiveTasksStrategy {
         CommunicationModel model = event.getParam("model");
         Tid dst = event.getParam("dst");
         MpMessage value = event.getParam("value");
+        Annotation annotation = annotationOf(event);
         if (task == 1L) {
             shape("main performs a send");
         }
+        checkAnnotation(task, annotation);
         refuseUnsupported(task, model, value);
         Tid dstStable = stableTid(dst);
         MpMessage stored = (MpMessage) normalize(value);
@@ -1133,13 +1137,17 @@ public class MustStrategy extends TrackActiveTasksStrategy {
                     || !s.value().equals(stored)) {
                 throw drift(task, n, "send(" + model + ", " + dst + ", " + value + ")");
             }
+            if (s.annotation() != annotation) {
+                throw drift(task, n, "a send annotated " + annotation + " (recorded: " + s.annotation() + ")");
+            }
             checkPending(task, n);
             currentValue.put(n.key, value);
             advance(task);
             retryGuidedParked(n.key);
             return;
         }
-        Graph.Node s = graph.append(task, new MpLabel.Send(model, dstStable, stored), null, takePending(task));
+        Graph.Node s = graph.append(task, new MpLabel.Send(model, dstStable, stored, annotation), null,
+                takePending(task));
         currentValue.put(s.key, value);
         advance(task);
         backwardRevisits(s);
@@ -1156,6 +1164,7 @@ public class MustStrategy extends TrackActiveTasksStrategy {
         Predicate<MpMessage> guard = event.getParam("guard");
         Predicate<MpMessage> storedGuard = onStored(guard);
         boolean blocking = Boolean.TRUE.equals(event.getParam("blocking"));
+        Annotation annotation = annotationOf(event);
         if (optParam(event, "awaitOfBlocked") != null) {
             // MpThread.join1 awaiting a process that ended blocked. Nothing can answer it, so
             // awaiting a blocked process blocks the caller: it is parked like a free blocking
@@ -1168,7 +1177,7 @@ public class MustStrategy extends TrackActiveTasksStrategy {
                 mainBlockedOnAwait = true;
             }
             awaitBlockedTasks.add(task);
-            parked.put(task, new Parked(model, guard, true, null, false));
+            parked.put(task, new Parked(model, guard, true, null, false, Annotation.DEFAULT));
             return;
         }
         if (Boolean.TRUE.equals(optParam(event, "assume"))) {
@@ -1183,7 +1192,7 @@ public class MustStrategy extends TrackActiveTasksStrategy {
                     throw drift(task, guideNode(task), "a failed assume of main");
                 }
                 mainBlockedOnAssume = true;
-                parked.put(task, new Parked(model, guard, true, null, false));
+                parked.put(task, new Parked(model, guard, true, null, false, Annotation.DEFAULT));
                 return;
             }
         }
@@ -1195,17 +1204,21 @@ public class MustStrategy extends TrackActiveTasksStrategy {
             }
             mainDraining = true;
             drainRaised = true;
-            parked.put(task, new Parked(model, guard, true, null, false));
+            parked.put(task, new Parked(model, guard, true, null, false, Annotation.DEFAULT));
             return;
         }
         if (task == 1L) {
             shape("main performs a receive");
         }
+        checkAnnotation(task, annotation);
         refuseUnsupported(task, model);
         if (replaying(task)) {
             Graph.Node n = guideNode(task);
             if (!(n.label instanceof MpLabel.Recv r) || r.model() != model || r.blocking() != blocking) {
                 throw drift(task, n, "recv(" + model + ", blocking=" + blocking + ")");
+            }
+            if (r.annotation() != annotation) {
+                throw drift(task, n, "a receive annotated " + annotation + " (recorded: " + r.annotation() + ")");
             }
             checkPending(task, n);
             if (n.bottom) {
@@ -1220,11 +1233,11 @@ public class MustStrategy extends TrackActiveTasksStrategy {
                 answers.put(task, delivery(n.rf));
                 advance(task);
             } else {
-                parked.put(task, new Parked(model, storedGuard, blocking, n.rf, true));
+                parked.put(task, new Parked(model, storedGuard, blocking, n.rf, true, annotation));
             }
             return;
         }
-        issueReceive(task, model, storedGuard, blocking);
+        issueReceive(task, model, storedGuard, blocking, annotation);
     }
 
     /**
@@ -1232,20 +1245,21 @@ public class MustStrategy extends TrackActiveTasksStrategy {
      * non-blocking receive explores ⊥ and pushes a {@link Forward} item per option; a blocking
      * receive explores the least option and pushes the others, or is parked if it has none.
      */
-    private void issueReceive(long task, CommunicationModel model, Predicate<MpMessage> guard, boolean blocking) {
-        issueReceive(task, model, guard, guard, blocking);
+    private void issueReceive(long task, CommunicationModel model, Predicate<MpMessage> guard, boolean blocking,
+            Annotation annotation) {
+        issueReceive(task, model, guard, guard, blocking, annotation);
     }
 
     /**
-     * As {@link #issueReceive(long, CommunicationModel, Predicate, boolean)}, where the options are
+     * As {@link #issueReceive(long, CommunicationModel, Predicate, boolean, Annotation)}, where the options are
      * computed with {@code evaluated} and {@code guard} is the one stored in the graph, the stack
      * and the parked set. The two differ only for a wrapper that tags the guard's own throw
      * ({@link #tagged}).
      */
     private void issueReceive(long task, CommunicationModel model, Predicate<MpMessage> guard,
-            Predicate<MpMessage> evaluated, boolean blocking) {
+            Predicate<MpMessage> evaluated, boolean blocking, Annotation annotation) {
         List<EventKey> options = deliverable(graph, task, model, evaluated, null);
-        MpLabel.Recv label = new MpLabel.Recv(model, blocking);
+        MpLabel.Recv label = new MpLabel.Recv(model, blocking, annotation);
         if (!blocking) {
             Graph before = graph.copy();
             Set<EventKey> hbIn = takePending(task);
@@ -1259,7 +1273,7 @@ public class MustStrategy extends TrackActiveTasksStrategy {
             return;
         }
         if (options.isEmpty()) {
-            parked.put(task, new Parked(model, guard, true, null, false));
+            parked.put(task, new Parked(model, guard, true, null, false, annotation));
             return;
         }
         Graph before = graph.copy();
@@ -1277,7 +1291,7 @@ public class MustStrategy extends TrackActiveTasksStrategy {
             // The chosen send is in the graph (from the guide) but its task has not re-raised it
             // yet in this iteration: the rf is committed, the message arrives with the send
             // (TraceForge parks the task as "stuck").
-            parked.put(task, new Parked(model, guard, true, chosen, false));
+            parked.put(task, new Parked(model, guard, true, chosen, false, annotation));
         }
     }
 
@@ -1540,7 +1554,7 @@ public class MustStrategy extends TrackActiveTasksStrategy {
                         return SchedulingChoice.task(runtimeOfStable.get(t), new MpFaultValue("must: " + fault));
                     }
                     try {
-                        issueReceive(t, p.model(), p.guard(), evaluated, true);
+                        issueReceive(t, p.model(), p.guard(), evaluated, true, p.annotation());
                     } catch (GuardThrew g) {
                         return guardFault(t, g.getCause());
                     }
@@ -1884,12 +1898,10 @@ public class MustStrategy extends TrackActiveTasksStrategy {
         Summary s = SummaryExporter.summarize(finished, roleOfTask, visibleRoles, encoder);
         boolean firstOccurrence = summaries.merge(s, 1, Integer::sum) == 1;
         exportedIterations++;
+        // The visible words' events (SPEC §9): hidden events and receives of ⊥ are not in the words.
         int visibleEvents = 0;
-        for (Map.Entry<Long, List<Graph.Node>> e : graph.tasks().entrySet()) {
-            String role = roleOfTask.get(e.getKey());
-            if (role != null && visibleRoles.contains(role)) {
-                visibleEvents += messageEvents(e.getValue());
-            }
+        for (List<String> word : s.words().values()) {
+            visibleEvents += word.size();
         }
         summarisedGraphs++;
         sumVisibleEvents += visibleEvents;
@@ -2585,6 +2597,28 @@ public class MustStrategy extends TrackActiveTasksStrategy {
                     new TreeSet<>(n.prefix())));
         }
         return new GraphView(Collections.unmodifiableList(nodes), g.nextStamp());
+    }
+
+    /** The visibility a send or receive event carries; {@link Annotation#DEFAULT} for one built without it. */
+    private static Annotation annotationOf(JmcRuntimeEvent event) {
+        return optParam(event, "annotation") instanceof Annotation a ? a : Annotation.DEFAULT;
+    }
+
+    /**
+     * When summaries are produced (export or the online check: {@code visibleRoles} known), an event marked
+     * {@link Annotation#VISIBLE} must be issued by a declared visible role, as TraceForge's
+     * {@code check_annotation_at} checks under conformance; a fault of kind {@link MpFailureKind#RULE} otherwise.
+     * Counting mode has no roles and does not check.
+     */
+    private void checkAnnotation(long task, Annotation annotation) {
+        if (annotation != Annotation.VISIBLE || visibleRoles == null) {
+            return;
+        }
+        String role = task == 1L || daemons.contains(task) ? null : roleOfStable.get(task);
+        if (role == null || !visibleRoles.contains(role)) {
+            fail("process " + nameOfId.get(task) + " marks an event visible but is not a declared visible role"
+                    + " (MpProgram.visibleRoles)");
+        }
     }
 
     /** A parameter that an event may lack entirely (events built without parameters have none). */

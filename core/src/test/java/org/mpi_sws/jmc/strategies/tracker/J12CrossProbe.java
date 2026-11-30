@@ -7,6 +7,7 @@ import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
 import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
 import org.mpi_sws.jmc.checker.JmcModelChecker;
 import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
+import org.mpi_sws.jmc.mp.events.Annotation;
 import org.mpi_sws.jmc.mp.events.CommunicationModel;
 import org.mpi_sws.jmc.mp.events.MpMessage;
 import org.mpi_sws.jmc.mp.events.Tid;
@@ -134,7 +135,7 @@ public final class J12CrossProbe {
             sor.entrySet().removeIf(e -> !e.getKey().equals(ros.get(e.getValue())));
             for (Long st : new ArrayList<>(ros.keySet())) {
                 if (r.nextInt(3) == 0) {
-                    parked.put(st, parkedCtor.newInstance(null, null, true, null, false));
+                    parked.put(st, parkedCtor.newInstance(null, null, true, null, false, Annotation.DEFAULT));
                 }
                 if (r.nextInt(2) == 0) {
                     answers.put(st, new org.mpi_sws.jmc.runtime.scheduling.MpFaultValue("v" + r.nextInt(100)));

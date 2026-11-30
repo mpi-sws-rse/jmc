@@ -369,10 +369,9 @@ final class WitnessSupport {
                     Send src = send(w, w.event(Integer.parseInt(rv.group(1)), Integer.parseInt(rv.group(2))).body());
                     word.add("{\"r\":" + src.value() + "}");
                     evs.add(e);
-                } else if (e.body().equals("RECV() [TIMEOUT]")) {
-                    word.add("{\"r\":null}");
-                    evs.add(e);
                 }
+                // A receive of ⊥ (RECV() [TIMEOUT]) is not an observation; the text witness does not mark
+                // invisible events, so a program under test here uses none.
             }
             words.put(r, word);
             visible.put(r, evs);

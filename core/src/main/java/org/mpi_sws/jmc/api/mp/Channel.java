@@ -1,5 +1,6 @@
 package org.mpi_sws.jmc.api.mp;
 
+import org.mpi_sws.jmc.mp.events.Annotation;
 import org.mpi_sws.jmc.mp.events.CommunicationModel;
 import org.mpi_sws.jmc.mp.events.MpMessage;
 import org.mpi_sws.jmc.mp.events.Tid;
@@ -69,6 +70,23 @@ public final class Channel {
      * @param value the message (an immutable value; see {@link MpMessage})
      */
     public static void send(CommunicationModel model, Tid dst, MpMessage value) {
+        send(model, Annotation.DEFAULT, dst, value);
+    }
+
+    /**
+     * {@link #send(CommunicationModel, Tid, MpMessage)} with an explicit {@link Visibility}.
+     *
+     * @param model the communication model of this send
+     * @param visibility whether the send is observed in the summaries
+     * @param dst the destination process
+     * @param value the message (an immutable value; see {@link MpMessage})
+     */
+    public static void send(CommunicationModel model, Visibility visibility, Tid dst, MpMessage value) {
+        Objects.requireNonNull(visibility, "visibility");
+        send(model, annotation(visibility), dst, value);
+    }
+
+    private static void send(CommunicationModel model, Annotation annotation, Tid dst, MpMessage value) {
         Objects.requireNonNull(model, "model");
         Objects.requireNonNull(dst, "dst");
         Objects.requireNonNull(value, "value");
@@ -80,6 +98,7 @@ public final class Channel {
                         .param("model", model)
                         .param("dst", dst)
                         .param("value", value)
+                        .param("annotation", annotation)
                         .build());
         JmcRuntime.yield();
         MpThread.exitIfStale();
@@ -103,7 +122,63 @@ public final class Channel {
      * @return the message read
      */
     public static MpMessage recv(CommunicationModel model, Predicate<MpMessage> guard) {
-        MpDeliveryValue d = request(model, guard, true);
+        return recv(model, Annotation.DEFAULT, guard);
+    }
+
+    /**
+     * {@link #recv(CommunicationModel)} with an explicit {@link Visibility}.
+     *
+     * @param model the model
+     * @param visibility whether the receive is observed in the summaries
+     * @return the message read
+     */
+    public static MpMessage recv(CommunicationModel model, Visibility visibility) {
+        return recv(model, visibility, m -> true);
+    }
+
+    /**
+     * {@link #recv(CommunicationModel, Predicate)} with an explicit {@link Visibility}.
+     *
+     * @param model the model
+     * @param visibility whether the receive is observed in the summaries
+     * @param guard the predicate {@code λx : e}; pure and deterministic
+     * @return the message read
+     */
+    public static MpMessage recv(CommunicationModel model, Visibility visibility, Predicate<MpMessage> guard) {
+        Objects.requireNonNull(visibility, "visibility");
+        return recv(model, annotation(visibility), guard);
+    }
+
+    /**
+     * {@link #recv(CommunicationModel, Class)} with an explicit {@link Visibility}.
+     *
+     * @param model the model
+     * @param visibility whether the receive is observed in the summaries
+     * @param type the expected message class
+     * @param <T> the message type
+     * @return the message read
+     */
+    public static <T extends MpMessage> T recv(CommunicationModel model, Visibility visibility, Class<T> type) {
+        return type.cast(recv(model, visibility, type::isInstance));
+    }
+
+    /**
+     * {@link #recv(CommunicationModel, Class, Predicate)} with an explicit {@link Visibility}.
+     *
+     * @param model the model
+     * @param visibility whether the receive is observed in the summaries
+     * @param type the expected message class
+     * @param guard the predicate over instances of {@code type}
+     * @param <T> the message type
+     * @return the message read
+     */
+    public static <T extends MpMessage> T recv(
+            CommunicationModel model, Visibility visibility, Class<T> type, Predicate<T> guard) {
+        return type.cast(recv(model, visibility, m -> type.isInstance(m) && guard.test(type.cast(m))));
+    }
+
+    private static MpMessage recv(CommunicationModel model, Annotation annotation, Predicate<MpMessage> guard) {
+        MpDeliveryValue d = request(model, guard, true, annotation);
         if (d.isBottom()) {
             throw new IllegalStateException(
                     "contract violation: the strategy answered ⊥ to a blocking receive");
@@ -157,8 +232,72 @@ public final class Channel {
      * @return the message, or empty for {@code ⊥}
      */
     public static Optional<MpMessage> tryRecv(CommunicationModel model, Predicate<MpMessage> guard) {
-        MpDeliveryValue d = request(model, guard, false);
+        return tryRecv(model, Annotation.DEFAULT, guard);
+    }
+
+    /**
+     * {@link #tryRecv(CommunicationModel)} with an explicit {@link Visibility}.
+     *
+     * @param model the model
+     * @param visibility whether the receive is observed in the summaries (a receive reading
+     *     {@code ⊥} is never observed)
+     * @return the message, or empty for {@code ⊥}
+     */
+    public static Optional<MpMessage> tryRecv(CommunicationModel model, Visibility visibility) {
+        return tryRecv(model, visibility, m -> true);
+    }
+
+    /**
+     * {@link #tryRecv(CommunicationModel, Predicate)} with an explicit {@link Visibility}.
+     *
+     * @param model the model
+     * @param visibility whether the receive is observed in the summaries
+     * @param guard the predicate; pure and deterministic
+     * @return the message, or empty for {@code ⊥}
+     */
+    public static Optional<MpMessage> tryRecv(
+            CommunicationModel model, Visibility visibility, Predicate<MpMessage> guard) {
+        Objects.requireNonNull(visibility, "visibility");
+        return tryRecv(model, annotation(visibility), guard);
+    }
+
+    /**
+     * {@link #tryRecv(CommunicationModel, Class)} with an explicit {@link Visibility}.
+     *
+     * @param model the model
+     * @param visibility whether the receive is observed in the summaries
+     * @param type the expected message class
+     * @param <T> the message type
+     * @return the message, or empty for {@code ⊥}
+     */
+    public static <T extends MpMessage> Optional<T> tryRecv(
+            CommunicationModel model, Visibility visibility, Class<T> type) {
+        return tryRecv(model, visibility, type::isInstance).map(type::cast);
+    }
+
+    /**
+     * {@link #tryRecv(CommunicationModel, Class, Predicate)} with an explicit {@link Visibility}.
+     *
+     * @param model the model
+     * @param visibility whether the receive is observed in the summaries
+     * @param type the expected message class
+     * @param guard the predicate over instances of {@code type}
+     * @param <T> the message type
+     * @return the message, or empty for {@code ⊥}
+     */
+    public static <T extends MpMessage> Optional<T> tryRecv(
+            CommunicationModel model, Visibility visibility, Class<T> type, Predicate<T> guard) {
+        return tryRecv(model, visibility, m -> type.isInstance(m) && guard.test(type.cast(m))).map(type::cast);
+    }
+
+    private static Optional<MpMessage> tryRecv(
+            CommunicationModel model, Annotation annotation, Predicate<MpMessage> guard) {
+        MpDeliveryValue d = request(model, guard, false, annotation);
         return d.isBottom() ? Optional.empty() : Optional.of(d.value());
+    }
+
+    private static Annotation annotation(Visibility visibility) {
+        return visibility == Visibility.VISIBLE ? Annotation.VISIBLE : Annotation.INVISIBLE;
     }
 
     /**
@@ -195,12 +334,13 @@ public final class Channel {
      * @param model the communication model
      * @param guard the receive predicate
      * @param blocking whether the receive is blocking
+     * @param annotation the receive's visibility, recorded before it reads
      * @return the delivery chosen by the strategy, possibly {@code ⊥} for a non-blocking receive
      * @throws HaltExecutionException if the strategy answers with a fault it detected elsewhere
      * @throws JmcUnsupportedEventException if the strategy does not answer with a delivery
      */
     private static MpDeliveryValue request(
-            CommunicationModel model, Predicate<MpMessage> guard, boolean blocking) {
+            CommunicationModel model, Predicate<MpMessage> guard, boolean blocking, Annotation annotation) {
         Objects.requireNonNull(model, "model");
         Objects.requireNonNull(guard, "guard");
         MpThread.exitIfStale();
@@ -211,6 +351,7 @@ public final class Channel {
                         .param("model", model)
                         .param("guard", guard)
                         .param("blocking", blocking)
+                        .param("annotation", annotation)
                         .build();
         MpThread.exitIfStale();
         Object answer = JmcRuntime.updateEventAndYield(request);

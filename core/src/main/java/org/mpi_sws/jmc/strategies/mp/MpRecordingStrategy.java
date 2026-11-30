@@ -3,6 +3,7 @@ package org.mpi_sws.jmc.strategies.mp;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
+import org.mpi_sws.jmc.mp.events.Annotation;
 import org.mpi_sws.jmc.mp.events.CommunicationModel;
 import org.mpi_sws.jmc.mp.events.EventKey;
 import org.mpi_sws.jmc.mp.events.MpLabel;
@@ -89,7 +90,8 @@ public class MpRecordingStrategy extends MpRandomSchedulingStrategy {
     private static final Logger LOGGER = LogManager.getLogger(MpRecordingStrategy.class);
 
     /** A receive request waiting for its answer. */
-    private record PendingRecv(EventKey key, CommunicationModel model, Predicate<MpMessage> guard, boolean blocking) {}
+    private record PendingRecv(EventKey key, CommunicationModel model, Predicate<MpMessage> guard, boolean blocking,
+            Annotation annotation) {}
 
     /** A nondet request waiting for its answer. */
     private record PendingNd(EventKey key, int optionCount) {}
@@ -263,9 +265,11 @@ public class MpRecordingStrategy extends MpRandomSchedulingStrategy {
                 CommunicationModel model = event.getParam("model");
                 Tid dst = event.getParam("dst");
                 MpMessage value = event.getParam("value");
+                Annotation annotation = annotationOf(event);
+                checkAnnotation(task, annotation);
                 long index = sendCount.merge(task, 1L, Long::sum) - 1;
                 EventKey key = nextKey(task);
-                events.add(GraphEvent.of(key, new MpLabel.Send(model, dst, value)));
+                events.add(GraphEvent.of(key, new MpLabel.Send(model, dst, value, annotation)));
                 sendKeys.put(new SendId(task, index), key);
             }
             case MP_RECV_REQUEST_EVENT ->
@@ -291,7 +295,9 @@ public class MpRecordingStrategy extends MpRandomSchedulingStrategy {
                 CommunicationModel model = event.getParam("model");
                 Predicate<MpMessage> guard = event.getParam("guard");
                 Boolean blocking = event.getParam("blocking");
-                pendingRecv.put(task, new PendingRecv(nextKey(task), model, guard, blocking));
+                Annotation annotation = annotationOf(event);
+                checkAnnotation(task, annotation);
+                pendingRecv.put(task, new PendingRecv(nextKey(task), model, guard, blocking, annotation));
             }
             case ND_EVENT ->
             {
@@ -337,7 +343,8 @@ public class MpRecordingStrategy extends MpRandomSchedulingStrategy {
                 inconsistent("task " + task + " was answered " + d + " without an open receive");
                 return choice;
             }
-            events.add(GraphEvent.receive(p.key(), new MpLabel.Recv(p.model(), p.blocking()), p.guard()));
+            events.add(GraphEvent.receive(p.key(), new MpLabel.Recv(p.model(), p.blocking(), p.annotation()),
+                    p.guard()));
             if (d.isBottom()) {
                 bottoms.add(p.key());
             } else {
@@ -484,6 +491,23 @@ public class MpRecordingStrategy extends MpRandomSchedulingStrategy {
             }
         }
         return key;
+    }
+
+    /** The visibility a send or receive event carries; {@link Annotation#DEFAULT} for one built without it. */
+    private static Annotation annotationOf(JmcRuntimeEvent event) {
+        return optParam(event, "annotation") instanceof Annotation a ? a : Annotation.DEFAULT;
+    }
+
+    /** An event marked {@link Annotation#VISIBLE} must be issued by a declared visible role. */
+    private void checkAnnotation(long task, Annotation annotation) {
+        if (annotation != Annotation.VISIBLE) {
+            return;
+        }
+        String role = task == 1L || daemons.contains(task) ? null : roleOf.get(task);
+        if (role == null || !visibleRoles.contains(role)) {
+            inconsistent("process " + task + " marks an event visible but is not a declared visible role"
+                    + " (MpProgram.visibleRoles)");
+        }
     }
 
     /** Records the first reason this iteration cannot be exported; later ones are only logged. */
