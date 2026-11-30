@@ -1291,7 +1291,12 @@ public final class MpLauncher {
      * merges, and prints and exports as a sequential {@code must} run does. The run directory is
      * {@code <reportPath>/split-<random id>}.
      *
-     * @return {@code 0} for a complete run, {@code 1} if it aborted (incomplete; nothing is exported)
+     * <p>A run that reaches its timeout still exports, when it exports at all: the merge of the root and the items
+     * committed by then, with the header's {@code "enumeration":"aborted"} (as a sequential run that times out) and
+     * without the online fields; the {@code exported:} line names how many of the items were committed and which
+     * were not. Any other abort exports nothing.
+     *
+     * @return {@code 0} for a complete run, {@code 1} if it aborted (incomplete; exported only on a timeout)
      */
     private static int runSplit(Measured st, String[] args, String[] rawArgs, Runnable program,
                                 Class<?> programClass,
@@ -1352,13 +1357,29 @@ public final class MpLauncher {
                 + (result.split() ? "" : " (no split: the root exhausted the stack)") + "; run directory " + runDir);
         if (result.failure() != null) {
             if (graphs != null) {
-                // No export, so no store; the run directory keeps the parts.
+                // No complete export, so no store; the run directory keeps the parts.
                 graphs.abandon();
             }
             System.out.printf(Locale.ROOT, "elapsed:    %.3f s%n", elapsedSeconds);
             printSplitOnline(result);
-            printSplitMeasurements(st, result, 0, false);
+            long partialNanos = 0;
+            boolean partialFailed = false;
+            if (result.timedOut() && exportFile != null && result.summaryLines() != null) {
+                long exportStart = System.nanoTime();
+                try {
+                    writePartialExport(mpProgram, exportFile, result);
+                } catch (IOException e) {
+                    partialFailed = true;
+                    System.out.println("FAILED:     cannot write " + exportFile + ": " + e);
+                }
+                partialNanos = System.nanoTime() - exportStart;
+            }
+            printSplitMeasurements(st, result, partialNanos, partialFailed);
             System.out.println("FAILED:     incomplete: " + result.failure());
+            if (partialFailed) {
+                // As for a complete export that cannot be written: the output is refused.
+                return namedCommand == null ? 1 : EXIT_REFUSED;
+            }
             if (namedCommand != null && result.online() != null && result.online().miss()) {
                 return EXIT_VIOLATION;
             }
@@ -1421,6 +1442,34 @@ public final class MpLauncher {
             return EXIT_VIOLATION;
         }
         return 0;
+    }
+
+    /**
+     * Writes a timed-out split run's export: the header with {@code "enumeration":"aborted"} and no online fields
+     * (the run has no totals), then the merged lines of the root and the committed items, sorted as a complete
+     * export's; prints the {@code exported:} line with the items committed and the items not committed.
+     */
+    private static void writePartialExport(MpProgram mpProgram, Path exportFile, SplitCoordinator.Result result)
+            throws IOException {
+        List<String> lines = new ArrayList<>();
+        lines.add(SummaryExporter.header(mpProgram.programName(), mpProgram.size(), mpProgram.visibleRoles(),
+                mpProgram.headerRoles(), mpProgram.model(), "aborted", null, null, null));
+        List<String> body = new ArrayList<>(result.summaryLines());
+        SummaryExporter.sortLines(body);
+        lines.addAll(body);
+        if (exportFile.getParent() != null) {
+            Files.createDirectories(exportFile.getParent());
+        }
+        Files.write(exportFile, lines, StandardCharsets.UTF_8);
+        List<Integer> missing = new ArrayList<>();
+        for (int j = 0; j < result.n(); j++) {
+            if (!result.itemIterations().containsKey(j)) {
+                missing.add(j);
+            }
+        }
+        System.out.println("exported:   " + result.ran() + " iterations as " + body.size()
+                + " distinct summaries (aborted, " + result.itemIterations().size() + " of " + result.n()
+                + " items committed, items not committed: " + missing + ") to " + exportFile);
     }
 
     /**
@@ -2074,8 +2123,9 @@ public final class MpLauncher {
      * The measurement block of a split run, with the keys of {@link #printMeasurements} in the same
      * order. Only what combines exactly is combined: counts, summaries and iterations from the
      * merge; {@code explore_ms}, the coordinator's wall time from the root's start to the last
-     * committed item; {@code stop_reason} {@code exhausted} or {@code error} (a split run is
-     * exhaustive; an aborted run or a failed export is an error); {@code peak_rss_kb}, the largest
+     * committed item; {@code stop_reason} {@code exhausted}, {@code timeout} (the run reached its
+     * deadline; {@code summaries_distinct} is then the partial export's line count) or {@code error} (a split
+     * run is exhaustive; any other aborted run or a failed export is an error); {@code peak_rss_kb}, the largest
      * peak over the coordinator and every worker process; the graph-shape maxima, the maximum over the
      * root and every worker process. The phase times ({@code summarise_ms}) and the two means do not
      * combine (worker phases interleave) and are printed empty (applies, not measured).
@@ -2097,9 +2147,9 @@ public final class MpLauncher {
         System.out.println("graphs_complete: " + (merged ? r.distinctComplete() : ""));
         System.out.println("graphs_blocked: " + (merged ? r.distinctBlocked() : ""));
         System.out.println("summaries_distinct: "
-                + (merged && r.summaryLines() != null ? r.summaryLines().size() : 0));
+                + (r.summaryLines() != null && (merged || r.timedOut()) ? r.summaryLines().size() : 0));
         System.out.println("iterations: " + (merged ? r.ran() : ""));
-        System.out.println("stop_reason: " + (ok ? "exhausted" : "error"));
+        System.out.println("stop_reason: " + (ok ? "exhausted" : r.timedOut() && !exportFailed ? "timeout" : "error"));
         long rss = Math.max(peakRssKb(), r.workerPeakRssKb());
         System.out.println("peak_rss_kb: " + (rss < 0 ? "" : Long.toString(rss)));
         // Per summarised graph; a split run summarises only with the program's roles.

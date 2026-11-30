@@ -74,6 +74,12 @@ import java.util.regex.Pattern;
  * in the order {@code N − 1} … {@code 0}, deduplicated on the line without its multiplicity (the first
  * occurrence kept, multiplicities summed) — the sequential run's export order.
  *
+ * <p><b>Timeout.</b> A run that reaches its deadline aborts, and its result is marked {@link Result#timedOut()}.
+ * It carries the merge of the root and of the items committed by then, in the same order and with the same
+ * deduplication, uncommitted items skipped: a subset of the complete run's summaries, each multiplicity at most the
+ * complete run's. Its graph counts and maxima are not given. Any other abort carries no summaries. Each poll checks
+ * the fail markers before the deadline, so a failure published by then aborts as that failure, not as a timeout.
+ *
  * <p><b>Online check</b> (full mode; {@link Config#spec()}): {@code run.json} names the specification file
  * and its SHA-256, which also enters the fingerprint; every segment reports its {@code online} object,
  * validated before commit ({@code validateOnline}) and merged in the same order ({@link Online}).
@@ -314,8 +320,10 @@ public final class SplitCoordinator {
      * @param distinctBlocked distinct blocked graphs
      * @param ran iterations over root and items
      * @param blockedIterations blocked iterations over root and items
-     * @param summaryLines the merged summary lines (no header); {@code null} without export
-     * @param itemIterations per item index, its iterations (the item-size distribution)
+     * @param summaryLines the merged summary lines (no header); {@code null} without export, and for an aborted
+     *     run that did not time out; for a timed-out run, the merge over the root and the committed items
+     * @param itemIterations per item index, its iterations (the item-size distribution); for a timed-out run,
+     *     the committed items only
      * @param workersLost workers that died twice and were not replaced
      * @param failure the abort reason, or {@code null} if the run completed
      * @param exploreNanos wall time from the root's start to the last committed result (to the root's end
@@ -328,11 +336,14 @@ public final class SplitCoordinator {
      * @param online the merged online check, {@code null} without one
      * @param outcome how an aborted run ended (a program failure, a refusal, or incomplete); {@code null} if
      *     the run completed
+     * @param timedOut whether the run aborted because it reached its deadline; then {@code ran},
+     *     {@code blockedIterations}, {@code summaryLines} and {@code itemIterations} cover the root and the
+     *     committed items, and the distinct graph counts are those of the same segments
      */
     public record Result(boolean split, int r, int n, int distinctComplete, int distinctBlocked, int ran,
                          int blockedIterations, List<String> summaryLines, Map<Integer, Integer> itemIterations,
                          int workersLost, String failure, long exploreNanos, long workerPeakRssKb,
-                         Map<String, Long> maxima, Online online, MpOutcome outcome) {}
+                         Map<String, Long> maxima, Online online, MpOutcome outcome, boolean timedOut) {}
 
     /**
      * The merged online check of a split run: exact against the sequential run except
@@ -407,7 +418,7 @@ public final class SplitCoordinator {
         if (root.failure != null) {
             return new Result(root.split, root.rootIterations, root.entries, 0, 0, 0, 0, null, Map.of(), 0,
                     root.failure, System.nanoTime() - startNanos, -1, Map.of(),
-                    mergeOnline(config, root, Map.of(), false, startMillis), root.outcome);
+                    mergeOnline(config, root, Map.of(), false, startMillis), root.outcome, false);
         }
         Set<String> complete = new HashSet<>();
         Set<String> blocked = new HashSet<>();
@@ -417,7 +428,7 @@ public final class SplitCoordinator {
         if (!root.split) {
             return new Result(false, root.rootIterations, 0, complete.size(), blocked.size(), root.iterations,
                     root.blocked, root.summaryLines, Map.of(), 0, null, System.nanoTime() - startNanos, -1,
-                    root.maxima, mergeOnline(config, root, Map.of(), true, startMillis), null);
+                    root.maxima, mergeOnline(config, root, Map.of(), true, startMillis), null, false);
         }
         String runId = UUID.randomUUID().toString();
         JsonObject runJson = new JsonObject();
@@ -465,15 +476,58 @@ public final class SplitCoordinator {
         Checks checks = new Checks(config.spec(), startMillis);
         Unions unions = new Unions(complete, blocked);
         MpOutcome[] outcome = {MpOutcome.INCOMPLETE};
+        boolean[] timedOut = {false};
         String failure = dispatch(config, dir, runId, root, committed, lostOut, lastCommitOut, checks, unions,
-                outcome);
+                outcome, timedOut);
         sweepSpecSnapshots(dir);
         int lost = lostOut[0];
         if (failure != null) {
-            return new Result(true, root.rootIterations, root.entries, 0, 0, 0, 0, null, Map.of(), lost, failure,
-                    System.nanoTime() - startNanos, -1, Map.of(),
-                    mergeOnline(config, root, committed, false, startMillis), outcome[0]);
+            Online online = mergeOnline(config, root, committed, false, startMillis);
+            if (!timedOut[0]) {
+                return new Result(true, root.rootIterations, root.entries, 0, 0, 0, 0, null, Map.of(), lost,
+                        failure, System.nanoTime() - startNanos, -1, Map.of(), online, outcome[0], false);
+            }
+            Merged m = mergeCommitted(root, committed);
+            return new Result(true, root.rootIterations, root.entries, complete.size(), blocked.size(), m.ran(),
+                    m.blocked(), m.lines(), m.sizes(), lost, failure, System.nanoTime() - startNanos,
+                    workerPeakRss(committed), Map.of(), online, outcome[0], true);
         }
+        Merged m = mergeCommitted(root, committed);
+        int ran = m.ran();
+        int blockedIterations = m.blocked();
+        Map<Integer, Integer> sizes = m.sizes();
+        List<String> lines = m.lines();
+        long workerRss = -1;
+        Map<String, Long> maxima = new TreeMap<>(root.maxima);
+        for (JsonObject env : committed.values()) {
+            workerRss = Math.max(workerRss, env.get("peak_rss_kb").getAsLong());
+            JsonObject mx = env.getAsJsonObject("maxima");
+            for (String key : SplitWorker.MAXIMA) {
+                maxima.merge(key, mx.get(key).getAsLong(), Math::max);
+            }
+        }
+        return new Result(true, root.rootIterations, root.entries, complete.size(), blocked.size(), ran,
+                blockedIterations, lines,
+                sizes, lost, null, lastCommitOut[0] - startNanos, workerRss, maxima,
+                mergeOnline(config, root, committed, true, startMillis), null, false);
+    }
+
+    /**
+     * The merge of the root and the committed items.
+     *
+     * @param ran iterations over the root and the committed items
+     * @param blocked blocked iterations over the same
+     * @param sizes per committed item, its iterations
+     * @param lines the merged summary lines, {@code null} without export
+     */
+    private record Merged(int ran, int blocked, Map<Integer, Integer> sizes, List<String> lines) {}
+
+    /**
+     * Merges the root and the committed items in the sequential order (the root, then items {@code N − 1} …
+     * {@code 0}), skipping an item that is not committed: summary lines deduplicated on the line without its
+     * multiplicity, the first occurrence kept and the multiplicities summed.
+     */
+    private static Merged mergeCommitted(Root root, Map<Integer, JsonObject> committed) {
         int ran = root.iterations;
         int blockedIterations = root.blocked;
         Map<Integer, Integer> sizes = new TreeMap<>();
@@ -485,6 +539,9 @@ public final class SplitCoordinator {
         }
         for (int j = root.entries - 1; j >= 0; j--) {
             JsonObject env = committed.get(j);
+            if (env == null) {
+                continue;
+            }
             ran += env.get("iterations").getAsInt();
             blockedIterations += env.get("blockedIterations").getAsInt();
             sizes.put(j, env.get("iterations").getAsInt());
@@ -501,19 +558,16 @@ public final class SplitCoordinator {
                 lines.add(e.getKey() + ",\"n\":" + e.getValue() + "}");
             }
         }
-        long workerRss = -1;
-        Map<String, Long> maxima = new TreeMap<>(root.maxima);
+        return new Merged(ran, blockedIterations, sizes, lines);
+    }
+
+    /** The largest worker peak RSS carried by a committed result, -1 for none. */
+    private static long workerPeakRss(Map<Integer, JsonObject> committed) {
+        long rss = -1;
         for (JsonObject env : committed.values()) {
-            workerRss = Math.max(workerRss, env.get("peak_rss_kb").getAsLong());
-            JsonObject mx = env.getAsJsonObject("maxima");
-            for (String key : SplitWorker.MAXIMA) {
-                maxima.merge(key, mx.get(key).getAsLong(), Math::max);
-            }
+            rss = Math.max(rss, env.get("peak_rss_kb").getAsLong());
         }
-        return new Result(true, root.rootIterations, root.entries, complete.size(), blocked.size(), ran,
-                blockedIterations, lines,
-                sizes, lost, null, lastCommitOut[0] - startNanos, workerRss, maxima,
-                mergeOnline(config, root, committed, true, startMillis), null);
+        return rss;
     }
 
     /**
@@ -925,11 +979,12 @@ public final class SplitCoordinator {
      * </ul>
      * Unchanged: a worker that exits after publishing the last result is still restarted before {@code STOP}.
      *
+     * @param timedOut set to {@code true} when the run aborts because it reached its deadline
      * @return {@code null} when every item is committed and every worker has ended, else the abort reason
      */
     private static String dispatch(Config config, Path dir, String runId, Root root, Map<Integer, JsonObject> committed,
                                    int[] lostOut, long[] lastCommitOut, Checks checks, Unions unions,
-                                   MpOutcome[] outcome) {
+                                   MpOutcome[] outcome, boolean[] timedOut) {
         List<Slot> slots = new ArrayList<>();
         try {
             // W slots, of which min(W, N) start now; the others stay dormant (no process) and start only
@@ -953,14 +1008,17 @@ public final class SplitCoordinator {
             Set<String> tableNames = root.view.names().keySet();
             boolean export = root.summaryLines != null;
             while (committed.size() < root.entries) {
-                if (System.currentTimeMillis() > deadline) {
-                    return abort(slots, "timed out with " + committed.size() + " of " + root.entries
-                            + " items committed");
-                }
+                // A fail marker first: a failure published before the deadline was seen is reported as that
+                // failure (no export), not as a timeout (a partial export).
                 String marker = abortingFailMarker(dir, slots, retried);
                 if (marker != null) {
                     outcome[0] = failMarkerOutcome(dir, marker);
                     return abort(slots, failMarkerReason(dir, marker, retried, committed.size(), root.entries));
+                }
+                if (System.currentTimeMillis() > deadline) {
+                    timedOut[0] = true;
+                    return abort(slots, "timed out with " + committed.size() + " of " + root.entries
+                            + " items committed");
                 }
                 for (Slot s : slots) {
                     if (s.lost || s.process == null) {
@@ -1361,7 +1419,8 @@ public final class SplitCoordinator {
     private static Process start(Config config, Path dir, int id) throws IOException {
         ProcessBuilder pb = new ProcessBuilder(config.workerCommand().apply(dir, id));
         pb.redirectErrorStream(true);
-        pb.redirectOutput(dir.resolve("worker-" + id + ".log").toFile());
+        // Appended, so that a restarted slot keeps the log (and a failure's stack trace) of the JVM before it.
+        pb.redirectOutput(ProcessBuilder.Redirect.appendTo(dir.resolve("worker-" + id + ".log").toFile()));
         return pb.start();
     }
 

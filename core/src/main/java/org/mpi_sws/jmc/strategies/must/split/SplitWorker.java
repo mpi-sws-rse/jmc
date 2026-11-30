@@ -62,7 +62,9 @@ import java.util.stream.Stream;
  * the rename), {@code wrong-item}, {@code wrong-attempt}, {@code wrong-worker} (the envelope carries a
  * wrong value), {@code fail} (a semantic failure: the fail marker is written), {@code oom} (an
  * {@link OutOfMemoryError} at the item's end: a retryable fail marker is written), {@code delay} (the item
- * starts {@link #DELAY_MILLIS} late, to order wall-clock events); and {@code fingerprint:-1:-1} (the
+ * starts {@link #DELAY_MILLIS} late, to order wall-clock events), {@code hang} (the item never starts: the
+ * worker sleeps until it is killed, so that the run reaches its deadline with the item uncommitted); and
+ * {@code fingerprint:-1:-1} (the
  * replay's fingerprint is altered, a startup failure).
  *
  * <p>Online check (full mode only): when {@code run.json} names a specification file, the worker loads it
@@ -319,6 +321,14 @@ public final class SplitWorker implements MustStrategy.SplitControl {
                                 throw new IllegalStateException("worker interrupted in an injected delay", e);
                             }
                         }
+                        if (injected("hang", currentItem, currentAttempt)) {
+                            try {
+                                Thread.sleep(Long.MAX_VALUE);
+                            } catch (InterruptedException e) {
+                                Thread.currentThread().interrupt();
+                                throw new IllegalStateException("worker interrupted in an injected hang", e);
+                            }
+                        }
                         return OptionalInt.of(currentItem);
                     }
                 } catch (IOException e) {
@@ -399,6 +409,7 @@ public final class SplitWorker implements MustStrategy.SplitControl {
         strategy.setSplitControl(worker);
         worker.strategy = strategy;
         String failure = null;
+        Throwable thrown = null;
         MpOutcome outcome = MpOutcome.INCOMPLETE;
         boolean outOfMemory = false;
         MpThread.setStaleWaitMillis(ItemDriver.SPLIT_STALE_WAIT_MILLIS);
@@ -422,10 +433,12 @@ public final class SplitWorker implements MustStrategy.SplitControl {
             }
         } catch (JmcCheckerException e) {
             failure = e.getMessage() != null ? e.getMessage() : e.toString();
+            thrown = e;
             outcome = MpOutcome.ofFailure(strategy.failureKind(), MainWatch.seenBy(program));
             outOfMemory = outOfMemory(e);
         } catch (RuntimeException | Error e) {
             failure = e.toString();
+            thrown = e;
             outcome = MpOutcome.ofFailure(strategy.failureKind(), MainWatch.seenBy(program));
             outOfMemory = outOfMemory(e);
         }
@@ -447,6 +460,11 @@ public final class SplitWorker implements MustStrategy.SplitControl {
                     outcome);
         }
         System.err.println("worker " + workerId + ": " + failure);
+        if (thrown != null) {
+            // The whole trace, causes included, so that the failing frame is known (an out-of-memory error
+            // names no allocation otherwise); the fail marker keeps only the reason.
+            thrown.printStackTrace(System.err);
+        }
         return 1;
     }
 

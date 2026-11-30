@@ -117,6 +117,20 @@ final class J8Launch {
      * @param extra options after the positionals ({@code --split W --k K}, ...)
      */
     static Out launch(List<String> jvm, String program, boolean export, String... extra) throws Exception {
+        return launch(jvm, program, export, 300, extra);
+    }
+
+    /**
+     * Runs the launcher with a given timeout.
+     *
+     * @param jvm JVM options
+     * @param program {@code <class[:args]>}
+     * @param export whether to export
+     * @param timeoutSeconds the launcher's timeout argument
+     * @param extra options after the positionals ({@code --split W --k K}, ...)
+     */
+    static Out launch(List<String> jvm, String program, boolean export, long timeoutSeconds, String... extra)
+            throws Exception {
         Files.createDirectories(DIR);
         int n = SEQ.incrementAndGet();
         // unique across Gradle invocations (the counter restarts in every test JVM)
@@ -139,11 +153,11 @@ final class J8Launch {
         cmd.add("1");
         cmd.add(report.toString());
         cmd.add(export ? exportFile.toString() : "-");
-        cmd.add("300");
+        cmd.add(Long.toString(timeoutSeconds));
         Collections.addAll(cmd, extra);
         Path log = DIR.resolve("out-" + tag + ".txt");
         Process p = new ProcessBuilder(cmd).redirectErrorStream(true).redirectOutput(log.toFile()).start();
-        boolean done = p.waitFor(400, TimeUnit.SECONDS);
+        boolean done = p.waitFor(timeoutSeconds + 100, TimeUnit.SECONDS);
         if (!done) {
             p.destroyForcibly();
             p.waitFor();
