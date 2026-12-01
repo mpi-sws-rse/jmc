@@ -354,6 +354,19 @@ public class MustStrategy extends TrackActiveTasksStrategy {
     private List<Item> snapshot;
     /** The index of the item being explored; -1 for none (the root, or between items). */
     private int currentItem = -1;
+    /**
+     * The address of the item being explored: its path of indices from the root's snapshot ({@code [j]} at depth 1,
+     * {@code [j, i]} for child {@code i} of item {@code j}, ...); {@code null} for none.
+     */
+    private List<Integer> currentAddress;
+    /**
+     * Recursive splitting (J8R): the snapshots of items that split again, deepest last. Empty unless the control's
+     * {@link SplitControl#resplit} says so, which it never does by default.
+     */
+    private final Deque<Level> levels = new ArrayDeque<>();
+
+    /** A re-split item's snapshot: its address and its stack entries at the re-split, index 0 at the bottom. */
+    private record Level(List<Integer> address, List<Item> entries) {}
     /** {@link #iterations} when the current segment began. */
     private int segmentStartIterations;
     /** {@link #blockedIterations} when the current segment began. */
@@ -458,6 +471,10 @@ public class MustStrategy extends TrackActiveTasksStrategy {
         }
         if (split != null && !splitPassed && stack.size() >= split.splitThreshold()) {
             passSplitBoundary();
+        } else if (split != null && splitPassed && currentAddress != null
+                && split.resplit(currentAddress, iterations - segmentStartIterations, stack.size())) {
+            // J8R §3: the item's age is the iterations its current segment ran (its prefix so far).
+            passResplit();
         }
         while (true) {
             Item item = stack.pollFirst();
@@ -604,6 +621,23 @@ public class MustStrategy extends TrackActiveTasksStrategy {
     }
 
     /**
+     * Recursive splitting (J8R): the current item splits again. Its segment so far (its prefix) ends and is
+     * reported under its address; its stack is snapshotted (index 0 at the bottom) as a new level and emptied; its
+     * children are then handed out by {@link SplitControl#nextChild} before any other item.
+     */
+    private void passResplit() {
+        List<Integer> address = currentAddress;
+        split.segmentDone(endSegment(currentItem, address));
+        List<Item> bottomFirst = new ArrayList<>(stack);
+        Collections.reverse(bottomFirst);
+        stack.clear();
+        levels.addLast(new Level(address, Collections.unmodifiableList(bottomFirst)));
+        currentItem = -1;
+        currentAddress = null;
+        split.atResplit(address, bottomFirst.size());
+    }
+
+    /**
      * Ends the current item, if any, and starts the next one the control hands out by pushing its
      * snapshot entry on the (empty) stack.
      *
@@ -611,8 +645,29 @@ public class MustStrategy extends TrackActiveTasksStrategy {
      */
     private boolean nextItem() {
         if (currentItem >= 0) {
-            split.segmentDone(endSegment(currentItem));
+            split.segmentDone(endSegment(currentItem, currentAddress));
             currentItem = -1;
+            currentAddress = null;
+        }
+        // Re-split items' children first, deepest level first; a level is left when it has none left.
+        while (!levels.isEmpty()) {
+            Level top = levels.peekLast();
+            OptionalInt child = split.nextChild(top.address());
+            if (child.isEmpty()) {
+                levels.removeLast();
+                continue;
+            }
+            int i = child.getAsInt();
+            if (i < 0 || i >= top.entries().size()) {
+                throw new IllegalStateException("child " + i + " of " + top.address() + " is outside its snapshot of "
+                        + top.entries().size());
+            }
+            List<Integer> a = new ArrayList<>(top.address());
+            a.add(i);
+            currentAddress = List.copyOf(a);
+            currentItem = a.get(0);
+            stack.push(top.entries().get(i));
+            return true;
         }
         OptionalInt next = split.nextItem();
         if (next.isEmpty()) {
@@ -623,6 +678,7 @@ public class MustStrategy extends TrackActiveTasksStrategy {
             throw new IllegalStateException("item " + j + " is outside the snapshot of " + snapshot.size());
         }
         currentItem = j;
+        currentAddress = List.of(j);
         stack.push(snapshot.get(j));
         return true;
     }
@@ -635,13 +691,24 @@ public class MustStrategy extends TrackActiveTasksStrategy {
      * @return the closed segment
      */
     private Segment endSegment(int index) {
+        return endSegment(index, index < 0 ? List.of() : List.of(index));
+    }
+
+    /**
+     * As {@link #endSegment(int)}, with the segment's address.
+     *
+     * @param index the top-level item index, -1 for the root
+     * @param address the segment's address: empty for the root, {@code [index]} at depth 1, longer below
+     * @return the closed segment
+     */
+    private Segment endSegment(int index, List<Integer> address) {
         Online online = spec == null ? null : new Online(uncoveredTotal - segmentStartUncovered,
                 List.copyOf(segmentUncoveredLines), segmentFirstLocal, segmentWitness, segmentAnswer, segmentFirstAtMs,
                 lookups - segmentStartLookups, found - segmentStartFound, notFound - segmentStartNotFound,
                 signatureMisses - segmentStartNoSig);
         Segment s = new Segment(index, iterations - segmentStartIterations, blockedIterations - segmentStartBlocked,
                 exportedIterations - segmentStartExported, rolesInSpawnOrder == null ? null : summaries,
-                Collections.unmodifiableSortedSet(segmentNames), online);
+                Collections.unmodifiableSortedSet(segmentNames), online, address);
         segmentUncoveredLines = new LinkedHashSet<>();
         segmentFirstLocal = 0;
         segmentWitness = null;
@@ -2483,6 +2550,38 @@ public class MustStrategy extends TrackActiveTasksStrategy {
          * @return its index in the snapshot (0 at the bottom of the stack), or empty when none is left
          */
         OptionalInt nextItem();
+
+        /**
+         * Recursive splitting (J8R §3): whether the item at {@code address} splits again now. Asked at each of its
+         * iteration boundaries; the default never splits.
+         *
+         * @param address the item's address
+         * @param age the iterations the item has run so far
+         * @param stackSize the entries on its exploration stack, its children if it splits
+         * @return {@code true} to split it now
+         */
+        default boolean resplit(List<Integer> address, int age, int stackSize) {
+            return false;
+        }
+
+        /**
+         * The item at {@code address} split again; its prefix segment has already been reported.
+         *
+         * @param address the item's address
+         * @param entries its stack entries at the re-split (its children)
+         */
+        default void atResplit(List<Integer> address, int entries) {
+        }
+
+        /**
+         * The next child of the re-split item at {@code address} to explore.
+         *
+         * @param address the re-split item's address
+         * @return the child's index in that item's snapshot (0 at the bottom), or empty when none is left
+         */
+        default OptionalInt nextChild(List<Integer> address) {
+            return OptionalInt.empty();
+        }
     }
 
     /**
@@ -2496,9 +2595,12 @@ public class MustStrategy extends TrackActiveTasksStrategy {
      *     {@code null} without export
      * @param names the process names met in the segment, {@code "m"} included
      * @param online the segment's online check, {@code null} without one
+     * @param address the segment's address: empty for the root, {@code [index]} for an item, longer for a re-split
+     *     item's child (J8R); a re-split item's own segment is its prefix
      */
     public record Segment(int index, int iterations, int blockedIterations, int exportedIterations,
-                          Map<Summary, Integer> summaries, SortedSet<String> names, Online online) {}
+                          Map<Summary, Integer> summaries, SortedSet<String> names, Online online,
+                          List<Integer> address) {}
 
     /**
      * One segment's online check (full mode). Without a miss: {@code uncovered} 0, {@code lines} empty,

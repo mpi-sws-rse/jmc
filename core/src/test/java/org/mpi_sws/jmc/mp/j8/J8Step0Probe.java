@@ -34,7 +34,7 @@ import java.util.Set;
  *
  * <pre>
  * seq   &lt;class[:args]&gt; &lt;count|export&gt; &lt;outFile&gt;
- * split &lt;class[:args]&gt; &lt;count|export&gt; &lt;K&gt; &lt;SEQUENTIAL|REVERSED&gt; &lt;onlyItem|-&gt; &lt;outFile&gt;
+ * split &lt;class[:args]&gt; &lt;count|export&gt; &lt;K&gt; &lt;SEQUENTIAL|REVERSED&gt; &lt;onlyItem|-&gt; [&lt;tau&gt; &lt;depth&gt;] &lt;outFile&gt;
  * </pre>
  *
  * <p>{@code seq} runs the unchanged sequential strategy (no split control) and records, at the end
@@ -179,8 +179,12 @@ public final class J8Step0Probe {
             int k = Integer.parseInt(args[3]);
             ItemDriver.Order order = ItemDriver.Order.valueOf(args[4]);
             OptionalInt only = args[5].equals("-") ? OptionalInt.empty() : OptionalInt.of(Integer.parseInt(args[5]));
+            // J8R: optional re-split arguments; without them the run and its output are as before.
+            int tau = args.length == 9 ? Integer.parseInt(args[6]) : 0;
+            int depth = args.length == 9 ? Integer.parseInt(args[7]) : 1;
             ItemDriver.Result r = ItemDriver.run(new ItemDriver.Config(spec + " " + args[2], program,
-                    export ? mp.rolesInSpawnOrder() : null, export ? mp.visibleRoles() : null, k, order, only, 600));
+                    export ? mp.rolesInSpawnOrder() : null, export ? mp.visibleRoles() : null, k, order, only, 600,
+                    tau, depth));
             lines.add("RESULT split=" + r.split() + " r=" + r.r() + " n=" + r.n() + " fp=" + r.fingerprint()
                     + " failure=" + clean(r.failure()));
             lines.add("COUNTS complete=" + r.distinctComplete() + " blocked=" + r.distinctBlocked() + " ran=" + r.ran()
@@ -199,6 +203,9 @@ public final class J8Step0Probe {
                 }
                 b.append(os.isEmpty() ? "-" : String.join(",", os));
                 lines.add(b.toString());
+                if (depth > 1) {
+                    lines.add("ADDR " + s.address());
+                }
                 if (s.summaries() != null) {
                     for (Map.Entry<Summary, Integer> e : s.summaries().entrySet()) {
                         lines.add("SUM " + s.index() + " " + e.getKey().toJson(e.getValue()));

@@ -16,9 +16,27 @@ import java.util.SortedSet;
  * @param summaries summaries with multiplicities in first-occurrence order; {@code null} without
  *     export
  * @param names the process names met, {@code "m"} included
+ * @param address the segment's address (J8R): empty for the root, {@code [index]} for an item, longer below a
+ *     re-split item
  */
 public record ItemResult(int index, int iterations, int blockedIterations, List<Outcome> outcomes,
-                         Map<Summary, Integer> summaries, SortedSet<String> names) {
+                         Map<Summary, Integer> summaries, SortedSet<String> names, List<Integer> address) {
+
+    /**
+     * A depth-1 segment: the address is {@code []} for the root, {@code [index]} for an item.
+     *
+     * @param index the item index in the snapshot, -1 for the root
+     * @param iterations iterations that ran
+     * @param blockedIterations of those, iterations whose graph is blocked
+     * @param outcomes each counted iteration's outcome
+     * @param summaries summaries with multiplicities; {@code null} without export
+     * @param names the process names met
+     */
+    public ItemResult(int index, int iterations, int blockedIterations, List<Outcome> outcomes,
+                      Map<Summary, Integer> summaries, SortedSet<String> names) {
+        this(index, iterations, blockedIterations, outcomes, summaries, names,
+                index < 0 ? List.of() : List.of(index));
+    }
 
     /**
      * One counted iteration's outcome.
