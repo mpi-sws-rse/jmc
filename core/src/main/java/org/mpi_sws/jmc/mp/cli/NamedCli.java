@@ -26,8 +26,7 @@ final class NamedCli {
     /** The options that take no value. */
     private static final Set<String> FLAGS =
             Set.of("--stop-at-first", "--no-pairing-check", "--allow-source-change", "--allow-tool-change",
-                    "--assertions-as-err", "--help",
-                    "-h");
+                    "--assertions-as-err", "--graphs-blocked-only", "--help", "-h");
 
     /** The options that take two values. */
     private static final Set<String> TWO_VALUES = Set.of("--worker");
@@ -40,10 +39,10 @@ final class NamedCli {
     /** The options each subcommand accepts, besides {@code --help}. */
     private static final Map<String, Set<String>> ACCEPTED = Map.of(
             "count", Set.copyOf(RUN_OPTIONS),
-            "export", union(RUN_OPTIONS, List.of("--out", "--graphs", "--graphs-limit")),
+            "export", union(RUN_OPTIONS, List.of("--out", "--graphs", "--graphs-limit", "--graphs-blocked-only")),
             "online", union(RUN_OPTIONS,
                     List.of("--spec", "--out", "--stop-at-first", "--no-pairing-check", "--witness", "--graphs",
-                            "--graphs-limit")),
+                            "--graphs-limit", "--graphs-blocked-only")),
             "replay", Set.of("--graph", "--report", "--allow-source-change", "--allow-tool-change", "--program"));
 
     private NamedCli() {}
@@ -213,6 +212,9 @@ final class NamedCli {
         if (opts.containsKey("--assertions-as-err")) {
             a.add("--assertions-as-err");
         }
+        if (opts.containsKey("--graphs-blocked-only")) {
+            a.add("--graphs-blocked-only");
+        }
         return new Run(command, a.toArray(new String[0]), model);
     }
 
@@ -294,9 +296,11 @@ final class NamedCli {
                 + " [--report-dir <dir>] [--timeout S]";
         return switch (command) {
             case "count" -> "count " + run;
-            case "export" -> "export " + run + " --out <file> [--graphs <store> [--graphs-limit N]]";
+            case "export" -> "export " + run
+                    + " --out <file> [--graphs <store> [--graphs-limit N] [--graphs-blocked-only]]";
             case "online" -> "online " + run + " --spec <file> [--stop-at-first] [--no-pairing-check]"
-                    + " [--witness <file or dir/>] [--out <file> [--graphs <store> [--graphs-limit N]]]";
+                    + " [--witness <file or dir/>] [--out <file> [--graphs <store> [--graphs-limit N]"
+                    + " [--graphs-blocked-only]]]";
             case "replay" -> "replay --graph <graph.json> [--report <file>] [--allow-source-change]"
                     + " [--allow-tool-change] [--program <class[:args]>]";
             default -> throw new IllegalArgumentException(command);
@@ -346,6 +350,7 @@ final class NamedCli {
               --out <file>              the summary file (export: required; online: optional)
               --graphs <store>          also write the graph of each distinct summary (must, with --out)
               --graphs-limit N          at most N graphs in the store
+              --graphs-blocked-only     keep only the graphs of summaries with a blocked process
             """;
 
     private static final String ONLINE_HELP = """

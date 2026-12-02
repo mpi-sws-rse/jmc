@@ -279,6 +279,8 @@ public final class MpLauncher {
         String witnessPath = null;
         Path graphsPath = null;
         Long graphsLimit = null;
+        // Keep only the graphs of summaries with a blocked process (needs --graphs).
+        boolean graphsBlockedOnly = false;
         boolean stopAtFirst = false;
         boolean assertionsAsErr = false;
         Integer splitWorkers = null;
@@ -345,6 +347,8 @@ public final class MpLauncher {
                     return usage("--worker needs a numeric worker id, not " + rawArgs[i + 2]);
                 }
                 i += 2;
+            } else if (rawArgs[i].equals("--graphs-blocked-only")) {
+                graphsBlockedOnly = true;
             } else if (rawArgs[i].equals("--stop-at-first")) {
                 // The online check's bug-finder mode; without it the check runs in full mode.
                 stopAtFirst = true;
@@ -407,6 +411,13 @@ public final class MpLauncher {
         }
         if (graphsLimit != null && graphsPath == null) {
             return usage("--graphs-limit needs --graphs");
+        }
+        if (graphsBlockedOnly && graphsPath == null) {
+            return usage("--graphs-blocked-only needs --graphs");
+        }
+        if (graphsBlockedOnly && graphsLimit != null && splitWorkers != null) {
+            // Not supported: the combination has no test of its equality with the sequential store.
+            return usage("--graphs-blocked-only with --graphs-limit is not supported under --split");
         }
         if (graphsPath != null && workerDir != null) {
             return usage("--graphs is not a worker's option (a split run's workers write theirs as run.json says)");
@@ -586,6 +597,7 @@ public final class MpLauncher {
             try {
                 graphs = GraphStore.open(graphsPath, exportFile, graphsLimit == null ? Long.MAX_VALUE : graphsLimit,
                         identity);
+                graphs.blockedOnly = graphsBlockedOnly;
             } catch (IllegalArgumentException | IOException e) {
                 return usage("--graphs " + graphsPath + " refused: " + e.getMessage());
             }
@@ -919,6 +931,26 @@ public final class MpLauncher {
         /** Whether this run created the assembly file (only then does {@link #abandon} remove it). */
         private boolean tmpOwned;
 
+        /** Keep only the graphs (and refusals) of summaries in which a process is blocked. */
+        boolean blockedOnly;
+
+        /** Whether a summary line has a blocked process (its {@code statuses} object holds {@code "blocked"}). */
+        private static boolean blocked(String line) {
+            try {
+                com.google.gson.JsonObject st = com.google.gson.JsonParser.parseString(line).getAsJsonObject()
+                        .getAsJsonObject("statuses");
+                for (Map.Entry<String, com.google.gson.JsonElement> e : st.entrySet()) {
+                    if (e.getValue().getAsString().equals("blocked")) {
+                        return true;
+                    }
+                }
+            } catch (RuntimeException e) {
+                // Not a summary line with statuses: kept, as without the filter.
+                return true;
+            }
+            return false;
+        }
+
         private GraphStore(Path path, Path part, java.io.BufferedWriter out, long limit, RunIdentity identity) {
             this.path = path;
             this.part = part;
@@ -1004,6 +1036,9 @@ public final class MpLauncher {
 
         @Override
         public void graph(int iteration, String line, String threads) {
+            if (blockedOnly && !blocked(line)) {
+                return;
+            }
             try {
                 // One record per line; neither field holds a raw tab (JSON escapes it in strings).
                 out.write(Integer.toString(iteration));
@@ -1020,6 +1055,9 @@ public final class MpLauncher {
 
         @Override
         public void refused(String line, String why) {
+            if (blockedOnly && !blocked(line)) {
+                return;
+            }
             refused.add(new String[] {line, why});
         }
 
