@@ -1827,8 +1827,9 @@ public final class MpLauncher {
      * hold: the keys and their order at the top level, in {@code run}, in {@code source}, in each thread and in each
      * event (no unknown key), and their types; thread 0 is a non-daemon {@code main}; each visible name occurs once; a
      * thread's events begin with {@code BEGIN}, end with {@code END}, {@code BLK} or {@code ERROR} and have none of the
-     * three elsewhere; every thread but main is created exactly once, by another thread, and every {@code TJOIN}
-     * names a created thread that ended with {@code END}; every {@code rf} names a {@code SEND} to the receiving
+     * three elsewhere, {@code ERROR} only for a thread other than main (a process stopped at a summarised assertion);
+     * every thread but main is created exactly once, by another thread, and every {@code TJOIN} names a created thread
+     * that ended with {@code END}, or with {@code ERROR} (main's await of a stopped process returns); every {@code rf} names a {@code SEND} to the receiving
      * thread, at most once, and {@code rf = null} only for a {@code try} receive; {@code NONDET} has {@code n >= 2},
      * {@code 0 <= i < n} and no {@code lo} (a JMC file); an opaque value never in a send a visible thread performs or
      * reads; names without control characters or line separators; the export's model, visible and header roles;

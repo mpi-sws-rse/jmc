@@ -126,6 +126,24 @@ class PairingCheckTest {
         assertEquals(List.of("C6: " + q + ": line 3 repeats line 2"), rendered(check(q).failures()));
     }
 
+    /**
+     * A specification line with status {@code err} fails C19, once per line whichever role has it; the reader refuses
+     * the same file in the same words, so the refusal stands without the pairing check.
+     */
+    @Test
+    void c19_errStatusInTheSpecification_andTheReaderRefusesIt() throws Exception {
+        String err = PING.replace("\"c1\":\"done\"", "\"c1\":\"err\"");
+        String both = ACK.replace("\"c0\":\"done\",\"c1\":\"done\"", "\"c0\":\"err\",\"c1\":\"err\"");
+        Path p = file(HEADER, PING, err, both);
+        assertEquals(List.of("C19: " + p + ": line 3 has status err (a specification raises no assertion)",
+                "C19: " + p + ": line 4 has status err (a specification raises no assertion)"),
+                rendered(check(p).failures()));
+        IllegalArgumentException e = org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+                () -> SpecificationFile.load(p, EXP));
+        assertEquals("line 3 has status err (a specification raises no assertion)", e.getMessage());
+        assertTrue(check(file(HEADER, PING, ACK)).passed());
+    }
+
     @Test
     void c10_countAboveTheCommonBound() throws Exception {
         Path p = file(HEADER, PING.replace("\"counts\":[0,0]", "\"counts\":[2147483648,0]"));

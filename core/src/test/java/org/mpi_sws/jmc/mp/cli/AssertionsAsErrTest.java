@@ -365,6 +365,27 @@ public class AssertionsAsErrTest {
         expect(0, r, "replays");
     }
 
+    /**
+     * An export with {@code err} lines is not a specification: {@code online --spec} refuses it at load (exit 2), as a
+     * failed pairing check (C19) and, without the pairing check, by the reader, in the same words.
+     */
+    @Test
+    void anExportWithErr_isRefusedAsASpecification() throws Exception {
+        Path d = NamedCliTest.freshDir("c19");
+        NamedCliTest.Out o = launch(d, "export", "--program", PROG + ":plain", "--seed", "1", "--out", "s.jsonl",
+                "--assertions-as-err");
+        expect(1, o, "export with err");
+        assertTrue(lines(d.resolve("s.jsonl")).stream().anyMatch(l -> l.contains("\"err\"")), o.text());
+        String words = "has status err (a specification raises no assertion)";
+        NamedCliTest.Out p = launch(d, "online", "--program", PROG + ":plain", "--seed", "1", "--spec", "s.jsonl");
+        expect(2, p, "the pairing check refuses it");
+        assertTrue(p.text().contains("pairing: C19: ") && p.text().contains(words), p.text());
+        NamedCliTest.Out r = launch(d, "online", "--program", PROG + ":plain", "--seed", "1", "--spec", "s.jsonl",
+                "--no-pairing-check");
+        expect(2, r, "the reader refuses it");
+        assertTrue(r.text().contains("refused: line ") && r.text().contains(words), r.text());
+    }
+
     @Test
     void staleThreadPastItsBlock_neverCounts() throws Exception {
         Path d = NamedCliTest.freshDir("stale");
