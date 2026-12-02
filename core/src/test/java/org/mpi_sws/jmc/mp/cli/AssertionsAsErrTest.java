@@ -24,7 +24,7 @@ import java.util.List;
  * with status {@code err}; the others run on, main's await of it returns, and count and export exit 1. Without the
  * option every failed check fails the run as before. Every case runs the launcher in a fresh JVM.
  */
-class AssertionsAsErrTest {
+public class AssertionsAsErrTest {
 
     private static final String PROG = Asserts.class.getName();
 
