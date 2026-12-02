@@ -147,6 +147,16 @@ import java.util.Set;
  * constructed, a non-numeric or out-of-range number, a refused specification file, store or witness target, a
  * refused replay.
  *
+ * <p><b>Failed assertions as {@code err}.</b> With {@code --assertions-as-err} ({@code must}; {@code mp-random} in the
+ * named form or with an export), a failed {@code JmcAssert.check} in a process other than main, outside a receive
+ * guard, stops that process only: its status is {@code err} and its last event {@code ERROR(<message>)} in witnesses
+ * and graph stores; the other processes run on, main's await of it returns, and exploration continues. The run prints
+ * {@code assertions: N execution(s) had a failed assertion}. Count and export then exit {@code 1} in both forms (the
+ * export is written); the online check keeps its verdict's status. A failure, refusal or output error takes
+ * precedence with its own status. An event the process raises after its failed check, an exception that replaces the
+ * failed check's error, or a failed check in main or in a guard fails the run as without the option. Not combined
+ * with {@code --split}.
+ *
  * <p>In both forms a refused specification file, a failed pairing check and a refused replay graph print the
  * refusal only; every other exit 2 (a usage error, a program that cannot be constructed, a refused store or
  * witness target) is followed by the usage line.
@@ -269,6 +279,7 @@ public final class MpLauncher {
         Path graphsPath = null;
         Long graphsLimit = null;
         boolean stopAtFirst = false;
+        boolean assertionsAsErr = false;
         Integer splitWorkers = null;
         Integer splitK = null;
         // Recursive splitting under --split (τ default 64, D default 1: no re-split).
@@ -334,6 +345,8 @@ public final class MpLauncher {
                 stopAtFirst = true;
             } else if (rawArgs[i].equals("--no-pairing-check")) {
                 pairingCheck = false;
+            } else if (rawArgs[i].equals("--assertions-as-err")) {
+                assertionsAsErr = true;
             } else if (rawArgs[i].equals("--spec")) {
                 if (i + 1 >= rawArgs.length) {
                     return usage("--spec needs a file");
@@ -581,6 +594,24 @@ public final class MpLauncher {
         if ((splitTau != null || splitDepth != null) && splitWorkers == null && workerDir == null) {
             return usage("--tau and --depth need --split");
         }
+        if (assertionsAsErr) {
+            if (mustStrategy == null && recorder == null && sampler == null) {
+                return usage("--assertions-as-err needs strategy must, or mp-random in the named form or with an"
+                        + " export, not " + strategy);
+            }
+            if (splitWorkers != null || splitK != null || workerDir != null) {
+                return usage("--assertions-as-err cannot be combined with --split yet");
+            }
+            if (mustStrategy != null) {
+                mustStrategy.setAssertionsAsErr(true);
+            }
+            if (recorder != null) {
+                recorder.setAssertionsAsErr(true);
+            }
+            if (sampler != null) {
+                sampler.setAssertionsAsErr(true);
+            }
+        }
         if (splitWorkers != null || splitK != null || workerDir != null) {
             // The split run prints its own measurement block (the coordinator; a worker prints none).
             st.must = null;
@@ -695,6 +726,12 @@ public final class MpLauncher {
             System.out.println("graphs:     " + mustStrategy.distinctCompleteGraphs() + " distinct complete, "
                     + mustStrategy.distinctBlockedGraphs() + " distinct blocked; stack "
                     + (mustStrategy.exhausted() ? "exhausted" : "not exhausted"));
+        }
+        int assertionIterations = mustStrategy != null ? mustStrategy.assertionIterations()
+                : recorder != null ? recorder.assertionIterations()
+                : sampler != null ? sampler.assertionIterations() : 0;
+        if (assertionIterations > 0) {
+            System.out.println("assertions: " + assertionIterations + " execution(s) had a failed assertion");
         }
         if (spec != null) {
             if (mustStrategy.uncovered().isPresent()) {
@@ -817,6 +854,11 @@ public final class MpLauncher {
             MpFailureKind kind = mustStrategy != null ? mustStrategy.failureKind()
                     : recorder != null ? recorder.failureKind() : sampler != null ? sampler.failureKind() : null;
             return status(MpOutcome.ofFailure(kind, watched.seen()));
+        }
+        if (verdict == null && assertionIterations > 0) {
+            // Count and export: an execution with a failed assertion is a violation (the export is written). The
+            // online check keeps its verdict's status.
+            return EXIT_VIOLATION;
         }
         if (namedCommand == null) {
             return 0;
@@ -1683,6 +1725,9 @@ public final class MpLauncher {
 
         JsonArray threads = g.getAsJsonArray("threads");
         GraphReplayStrategy replay = new GraphReplayStrategy(threads, 1L, "build/test-results/jmc-replay");
+        // A graph with a process stopped at a failed assertion replays with assertions summarised, so that the
+        // replayed process must fail the same check at the same point, and its awaiter goes on.
+        replay.setAssertionsAsErr(GraphReplayStrategy.hasError(threads));
         String failure = null;
         try {
             JmcCheckerConfiguration config = new JmcCheckerConfiguration.Builder()
@@ -2017,11 +2062,12 @@ public final class MpLauncher {
                 if (!shape) {
                     return "(" + t + ", " + k + ") is not a well-formed event of format 1 (a JMC file has no lo)";
                 }
-                if (kind.equals("ERROR")) {
-                    return "(" + t + ", " + k + ") is an ERROR event, which a JMC graph never has";
+                if (kind.equals("ERROR") && t == 0) {
+                    // Only a process other than main can stop at a failed assertion (--assertions-as-err).
+                    return "(" + t + ", " + k + ") is an ERROR event of main, which a JMC graph never has";
                 }
                 boolean last = k == ev.size() - 1;
-                boolean terminal = kind.equals("END") || kind.equals("BLK");
+                boolean terminal = kind.equals("END") || kind.equals("BLK") || kind.equals("ERROR");
                 if ((k == 0) != kind.equals("BEGIN") || last != terminal) {
                     return "(" + t + ", " + k + ") " + kind + " is out of place";
                 }
@@ -2108,7 +2154,8 @@ public final class MpLauncher {
                 String kind = kinds.get(t).get(k);
                 if (kind.equals("TJOIN")) {
                     int c = e.get("child").getAsInt();
-                    if (c <= 0 || c >= n || c == t || !kinds.get(c).get(kinds.get(c).size() - 1).equals("END")) {
+                    String end = c <= 0 || c >= n ? null : kinds.get(c).get(kinds.get(c).size() - 1);
+                    if (c == t || !("END".equals(end) || "ERROR".equals(end))) {
                         return "(" + t + ", " + k + ") joins thread " + c
                                 + ", which is not a created thread that ended";
                     }

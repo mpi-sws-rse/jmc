@@ -25,7 +25,8 @@ final class NamedCli {
 
     /** The options that take no value. */
     private static final Set<String> FLAGS =
-            Set.of("--stop-at-first", "--no-pairing-check", "--allow-source-change", "--allow-tool-change", "--help",
+            Set.of("--stop-at-first", "--no-pairing-check", "--allow-source-change", "--allow-tool-change",
+                    "--assertions-as-err", "--help",
                     "-h");
 
     /** The options that take two values. */
@@ -33,7 +34,8 @@ final class NamedCli {
 
     /** The options of a run (count, export, online), common to the three. */
     private static final List<String> RUN_OPTIONS = List.of("--program", "--strategy", "--model", "--iterations",
-            "--seed", "--report-dir", "--timeout", "--split", "--k", "--tau", "--depth", "--worker");
+            "--seed", "--report-dir", "--timeout", "--split", "--k", "--tau", "--depth", "--worker",
+            "--assertions-as-err");
 
     /** The options each subcommand accepts, besides {@code --help}. */
     private static final Map<String, Set<String>> ACCEPTED = Map.of(
@@ -208,6 +210,9 @@ final class NamedCli {
         if (opts.containsKey("--no-pairing-check")) {
             a.add("--no-pairing-check");
         }
+        if (opts.containsKey("--assertions-as-err")) {
+            a.add("--assertions-as-err");
+        }
         return new Run(command, a.toArray(new String[0]), model);
     }
 
@@ -330,6 +335,9 @@ final class NamedCli {
               --report-dir <dir>        default build/mp-launch/<program simple name>; its plain files are
                                         deleted at the start of the run
               --timeout S               seconds, default 600 (must)
+              --assertions-as-err       a failed JmcAssert.check in a process other than main stops that
+                                        process only, with status err; count and export then exit 1
+                                        (must; default: the run fails at the first failed check)
             """;
 
     private static final String OUT_HELP = """

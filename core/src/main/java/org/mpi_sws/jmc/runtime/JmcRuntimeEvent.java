@@ -366,5 +366,11 @@ public class JmcRuntimeEvent {
          * first (smallest) option.
          */
         ND_EVENT,
+        /**
+         * A process's {@code JmcAssert.check} failed (raised before the {@code AssertionError} is thrown). Param
+         * {@code message}: the error's message. A strategy that summarises failed assertions records the process; any
+         * other ignores the event.
+         */
+        MP_ASSERT_FAILED_EVENT,
     }
 }

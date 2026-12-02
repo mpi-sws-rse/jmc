@@ -364,6 +364,11 @@ public class MpRecordingStrategy extends MpRandomSchedulingStrategy {
         return choice;
     }
 
+    @Override
+    protected boolean defersAssertionCount() {
+        return true;
+    }
+
     /**
      * Lets the base class reset, then exports the iteration unless it must be skipped (an error
      * recorded by the checker, a fault from the base class, or an inconsistent record). The
@@ -402,6 +407,10 @@ public class MpRecordingStrategy extends MpRandomSchedulingStrategy {
                 } else {
                     try {
                         record();
+                        if (!lastAsserted().isEmpty()) {
+                            // Counted only once the execution is recorded, as Must counts only exported ones.
+                            countAssertionIteration();
+                        }
                     } catch (IllegalArgumentException e) {
                         problem = e.getMessage();
                     }
@@ -470,7 +479,7 @@ public class MpRecordingStrategy extends MpRandomSchedulingStrategy {
             }
             return MustStrategy.payloadName(r, visibleRoles, payloadRoles);
         });
-        Summary s = SummaryExporter.summarize(g, roleOfTask, visibleRoles, encoder);
+        Summary s = SummaryExporter.summarize(g, roleOfTask, visibleRoles, encoder, lastAsserted().keySet());
         summaries.merge(s, 1, Integer::sum);
         exportedIterations++;
         lastGraph = g;

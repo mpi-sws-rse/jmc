@@ -312,6 +312,16 @@ public class JmcRuntime {
     }
 
     /**
+     * The strategy of the current run, which a process thread may consult (e.g. whether a failed assertion of a
+     * process is summarised).
+     *
+     * @return the strategy, or {@code null} before the runtime is set up
+     */
+    public static org.mpi_sws.jmc.strategies.SchedulingStrategy strategy() {
+        return scheduler == null ? null : scheduler.getStrategy();
+    }
+
+    /**
      * Returns the current task id.
      *
      * @return the current task id

@@ -9,6 +9,7 @@ import org.mpi_sws.jmc.runtime.HaltTaskException;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
 import org.mpi_sws.jmc.runtime.scheduling.MpFaultValue;
+import org.mpi_sws.jmc.strategies.mp.AssertionSummariser;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -216,6 +217,9 @@ public final class MpThread extends Thread {
 
     /** What ended the body, other than JMC control flow; rethrown to the joiner by {@link #join1()}. */
     private volatile Throwable failure;
+
+    /** The {@code AssertionError} of this process's failed {@code JmcAssert.check}, or {@code null}. */
+    private volatile AssertionError reportedAssertion;
 
     /** Whether the body ended because the strategy blocked the task (Must's blocked label). */
     private volatile boolean endedBlocked;
@@ -493,6 +497,10 @@ public final class MpThread extends Thread {
                         .taskId(taskId)
                         .param("failed", failure != null)
                         .param("failure", String.valueOf(failure))
+                        // The failure is the very error of a failed JmcAssert.check (not a replacement thrown later,
+                        // e.g. from a finally block); or the body caught that error and returned.
+                        .param("assertion", failure != null && failure == reportedAssertion)
+                        .param("caughtAssertion", failure == null && reportedAssertion != null)
                         .build();
         try {
             JmcRuntime.updateEvent(finish);
@@ -549,6 +557,11 @@ public final class MpThread extends Thread {
         }
         exitIfStale();
         Throwable f = failure;
+        if (f != null && f == reportedAssertion
+                && JmcRuntime.strategy() instanceof AssertionSummariser s && s.assertionSummarised(taskId)) {
+            // A summarised failed assertion: the process is the execution's err process, and its awaiter goes on.
+            return;
+        }
         if (f != null) {
             if (f instanceof Error er) {
                 throw er;
@@ -640,6 +653,40 @@ public final class MpThread extends Thread {
                 }
             }
         }
+    }
+
+    /**
+     * Reports a failed {@code JmcAssert.check} of the calling process before its {@code AssertionError} is thrown: on
+     * a process thread of the current iteration, raises {@link JmcRuntimeEvent.Type#MP_ASSERT_FAILED_EVENT} with the
+     * message and remembers the error, so that the process's end and its awaiter can tell this very error from
+     * another failure. A thread of an iteration that is over ends here, as at every other runtime call. Nothing happens
+     * on a thread that is not a process, or when the run's strategy does not summarise failed assertions (the error
+     * is then thrown exactly as without this call).
+     *
+     * @param error the error about to be thrown
+     */
+    public static void reportAssertion(AssertionError error) {
+        MpThread t = CURRENT.get();
+        if (t == null || !(JmcRuntime.strategy() instanceof AssertionSummariser s) || !s.summarisesAssertions()) {
+            return;
+        }
+        exitIfStale();
+        if (t.reportedAssertion == null) {
+            // A second failed check (e.g. in a finally block) is refused by the strategy; the first error stays the
+            // one the process's end is compared with.
+            t.reportedAssertion = error;
+        }
+        JmcRuntimeEvent event = new JmcRuntimeEvent.Builder()
+                .type(JmcRuntimeEvent.Type.MP_ASSERT_FAILED_EVENT)
+                .taskId(t.taskId)
+                .param("message", String.valueOf(error.getMessage()))
+                .build();
+        try {
+            JmcRuntime.updateEvent(event);
+        } catch (HaltTaskException e) {
+            LOGGER.error("Failed to report the failed assertion of task {}: {}", t.taskId, e.getMessage());
+        }
+        exitIfStale();
     }
 
     /**
