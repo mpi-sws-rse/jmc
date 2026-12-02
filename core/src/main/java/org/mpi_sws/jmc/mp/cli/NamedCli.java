@@ -25,15 +25,15 @@ final class NamedCli {
 
     /** The options that take no value. */
     private static final Set<String> FLAGS =
-            Set.of("--stop-at-first", "--no-pairing-check", "--allow-source-change", "--allow-tool-change", "--help",
-                    "-h");
+            Set.of("--stop-at-first", "--no-pairing-check", "--allow-source-change", "--allow-tool-change",
+                    "--wipe-report-dir", "--help", "-h");
 
     /** The options that take two values. */
     private static final Set<String> TWO_VALUES = Set.of("--worker");
 
     /** The options of a run (count, export, online), common to the three. */
     private static final List<String> RUN_OPTIONS = List.of("--program", "--strategy", "--model", "--iterations",
-            "--seed", "--report-dir", "--timeout", "--split", "--k", "--worker");
+            "--seed", "--report-dir", "--timeout", "--split", "--k", "--worker", "--wipe-report-dir");
 
     /** The options each subcommand accepts, besides {@code --help}. */
     private static final Map<String, Set<String>> ACCEPTED = Map.of(
@@ -207,6 +207,9 @@ final class NamedCli {
         if (opts.containsKey("--no-pairing-check")) {
             a.add("--no-pairing-check");
         }
+        if (opts.containsKey("--wipe-report-dir")) {
+            a.add("--wipe-report-dir");
+        }
         return new Run(command, a.toArray(new String[0]), model);
     }
 
@@ -327,7 +330,10 @@ final class NamedCli {
                                         only, and its default); default 1000 for mp-random
               --seed N                  default from the clock, printed
               --report-dir <dir>        default build/mp-launch/<program simple name>; its plain files are
-                                        deleted at the start of the run
+                                        deleted at the start of the run if JMC created it (it carries a
+                                        .jmc-report file); a non-empty directory without that file is
+                                        refused (exit 2)
+              --wipe-report-dir         clean such a directory anyway (its plain files are deleted)
               --timeout S               seconds, default 600 (must)
             """;
 
