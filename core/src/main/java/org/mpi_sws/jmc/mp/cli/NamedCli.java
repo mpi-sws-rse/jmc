@@ -34,7 +34,7 @@ final class NamedCli {
 
     /** The options of a run (count, export, online), common to the three. */
     private static final List<String> RUN_OPTIONS = List.of("--program", "--strategy", "--model", "--iterations",
-            "--seed", "--report-dir", "--timeout", "--split", "--k", "--tau", "--depth", "--worker",
+            "--seed", "--report-dir", "--timeout", "--split", "--k", "--tau", "--depth", "--cache", "--worker",
             "--assertions-as-err");
 
     /** The options each subcommand accepts, besides {@code --help}. */
@@ -198,7 +198,7 @@ final class NamedCli {
         String timeout = opts.containsKey("--timeout") ? value(opts, "--timeout") : "600";
         List<String> a = new ArrayList<>(List.of(program, strategy, iterations, seed, reportDir, out, timeout));
         for (String o : List.of("--spec", "--witness", "--graphs", "--graphs-limit", "--split", "--k", "--tau",
-                "--depth", "--worker")) {
+                "--depth", "--cache", "--worker")) {
             if (opts.containsKey(o)) {
                 a.add(o);
                 a.addAll(opts.get(o));
