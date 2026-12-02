@@ -470,7 +470,7 @@ public class MpRecordingStrategy extends MpRandomSchedulingStrategy {
             }
             return MustStrategy.payloadName(r, visibleRoles, payloadRoles);
         });
-        Summary s = SummaryExporter.summarize(g, roleOfTask, visibleRoles, encoder);
+        Summary s = SummaryExporter.summarize(g, roleOfTask, visibleRoles, encoder, lastAsserted().keySet());
         summaries.merge(s, 1, Integer::sum);
         exportedIterations++;
         lastGraph = g;

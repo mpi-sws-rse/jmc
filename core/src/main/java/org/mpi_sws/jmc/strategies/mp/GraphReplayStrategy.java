@@ -355,19 +355,58 @@ public final class GraphReplayStrategy extends MpRandomSchedulingStrategy {
                 }
                 advance(ti);
             }
+            case MP_ASSERT_FAILED_EVENT -> {
+                // Raised only when the graph has an ERROR (assertions are then summarised): the process stops here.
+                if (ti == null) {
+                    return;
+                }
+                String message = String.valueOf(ps.get("message"));
+                String actual = "ERROR(" + message + ")";
+                JsonObject e = expect(ti, "ERROR", actual);
+                if (e == null) {
+                    return;
+                }
+                if (!e.get("msg").getAsString().equals(message)) {
+                    record(ti, pos.get(ti), "message", text(e), actual);
+                    return;
+                }
+                ended.add(ti);
+                advance(ti);
+            }
             case FINISH_EVENT -> {
                 if (ti == null || blocked.contains(ti)) {
                     // A blocked task counts as finished, and its FINISH_EVENT follows the block: not a graph event.
                     return;
                 }
+                if (ended.contains(ti)) {
+                    // The task stopped at its failed assertion, already matched against the graph's ERROR.
+                    return;
+                }
                 boolean failed = Boolean.TRUE.equals(ps.get("failed"));
-                // A graph with ERROR is refused before the replay (JMC writes none), so a failure is a deviation.
+                // A recorded ERROR is matched at the failed check itself; any other failure is a deviation.
                 terminal(ti, failed ? "ERROR" : "END", failed ? "ERROR(" + ps.get("failure") + ")" : "END");
             }
             default -> {
                 // Not a graph event.
             }
         }
+    }
+
+    /**
+     * Whether a stored graph has an {@code ERROR} event: a process that stopped at a failed assertion.
+     *
+     * @param threads the graph's {@code threads}
+     * @return {@code true} if some thread has an {@code ERROR} event
+     */
+    public static boolean hasError(JsonArray threads) {
+        for (var t : threads) {
+            for (var e : t.getAsJsonObject().getAsJsonArray("events")) {
+                if (e.getAsJsonObject().get("e").getAsString().equals("ERROR")) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     /** The thread ends with {@code kind}: its recorded next event must be that terminal event. */

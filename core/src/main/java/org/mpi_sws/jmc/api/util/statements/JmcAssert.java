@@ -1,5 +1,6 @@
 package org.mpi_sws.jmc.api.util.statements;
 
+import org.mpi_sws.jmc.api.mp.MpThread;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
 import org.mpi_sws.jmc.api.symbolic.bool.JmcBooleanFormula;
@@ -22,7 +23,9 @@ public class JmcAssert {
      */
     public static void check(boolean condition) {
         if (!condition) {
-            throw new AssertionError("Assertion failed");
+            AssertionError e = new AssertionError("Assertion failed");
+            MpThread.reportAssertion(e);
+            throw e;
         }
     }
 
@@ -35,7 +38,9 @@ public class JmcAssert {
      */
     public static void check(boolean condition, String message) {
         if (!condition) {
-            throw new AssertionError(message);
+            AssertionError e = new AssertionError(message);
+            MpThread.reportAssertion(e);
+            throw e;
         }
     }
 

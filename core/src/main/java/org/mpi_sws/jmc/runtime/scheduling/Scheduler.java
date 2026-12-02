@@ -448,4 +448,13 @@ public class Scheduler {
             LOGGER.info("Scheduler thread finished.");
         }
     }
+
+    /**
+     * The strategy this scheduler consults.
+     *
+     * @return the strategy
+     */
+    public SchedulingStrategy getStrategy() {
+        return strategy;
+    }
 }

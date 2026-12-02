@@ -15,6 +15,7 @@ import org.mpi_sws.jmc.mp.events.MpMessage;
 import org.mpi_sws.jmc.mp.events.Tid;
 import org.mpi_sws.jmc.mp.graph.ExecutionGraph;
 import org.mpi_sws.jmc.mp.graph.GraphCanon;
+import org.mpi_sws.jmc.mp.graph.GraphEvent;
 import org.mpi_sws.jmc.mp.summary.MpValueEncoder;
 import org.mpi_sws.jmc.mp.summary.SetIndex;
 import org.mpi_sws.jmc.mp.summary.WitnessWriter;
@@ -127,7 +128,59 @@ import java.util.function.Predicate;
  * combines with split mode in full mode only; each segment then reports its own uncovered graphs,
  * lines and first miss ({@link Online}).
  */
-public class MustStrategy extends TrackActiveTasksStrategy {
+public class MustStrategy extends TrackActiveTasksStrategy
+        implements org.mpi_sws.jmc.strategies.mp.AssertionSummariser {
+
+    /** Whether a process's failed {@code JmcAssert.check} is summarised as its {@code err} status (off by default). */
+    private boolean assertionsAsErr;
+
+    /**
+     * The processes (stable ids) whose {@code JmcAssert.check} failed in this iteration, with the messages, in the
+     * order the failures happened. Filled only when {@link #assertionsAsErr} is on.
+     */
+    private final Map<Long, String> asserted = new LinkedHashMap<>();
+
+    /** Whether a receive guard is being evaluated: an assertion it raises is the guard's fault, never a process's. */
+    private boolean inGuard;
+
+    /** The iterations, explored without another fault, in which at least one process's assertion failed. */
+    private int assertionIterations;
+
+    /** {@link #assertionIterations} at the start of the current segment. */
+    private int segmentStartAssertions;
+
+    /**
+     * Turns summarising of failed assertions on or off. Off (the default), a failed {@code JmcAssert.check} in any
+     * process fails the run, as any other exception. On, a failed check in a process other than main, outside a
+     * receive guard, stops that process only: it gets status {@code err}, the others run on, main's await of it
+     * returns, and the execution is counted in {@link #assertionIterations()}.
+     *
+     * @param on whether to summarise failed assertions
+     */
+    public void setAssertionsAsErr(boolean on) {
+        assertionsAsErr = on;
+    }
+
+    @Override
+    public boolean summarisesAssertions() {
+        return assertionsAsErr;
+    }
+
+    @Override
+    public boolean assertionSummarised(long runtimeTask) {
+        Long stable = stableOfRuntime.get(runtimeTask);
+        return assertionsAsErr && stable != null && asserted.containsKey(stable);
+    }
+
+    /**
+     * The number of explored iterations, free of other faults, in which at least one process's assertion failed.
+     *
+     * @return the count, 0 when summarising is off
+     */
+    public int assertionIterations() {
+        return assertionIterations;
+    }
+
 
     private static final Logger LOGGER = LogManager.getLogger(MustStrategy.class);
 
@@ -568,6 +621,9 @@ public class MustStrategy extends TrackActiveTasksStrategy {
                     }
                 }
             }
+            if (!errorRecorded && problem == null && !asserted.isEmpty()) {
+                assertionIterations++;
+            }
             if (errorRecorded || problem != null) {
                 skippedIterations++;
             }
@@ -641,7 +697,9 @@ public class MustStrategy extends TrackActiveTasksStrategy {
                 signatureMisses - segmentStartNoSig);
         Segment s = new Segment(index, iterations - segmentStartIterations, blockedIterations - segmentStartBlocked,
                 exportedIterations - segmentStartExported, rolesInSpawnOrder == null ? null : summaries,
-                Collections.unmodifiableSortedSet(segmentNames), online);
+                Collections.unmodifiableSortedSet(segmentNames), online,
+                assertionIterations - segmentStartAssertions);
+        segmentStartAssertions = assertionIterations;
         segmentUncoveredLines = new LinkedHashSet<>();
         segmentFirstLocal = 0;
         segmentWitness = null;
@@ -677,6 +735,8 @@ public class MustStrategy extends TrackActiveTasksStrategy {
         awaitBlockedTasks.clear();
         assumeTasks.clear();
         pendingNotStarted.clear();
+        asserted.clear();
+        inGuard = false;
         firstBlocked = null;
         mainDraining = false;
         drainRaised = false;
@@ -708,6 +768,10 @@ public class MustStrategy extends TrackActiveTasksStrategy {
 
     @Override
     public void updateEvent(JmcRuntimeEvent event) throws HaltTaskException, HaltExecutionException {
+        if (event.getType() == JmcRuntimeEvent.Type.MP_ASSERT_FAILED_EVENT) {
+            onAssertFailed(event);
+            return;
+        }
         if (failureToMain && event.getTaskId() == 1L) {
             // A process failed: the iteration's error reaches main on its next event (a failure in
             // any process is an error of the iteration).
@@ -732,6 +796,12 @@ public class MustStrategy extends TrackActiveTasksStrategy {
             return;
         }
         long task = stable;
+        if (asserted.containsKey(task) && event.getType() != JmcRuntimeEvent.Type.FINISH_EVENT) {
+            // The process stops at its failed check: its word is its events before it. An event raised after it (e.g.
+            // by a finally block) would add to that word, so it is refused.
+            throw halt("process " + nameOfId.get(task) + " (task " + runtimeTask + ") raised " + event.getType()
+                    + " after its failed assertion; a process must raise no event after a failed JmcAssert.check");
+        }
         if (firstBlocked != null && createsItems(event)) {
             // A modeled operation after a Block: refused before it can snapshot a graph holding the Block
             // (a stack item replaying it would drift).
@@ -823,7 +893,10 @@ public class MustStrategy extends TrackActiveTasksStrategy {
                     fail("daemon(s) were spawned but main did not end through MpProcess.runMain;"
                             + " daemons would outlive the iteration");
                 }
-                if (task != 1L && Boolean.TRUE.equals(optParam(event, "failed"))) {
+                boolean summarised = asserted.containsKey(task)
+                        && (Boolean.TRUE.equals(optParam(event, "assertion"))
+                                || Boolean.TRUE.equals(optParam(event, "caughtAssertion")));
+                if (task != 1L && Boolean.TRUE.equals(optParam(event, "failed")) && !summarised) {
                     // A process failure is an error of the iteration when it happens, awaited or
                     // not (TraceForge ends the exploration on a panic in any thread). Latched
                     // here, on the failing thread; handed to main next.
@@ -1161,7 +1234,7 @@ public class MustStrategy extends TrackActiveTasksStrategy {
      */
     private void onRecv(long task, JmcRuntimeEvent event) throws HaltExecutionException {
         CommunicationModel model = event.getParam("model");
-        Predicate<MpMessage> guard = event.getParam("guard");
+        Predicate<MpMessage> guard = inGuardContext(task, event.getParam("guard"));
         Predicate<MpMessage> storedGuard = onStored(guard);
         boolean blocking = Boolean.TRUE.equals(event.getParam("blocking"));
         Annotation annotation = annotationOf(event);
@@ -1647,6 +1720,47 @@ public class MustStrategy extends TrackActiveTasksStrategy {
         }
     }
 
+    /**
+     * Records a failed {@code JmcAssert.check} of a process, when summarising is on. Ignored when off, on main, and
+     * inside a receive guard (where the guard's throw is a guard fault).
+     */
+    private void onAssertFailed(JmcRuntimeEvent event) {
+        if (!assertionsAsErr || inGuard || event.getTaskId() == null || event.getTaskId() == 1L) {
+            return;
+        }
+        Long stable = stableOfRuntime.get(event.getTaskId());
+        if (stable == null || stable == 1L) {
+            return;
+        }
+        Object message = optParam(event, "message");
+        asserted.putIfAbsent(stable, message == null ? "" : message.toString());
+    }
+
+    /**
+     * The receiver's guard, evaluated in a guard context wherever it is evaluated (on a process thread or the
+     * scheduler's): an assertion it raises is not a process's failed assertion, and anything it throws is recorded as
+     * the receiver's guard fault before it propagates.
+     */
+    private Predicate<MpMessage> inGuardContext(long receiver, Predicate<MpMessage> guard) {
+        if (guard == null) {
+            return null;
+        }
+        return m -> {
+            boolean outer = inGuard;
+            inGuard = true;
+            try {
+                return guard.test(m);
+            } catch (Throwable t) {
+                fail("the receive guard of process " + nameOfId.get(receiver) + " (task "
+                        + runtimeOfStable.get(receiver) + ") threw " + t
+                        + "; a guard must not throw or call the JMC API", MpFailureKind.PROCESS);
+                throw t;
+            } finally {
+                inGuard = outer;
+            }
+        };
+    }
+
     /** A throw of a receive guard, tagged by {@link #tagged} to tell it from the strategy's own throws. */
     private static final class GuardThrew extends RuntimeException {
         GuardThrew(Throwable cause) {
@@ -1825,12 +1939,29 @@ public class MustStrategy extends TrackActiveTasksStrategy {
     private void export(ExecutionGraph finished) {
         long summariseStart = System.nanoTime();
         try {
-            summariseAndLookUp(finished);
+            summariseAndLookUp(withAssertionErrors(finished));
         } finally {
             summariseNanos += System.nanoTime() - summariseStart - lastLookupNanos - lastGraphNanos;
             lastLookupNanos = 0;
             lastGraphNanos = 0;
         }
+    }
+
+    /**
+     * The graph the outputs see (summary, witness, graph store): {@code g} with an {@code Error} event, carrying the
+     * message, after the last event of each process that stopped at a failed assertion. The exploration's own graph,
+     * its canonical form and fingerprints, never has these events.
+     */
+    private ExecutionGraph withAssertionErrors(ExecutionGraph g) {
+        if (asserted.isEmpty()) {
+            return g;
+        }
+        ExecutionGraph.Builder b = new ExecutionGraph.Builder(g);
+        for (Map.Entry<Long, String> e : asserted.entrySet()) {
+            EventKey key = new EventKey(e.getKey(), g.thread(e.getKey()).size());
+            b.add(GraphEvent.of(key, new MpLabel.Error(e.getValue())));
+        }
+        return b.build();
     }
 
     /** {@link #export}'s body; the summarise time excludes the lookup, which is timed separately. */
@@ -1895,7 +2026,7 @@ public class MustStrategy extends TrackActiveTasksStrategy {
         MpValueEncoder encoder = new MpValueEncoder(
                 tid -> payloadName(identity.apply(tid), visibleRoles, payloadRoles));
         MpValueEncoder witnessEncoder = new MpValueEncoder(identity);
-        Summary s = SummaryExporter.summarize(finished, roleOfTask, visibleRoles, encoder);
+        Summary s = SummaryExporter.summarize(finished, roleOfTask, visibleRoles, encoder, asserted.keySet());
         boolean firstOccurrence = summaries.merge(s, 1, Integer::sum) == 1;
         exportedIterations++;
         // The visible words' events (SPEC §9): hidden events and receives of ⊥ are not in the words.
@@ -2498,7 +2629,25 @@ public class MustStrategy extends TrackActiveTasksStrategy {
      * @param online the segment's online check, {@code null} without one
      */
     public record Segment(int index, int iterations, int blockedIterations, int exportedIterations,
-                          Map<Summary, Integer> summaries, SortedSet<String> names, Online online) {}
+                          Map<Summary, Integer> summaries, SortedSet<String> names, Online online,
+                          int assertionIterations) {
+
+        /**
+         * A segment without failed assertions.
+         *
+         * @param index the item index, -1 for the root
+         * @param iterations the segment's iterations
+         * @param blockedIterations its blocked iterations
+         * @param exportedIterations its exported iterations
+         * @param summaries its summaries, or {@code null} when not summarising
+         * @param names its task names
+         * @param online its online check, or {@code null}
+         */
+        public Segment(int index, int iterations, int blockedIterations, int exportedIterations,
+                       Map<Summary, Integer> summaries, SortedSet<String> names, Online online) {
+            this(index, iterations, blockedIterations, exportedIterations, summaries, names, online, 0);
+        }
+    }
 
     /**
      * One segment's online check (full mode). Without a miss: {@code uncovered} 0, {@code lines} empty,

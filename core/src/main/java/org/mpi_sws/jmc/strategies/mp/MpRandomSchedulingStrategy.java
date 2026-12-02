@@ -25,6 +25,7 @@ import org.mpi_sws.jmc.strategies.RandomSchedulingStrategy;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -130,9 +131,21 @@ import java.util.function.Predicate;
  * which is the supported way to observe the strategy's state.
  */
 public class MpRandomSchedulingStrategy extends RandomSchedulingStrategy
-        implements MpAwareStrategy {
+        implements MpAwareStrategy, AssertionSummariser {
 
     private static final Logger LOGGER = LogManager.getLogger(MpRandomSchedulingStrategy.class);
+
+    /** Whether a process's failed {@code JmcAssert.check} is summarised as its {@code err} status (off by default). */
+    private boolean assertionsAsErr;
+
+    /** The processes (task ids) whose {@code JmcAssert.check} failed in this iteration, with the messages. */
+    private final Map<Long, String> asserted = new LinkedHashMap<>();
+
+    /** {@link #asserted} of the iteration that ended last, kept for a subclass's summary of it. */
+    private Map<Long, String> lastAsserted = Map.of();
+
+    /** The iterations, ended without a fault, in which at least one process's assertion failed. */
+    private int assertionIterations;
 
     /** A blocking receive waiting for a message: what it asked for. */
     private record ParkedReceive(CommunicationModel model, Predicate<MpMessage> guard) {}
@@ -234,6 +247,18 @@ public class MpRandomSchedulingStrategy extends RandomSchedulingStrategy
                     + " while a guard was being evaluated); a guard may read only its argument and "
                     + "captured locals or final fields", task == 1L);
         }
+        if (type == JmcRuntimeEvent.Type.MP_ASSERT_FAILED_EVENT) {
+            // Raised only when summarising is on (see MpThread.reportAssertion); a guard's check was refused above.
+            if (assertionsAsErr && task != 1L) {
+                Object message = optParam(event, "message");
+                asserted.putIfAbsent(task, message == null ? "" : message.toString());
+            }
+            return;
+        }
+        if (asserted.containsKey(task) && type != JmcRuntimeEvent.Type.FINISH_EVENT) {
+            fail("process " + task + " raised " + type + " after its failed assertion; a process must raise no event"
+                    + " after a failed JmcAssert.check", false);
+        }
         if (fault != null && !delivered && task == 1L) {
             throw deliverFault();
         }
@@ -267,7 +292,8 @@ public class MpRandomSchedulingStrategy extends RandomSchedulingStrategy
                     fail(neverStarted(), true);
                 }
                 requireNoLiveProcess("returned");
-            } else if (Boolean.TRUE.equals(optParam(event, "failed"))) {
+            } else if (Boolean.TRUE.equals(optParam(event, "failed")) && !(asserted.containsKey(task)
+                    && Boolean.TRUE.equals(optParam(event, "assertion")))) {
                 // A process failure is an error of the iteration when it happens, whether or not
                 // the process is awaited: latched on the failing thread, delivered to main like
                 // any latched fault.
@@ -646,6 +672,11 @@ public class MpRandomSchedulingStrategy extends RandomSchedulingStrategy
         mainDraining = false;
         drained = false;
         HaltExecutionException f = fault;
+        if (f == null && !recorded && !asserted.isEmpty()) {
+            assertionIterations++;
+        }
+        lastAsserted = Map.copyOf(asserted);
+        asserted.clear();
         fault = null;
         delivered = false;
         if (f != null && !recorded) {
@@ -662,6 +693,44 @@ public class MpRandomSchedulingStrategy extends RandomSchedulingStrategy
     public void teardown(JmcModelCheckerReport report) {
         super.teardown(report);
         report.setBlockedIterations(blockedIterations);
+    }
+
+    /**
+     * Turns summarising of failed assertions on or off (see {@link AssertionSummariser}); off by default, where a
+     * failed {@code JmcAssert.check} in any process fails the run.
+     *
+     * @param on whether to summarise failed assertions
+     */
+    public void setAssertionsAsErr(boolean on) {
+        assertionsAsErr = on;
+    }
+
+    @Override
+    public boolean summarisesAssertions() {
+        return assertionsAsErr;
+    }
+
+    @Override
+    public boolean assertionSummarised(long runtimeTask) {
+        return assertionsAsErr && asserted.containsKey(runtimeTask);
+    }
+
+    /**
+     * The number of iterations, ended without a fault, in which at least one process's assertion failed.
+     *
+     * @return the count, 0 when summarising is off
+     */
+    public int assertionIterations() {
+        return assertionIterations;
+    }
+
+    /**
+     * The processes whose assertion failed in the iteration that ended last (task id to message).
+     *
+     * @return the processes, empty when summarising is off
+     */
+    protected Map<Long, String> lastAsserted() {
+        return lastAsserted;
     }
 
     /**
