@@ -1452,6 +1452,9 @@ public final class MpLauncher {
                 }
                 partialNanos = System.nanoTime() - exportStart;
             }
+            if (result.timedOut() && exportFile == null) {
+                printPartialCount(result, runDir);
+            }
             printSplitMeasurements(st, result, partialNanos, partialFailed);
             if (result.assertionIterations() > 0) {
                 // A timed-out run: over the root and the committed items.
@@ -1575,6 +1578,46 @@ public final class MpLauncher {
         System.out.println("exported:   " + result.ran() + " iterations as " + body.size()
                 + " distinct summaries (aborted, " + result.itemIterations().size() + " of " + result.n()
                 + " items committed, items not committed: " + missing + ") to " + exportFile);
+    }
+
+    /**
+     * For a counting split run that reached its deadline, what is known so far. {@code partial:} the iterations and
+     * distinct graphs of the root and the committed items (exact over those segments), and the items not committed.
+     * {@code in flight:} the iterations already counted in the workers' unfinished items (their part files); they
+     * are neither committed nor deduplicated, so they bound nothing.
+     */
+    static void printPartialCount(SplitCoordinator.Result result, Path runDir) {
+        List<Integer> missing = new ArrayList<>();
+        for (int j = 0; j < result.n(); j++) {
+            if (!result.itemIterations().containsKey(j)) {
+                missing.add(j);
+            }
+        }
+        System.out.println("partial:    " + result.itemIterations().size() + " of " + result.n() + " items committed: "
+                + result.ran() + " iterations (" + result.blockedIterations() + " blocked), "
+                + result.distinctComplete() + " distinct complete and " + result.distinctBlocked()
+                + " distinct blocked over the root and the committed items; items not committed: " + missing);
+        long inFlight = 0;
+        int parts = 0;
+        try (java.util.stream.Stream<Path> files = Files.list(runDir)) {
+            for (Path f : (Iterable<Path>) files::iterator) {
+                String name = f.getFileName().toString();
+                if (name.startsWith("outcomes-w") && name.endsWith(".part")) {
+                    try (java.util.stream.Stream<String> lines = Files.lines(f, StandardCharsets.UTF_8)) {
+                        long c = lines.count();
+                        if (c > 0) {
+                            inFlight += c;
+                            parts++;
+                        }
+                    }
+                }
+            }
+        } catch (IOException | java.io.UncheckedIOException e) {
+            System.out.println("in flight:  unknown (" + e + ")");
+            return;
+        }
+        System.out.println("in flight:  " + inFlight + " iterations in " + parts + " unfinished item(s), counted by the"
+                + " workers so far; not committed, not deduplicated");
     }
 
     /**
