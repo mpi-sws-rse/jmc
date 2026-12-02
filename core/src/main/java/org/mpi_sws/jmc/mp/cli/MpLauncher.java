@@ -284,7 +284,7 @@ public final class MpLauncher {
         Integer splitWorkers = null;
         Integer splitK = null;
         // Recursive splitting under --split (τ default 64, D default 1: no re-split; each worker's level cache
-        // default 64 levels, 0 for none).
+        // default 512 levels, 0 for none).
         Integer splitTau = null;
         Integer splitDepth = null;
         Integer splitCache = null;
