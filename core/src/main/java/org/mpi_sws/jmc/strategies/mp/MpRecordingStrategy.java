@@ -364,6 +364,11 @@ public class MpRecordingStrategy extends MpRandomSchedulingStrategy {
         return choice;
     }
 
+    @Override
+    protected boolean defersAssertionCount() {
+        return true;
+    }
+
     /**
      * Lets the base class reset, then exports the iteration unless it must be skipped (an error
      * recorded by the checker, a fault from the base class, or an inconsistent record). The
@@ -373,11 +378,6 @@ public class MpRecordingStrategy extends MpRandomSchedulingStrategy {
      * @throws HaltExecutionException if the record was inconsistent and the checker has recorded
      *     no error of its own for this iteration; a failure thrown by the base class is rethrown
      */
-    @Override
-    protected boolean defersAssertionCount() {
-        return true;
-    }
-
     @Override
     public void resetIteration(int iteration) {
         boolean errorRecorded = report != null && report.getErrorIteration() != null
