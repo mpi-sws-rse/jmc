@@ -134,6 +134,8 @@ class SplitLevelCacheTest {
                 String what = r[0] + " D=" + c[0] + " tau=" + c[1] + " W=" + c[2];
                 J8Launch.Out off = J8Launch.launch(r[0], export, args(c[0], c[1], c[2], "--cache", "0"));
                 J8Launch.Out on = J8Launch.launch(r[0], export, args(c[0], c[1], c[2]));
+                // The default cache size is not written to run.json.
+                assertFalse(Files.readString(on.runDir().resolve("run.json")).contains("\"cache\""), what);
                 RecursiveSplitLaunchTest.equalSequential(seq, off, r, what + " uncached");
                 RecursiveSplitLaunchTest.equalSequential(seq, on, r, what + " cached");
                 assertEquals(off.field("split").replaceAll("run directory .*", ""),
@@ -168,7 +170,7 @@ class SplitLevelCacheTest {
         System.out.println("level cache t2 hits " + c[0] + " evictions " + c[3]);
         assertTrue(c[3] > 0, "no eviction with a cache of one level");
         assertTrue(Files.readString(one.runDir().resolve("run.json")).contains("\"cache\":1"));
-        assertFalse(Files.readString(off.runDir().resolve("run.json")).contains("\"cache\":64"));
+        assertTrue(Files.readString(off.runDir().resolve("run.json")).contains("\"cache\":0"));
     }
 
     /**
