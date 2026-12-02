@@ -2,6 +2,7 @@ package org.mpi_sws.jmc.mp.j8s;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.Arrays;
 import java.util.List;
 
@@ -29,7 +30,11 @@ public final class J8SpecTamperWorker {
             byte[] t = Arrays.copyOf(b, b.length + 1);
             t[b.length - 1] = '\r';
             t[b.length] = '\n';
-            Files.write(spec, t);
+            // Written aside and renamed: another worker's wrapper may read the file at the same time, and must
+            // see either the old or the new content whole, never a truncated file.
+            Path tmp = spec.resolveSibling(spec.getFileName() + "." + ProcessHandle.current().pid() + ".tmp");
+            Files.write(tmp, t);
+            Files.move(tmp, spec, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
         }
         List<String> cmd = Arrays.asList(args).subList(1, args.length);
         Process child = new ProcessBuilder(cmd).inheritIO().start();
