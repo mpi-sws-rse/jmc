@@ -63,7 +63,7 @@ public class JmcModelChecker {
     public JmcModelCheckerReport check(JmcTestTarget target) throws JmcCheckerException {
         JmcRuntimeConfiguration runtimeConfig = config.toRuntimeConfiguration();
         JmcModelCheckerReport report = new JmcModelCheckerReport(runtimeConfig.getReportPath());
-        report.setupReportPath();
+        report.setupReportPath(config.getWipeReportPath());
         long startTime = System.currentTimeMillis();
         long timeoutMarker = 0L;
         if (config.getTimeout() != null) {

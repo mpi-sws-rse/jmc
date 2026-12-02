@@ -27,6 +27,7 @@ import org.mpi_sws.jmc.strategies.mp.MpRecordingStrategy;
 import org.mpi_sws.jmc.strategies.must.MustStrategy;
 import org.mpi_sws.jmc.strategies.must.split.SplitCoordinator;
 import org.mpi_sws.jmc.strategies.must.split.SplitWorker;
+import org.mpi_sws.jmc.util.FileUtil;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -80,7 +81,9 @@ import java.util.Set;
  * every distinct execution; {@code P2P} and {@code ASYN} only). {@code iterations}: default {@code 1000}; {@code 0}
  * with {@code must} means unbounded, until the exploration ends or the timeout. {@code seed}: default from the clock,
  * printed. {@code reportPath}: default {@code build/mp-launch/<program simple name>}; the checker deletes the plain
- * files in it at the start of the run, so give each run its own directory. {@code exportFile}: the summary file;
+ * files in it at the start of the run, so give each run its own directory. JMC marks every report directory it
+ * creates with a {@code .jmc-report} file and refuses (exit 2) a non-empty directory without it, unless
+ * {@code --wipe-report-dir} is given. {@code exportFile}: the summary file;
  * {@code -} or absent for none (under {@code must}: counting mode, any {@code Runnable}). {@code timeoutSeconds}:
  * default 600, applied to {@code must}. Named options may stand anywhere after the program.
  *
@@ -283,6 +286,8 @@ public final class MpLauncher {
         boolean graphsBlockedOnly = false;
         boolean stopAtFirst = false;
         boolean assertionsAsErr = false;
+        // Clean a non-empty report directory that JMC did not create (default: refuse it).
+        boolean wipeReportDir = false;
         Integer splitWorkers = null;
         Integer splitK = null;
         // Recursive splitting under --split (τ default 64, D default 1: no re-split; each worker's level cache
@@ -349,6 +354,8 @@ public final class MpLauncher {
                 i += 2;
             } else if (rawArgs[i].equals("--graphs-blocked-only")) {
                 graphsBlockedOnly = true;
+            } else if (rawArgs[i].equals("--wipe-report-dir")) {
+                wipeReportDir = true;
             } else if (rawArgs[i].equals("--stop-at-first")) {
                 // The online check's bug-finder mode; without it the check runs in full mode.
                 stopAtFirst = true;
@@ -491,6 +498,17 @@ public final class MpLauncher {
         }
         String reportPath =
                 args.length > 4 ? args[4] : "build/mp-launch/" + programClass.getSimpleName();
+        if (splitWorkers == null && workerDir == null) {
+            // A run in this JVM cleans its report directory at the start: refuse one JMC did not create (a split run
+            // only adds its run directory there and cleans nothing).
+            String refusal = FileUtil.reportPathRefusal(reportPath, wipeReportDir);
+            if (refusal != null) {
+                return usage(refusal);
+            }
+            // Marked now, before the graph store or any other output may write into it, so that the checker's own
+            // check later finds JMC's directory; its clean-up still runs once, in the checker.
+            FileUtil.markReportPath(reportPath);
+        }
         // "-" (or no sixth argument) means no export: under must, the counting mode.
         Path exportFile = args.length > 5 && !args[5].equals("-") ? Path.of(args[5]) : null;
         MpRecordingStrategy recorder = null;
@@ -687,7 +705,8 @@ public final class MpLauncher {
                             .strategyType(strategy)
                             .numIterations(iterations)
                             .seed(seed)
-                            .reportPath(reportPath);
+                            .reportPath(reportPath)
+                            .wipeReportPath(wipeReportDir);
             if (recorder != null) {
                 MpRecordingStrategy r = recorder;
                 builder.strategyConstructor(c -> r);
@@ -1838,6 +1857,8 @@ public final class MpLauncher {
                     .numIterations(1)
                     .seed(1L)
                     .reportPath("build/test-results/jmc-replay")
+                    // JMC's own fixed scratch directory: cleaned as before, and marked.
+                    .wipeReportPath(true)
                     .strategyConstructor(c -> replay)
                     .build();
             new JmcModelChecker(config).check(new JmcFunctionalTestTarget(programClass.getName(),

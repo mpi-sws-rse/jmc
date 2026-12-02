@@ -66,6 +66,103 @@ public class FileUtil {
         return null;
     }
 
+    /** The marker file JMC writes into every report directory it creates or cleans. */
+    public static final String REPORT_MARKER = ".jmc-report";
+
+    /**
+     * Why a report directory must not be cleaned: it exists, is not empty, and does not carry {@link #REPORT_MARKER}
+     * (JMC did not create it), unless {@code wipe} is set.
+     *
+     * @param path the report directory
+     * @param wipe whether the user asked for an unmarked directory to be cleaned anyway
+     * @return the refusal's message, or {@code null} if the directory may be used
+     */
+    public static String reportPathRefusal(String path, boolean wipe) {
+        Path p = Paths.get(path);
+        if (wipe || !Files.isDirectory(p) || Files.exists(p.resolve(REPORT_MARKER))) {
+            return null;
+        }
+        try (java.util.stream.Stream<Path> entries = Files.list(p)) {
+            if (entries.findAny().isEmpty()) {
+                return null;
+            }
+        } catch (IOException e) {
+            return "report directory " + p + " cannot be read: " + e;
+        }
+        return "report directory " + p + " is not empty and has no " + REPORT_MARKER + " file, so it was not created"
+                + " by JMC; its files would be deleted at the start of the run. Give a new or empty directory, or pass"
+                + " --wipe-report-dir (the wipeReportPath configuration) to have its files deleted.";
+    }
+
+    /**
+     * Marks a report directory that is about to be used, before anything is written into it: creates it with
+     * {@link #REPORT_MARKER} if it is absent, adds the marker if it is empty. Deletes nothing; a non-empty directory is
+     * left as it is (its clean-up, {@link #ensureReportPath}, decides).
+     *
+     * @param path the report directory
+     */
+    public static void markReportPath(String path) {
+        Path p = Paths.get(path);
+        try {
+            boolean empty;
+            if (!Files.exists(p)) {
+                Files.createDirectories(p);
+                empty = true;
+            } else if (Files.isDirectory(p)) {
+                try (java.util.stream.Stream<Path> entries = Files.list(p)) {
+                    empty = entries.findAny().isEmpty();
+                }
+            } else {
+                return;
+            }
+            if (empty) {
+                Files.createFile(p.resolve(REPORT_MARKER));
+            }
+        } catch (IOException e) {
+            e.printStackTrace();
+        }
+    }
+
+    /**
+     * Prepares a report directory: creates it (with {@link #REPORT_MARKER}) when it is absent or empty; in a directory
+     * carrying the marker, deletes the entries other than the marker, exactly the ones {@link #unsafeEnsurePath}
+     * deletes; refuses a non-empty directory without the marker unless {@code wipe} is set (then it is cleaned and
+     * marked).
+     *
+     * @param path the report directory
+     * @param wipe whether an unmarked non-empty directory is cleaned anyway
+     * @throws IllegalStateException with {@link #reportPathRefusal}'s message if the directory is refused
+     */
+    public static void ensureReportPath(String path, boolean wipe) {
+        String refusal = reportPathRefusal(path, wipe);
+        if (refusal != null) {
+            throw new IllegalStateException(refusal);
+        }
+        Path p = Paths.get(path);
+        try {
+            if (Files.isDirectory(p)) {
+                try (java.util.stream.Stream<Path> entries = Files.list(p)) {
+                    entries.filter(e -> !e.getFileName().toString().equals(REPORT_MARKER)).forEach(e -> {
+                        try {
+                            Files.delete(e);
+                        } catch (IOException x) {
+                            x.printStackTrace();
+                        }
+                    });
+                }
+            } else {
+                Files.deleteIfExists(p);
+            }
+            Files.createDirectories(p);
+            Path marker = p.resolve(REPORT_MARKER);
+            if (!Files.exists(marker)) {
+                Files.createFile(marker);
+            }
+        } catch (IOException e) {
+            e.printStackTrace();
+        }
+    }
+
     /**
      * Ensure the path exists, creating it if it does not.
      *
