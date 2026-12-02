@@ -43,7 +43,8 @@ import java.util.stream.Stream;
  *   <li>written: {@code outcomes-<j>.<a>.jsonl} (the item's outcomes in order, one line each, streamed to
  *       {@code outcomes-w<id>.part} while the item runs and renamed when it ends, before the result);
  *       {@code item-<j>.json} (the result envelope: run id, fingerprint, item, attempt, worker,
- *       iterations, blocked iterations, the number of outcomes, the summary lines, the names met, this
+ *       iterations, blocked iterations, those with a failed assertion when there are any
+ *       ({@code assertion_iterations}), the number of outcomes, the summary lines, the names met, this
  *       JVM's peak RSS and its graph-shape maxima so far, so they survive the worker's death);
  *       {@code fail-<j>.<a>.json} (a semantic failure during item {@code j}, marked {@code retryable} when this
  *       JVM ran out of memory); {@code worker-<id>.fail.json} (a startup failure: the replay did not reach the
@@ -65,7 +66,8 @@ import java.util.stream.Stream;
  * starts {@link #DELAY_MILLIS} late, to order wall-clock events), {@code hang} (the item never starts: the
  * worker sleeps until it is killed, so that the run reaches its deadline with the item uncommitted); and
  * {@code fingerprint:-1:-1} (the
- * replay's fingerprint is altered, a startup failure). With recursive splitting (depth > 1), {@code <item>} is a
+ * replay's fingerprint is altered, a startup failure); {@code assertions-policy:-1:-1} (the strategy is built
+ * with the other failed-assertion policy, a startup failure). With recursive splitting (depth > 1), {@code <item>} is a
  * dot-joined address ({@code j} at depth 1), and a split result can be published altered: {@code split-r},
  * {@code split-n}, {@code split-node} (its prefix length R, child count N or node fingerprint), {@code snap-text}
  * (its snapshot record's text), {@code split-count} (its outcome file and count one below R); and a child's
@@ -74,6 +76,11 @@ import java.util.stream.Stream;
  * <p>Online check (full mode only): when {@code run.json} names a specification file, the worker loads it
  * itself, refuses to start (a startup failure) if the file's SHA-256 differs from {@code run.json}'s, and
  * puts each item's {@code online} object ({@link MustStrategy.Online}) in its result.
+ *
+ * <p>Failed assertions: when {@code run.json} has {@code "assertions_as_err":true}, the worker's strategy stops
+ * only the failing process (status {@code err}) and counts the iteration; without it, a failed assertion fails
+ * the item as before. The worker refuses to start (a startup failure) when the policy its strategy runs with is
+ * not the run's.
  */
 public final class SplitWorker implements MustStrategy.SplitControl {
 
@@ -302,6 +309,10 @@ public final class SplitWorker implements MustStrategy.SplitControl {
         }
         env.addProperty("iterations", s.iterations());
         env.addProperty("blockedIterations", s.blockedIterations());
+        if (s.assertionIterations() > 0) {
+            // Absent when 0, so that a result without failed assertions is unchanged.
+            env.addProperty(SplitCoordinator.ASSERTION_ITERATIONS, s.assertionIterations());
+        }
         // Fault seam (tests): a split result declaring one outcome fewer than its transcript's R.
         boolean shortCount = split != null && injected("split-count", addr, attempt);
         env.addProperty("outcomes_count", itemOutcomeCount - (shortCount ? 1 : 0));
@@ -609,6 +620,15 @@ public final class SplitWorker implements MustStrategy.SplitControl {
         MustStrategy strategy = !summarise
                 ? new MustStrategy(1L, "build/test-results/jmc-report")
                 : new MustStrategy(1L, "build/test-results/jmc-report", roles, visibleRoles, payloadRoles);
+        boolean assertionsAsErr = worker.run.has("assertions_as_err")
+                && worker.run.get("assertions_as_err").getAsBoolean();
+        // Fault seam (tests): a strategy built with the other policy.
+        strategy.setAssertionsAsErr(worker.injected("assertions-policy", -1, -1) != assertionsAsErr);
+        if (strategy.summarisesAssertions() != assertionsAsErr) {
+            // The policy the strategy actually runs with must be the run's, before any item runs.
+            return startupFailure(runDir, worker, "the strategy " + (assertionsAsErr ? "does not summarise"
+                    : "summarises") + " failed assertions, but the run " + (assertionsAsErr ? "does" : "does not"));
+        }
         if (worker.run.has("spec")) {
             JsonObject spec = worker.run.getAsJsonObject("spec");
             Path file = Path.of(spec.get("path").getAsString());

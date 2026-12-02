@@ -385,11 +385,4 @@ public class AssertionsAsErrTest {
         assertTrue(o.stdout().contains("FAILED:") && o.stdout().contains("never spawned"), o.stdout());
         assertFalse(o.stdout().contains("assertions:"), o.stdout());
     }
-
-    @Test
-    void optionRefusedWithSplitOrAnotherStrategy() throws Exception {
-        Path d = NamedCliTest.freshDir("refused");
-        expect(2, launch(d, "count", "--program", PROG, "--split", "2", "--iterations", "0", "--assertions-as-err"),
-                "split");
-    }
 }

@@ -154,8 +154,9 @@ import java.util.Set;
  * {@code assertions: N execution(s) had a failed assertion}. Count and export then exit {@code 1} in both forms (the
  * export is written); the online check keeps its verdict's status. A failure, refusal or output error takes
  * precedence with its own status. An event the process raises after its failed check, an exception that replaces the
- * failed check's error, or a failed check in main or in a guard fails the run as without the option. Not combined
- * with {@code --split}.
+ * failed check's error, or a failed check in main or in a guard fails the run as without the option. With
+ * {@code --split}, the root and every worker run with the option, and the count is summed over the committed
+ * segments (over the root and the committed items for a run that times out).
  *
  * <p>In both forms a refused specification file, a failed pairing check and a refused replay graph print the
  * refusal only; every other exit 2 (a usage error, a program that cannot be constructed, a refused store or
@@ -599,9 +600,6 @@ public final class MpLauncher {
                 return usage("--assertions-as-err needs strategy must, or mp-random in the named form or with an"
                         + " export, not " + strategy);
             }
-            if (splitWorkers != null || splitK != null || workerDir != null) {
-                return usage("--assertions-as-err cannot be combined with --split yet");
-            }
             if (mustStrategy != null) {
                 mustStrategy.setAssertionsAsErr(true);
             }
@@ -642,7 +640,7 @@ public final class MpLauncher {
             st.summarises = mpProgram != null;
             return runSplit(st, args, rawArgs, watched, programClass, mpProgram, splitWorkers,
                     splitK == null ? 8 * splitWorkers : splitK, seed, reportPath, exportFile, timeoutSeconds, spec,
-                    graphs, splitTau == null ? 64 : splitTau, splitDepth == null ? 1 : splitDepth);
+                    graphs, splitTau == null ? 64 : splitTau, splitDepth == null ? 1 : splitDepth, assertionsAsErr);
         }
 
         System.out.println("program:    " + programClass.getName());
@@ -1367,13 +1365,14 @@ public final class MpLauncher {
      * without the online fields; the {@code exported:} line names how many of the items were committed and which
      * were not. Any other abort exports nothing.
      *
-     * @return {@code 0} for a complete run, {@code 1} if it aborted (incomplete; exported only on a timeout)
+     * @return {@code 0} for a complete run, {@code 1} if it aborted (incomplete; exported only on a timeout) or if
+     *     an execution had a failed assertion (count and export; the online check keeps its verdict's status)
      */
     private static int runSplit(Measured st, String[] args, String[] rawArgs, Runnable program,
                                 Class<?> programClass,
                                 MpProgram mpProgram, int workers, int k, long seed, String reportPath,
                                 Path exportFile, long timeoutSeconds, SpecificationFile.Loaded spec,
-                                GraphStore graphs, int tau, int depth) {
+                                GraphStore graphs, int tau, int depth, boolean assertionsAsErr) {
         String identity = args[0] + (mpProgram == null ? "" : "|" + mpProgram.model());
         Path runDir = Path.of(reportPath, "split-" + java.util.UUID.randomUUID());
         List<String> jvmOptions = java.lang.management.ManagementFactory.getRuntimeMXBean().getInputArguments();
@@ -1418,7 +1417,7 @@ public final class MpLauncher {
                         cmd.add(Integer.toString(id));
                         return cmd;
                     }, false, Process::isAlive, spec, mpProgram == null ? null : mpProgram.payloadNameableRoles(),
-                    graphs == null ? null : graphs.limit()), tau, depth);
+                    graphs == null ? null : graphs.limit(), assertionsAsErr), tau, depth);
         } catch (IOException e) {
             System.out.println("FAILED:     cannot prepare " + runDir + ": " + e);
             return namedCommand == null ? 1 : EXIT_REFUSED;
@@ -1448,12 +1447,21 @@ public final class MpLauncher {
                 partialNanos = System.nanoTime() - exportStart;
             }
             printSplitMeasurements(st, result, partialNanos, partialFailed);
+            if (result.assertionIterations() > 0) {
+                // A timed-out run: over the root and the committed items.
+                System.out.println("assertions: " + result.assertionIterations()
+                        + " execution(s) had a failed assertion");
+            }
             System.out.println("FAILED:     incomplete: " + result.failure());
             if (partialFailed) {
                 // As for a complete export that cannot be written: the output is refused.
                 return namedCommand == null ? 1 : EXIT_REFUSED;
             }
             if (namedCommand != null && result.online() != null && result.online().miss()) {
+                return EXIT_VIOLATION;
+            }
+            if (spec == null && result.timedOut() && result.assertionIterations() > 0) {
+                // As a sequential run that times out: count and export exit 1 with a failed assertion.
                 return EXIT_VIOLATION;
             }
             return namedCommand == null ? 1 : status(result.outcome());
@@ -1467,6 +1475,9 @@ public final class MpLauncher {
         System.out.println("observed:   " + (program instanceof MainWatch w ? w.body() : program));
         System.out.println("graphs:     " + result.distinctComplete() + " distinct complete, "
                 + result.distinctBlocked() + " distinct blocked; stack exhausted");
+        if (result.assertionIterations() > 0) {
+            System.out.println("assertions: " + result.assertionIterations() + " execution(s) had a failed assertion");
+        }
         printSplitOnline(result);
         long exportNanos = 0;
         if (exportFile != null) {
@@ -1512,6 +1523,11 @@ public final class MpLauncher {
         }
         printSplitMeasurements(st, result, exportNanos, false);
         if (namedCommand != null && result.online() != null && result.online().miss()) {
+            return EXIT_VIOLATION;
+        }
+        if (spec == null && result.assertionIterations() > 0) {
+            // Count and export: an execution with a failed assertion is a violation (the export is written). The
+            // online check keeps its verdict's status.
             return EXIT_VIOLATION;
         }
         return 0;

@@ -71,6 +71,22 @@ public final class P3Commit {
      */
     public P3Commit(Path dir, int item, boolean export, SpecificationFile.Loaded spec, long startMillis)
             throws Exception {
+        this(dir, item, export, spec, startMillis, false);
+    }
+
+    /**
+     * An outstanding assignment of {@code item} to slot 0.
+     *
+     * @param dir the run directory (created)
+     * @param item the item
+     * @param export whether the run exports (then a result must carry {@code summaries})
+     * @param spec the online check's specification, or {@code null} for none
+     * @param startMillis the run's start (for the online timestamp check)
+     * @param assertionsAsErr whether the run summarises failed assertions
+     * @throws Exception if the reflection fails
+     */
+    public P3Commit(Path dir, int item, boolean export, SpecificationFile.Loaded spec, long startMillis,
+                    boolean assertionsAsErr) throws Exception {
         this.dir = dir;
         this.item = item;
         this.export = export;
@@ -90,9 +106,10 @@ public final class P3Commit {
         java.lang.reflect.Field slotAddress = slotC.getDeclaredField("address");
         slotAddress.setAccessible(true);
         slotAddress.set(slot, java.util.List.of(item));
-        Constructor<?> ck = checksC.getDeclaredConstructor(SpecificationFile.Loaded.class, long.class);
+        Constructor<?> ck = checksC.getDeclaredConstructor(SpecificationFile.Loaded.class, long.class,
+                boolean.class);
         ck.setAccessible(true);
-        checks = ck.newInstance(spec, startMillis);
+        checks = ck.newInstance(spec, startMillis, assertionsAsErr);
         Constructor<?> uk = unionsC.getDeclaredConstructor(Set.class, Set.class);
         uk.setAccessible(true);
         unions = uk.newInstance(complete, blocked);

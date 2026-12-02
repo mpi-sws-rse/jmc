@@ -68,11 +68,17 @@ import java.util.regex.Pattern;
  * <p><b>Merge.</b> Distinct complete and blocked graphs are the union of the outcome digests of root and
  * items, each item's digests added when it is committed (after its envelope, online object and every outcome
  * of its outcome file ({@link #itemOutcomes}) decoded); the file stays, as the outcomes stayed in the result before.
- * No file of the run
- * is held as one string: results and outcome files are written and read as streams, so an item's size is bounded
- * by the heap, not by the 2^31-1 elements of one Java array; iterations and blocked iterations are summed; the summary lines are the root's, then the items'
- * in the order {@code N − 1} … {@code 0}, deduplicated on the line without its multiplicity (the first
- * occurrence kept, multiplicities summed) — the sequential run's export order.
+ * No file of the run is held as one string: results and outcome files are written and read as streams, so an
+ * item's size is bounded by the heap, not by the 2^31-1 elements of one Java array; iterations, blocked iterations
+ * and iterations with a failed assertion are summed; the summary lines are the root's, then the items' in the
+ * order {@code N − 1} … {@code 0}, deduplicated on the line without its multiplicity (the first occurrence kept,
+ * multiplicities summed) — the sequential run's export order.
+ *
+ * <p><b>Failed assertions</b> ({@link Config#assertionsAsErr()}): {@code run.json} carries
+ * {@code "assertions_as_err":true}, the root's strategy and every worker's run with that policy (each refuses to
+ * start otherwise), and a result counts its iterations with a failed assertion in {@code assertion_iterations}
+ * (absent when 0; refused in a run without the policy or above the result's iterations). Only committed segments
+ * are summed, so a root replayed in a worker and a failed attempt count nothing.
  *
  * <p><b>Timeout.</b> A run that reaches its deadline aborts, and its result is marked {@link Result#timedOut()}.
  * It carries the merge of the root and of the items committed by then, in the same order and with the same
@@ -170,12 +176,42 @@ public final class SplitCoordinator {
      * @param graphsLimit with a graph store: the most graphs kept per segment (the root writes
      *     {@code graphs-root.jsonl} in the run directory, each item {@code graphs-<j>.<attempt>.jsonl}, see
      *     {@link GraphPart}); {@code null} for none; needs {@code roles}
+     * @param assertionsAsErr whether a failed assertion in a process other than main stops that process only
+     *     (status {@code err}) instead of failing the run; the root's strategy and every worker's run with it
      */
     public record Config(String programIdentity, Runnable program, List<String> roles, List<String> visibleRoles,
                          int k, int workers, long timeoutSeconds, Path runDir,
                          BiFunction<Path, Integer, List<String>> workerCommand, boolean reversedAssignment,
                          java.util.function.Predicate<Process> liveness, SpecificationFile.Loaded spec,
-                         List<String> payloadRoles, Long graphsLimit) {
+                         List<String> payloadRoles, Long graphsLimit, boolean assertionsAsErr) {
+
+        /**
+         * A configuration in which a failed assertion fails the run.
+         *
+         * @param programIdentity the program and configuration identity (class, arguments, model)
+         * @param program main's body
+         * @param roles the declared roles for export, or {@code null} to count only
+         * @param visibleRoles the visible roles, or {@code null}
+         * @param k the split threshold, at least 1
+         * @param workers {@code W}, the number of worker slots, at least 1
+         * @param timeoutSeconds the bound for the root's run, for each worker's run, and for the whole run
+         * @param runDir the run directory
+         * @param workerCommand the command line that starts worker {@code id} on {@code runDir}
+         * @param reversedAssignment test seam: hand items out {@code N − 1 … 0} instead of {@code 0 … N − 1}
+         * @param liveness test seam: the probe that decides whether a worker process is still alive
+         * @param spec the loaded specification for the online check, or {@code null}; needs {@code roles}
+         * @param payloadRoles the invisible roles a visible payload may name; {@code null} exactly when
+         *     {@code roles} is
+         * @param graphsLimit the most graphs kept per segment with a graph store, or {@code null} for none
+         */
+        public Config(String programIdentity, Runnable program, List<String> roles, List<String> visibleRoles,
+                      int k, int workers, long timeoutSeconds, Path runDir,
+                      BiFunction<Path, Integer, List<String>> workerCommand, boolean reversedAssignment,
+                      java.util.function.Predicate<Process> liveness, SpecificationFile.Loaded spec,
+                      List<String> payloadRoles, Long graphsLimit) {
+            this(programIdentity, program, roles, visibleRoles, k, workers, timeoutSeconds, runDir, workerCommand,
+                    reversedAssignment, liveness, spec, payloadRoles, graphsLimit, false);
+        }
 
         /**
          * A configuration without a graph store.
@@ -310,6 +346,7 @@ public final class SplitCoordinator {
          * @param payloadRoles the invisible roles a visible payload may name; {@code null} exactly when
          *     {@code roles} is
          * @param graphsLimit the most graphs kept per segment with a graph store, or {@code null} for none
+         * @param assertionsAsErr whether a failed assertion in a process other than main stops that process only
          */
         public Config {
             Objects.requireNonNull(programIdentity);
@@ -365,12 +402,48 @@ public final class SplitCoordinator {
      *     depth 1 the committed items {@code N − 1} … {@code 0}; empty for a run that did not reach the merge
      * @param uncommitted for a timed-out run, the created addresses not committed, in the sequential pre-order;
      *     empty otherwise
+     * @param assertionIterations iterations over root and items in which a failed assertion stopped a process
+     *     (with {@link Config#assertionsAsErr()}); for a timed-out run, over the root and the committed items; 0 for
+     *     any other aborted run
      */
     public record Result(boolean split, int r, int n, int distinctComplete, int distinctBlocked, int ran,
                          int blockedIterations, List<String> summaryLines, Map<Integer, Integer> itemIterations,
                          int workersLost, String failure, long exploreNanos, long workerPeakRssKb,
                          Map<String, Long> maxima, Online online, MpOutcome outcome, boolean timedOut,
-                         List<String> addresses, List<String> uncommitted) {
+                         List<String> addresses, List<String> uncommitted, int assertionIterations) {
+
+        /**
+         * A result without failed assertions.
+         *
+         * @param split whether the root reached the boundary
+         * @param r the root's finished iterations
+         * @param n the items
+         * @param distinctComplete distinct complete graphs
+         * @param distinctBlocked distinct blocked graphs
+         * @param ran iterations over root and items
+         * @param blockedIterations blocked iterations over root and items
+         * @param summaryLines the merged summary lines, or {@code null}
+         * @param itemIterations per item index, its iterations
+         * @param workersLost workers that died twice and were not replaced
+         * @param failure the abort reason, or {@code null}
+         * @param exploreNanos wall time to the last committed result
+         * @param workerPeakRssKb the largest worker peak RSS, -1 for none
+         * @param maxima the graph-shape maxima
+         * @param online the merged online check, or {@code null}
+         * @param outcome how an aborted run ended, or {@code null}
+         * @param timedOut whether the run reached its deadline
+         * @param addresses the committed addresses in the sequential pre-order
+         * @param uncommitted for a timed-out run, the created addresses not committed
+         */
+        public Result(boolean split, int r, int n, int distinctComplete, int distinctBlocked, int ran,
+                      int blockedIterations, List<String> summaryLines, Map<Integer, Integer> itemIterations,
+                      int workersLost, String failure, long exploreNanos, long workerPeakRssKb,
+                      Map<String, Long> maxima, Online online, MpOutcome outcome, boolean timedOut,
+                      List<String> addresses, List<String> uncommitted) {
+            this(split, r, n, distinctComplete, distinctBlocked, ran, blockedIterations, summaryLines, itemIterations,
+                    workersLost, failure, exploreNanos, workerPeakRssKb, maxima, online, outcome, timedOut, addresses,
+                    uncommitted, 0);
+        }
 
         /**
          * A result without addresses (a run that did not reach the merge).
@@ -490,7 +563,7 @@ public final class SplitCoordinator {
             config = new Config(config.programIdentity(), config.program(), config.roles(), config.visibleRoles(),
                     config.k(), config.workers(), config.timeoutSeconds(), config.runDir(), config.workerCommand(),
                     config.reversedAssignment(), config.liveness(), snap.loaded(), config.payloadRoles(),
-                    config.graphsLimit());
+                    config.graphsLimit(), config.assertionsAsErr());
         }
         Root root = runRoot(config, rootIdentity(fingerprintProgram(config.programIdentity(), specHash), tau, depth));
         if (root.failure != null) {
@@ -506,7 +579,8 @@ public final class SplitCoordinator {
         if (!root.split) {
             return new Result(false, root.rootIterations, 0, complete.size(), blocked.size(), root.iterations,
                     root.blocked, root.summaryLines, Map.of(), 0, null, System.nanoTime() - startNanos, -1,
-                    root.maxima, mergeOnline(config, root, Map.of(), true, startMillis), null, false);
+                    root.maxima, mergeOnline(config, root, Map.of(), true, startMillis), null, false, List.of(),
+                    List.of(), root.assertions);
         }
         String runId = UUID.randomUUID().toString();
         JsonObject runJson = new JsonObject();
@@ -534,6 +608,10 @@ public final class SplitCoordinator {
         }
         runJson.addProperty("timeoutSeconds", config.timeoutSeconds());
         runJson.addProperty("summarise", config.roles() != null);
+        if (config.assertionsAsErr()) {
+            // Absent when off, so that run.json is unchanged without the option.
+            runJson.addProperty("assertions_as_err", true);
+        }
         if (config.graphsLimit() != null) {
             runJson.addProperty("graphs", config.graphsLimit());
         }
@@ -556,7 +634,7 @@ public final class SplitCoordinator {
         Map<List<Integer>, JsonObject> committed = new java.util.HashMap<>();
         int[] lostOut = new int[1];
         long[] lastCommitOut = {System.nanoTime()};
-        Checks checks = new Checks(config.spec(), startMillis);
+        Checks checks = new Checks(config.spec(), startMillis, config.assertionsAsErr());
         Unions unions = new Unions(complete, blocked);
         MpOutcome[] outcome = {MpOutcome.INCOMPLETE};
         boolean[] timedOut = {false};
@@ -574,7 +652,7 @@ public final class SplitCoordinator {
             return new Result(true, root.rootIterations, root.entries, complete.size(), blocked.size(), m.ran(),
                     m.blocked(), m.lines(), m.sizes(), lost, failure, System.nanoTime() - startNanos,
                     workerPeakRss(committed), Map.of(), online, outcome[0], true, committedOrder(root, committed),
-                    uncommittedOrder(root, committed));
+                    uncommittedOrder(root, committed), m.assertions());
         }
         Merged m = mergeCommitted(root, committed);
         int ran = m.ran();
@@ -594,7 +672,7 @@ public final class SplitCoordinator {
                 blockedIterations, lines,
                 sizes, lost, null, lastCommitOut[0] - startNanos, workerRss, maxima,
                 mergeOnline(config, root, committed, true, startMillis), null, false, committedOrder(root, committed),
-                List.of());
+                List.of(), m.assertions());
     }
 
     /**
@@ -653,8 +731,9 @@ public final class SplitCoordinator {
      * @param blocked blocked iterations over the same
      * @param sizes per committed item, its iterations
      * @param lines the merged summary lines, {@code null} without export
+     * @param assertions iterations with a failed assertion over the same
      */
-    private record Merged(int ran, int blocked, Map<Integer, Integer> sizes, List<String> lines) {}
+    private record Merged(int ran, int blocked, Map<Integer, Integer> sizes, List<String> lines, int assertions) {}
 
     /**
      * Merges the root and the committed items in the sequential order (the root, then items {@code N − 1} …
@@ -664,6 +743,7 @@ public final class SplitCoordinator {
     private static Merged mergeCommitted(Root root, Map<List<Integer>, JsonObject> committed) {
         int ran = root.iterations;
         int blockedIterations = root.blocked;
+        int assertions = root.assertions;
         Map<Integer, Integer> sizes = new TreeMap<>();
         LinkedHashMap<String, Integer> merged = new LinkedHashMap<>();
         if (root.summaryLines != null) {
@@ -679,6 +759,9 @@ public final class SplitCoordinator {
             }
             ran += env.get("iterations").getAsInt();
             blockedIterations += env.get("blockedIterations").getAsInt();
+            if (env.has(ASSERTION_ITERATIONS)) {
+                assertions += env.get(ASSERTION_ITERATIONS).getAsInt();
+            }
             if (p.size() == 1) {
                 // The item-size distribution: a depth-1 item's own segment (its prefix, if it split again).
                 sizes.put(p.get(0), env.get("iterations").getAsInt());
@@ -696,7 +779,7 @@ public final class SplitCoordinator {
                 lines.add(e.getKey() + ",\"n\":" + e.getValue() + "}");
             }
         }
-        return new Merged(ran, blockedIterations, sizes, lines);
+        return new Merged(ran, blockedIterations, sizes, lines, assertions);
     }
 
     /** The largest worker peak RSS carried by a committed result, -1 for none. */
@@ -876,8 +959,43 @@ public final class SplitCoordinator {
                 x.get("not_found").getAsLong(), x.get("no_sig").getAsLong());
     }
 
-    /** What the online validation of a result needs; {@code spec} {@code null} without an online check. */
-    private record Checks(SpecificationFile.Loaded spec, long startMillis) {}
+    /**
+     * What the validation of a result needs beyond its assignment.
+     *
+     * @param spec the specification, {@code null} without an online check
+     * @param startMillis the run's start (for the online timestamp check)
+     * @param assertionsAsErr whether the run summarises failed assertions (a result may then count them)
+     */
+    private record Checks(SpecificationFile.Loaded spec, long startMillis, boolean assertionsAsErr) {
+
+        /** Checks for a run in which a failed assertion fails the run. */
+        Checks(SpecificationFile.Loaded spec, long startMillis) {
+            this(spec, startMillis, false);
+        }
+    }
+
+    /** A result's count of iterations with a failed assertion; absent when 0. */
+    static final String ASSERTION_ITERATIONS = "assertion_iterations";
+
+    /**
+     * Checks a result's count of iterations with a failed assertion: absent (0), or an integer from 0 to the
+     * result's iterations, and only in a run that summarises failed assertions.
+     *
+     * @return {@code null} if valid, else the reason
+     */
+    private static String validateAssertions(JsonObject env, boolean assertionsAsErr) {
+        if (!env.has(ASSERTION_ITERATIONS)) {
+            return null;
+        }
+        if (!assertionsAsErr) {
+            return "the result counts failed assertions, but the run fails at the first one";
+        }
+        if (!integral(env.get(ASSERTION_ITERATIONS), 0) || !integral(env.get("iterations"), 0)
+                || env.get(ASSERTION_ITERATIONS).getAsLong() > env.get("iterations").getAsLong()) {
+            return "the result's assertion count is not an integer from 0 to its iterations";
+        }
+        return null;
+    }
 
     /**
      * Validates a result's {@code online} object: sentinels without a miss; the ranges,
@@ -995,6 +1113,8 @@ public final class SplitCoordinator {
         int entries;
         int iterations;
         int blocked;
+        /** The root segment's iterations with a failed assertion. */
+        int assertions;
         String fingerprint;
         MustStrategy.SplitView view;
         List<String> summaryLines;
@@ -1033,6 +1153,7 @@ public final class SplitCoordinator {
         public void segmentDone(MustStrategy.Segment s) {
             iterations = s.iterations();
             blocked = s.blockedIterations();
+            assertions = s.assertionIterations();
             online = s.online();
             if (s.summaries() != null) {
                 summaryLines = new ArrayList<>();
@@ -1057,6 +1178,14 @@ public final class SplitCoordinator {
                         config.payloadRoles());
         if (config.spec() != null) {
             strategy.checkAgainst(config.spec().index(), false);
+        }
+        strategy.setAssertionsAsErr(config.assertionsAsErr());
+        if (strategy.summarisesAssertions() != config.assertionsAsErr()) {
+            // The policy the root's strategy actually runs with must be the run's.
+            root.failure = "the root's strategy " + (config.assertionsAsErr() ? "does not summarise" : "summarises")
+                    + " failed assertions, but the run " + (config.assertionsAsErr() ? "does" : "does not");
+            root.outcome = MpOutcome.REFUSED;
+            return root;
         }
         strategy.setSplitControl(root);
         GraphPart graphs = null;
@@ -1341,6 +1470,9 @@ public final class SplitCoordinator {
             throw new IllegalStateException("cannot read " + result + ": " + e, e);
         }
         String bad = validate(env, runId, fingerprint, s, names, export);
+        if (bad == null) {
+            bad = validateAssertions(env, checks.assertionsAsErr());
+        }
         if (bad == null && depth > 1) {
             bad = validateRecursive(env, dir, s, tau, depth);
         }
