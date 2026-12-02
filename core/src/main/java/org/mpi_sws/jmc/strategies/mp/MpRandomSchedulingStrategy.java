@@ -676,7 +676,7 @@ public class MpRandomSchedulingStrategy extends RandomSchedulingStrategy
         mainDraining = false;
         drained = false;
         HaltExecutionException f = fault;
-        if (f == null && !recorded && !asserted.isEmpty()) {
+        if (f == null && !recorded && !asserted.isEmpty() && !defersAssertionCount()) {
             assertionIterations++;
         }
         lastAsserted = Map.copyOf(asserted);
@@ -726,6 +726,21 @@ public class MpRandomSchedulingStrategy extends RandomSchedulingStrategy
      */
     public int assertionIterations() {
         return assertionIterations;
+    }
+
+    /**
+     * Whether a subclass counts an iteration with a failed assertion itself, after its own checks of the iteration
+     * (see {@link #countAssertionIteration()}); {@code false} here.
+     *
+     * @return {@code true} if the subclass counts
+     */
+    protected boolean defersAssertionCount() {
+        return false;
+    }
+
+    /** Counts the iteration that ended last as one with a failed assertion. */
+    protected void countAssertionIteration() {
+        assertionIterations++;
     }
 
     /**

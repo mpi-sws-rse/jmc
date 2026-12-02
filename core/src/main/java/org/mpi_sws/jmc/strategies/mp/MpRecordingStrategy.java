@@ -374,6 +374,11 @@ public class MpRecordingStrategy extends MpRandomSchedulingStrategy {
      *     no error of its own for this iteration; a failure thrown by the base class is rethrown
      */
     @Override
+    protected boolean defersAssertionCount() {
+        return true;
+    }
+
+    @Override
     public void resetIteration(int iteration) {
         boolean errorRecorded = report != null && report.getErrorIteration() != null
                 && report.getErrorIteration() == iteration;
@@ -402,6 +407,10 @@ public class MpRecordingStrategy extends MpRandomSchedulingStrategy {
                 } else {
                     try {
                         record();
+                        if (!lastAsserted().isEmpty()) {
+                            // Counted only once the execution is recorded, as Must counts only exported ones.
+                            countAssertionIteration();
+                        }
                     } catch (IllegalArgumentException e) {
                         problem = e.getMessage();
                     }

@@ -66,6 +66,9 @@ public final class GraphReplayStrategy extends MpRandomSchedulingStrategy {
     private final List<String> roleOf = new ArrayList<>();
     private final Map<Integer, Integer> pos = new HashMap<>();
     private final Set<Integer> ended = new HashSet<>();
+
+    /** Threads stopped at a matched failed assertion whose harness has not yet ended them (no FINISH yet). */
+    private final Set<Integer> stoppedAtAssertion = new HashSet<>();
     /** A performed send's identity in this replay: thread,position → sender task and its send count. */
     private final Map<String, long[]> sends = new HashMap<>();
     private final Map<Long, Long> sendCount = new HashMap<>();
@@ -233,6 +236,15 @@ public final class GraphReplayStrategy extends MpRandomSchedulingStrategy {
         long task = event.getTaskId();
         Integer ti = indexOf.get(task);
         Map<String, Object> ps = event.getParams() == null ? Map.of() : event.getParams();
+        if (ti != null && stoppedAtAssertion.contains(ti)) {
+            if (event.getType() == JmcRuntimeEvent.Type.FINISH_EVENT) {
+                stoppedAtAssertion.remove(ti);
+            } else {
+                // Any event between the failed check and the harness's end, graph event or not, is past the ERROR.
+                record(ti, pos.getOrDefault(ti, 0), "overrun", "nothing", String.valueOf(event.getType()));
+            }
+            return;
+        }
         switch (event.getType()) {
             case TASK_CREATED_EVENT -> {
                 if (!(ps.get("createdTask") instanceof Long c) || ti == null) {
@@ -374,6 +386,7 @@ public final class GraphReplayStrategy extends MpRandomSchedulingStrategy {
                     return;
                 }
                 ended.add(ti);
+                stoppedAtAssertion.add(ti);
                 advance(ti);
             }
             case FINISH_EVENT -> {

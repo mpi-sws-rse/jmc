@@ -35,7 +35,9 @@ public class AssertionsAsErrTest {
      * block; {@code replace} the finally block throws another exception; {@code caught} {@code b} catches its failed
      * check and returns; {@code guard} {@code c}'s receive guard fails a check; {@code main} main fails a check;
      * {@code twice} {@code b} and {@code c} both fail a check after their messages; {@code early} {@code b} fails its
-     * check before any event; {@code second} {@code b} fails a second check in a finally block.
+     * check before any event; {@code second} {@code b} fails a second check in a finally block; {@code plainassume}
+     * as {@code plain}, with a failed {@code MpProcess.assume} in a finally block after the failed check;
+     * {@code norole} as {@code plain}, declaring a role {@code e} it never spawns, so no execution can be exported.
      */
     public static final class Asserts implements MpProgram {
         private final String mode;
@@ -73,10 +75,21 @@ public class AssertionsAsErrTest {
             cTid[0] = c.tid();
             MpProcess.Handle b = MpProcess.spawn("b", () -> {
                 switch (w) {
-                    case "plain", "twice" -> {
+                    case "plain", "twice", "norole" -> {
                         int n = Nondet.choose(List.of(1, 2));
                         Channel.send(m, cTid[0], new Value(n));
                         JmcAssert.check(n != 2, "b chose 2");
+                    }
+                    case "plainassume" -> {
+                        int n = Nondet.choose(List.of(1, 2));
+                        Channel.send(m, cTid[0], new Value(n));
+                        try {
+                            JmcAssert.check(n != 2, "b chose 2");
+                        } finally {
+                            if (n == 2) {
+                                MpProcess.assume(false);
+                            }
+                        }
                     }
                     case "finally" -> {
                         try {
@@ -136,7 +149,7 @@ public class AssertionsAsErrTest {
 
         @Override
         public List<String> rolesInSpawnOrder() {
-            return List.of("d", "c", "b");
+            return mode.equals("norole") ? List.of("d", "c", "b", "e") : List.of("d", "c", "b");
         }
     }
 
@@ -314,6 +327,14 @@ public class AssertionsAsErrTest {
         expect(1, u, "unexpected assertion");
         assertTrue(u.stdout().contains("replay: deviation"), u.stdout());
 
+        // The program raises an event after the failed check that the graph's ERROR ends: a deviation, not a failure.
+        Files.writeString(d.resolve("a.json"), err.replace("\"args\":[\"plain\"]", "\"args\":[\"plainassume\"]")
+                + "\n", StandardCharsets.UTF_8);
+        assertTrue(Files.readString(d.resolve("a.json")).contains("plainassume"), err);
+        NamedCliTest.Out a = launch(d, "replay", "--graph", "a.json", "--allow-source-change");
+        expect(1, a, "event after the assertion");
+        assertTrue(a.stdout().contains("replay: deviation") && a.stdout().contains("overrun"), a.stdout());
+
         // The online check's witness of an uncovered err execution prints the ERROR line.
         List<String> spec = lines(d.resolve("s.jsonl"));
         List<String> noErr = new java.util.ArrayList<>(List.of(spec.get(0)));
@@ -339,6 +360,15 @@ public class AssertionsAsErrTest {
         Files.writeString(d.resolve("g.json"), err + "\n", StandardCharsets.UTF_8);
         NamedCliTest.Out r = launch(d, "replay", "--graph", "g.json", "--allow-source-change");
         expect(0, r, "replays");
+    }
+
+    @Test
+    void refusedRecording_isNotCounted() throws Exception {
+        Path d = NamedCliTest.freshDir("norole");
+        NamedCliTest.Out o = launch(d, "export", "--program", PROG + ":norole", "--strategy", "mp-random",
+                "--iterations", "20", "--seed", "1", "--out", "s.jsonl", "--assertions-as-err");
+        assertTrue(o.stdout().contains("FAILED:") && o.stdout().contains("never spawned"), o.stdout());
+        assertFalse(o.stdout().contains("assertions:"), o.stdout());
     }
 
     @Test
