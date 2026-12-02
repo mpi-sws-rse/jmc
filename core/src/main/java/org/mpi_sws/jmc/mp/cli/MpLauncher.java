@@ -271,14 +271,16 @@ public final class MpLauncher {
         boolean stopAtFirst = false;
         Integer splitWorkers = null;
         Integer splitK = null;
-        // Recursive splitting under --split (τ default 64, D default 1: no re-split).
+        // Recursive splitting under --split (τ default 64, D default 1: no re-split; each worker's level cache
+        // default 64 levels, 0 for none).
         Integer splitTau = null;
         Integer splitDepth = null;
+        Integer splitCache = null;
         Path workerDir = null;
         Integer workerId = null;
         List<String> positional = new ArrayList<>();
         for (int i = 0; i < rawArgs.length; i++) {
-            if (rawArgs[i].equals("--tau") || rawArgs[i].equals("--depth")) {
+            if (rawArgs[i].equals("--tau") || rawArgs[i].equals("--depth") || rawArgs[i].equals("--cache")) {
                 if (i + 1 >= rawArgs.length) {
                     return usage(rawArgs[i] + " needs a number");
                 }
@@ -288,14 +290,16 @@ public final class MpLauncher {
                 } catch (NumberFormatException e) {
                     return usage(rawArgs[i] + " needs a number, not " + rawArgs[i + 1]);
                 }
-                boolean tauOption = rawArgs[i].equals("--tau");
-                if (value < (tauOption ? 0 : 1)) {
-                    return usage(rawArgs[i] + " must be at least " + (tauOption ? 0 : 1) + ", was " + value);
+                int least = rawArgs[i].equals("--depth") ? 1 : 0;
+                if (value < least) {
+                    return usage(rawArgs[i] + " must be at least " + least + ", was " + value);
                 }
-                if (tauOption) {
+                if (rawArgs[i].equals("--tau")) {
                     splitTau = value;
-                } else {
+                } else if (rawArgs[i].equals("--depth")) {
                     splitDepth = value;
+                } else {
+                    splitCache = value;
                 }
                 i++;
             } else if (rawArgs[i].equals("--split") || rawArgs[i].equals("--k")) {
@@ -578,8 +582,9 @@ public final class MpLauncher {
             st.graphs = graphs;
         }
 
-        if ((splitTau != null || splitDepth != null) && splitWorkers == null && workerDir == null) {
-            return usage("--tau and --depth need --split");
+        if ((splitTau != null || splitDepth != null || splitCache != null) && splitWorkers == null
+                && workerDir == null) {
+            return usage("--tau, --depth and --cache need --split");
         }
         if (splitWorkers != null || splitK != null || workerDir != null) {
             // The split run prints its own measurement block (the coordinator; a worker prints none).
@@ -597,8 +602,8 @@ public final class MpLauncher {
             if (splitK != null && splitWorkers == null) {
                 return usage("--k needs --split");
             }
-            if ((splitTau != null || splitDepth != null) && splitWorkers == null) {
-                return usage("--tau and --depth need --split");
+            if ((splitTau != null || splitDepth != null || splitCache != null) && splitWorkers == null) {
+                return usage("--tau, --depth and --cache need --split");
             }
             if (workerDir != null) {
                 // The worker summarises when run.json says so (an export or an online check), with the
@@ -611,7 +616,8 @@ public final class MpLauncher {
             st.summarises = mpProgram != null;
             return runSplit(st, args, rawArgs, watched, programClass, mpProgram, splitWorkers,
                     splitK == null ? 8 * splitWorkers : splitK, seed, reportPath, exportFile, timeoutSeconds, spec,
-                    graphs, splitTau == null ? 64 : splitTau, splitDepth == null ? 1 : splitDepth);
+                    graphs, splitTau == null ? 64 : splitTau, splitDepth == null ? 1 : splitDepth,
+                    splitCache == null ? SplitWorker.DEFAULT_CACHE : splitCache);
         }
 
         System.out.println("program:    " + programClass.getName());
@@ -1331,7 +1337,7 @@ public final class MpLauncher {
                                 Class<?> programClass,
                                 MpProgram mpProgram, int workers, int k, long seed, String reportPath,
                                 Path exportFile, long timeoutSeconds, SpecificationFile.Loaded spec,
-                                GraphStore graphs, int tau, int depth) {
+                                GraphStore graphs, int tau, int depth, int cache) {
         String identity = args[0] + (mpProgram == null ? "" : "|" + mpProgram.model());
         Path runDir = Path.of(reportPath, "split-" + java.util.UUID.randomUUID());
         List<String> jvmOptions = java.lang.management.ManagementFactory.getRuntimeMXBean().getInputArguments();
@@ -1376,7 +1382,7 @@ public final class MpLauncher {
                         cmd.add(Integer.toString(id));
                         return cmd;
                     }, false, Process::isAlive, spec, mpProgram == null ? null : mpProgram.payloadNameableRoles(),
-                    graphs == null ? null : graphs.limit()), tau, depth);
+                    graphs == null ? null : graphs.limit()), tau, depth, cache);
         } catch (IOException e) {
             System.out.println("FAILED:     cannot prepare " + runDir + ": " + e);
             return namedCommand == null ? 1 : EXIT_REFUSED;

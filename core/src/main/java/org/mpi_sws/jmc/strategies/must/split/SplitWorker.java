@@ -69,7 +69,21 @@ import java.util.stream.Stream;
  * dot-joined address ({@code j} at depth 1), and a split result can be published altered: {@code split-r},
  * {@code split-n}, {@code split-node} (its prefix length R, child count N or node fingerprint), {@code snap-text}
  * (its snapshot record's text), {@code split-count} (its outcome file and count one below R); and a child's
- * assignment can be read with its first ancestor's R shifted: {@code chain-r-plus}, {@code chain-r-minus}.
+ * assignment can be read with its first ancestor's R shifted: {@code chain-r-plus}, {@code chain-r-minus}; and
+ * {@code chain-address}, {@code chain-n}, {@code chain-fp} alter its first ancestor's address, N or fingerprint;
+ * {@code cache-alter:<address>:-1} holds that re-split level with one entry fewer, its values unchanged,
+ * {@code cache-parent:<address>:-1} holds it with another parent fingerprint, and {@code cache-snap:<address>:-1}
+ * makes the cache read that level's snapshot record as changed.
+ *
+ * <p>Level cache (depth &gt; 1): a worker keeps the re-split levels it has checked (rebuilt and matched, or split
+ * itself), up to {@code cache} in run.json ({@link #DEFAULT_CACHE} when absent, 0 for none), evicting the least
+ * recently used. An assignment starts below the deepest held level whose every level from the top agrees with the
+ * assignment's chain, with its expected parent, with its published snapshot record, and with the text recomputed from
+ * its held entries; the prefixes above it are not replayed. Held entries are handed out as copies only, so they never
+ * change. The size bounds the number of levels held, not their bytes: a level keeps its entries' graphs, guards and
+ * what they reference, and levels differ in size. The worker prints how each assignment starts (from the root
+ * snapshot, or below a held level, with that level's entry kinds and the child taken), and its cache counts at the
+ * end.
  *
  * <p>Online check (full mode only): when {@code run.json} names a specification file, the worker loads it
  * itself, refuses to start (a startup failure) if the file's SHA-256 differs from {@code run.json}'s, and
@@ -127,6 +141,38 @@ public final class SplitWorker implements MustStrategy.SplitControl {
     /** The re-split prefixes whose one child on the way to the target has been handed out. */
     private final Set<List<Integer>> handed = new HashSet<>();
 
+    /** The most levels a worker holds when run.json names no cache size (the launcher's {@code --cache} default). */
+    public static final int DEFAULT_CACHE = 64;
+
+    /**
+     * A level held across assignments: a re-split's snapshot that passed this JVM's checks, with the values its
+     * snapshot record and its children's chain carry.
+     *
+     * @param r the iterations of its prefix
+     * @param n its children
+     * @param fp its node fingerprint
+     * @param parentFp its parent's fingerprint
+     * @param prefixHash the SHA-256 of its prefix transcript
+     * @param text its snapshot text
+     * @param level its entries
+     */
+    private record Held(int r, int n, String fp, String parentFp, String prefixHash, String text,
+                        MustStrategy.LevelSnapshot level) {}
+
+    /** The most levels held; 0 holds none (every assignment replays its prefixes). */
+    private final int cacheSize;
+    /** The held levels by dot-joined address, least recently used first; the eldest goes beyond {@link #cacheSize}. */
+    private final Map<String, Held> held;
+    /** The values of the re-split {@link #atResplit} just checked, until {@link #levelValidated} holds it. */
+    private Held checked;
+    /** The held level the current assignment starts from, until {@link #cachedStart} hands it to the strategy. */
+    private MustStrategy.LevelSnapshot start;
+    /** Cache counts for the end-of-run line: hits, levels and prefix iterations not replayed, evictions. */
+    private long cacheHits;
+    private long levelsSkipped;
+    private long iterationsSkipped;
+    private long evictions;
+
     /**
      * Opens the run.
      *
@@ -140,6 +186,17 @@ public final class SplitWorker implements MustStrategy.SplitControl {
         this.run = SplitCoordinator.readJson(runDir.resolve("run.json"));
         this.tau = run.has("tau") ? run.get("tau").getAsInt() : 0;
         this.depth = run.has("depth") ? run.get("depth").getAsInt() : 1;
+        this.cacheSize = depth == 1 ? 0 : run.has("cache") ? run.get("cache").getAsInt() : DEFAULT_CACHE;
+        this.held = new java.util.LinkedHashMap<>(16, 0.75f, true) {
+            @Override
+            protected boolean removeEldestEntry(Map.Entry<String, Held> eldest) {
+                if (size() > cacheSize) {
+                    evictions++;
+                    return true;
+                }
+                return false;
+            }
+        };
         String spec = System.getProperty("jmc.split.fault", "");
         this.faults = spec.isEmpty() ? List.of() : List.of(spec.split(","));
     }
@@ -425,6 +482,7 @@ public final class SplitWorker implements MustStrategy.SplitControl {
                 // The rebuild's graphs were the prefix's, committed with its split result.
                 endGraphs(null);
             }
+            checked = new Held(s.iterations(), n, fp, parentFp, hash, text, null);
             parentFp = fp;
             rebuilding = address.size() + 1 < target.size();
             return;
@@ -432,6 +490,8 @@ public final class SplitWorker implements MustStrategy.SplitControl {
         // The target itself re-split: its prefix is the split result; its children go back to the coordinator.
         // Fault seams (tests): a split result whose R, N or node fingerprint is altered, or whose snapshot text is.
         int attempt = currentAttempt;
+        // Held with the values this JVM computed, never a fault seam's altered ones.
+        checked = new Held(s.iterations(), n, fp, parentFp, hash, text, null);
         JsonObject split = new JsonObject();
         split.addProperty("r", s.iterations() + (injected("split-r", addr, attempt) ? 1 : 0));
         split.addProperty("n", n + (injected("split-n", addr, attempt) ? 1 : 0));
@@ -460,6 +520,70 @@ public final class SplitWorker implements MustStrategy.SplitControl {
             return OptionalInt.empty();
         }
         return OptionalInt.of(target.get(address.size()));
+    }
+
+    @Override
+    public void levelValidated(MustStrategy.LevelSnapshot level) {
+        Held c = checked;
+        checked = null;
+        if (cacheSize == 0 || c == null) {
+            return;
+        }
+        String addr = join(level.address());
+        // Fault seam (tests): the level is held with one entry fewer, its record and values unchanged.
+        MustStrategy.LevelSnapshot kept = injected("cache-alter", addr, -1) ? level.withoutTop() : level;
+        // Fault seam (tests): the level is held with another parent fingerprint.
+        String parent = injected("cache-parent", addr, -1) ? otherFirstDigit(c.parentFp()) : c.parentFp();
+        held.put(addr, new Held(c.r(), c.n(), c.fp(), parent, c.prefixHash(), c.text(), kept));
+    }
+
+    @Override
+    public MustStrategy.LevelSnapshot cachedStart() {
+        MustStrategy.LevelSnapshot s = start;
+        start = null;
+        return s;
+    }
+
+    /**
+     * The deepest held level the assignment may start from: walking the target's proper prefixes from the top, each
+     * must be held and agree with the chain (address, R, N, fingerprint), with its expected parent (the root's
+     * fingerprint, then the level above's), with its published snapshot record's text, and with the text recomputed
+     * from its held entries. The walk stops at the first prefix that does not; nothing below it is used.
+     *
+     * @return the number of prefixes the walk accepted, 0 for none
+     */
+    private int cacheWalk() {
+        String expectedParent = run.get("fingerprint").getAsString();
+        int accepted = 0;
+        for (int i = 1; i < target.size(); i++) {
+            String addr = join(target.subList(0, i));
+            Held h = held.get(addr);
+            JsonObject c = chain.get(i - 1);
+            if (h == null || !c.get("address").getAsString().equals(addr) || h.r() != c.get("r").getAsInt()
+                    || h.n() != c.get("n").getAsInt() || !h.fp().equals(c.get("fp").getAsString())
+                    || !h.parentFp().equals(expectedParent)) {
+                break;
+            }
+            Path snapFile = runDir.resolve("snap-" + addr + ".json");
+            // Fault seam (tests): the record read as if it had been edited since the level was held.
+            if (!Files.exists(snapFile) || injected("cache-snap", addr, -1)
+                    || !h.text().equals(SplitCoordinator.readJson(snapFile).get("text").getAsString())) {
+                break;
+            }
+            String recomputed = StackFingerprint.nodeText(h.parentFp(), addr, h.r(), h.prefixHash(),
+                    strategy.viewOf(h.level()));
+            if (!recomputed.equals(h.text())) {
+                break;
+            }
+            accepted = i;
+            expectedParent = h.fp();
+        }
+        return accepted;
+    }
+
+    /** Test seams: a fingerprint with its first hex digit changed, so that it differs whatever that digit was. */
+    private static String otherFirstDigit(String fp) {
+        return (fp.charAt(0) == '0' ? "1" : "0") + fp.substring(1);
     }
 
     /** An address dot-joined ({@code j} at depth 1). */
@@ -535,6 +659,21 @@ public final class SplitWorker implements MustStrategy.SplitControl {
                                 ch.set(0, l);
                             }
                         }
+                        // Fault seams (tests): the first ancestor's address, N or fingerprint as given altered.
+                        if (!ch.isEmpty()) {
+                            int at = a.get("attempt").getAsInt();
+                            JsonObject l = ch.get(0).deepCopy();
+                            if (injected("chain-address", address, at)) {
+                                l.addProperty("address", l.get("address").getAsString() + ".0");
+                            }
+                            if (injected("chain-n", address, at)) {
+                                l.addProperty("n", l.get("n").getAsInt() + 1);
+                            }
+                            if (injected("chain-fp", address, at)) {
+                                l.addProperty("fp", otherFirstDigit(l.get("fp").getAsString()));
+                            }
+                            ch.set(0, l);
+                        }
                         chain = List.copyOf(ch);
                         if (chain.size() != target.size() - 1) {
                             throw new IllegalStateException("assignment " + f + ": chain of " + chain.size()
@@ -543,6 +682,29 @@ public final class SplitWorker implements MustStrategy.SplitControl {
                         parentFp = run.get("fingerprint").getAsString();
                         rebuilding = target.size() > 1;
                         handed.clear();
+                        start = null;
+                        int hit = cacheSize == 0 ? 0 : cacheWalk();
+                        if (hit > 0) {
+                            // The assignment starts below its deepest accepted held level; the levels above it are
+                            // neither replayed nor pushed, so none of their other children is handed out.
+                            Held h = held.get(join(target.subList(0, hit)));
+                            start = h.level();
+                            parentFp = h.fp();
+                            rebuilding = hit + 1 < target.size();
+                            // The held level's entries (bottom first) and the child taken from it, for tests.
+                            System.out.println("worker " + workerId + ": " + address + " starts below held "
+                                    + join(target.subList(0, hit)) + " (entries " + h.level().variants() + ", child "
+                                    + target.get(hit) + ")");
+                            cacheHits++;
+                            levelsSkipped += hit;
+                            for (int i = 0; i < hit; i++) {
+                                iterationsSkipped += chain.get(i).get("r").getAsInt();
+                            }
+                        }
+                        if (hit == 0 && depth > 1) {
+                            System.out.println("worker " + workerId + ": " + address
+                                    + " starts from the root snapshot");
+                        }
                         transcript = newDigest();
                         openOutcomes();
                         if (injected("delay", address, currentAttempt)) {
@@ -673,6 +835,11 @@ public final class SplitWorker implements MustStrategy.SplitControl {
             thrown = e;
             outcome = MpOutcome.ofFailure(strategy.failureKind(), MainWatch.seenBy(program));
             outOfMemory = outOfMemory(e);
+        }
+        if (worker.depth > 1) {
+            System.out.println("worker " + workerId + ": level cache " + worker.cacheSize + ", " + worker.cacheHits
+                    + " hits, " + worker.levelsSkipped + " levels and " + worker.iterationsSkipped
+                    + " prefix iterations not replayed, " + worker.evictions + " evictions");
         }
         if (failure == null) {
             return 0;

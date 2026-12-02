@@ -463,9 +463,27 @@ public final class SplitCoordinator {
      * @throws IOException if the run directory cannot be prepared
      */
     public static Result run(Config config, int tau, int depth) throws IOException {
-        if (tau < 0 || depth < 1) {
-            throw new IllegalArgumentException("tau must be at least 0 and depth at least 1, were " + tau + " and "
-                    + depth);
+        return run(config, tau, depth, SplitWorker.DEFAULT_CACHE);
+    }
+
+    /**
+     * As {@link #run(Config, int, int)}, with the size of each worker's level cache: a worker keeps up to that many
+     * re-split snapshots it has checked (least recently used evicted first) and starts a later assignment below the
+     * deepest one that still agrees with the assignment's chain and its records, instead of replaying the prefixes
+     * above it. The cache changes no result, only the work a worker repeats; 0 turns it off. The size bounds the
+     * number of levels held, not their bytes (a level keeps its entries' graphs and what they reference).
+     *
+     * @param config what to run
+     * @param tau τ, at least 0
+     * @param depth D, at least 1
+     * @param cache the most levels a worker holds, at least 0 (inert at depth 1)
+     * @return the merged result; an aborted run has {@link Result#failure()} set
+     * @throws IOException if the run directory cannot be prepared
+     */
+    public static Result run(Config config, int tau, int depth, int cache) throws IOException {
+        if (tau < 0 || depth < 1 || cache < 0) {
+            throw new IllegalArgumentException("tau and cache must be at least 0 and depth at least 1, were " + tau
+                    + ", " + cache + " and " + depth);
         }
         Path dir = config.runDir();
         Files.createDirectories(dir.resolve("assigned"));
@@ -517,6 +535,10 @@ public final class SplitCoordinator {
             // τ and D beside K; absent at depth 1, so that a depth-1 run.json is unchanged.
             runJson.addProperty("tau", tau);
             runJson.addProperty("depth", depth);
+            if (cache != SplitWorker.DEFAULT_CACHE) {
+                // Absent at the default, so that such a run.json is unchanged.
+                runJson.addProperty("cache", cache);
+            }
         }
         runJson.addProperty("r", root.rootIterations);
         runJson.addProperty("n", root.entries);

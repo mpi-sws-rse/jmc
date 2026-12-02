@@ -644,10 +644,12 @@ public class MustStrategy extends TrackActiveTasksStrategy {
         List<Item> bottomFirst = new ArrayList<>(stack);
         Collections.reverse(bottomFirst);
         stack.clear();
-        levels.addLast(new Level(address, Collections.unmodifiableList(bottomFirst)));
+        List<Item> entries = Collections.unmodifiableList(bottomFirst);
+        levels.addLast(new Level(address, entries));
         currentItem = -1;
         currentAddress = null;
         split.atResplit(address, view);
+        split.levelValidated(new LevelSnapshot(address, entries));
     }
 
     /**
@@ -670,16 +672,7 @@ public class MustStrategy extends TrackActiveTasksStrategy {
                 levels.removeLast();
                 continue;
             }
-            int i = child.getAsInt();
-            if (i < 0 || i >= top.entries().size()) {
-                throw new IllegalStateException("child " + i + " of " + top.address() + " is outside its snapshot of "
-                        + top.entries().size());
-            }
-            List<Integer> a = new ArrayList<>(top.address());
-            a.add(i);
-            currentAddress = List.copyOf(a);
-            currentItem = a.get(0);
-            stack.push(fresh(top.entries().get(i)));
+            startChild(top, child.getAsInt());
             return true;
         }
         OptionalInt next = split.nextItem();
@@ -690,10 +683,39 @@ public class MustStrategy extends TrackActiveTasksStrategy {
         if (j < 0 || j >= snapshot.size()) {
             throw new IllegalStateException("item " + j + " is outside the snapshot of " + snapshot.size());
         }
+        LevelSnapshot held = split.cachedStart();
+        if (held != null) {
+            // A level held from an earlier assignment: the item starts below it, its prefixes not replayed. It is the
+            // only level pushed, so no other child of it, nor of a level above it, is handed out.
+            if (held.address().get(0) != j) {
+                throw new IllegalStateException("held level " + held.address() + " is not below item " + j);
+            }
+            Level top = new Level(held.address(), held.entries);
+            levels.addLast(top);
+            OptionalInt child = split.nextChild(top.address());
+            if (child.isEmpty()) {
+                throw new IllegalStateException("held level " + held.address() + " hands out no child");
+            }
+            startChild(top, child.getAsInt());
+            return true;
+        }
         currentItem = j;
         currentAddress = List.of(j);
         stack.push(fresh(snapshot.get(j)));
         return true;
+    }
+
+    /** Starts child {@code i} of a re-split level: its snapshot entry (a copy, when entries are reused) is pushed. */
+    private void startChild(Level top, int i) {
+        if (i < 0 || i >= top.entries().size()) {
+            throw new IllegalStateException("child " + i + " of " + top.address() + " is outside its snapshot of "
+                    + top.entries().size());
+        }
+        List<Integer> a = new ArrayList<>(top.address());
+        a.add(i);
+        currentAddress = List.copyOf(a);
+        currentItem = a.get(0);
+        stack.push(fresh(top.entries().get(i)));
     }
 
     /**
@@ -2606,6 +2628,85 @@ public class MustStrategy extends TrackActiveTasksStrategy {
         default OptionalInt nextChild(List<Integer> address) {
             return OptionalInt.empty();
         }
+
+        /**
+         * The re-split at {@code level}'s address passed {@link #atResplit} (it returned normally): its children's
+         * snapshot, which this JVM may keep to start a later assignment below it without replaying its prefix. The
+         * default keeps nothing.
+         *
+         * @param level the re-split item's snapshot
+         */
+        default void levelValidated(LevelSnapshot level) {
+        }
+
+        /**
+         * Asked right after {@link #nextItem} handed out an item: a level held from an earlier assignment to start
+         * from instead of the item's snapshot entry, or {@code null} to start from that entry. A held level's address
+         * begins with the item; the strategy then asks {@link #nextChild} for it before anything else. The default
+         * holds nothing.
+         *
+         * @return the level to start from, or {@code null}
+         */
+        default LevelSnapshot cachedStart() {
+            return null;
+        }
+    }
+
+    /**
+     * A re-split item's snapshot, kept by a split control across assignments: its address and its stack entries at the
+     * re-split (index 0 at the bottom). Opaque outside the strategy; its entries are only ever handed out through
+     * copies (see {@link SplitControl#reusesEntries}), so exploration never changes them.
+     */
+    public static final class LevelSnapshot {
+        private final List<Integer> address;
+        private final List<Item> entries;
+
+        private LevelSnapshot(List<Integer> address, List<Item> entries) {
+            this.address = List.copyOf(address);
+            this.entries = entries;
+        }
+
+        /**
+         * The re-split item's address.
+         *
+         * @return the address
+         */
+        public List<Integer> address() {
+            return address;
+        }
+
+        /**
+         * The number of entries, its children.
+         *
+         * @return the entry count
+         */
+        public int size() {
+            return entries.size();
+        }
+
+        /**
+         * The kinds of its entries, bottom first, one letter each: {@code F} (a re-issued receive), {@code N} (a
+         * nondet), {@code B} (a revisited graph).
+         *
+         * @return the kinds
+         */
+        public String variants() {
+            StringBuilder b = new StringBuilder();
+            for (Item e : entries) {
+                b.append(e instanceof Forward ? 'F' : e instanceof Nondet ? 'N' : 'B');
+            }
+            return b.toString();
+        }
+
+        /**
+         * Test seam: this snapshot without its top entry, under the same address (contents that no longer match the
+         * snapshot's record).
+         *
+         * @return the shortened snapshot
+         */
+        public LevelSnapshot withoutTop() {
+            return new LevelSnapshot(address, entries.subList(0, entries.size() - 1));
+        }
     }
 
     /**
@@ -2698,8 +2799,13 @@ public class MustStrategy extends TrackActiveTasksStrategy {
 
     /** The state at the split boundary (the stack is still in place). */
     private SplitView splitView() {
+        return splitView(stack);
+    }
+
+    /** The view of the given entries, top first, with the name table. */
+    private SplitView splitView(Iterable<Item> topFirst) {
         List<EntryView> entries = new ArrayList<>();
-        for (Item item : stack) {
+        for (Item item : topFirst) {
             if (item instanceof Forward f) {
                 entries.add(new EntryView("Forward", graphView(f.g()), f.task(), f.label(), f.send(), -1, -1,
                         new TreeSet<>(f.hbIn())));
@@ -2713,6 +2819,20 @@ public class MustStrategy extends TrackActiveTasksStrategy {
         }
         return new SplitView(iterations, Collections.unmodifiableList(entries),
                 Collections.unmodifiableSortedMap(new TreeMap<>(idOfName)), nextStableId);
+    }
+
+    /**
+     * The view of a held level, as {@link SplitControl#atResplit} saw it when the level split: its entries top first,
+     * the name table (frozen since the root's boundary) and its next id; {@link SplitView#finishedIterations()} is this
+     * run's iterations so far.
+     *
+     * @param level a level this strategy handed to {@link SplitControl#levelValidated}
+     * @return its view
+     */
+    public SplitView viewOf(LevelSnapshot level) {
+        List<Item> topFirst = new ArrayList<>(level.entries);
+        Collections.reverse(topFirst);
+        return splitView(topFirst);
     }
 
     /** A graph's view. */
