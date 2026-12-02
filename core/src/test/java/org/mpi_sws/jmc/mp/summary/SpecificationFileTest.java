@@ -424,13 +424,20 @@ class SpecificationFileTest {
     }
 
     @Test
-    void accept_errStatusAndBottomReceive() throws Exception {
+    void accept_bottomReceive() throws Exception {
         SpecificationFile.Loaded l = accepted(HEADER,
-                line("{\"c0\":\"err\",\"c1\":\"blocked\"}", "{\"c0\":[{\"r\":null}],\"c1\":[]}", "0") + "}");
+                line("{\"c0\":\"done\",\"c1\":\"blocked\"}", "{\"c0\":[{\"r\":null}],\"c1\":[]}", "0") + "}");
         assertEquals(1, l.index().size());
     }
 
-    // ------------------------------------------------------------------ Codex J7 m1 (round 03): lexical rules
+    /** A well-formed line with status {@code err} is refused: a specification raises no assertion (C19). */
+    @Test
+    void refuse_errStatus() throws Exception {
+        refused("line 2 has status err \\(a specification raises no assertion\\)", HEADER,
+                line("{\"c0\":\"err\",\"c1\":\"blocked\"}", "{\"c0\":[{\"r\":null}],\"c1\":[]}", "0") + "}");
+    }
+
+    // ------------------------------------------------------------------ JSON lexical rules
     // Derived from RFC 8259: inside a string every character below U+0020 must be escaped; the literal
     // names are exactly true, false and null (lowercase); outside strings the only whitespace is space,
     // tab, LF and CR.

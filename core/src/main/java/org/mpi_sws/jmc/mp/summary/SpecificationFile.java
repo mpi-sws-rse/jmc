@@ -37,7 +37,8 @@ import java.util.regex.Pattern;
  * keys {@code program}, {@code size} and {@code tool} are required strings, kept for printing and not compared. Each
  * further line gives
  * {@code statuses} (exactly the visible roles, each {@code done},
- * {@code blocked} or {@code err}), {@code words} (per visible role, a list of {@code {"s":V}},
+ * {@code blocked} or {@code err}; a line with {@code err} is parsed, then refused, since a specification raises no
+ * assertion: C19 of the pairing check, in the same words), {@code words} (per visible role, a list of {@code {"s":V}},
  * {@code {"r":V}} or {@code {"r":null}}) and {@code counts} (non-negative integers, exactly
  * {@code Σ_t |w_t| · (T − 1)} of them, where {@code w_t} is the word of role {@code t} and
  * {@code T} the number of visible roles). The format allows a word of up to 2^32-1 events (TraceForge's
@@ -217,6 +218,10 @@ public final class SpecificationFile {
             }
             lines++;
             Summary s = writerFormLine(line, visible, no);
+            if (s.statuses().containsValue("err")) {
+                // The pairing check's C19 wording, the same in both.
+                throw refuse(0, errStatus(no));
+            }
             if (index.insert(s) instanceof SetIndex.Inserted.Duplicate) {
                 String key = s.normalForm();
                 int first = 2;
@@ -907,6 +912,16 @@ public final class SpecificationFile {
         if (!sorted.equals(visible) || keys.size() != visible.size()) {
             throw refuse(no, what + " names roles " + keys + ", the visible roles are " + visible);
         }
+    }
+
+    /**
+     * The refusal of a specification line with status {@code err} (C19), the same in the reader and the pairing check.
+     *
+     * @param no the line's number
+     * @return the message
+     */
+    static String errStatus(int no) {
+        return "line " + no + " has status err (a specification raises no assertion)";
     }
 
     private static IllegalArgumentException refuse(int no, String why) {

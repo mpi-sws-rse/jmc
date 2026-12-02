@@ -37,7 +37,7 @@ import java.util.stream.Stream;
 
 /**
  * The pairing check of the online check: before a specification file is compared with a program's executions,
- * verify the restrictions a meaningful comparison needs, each reported with its row ({@code C2} … {@code C18}) of
+ * verify the restrictions a meaningful comparison needs, each reported with its row ({@code C2} … {@code C19}) of
  * the comparison contract between JMC's and TraceForge's summary files. TraceForge's {@code conf-join} runs the
  * same check on two files, with the same wording; here the implementation side is the program: its visible
  * roles, its header roles, its model and the tags of the messages it can send.
@@ -58,13 +58,17 @@ import java.util.stream.Stream;
  *       is one the program never sends, a program-only tag one whose lines the check reports as uncovered.</li>
  *   <li><b>C18</b>: a specification value tagged {@code ThreadId} or {@code Tid} (the two tools' identity types)
  *       is a warning that it may be a raw identity instead of a role name.</li>
+ *   <li><b>C19</b>: no specification line has status {@code err}: a specification raises no assertion. The reader
+ *       refuses such a line too, in the same words, so the refusal stands without the pairing check.</li>
  * </ul>
  *
  * <p>A header the reader refuses stops the check: nothing else is checked and the report is empty, so the
  * reader's refusal ({@link SpecificationFile#load}) is printed once and no warning precedes it (no line can be read
  * without the header, so every program tag would otherwise be reported one-sided), as in TraceForge. A line the
- * reader refuses contributes nothing to C13 and C18 (it still counts for C6, by its text, and for C10): that is the
- * reader's refusal, with its own message. A line that is not JSON is skipped here for the same reason.
+ * reader refuses as malformed contributes nothing to C13 and C18 (it still counts for C6, by its text, and for C10):
+ * that is the reader's refusal, with its own message. A line that is not JSON is skipped here for the same reason. A
+ * well-formed line with status {@code err} is not malformed: besides C19 it counts for every row, C6 by its normal
+ * form.
  *
  * <p>The program's tags ({@link #programTags}) are those of the records and enums in the program class's package
  * (the same classpath entry) that implement {@link MpMessage}, and of every record, enum and sealed interface
@@ -86,7 +90,7 @@ public final class PairingCheck {
     /**
      * One failed or warned check.
      *
-     * @param row the contract row, {@code C2} … {@code C18}
+     * @param row the contract row, {@code C2} … {@code C19}
      * @param what the description
      */
     public record Item(String row, String what) {}
@@ -202,6 +206,12 @@ public final class PairingCheck {
                                 + "` has " + w.getValue().getAsJsonArray().size() + " events (at most 2^31-1)"));
                     }
                 }
+            }
+            JsonElement statuses = m.get("statuses");
+            if (statuses != null && statuses.isJsonObject() && statuses.getAsJsonObject().asMap().values().stream()
+                    .anyMatch(v -> v.isJsonPrimitive() && v.getAsJsonPrimitive().isString()
+                            && v.getAsString().equals("err"))) {
+                failures.add(new Item("C19", at + SpecificationFile.errStatus(number)));
             }
             String key = line;
             try {
