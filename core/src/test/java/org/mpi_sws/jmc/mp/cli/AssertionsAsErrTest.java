@@ -37,7 +37,8 @@ public class AssertionsAsErrTest {
      * {@code twice} {@code b} and {@code c} both fail a check after their messages; {@code early} {@code b} fails its
      * check before any event; {@code second} {@code b} fails a second check in a finally block; {@code plainassume}
      * as {@code plain}, with a failed {@code MpProcess.assume} in a finally block after the failed check;
-     * {@code norole} as {@code plain}, declaring a role {@code e} it never spawns, so no execution can be exported.
+     * {@code norole} as {@code plain}, declaring a role {@code e} it never spawns, so no execution can be exported;
+     * {@code stale} {@code d} fails a check after its second receive, which no execution reaches.
      */
     public static final class Asserts implements MpProgram {
         private final String mode;
@@ -59,6 +60,8 @@ public class AssertionsAsErrTest {
             MpProcess.Handle d = MpProcess.spawn("d", () -> {
                 Channel.recv(m);
                 Channel.recv(m);
+                // Reached only by a thread woken after its iteration ended: it must not count in any iteration.
+                JmcAssert.check(!w.equals("stale"), "d ran past its block");
             });
             MpProcess.Handle c = MpProcess.spawn("c", () -> {
                 if (w.equals("guard")) {
@@ -360,6 +363,18 @@ public class AssertionsAsErrTest {
         Files.writeString(d.resolve("g.json"), err + "\n", StandardCharsets.UTF_8);
         NamedCliTest.Out r = launch(d, "replay", "--graph", "g.json", "--allow-source-change");
         expect(0, r, "replays");
+    }
+
+    @Test
+    void staleThreadPastItsBlock_neverCounts() throws Exception {
+        Path d = NamedCliTest.freshDir("stale");
+        NamedCliTest.Out o = launch(d, "export", "--program", PROG + ":stale", "--seed", "1", "--out", "s.jsonl",
+                "--assertions-as-err");
+        expect(0, o, "no execution has a failed assertion");
+        assertFalse(o.stdout().contains("assertions:"), o.stdout());
+        List<String> s = lines(d.resolve("s.jsonl"));
+        assertTrue(s.size() > 1 && s.stream().skip(1).allMatch(l -> l.contains("\"d\":\"blocked\"")
+                && !l.contains("\"err\"")), String.join("\n", s));
     }
 
     @Test
