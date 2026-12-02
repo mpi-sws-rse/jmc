@@ -147,6 +147,16 @@ import java.util.Set;
  * constructed, a non-numeric or out-of-range number, a refused specification file, store or witness target, a
  * refused replay.
  *
+ * <p><b>Failed assertions as {@code err}.</b> With {@code --assertions-as-err} ({@code must}; {@code mp-random} in the
+ * named form or with an export), a failed {@code JmcAssert.check} in a process other than main, outside a receive
+ * guard, stops that process only: its status is {@code err} and its last event {@code ERROR(<message>)} in witnesses
+ * and graph stores; the other processes run on, main's await of it returns, and exploration continues. The run prints
+ * {@code assertions: N execution(s) had a failed assertion}. Count and export then exit {@code 1} in both forms (the
+ * export is written); the online check keeps its verdict's status. A failure, refusal or output error takes
+ * precedence with its own status. An event the process raises after its failed check, an exception that replaces the
+ * failed check's error, or a failed check in main or in a guard fails the run as without the option. Not combined
+ * with {@code --split}.
+ *
  * <p>In both forms a refused specification file, a failed pairing check and a refused replay graph print the
  * refusal only; every other exit 2 (a usage error, a program that cannot be constructed, a refused store or
  * witness target) is followed by the usage line.
