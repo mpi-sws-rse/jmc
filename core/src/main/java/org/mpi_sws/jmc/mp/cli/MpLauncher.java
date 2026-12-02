@@ -271,11 +271,34 @@ public final class MpLauncher {
         boolean stopAtFirst = false;
         Integer splitWorkers = null;
         Integer splitK = null;
+        // Recursive splitting under --split (τ default 64, D default 1: no re-split).
+        Integer splitTau = null;
+        Integer splitDepth = null;
         Path workerDir = null;
         Integer workerId = null;
         List<String> positional = new ArrayList<>();
         for (int i = 0; i < rawArgs.length; i++) {
-            if (rawArgs[i].equals("--split") || rawArgs[i].equals("--k")) {
+            if (rawArgs[i].equals("--tau") || rawArgs[i].equals("--depth")) {
+                if (i + 1 >= rawArgs.length) {
+                    return usage(rawArgs[i] + " needs a number");
+                }
+                int value;
+                try {
+                    value = Integer.parseInt(rawArgs[i + 1]);
+                } catch (NumberFormatException e) {
+                    return usage(rawArgs[i] + " needs a number, not " + rawArgs[i + 1]);
+                }
+                boolean tauOption = rawArgs[i].equals("--tau");
+                if (value < (tauOption ? 0 : 1)) {
+                    return usage(rawArgs[i] + " must be at least " + (tauOption ? 0 : 1) + ", was " + value);
+                }
+                if (tauOption) {
+                    splitTau = value;
+                } else {
+                    splitDepth = value;
+                }
+                i++;
+            } else if (rawArgs[i].equals("--split") || rawArgs[i].equals("--k")) {
                 // The split options, like --spec, may stand anywhere after the program.
                 if (i + 1 >= rawArgs.length) {
                     return usage(rawArgs[i] + " needs a number");
@@ -555,6 +578,9 @@ public final class MpLauncher {
             st.graphs = graphs;
         }
 
+        if ((splitTau != null || splitDepth != null) && splitWorkers == null && workerDir == null) {
+            return usage("--tau and --depth need --split");
+        }
         if (splitWorkers != null || splitK != null || workerDir != null) {
             // The split run prints its own measurement block (the coordinator; a worker prints none).
             st.must = null;
@@ -571,6 +597,9 @@ public final class MpLauncher {
             if (splitK != null && splitWorkers == null) {
                 return usage("--k needs --split");
             }
+            if ((splitTau != null || splitDepth != null) && splitWorkers == null) {
+                return usage("--tau and --depth need --split");
+            }
             if (workerDir != null) {
                 // The worker summarises when run.json says so (an export or an online check), with the
                 // program's roles; it loads the specification named in run.json, never one of its own.
@@ -582,7 +611,7 @@ public final class MpLauncher {
             st.summarises = mpProgram != null;
             return runSplit(st, args, rawArgs, watched, programClass, mpProgram, splitWorkers,
                     splitK == null ? 8 * splitWorkers : splitK, seed, reportPath, exportFile, timeoutSeconds, spec,
-                    graphs);
+                    graphs, splitTau == null ? 64 : splitTau, splitDepth == null ? 1 : splitDepth);
         }
 
         System.out.println("program:    " + programClass.getName());
@@ -1302,7 +1331,7 @@ public final class MpLauncher {
                                 Class<?> programClass,
                                 MpProgram mpProgram, int workers, int k, long seed, String reportPath,
                                 Path exportFile, long timeoutSeconds, SpecificationFile.Loaded spec,
-                                GraphStore graphs) {
+                                GraphStore graphs, int tau, int depth) {
         String identity = args[0] + (mpProgram == null ? "" : "|" + mpProgram.model());
         Path runDir = Path.of(reportPath, "split-" + java.util.UUID.randomUUID());
         List<String> jvmOptions = java.lang.management.ManagementFactory.getRuntimeMXBean().getInputArguments();
@@ -1347,13 +1376,15 @@ public final class MpLauncher {
                         cmd.add(Integer.toString(id));
                         return cmd;
                     }, false, Process::isAlive, spec, mpProgram == null ? null : mpProgram.payloadNameableRoles(),
-                    graphs == null ? null : graphs.limit()));
+                    graphs == null ? null : graphs.limit()), tau, depth);
         } catch (IOException e) {
             System.out.println("FAILED:     cannot prepare " + runDir + ": " + e);
             return namedCommand == null ? 1 : EXIT_REFUSED;
         }
         double elapsedSeconds = (System.nanoTime() - startNanos) / 1e9;
         System.out.println("split:      K " + k + ", W " + workers + ", R " + result.r() + ", N " + result.n()
+                + (depth > 1 ? ", tau " + tau + ", D " + depth + ", committed segments " + result.addresses().size()
+                        + " (deepest " + deepest(result.addresses()) + ")" : "")
                 + (result.split() ? "" : " (no split: the root exhausted the stack)") + "; run directory " + runDir);
         if (result.failure() != null) {
             if (graphs != null) {
@@ -1467,6 +1498,16 @@ public final class MpLauncher {
                 missing.add(j);
             }
         }
+        boolean deeper = result.addresses().stream().anyMatch(a -> a.contains("."))
+                || result.uncommitted().stream().anyMatch(a -> a.contains("."));
+        if (deeper) {
+            // Every created address, dot-joined; a re-split item counts its prefix and its children.
+            int created = result.addresses().size() + result.uncommitted().size();
+            System.out.println("exported:   " + result.ran() + " iterations as " + body.size()
+                    + " distinct summaries (aborted, " + result.addresses().size() + " of " + created
+                    + " addresses committed, addresses not committed: " + result.uncommitted() + ") to " + exportFile);
+            return;
+        }
         System.out.println("exported:   " + result.ran() + " iterations as " + body.size()
                 + " distinct summaries (aborted, " + result.itemIterations().size() + " of " + result.n()
                 + " items committed, items not committed: " + missing + ") to " + exportFile);
@@ -1478,11 +1519,29 @@ public final class MpLauncher {
      * sequential: 0 for the root, then {@code R} plus the iterations of the items before. Without a split the
      * root's part is the whole run.
      */
+    /** The depth of the deepest dot-joined address, 0 for none. */
+    private static int deepest(List<String> addresses) {
+        int d = 0;
+        for (String a : addresses) {
+            d = Math.max(d, a.split("\\.").length);
+        }
+        return d;
+    }
+
     private static void mergeGraphs(GraphStore graphs, Path runDir, SplitCoordinator.Result result)
             throws IOException {
         List<Path> parts = new ArrayList<>(List.of(runDir.resolve(SplitCoordinator.ROOT_GRAPHS)));
         List<Integer> offsets = new ArrayList<>(List.of(0));
-        if (result.split()) {
+        if (result.split() && result.addresses().stream().anyMatch(a -> a.contains("."))) {
+            // The committed segments in the sequential pre-order, each a re-split item's prefix or a leaf.
+            int offset = result.r();
+            for (String a : result.addresses()) {
+                com.google.gson.JsonObject env = SplitCoordinator.readJson(runDir.resolve("item-" + a + ".json"));
+                parts.add(runDir.resolve(SplitCoordinator.itemGraphs(a, env.get("attempt").getAsInt())));
+                offsets.add(offset);
+                offset += env.get("iterations").getAsInt();
+            }
+        } else if (result.split()) {
             int offset = result.r();
             for (int j = result.n() - 1; j >= 0; j--) {
                 int attempt = SplitCoordinator.readJson(runDir.resolve("item-" + j + ".json")).get("attempt")

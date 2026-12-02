@@ -102,7 +102,18 @@ public final class SplitCoordinator {
      * @return the file name
      */
     public static String itemGraphs(int item, int attempt) {
-        return "graphs-" + item + "." + attempt + ".jsonl";
+        return itemGraphs(Integer.toString(item), attempt);
+    }
+
+    /**
+     * {@link #itemGraphs(int, int)} for an address: dot-joined, {@code j} at depth 1.
+     *
+     * @param address the address
+     * @param attempt the attempt
+     * @return the file name
+     */
+    public static String itemGraphs(String address, int attempt) {
+        return "graphs-" + address + "." + attempt + ".jsonl";
     }
 
     /**
@@ -115,7 +126,18 @@ public final class SplitCoordinator {
      * @return the file name
      */
     public static String itemOutcomes(int item, int attempt) {
-        return "outcomes-" + item + "." + attempt + ".jsonl";
+        return itemOutcomes(Integer.toString(item), attempt);
+    }
+
+    /**
+     * {@link #itemOutcomes(int, int)} for an address: dot-joined, {@code j} at depth 1.
+     *
+     * @param address the address
+     * @param attempt the attempt
+     * @return the file name
+     */
+    public static String itemOutcomes(String address, int attempt) {
+        return "outcomes-" + address + "." + attempt + ".jsonl";
     }
 
     /** The prefix a retryable fail marker gets once its item has been requeued. */
@@ -339,11 +361,47 @@ public final class SplitCoordinator {
      * @param timedOut whether the run aborted because it reached its deadline; then {@code ran},
      *     {@code blockedIterations}, {@code summaryLines} and {@code itemIterations} cover the root and the
      *     committed items, and the distinct graph counts are those of the same segments
+     * @param addresses the committed addresses (dot-joined) in the sequential pre-order, the root excluded; at
+     *     depth 1 the committed items {@code N − 1} … {@code 0}; empty for a run that did not reach the merge
+     * @param uncommitted for a timed-out run, the created addresses not committed, in the sequential pre-order;
+     *     empty otherwise
      */
     public record Result(boolean split, int r, int n, int distinctComplete, int distinctBlocked, int ran,
                          int blockedIterations, List<String> summaryLines, Map<Integer, Integer> itemIterations,
                          int workersLost, String failure, long exploreNanos, long workerPeakRssKb,
-                         Map<String, Long> maxima, Online online, MpOutcome outcome, boolean timedOut) {}
+                         Map<String, Long> maxima, Online online, MpOutcome outcome, boolean timedOut,
+                         List<String> addresses, List<String> uncommitted) {
+
+        /**
+         * A result without addresses (a run that did not reach the merge).
+         *
+         * @param split whether the root reached the boundary
+         * @param r the root's finished iterations
+         * @param n the items
+         * @param distinctComplete distinct complete graphs
+         * @param distinctBlocked distinct blocked graphs
+         * @param ran iterations over root and items
+         * @param blockedIterations blocked iterations over root and items
+         * @param summaryLines the merged summary lines, or {@code null}
+         * @param itemIterations per item index, its iterations
+         * @param workersLost workers that died twice and were not replaced
+         * @param failure the abort reason, or {@code null}
+         * @param exploreNanos wall time to the last committed result
+         * @param workerPeakRssKb the largest worker peak RSS, -1 for none
+         * @param maxima the graph-shape maxima
+         * @param online the merged online check, or {@code null}
+         * @param outcome how an aborted run ended, or {@code null}
+         * @param timedOut whether the run reached its deadline
+         */
+        public Result(boolean split, int r, int n, int distinctComplete, int distinctBlocked, int ran,
+                      int blockedIterations, List<String> summaryLines, Map<Integer, Integer> itemIterations,
+                      int workersLost, String failure, long exploreNanos, long workerPeakRssKb,
+                      Map<String, Long> maxima, Online online, MpOutcome outcome, boolean timedOut) {
+            this(split, r, n, distinctComplete, distinctBlocked, ran, blockedIterations, summaryLines, itemIterations,
+                    workersLost, failure, exploreNanos, workerPeakRssKb, maxima, online, outcome, timedOut, List.of(),
+                    List.of());
+        }
+    }
 
     /**
      * The merged online check of a split run: exact against the sequential run except
@@ -375,6 +433,8 @@ public final class SplitCoordinator {
         boolean lost;
         int item = -1;
         int attempt = -1;
+        /** The outstanding assignment's address ({@code [item]} at depth 1); {@code null} for none. */
+        List<Integer> address;
 
         Slot(int id) {
             this.id = id;
@@ -389,6 +449,24 @@ public final class SplitCoordinator {
      * @throws IOException if the run directory cannot be prepared
      */
     public static Result run(Config config) throws IOException {
+        return run(config, 0, 1);
+    }
+
+    /**
+     * Runs the split run with recursive splitting: an item p splits again at its first item-local iteration
+     * boundary with age(p) ≥ τ·s, s ≥ 2 and |p| &lt; D; depth 1 is {@link #run(Config)}.
+     *
+     * @param config what to run
+     * @param tau τ, at least 0
+     * @param depth D, at least 1
+     * @return the merged result; an aborted run has {@link Result#failure()} set
+     * @throws IOException if the run directory cannot be prepared
+     */
+    public static Result run(Config config, int tau, int depth) throws IOException {
+        if (tau < 0 || depth < 1) {
+            throw new IllegalArgumentException("tau must be at least 0 and depth at least 1, were " + tau + " and "
+                    + depth);
+        }
         Path dir = config.runDir();
         Files.createDirectories(dir.resolve("assigned"));
         if (Files.exists(dir.resolve("run.json"))) {
@@ -414,7 +492,7 @@ public final class SplitCoordinator {
                     config.reversedAssignment(), config.liveness(), snap.loaded(), config.payloadRoles(),
                     config.graphsLimit());
         }
-        Root root = runRoot(config, fingerprintProgram(config.programIdentity(), specHash));
+        Root root = runRoot(config, rootIdentity(fingerprintProgram(config.programIdentity(), specHash), tau, depth));
         if (root.failure != null) {
             return new Result(root.split, root.rootIterations, root.entries, 0, 0, 0, 0, null, Map.of(), 0,
                     root.failure, System.nanoTime() - startNanos, -1, Map.of(),
@@ -435,6 +513,11 @@ public final class SplitCoordinator {
         runJson.addProperty("run", runId);
         runJson.addProperty("program", config.programIdentity());
         runJson.addProperty("k", config.k());
+        if (depth > 1) {
+            // τ and D beside K; absent at depth 1, so that a depth-1 run.json is unchanged.
+            runJson.addProperty("tau", tau);
+            runJson.addProperty("depth", depth);
+        }
         runJson.addProperty("r", root.rootIterations);
         runJson.addProperty("n", root.entries);
         runJson.addProperty("fingerprint", root.fingerprint);
@@ -470,7 +553,7 @@ public final class SplitCoordinator {
             probe.accept(released);
         }
 
-        Map<Integer, JsonObject> committed = new TreeMap<>();
+        Map<List<Integer>, JsonObject> committed = new java.util.HashMap<>();
         int[] lostOut = new int[1];
         long[] lastCommitOut = {System.nanoTime()};
         Checks checks = new Checks(config.spec(), startMillis);
@@ -478,7 +561,7 @@ public final class SplitCoordinator {
         MpOutcome[] outcome = {MpOutcome.INCOMPLETE};
         boolean[] timedOut = {false};
         String failure = dispatch(config, dir, runId, root, committed, lostOut, lastCommitOut, checks, unions,
-                outcome, timedOut);
+                outcome, timedOut, tau, depth);
         sweepSpecSnapshots(dir);
         int lost = lostOut[0];
         if (failure != null) {
@@ -490,7 +573,8 @@ public final class SplitCoordinator {
             Merged m = mergeCommitted(root, committed);
             return new Result(true, root.rootIterations, root.entries, complete.size(), blocked.size(), m.ran(),
                     m.blocked(), m.lines(), m.sizes(), lost, failure, System.nanoTime() - startNanos,
-                    workerPeakRss(committed), Map.of(), online, outcome[0], true);
+                    workerPeakRss(committed), Map.of(), online, outcome[0], true, committedOrder(root, committed),
+                    uncommittedOrder(root, committed));
         }
         Merged m = mergeCommitted(root, committed);
         int ran = m.ran();
@@ -509,7 +593,57 @@ public final class SplitCoordinator {
         return new Result(true, root.rootIterations, root.entries, complete.size(), blocked.size(), ran,
                 blockedIterations, lines,
                 sizes, lost, null, lastCommitOut[0] - startNanos, workerRss, maxima,
-                mergeOnline(config, root, committed, true, startMillis), null, false);
+                mergeOnline(config, root, committed, true, startMillis), null, false, committedOrder(root, committed),
+                List.of());
+    }
+
+    /**
+     * Every address created so far in the sequential pre-order, the root excluded: items N − 1 … 0, each
+     * followed (when committed as a split result) by its children, highest index first, recursively. An uncommitted
+     * address is included (a gap); its children, unknown, are not. At depth 1: {@code [N − 1]} … {@code [0]}.
+     */
+    static List<List<Integer>> preOrder(int entries, Map<List<Integer>, JsonObject> committed) {
+        List<List<Integer>> out = new ArrayList<>();
+        for (int j = entries - 1; j >= 0; j--) {
+            visit(List.of(j), committed, out);
+        }
+        return out;
+    }
+
+    private static void visit(List<Integer> p, Map<List<Integer>, JsonObject> committed, List<List<Integer>> out) {
+        out.add(p);
+        JsonObject env = committed.get(p);
+        if (env == null || !env.has("split")) {
+            return;
+        }
+        int n = env.getAsJsonObject("split").get("n").getAsInt();
+        for (int i = n - 1; i >= 0; i--) {
+            List<Integer> c = new ArrayList<>(p);
+            c.add(i);
+            visit(List.copyOf(c), committed, out);
+        }
+    }
+
+    /** The created but uncommitted addresses, dot-joined, in the sequential pre-order (a timed-out run's gaps). */
+    private static List<String> uncommittedOrder(Root root, Map<List<Integer>, JsonObject> committed) {
+        List<String> out = new ArrayList<>();
+        for (List<Integer> p : preOrder(root.entries, committed)) {
+            if (!committed.containsKey(p)) {
+                out.add(SplitWorker.join(p));
+            }
+        }
+        return List.copyOf(out);
+    }
+
+    /** The committed addresses, dot-joined, in the sequential pre-order. */
+    private static List<String> committedOrder(Root root, Map<List<Integer>, JsonObject> committed) {
+        List<String> out = new ArrayList<>();
+        for (List<Integer> p : preOrder(root.entries, committed)) {
+            if (committed.containsKey(p)) {
+                out.add(SplitWorker.join(p));
+            }
+        }
+        return List.copyOf(out);
     }
 
     /**
@@ -527,7 +661,7 @@ public final class SplitCoordinator {
      * {@code 0}), skipping an item that is not committed: summary lines deduplicated on the line without its
      * multiplicity, the first occurrence kept and the multiplicities summed.
      */
-    private static Merged mergeCommitted(Root root, Map<Integer, JsonObject> committed) {
+    private static Merged mergeCommitted(Root root, Map<List<Integer>, JsonObject> committed) {
         int ran = root.iterations;
         int blockedIterations = root.blocked;
         Map<Integer, Integer> sizes = new TreeMap<>();
@@ -537,14 +671,18 @@ public final class SplitCoordinator {
                 mergeLine(merged, line);
             }
         }
-        for (int j = root.entries - 1; j >= 0; j--) {
-            JsonObject env = committed.get(j);
+        // The sequential pre-order; a re-split item's own segment is its prefix.
+        for (List<Integer> p : preOrder(root.entries, committed)) {
+            JsonObject env = committed.get(p);
             if (env == null) {
                 continue;
             }
             ran += env.get("iterations").getAsInt();
             blockedIterations += env.get("blockedIterations").getAsInt();
-            sizes.put(j, env.get("iterations").getAsInt());
+            if (p.size() == 1) {
+                // The item-size distribution: a depth-1 item's own segment (its prefix, if it split again).
+                sizes.put(p.get(0), env.get("iterations").getAsInt());
+            }
             if (env.has("summaries")) {
                 for (JsonElement e : env.getAsJsonArray("summaries")) {
                     mergeLine(merged, e.getAsString());
@@ -562,7 +700,7 @@ public final class SplitCoordinator {
     }
 
     /** The largest worker peak RSS carried by a committed result, -1 for none. */
-    private static long workerPeakRss(Map<Integer, JsonObject> committed) {
+    private static long workerPeakRss(Map<List<Integer>, JsonObject> committed) {
         long rss = -1;
         for (JsonObject env : committed.values()) {
             rss = Math.max(rss, env.get("peak_rss_kb").getAsLong());
@@ -578,6 +716,20 @@ public final class SplitCoordinator {
      * @param specHash the specification file's SHA-256, or {@code null}
      * @return the identity the fingerprint covers
      */
+    /**
+     * The root fingerprint's program identity: under recursive splitting it also binds τ and D (and names the
+     * node fingerprint layout {@link StackFingerprint#NODE_VERSION}); at depth 1 it is the identity unchanged, so the
+     * root fingerprint is the same as without recursive splitting.
+     *
+     * @param identity the program identity ({@link #fingerprintProgram})
+     * @param tau τ
+     * @param depth D
+     * @return the identity the root fingerprint hashes
+     */
+    static String rootIdentity(String identity, int tau, int depth) {
+        return depth > 1 ? identity + "|" + StackFingerprint.NODE_VERSION + " tau " + tau + " D " + depth : identity;
+    }
+
     static String fingerprintProgram(String program, String specHash) {
         return specHash == null ? program : program + "|spec:" + specHash;
     }
@@ -652,7 +804,8 @@ public final class SplitCoordinator {
      * @param complete whether every item was committed (otherwise the totals are not given)
      * @return the merge, {@code null} without an online check
      */
-    private static Online mergeOnline(Config config, Root root, Map<Integer, JsonObject> committed, boolean complete,
+    private static Online mergeOnline(Config config, Root root, Map<List<Integer>, JsonObject> committed,
+                                      boolean complete,
                                       long startMillis) {
         if (config.spec() == null) {
             return null;
@@ -665,8 +818,8 @@ public final class SplitCoordinator {
         }
         // A gap (a missing root segment or an uncommitted item) ends the prefix whose positions are exact.
         int gapAt = root.online != null ? -1 : 0;
-        for (int j = root.entries - 1; j >= 0; j--) {
-            JsonObject env = committed.get(j);
+        for (List<Integer> p : preOrder(root.entries, committed)) {
+            JsonObject env = committed.get(p);
             if (env == null) {
                 if (gapAt < 0) {
                     gapAt = segments.size();
@@ -982,9 +1135,10 @@ public final class SplitCoordinator {
      * @param timedOut set to {@code true} when the run aborts because it reached its deadline
      * @return {@code null} when every item is committed and every worker has ended, else the abort reason
      */
-    private static String dispatch(Config config, Path dir, String runId, Root root, Map<Integer, JsonObject> committed,
+    private static String dispatch(Config config, Path dir, String runId, Root root,
+                                   Map<List<Integer>, JsonObject> committed,
                                    int[] lostOut, long[] lastCommitOut, Checks checks, Unions unions,
-                                   MpOutcome[] outcome, boolean[] timedOut) {
+                                   MpOutcome[] outcome, boolean[] timedOut, int tau, int depth) {
         List<Slot> slots = new ArrayList<>();
         try {
             // W slots, of which min(W, N) start now; the others stay dormant (no process) and start only
@@ -997,27 +1151,29 @@ public final class SplitCoordinator {
                     s.process = start(config, dir, i);
                 }
             }
-            java.util.ArrayDeque<int[]> queue = new java.util.ArrayDeque<>();
+            java.util.ArrayDeque<Task> queue = new java.util.ArrayDeque<>();
             for (int i = 0; i < root.entries; i++) {
                 int j = config.reversedAssignment() ? root.entries - 1 - i : i;
-                queue.add(new int[] {j, 0});
+                queue.add(new Task(List.of(j), 0));
             }
+            // The addresses created so far (the items, then each committed split's children).
+            int[] created = {root.entries};
             long deadline = System.currentTimeMillis() + config.timeoutSeconds() * 1000L;
             // Items whose attempt 0 published a retryable fail marker, with its reason.
-            Map<Integer, String> retried = new TreeMap<>();
+            Map<String, String> retried = new TreeMap<>();
             Set<String> tableNames = root.view.names().keySet();
             boolean export = root.summaryLines != null;
-            while (committed.size() < root.entries) {
+            while (committed.size() < created[0]) {
                 // A fail marker first: a failure published before the deadline was seen is reported as that
                 // failure (no export), not as a timeout (a partial export).
                 String marker = abortingFailMarker(dir, slots, retried);
                 if (marker != null) {
                     outcome[0] = failMarkerOutcome(dir, marker);
-                    return abort(slots, failMarkerReason(dir, marker, retried, committed.size(), root.entries));
+                    return abort(slots, failMarkerReason(dir, marker, retried, committed.size(), created[0]));
                 }
                 if (System.currentTimeMillis() > deadline) {
                     timedOut[0] = true;
-                    return abort(slots, "timed out with " + committed.size() + " of " + root.entries
+                    return abort(slots, "timed out with " + committed.size() + " of " + created[0]
                             + " items committed");
                 }
                 for (Slot s : slots) {
@@ -1025,7 +1181,7 @@ public final class SplitCoordinator {
                         continue;
                     }
                     String bad = commitIfPublished(dir, runId, root.fingerprint, s, tableNames, export, committed,
-                            lastCommitOut, checks, unions);
+                            lastCommitOut, checks, unions, tau, depth, queue, created, config.reversedAssignment());
                     if (bad != null) {
                         return abort(slots, bad);
                     }
@@ -1034,12 +1190,12 @@ public final class SplitCoordinator {
                         if (marker != null) {
                             outcome[0] = failMarkerOutcome(dir, marker);
                             return abort(slots, failMarkerReason(dir, marker, retried, committed.size(),
-                                    root.entries));
+                                    created[0]));
                         }
                         // The result may have been renamed into place between the check above and the exit:
                         // look again now that the process is known to be dead.
                         bad = commitIfPublished(dir, runId, root.fingerprint, s, tableNames, export, committed,
-                                lastCommitOut, checks, unions);
+                                lastCommitOut, checks, unions, tau, depth, queue, created, config.reversedAssignment());
                         if (bad != null) {
                             return abort(slots, bad);
                         }
@@ -1047,17 +1203,18 @@ public final class SplitCoordinator {
                             // A process death with the item outstanding and no result (or a retryable fail
                             // marker, set aside above): retried once.
                             if (s.attempt >= 1) {
-                                return abort(slots, "item " + s.item + " lost its worker twice");
+                                return abort(slots, "item " + SplitWorker.join(s.address) + " lost its worker twice");
                             }
                             // Void the dead attempt before anything else can see it: a restarted worker
                             // with the same id would otherwise find and execute the stale assignment.
-                            String dead = s.item + "." + s.attempt + ".json";
+                            String dead = SplitWorker.join(s.address) + "." + s.attempt + ".json";
                             Files.createDirectories(dir.resolve("consumed"));
                             writeAtomically(dir.resolve("consumed").resolve(dead),
                                     readJson(dir.resolve("assigned").resolve(dead)));
-                            queue.addFirst(new int[] {s.item, s.attempt + 1});
+                            queue.addFirst(new Task(s.address, s.attempt + 1));
                             s.item = -1;
                             s.attempt = -1;
+                            s.address = null;
                         }
                         if (s.restarts == 0) {
                             s.restarts++;
@@ -1069,7 +1226,7 @@ public final class SplitCoordinator {
                     }
                 }
                 long live = slots.stream().filter(s -> !s.lost && s.process != null).count();
-                int needed = Math.min(config.workers(), root.entries - committed.size());
+                int needed = Math.min(config.workers(), created[0] - committed.size());
                 for (Slot s : slots) {
                     if (live >= needed) {
                         break;
@@ -1084,15 +1241,33 @@ public final class SplitCoordinator {
                 }
                 for (Slot s : slots) {
                     if (!s.lost && s.process != null && s.item < 0 && s.process.isAlive() && !queue.isEmpty()) {
-                        int[] next = queue.poll();
-                        s.item = next[0];
-                        s.attempt = next[1];
+                        Task next = queue.poll();
+                        s.item = next.address().get(0);
+                        s.attempt = next.attempt();
+                        s.address = next.address();
                         JsonObject a = new JsonObject();
                         a.addProperty("run", runId);
                         a.addProperty("item", s.item);
                         a.addProperty("attempt", s.attempt);
                         a.addProperty("worker", s.id);
-                        writeAtomically(dir.resolve("assigned").resolve(s.item + "." + s.attempt + ".json"), a);
+                        if (depth > 1) {
+                            // The address and its ancestors' R, N and fingerprint, from their committed split results.
+                            a.addProperty("address", SplitWorker.join(s.address));
+                            JsonArray chain = new JsonArray();
+                            for (int d = 1; d < s.address.size(); d++) {
+                                List<Integer> l = s.address.subList(0, d);
+                                JsonObject sp = committed.get(l).getAsJsonObject("split");
+                                JsonObject c = new JsonObject();
+                                c.addProperty("address", SplitWorker.join(l));
+                                c.addProperty("r", sp.get("r").getAsInt());
+                                c.addProperty("n", sp.get("n").getAsInt());
+                                c.addProperty("fp", sp.get("node").getAsString());
+                                chain.add(c);
+                            }
+                            a.add("chain", chain);
+                        }
+                        writeAtomically(dir.resolve("assigned").resolve(SplitWorker.join(s.address) + "."
+                                + s.attempt + ".json"), a);
                     }
                 }
                 sleep();
@@ -1104,10 +1279,16 @@ public final class SplitCoordinator {
                     return abort(slots, "worker " + s.id + " did not stop");
                 }
             }
+            // Final sweep, once no worker can write any more: the published results are exactly the committed ones,
+            // each byte for byte as it was when committed (the graph merge rereads them).
+            String sweep = sweep(dir, committed);
+            if (sweep != null) {
+                return abort(slots, sweep);
+            }
             String marker = firstFailMarker(dir);
             if (marker != null) {
                 outcome[0] = failMarkerOutcome(dir, marker);
-                return abort(slots, failMarkerReason(dir, marker, retried, committed.size(), root.entries));
+                return abort(slots, failMarkerReason(dir, marker, retried, committed.size(), created[0]));
             }
             return null;
         } catch (InterruptedException e) {
@@ -1134,38 +1315,209 @@ public final class SplitCoordinator {
      *     otherwise the reason the result is refused
      */
     private static String commitIfPublished(Path dir, String runId, String fingerprint, Slot s, Set<String> names,
-                                            boolean export, Map<Integer, JsonObject> committed,
-                                            long[] lastCommitOut, Checks checks, Unions unions) {
+                                            boolean export, Map<List<Integer>, JsonObject> committed,
+                                            long[] lastCommitOut, Checks checks, Unions unions, int tau, int depth,
+                                            java.util.Deque<Task> queue, int[] created, boolean reversed) {
         if (s.item < 0) {
             return null;
         }
-        Path result = dir.resolve("item-" + s.item + ".json");
+        String addr = SplitWorker.join(s.address);
+        Path result = dir.resolve("item-" + addr + ".json");
         if (!Files.exists(result)) {
             return null;
         }
-        JsonObject env = readJson(result);
+        // Read once, streamed: the envelope is parsed while its bytes are digested for the final sweep (a result may
+        // be larger than any array).
+        JsonObject env;
+        String rawDigest;
+        java.security.MessageDigest md = newSha256();
+        try (java.security.DigestInputStream in = new java.security.DigestInputStream(Files.newInputStream(result), md);
+             java.io.Reader reader = new java.io.InputStreamReader(in, StandardCharsets.UTF_8)) {
+            env = JsonParser.parseReader(reader).getAsJsonObject();
+            in.transferTo(java.io.OutputStream.nullOutputStream());
+            rawDigest = java.util.HexFormat.of().formatHex(md.digest());
+        } catch (IOException | RuntimeException e) {
+            // As readJson: a malformed or unreadable result names its file.
+            throw new IllegalStateException("cannot read " + result + ": " + e, e);
+        }
         String bad = validate(env, runId, fingerprint, s, names, export);
+        if (bad == null && depth > 1) {
+            bad = validateRecursive(env, dir, s, tau, depth);
+        }
         if (bad == null && checks.spec() != null) {
             bad = validateOnline(env.get("online"), env.get("iterations").getAsInt(), checks);
         } else if (bad == null && env.has("online")) {
             bad = "the result carries an online object, but the run does not check online";
         }
         if (bad != null) {
-            return "item " + s.item + ": " + bad;
+            return "item " + addr + ": " + bad;
         }
         // Every outcome is decoded before the unions change: a malformed one refuses the whole result, which then
         // contributes nothing. The outcome file is read twice, streamed (checked, then added), never held whole.
-        Path outcomes = dir.resolve(itemOutcomes(s.item, s.attempt));
+        Path outcomes = dir.resolve(itemOutcomes(addr, s.attempt));
         long count = env.get("outcomes_count").getAsLong();
         bad = foldOutcomes(outcomes, count, null);
         if (bad != null) {
-            return "item " + s.item + ": " + bad;
+            return "item " + addr + ": " + bad;
+        }
+        if (env.has("split")) {
+            // The published transcript must be the one the node fingerprint binds: the snapshot text begins with the
+            // node fields up to the transcript's hash.
+            JsonObject sp = env.getAsJsonObject("split");
+            String head = StackFingerprint.nodeTextHead(str(sp, "parent"), addr, sp.get("r").getAsInt(),
+                    sp.get("n").getAsInt(), transcriptSha256(outcomes));
+            String text = str(readJson(dir.resolve("snap-" + addr + ".json")), "text");
+            if (text == null || !text.startsWith(head)) {
+                return "item " + addr + ": its outcome file is not the transcript its snapshot record binds";
+            }
         }
         foldOutcomes(outcomes, count, unions);
-        committed.put(s.item, env);
+        // The committed envelope carries its file's digest under a key no result has (a name with a space).
+        env.addProperty(FILE_DIGEST, rawDigest);
+        committed.put(s.address, env);
+        if (env.has("split")) {
+            // Committing a split result creates its children, all pending, in one step.
+            int n = env.getAsJsonObject("split").get("n").getAsInt();
+            for (int i = 0; i < n; i++) {
+                List<Integer> c = new ArrayList<>(s.address);
+                c.add(reversed ? n - 1 - i : i);
+                queue.add(new Task(List.copyOf(c), 0));
+            }
+            created[0] = Math.addExact(created[0], n);
+        }
         lastCommitOut[0] = System.nanoTime();
         s.item = -1;
         s.attempt = -1;
+        s.address = null;
+        return null;
+    }
+
+    /** The final sweep: {@code null} if the result files are exactly the committed results, unchanged. */
+    private static String sweep(Path dir, Map<List<Integer>, JsonObject> committed) throws IOException {
+        Set<String> published = new java.util.TreeSet<>();
+        try (java.util.stream.Stream<Path> files = Files.list(dir)) {
+            for (Path p : (Iterable<Path>) files::iterator) {
+                String f = p.getFileName().toString();
+                if (f.startsWith("item-") && f.endsWith(".json")) {
+                    published.add(f.substring(5, f.length() - 5));
+                }
+            }
+        }
+        Set<String> expected = new java.util.TreeSet<>();
+        for (List<Integer> a : committed.keySet()) {
+            expected.add(SplitWorker.join(a));
+        }
+        if (!published.equals(expected)) {
+            return "final sweep: the published results " + published + " are not the committed ones " + expected;
+        }
+        for (Map.Entry<List<Integer>, JsonObject> e : committed.entrySet()) {
+            String a = SplitWorker.join(e.getKey());
+            if (!fileSha256(dir.resolve("item-" + a + ".json")).equals(e.getValue().get(FILE_DIGEST).getAsString())) {
+                return "final sweep: item-" + a + ".json changed after it was committed";
+            }
+        }
+        return null;
+    }
+
+    /** A SHA-256 digest. */
+    private static java.security.MessageDigest newSha256() {
+        try {
+            return java.security.MessageDigest.getInstance("SHA-256");
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** The hex SHA-256 of a file's bytes, streamed. */
+    private static String fileSha256(Path file) throws IOException {
+        java.security.MessageDigest md = newSha256();
+        try (java.security.DigestInputStream in = new java.security.DigestInputStream(Files.newInputStream(file), md)) {
+            in.transferTo(java.io.OutputStream.nullOutputStream());
+        }
+        return java.util.HexFormat.of().formatHex(md.digest());
+    }
+
+    /** The in-memory key of a committed envelope's file digest (never in a result: a name with a space). */
+    private static final String FILE_DIGEST = "file sha256";
+
+    /**
+     * The SHA-256 of an outcome file in the transcript form a worker hashes for a node fingerprint: one line
+     * {@code complete <digest>} or {@code blocked <digest>} per outcome, in order.
+     */
+    private static String transcriptSha256(Path file) {
+        java.security.MessageDigest md;
+        try {
+            md = java.security.MessageDigest.getInstance("SHA-256");
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+        try (java.io.BufferedReader r = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
+            for (String line = r.readLine(); line != null; line = r.readLine()) {
+                JsonObject o = JsonParser.parseString(line).getAsJsonObject();
+                md.update(((o.get("blocked").getAsBoolean() ? "blocked " : "complete ") + o.get("digest").getAsString()
+                        + "\n").getBytes(StandardCharsets.UTF_8));
+            }
+        } catch (IOException e) {
+            throw new IllegalStateException("cannot read " + file + ": " + e, e);
+        }
+        return java.util.HexFormat.of().formatHex(md.digest());
+    }
+
+    /** An assignment, its address and attempt. */
+    private record Task(List<Integer> address, int attempt) {}
+
+    /**
+     * The checks of a result at depth > 1: its address and kind; for a split result with prefix length R and N
+     * children, the re-split rule's conditions at R (R ≥ τ·N, N ≥ 2, |p| &lt; D), R equal to its iterations, a
+     * fingerprint, and its snapshot record.
+     */
+    private static String validateRecursive(JsonObject env, Path dir, Slot s, int tau, int depth) {
+        String addr = SplitWorker.join(s.address);
+        if (!addr.equals(str(env, "address"))) {
+            return "address " + env.get("address") + " does not match the assignment " + addr;
+        }
+        String kind = str(env, "kind");
+        if ("leaf".equals(kind)) {
+            return env.has("split") ? "a leaf result carries a split object" : null;
+        }
+        if (!"split".equals(kind) || !env.has("split") || !env.get("split").isJsonObject()) {
+            return "kind " + env.get("kind") + " is neither leaf nor a split with its split object";
+        }
+        JsonObject sp = env.getAsJsonObject("split");
+        if (!integral(sp.get("r"), 0) || !integral(sp.get("n"), 2)) {
+            return "the split's R or N is missing, not an integer, or N is below 2";
+        }
+        long r = sp.get("r").getAsLong();
+        long n = sp.get("n").getAsLong();
+        if (r > Integer.MAX_VALUE || n > Integer.MAX_VALUE) {
+            return "the split's R " + r + " or N " + n + " is beyond the supported range";
+        }
+        if (s.address.size() >= depth || r < (long) tau * n || r != env.get("iterations").getAsLong()) {
+            return "the split at R " + r + ", N " + n + ", depth " + s.address.size() + " breaks the rule (tau "
+                    + tau + ", D " + depth + ") or differs from the iterations " + env.get("iterations");
+        }
+        if (env.get("outcomes_count").getAsLong() != r) {
+            // The prefix's transcript has R entries, one per iteration of the prefix.
+            return "the split's transcript has " + env.get("outcomes_count") + " outcomes, not R " + r;
+        }
+        if (str(sp, "node") == null || !DIGEST.matcher(str(sp, "node")).matches()) {
+            return "the split's fingerprint is missing or malformed";
+        }
+        Path snap = dir.resolve("snap-" + addr + ".json");
+        if (!Files.exists(snap)) {
+            return "the snapshot record snap-" + addr + ".json is missing";
+        }
+        // The published record must be the one the split result names: its text hashes to the node
+        // fingerprint, and its address, R, N and parent are the result's (a rebuild is checked against this text).
+        JsonObject rec = readJson(snap);
+        String text = str(rec, "text");
+        if (text == null || !str(sp, "node").equals(TypedGraphEncoding.sha256(text))
+                || !str(sp, "node").equals(str(rec, "node")) || !addr.equals(str(rec, "address"))
+                || !integral(rec.get("r"), 0) || rec.get("r").getAsLong() != r
+                || !integral(rec.get("n"), 0) || rec.get("n").getAsLong() != n
+                || str(sp, "parent") == null || !str(sp, "parent").equals(str(rec, "parent"))) {
+            return "the snapshot record snap-" + addr + ".json does not match the split result";
+        }
         return null;
     }
 
@@ -1230,7 +1582,7 @@ public final class SplitCoordinator {
     }
 
     /** An item's fail marker name: {@code fail-<item>.<attempt>.json}. */
-    private static final Pattern ITEM_MARKER = Pattern.compile("fail-(\\d+)\\.(\\d+)\\.json");
+    private static final Pattern ITEM_MARKER = Pattern.compile("fail-(\\d+(?:\\.\\d+)*)\\.(\\d+)\\.json");
 
     /**
      * The first fail marker that ends the run. A retryable item marker (a worker out of memory) of attempt 0 whose
@@ -1238,7 +1590,7 @@ public final class SplitCoordinator {
      * {@code retried}, and the worker's exit is then handled as a process death, which retries the item once, on the
      * restarted worker or another live one (not the JVM that ran out of memory).
      */
-    private static String abortingFailMarker(Path dir, List<Slot> slots, Map<Integer, String> retried)
+    private static String abortingFailMarker(Path dir, List<Slot> slots, Map<String, String> retried)
             throws IOException {
         while (true) {
             String marker = firstFailMarker(dir);
@@ -1249,12 +1601,13 @@ public final class SplitCoordinator {
             if (!m.matches()) {
                 return marker;
             }
-            int item = Integer.parseInt(m.group(1));
+            String item = m.group(1);
             int attempt = Integer.parseInt(m.group(2));
             JsonObject f = readJson(dir.resolve(marker));
             boolean retryable = f.has("retryable") && f.get("retryable").isJsonPrimitive()
                     && f.get("retryable").getAsJsonPrimitive().isBoolean() && f.get("retryable").getAsBoolean();
-            boolean outstanding = slots.stream().anyMatch(s -> s.item == item && s.attempt == attempt);
+            boolean outstanding = slots.stream().anyMatch(s -> s.address != null
+                    && SplitWorker.join(s.address).equals(item) && s.attempt == attempt);
             if (!retryable || attempt != 0 || !outstanding) {
                 return marker;
             }
@@ -1268,13 +1621,13 @@ public final class SplitCoordinator {
      * worker, the reason of a retried attempt 0, and how many items were committed, so that a rerun knows which
      * item to give more room.
      */
-    private static String failMarkerReason(Path dir, String marker, Map<Integer, String> retried, int committed,
+    private static String failMarkerReason(Path dir, String marker, Map<String, String> retried, int committed,
                                            int entries) {
         JsonObject f = readJson(dir.resolve(marker));
         StringBuilder b = new StringBuilder("fail marker " + marker + ": " + f.get("reason"));
         java.util.regex.Matcher m = ITEM_MARKER.matcher(marker);
         if (m.matches()) {
-            int item = Integer.parseInt(m.group(1));
+            String item = m.group(1);
             b.append("; item ").append(item).append(" (attempt ").append(m.group(2)).append(", worker ")
                     .append(f.get("worker")).append(") failed");
             if (retried.containsKey(item)) {

@@ -16,7 +16,7 @@ import java.util.SortedSet;
  * @param summaries summaries with multiplicities in first-occurrence order; {@code null} without
  *     export
  * @param names the process names met, {@code "m"} included
- * @param address the segment's address (J8R): empty for the root, {@code [index]} for an item, longer below a
+ * @param address the segment's address: empty for the root, {@code [index]} for an item, longer below a
  *     re-split item
  */
 public record ItemResult(int index, int iterations, int blockedIterations, List<Outcome> outcomes,

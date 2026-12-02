@@ -61,7 +61,7 @@ public final class ItemDriver {
      * @param order the item order
      * @param onlyItem if present, only this item is explored (isolated-item mode)
      * @param timeoutSeconds the checker's timeout
-     * @param tau recursive splitting (J8R §3): an item p splits at its first iteration boundary with
+     * @param tau recursive splitting: an item p splits at its first iteration boundary with
      *     {@code age(p) >= tau * s}, {@code s >= 2} and {@code |p| < depth} ({@code s} the stack size)
      * @param depth the deepest address D (1: no re-split)
      */
@@ -269,12 +269,13 @@ public final class ItemDriver {
 
         @Override
         public boolean resplit(List<Integer> address, int age, int stackSize) {
-            // J8R §3: (a) age >= tau * s, (b) s >= 2, (c) |p| < D.
+            // (a) age >= tau * s, (b) s >= 2, (c) |p| < D.
             return address.size() < config.depth() && stackSize >= 2 && (long) age >= (long) config.tau() * stackSize;
         }
 
         @Override
-        public void atResplit(List<Integer> address, int n) {
+        public void atResplit(List<Integer> address, MustStrategy.SplitView view) {
+            int n = view.stackTopFirst().size();
             Deque<Integer> q = new ArrayDeque<>();
             if (config.order() == Order.SEQUENTIAL) {
                 for (int i = n - 1; i >= 0; i--) {

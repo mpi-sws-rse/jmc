@@ -19,21 +19,23 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 
 /**
- * J8R step P2 (recursive splitting in one JVM, {@code ItemDriver} only; J8R-PLAN §3 rule: an item p splits at its
- * first item-local iteration boundary with age(p) ≥ τ·s, s ≥ 2, |p| &lt; D). For every program row of the J8 step-0
- * derivation, the sequential run against split runs with root threshold K = 1 and (τ, D, order) in
- * {(0, 2, SEQUENTIAL), (1, 3, SEQUENTIAL), (0, 3, REVERSED), (10⁶, 3, SEQUENTIAL)}. At every re-split, the item's
- * prefix ran at least τ times its children and has at least two (§3 (a), (b)); with τ = 10⁶ nothing re-splits.
+ * Recursive splitting inside one JVM ({@code ItemDriver}). The re-split rule: an item p splits again at its first
+ * iteration boundary at which age(p) ≥ τ·s, s ≥ 2 and |p| &lt; D, where age(p) is the iterations p has run, s its
+ * exploration stack's size and |p| the length of its address. For every program row of the split test suite's
+ * expectation table ({@code /j8/step0-expected.tsv}), the sequential run against split runs with root threshold K =
+ * 1 and (τ, D, order) in {(0, 2, SEQUENTIAL), (1, 3, SEQUENTIAL), (0, 3, REVERSED), (10⁶, 3, SEQUENTIAL)}. At every
+ * re-split, the item's prefix ran at least τ times its children and has at least two (the rule's first two
+ * conditions); with τ = 10⁶ nothing re-splits.
  *
  * <p>Per run: no failure; every segment's address has length at most D and is unique; every non-root address's
  * parent was explored before it; in SEQUENTIAL order the segments ran in the sequential pre-order (higher index
  * first, a prefix before its children); the outcome digests of the segments taken in that pre-order (for REVERSED:
  * sorted into it) equal the sequential sequence, blocked flags included; distinct complete and blocked, ran and
- * blocked iterations equal; the merged export (J4 rows) byte-identical to the sequential export. Non-vacuity: for
- * each combination some row has a segment at depth D. Each run is a fresh JVM ({@link J8Step0Probe}); evidence in
- * {@code build/test-results/j8-tester/evidence-j8r-p2.txt}.
+ * blocked iterations equal; the merged export (for the rows that export) byte-identical to the sequential export.
+ * Non-vacuity: for each combination some row has a segment at depth D. Each run is a fresh JVM ({@link
+ * J8Step0Probe}); evidence in {@code build/test-results/j8-tester/evidence-recursive-split-in-jvm.txt}.
  */
-class J8RDepth2Test {
+class RecursiveSplitInJvmTest {
 
     /** τ, D, and the order (0 SEQUENTIAL, 1 REVERSED). */
     private static final int[][] COMBOS = {{0, 2, 0}, {1, 3, 0}, {0, 3, 1}, {1_000_000, 3, 0}};
@@ -134,7 +136,7 @@ class J8RDepth2Test {
                     if (deepest == depth) {
                         atDepth[i]++;
                     }
-                    // §3 at each re-split: the prefix (the item's own age, not counting ancestors or siblings) is at
+                    // At each re-split: the prefix (the item's own age, not counting ancestors or siblings) is at
                     // least tau times its children, and it has at least two children.
                     long tau = COMBOS[i][0];
                     for (ASeg g : segs) {
@@ -145,7 +147,7 @@ class J8RDepth2Test {
                                 && c.address().subList(0, g.address().size()).equals(g.address())).count();
                         if (children > 0 && (children < 2 || g.iterations() < tau * children)) {
                             bad.add(p + "re-split of " + g.address() + " with age " + g.iterations() + " and "
-                                    + children + " children breaks §3");
+                                    + children + " children breaks the re-split rule");
                         }
                     }
                     if (tau >= 1_000_000 && deepest > 1) {
@@ -184,7 +186,8 @@ class J8RDepth2Test {
         bad.forEach(b -> evidence.append("PROBLEM ").append(b).append('\n'));
         Path dir = Path.of("build/test-results/j8-tester");
         Files.createDirectories(dir);
-        Files.writeString(dir.resolve("evidence-j8r-p2.txt"), evidence.toString(), StandardCharsets.UTF_8);
+        Files.writeString(dir.resolve("evidence-recursive-split-in-jvm.txt"), evidence.toString(),
+                StandardCharsets.UTF_8);
         for (int i = 0; i < COMBOS.length; i++) {
             if (COMBOS[i][0] < 1_000_000) {
                 assertTrue(atDepth[i] > 0, "no row reached depth D for combination " + i);

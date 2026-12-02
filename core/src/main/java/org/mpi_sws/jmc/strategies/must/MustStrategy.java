@@ -360,7 +360,7 @@ public class MustStrategy extends TrackActiveTasksStrategy {
      */
     private List<Integer> currentAddress;
     /**
-     * Recursive splitting (J8R): the snapshots of items that split again, deepest last. Empty unless the control's
+     * Recursive splitting: the snapshots of items that split again, deepest last. Empty unless the control's
      * {@link SplitControl#resplit} says so, which it never does by default.
      */
     private final Deque<Level> levels = new ArrayDeque<>();
@@ -473,7 +473,7 @@ public class MustStrategy extends TrackActiveTasksStrategy {
             passSplitBoundary();
         } else if (split != null && splitPassed && currentAddress != null
                 && split.resplit(currentAddress, iterations - segmentStartIterations, stack.size())) {
-            // J8R §3: the item's age is the iterations its current segment ran (its prefix so far).
+            // The item's age is the iterations its current segment ran (its prefix so far).
             passResplit();
         }
         while (true) {
@@ -504,6 +504,18 @@ public class MustStrategy extends TrackActiveTasksStrategy {
             active = true;
             return;
         }
+    }
+
+    /**
+     * A snapshot entry handed to the stack. {@link #apply} uses a {@link Backward}'s graph
+     * itself, which the exploration then changes; when the control may hand the same entry out again (a rebuild in
+     * this JVM), the entry is given a copy of its graph. {@link Forward} and {@link Nondet} copy theirs on apply.
+     */
+    private Item fresh(Item item) {
+        if (item instanceof Backward b && split.reusesEntries()) {
+            return new Backward(b.g().copy());
+        }
+        return item;
     }
 
     private Graph apply(Item item) {
@@ -621,20 +633,21 @@ public class MustStrategy extends TrackActiveTasksStrategy {
     }
 
     /**
-     * Recursive splitting (J8R): the current item splits again. Its segment so far (its prefix) ends and is
+     * Recursive splitting: the current item splits again. Its segment so far (its prefix) ends and is
      * reported under its address; its stack is snapshotted (index 0 at the bottom) as a new level and emptied; its
      * children are then handed out by {@link SplitControl#nextChild} before any other item.
      */
     private void passResplit() {
         List<Integer> address = currentAddress;
         split.segmentDone(endSegment(currentItem, address));
+        SplitView view = splitView();
         List<Item> bottomFirst = new ArrayList<>(stack);
         Collections.reverse(bottomFirst);
         stack.clear();
         levels.addLast(new Level(address, Collections.unmodifiableList(bottomFirst)));
         currentItem = -1;
         currentAddress = null;
-        split.atResplit(address, bottomFirst.size());
+        split.atResplit(address, view);
     }
 
     /**
@@ -666,7 +679,7 @@ public class MustStrategy extends TrackActiveTasksStrategy {
             a.add(i);
             currentAddress = List.copyOf(a);
             currentItem = a.get(0);
-            stack.push(top.entries().get(i));
+            stack.push(fresh(top.entries().get(i)));
             return true;
         }
         OptionalInt next = split.nextItem();
@@ -679,7 +692,7 @@ public class MustStrategy extends TrackActiveTasksStrategy {
         }
         currentItem = j;
         currentAddress = List.of(j);
-        stack.push(snapshot.get(j));
+        stack.push(fresh(snapshot.get(j)));
         return true;
     }
 
@@ -2552,7 +2565,7 @@ public class MustStrategy extends TrackActiveTasksStrategy {
         OptionalInt nextItem();
 
         /**
-         * Recursive splitting (J8R §3): whether the item at {@code address} splits again now. Asked at each of its
+         * Recursive splitting: whether the item at {@code address} splits again now. Asked at each of its
          * iteration boundaries; the default never splits.
          *
          * @param address the item's address
@@ -2565,12 +2578,23 @@ public class MustStrategy extends TrackActiveTasksStrategy {
         }
 
         /**
+         * Whether a snapshot entry may be handed out more than once in this JVM (rebuilds), so that each
+         * hand-out needs its own copy of the entry's graph; the default (depth 1) never.
+         *
+         * @return {@code true} to copy entries when they are handed out
+         */
+        default boolean reusesEntries() {
+            return false;
+        }
+
+        /**
          * The item at {@code address} split again; its prefix segment has already been reported.
          *
          * @param address the item's address
-         * @param entries its stack entries at the re-split (its children)
+         * @param view the strategy's state at the re-split: its stack (the children, top first), the name table,
+         *     and in {@link SplitView#finishedIterations()} the run's iterations so far
          */
-        default void atResplit(List<Integer> address, int entries) {
+        default void atResplit(List<Integer> address, SplitView view) {
         }
 
         /**
@@ -2596,7 +2620,7 @@ public class MustStrategy extends TrackActiveTasksStrategy {
      * @param names the process names met in the segment, {@code "m"} included
      * @param online the segment's online check, {@code null} without one
      * @param address the segment's address: empty for the root, {@code [index]} for an item, longer for a re-split
-     *     item's child (J8R); a re-split item's own segment is its prefix
+     *     item's child; a re-split item's own segment is its prefix
      */
     public record Segment(int index, int iterations, int blockedIterations, int exportedIterations,
                           Map<Summary, Integer> summaries, SortedSet<String> names, Online online,

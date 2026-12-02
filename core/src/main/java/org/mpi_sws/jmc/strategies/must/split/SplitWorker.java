@@ -65,7 +65,11 @@ import java.util.stream.Stream;
  * starts {@link #DELAY_MILLIS} late, to order wall-clock events), {@code hang} (the item never starts: the
  * worker sleeps until it is killed, so that the run reaches its deadline with the item uncommitted); and
  * {@code fingerprint:-1:-1} (the
- * replay's fingerprint is altered, a startup failure).
+ * replay's fingerprint is altered, a startup failure). With recursive splitting (depth > 1), {@code <item>} is a
+ * dot-joined address ({@code j} at depth 1), and a split result can be published altered: {@code split-r},
+ * {@code split-n}, {@code split-node} (its prefix length R, child count N or node fingerprint), {@code snap-text}
+ * (its snapshot record's text), {@code split-count} (its outcome file and count one below R); and a child's
+ * assignment can be read with its first ancestor's R shifted: {@code chain-r-plus}, {@code chain-r-minus}.
  *
  * <p>Online check (full mode only): when {@code run.json} names a specification file, the worker loads it
  * itself, refuses to start (a startup failure) if the file's SHA-256 differs from {@code run.json}'s, and
@@ -102,6 +106,26 @@ public final class SplitWorker implements MustStrategy.SplitControl {
     private java.io.BufferedWriter itemOutcomes;
     /** The outcomes written to {@link #itemOutcomes} so far. */
     private long itemOutcomeCount;
+    /** τ, from run.json; 0 when absent. */
+    private final int tau;
+    /** The deepest address D, from run.json; 1 (no re-split) when absent. */
+    private final int depth;
+    /** The address of the current assignment ({@code [j]} at depth 1); {@code null} for none. */
+    private List<Integer> target;
+    /** The assignment's ancestor chain, one {@code {address, r, n, fp}} per proper non-empty prefix of the target. */
+    private List<JsonObject> chain = List.of();
+    /** The current segment replays an ancestor's prefix; its outcomes and graphs are dropped. */
+    private boolean rebuilding;
+    /** The rule fired at the last boundary; the segmentDone and atResplit that follow belong to that re-split. */
+    private boolean splitting;
+    /** The finished prefix segment of a re-split, held until {@link #atResplit} checks or publishes it. */
+    private MustStrategy.Segment splitSegment;
+    /** The SHA-256 of the current segment's transcript, line by line. */
+    private java.security.MessageDigest transcript = newDigest();
+    /** The fingerprint of the current node's parent (the root fingerprint for a depth-1 item). */
+    private String parentFp;
+    /** The re-split prefixes whose one child on the way to the target has been handed out. */
+    private final Set<List<Integer>> handed = new HashSet<>();
 
     /**
      * Opens the run.
@@ -114,6 +138,8 @@ public final class SplitWorker implements MustStrategy.SplitControl {
         this.runDir = Objects.requireNonNull(runDir);
         this.workerId = workerId;
         this.run = SplitCoordinator.readJson(runDir.resolve("run.json"));
+        this.tau = run.has("tau") ? run.get("tau").getAsInt() : 0;
+        this.depth = run.has("depth") ? run.get("depth").getAsInt() : 1;
         String spec = System.getProperty("jmc.split.fault", "");
         this.faults = spec.isEmpty() ? List.of() : List.of(spec.split(","));
     }
@@ -141,6 +167,13 @@ public final class SplitWorker implements MustStrategy.SplitControl {
             outcomes.add(new ItemResult.Outcome(blocked, digest));
             return;
         }
+        // Every item segment's transcript is hashed (the fingerprint of a re-split); a rebuild's outcomes
+        // are counted by the prefix's committed result, so they are only hashed here.
+        transcript.update(((blocked ? "blocked " : "complete ") + digest + "\n")
+                .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        if (rebuilding) {
+            return;
+        }
         // An item's: streamed, so the worker holds none of them (an item may run billions of iterations).
         try {
             itemOutcomes.write("{\"blocked\":" + blocked + ",\"digest\":\"" + digest + "\"}\n");
@@ -166,8 +199,8 @@ public final class SplitWorker implements MustStrategy.SplitControl {
     @Override
     public boolean atBoundary(MustStrategy.SplitView view) {
         // The root's segment was reported just before this call; rootOutcomes is its transcript.
-        String fingerprint = StackFingerprint.of(SplitCoordinator.fingerprintProgram(
-                run.get("program").getAsString(), specHash), splitThreshold(), view, rootOutcomes);
+        String fingerprint = StackFingerprint.of(SplitCoordinator.rootIdentity(SplitCoordinator.fingerprintProgram(
+                run.get("program").getAsString(), specHash), tau, depth), splitThreshold(), view, rootOutcomes);
         // The replayed root transcript has served its one purpose; neither it nor run.json's copy is kept for the
         // worker's lifetime (the file keeps it).
         rootOutcomes = List.of();
@@ -223,26 +256,55 @@ public final class SplitWorker implements MustStrategy.SplitControl {
             }
             return;
         }
+        if (splitting) {
+            // A re-split's prefix: checked (a rebuild) or published (the target) in atResplit, which needs the view.
+            splitSegment = s;
+            return;
+        }
+        if (rebuilding) {
+            throw new IllegalStateException("rebuild of " + join(s.address()) + ": the stack ran empty before R "
+                    + chain.get(s.address().size() - 1).get("r").getAsInt());
+        }
+        publish(s, null);
+    }
+
+    /**
+     * Publishes the current assignment's result: a leaf ({@code split} null) or a split result whose {@code split}
+     * object carries {@code r}, {@code n}, {@code node} (the node fingerprint) and {@code parent}. Its outcome file,
+     * graph part and result envelope are named by the address ({@code j} at depth 1, the names used without
+     * re-splitting). Only when D > 1 does the envelope carry {@code address} and {@code kind}.
+     */
+    private void publish(MustStrategy.Segment s, JsonObject split) {
         int j = s.index();
+        String addr = join(target);
         int attempt = currentAttempt;
-        if (injected("fail", j, attempt)) {
+        if (injected("fail", addr, attempt)) {
             throw new IllegalStateException("injected semantic failure in item " + j);
         }
-        if (injected("oom", j, attempt)) {
-            throw new OutOfMemoryError("injected out of memory in item " + j);
+        if (injected("oom", addr, attempt)) {
+            throw new OutOfMemoryError("injected out of memory in item " + addr);
         }
-        if (injected("die-before", j, attempt)) {
+        if (injected("die-before", addr, attempt)) {
             Runtime.getRuntime().halt(INJECTED_DEATH_STATUS);
         }
         JsonObject env = envelopeBase();
-        env.addProperty("item", injected("wrong-item", j, attempt) ? j + 1 : j);
-        env.addProperty("attempt", injected("wrong-attempt", j, attempt) ? attempt + 1 : attempt);
-        if (injected("wrong-worker", j, attempt)) {
+        env.addProperty("item", injected("wrong-item", addr, attempt) ? j + 1 : j);
+        env.addProperty("attempt", injected("wrong-attempt", addr, attempt) ? attempt + 1 : attempt);
+        if (injected("wrong-worker", addr, attempt)) {
             env.addProperty("worker", workerId + 1);
+        }
+        if (depth > 1) {
+            env.addProperty("address", addr);
+            env.addProperty("kind", split == null ? "leaf" : "split");
+            if (split != null) {
+                env.add("split", split);
+            }
         }
         env.addProperty("iterations", s.iterations());
         env.addProperty("blockedIterations", s.blockedIterations());
-        env.addProperty("outcomes_count", itemOutcomeCount);
+        // Fault seam (tests): a split result declaring one outcome fewer than its transcript's R.
+        boolean shortCount = split != null && injected("split-count", addr, attempt);
+        env.addProperty("outcomes_count", itemOutcomeCount - (shortCount ? 1 : 0));
         if (s.summaries() != null) {
             JsonArray lines = new JsonArray();
             for (Map.Entry<Summary, Integer> e : s.summaries().entrySet()) {
@@ -260,28 +322,173 @@ public final class SplitWorker implements MustStrategy.SplitControl {
         JsonObject mx = new JsonObject();
         maxima(strategy).forEach(mx::addProperty);
         env.add("maxima", mx);
-        Path target = runDir.resolve("item-" + j + ".json");
-        if (Files.exists(target)) {
-            throw new IllegalStateException("item-" + j + ".json already exists; a result is never overwritten");
+        Path result = runDir.resolve("item-" + addr + ".json");
+        if (Files.exists(result)) {
+            throw new IllegalStateException("item-" + addr + ".json already exists; a result is never overwritten");
         }
         // Before the result: a committed result's outcomes and graphs are always there.
         try {
             itemOutcomes.close();
             itemOutcomes = null;
-            Files.move(outcomePart(), runDir.resolve(SplitCoordinator.itemOutcomes(j, attempt)),
+            Files.move(outcomePart(), runDir.resolve(SplitCoordinator.itemOutcomes(addr, attempt)),
                     java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+            if (shortCount) {
+                // The seam's file is shortened with its count: one outcome fewer than R, consistently declared.
+                Path file = runDir.resolve(SplitCoordinator.itemOutcomes(addr, attempt));
+                List<String> lines = Files.readAllLines(file, java.nio.charset.StandardCharsets.UTF_8);
+                Files.write(file, lines.subList(0, Math.max(0, lines.size() - 1)),
+                        java.nio.charset.StandardCharsets.UTF_8);
+            }
         } catch (IOException e) {
-            throw new java.io.UncheckedIOException("cannot finish the outcome file of item " + j, e);
+            throw new java.io.UncheckedIOException("cannot finish the outcome file of item " + addr, e);
         }
         if (graphs != null) {
-            endGraphs(runDir.resolve(SplitCoordinator.itemGraphs(j, attempt)));
+            endGraphs(runDir.resolve(SplitCoordinator.itemGraphs(addr, attempt)));
         }
-        SplitCoordinator.writeAtomically(target, env);
-        if (injected("die-after", j, attempt)) {
+        SplitCoordinator.writeAtomically(result, env);
+        if (injected("die-after", addr, attempt)) {
             Runtime.getRuntime().halt(INJECTED_DEATH_STATUS);
         }
         currentItem = -1;
         currentAttempt = -1;
+        target = null;
+    }
+
+    @Override
+    public boolean reusesEntries() {
+        // A rebuild replays snapshot entries this JVM may already have explored.
+        return depth > 1;
+    }
+
+    @Override
+    public boolean resplit(List<Integer> address, int age, int stackSize) {
+        if (target == null) {
+            return false;
+        }
+        boolean rule = address.size() < depth && stackSize >= 2 && (long) age >= (long) tau * stackSize;
+        if (address.size() < target.size()) {
+            // A rebuild must re-split exactly at the ancestor's R, never before.
+            int r = chain.get(address.size() - 1).get("r").getAsInt();
+            if (age < r) {
+                if (rule) {
+                    throw new IllegalStateException("rebuild of " + join(address) + ": the re-split rule fires at "
+                            + age + ", before R " + r);
+                }
+                return false;
+            }
+            if (age > r || !rule) {
+                throw new IllegalStateException("rebuild of " + join(address)
+                        + ": the re-split rule does not fire at R " + r);
+            }
+            splitting = true;
+            return true;
+        }
+        splitting = rule;
+        return rule;
+    }
+
+    @Override
+    public void atResplit(List<Integer> address, MustStrategy.SplitView view) {
+        MustStrategy.Segment s = splitSegment;
+        splitSegment = null;
+        splitting = false;
+        String hash = java.util.HexFormat.of().formatHex(transcript.digest());
+        transcript = newDigest();
+        String addr = join(address);
+        String text = StackFingerprint.nodeText(parentFp, addr, s.iterations(), hash, view);
+        String fp = TypedGraphEncoding.sha256(text);
+        int n = view.stackTopFirst().size();
+        if (address.size() < target.size()) {
+            // The checks of a rebuilt snapshot: its R (the rule fired there), N and fingerprint against the chain.
+            JsonObject l = chain.get(address.size() - 1);
+            List<String> problems = new ArrayList<>();
+            if (s.iterations() != l.get("r").getAsInt()) {
+                problems.add("R " + s.iterations() + " differs from " + l.get("r").getAsInt());
+            }
+            if (n != l.get("n").getAsInt()) {
+                problems.add("N " + n + " differs from " + l.get("n").getAsInt());
+            }
+            if (!fp.equals(l.get("fp").getAsString())) {
+                problems.add("fingerprint " + fp + " differs from " + l.get("fp").getAsString());
+            }
+            // The rebuilt snapshot's text must equal the text of the published snapshot record.
+            Path snapFile = runDir.resolve("snap-" + addr + ".json");
+            if (!Files.exists(snapFile)) {
+                problems.add("its snapshot record " + snapFile.getFileName() + " is missing");
+            } else if (!text.equals(SplitCoordinator.readJson(snapFile).get("text").getAsString())) {
+                problems.add("its snapshot text differs from " + snapFile.getFileName());
+            }
+            if (!problems.isEmpty()) {
+                throw new IllegalStateException("rebuild of " + addr + ": " + String.join("; ", problems));
+            }
+            if (graphs != null) {
+                // The rebuild's graphs were the prefix's, committed with its split result.
+                endGraphs(null);
+            }
+            parentFp = fp;
+            rebuilding = address.size() + 1 < target.size();
+            return;
+        }
+        // The target itself re-split: its prefix is the split result; its children go back to the coordinator.
+        // Fault seams (tests): a split result whose R, N or node fingerprint is altered, or whose snapshot text is.
+        int attempt = currentAttempt;
+        JsonObject split = new JsonObject();
+        split.addProperty("r", s.iterations() + (injected("split-r", addr, attempt) ? 1 : 0));
+        split.addProperty("n", n + (injected("split-n", addr, attempt) ? 1 : 0));
+        split.addProperty("node", injected("split-node", addr, attempt) ? "0" + fp.substring(1) : fp);
+        split.addProperty("parent", parentFp);
+        JsonObject snap = new JsonObject();
+        snap.addProperty("address", addr);
+        snap.addProperty("r", s.iterations());
+        snap.addProperty("n", n);
+        snap.addProperty("node", fp);
+        snap.addProperty("parent", parentFp);
+        snap.addProperty("text", injected("snap-text", addr, attempt) ? text + " " : text);
+        Path snapFile = runDir.resolve("snap-" + addr + ".json");
+        if (!Files.exists(snapFile)) {
+            // A retried attempt's snapshot record is the same text, by the determinism of the rule.
+            SplitCoordinator.writeAtomically(snapFile, snap);
+        }
+        publish(s, split);
+    }
+
+    @Override
+    public OptionalInt nextChild(List<Integer> address) {
+        // Only the one child on the way to the target, and only once: the other children are other assignments.
+        if (target == null || address.size() >= target.size() || !address.equals(target.subList(0, address.size()))
+                || !handed.add(address)) {
+            return OptionalInt.empty();
+        }
+        return OptionalInt.of(target.get(address.size()));
+    }
+
+    /** An address dot-joined ({@code j} at depth 1). */
+    static String join(List<Integer> address) {
+        StringBuilder b = new StringBuilder();
+        for (int x : address) {
+            if (b.length() > 0) {
+                b.append('.');
+            }
+            b.append(x);
+        }
+        return b.toString();
+    }
+
+    /** Parses a dot-joined address. */
+    static List<Integer> parseAddress(String s) {
+        List<Integer> out = new ArrayList<>();
+        for (String x : s.split("\\.")) {
+            out.add(Integer.parseInt(x));
+        }
+        return List.copyOf(out);
+    }
+
+    private static java.security.MessageDigest newDigest() {
+        try {
+            return java.security.MessageDigest.getInstance("SHA-256");
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     @Override
@@ -304,16 +511,41 @@ public final class SplitWorker implements MustStrategy.SplitControl {
                         // Consumption is durable: a restarted worker (same id, fresh memory) must not
                         // execute this (run, item, attempt) again.
                         Path marker = runDir.resolve("consumed").resolve(f);
-                        if (Files.exists(marker)
-                                || Files.exists(runDir.resolve("item-" + a.get("item").getAsInt() + ".json"))) {
+                        String address = a.has("address") ? a.get("address").getAsString()
+                                : Integer.toString(a.get("item").getAsInt());
+                        if (Files.exists(marker) || Files.exists(runDir.resolve("item-" + address + ".json"))) {
                             continue;
                         }
                         Files.createDirectories(marker.getParent());
                         SplitCoordinator.writeAtomically(marker, a);
                         currentItem = a.get("item").getAsInt();
                         currentAttempt = a.get("attempt").getAsInt();
+                        // The target address and its ancestor chain; a depth-1 assignment has neither field.
+                        target = parseAddress(address);
+                        List<JsonObject> ch = new ArrayList<>();
+                        if (a.has("chain")) {
+                            a.getAsJsonArray("chain").forEach(x -> ch.add(x.getAsJsonObject()));
+                        }
+                        // Fault seams (tests): the first ancestor's R as given one too high or one too low, so that
+                        // the rebuild's rule fires before it, or not at it.
+                        for (String shift : List.of("chain-r-plus", "chain-r-minus")) {
+                            if (!ch.isEmpty() && injected(shift, address, a.get("attempt").getAsInt())) {
+                                JsonObject l = ch.get(0).deepCopy();
+                                l.addProperty("r", l.get("r").getAsInt() + (shift.endsWith("plus") ? 1 : -1));
+                                ch.set(0, l);
+                            }
+                        }
+                        chain = List.copyOf(ch);
+                        if (chain.size() != target.size() - 1) {
+                            throw new IllegalStateException("assignment " + f + ": chain of " + chain.size()
+                                    + " for address " + address);
+                        }
+                        parentFp = run.get("fingerprint").getAsString();
+                        rebuilding = target.size() > 1;
+                        handed.clear();
+                        transcript = newDigest();
                         openOutcomes();
-                        if (injected("delay", currentItem, currentAttempt)) {
+                        if (injected("delay", address, currentAttempt)) {
                             try {
                                 Thread.sleep(DELAY_MILLIS);
                             } catch (InterruptedException e) {
@@ -321,7 +553,7 @@ public final class SplitWorker implements MustStrategy.SplitControl {
                                 throw new IllegalStateException("worker interrupted in an injected delay", e);
                             }
                         }
-                        if (injected("hang", currentItem, currentAttempt)) {
+                        if (injected("hang", address, currentAttempt)) {
                             try {
                                 Thread.sleep(Long.MAX_VALUE);
                             } catch (InterruptedException e) {
@@ -449,11 +681,15 @@ public final class SplitWorker implements MustStrategy.SplitControl {
             JsonObject fail = worker.envelopeBase();
             fail.addProperty("item", worker.currentItem);
             fail.addProperty("attempt", worker.currentAttempt);
+            String failAddr = worker.target == null ? Integer.toString(worker.currentItem) : join(worker.target);
+            if (worker.depth > 1) {
+                fail.addProperty("address", failAddr);
+            }
             if (outOfMemory) {
                 // This JVM ran out of memory in the item: the coordinator retries the item once on another one.
                 fail.addProperty("retryable", true);
             }
-            writeFailMarker(runDir.resolve("fail-" + worker.currentItem + "." + worker.currentAttempt + ".json"),
+            writeFailMarker(runDir.resolve("fail-" + failAddr + "." + worker.currentAttempt + ".json"),
                     fail, failure, outcome);
         } else if (!Files.exists(runDir.resolve("worker-" + workerId + ".fail.json"))) {
             writeFailMarker(runDir.resolve("worker-" + workerId + ".fail.json"), worker.envelopeBase(), failure,
@@ -574,6 +810,11 @@ public final class SplitWorker implements MustStrategy.SplitControl {
 
     /** Whether the fault {@code kind:item:attempt} is injected. */
     private boolean injected(String kind, int item, int attempt) {
-        return faults.contains(kind + ":" + item + ":" + attempt);
+        return injected(kind, Integer.toString(item), attempt);
+    }
+
+    /** Whether the fault {@code kind:address:attempt} is injected (a dot-joined address; {@code j} at depth 1). */
+    private boolean injected(String kind, String address, int attempt) {
+        return faults.contains(kind + ":" + address + ":" + attempt);
     }
 }

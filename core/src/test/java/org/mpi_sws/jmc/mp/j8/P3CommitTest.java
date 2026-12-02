@@ -67,12 +67,17 @@ class P3CommitTest {
         assertNull(c.commit(), "a valid result is committed");
         assertEquals(Set.of(P3Commit.D, P3Commit.A), c.complete, "complete union");
         assertEquals(Set.of(P3Commit.B, P3Commit.A), c.blocked, "blocked union");
-        assertEquals(Set.of(ITEM), c.committed.keySet());
-        JsonObject kept = c.committed.get(ITEM);
+        assertEquals(Set.of(List.of(ITEM)), c.committed.keySet());
+        JsonObject kept = c.committed.get(List.of(ITEM));
         assertFalse(kept.has("outcomes"), "the retained envelope carries no outcomes: " + kept);
         JsonObject expected = env.deepCopy();
         expected.remove("outcomes");
-        assertEquals(expected, kept, "every other member kept");
+        // The coordinator adds the published file's SHA-256, which the final sweep compares with the file on disk.
+        JsonObject withoutDigest = kept.deepCopy();
+        assertTrue(withoutDigest.has("file sha256")
+                && withoutDigest.remove("file sha256").getAsString().matches("[0-9a-f]{64}"),
+                "the file digest: " + kept);
+        assertEquals(expected, withoutDigest, "every other member kept");
         assertEquals(-1, c.slotItem());
         assertEquals(-1, c.slotAttempt());
         assertTrue(c.lastCommit[0] > 0, "commit time recorded");
