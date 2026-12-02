@@ -149,7 +149,7 @@ public final class SplitWorker implements MustStrategy.SplitControl {
     private final Set<List<Integer>> handed = new HashSet<>();
 
     /** The most levels a worker holds when run.json names no cache size (the launcher's {@code --cache} default). */
-    public static final int DEFAULT_CACHE = 64;
+    public static final int DEFAULT_CACHE = 512;
 
     /**
      * A level held across assignments: a re-split's snapshot that passed this JVM's checks, with the values its
