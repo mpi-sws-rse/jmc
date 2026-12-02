@@ -1724,7 +1724,7 @@ public class MustStrategy extends TrackActiveTasksStrategy
      * Records a failed {@code JmcAssert.check} of a process, when summarising is on. Ignored when off, on main, and
      * inside a receive guard (where the guard's throw is a guard fault).
      */
-    private void onAssertFailed(JmcRuntimeEvent event) {
+    private void onAssertFailed(JmcRuntimeEvent event) throws HaltExecutionException {
         if (!assertionsAsErr || inGuard || event.getTaskId() == null || event.getTaskId() == 1L) {
             return;
         }
@@ -1732,18 +1732,24 @@ public class MustStrategy extends TrackActiveTasksStrategy
         if (stable == null || stable == 1L) {
             return;
         }
+        if (asserted.containsKey(stable)) {
+            throw halt("process " + nameOfId.get(stable) + " (task " + event.getTaskId() + ") failed a second"
+                    + " JmcAssert.check after its failed assertion; a process must raise no event after it");
+        }
         Object message = optParam(event, "message");
         asserted.putIfAbsent(stable, message == null ? "" : message.toString());
     }
 
     /**
      * The receiver's guard, evaluated in a guard context wherever it is evaluated (on a process thread or the
-     * scheduler's): an assertion it raises is not a process's failed assertion, and anything it throws is recorded as
-     * the receiver's guard fault before it propagates.
+     * scheduler's) when failed assertions are summarised: an assertion it raises is not a process's failed assertion,
+     * and anything it throws is recorded as the receiver's guard fault before it propagates. Without summarising, the
+     * guard itself.
      */
     private Predicate<MpMessage> inGuardContext(long receiver, Predicate<MpMessage> guard) {
-        if (guard == null) {
-            return null;
+        if (guard == null || !assertionsAsErr) {
+            // Without summarising, a guard's throw is handled exactly as before.
+            return guard;
         }
         return m -> {
             boolean outer = inGuard;
@@ -1950,7 +1956,10 @@ public class MustStrategy extends TrackActiveTasksStrategy
     /**
      * The graph the outputs see (summary, witness, graph store): {@code g} with an {@code Error} event, carrying the
      * message, after the last event of each process that stopped at a failed assertion. The exploration's own graph,
-     * its canonical form and fingerprints, never has these events.
+     * its canonical form and fingerprints, never has these events. The assertion's outcome is therefore a function of
+     * the explored graph only when every choice of the program is in the graph (a deterministic message-passing
+     * program): with other Java state, time or randomness, two executions with the same graph may differ in whether or
+     * where a process fails its check, and neither the distinct-graph counts nor the fingerprints would show it.
      */
     private ExecutionGraph withAssertionErrors(ExecutionGraph g) {
         if (asserted.isEmpty()) {

@@ -656,12 +656,6 @@ public final class MpThread extends Thread {
     }
 
     /**
-     * Ends the calling thread, by throwing {@link Stale}, if it is a process thread whose iteration
-     * is over; does nothing on main or on a current process. Called after every runtime call of
-     * this package that can wake a thread, and before every call that raises an event or changes
-     * this package's shared state.
-     */
-    /**
      * Reports a failed {@code JmcAssert.check} of the calling process before its {@code AssertionError} is thrown: on
      * a process thread of the current iteration, raises {@link JmcRuntimeEvent.Type#MP_ASSERT_FAILED_EVENT} with the
      * message and remembers the error, so that the process's end and its awaiter can tell this very error from
@@ -677,7 +671,11 @@ public final class MpThread extends Thread {
             return;
         }
         exitIfStale();
-        t.reportedAssertion = error;
+        if (t.reportedAssertion == null) {
+            // A second failed check (e.g. in a finally block) is refused by the strategy; the first error stays the
+            // one the process's end is compared with.
+            t.reportedAssertion = error;
+        }
         JmcRuntimeEvent event = new JmcRuntimeEvent.Builder()
                 .type(JmcRuntimeEvent.Type.MP_ASSERT_FAILED_EVENT)
                 .taskId(t.taskId)
@@ -691,6 +689,12 @@ public final class MpThread extends Thread {
         exitIfStale();
     }
 
+    /**
+     * Ends the calling thread, by throwing {@link Stale}, if it is a process thread whose iteration
+     * is over; does nothing on main or on a current process. Called after every runtime call of
+     * this package that can wake a thread, and before every call that raises an event or changes
+     * this package's shared state.
+     */
     static void exitIfStale() {
         MpThread t = CURRENT.get();
         if (t != null && t.epoch != EPOCH.get()) {

@@ -35,7 +35,7 @@ public class AssertionsAsErrTest {
      * block; {@code replace} the finally block throws another exception; {@code caught} {@code b} catches its failed
      * check and returns; {@code guard} {@code c}'s receive guard fails a check; {@code main} main fails a check;
      * {@code twice} {@code b} and {@code c} both fail a check after their messages; {@code early} {@code b} fails its
-     * check before any event.
+     * check before any event; {@code second} {@code b} fails a second check in a finally block.
      */
     public static final class Asserts implements MpProgram {
         private final String mode;
@@ -102,6 +102,14 @@ public class AssertionsAsErrTest {
                         }
                     }
                     case "early" -> JmcAssert.check(false, "b failed first");
+                    case "second" -> {
+                        Channel.send(m, cTid[0], new Value(1));
+                        try {
+                            JmcAssert.check(false, "first");
+                        } finally {
+                            JmcAssert.check(false, "second");
+                        }
+                    }
                     default -> Channel.send(m, cTid[0], new Value(1));
                 }
             });
@@ -186,6 +194,18 @@ public class AssertionsAsErrTest {
                 "--assertions-as-err");
         assertTrue(o.stdout().contains("FAILED:") && o.stdout().contains("after its failed assertion"), o.stdout());
         assertFalse(o.stdout().contains("assertions:"), o.stdout());
+    }
+
+    @Test
+    void secondFailedCheck_isRefused() throws Exception {
+        Path d = NamedCliTest.freshDir("second");
+        for (String strategy : List.of("must", "mp-random")) {
+            NamedCliTest.Out o = launch(d, "count", "--program", PROG + ":second", "--strategy", strategy,
+                    "--iterations", strategy.equals("must") ? "0" : "5", "--seed", "1", "--assertions-as-err");
+            assertTrue(o.stdout().contains("FAILED:") && o.stdout().contains("second JmcAssert.check"),
+                    strategy + "\n" + o.stdout());
+            assertFalse(o.stdout().contains("assertions:"), o.stdout());
+        }
     }
 
     @Test

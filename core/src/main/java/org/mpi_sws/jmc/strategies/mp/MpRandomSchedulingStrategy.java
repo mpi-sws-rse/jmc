@@ -250,6 +250,10 @@ public class MpRandomSchedulingStrategy extends RandomSchedulingStrategy
         if (type == JmcRuntimeEvent.Type.MP_ASSERT_FAILED_EVENT) {
             // Raised only when summarising is on (see MpThread.reportAssertion); a guard's check was refused above.
             if (assertionsAsErr && task != 1L) {
+                if (asserted.containsKey(task)) {
+                    fail("process " + task + " failed a second JmcAssert.check after its failed assertion; a process"
+                            + " must raise no event after it", false);
+                }
                 Object message = optParam(event, "message");
                 asserted.putIfAbsent(task, message == null ? "" : message.toString());
             }

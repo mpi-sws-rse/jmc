@@ -47,9 +47,12 @@ import java.util.Set;
  * (another child, or a child with another name), {@code unavailable} (the recorded send was performed but cannot be
  * delivered: consumed, of another model, or refused by the receive's guard), {@code early-end} (the thread ends or
  * blocks before its recorded last event), {@code overrun} (an event after it), {@code status} (another terminal
- * event; a process that fails where the graph records END). The replay stops at its first deviation: it is latched
- * as the iteration's fault, and the next scheduling choice stops every task. A graph with an {@code ERROR} event is
- * not replayed (JMC writes none). A run without a deviation is a reproduction only if, at its end, every recorded
+ * event; a process that fails other than at a recorded {@code ERROR}), {@code message} (the process fails its check
+ * with another message than the recorded {@code ERROR}). The replay stops at its first deviation: it is latched
+ * as the iteration's fault, and the next scheduling choice stops every task. A graph with an {@code ERROR} event (a
+ * process stopped at a failed {@code JmcAssert.check}) is replayed with failed assertions summarised, so the replayed
+ * process must fail its check at the recorded point with the recorded message. A run without a deviation is a
+ * reproduction only if, at its end, every recorded
  * thread has reached its recorded last event ({@link #finish}).
  */
 public final class GraphReplayStrategy extends MpRandomSchedulingStrategy {
@@ -382,9 +385,15 @@ public final class GraphReplayStrategy extends MpRandomSchedulingStrategy {
                     // The task stopped at its failed assertion, already matched against the graph's ERROR.
                     return;
                 }
-                boolean failed = Boolean.TRUE.equals(ps.get("failed"));
-                // A recorded ERROR is matched at the failed check itself; any other failure is a deviation.
-                terminal(ti, failed ? "ERROR" : "END", failed ? "ERROR(" + ps.get("failure") + ")" : "END");
+                if (Boolean.TRUE.equals(ps.get("failed"))) {
+                    // A recorded ERROR is matched at the failed check itself (above); a process that fails otherwise
+                    // deviates, whatever the graph records here.
+                    JsonObject e = expected(ti);
+                    record(ti, pos.getOrDefault(ti, 0), "status", e == null ? "nothing" : text(e),
+                            "ERROR(" + ps.get("failure") + ")");
+                    return;
+                }
+                terminal(ti, "END", "END");
             }
             default -> {
                 // Not a graph event.
