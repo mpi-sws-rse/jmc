@@ -102,9 +102,14 @@ class NamedCliTest {
     }
 
     private static Out launch(Path cwd, String... args) throws Exception {
+        return launch(cwd, List.of(), args);
+    }
+
+    private static Out launch(Path cwd, List<String> jvmOptions, String... args) throws Exception {
         List<String> cmd = new ArrayList<>(List.of(
-                System.getProperty("java.home") + File.separator + "bin" + File.separator + "java",
-                "-ea", "-cp", System.getProperty("java.class.path"), LAUNCHER));
+                System.getProperty("java.home") + File.separator + "bin" + File.separator + "java", "-ea"));
+        cmd.addAll(jvmOptions);
+        cmd.addAll(List.of("-cp", System.getProperty("java.class.path"), LAUNCHER));
         cmd.addAll(List.of(args));
         Process p = new ProcessBuilder(cmd).directory(cwd.toFile())
                 .redirectInput(ProcessBuilder.Redirect.from(new File("/dev/null"))).start();
@@ -124,6 +129,11 @@ class NamedCliTest {
     /** The launcher with {@code args}, in working directory {@code cwd}, assertions enabled. */
     static Out launchIn(Path cwd, String... args) throws Exception {
         return launch(cwd, args);
+    }
+
+    /** The launcher with {@code args}, in working directory {@code cwd}, assertions enabled, with JVM options. */
+    static Out launchIn(Path cwd, List<String> jvmOptions, String... args) throws Exception {
+        return launch(cwd, jvmOptions, args);
     }
 
     /** A fresh empty working directory under this class's results directory. */

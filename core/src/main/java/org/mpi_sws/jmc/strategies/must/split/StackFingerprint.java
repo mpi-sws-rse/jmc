@@ -33,6 +33,9 @@ public final class StackFingerprint {
     /** The version of the text's layout; changes whenever the layout does. */
     public static final String VERSION = "j8-fp-3";
 
+    /** The version of a re-split node's fingerprint text; the root keeps {@link #VERSION}. */
+    public static final String NODE_VERSION = "j8r-fp-1";
+
     private StackFingerprint() {}
 
     /**
@@ -81,6 +84,75 @@ public final class StackFingerprint {
                 Integer.toString(view.finishedIterations()), TypedGraphEncoding.composite("transcript", outcomes),
                 TypedGraphEncoding.composite("stack", entries), TypedGraphEncoding.composite("names", table),
                 Long.toString(view.nextId()));
+    }
+
+    /**
+     * A re-split node p's fingerprint: the SHA-256 of a text holding the version, the parent's fingerprint (the
+     * root fingerprint for a depth-1 item), the address, R (the iterations p ran before it split), N (its children,
+     * the stack's size), the SHA-256 of p's prefix transcript (one {@code complete|blocked digest} line per counted
+     * iteration, in order), and p's stack (top first), the name table and its next id, encoded as in {@link #text}.
+     *
+     * @param parent the parent's fingerprint
+     * @param address the node's address, dot-joined
+     * @param r the iterations p ran before it split
+     * @param transcriptSha256 the hex SHA-256 of p's prefix transcript
+     * @param view the strategy's state at the re-split
+     * @return the hex SHA-256
+     */
+    public static String ofNode(String parent, String address, int r, String transcriptSha256,
+                                MustStrategy.SplitView view) {
+        return TypedGraphEncoding.sha256(nodeText(parent, address, r, transcriptSha256, view));
+    }
+
+    /**
+     * The text of {@link #ofNode} before hashing.
+     *
+     * @param parent the parent's fingerprint
+     * @param address the node's address, dot-joined
+     * @param r the iterations p ran before it split
+     * @param transcriptSha256 the hex SHA-256 of p's prefix transcript
+     * @param view the strategy's state at the re-split
+     * @return the text
+     */
+    public static String nodeText(String parent, String address, int r, String transcriptSha256,
+                                  MustStrategy.SplitView view) {
+        Map<Long, String> byId = new java.util.TreeMap<>();
+        for (Map.Entry<String, Long> e : view.names().entrySet()) {
+            byId.put(e.getValue(), e.getKey());
+        }
+        LongFunction<String> names = byId::get;
+        List<String> entries = new ArrayList<>();
+        for (MustStrategy.EntryView e : view.stackTopFirst()) {
+            entries.add(entry(e, names));
+        }
+        List<String> table = new ArrayList<>();
+        for (Map.Entry<String, Long> e : view.names().entrySet()) {
+            table.add(TypedGraphEncoding.composite("name", e.getKey(), Long.toString(e.getValue())));
+        }
+        return TypedGraphEncoding.composite("node", NODE_VERSION, parent, address, Integer.toString(r),
+                Integer.toString(view.stackTopFirst().size()), transcriptSha256,
+                TypedGraphEncoding.composite("stack", entries), TypedGraphEncoding.composite("names", table),
+                Long.toString(view.nextId()));
+    }
+
+    /**
+     * The beginning of {@link #nodeText}: its tag, field count and fields up to and including the transcript's
+     * hash, so that a reader holding only the published text can check which transcript it binds.
+     *
+     * @param parent the parent's fingerprint
+     * @param address the node's address, dot-joined
+     * @param r the iterations p ran before it split
+     * @param n its children
+     * @param transcriptSha256 the hex SHA-256 of p's prefix transcript
+     * @return the text's first fields, framed as in {@link #nodeText}
+     */
+    static String nodeTextHead(String parent, String address, int r, int n, String transcriptSha256) {
+        StringBuilder b = new StringBuilder(TypedGraphEncoding.frame("node")).append(TypedGraphEncoding.frame("9"));
+        for (String f : List.of(NODE_VERSION, parent, address, Integer.toString(r), Integer.toString(n),
+                transcriptSha256)) {
+            b.append(TypedGraphEncoding.frame(f));
+        }
+        return b.toString();
     }
 
     private static String entry(MustStrategy.EntryView e, LongFunction<String> names) {

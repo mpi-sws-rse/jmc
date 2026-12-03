@@ -67,12 +67,17 @@ class P3CommitTest {
         assertNull(c.commit(), "a valid result is committed");
         assertEquals(Set.of(P3Commit.D, P3Commit.A), c.complete, "complete union");
         assertEquals(Set.of(P3Commit.B, P3Commit.A), c.blocked, "blocked union");
-        assertEquals(Set.of(ITEM), c.committed.keySet());
-        JsonObject kept = c.committed.get(ITEM);
+        assertEquals(Set.of(List.of(ITEM)), c.committed.keySet());
+        JsonObject kept = c.committed.get(List.of(ITEM));
         assertFalse(kept.has("outcomes"), "the retained envelope carries no outcomes: " + kept);
         JsonObject expected = env.deepCopy();
         expected.remove("outcomes");
-        assertEquals(expected, kept, "every other member kept");
+        // The coordinator adds the published file's SHA-256, which the final sweep compares with the file on disk.
+        JsonObject withoutDigest = kept.deepCopy();
+        assertTrue(withoutDigest.has("file sha256")
+                && withoutDigest.remove("file sha256").getAsString().matches("[0-9a-f]{64}"),
+                "the file digest: " + kept);
+        assertEquals(expected, withoutDigest, "every other member kept");
         assertEquals(-1, c.slotItem());
         assertEquals(-1, c.slotAttempt());
         assertTrue(c.lastCommit[0] > 0, "commit time recorded");
@@ -251,5 +256,40 @@ class P3CommitTest {
         assertEquals("item 0: malformed outcome {\"blocked\":null,\"digest\":\"" + P3Commit.B + "\"}", r.failure());
         assertEquals(0, r.distinctComplete());
         assertEquals(List.of(), left);
+    }
+
+    @Test
+    void commit_assertionCount_onlyWithThePolicy_andAtMostTheIterations() throws Throwable {
+        JsonArray outs = P3Commit.array(P3Commit.outcome(false, P3Commit.A), P3Commit.outcome(true, P3Commit.B));
+        // Without the policy a count is refused, and nothing is folded.
+        P3Commit off = seeded("commit-assert-off");
+        JsonObject env = off.envelope(outs, 2, 1);
+        env.addProperty("assertion_iterations", 1);
+        off.publish(env);
+        assertEquals("item " + ITEM + ": the result counts failed assertions, but the run fails at the first one",
+                off.commit());
+        assertEquals(Set.of(P3Commit.D), off.complete);
+        assertTrue(off.committed.isEmpty());
+        // With it, a count above the iterations, or not an integer, is refused.
+        for (String bad : List.of("3", "-1", "1.5", "\"1\"")) {
+            P3Commit on = new P3Commit(P3Commit.freshDir("commit-assert-bad"), ITEM, false, null,
+                    System.currentTimeMillis(), true);
+            on.complete.add(P3Commit.D);
+            JsonObject e = on.envelope(outs, 2, 1);
+            e.add("assertion_iterations", JsonParser.parseString(bad));
+            on.publish(e);
+            assertEquals("item " + ITEM + ": the result's assertion count is not an integer from 0 to its iterations",
+                    on.commit(), bad);
+            assertTrue(on.committed.isEmpty(), bad);
+        }
+        // A count from 0 to the iterations is committed.
+        P3Commit on = new P3Commit(P3Commit.freshDir("commit-assert-ok"), ITEM, false, null,
+                System.currentTimeMillis(), true);
+        on.complete.add(P3Commit.D);
+        JsonObject ok = on.envelope(outs, 2, 1);
+        ok.addProperty("assertion_iterations", 2);
+        on.publish(ok);
+        assertNull(on.commit());
+        assertEquals(2, on.committed.get(List.of(ITEM)).get("assertion_iterations").getAsInt());
     }
 }

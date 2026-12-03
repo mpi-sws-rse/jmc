@@ -14,8 +14,8 @@ import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.Comparator;
 import java.util.Deque;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -61,9 +61,29 @@ public final class ItemDriver {
      * @param order the item order
      * @param onlyItem if present, only this item is explored (isolated-item mode)
      * @param timeoutSeconds the checker's timeout
+     * @param tau recursive splitting: an item p splits at its first iteration boundary with
+     *     {@code age(p) >= tau * s}, {@code s >= 2} and {@code |p| < depth} ({@code s} the stack size)
+     * @param depth the deepest address D (1: no re-split)
      */
     public record Config(String programIdentity, Runnable program, List<String> roles, List<String> visibleRoles,
-                         int k, Order order, OptionalInt onlyItem, long timeoutSeconds) {
+                         int k, Order order, OptionalInt onlyItem, long timeoutSeconds, int tau, int depth) {
+
+        /**
+         * A run without recursive splitting (depth 1).
+         *
+         * @param programIdentity the program and configuration identity for the fingerprint
+         * @param program main's body
+         * @param roles the declared roles for export, or {@code null} to count only
+         * @param visibleRoles the visible roles for export, or {@code null} to count only
+         * @param k the split threshold, at least 1
+         * @param order the item order
+         * @param onlyItem if present, only this item is explored
+         * @param timeoutSeconds the checker's timeout
+         */
+        public Config(String programIdentity, Runnable program, List<String> roles, List<String> visibleRoles,
+                      int k, Order order, OptionalInt onlyItem, long timeoutSeconds) {
+            this(programIdentity, program, roles, visibleRoles, k, order, onlyItem, timeoutSeconds, 0, 1);
+        }
 
         /**
          * Checks the arguments.
@@ -87,6 +107,12 @@ public final class ItemDriver {
             }
             if ((roles == null) != (visibleRoles == null)) {
                 throw new IllegalArgumentException("roles and visible roles are given together or not at all");
+            }
+            if (tau < 0 || depth < 1) {
+                throw new IllegalArgumentException("tau must be at least 0 and depth at least 1");
+            }
+            if (depth > 1 && onlyItem.isPresent()) {
+                throw new IllegalArgumentException("isolated-item mode runs at depth 1 only");
             }
         }
     }
@@ -115,6 +141,22 @@ public final class ItemDriver {
     private ItemDriver() {}
 
     /**
+     * The sequential run's order of two segments: compared index by index, higher first; a prefix (a re-split
+     * item's own segment) before every segment below it.
+     */
+    static int sequentialOrder(ItemResult a, ItemResult b) {
+        List<Integer> x = a.address();
+        List<Integer> y = b.address();
+        for (int i = 0; i < Math.min(x.size(), y.size()); i++) {
+            int c = Integer.compare(y.get(i), x.get(i));
+            if (c != 0) {
+                return c;
+            }
+        }
+        return Integer.compare(x.size(), y.size());
+    }
+
+    /**
      * Runs the split run.
      *
      * @param config what to run
@@ -134,6 +176,8 @@ public final class ItemDriver {
                     .numIterations(0)
                     .seed(1L)
                     .reportPath("build/test-results/jmc-report")
+                    // JMC's own fixed scratch directory: cleaned as before, and marked.
+                    .wipeReportPath(true)
                     .strategyConstructor(c -> strategy)
                     .timeout(Duration.ofSeconds(config.timeoutSeconds()))
                     .build();
@@ -159,6 +203,8 @@ public final class ItemDriver {
         private ItemResult root;
         private final List<ItemResult> items = new ArrayList<>();
         private final Deque<Integer> queue = new ArrayDeque<>();
+        /** Recursive splitting: the children still to explore, per re-split item's address. */
+        private final Map<List<Integer>, Deque<Integer>> children = new HashMap<>();
         private boolean split;
         private int rootIterations;
         private int entries;
@@ -208,9 +254,9 @@ public final class ItemDriver {
             ItemResult result = new ItemResult(s.index(), s.iterations(), s.blockedIterations(),
                     Collections.unmodifiableList(outcomes),
                     s.summaries() == null ? null : Collections.unmodifiableMap(new LinkedHashMap<>(s.summaries())),
-                    s.names());
+                    s.names(), s.address());
             outcomes = new ArrayList<>();
-            if (s.index() < 0) {
+            if (s.address().isEmpty()) {
                 root = result;
             } else {
                 items.add(result);
@@ -223,14 +269,45 @@ public final class ItemDriver {
             return j == null ? OptionalInt.empty() : OptionalInt.of(j);
         }
 
+        @Override
+        public boolean resplit(List<Integer> address, int age, int stackSize) {
+            // (a) age >= tau * s, (b) s >= 2, (c) |p| < D.
+            return address.size() < config.depth() && stackSize >= 2 && (long) age >= (long) config.tau() * stackSize;
+        }
+
+        @Override
+        public void atResplit(List<Integer> address, MustStrategy.SplitView view) {
+            int n = view.stackTopFirst().size();
+            Deque<Integer> q = new ArrayDeque<>();
+            if (config.order() == Order.SEQUENTIAL) {
+                for (int i = n - 1; i >= 0; i--) {
+                    q.add(i);
+                }
+            } else {
+                for (int i = 0; i < n; i++) {
+                    q.add(i);
+                }
+            }
+            children.put(address, q);
+        }
+
+        @Override
+        public OptionalInt nextChild(List<Integer> address) {
+            Deque<Integer> q = children.get(address);
+            Integer i = q == null ? null : q.poll();
+            return i == null ? OptionalInt.empty() : OptionalInt.of(i);
+        }
+
         Result result(String failure) {
             List<ItemResult> segments = new ArrayList<>();
             if (root != null) {
                 segments.add(root);
             }
-            List<ItemResult> byIndexDescending = new ArrayList<>(items);
-            byIndexDescending.sort(Comparator.comparingInt(ItemResult::index).reversed());
-            segments.addAll(byIndexDescending);
+            // The sequential run's order: items N−1 … 0, each a re-split item's prefix before its children, the
+            // children likewise (pre-order, higher index first). At depth 1 this is the index order N−1 … 0.
+            List<ItemResult> preOrder = new ArrayList<>(items);
+            preOrder.sort(ItemDriver::sequentialOrder);
+            segments.addAll(preOrder);
             Set<String> complete = new HashSet<>();
             Set<String> blocked = new HashSet<>();
             int ran = 0;

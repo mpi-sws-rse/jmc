@@ -17,7 +17,6 @@ import java.nio.file.Path;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
-import java.util.TreeMap;
 
 /**
  * P3 tester round 01 (plan/jmc-must/P3-PROPOSAL.md rev 3 §2 B-lite.1, §4.2): drives the coordinator's private
@@ -52,7 +51,7 @@ public final class P3Commit {
     /** The run's blocked-digest union. */
     public final Set<String> blocked = new HashSet<>();
     /** The coordinator's committed map. */
-    public final Map<Integer, JsonObject> committed = new TreeMap<>();
+    public final Map<java.util.List<Integer>, JsonObject> committed = new java.util.LinkedHashMap<>();
     public final long[] lastCommit = {0L};
     private final Object slot;
     private final Object checks;
@@ -72,6 +71,22 @@ public final class P3Commit {
      */
     public P3Commit(Path dir, int item, boolean export, SpecificationFile.Loaded spec, long startMillis)
             throws Exception {
+        this(dir, item, export, spec, startMillis, false);
+    }
+
+    /**
+     * An outstanding assignment of {@code item} to slot 0.
+     *
+     * @param dir the run directory (created)
+     * @param item the item
+     * @param export whether the run exports (then a result must carry {@code summaries})
+     * @param spec the online check's specification, or {@code null} for none
+     * @param startMillis the run's start (for the online timestamp check)
+     * @param assertionsAsErr whether the run summarises failed assertions
+     * @throws Exception if the reflection fails
+     */
+    public P3Commit(Path dir, int item, boolean export, SpecificationFile.Loaded spec, long startMillis,
+                    boolean assertionsAsErr) throws Exception {
         this.dir = dir;
         this.item = item;
         this.export = export;
@@ -88,14 +103,20 @@ public final class P3Commit {
         slotAttempt.setAccessible(true);
         slotItem.setInt(slot, item);
         slotAttempt.setInt(slot, 0);
-        Constructor<?> ck = checksC.getDeclaredConstructor(SpecificationFile.Loaded.class, long.class);
+        java.lang.reflect.Field slotAddress = slotC.getDeclaredField("address");
+        slotAddress.setAccessible(true);
+        slotAddress.set(slot, java.util.List.of(item));
+        Constructor<?> ck = checksC.getDeclaredConstructor(SpecificationFile.Loaded.class, long.class,
+                boolean.class);
         ck.setAccessible(true);
-        checks = ck.newInstance(spec, startMillis);
+        checks = ck.newInstance(spec, startMillis, assertionsAsErr);
         Constructor<?> uk = unionsC.getDeclaredConstructor(Set.class, Set.class);
         uk.setAccessible(true);
         unions = uk.newInstance(complete, blocked);
+        // Without re-splitting: tau 64, depth 1, no queue of further assignments, insertion order.
         commit = SplitCoordinator.class.getDeclaredMethod("commitIfPublished", Path.class, String.class, String.class,
-                slotC, Set.class, boolean.class, Map.class, long[].class, checksC, unionsC);
+                slotC, Set.class, boolean.class, Map.class, long[].class, checksC, unionsC, int.class, int.class,
+                java.util.Deque.class, int[].class, boolean.class);
         commit.setAccessible(true);
     }
 
@@ -108,7 +129,7 @@ public final class P3Commit {
     public String commit() throws Throwable {
         try {
             return (String) commit.invoke(null, dir, RUN, FP, slot, Set.of("m"), export, committed, lastCommit, checks,
-                    unions);
+                    unions, 64, 1, new java.util.ArrayDeque<>(), new int[1], false);
         } catch (InvocationTargetException e) {
             throw e.getCause();
         }

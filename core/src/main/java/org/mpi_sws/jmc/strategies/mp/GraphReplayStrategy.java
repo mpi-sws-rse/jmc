@@ -47,9 +47,12 @@ import java.util.Set;
  * (another child, or a child with another name), {@code unavailable} (the recorded send was performed but cannot be
  * delivered: consumed, of another model, or refused by the receive's guard), {@code early-end} (the thread ends or
  * blocks before its recorded last event), {@code overrun} (an event after it), {@code status} (another terminal
- * event; a process that fails where the graph records END). The replay stops at its first deviation: it is latched
- * as the iteration's fault, and the next scheduling choice stops every task. A graph with an {@code ERROR} event is
- * not replayed (JMC writes none). A run without a deviation is a reproduction only if, at its end, every recorded
+ * event; a process that fails other than at a recorded {@code ERROR}), {@code message} (the process fails its check
+ * with another message than the recorded {@code ERROR}). The replay stops at its first deviation: it is latched
+ * as the iteration's fault, and the next scheduling choice stops every task. A graph with an {@code ERROR} event (a
+ * process stopped at a failed {@code JmcAssert.check}) is replayed with failed assertions summarised, so the replayed
+ * process must fail its check at the recorded point with the recorded message. A run without a deviation is a
+ * reproduction only if, at its end, every recorded
  * thread has reached its recorded last event ({@link #finish}).
  */
 public final class GraphReplayStrategy extends MpRandomSchedulingStrategy {
@@ -63,6 +66,9 @@ public final class GraphReplayStrategy extends MpRandomSchedulingStrategy {
     private final List<String> roleOf = new ArrayList<>();
     private final Map<Integer, Integer> pos = new HashMap<>();
     private final Set<Integer> ended = new HashSet<>();
+
+    /** Threads stopped at a matched failed assertion whose harness has not yet ended them (no FINISH yet). */
+    private final Set<Integer> stoppedAtAssertion = new HashSet<>();
     /** A performed send's identity in this replay: thread,position → sender task and its send count. */
     private final Map<String, long[]> sends = new HashMap<>();
     private final Map<Long, Long> sendCount = new HashMap<>();
@@ -230,6 +236,15 @@ public final class GraphReplayStrategy extends MpRandomSchedulingStrategy {
         long task = event.getTaskId();
         Integer ti = indexOf.get(task);
         Map<String, Object> ps = event.getParams() == null ? Map.of() : event.getParams();
+        if (ti != null && stoppedAtAssertion.contains(ti)) {
+            if (event.getType() == JmcRuntimeEvent.Type.FINISH_EVENT) {
+                stoppedAtAssertion.remove(ti);
+            } else {
+                // Any event between the failed check and the harness's end, graph event or not, is past the ERROR.
+                record(ti, pos.getOrDefault(ti, 0), "overrun", "nothing", String.valueOf(event.getType()));
+            }
+            return;
+        }
         switch (event.getType()) {
             case TASK_CREATED_EVENT -> {
                 if (!(ps.get("createdTask") instanceof Long c) || ti == null) {
@@ -355,19 +370,65 @@ public final class GraphReplayStrategy extends MpRandomSchedulingStrategy {
                 }
                 advance(ti);
             }
+            case MP_ASSERT_FAILED_EVENT -> {
+                // Raised only when the graph has an ERROR (assertions are then summarised): the process stops here.
+                if (ti == null) {
+                    return;
+                }
+                String message = String.valueOf(ps.get("message"));
+                String actual = "ERROR(" + message + ")";
+                JsonObject e = expect(ti, "ERROR", actual);
+                if (e == null) {
+                    return;
+                }
+                if (!e.get("msg").getAsString().equals(message)) {
+                    record(ti, pos.get(ti), "message", text(e), actual);
+                    return;
+                }
+                ended.add(ti);
+                stoppedAtAssertion.add(ti);
+                advance(ti);
+            }
             case FINISH_EVENT -> {
                 if (ti == null || blocked.contains(ti)) {
                     // A blocked task counts as finished, and its FINISH_EVENT follows the block: not a graph event.
                     return;
                 }
-                boolean failed = Boolean.TRUE.equals(ps.get("failed"));
-                // A graph with ERROR is refused before the replay (JMC writes none), so a failure is a deviation.
-                terminal(ti, failed ? "ERROR" : "END", failed ? "ERROR(" + ps.get("failure") + ")" : "END");
+                if (ended.contains(ti)) {
+                    // The task stopped at its failed assertion, already matched against the graph's ERROR.
+                    return;
+                }
+                if (Boolean.TRUE.equals(ps.get("failed"))) {
+                    // A recorded ERROR is matched at the failed check itself (above); a process that fails otherwise
+                    // deviates, whatever the graph records here.
+                    JsonObject e = expected(ti);
+                    record(ti, pos.getOrDefault(ti, 0), "status", e == null ? "nothing" : text(e),
+                            "ERROR(" + ps.get("failure") + ")");
+                    return;
+                }
+                terminal(ti, "END", "END");
             }
             default -> {
                 // Not a graph event.
             }
         }
+    }
+
+    /**
+     * Whether a stored graph has an {@code ERROR} event: a process that stopped at a failed assertion.
+     *
+     * @param threads the graph's {@code threads}
+     * @return {@code true} if some thread has an {@code ERROR} event
+     */
+    public static boolean hasError(JsonArray threads) {
+        for (var t : threads) {
+            for (var e : t.getAsJsonObject().getAsJsonArray("events")) {
+                if (e.getAsJsonObject().get("e").getAsString().equals("ERROR")) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     /** The thread ends with {@code kind}: its recorded next event must be that terminal event. */

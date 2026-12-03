@@ -13,6 +13,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Turns a complete execution graph into its {@link Summary}, and writes the file header — the
@@ -57,6 +58,27 @@ public final class SummaryExporter {
             Map<Long, String> roleOfTask,
             Collection<String> visibleRoles,
             MpValueEncoder encoder) {
+        return summarize(g, roleOfTask, visibleRoles, encoder, Set.of());
+    }
+
+    /**
+     * As {@link #summarize(ExecutionGraph, Map, Collection, MpValueEncoder)}, where the tasks in
+     * {@code failedAssertion} stopped at a failed assertion: their status is {@code err}, and their words are their
+     * events before it.
+     *
+     * @param g the complete graph of one execution
+     * @param roleOfTask task id → role
+     * @param visibleRoles the visible roles
+     * @param encoder encodes payloads
+     * @param failedAssertion the tasks whose assertion failed
+     * @return the summary
+     */
+    public static Summary summarize(
+            ExecutionGraph g,
+            Map<Long, String> roleOfTask,
+            Collection<String> visibleRoles,
+            MpValueEncoder encoder,
+            Set<Long> failedAssertion) {
         List<String> roles = MpValueEncoder.sortedRoles(visibleRoles);
         Map<String, Long> taskOfRole = new HashMap<>();
         roleOfTask.forEach((task, role) -> {
@@ -76,7 +98,7 @@ public final class SummaryExporter {
         for (String r : roles) {
             long tid = taskOfRole.get(r);
             List<GraphEvent> events = g.thread(tid);
-            statuses.put(r, statusOf(events));
+            statuses.put(r, failedAssertion.contains(tid) ? "err" : statusOf(events));
             List<String> word = new ArrayList<>();
             List<EventKey> keys = new ArrayList<>();
             for (GraphEvent e : events) {

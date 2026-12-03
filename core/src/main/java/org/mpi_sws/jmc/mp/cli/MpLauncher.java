@@ -27,6 +27,7 @@ import org.mpi_sws.jmc.strategies.mp.MpRecordingStrategy;
 import org.mpi_sws.jmc.strategies.must.MustStrategy;
 import org.mpi_sws.jmc.strategies.must.split.SplitCoordinator;
 import org.mpi_sws.jmc.strategies.must.split.SplitWorker;
+import org.mpi_sws.jmc.util.FileUtil;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -80,7 +81,9 @@ import java.util.Set;
  * every distinct execution; {@code P2P} and {@code ASYN} only). {@code iterations}: default {@code 1000}; {@code 0}
  * with {@code must} means unbounded, until the exploration ends or the timeout. {@code seed}: default from the clock,
  * printed. {@code reportPath}: default {@code build/mp-launch/<program simple name>}; the checker deletes the plain
- * files in it at the start of the run, so give each run its own directory. {@code exportFile}: the summary file;
+ * files in it at the start of the run, so give each run its own directory. JMC marks every report directory it
+ * creates with a {@code .jmc-report} file and refuses (exit 2) a non-empty directory without it, unless
+ * {@code --wipe-report-dir} is given. {@code exportFile}: the summary file;
  * {@code -} or absent for none (under {@code must}: counting mode, any {@code Runnable}). {@code timeoutSeconds}:
  * default 600, applied to {@code must}. Named options may stand anywhere after the program.
  *
@@ -146,6 +149,17 @@ import java.util.Set;
  * refused input: a wrong argument count, an unknown option or strategy, a class that cannot be loaded or
  * constructed, a non-numeric or out-of-range number, a refused specification file, store or witness target, a
  * refused replay.
+ *
+ * <p><b>Failed assertions as {@code err}.</b> With {@code --assertions-as-err} ({@code must}; {@code mp-random} in the
+ * named form or with an export), a failed {@code JmcAssert.check} in a process other than main, outside a receive
+ * guard, stops that process only: its status is {@code err} and its last event {@code ERROR(<message>)} in witnesses
+ * and graph stores; the other processes run on, main's await of it returns, and exploration continues. The run prints
+ * {@code assertions: N execution(s) had a failed assertion}. Count and export then exit {@code 1} in both forms (the
+ * export is written); the online check keeps its verdict's status. A failure, refusal or output error takes
+ * precedence with its own status. An event the process raises after its failed check, an exception that replaces the
+ * failed check's error, or a failed check in main or in a guard fails the run as without the option. With
+ * {@code --split}, the root and every worker run with the option, and the count is summed over the committed
+ * segments (over the root and the committed items for a run that times out).
  *
  * <p>In both forms a refused specification file, a failed pairing check and a refused replay graph print the
  * refusal only; every other exit 2 (a usage error, a program that cannot be constructed, a refused store or
@@ -268,14 +282,46 @@ public final class MpLauncher {
         String witnessPath = null;
         Path graphsPath = null;
         Long graphsLimit = null;
+        // Keep only the graphs of summaries with a blocked process (needs --graphs).
+        boolean graphsBlockedOnly = false;
         boolean stopAtFirst = false;
+        boolean assertionsAsErr = false;
+        // Clean a non-empty report directory that JMC did not create (default: refuse it).
+        boolean wipeReportDir = false;
         Integer splitWorkers = null;
         Integer splitK = null;
+        // Recursive splitting under --split (τ default 64, D default 1: no re-split; each worker's level cache
+        // default 512 levels, 0 for none).
+        Integer splitTau = null;
+        Integer splitDepth = null;
+        Integer splitCache = null;
         Path workerDir = null;
         Integer workerId = null;
         List<String> positional = new ArrayList<>();
         for (int i = 0; i < rawArgs.length; i++) {
-            if (rawArgs[i].equals("--split") || rawArgs[i].equals("--k")) {
+            if (rawArgs[i].equals("--tau") || rawArgs[i].equals("--depth") || rawArgs[i].equals("--cache")) {
+                if (i + 1 >= rawArgs.length) {
+                    return usage(rawArgs[i] + " needs a number");
+                }
+                int value;
+                try {
+                    value = Integer.parseInt(rawArgs[i + 1]);
+                } catch (NumberFormatException e) {
+                    return usage(rawArgs[i] + " needs a number, not " + rawArgs[i + 1]);
+                }
+                int least = rawArgs[i].equals("--depth") ? 1 : 0;
+                if (value < least) {
+                    return usage(rawArgs[i] + " must be at least " + least + ", was " + value);
+                }
+                if (rawArgs[i].equals("--tau")) {
+                    splitTau = value;
+                } else if (rawArgs[i].equals("--depth")) {
+                    splitDepth = value;
+                } else {
+                    splitCache = value;
+                }
+                i++;
+            } else if (rawArgs[i].equals("--split") || rawArgs[i].equals("--k")) {
                 // The split options, like --spec, may stand anywhere after the program.
                 if (i + 1 >= rawArgs.length) {
                     return usage(rawArgs[i] + " needs a number");
@@ -306,11 +352,17 @@ public final class MpLauncher {
                     return usage("--worker needs a numeric worker id, not " + rawArgs[i + 2]);
                 }
                 i += 2;
+            } else if (rawArgs[i].equals("--graphs-blocked-only")) {
+                graphsBlockedOnly = true;
+            } else if (rawArgs[i].equals("--wipe-report-dir")) {
+                wipeReportDir = true;
             } else if (rawArgs[i].equals("--stop-at-first")) {
                 // The online check's bug-finder mode; without it the check runs in full mode.
                 stopAtFirst = true;
             } else if (rawArgs[i].equals("--no-pairing-check")) {
                 pairingCheck = false;
+            } else if (rawArgs[i].equals("--assertions-as-err")) {
+                assertionsAsErr = true;
             } else if (rawArgs[i].equals("--spec")) {
                 if (i + 1 >= rawArgs.length) {
                     return usage("--spec needs a file");
@@ -366,6 +418,13 @@ public final class MpLauncher {
         }
         if (graphsLimit != null && graphsPath == null) {
             return usage("--graphs-limit needs --graphs");
+        }
+        if (graphsBlockedOnly && graphsPath == null) {
+            return usage("--graphs-blocked-only needs --graphs");
+        }
+        if (graphsBlockedOnly && graphsLimit != null && splitWorkers != null) {
+            // Not supported: the combination has no test of its equality with the sequential store.
+            return usage("--graphs-blocked-only with --graphs-limit is not supported under --split");
         }
         if (graphsPath != null && workerDir != null) {
             return usage("--graphs is not a worker's option (a split run's workers write theirs as run.json says)");
@@ -439,6 +498,17 @@ public final class MpLauncher {
         }
         String reportPath =
                 args.length > 4 ? args[4] : "build/mp-launch/" + programClass.getSimpleName();
+        if (splitWorkers == null && workerDir == null) {
+            // A run in this JVM cleans its report directory at the start: refuse one JMC did not create (a split run
+            // only adds its run directory there and cleans nothing).
+            String refusal = FileUtil.reportPathRefusal(reportPath, wipeReportDir);
+            if (refusal != null) {
+                return usage(refusal);
+            }
+            // Marked now, before the graph store or any other output may write into it, so that the checker's own
+            // check later finds JMC's directory; its clean-up still runs once, in the checker.
+            FileUtil.markReportPath(reportPath);
+        }
         // "-" (or no sixth argument) means no export: under must, the counting mode.
         Path exportFile = args.length > 5 && !args[5].equals("-") ? Path.of(args[5]) : null;
         MpRecordingStrategy recorder = null;
@@ -545,6 +615,7 @@ public final class MpLauncher {
             try {
                 graphs = GraphStore.open(graphsPath, exportFile, graphsLimit == null ? Long.MAX_VALUE : graphsLimit,
                         identity);
+                graphs.blockedOnly = graphsBlockedOnly;
             } catch (IllegalArgumentException | IOException e) {
                 return usage("--graphs " + graphsPath + " refused: " + e.getMessage());
             }
@@ -555,6 +626,25 @@ public final class MpLauncher {
             st.graphs = graphs;
         }
 
+        if ((splitTau != null || splitDepth != null || splitCache != null) && splitWorkers == null
+                && workerDir == null) {
+            return usage("--tau, --depth and --cache need --split");
+        }
+        if (assertionsAsErr) {
+            if (mustStrategy == null && recorder == null && sampler == null) {
+                return usage("--assertions-as-err needs strategy must, or mp-random in the named form or with an"
+                        + " export, not " + strategy);
+            }
+            if (mustStrategy != null) {
+                mustStrategy.setAssertionsAsErr(true);
+            }
+            if (recorder != null) {
+                recorder.setAssertionsAsErr(true);
+            }
+            if (sampler != null) {
+                sampler.setAssertionsAsErr(true);
+            }
+        }
         if (splitWorkers != null || splitK != null || workerDir != null) {
             // The split run prints its own measurement block (the coordinator; a worker prints none).
             st.must = null;
@@ -571,6 +661,9 @@ public final class MpLauncher {
             if (splitK != null && splitWorkers == null) {
                 return usage("--k needs --split");
             }
+            if ((splitTau != null || splitDepth != null || splitCache != null) && splitWorkers == null) {
+                return usage("--tau, --depth and --cache need --split");
+            }
             if (workerDir != null) {
                 // The worker summarises when run.json says so (an export or an online check), with the
                 // program's roles; it loads the specification named in run.json, never one of its own.
@@ -582,7 +675,8 @@ public final class MpLauncher {
             st.summarises = mpProgram != null;
             return runSplit(st, args, rawArgs, watched, programClass, mpProgram, splitWorkers,
                     splitK == null ? 8 * splitWorkers : splitK, seed, reportPath, exportFile, timeoutSeconds, spec,
-                    graphs);
+                    graphs, splitTau == null ? 64 : splitTau, splitDepth == null ? 1 : splitDepth,
+                    splitCache == null ? SplitWorker.DEFAULT_CACHE : splitCache, assertionsAsErr);
         }
 
         System.out.println("program:    " + programClass.getName());
@@ -611,7 +705,8 @@ public final class MpLauncher {
                             .strategyType(strategy)
                             .numIterations(iterations)
                             .seed(seed)
-                            .reportPath(reportPath);
+                            .reportPath(reportPath)
+                            .wipeReportPath(wipeReportDir);
             if (recorder != null) {
                 MpRecordingStrategy r = recorder;
                 builder.strategyConstructor(c -> r);
@@ -666,6 +761,12 @@ public final class MpLauncher {
             System.out.println("graphs:     " + mustStrategy.distinctCompleteGraphs() + " distinct complete, "
                     + mustStrategy.distinctBlockedGraphs() + " distinct blocked; stack "
                     + (mustStrategy.exhausted() ? "exhausted" : "not exhausted"));
+        }
+        int assertionIterations = mustStrategy != null ? mustStrategy.assertionIterations()
+                : recorder != null ? recorder.assertionIterations()
+                : sampler != null ? sampler.assertionIterations() : 0;
+        if (assertionIterations > 0) {
+            System.out.println("assertions: " + assertionIterations + " execution(s) had a failed assertion");
         }
         if (spec != null) {
             if (mustStrategy.uncovered().isPresent()) {
@@ -789,6 +890,11 @@ public final class MpLauncher {
                     : recorder != null ? recorder.failureKind() : sampler != null ? sampler.failureKind() : null;
             return status(MpOutcome.ofFailure(kind, watched.seen()));
         }
+        if (verdict == null && assertionIterations > 0) {
+            // Count and export: an execution with a failed assertion is a violation (the export is written). The
+            // online check keeps its verdict's status.
+            return EXIT_VIOLATION;
+        }
         if (namedCommand == null) {
             return 0;
         }
@@ -843,6 +949,26 @@ public final class MpLauncher {
         private boolean finished;
         /** Whether this run created the assembly file (only then does {@link #abandon} remove it). */
         private boolean tmpOwned;
+
+        /** Keep only the graphs (and refusals) of summaries in which a process is blocked. */
+        boolean blockedOnly;
+
+        /** Whether a summary line has a blocked process (its {@code statuses} object holds {@code "blocked"}). */
+        private static boolean blocked(String line) {
+            try {
+                com.google.gson.JsonObject st = com.google.gson.JsonParser.parseString(line).getAsJsonObject()
+                        .getAsJsonObject("statuses");
+                for (Map.Entry<String, com.google.gson.JsonElement> e : st.entrySet()) {
+                    if (e.getValue().getAsString().equals("blocked")) {
+                        return true;
+                    }
+                }
+            } catch (RuntimeException e) {
+                // Not a summary line with statuses: kept, as without the filter.
+                return true;
+            }
+            return false;
+        }
 
         private GraphStore(Path path, Path part, java.io.BufferedWriter out, long limit, RunIdentity identity) {
             this.path = path;
@@ -929,6 +1055,9 @@ public final class MpLauncher {
 
         @Override
         public void graph(int iteration, String line, String threads) {
+            if (blockedOnly && !blocked(line)) {
+                return;
+            }
             try {
                 // One record per line; neither field holds a raw tab (JSON escapes it in strings).
                 out.write(Integer.toString(iteration));
@@ -945,6 +1074,9 @@ public final class MpLauncher {
 
         @Override
         public void refused(String line, String why) {
+            if (blockedOnly && !blocked(line)) {
+                return;
+            }
             refused.add(new String[] {line, why});
         }
 
@@ -1296,13 +1428,14 @@ public final class MpLauncher {
      * without the online fields; the {@code exported:} line names how many of the items were committed and which
      * were not. Any other abort exports nothing.
      *
-     * @return {@code 0} for a complete run, {@code 1} if it aborted (incomplete; exported only on a timeout)
+     * @return {@code 0} for a complete run, {@code 1} if it aborted (incomplete; exported only on a timeout) or if
+     *     an execution had a failed assertion (count and export; the online check keeps its verdict's status)
      */
     private static int runSplit(Measured st, String[] args, String[] rawArgs, Runnable program,
                                 Class<?> programClass,
                                 MpProgram mpProgram, int workers, int k, long seed, String reportPath,
                                 Path exportFile, long timeoutSeconds, SpecificationFile.Loaded spec,
-                                GraphStore graphs) {
+                                GraphStore graphs, int tau, int depth, int cache, boolean assertionsAsErr) {
         String identity = args[0] + (mpProgram == null ? "" : "|" + mpProgram.model());
         Path runDir = Path.of(reportPath, "split-" + java.util.UUID.randomUUID());
         List<String> jvmOptions = java.lang.management.ManagementFactory.getRuntimeMXBean().getInputArguments();
@@ -1347,13 +1480,15 @@ public final class MpLauncher {
                         cmd.add(Integer.toString(id));
                         return cmd;
                     }, false, Process::isAlive, spec, mpProgram == null ? null : mpProgram.payloadNameableRoles(),
-                    graphs == null ? null : graphs.limit()));
+                    graphs == null ? null : graphs.limit(), assertionsAsErr), tau, depth, cache);
         } catch (IOException e) {
             System.out.println("FAILED:     cannot prepare " + runDir + ": " + e);
             return namedCommand == null ? 1 : EXIT_REFUSED;
         }
         double elapsedSeconds = (System.nanoTime() - startNanos) / 1e9;
         System.out.println("split:      K " + k + ", W " + workers + ", R " + result.r() + ", N " + result.n()
+                + (depth > 1 ? ", tau " + tau + ", D " + depth + ", committed segments " + result.addresses().size()
+                        + " (deepest " + deepest(result.addresses()) + ")" : "")
                 + (result.split() ? "" : " (no split: the root exhausted the stack)") + "; run directory " + runDir);
         if (result.failure() != null) {
             if (graphs != null) {
@@ -1374,13 +1509,25 @@ public final class MpLauncher {
                 }
                 partialNanos = System.nanoTime() - exportStart;
             }
+            if (result.timedOut() && exportFile == null) {
+                printPartialCount(result, runDir);
+            }
             printSplitMeasurements(st, result, partialNanos, partialFailed);
+            if (result.assertionIterations() > 0) {
+                // A timed-out run: over the root and the committed items.
+                System.out.println("assertions: " + result.assertionIterations()
+                        + " execution(s) had a failed assertion");
+            }
             System.out.println("FAILED:     incomplete: " + result.failure());
             if (partialFailed) {
                 // As for a complete export that cannot be written: the output is refused.
                 return namedCommand == null ? 1 : EXIT_REFUSED;
             }
             if (namedCommand != null && result.online() != null && result.online().miss()) {
+                return EXIT_VIOLATION;
+            }
+            if (spec == null && result.timedOut() && result.assertionIterations() > 0) {
+                // As a sequential run that times out: count and export exit 1 with a failed assertion.
                 return EXIT_VIOLATION;
             }
             return namedCommand == null ? 1 : status(result.outcome());
@@ -1394,6 +1541,9 @@ public final class MpLauncher {
         System.out.println("observed:   " + (program instanceof MainWatch w ? w.body() : program));
         System.out.println("graphs:     " + result.distinctComplete() + " distinct complete, "
                 + result.distinctBlocked() + " distinct blocked; stack exhausted");
+        if (result.assertionIterations() > 0) {
+            System.out.println("assertions: " + result.assertionIterations() + " execution(s) had a failed assertion");
+        }
         printSplitOnline(result);
         long exportNanos = 0;
         if (exportFile != null) {
@@ -1441,6 +1591,11 @@ public final class MpLauncher {
         if (namedCommand != null && result.online() != null && result.online().miss()) {
             return EXIT_VIOLATION;
         }
+        if (spec == null && result.assertionIterations() > 0) {
+            // Count and export: an execution with a failed assertion is a violation (the export is written). The
+            // online check keeps its verdict's status.
+            return EXIT_VIOLATION;
+        }
         return 0;
     }
 
@@ -1467,9 +1622,59 @@ public final class MpLauncher {
                 missing.add(j);
             }
         }
+        boolean deeper = result.addresses().stream().anyMatch(a -> a.contains("."))
+                || result.uncommitted().stream().anyMatch(a -> a.contains("."));
+        if (deeper) {
+            // Every created address, dot-joined; a re-split item counts its prefix and its children.
+            int created = result.addresses().size() + result.uncommitted().size();
+            System.out.println("exported:   " + result.ran() + " iterations as " + body.size()
+                    + " distinct summaries (aborted, " + result.addresses().size() + " of " + created
+                    + " addresses committed, addresses not committed: " + result.uncommitted() + ") to " + exportFile);
+            return;
+        }
         System.out.println("exported:   " + result.ran() + " iterations as " + body.size()
                 + " distinct summaries (aborted, " + result.itemIterations().size() + " of " + result.n()
                 + " items committed, items not committed: " + missing + ") to " + exportFile);
+    }
+
+    /**
+     * For a counting split run that reached its deadline, what is known so far. {@code partial:} the iterations and
+     * distinct graphs of the root and the committed items (exact over those segments), and the items not committed.
+     * {@code in flight:} the iterations already counted in the workers' unfinished items (their part files); they
+     * are neither committed nor deduplicated, so they bound nothing.
+     */
+    static void printPartialCount(SplitCoordinator.Result result, Path runDir) {
+        List<Integer> missing = new ArrayList<>();
+        for (int j = 0; j < result.n(); j++) {
+            if (!result.itemIterations().containsKey(j)) {
+                missing.add(j);
+            }
+        }
+        System.out.println("partial:    " + result.itemIterations().size() + " of " + result.n() + " items committed: "
+                + result.ran() + " iterations (" + result.blockedIterations() + " blocked), "
+                + result.distinctComplete() + " distinct complete and " + result.distinctBlocked()
+                + " distinct blocked over the root and the committed items; items not committed: " + missing);
+        long inFlight = 0;
+        int parts = 0;
+        try (java.util.stream.Stream<Path> files = Files.list(runDir)) {
+            for (Path f : (Iterable<Path>) files::iterator) {
+                String name = f.getFileName().toString();
+                if (name.startsWith("outcomes-w") && name.endsWith(".part")) {
+                    try (java.util.stream.Stream<String> lines = Files.lines(f, StandardCharsets.UTF_8)) {
+                        long c = lines.count();
+                        if (c > 0) {
+                            inFlight += c;
+                            parts++;
+                        }
+                    }
+                }
+            }
+        } catch (IOException | java.io.UncheckedIOException e) {
+            System.out.println("in flight:  unknown (" + e + ")");
+            return;
+        }
+        System.out.println("in flight:  " + inFlight + " iterations in " + parts + " unfinished item(s), counted by the"
+                + " workers so far; not committed, not deduplicated");
     }
 
     /**
@@ -1478,11 +1683,29 @@ public final class MpLauncher {
      * sequential: 0 for the root, then {@code R} plus the iterations of the items before. Without a split the
      * root's part is the whole run.
      */
+    /** The depth of the deepest dot-joined address, 0 for none. */
+    private static int deepest(List<String> addresses) {
+        int d = 0;
+        for (String a : addresses) {
+            d = Math.max(d, a.split("\\.").length);
+        }
+        return d;
+    }
+
     private static void mergeGraphs(GraphStore graphs, Path runDir, SplitCoordinator.Result result)
             throws IOException {
         List<Path> parts = new ArrayList<>(List.of(runDir.resolve(SplitCoordinator.ROOT_GRAPHS)));
         List<Integer> offsets = new ArrayList<>(List.of(0));
-        if (result.split()) {
+        if (result.split() && result.addresses().stream().anyMatch(a -> a.contains("."))) {
+            // The committed segments in the sequential pre-order, each a re-split item's prefix or a leaf.
+            int offset = result.r();
+            for (String a : result.addresses()) {
+                com.google.gson.JsonObject env = SplitCoordinator.readJson(runDir.resolve("item-" + a + ".json"));
+                parts.add(runDir.resolve(SplitCoordinator.itemGraphs(a, env.get("attempt").getAsInt())));
+                offsets.add(offset);
+                offset += env.get("iterations").getAsInt();
+            }
+        } else if (result.split()) {
             int offset = result.r();
             for (int j = result.n() - 1; j >= 0; j--) {
                 int attempt = SplitCoordinator.readJson(runDir.resolve("item-" + j + ".json")).get("attempt")
@@ -1624,6 +1847,9 @@ public final class MpLauncher {
 
         JsonArray threads = g.getAsJsonArray("threads");
         GraphReplayStrategy replay = new GraphReplayStrategy(threads, 1L, "build/test-results/jmc-replay");
+        // A graph with a process stopped at a failed assertion replays with assertions summarised, so that the
+        // replayed process must fail the same check at the same point, and its awaiter goes on.
+        replay.setAssertionsAsErr(GraphReplayStrategy.hasError(threads));
         String failure = null;
         try {
             JmcCheckerConfiguration config = new JmcCheckerConfiguration.Builder()
@@ -1631,6 +1857,8 @@ public final class MpLauncher {
                     .numIterations(1)
                     .seed(1L)
                     .reportPath("build/test-results/jmc-replay")
+                    // JMC's own fixed scratch directory: cleaned as before, and marked.
+                    .wipeReportPath(true)
                     .strategyConstructor(c -> replay)
                     .build();
             new JmcModelChecker(config).check(new JmcFunctionalTestTarget(programClass.getName(),
@@ -1707,8 +1935,9 @@ public final class MpLauncher {
      * hold: the keys and their order at the top level, in {@code run}, in {@code source}, in each thread and in each
      * event (no unknown key), and their types; thread 0 is a non-daemon {@code main}; each visible name occurs once; a
      * thread's events begin with {@code BEGIN}, end with {@code END}, {@code BLK} or {@code ERROR} and have none of the
-     * three elsewhere; every thread but main is created exactly once, by another thread, and every {@code TJOIN}
-     * names a created thread that ended with {@code END}; every {@code rf} names a {@code SEND} to the receiving
+     * three elsewhere, {@code ERROR} only for a thread other than main (a process stopped at a summarised assertion);
+     * every thread but main is created exactly once, by another thread, and every {@code TJOIN} names a created thread
+     * that ended with {@code END}, or with {@code ERROR} (main's await of a stopped process returns); every {@code rf} names a {@code SEND} to the receiving
      * thread, at most once, and {@code rf = null} only for a {@code try} receive; {@code NONDET} has {@code n >= 2},
      * {@code 0 <= i < n} and no {@code lo} (a JMC file); an opaque value never in a send a visible thread performs or
      * reads; names without control characters or line separators; the export's model, visible and header roles;
@@ -1958,11 +2187,12 @@ public final class MpLauncher {
                 if (!shape) {
                     return "(" + t + ", " + k + ") is not a well-formed event of format 1 (a JMC file has no lo)";
                 }
-                if (kind.equals("ERROR")) {
-                    return "(" + t + ", " + k + ") is an ERROR event, which a JMC graph never has";
+                if (kind.equals("ERROR") && t == 0) {
+                    // Only a process other than main can stop at a failed assertion (--assertions-as-err).
+                    return "(" + t + ", " + k + ") is an ERROR event of main, which a JMC graph never has";
                 }
                 boolean last = k == ev.size() - 1;
-                boolean terminal = kind.equals("END") || kind.equals("BLK");
+                boolean terminal = kind.equals("END") || kind.equals("BLK") || kind.equals("ERROR");
                 if ((k == 0) != kind.equals("BEGIN") || last != terminal) {
                     return "(" + t + ", " + k + ") " + kind + " is out of place";
                 }
@@ -2049,7 +2279,8 @@ public final class MpLauncher {
                 String kind = kinds.get(t).get(k);
                 if (kind.equals("TJOIN")) {
                     int c = e.get("child").getAsInt();
-                    if (c <= 0 || c >= n || c == t || !kinds.get(c).get(kinds.get(c).size() - 1).equals("END")) {
+                    String end = c <= 0 || c >= n ? null : kinds.get(c).get(kinds.get(c).size() - 1);
+                    if (c == t || !("END".equals(end) || "ERROR".equals(end))) {
                         return "(" + t + ", " + k + ") joins thread " + c
                                 + ", which is not a created thread that ended";
                     }

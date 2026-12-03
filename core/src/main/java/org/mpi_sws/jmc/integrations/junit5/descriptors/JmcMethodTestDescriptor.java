@@ -137,7 +137,9 @@ public class JmcMethodTestDescriptor extends AbstractTestDescriptor
         }
         testMethod.setAccessible(true);
 
-        JmcCheckerConfiguration.Builder configBuilder = new JmcCheckerConfiguration.Builder();
+        // A test's report directory is the test framework's own, with or without a configuration annotation: cleaned
+        // as before, and marked.
+        JmcCheckerConfiguration.Builder configBuilder = new JmcCheckerConfiguration.Builder().wipeReportPath(true);
         if (testMethod.getAnnotation(JmcCheckConfiguration.class) != null) {
             // Method has JmcCheckConfiguration annotation use that
             JmcCheckConfiguration annotation =

@@ -196,7 +196,7 @@ class P3OnlineTest {
         assertNull(c.commit());
         assertEquals(Set.of(P3Commit.D, P3Commit.A), c.complete);
         assertEquals(Set.of(P3Commit.B), c.blocked);
-        JsonObject kept = c.committed.get(3);
+        JsonObject kept = c.committed.get(List.of(3));
         assertNotNull(kept);
         assertFalse(kept.has("outcomes"));
         assertEquals(JsonParser.parseString(NO_MISS), kept.get("online"));

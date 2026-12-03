@@ -53,6 +53,9 @@ public class JmcCheckerConfiguration {
     /** Directory where reports and artifacts are written. */
     private String reportPath;
 
+    /** Whether a non-empty report directory that JMC did not create is cleaned anyway (else it is refused). */
+    private boolean wipeReportPath;
+
     /** Wall-clock timeout for the run, or {@code null} for no timeout. */
     private Duration timeout;
 
@@ -79,6 +82,15 @@ public class JmcCheckerConfiguration {
      */
     public String getReportPath() {
         return reportPath;
+    }
+
+    /**
+     * Returns whether a non-empty report directory without JMC's marker is cleaned anyway.
+     *
+     * @return {@code true} to clean it, {@code false} to refuse it
+     */
+    public boolean getWipeReportPath() {
+        return wipeReportPath;
     }
 
     /**
@@ -254,6 +266,8 @@ public class JmcCheckerConfiguration {
                 .solver(annotation.solver())
                 .debug(annotation.debug())
                 .reportPath(annotation.reportPath())
+                // A test's report directory is the test framework's own: cleaned as before, and marked.
+                .wipeReportPath(true)
                 .seed(annotation.seed())
                 .budget(annotation.budget())
                 .bugDepth(annotation.bugDepth())
@@ -288,6 +302,13 @@ public class JmcCheckerConfiguration {
 
         /** See {@link JmcCheckerConfiguration#reportPath}. */
         private String reportPath;
+
+        /**
+         * See {@link JmcCheckerConfiguration#getWipeReportPath}. A program that builds a configuration itself keeps
+         * the clean-up it always had (default {@code true}); the command-line launcher sets it from
+         * {@code --wipe-report-dir}, so a user's directory is refused unless asked.
+         */
+        private boolean wipeReportPath = true;
 
         /** See {@link JmcCheckerConfiguration#timeout}. */
         private Duration timeout;
@@ -380,6 +401,17 @@ public class JmcCheckerConfiguration {
          */
         public Builder reportPath(String bugsPath) {
             this.reportPath = bugsPath;
+            return this;
+        }
+
+        /**
+         * @param wipe whether a non-empty report directory without JMC's marker is cleaned anyway (default
+         *     {@code true}, the clean-up a program building its own configuration always had; {@code false} refuses
+         *     such a directory, as the command-line launcher does unless {@code --wipe-report-dir} is given)
+         * @return this builder
+         */
+        public Builder wipeReportPath(boolean wipe) {
+            this.wipeReportPath = wipe;
             return this;
         }
 
@@ -477,6 +509,7 @@ public class JmcCheckerConfiguration {
             config.strategyConstructor = strategyConstructor;
             config.debug = debug;
             config.reportPath = reportPath;
+            config.wipeReportPath = wipeReportPath;
             config.solver = solver;
             config.seed = seed;
             config.budget = budget;

@@ -12,14 +12,14 @@ import org.junit.jupiter.api.Test;
 /**
  * A split worker that fails logs the whole stack trace, not only the error's text, so that the failing frame is
  * known. Row A3Lock:fifo,3,1 at K 1, W 2 ({@link SplitItemMemoryTest}); fault {@code oom:3:0}: the worker that runs
- * item 3, attempt 0, throws an {@link OutOfMemoryError} from {@code SplitWorker.segmentDone} at the item's end, and
+ * item 3, attempt 0, throws an {@link OutOfMemoryError} from {@code SplitWorker.publish} at the item's end, and
  * the item is retried once.
  *
  * <p>Expected in that worker's log ({@code worker-<id>.log}, the worker named by the set-aside marker
  * {@code retried-fail-3.0.json}): the reason line {@code worker <id>: java.lang.OutOfMemoryError: injected out of
  * memory in item 3}, then the trace: the error's line (or its {@code Caused by:} line, if the checker wrapped it)
  * followed by the frame line
- * {@code \tat org.mpi_sws.jmc.strategies.must.split.SplitWorker.segmentDone(SplitWorker.java:<line>)}.
+ * {@code \tat org.mpi_sws.jmc.strategies.must.split.SplitWorker.publish(SplitWorker.java:<line>)}.
  */
 class SplitWorkerTraceTest {
 
@@ -36,7 +36,7 @@ class SplitWorkerTraceTest {
         assertTrue(log.contains("worker " + worker + ": " + error), log);
         // The error's own line (or its "Caused by:" line, if the checker wrapped it), then its throwing frame.
         assertTrue(java.util.regex.Pattern.compile("(?m)^(Caused by: )?" + java.util.regex.Pattern.quote(error)
-                + "\\R\\tat org\\.mpi_sws\\.jmc\\.strategies\\.must\\.split\\.SplitWorker\\.segmentDone"
+                + "\\R\\tat org\\.mpi_sws\\.jmc\\.strategies\\.must\\.split\\.SplitWorker\\.publish"
                 + "\\(SplitWorker\\.java:\\d+\\)$").matcher(log).find(), "no trace with the throwing frame:\n" + log);
     }
 }

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <Configuration status="INFO">
     <Appenders>
-        <Console name="CONSOLE" level="INFO">
+        <Console name="CONSOLE">
             <PatternLayout pattern="%d [%t] %5p %c{1.} - %m%n"/>
         </Console>
     </Appenders>
