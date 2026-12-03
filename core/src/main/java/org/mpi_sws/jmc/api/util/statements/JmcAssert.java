@@ -47,9 +47,9 @@ public class JmcAssert {
 
     /**
      * Hands a failed check to the message-passing runtime, which summarises it as the failing process's status when
-     * the run's strategy does. {@link MpThread} is touched only then: a shared-memory run never loads it, so its
-     * class initialisation (which can fail, e.g. with {@link MpThread#VIRTUAL_THREADS_PROPERTY} set on a JDK without
-     * virtual threads) cannot replace the {@link AssertionError}.
+     * the run's strategy does. {@link MpThread} is touched only then: under a shared-memory strategy this call does not
+     * initialise it, so its class initialisation (which can fail, e.g. with {@link MpThread#VIRTUAL_THREADS_PROPERTY}
+     * set on a JDK without virtual threads) cannot replace the {@link AssertionError}.
      *
      * @param error the error about to be thrown
      */

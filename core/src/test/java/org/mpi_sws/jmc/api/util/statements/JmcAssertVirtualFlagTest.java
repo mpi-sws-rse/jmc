@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
@@ -24,17 +25,17 @@ class JmcAssertVirtualFlagTest {
     void failedCheck_throwsItsAssertion_withTheVirtualFlagOnAJdkWithout() throws Exception {
         Assumptions.assumeTrue(Runtime.version().feature() < 21, "this JDK has virtual threads");
         String javaBin = Path.of(System.getProperty("java.home"), "bin", "java").toString();
+        Path log = Files.createTempFile("jmc-assert-flag", ".out");
         Process child = new ProcessBuilder(javaBin, "-D" + MpThread.VIRTUAL_THREADS_PROPERTY + "=true", "-cp",
                 System.getProperty("java.class.path"), FailACheck.class.getName())
-                .redirectErrorStream(true).start();
-        String out;
+                .redirectErrorStream(true).redirectOutput(log.toFile()).start();
         try {
             child.getOutputStream().close();
-            out = new String(child.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
             assertTrue(child.waitFor(60, TimeUnit.SECONDS), "the child JVM must end within 60 s");
         } finally {
             child.destroyForcibly();
         }
+        String out = Files.readString(log, StandardCharsets.UTF_8);
         List<String> result = out.lines().filter(l -> l.startsWith("thrown: ")).toList();
         assertEquals(List.of("thrown: java.lang.AssertionError: the check failed"), result, out);
     }

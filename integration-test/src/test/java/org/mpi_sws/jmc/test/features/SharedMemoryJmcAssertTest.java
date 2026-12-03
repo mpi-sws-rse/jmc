@@ -56,8 +56,8 @@ public class SharedMemoryJmcAssertTest {
     /**
      * The configuration of a run.
      *
-     * @param iterations the cap on explored executions; trust ends when every interleaving is explored, far below
-     *     {@link #EXHAUSTIVE}
+     * @param iterations the cap on explored executions; when nothing fails, trust ends once every interleaving is
+     *     explored, far below {@link #EXHAUSTIVE}
      */
     private static JmcCheckerConfiguration config(String strategy, int iterations) throws Exception {
         return new JmcCheckerConfiguration.Builder()
@@ -105,7 +105,7 @@ public class SharedMemoryJmcAssertTest {
         assertIsTheCheck(failure("trust", 1, () -> JmcAssert.check(false, LOST)));
     }
 
-    /** Trust explores every interleaving (it ends before the cap), so the lost update is found. */
+    /** Trust's exploration reaches the lost update before the cap and stops there. */
     @Test
     void lostUpdate_isReportedAsTheCheck_underTrust() throws Exception {
         assertIsTheCheck(failure("trust", EXHAUSTIVE, SharedMemoryJmcAssertTest::checkInMain));
@@ -151,6 +151,7 @@ public class SharedMemoryJmcAssertTest {
             }
         }));
         assertTrue(runs[0] >= 1, "at least one execution explored");
+        assertTrue(report.getTotalIterations() < EXHAUSTIVE, "trust ended by exhaustion, not at the cap");
         assertEquals(runs[0], report.getTotalIterations(), "every explored execution completed");
     }
 
@@ -171,6 +172,7 @@ public class SharedMemoryJmcAssertTest {
             }
         }));
         assertEquals(Set.of(1, 2), outcomes, "both the lost and the kept update are explored");
+        assertTrue(report.getTotalIterations() < EXHAUSTIVE, "trust ended by exhaustion, not at the cap");
         assertEquals(runs[0], report.getTotalIterations(), "every explored execution completed");
     }
 }
