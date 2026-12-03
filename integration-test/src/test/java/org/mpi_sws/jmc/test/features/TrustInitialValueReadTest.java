@@ -25,6 +25,7 @@ public class TrustInitialValueReadTest {
 
     static final class Cell {
         int x;
+        int y;
     }
 
     private static JmcCheckerConfiguration config() throws Exception {
@@ -87,5 +88,33 @@ public class TrustInitialValueReadTest {
                 }));
         assertEquals(Set.of(0, 1, 2), seen, "values the reader saw");
         assertEquals(6, report.getTotalIterations(), "2 coherence orders x 3 read sources");
+    }
+
+    /**
+     * Initial-value reads of two locations: the writer (started first) writes x then y, the reader reads y then x.
+     * Under sequential consistency the reader sees (y, x) = (0, 0), (0, 1) or (1, 1), never (1, 0); three executions.
+     */
+    @Test
+    void twoLocations_readerSeesEverySequentiallyConsistentPair() throws Exception {
+        Set<String> seen = new TreeSet<>();
+        JmcModelCheckerReport report = new JmcModelChecker(config()).check(
+                new JmcFunctionalTestTarget("init-read-2loc", () -> {
+                    Cell c = new Cell();
+                    int[] r = {-1, -1};
+                    Thread writer = new Thread(() -> {
+                        c.x = 1;
+                        c.y = 1;
+                    });
+                    Thread reader = new Thread(() -> {
+                        r[0] = c.y;
+                        r[1] = c.x;
+                    });
+                    writer.start();
+                    reader.start();
+                    joinAll(writer, reader);
+                    seen.add(r[0] + "," + r[1]);
+                }));
+        assertEquals(Set.of("0,0", "0,1", "1,1"), seen, "(y, x) pairs the reader saw");
+        assertEquals(3, report.getTotalIterations(), "one execution per pair");
     }
 }
