@@ -1412,9 +1412,6 @@ public class ExecutionGraph {
 
                 for (int i = 0; i < writes.size() - 1; i++) {
                     ExecutionGraphNode write = writes.get(i);
-                    if (write.getEvent().isInit()) {
-                        continue;
-                    }
                     List<Event.Key> reads = write.getSuccessors(Relation.ReadsFrom);
                     if (reads.isEmpty()) {
                         // No reads from this write, continue
@@ -1426,6 +1423,15 @@ public class ExecutionGraph {
                     }
                     ExecutionGraphNode nextWrite = writes.get(i + 1);
                     for (ExecutionGraphNode read : readNodes) {
+                        // The initial event heads every location's coherence list (the thread location's
+                        // too) and its rf successors are the reads of the initial value of every
+                        // location: only those of this location precede this location's first write.
+                        // Without these edges the topological order may place the first write before
+                        // a read of the initial value, and the replay would then not be this graph.
+                        if (write.getEvent().isInit()
+                                && !Objects.equals(read.getEvent().getLocation(), writeEntry.getKey())) {
+                            continue;
+                        }
                         read.addEdge(nextWrite, Relation.FR);
                     }
                 }
