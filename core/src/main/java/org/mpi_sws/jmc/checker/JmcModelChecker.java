@@ -138,7 +138,21 @@ public class JmcModelChecker {
                         throw e;
                     }
                 } finally {
-                    JmcRuntime.resetIteration(iteration);
+                    try {
+                        JmcRuntime.resetIteration(iteration);
+                    } catch (RuntimeException resetFailure) {
+                        // A failed iteration is already on its way out with its own exception (an
+                        // assertion, a halt): a failure of the reset, such as a debug-mode
+                        // consistency check that requires every task to end with a finish event,
+                        // which a thread stopped by that failure has not, must not replace it.
+                        if (successfulIteration) {
+                            throw resetFailure;
+                        }
+                        LOGGER.warn(
+                                "Iteration {} failed; the reset after it also failed, not reported in its place: {}",
+                                iteration,
+                                resetFailure.getMessage());
+                    }
                     if (iteration % 50000 == 0) {
                         LOGGER.info("Completed {} iterations", iteration);
                         System.gc();
