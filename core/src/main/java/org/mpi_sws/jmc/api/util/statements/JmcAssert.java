@@ -3,6 +3,7 @@ package org.mpi_sws.jmc.api.util.statements;
 import org.mpi_sws.jmc.api.mp.MpThread;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
+import org.mpi_sws.jmc.strategies.mp.AssertionSummariser;
 import org.mpi_sws.jmc.api.symbolic.bool.JmcBooleanFormula;
 
 /**
@@ -24,7 +25,7 @@ public class JmcAssert {
     public static void check(boolean condition) {
         if (!condition) {
             AssertionError e = new AssertionError("Assertion failed");
-            MpThread.reportAssertion(e);
+            reportToMessagePassing(e);
             throw e;
         }
     }
@@ -39,8 +40,22 @@ public class JmcAssert {
     public static void check(boolean condition, String message) {
         if (!condition) {
             AssertionError e = new AssertionError(message);
-            MpThread.reportAssertion(e);
+            reportToMessagePassing(e);
             throw e;
+        }
+    }
+
+    /**
+     * Hands a failed check to the message-passing runtime, which summarises it as the failing process's status when
+     * the run's strategy does. {@link MpThread} is touched only then: under a shared-memory strategy this call does not
+     * initialise it, so its class initialisation (which can fail, e.g. with {@link MpThread#VIRTUAL_THREADS_PROPERTY}
+     * set on a JDK without virtual threads) cannot replace the {@link AssertionError}.
+     *
+     * @param error the error about to be thrown
+     */
+    private static void reportToMessagePassing(AssertionError error) {
+        if (JmcRuntime.strategy() instanceof AssertionSummariser s && s.summarisesAssertions()) {
+            MpThread.reportAssertion(error);
         }
     }
 
