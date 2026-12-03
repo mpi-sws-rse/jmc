@@ -27,6 +27,7 @@ import org.mpi_sws.jmc.strategies.mp.MpRecordingStrategy;
 import org.mpi_sws.jmc.strategies.must.MustStrategy;
 import org.mpi_sws.jmc.strategies.must.split.SplitCoordinator;
 import org.mpi_sws.jmc.strategies.must.split.SplitWorker;
+import org.mpi_sws.jmc.util.FileUtil;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -80,7 +81,9 @@ import java.util.Set;
  * every distinct execution; {@code P2P} and {@code ASYN} only). {@code iterations}: default {@code 1000}; {@code 0}
  * with {@code must} means unbounded, until the exploration ends or the timeout. {@code seed}: default from the clock,
  * printed. {@code reportPath}: default {@code build/mp-launch/<program simple name>}; the checker deletes the plain
- * files in it at the start of the run, so give each run its own directory. {@code exportFile}: the summary file;
+ * files in it at the start of the run, so give each run its own directory. JMC marks every report directory it
+ * creates with a {@code .jmc-report} file and refuses (exit 2) a non-empty directory without it, unless
+ * {@code --wipe-report-dir} is given. {@code exportFile}: the summary file;
  * {@code -} or absent for none (under {@code must}: counting mode, any {@code Runnable}). {@code timeoutSeconds}:
  * default 600, applied to {@code must}. Named options may stand anywhere after the program.
  *
@@ -279,8 +282,12 @@ public final class MpLauncher {
         String witnessPath = null;
         Path graphsPath = null;
         Long graphsLimit = null;
+        // Keep only the graphs of summaries with a blocked process (needs --graphs).
+        boolean graphsBlockedOnly = false;
         boolean stopAtFirst = false;
         boolean assertionsAsErr = false;
+        // Clean a non-empty report directory that JMC did not create (default: refuse it).
+        boolean wipeReportDir = false;
         Integer splitWorkers = null;
         Integer splitK = null;
         // Recursive splitting under --split (τ default 64, D default 1: no re-split; each worker's level cache
@@ -345,6 +352,10 @@ public final class MpLauncher {
                     return usage("--worker needs a numeric worker id, not " + rawArgs[i + 2]);
                 }
                 i += 2;
+            } else if (rawArgs[i].equals("--graphs-blocked-only")) {
+                graphsBlockedOnly = true;
+            } else if (rawArgs[i].equals("--wipe-report-dir")) {
+                wipeReportDir = true;
             } else if (rawArgs[i].equals("--stop-at-first")) {
                 // The online check's bug-finder mode; without it the check runs in full mode.
                 stopAtFirst = true;
@@ -407,6 +418,13 @@ public final class MpLauncher {
         }
         if (graphsLimit != null && graphsPath == null) {
             return usage("--graphs-limit needs --graphs");
+        }
+        if (graphsBlockedOnly && graphsPath == null) {
+            return usage("--graphs-blocked-only needs --graphs");
+        }
+        if (graphsBlockedOnly && graphsLimit != null && splitWorkers != null) {
+            // Not supported: the combination has no test of its equality with the sequential store.
+            return usage("--graphs-blocked-only with --graphs-limit is not supported under --split");
         }
         if (graphsPath != null && workerDir != null) {
             return usage("--graphs is not a worker's option (a split run's workers write theirs as run.json says)");
@@ -480,6 +498,17 @@ public final class MpLauncher {
         }
         String reportPath =
                 args.length > 4 ? args[4] : "build/mp-launch/" + programClass.getSimpleName();
+        if (splitWorkers == null && workerDir == null) {
+            // A run in this JVM cleans its report directory at the start: refuse one JMC did not create (a split run
+            // only adds its run directory there and cleans nothing).
+            String refusal = FileUtil.reportPathRefusal(reportPath, wipeReportDir);
+            if (refusal != null) {
+                return usage(refusal);
+            }
+            // Marked now, before the graph store or any other output may write into it, so that the checker's own
+            // check later finds JMC's directory; its clean-up still runs once, in the checker.
+            FileUtil.markReportPath(reportPath);
+        }
         // "-" (or no sixth argument) means no export: under must, the counting mode.
         Path exportFile = args.length > 5 && !args[5].equals("-") ? Path.of(args[5]) : null;
         MpRecordingStrategy recorder = null;
@@ -586,6 +615,7 @@ public final class MpLauncher {
             try {
                 graphs = GraphStore.open(graphsPath, exportFile, graphsLimit == null ? Long.MAX_VALUE : graphsLimit,
                         identity);
+                graphs.blockedOnly = graphsBlockedOnly;
             } catch (IllegalArgumentException | IOException e) {
                 return usage("--graphs " + graphsPath + " refused: " + e.getMessage());
             }
@@ -675,7 +705,8 @@ public final class MpLauncher {
                             .strategyType(strategy)
                             .numIterations(iterations)
                             .seed(seed)
-                            .reportPath(reportPath);
+                            .reportPath(reportPath)
+                            .wipeReportPath(wipeReportDir);
             if (recorder != null) {
                 MpRecordingStrategy r = recorder;
                 builder.strategyConstructor(c -> r);
@@ -919,6 +950,26 @@ public final class MpLauncher {
         /** Whether this run created the assembly file (only then does {@link #abandon} remove it). */
         private boolean tmpOwned;
 
+        /** Keep only the graphs (and refusals) of summaries in which a process is blocked. */
+        boolean blockedOnly;
+
+        /** Whether a summary line has a blocked process (its {@code statuses} object holds {@code "blocked"}). */
+        private static boolean blocked(String line) {
+            try {
+                com.google.gson.JsonObject st = com.google.gson.JsonParser.parseString(line).getAsJsonObject()
+                        .getAsJsonObject("statuses");
+                for (Map.Entry<String, com.google.gson.JsonElement> e : st.entrySet()) {
+                    if (e.getValue().getAsString().equals("blocked")) {
+                        return true;
+                    }
+                }
+            } catch (RuntimeException e) {
+                // Not a summary line with statuses: kept, as without the filter.
+                return true;
+            }
+            return false;
+        }
+
         private GraphStore(Path path, Path part, java.io.BufferedWriter out, long limit, RunIdentity identity) {
             this.path = path;
             this.part = part;
@@ -1004,6 +1055,9 @@ public final class MpLauncher {
 
         @Override
         public void graph(int iteration, String line, String threads) {
+            if (blockedOnly && !blocked(line)) {
+                return;
+            }
             try {
                 // One record per line; neither field holds a raw tab (JSON escapes it in strings).
                 out.write(Integer.toString(iteration));
@@ -1020,6 +1074,9 @@ public final class MpLauncher {
 
         @Override
         public void refused(String line, String why) {
+            if (blockedOnly && !blocked(line)) {
+                return;
+            }
             refused.add(new String[] {line, why});
         }
 
@@ -1452,6 +1509,9 @@ public final class MpLauncher {
                 }
                 partialNanos = System.nanoTime() - exportStart;
             }
+            if (result.timedOut() && exportFile == null) {
+                printPartialCount(result, runDir);
+            }
             printSplitMeasurements(st, result, partialNanos, partialFailed);
             if (result.assertionIterations() > 0) {
                 // A timed-out run: over the root and the committed items.
@@ -1575,6 +1635,46 @@ public final class MpLauncher {
         System.out.println("exported:   " + result.ran() + " iterations as " + body.size()
                 + " distinct summaries (aborted, " + result.itemIterations().size() + " of " + result.n()
                 + " items committed, items not committed: " + missing + ") to " + exportFile);
+    }
+
+    /**
+     * For a counting split run that reached its deadline, what is known so far. {@code partial:} the iterations and
+     * distinct graphs of the root and the committed items (exact over those segments), and the items not committed.
+     * {@code in flight:} the iterations already counted in the workers' unfinished items (their part files); they
+     * are neither committed nor deduplicated, so they bound nothing.
+     */
+    static void printPartialCount(SplitCoordinator.Result result, Path runDir) {
+        List<Integer> missing = new ArrayList<>();
+        for (int j = 0; j < result.n(); j++) {
+            if (!result.itemIterations().containsKey(j)) {
+                missing.add(j);
+            }
+        }
+        System.out.println("partial:    " + result.itemIterations().size() + " of " + result.n() + " items committed: "
+                + result.ran() + " iterations (" + result.blockedIterations() + " blocked), "
+                + result.distinctComplete() + " distinct complete and " + result.distinctBlocked()
+                + " distinct blocked over the root and the committed items; items not committed: " + missing);
+        long inFlight = 0;
+        int parts = 0;
+        try (java.util.stream.Stream<Path> files = Files.list(runDir)) {
+            for (Path f : (Iterable<Path>) files::iterator) {
+                String name = f.getFileName().toString();
+                if (name.startsWith("outcomes-w") && name.endsWith(".part")) {
+                    try (java.util.stream.Stream<String> lines = Files.lines(f, StandardCharsets.UTF_8)) {
+                        long c = lines.count();
+                        if (c > 0) {
+                            inFlight += c;
+                            parts++;
+                        }
+                    }
+                }
+            }
+        } catch (IOException | java.io.UncheckedIOException e) {
+            System.out.println("in flight:  unknown (" + e + ")");
+            return;
+        }
+        System.out.println("in flight:  " + inFlight + " iterations in " + parts + " unfinished item(s), counted by the"
+                + " workers so far; not committed, not deduplicated");
     }
 
     /**
@@ -1757,6 +1857,8 @@ public final class MpLauncher {
                     .numIterations(1)
                     .seed(1L)
                     .reportPath("build/test-results/jmc-replay")
+                    // JMC's own fixed scratch directory: cleaned as before, and marked.
+                    .wipeReportPath(true)
                     .strategyConstructor(c -> replay)
                     .build();
             new JmcModelChecker(config).check(new JmcFunctionalTestTarget(programClass.getName(),

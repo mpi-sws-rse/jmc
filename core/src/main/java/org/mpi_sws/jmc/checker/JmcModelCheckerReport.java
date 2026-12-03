@@ -33,7 +33,18 @@ public class JmcModelCheckerReport {
 
     /** Ensures the {@link #reportPath} directory exists (called at the start of a {@code check} run). */
     public void setupReportPath() {
-        FileUtil.unsafeEnsurePath(reportPath);
+        setupReportPath(false);
+    }
+
+    /**
+     * Ensures the {@link #reportPath} directory exists and carries JMC's marker, and deletes its plain files and empty
+     * directories; a non-empty subdirectory stays ({@link FileUtil#ensureReportPath}).
+     *
+     * @param wipe whether a non-empty directory JMC did not create is cleaned anyway
+     * @throws IllegalStateException if the directory is refused
+     */
+    public void setupReportPath(boolean wipe) {
+        FileUtil.ensureReportPath(reportPath, wipe);
     }
 
     /**

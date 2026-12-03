@@ -26,8 +26,7 @@ final class NamedCli {
     /** The options that take no value. */
     private static final Set<String> FLAGS =
             Set.of("--stop-at-first", "--no-pairing-check", "--allow-source-change", "--allow-tool-change",
-                    "--assertions-as-err", "--help",
-                    "-h");
+                    "--assertions-as-err", "--graphs-blocked-only", "--wipe-report-dir", "--help", "-h");
 
     /** The options that take two values. */
     private static final Set<String> TWO_VALUES = Set.of("--worker");
@@ -35,15 +34,15 @@ final class NamedCli {
     /** The options of a run (count, export, online), common to the three. */
     private static final List<String> RUN_OPTIONS = List.of("--program", "--strategy", "--model", "--iterations",
             "--seed", "--report-dir", "--timeout", "--split", "--k", "--tau", "--depth", "--cache", "--worker",
-            "--assertions-as-err");
+            "--assertions-as-err", "--wipe-report-dir");
 
     /** The options each subcommand accepts, besides {@code --help}. */
     private static final Map<String, Set<String>> ACCEPTED = Map.of(
             "count", Set.copyOf(RUN_OPTIONS),
-            "export", union(RUN_OPTIONS, List.of("--out", "--graphs", "--graphs-limit")),
+            "export", union(RUN_OPTIONS, List.of("--out", "--graphs", "--graphs-limit", "--graphs-blocked-only")),
             "online", union(RUN_OPTIONS,
                     List.of("--spec", "--out", "--stop-at-first", "--no-pairing-check", "--witness", "--graphs",
-                            "--graphs-limit")),
+                            "--graphs-limit", "--graphs-blocked-only")),
             "replay", Set.of("--graph", "--report", "--allow-source-change", "--allow-tool-change", "--program"));
 
     private NamedCli() {}
@@ -213,6 +212,12 @@ final class NamedCli {
         if (opts.containsKey("--assertions-as-err")) {
             a.add("--assertions-as-err");
         }
+        if (opts.containsKey("--graphs-blocked-only")) {
+            a.add("--graphs-blocked-only");
+        }
+        if (opts.containsKey("--wipe-report-dir")) {
+            a.add("--wipe-report-dir");
+        }
         return new Run(command, a.toArray(new String[0]), model);
     }
 
@@ -294,9 +299,11 @@ final class NamedCli {
                 + " [--report-dir <dir>] [--timeout S]";
         return switch (command) {
             case "count" -> "count " + run;
-            case "export" -> "export " + run + " --out <file> [--graphs <store> [--graphs-limit N]]";
+            case "export" -> "export " + run
+                    + " --out <file> [--graphs <store> [--graphs-limit N] [--graphs-blocked-only]]";
             case "online" -> "online " + run + " --spec <file> [--stop-at-first] [--no-pairing-check]"
-                    + " [--witness <file or dir/>] [--out <file> [--graphs <store> [--graphs-limit N]]]";
+                    + " [--witness <file or dir/>] [--out <file> [--graphs <store> [--graphs-limit N]"
+                    + " [--graphs-blocked-only]]]";
             case "replay" -> "replay --graph <graph.json> [--report <file>] [--allow-source-change]"
                     + " [--allow-tool-change] [--program <class[:args]>]";
             default -> throw new IllegalArgumentException(command);
@@ -333,7 +340,10 @@ final class NamedCli {
                                         only, and its default); default 1000 for mp-random
               --seed N                  default from the clock, printed
               --report-dir <dir>        default build/mp-launch/<program simple name>; its plain files are
-                                        deleted at the start of the run
+                                        deleted at the start of the run if JMC created it (it carries a
+                                        .jmc-report file); a non-empty directory without that file is
+                                        refused (exit 2)
+              --wipe-report-dir         clean such a directory anyway (its plain files are deleted)
               --timeout S               seconds, default 600 (must)
               --assertions-as-err       a failed JmcAssert.check in a process other than main stops that
                                         process only, with status err; count and export then exit 1
@@ -346,6 +356,7 @@ final class NamedCli {
               --out <file>              the summary file (export: required; online: optional)
               --graphs <store>          also write the graph of each distinct summary (must, with --out)
               --graphs-limit N          at most N graphs in the store
+              --graphs-blocked-only     keep only the graphs of summaries with a blocked process
             """;
 
     private static final String ONLINE_HELP = """

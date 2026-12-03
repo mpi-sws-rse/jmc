@@ -176,6 +176,8 @@ public final class ItemDriver {
                     .numIterations(0)
                     .seed(1L)
                     .reportPath("build/test-results/jmc-report")
+                    // JMC's own fixed scratch directory: cleaned as before, and marked.
+                    .wipeReportPath(true)
                     .strategyConstructor(c -> strategy)
                     .timeout(Duration.ofSeconds(config.timeoutSeconds()))
                     .build();
