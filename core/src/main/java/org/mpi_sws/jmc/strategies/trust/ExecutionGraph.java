@@ -1374,6 +1374,15 @@ public class ExecutionGraph {
     public List<ExecutionGraphNode> checkConsistency() {
         ExecutionGraph clone = new ExecutionGraph(this);
         try {
+            // The reads of the initial value, by location (the initial event's rf successors span
+            // all locations).
+            Map<Integer, List<ExecutionGraphNode>> initReadsByLocation = new HashMap<>();
+            for (Event.Key key : clone.allEvents.get(0).getSuccessors(Relation.ReadsFrom)) {
+                ExecutionGraphNode read = clone.getEventNode(key);
+                initReadsByLocation
+                        .computeIfAbsent(read.getEvent().getLocation(), l -> new ArrayList<>())
+                        .add(read);
+            }
             // Add edges from reads to alternative writes
             for (Map.Entry<Integer, List<ExecutionGraphNode>> writeEntry :
                     clone.coherencyOrder.entrySet()) {
@@ -1412,17 +1421,25 @@ public class ExecutionGraph {
 
                 for (int i = 0; i < writes.size() - 1; i++) {
                     ExecutionGraphNode write = writes.get(i);
+                    List<ExecutionGraphNode> readNodes;
                     if (write.getEvent().isInit()) {
-                        continue;
+                        // The initial event heads every location's coherence list (the thread
+                        // location's too) and its rf successors are the reads of the initial value of
+                        // every location: only those of this location precede this location's first
+                        // write. Without these edges the topological order may place the first write
+                        // before a read of the initial value, and the replay would then not be this
+                        // graph.
+                        readNodes = initReadsByLocation.getOrDefault(writeEntry.getKey(), List.of());
+                    } else {
+                        List<Event.Key> reads = write.getSuccessors(Relation.ReadsFrom);
+                        readNodes = new ArrayList<>();
+                        for (Event.Key key : reads) {
+                            readNodes.add(clone.getEventNode(key));
+                        }
                     }
-                    List<Event.Key> reads = write.getSuccessors(Relation.ReadsFrom);
-                    if (reads.isEmpty()) {
+                    if (readNodes.isEmpty()) {
                         // No reads from this write, continue
                         continue;
-                    }
-                    List<ExecutionGraphNode> readNodes = new ArrayList<>();
-                    for (Event.Key key : reads) {
-                        readNodes.add(clone.getEventNode(key));
                     }
                     ExecutionGraphNode nextWrite = writes.get(i + 1);
                     for (ExecutionGraphNode read : readNodes) {

@@ -697,6 +697,59 @@ public class Algo {
                                 + " has already completed but it appears again in the schedule.");
             }
         }
+        checkScheduleRealisesReadsFrom(graphSchedule);
+    }
+
+    /**
+     * Checks that the schedule about to be replayed orders every read after the write the graph says
+     * it reads from, with no intervening write to its location. Under sequential consistency a read
+     * returns the last write to its location before it in execution order, and the guided replay
+     * executes the events in the schedule's order; so for each read, the last write to its location
+     * earlier in the schedule (the initial event if there is none) must be its single {@code rf}
+     * source. Otherwise the replayed execution is not the graph being counted as explored, and the
+     * run fails here instead of continuing silently. This validates the proposed order only: it does
+     * not observe the replay itself or the values read (read events carry none). Linear in the
+     * schedule's length.
+     *
+     * @param graphSchedule the topologically sorted graph about to become the guiding schedule.
+     */
+    private void checkScheduleRealisesReadsFrom(List<ExecutionGraphNode> graphSchedule) {
+        Map<Integer, Event.Key> lastWrite = new HashMap<>();
+        Event.Key init = null;
+        for (ExecutionGraphNode node : graphSchedule) {
+            Event event = node.getEvent();
+            if (event.isInit()) {
+                init = event.key();
+                continue;
+            }
+            Integer location = event.getLocation();
+            if (location == null) {
+                continue;
+            }
+            if (event.isRead() || event.isReadEx()) {
+                List<Event.Key> source = node.getPredecessors(Relation.ReadsFrom);
+                if (source == null || source.size() != 1) {
+                    throw HaltCheckerException.error(
+                            "The replay schedule has a read without a single source: read "
+                                    + event.key()
+                                    + " reads from "
+                                    + source);
+                }
+                Event.Key replayed = lastWrite.getOrDefault(location, init);
+                if (!Objects.equals(source.get(0), replayed)) {
+                    throw HaltCheckerException.error(
+                            "The replay schedule does not realise the graph: read "
+                                    + event.key()
+                                    + " reads from "
+                                    + source.get(0)
+                                    + " in the graph, but the last write to its location before it in the"
+                                    + " schedule is "
+                                    + replayed);
+                }
+            } else if (event.isWrite() || event.isWriteEx()) {
+                lastWrite.put(location, event.key());
+            }
+        }
     }
 
     /**
