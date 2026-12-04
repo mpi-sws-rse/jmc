@@ -24,15 +24,15 @@ import java.util.List;
 
 /**
  * Which message-passing strategy supports which communication model and operation: {@code must} explores
- * {@code P2P} and {@code ASYN} and refuses {@code CD}, {@code MBOX} and the {@link Monitors} wrappers (which always
- * notify under {@code CD}) with a message naming the rule; {@code mp-random} samples all four models and monitors.
+ * {@code P2P}, {@code ASYN}, {@code CD} and the {@link Monitors} wrappers (which notify under {@code CD}), and refuses
+ * {@code MBOX} with a message naming the rule; {@code mp-random} samples all four models and monitors.
  * The strategies that are not message-passing ones refuse sends, receives and choices among several options;
  * {@code MpApiStrategySupportTest} (integration tests) shows that.
  */
 class CapabilityMatrixTest {
 
     private static final String REPORT = "build/test-results/capability-matrix";
-    private static final String RULE = "which must does not support (p2p and asyn only)";
+    private static final String RULE = "which must does not support (p2p, asyn and cd only)";
 
     /**
      * A message.
@@ -104,8 +104,8 @@ class CapabilityMatrixTest {
     }
 
     @Test
-    void must_exploresP2pAndAsyn() throws Exception {
-        for (CommunicationModel m : List.of(CommunicationModel.P2P, CommunicationModel.ASYN)) {
+    void must_exploresP2pAsynAndCd() throws Exception {
+        for (CommunicationModel m : List.of(CommunicationModel.P2P, CommunicationModel.ASYN, CommunicationModel.CD)) {
             MustStrategy s = new MustStrategy(1L, REPORT);
             JmcModelCheckerReport r = mustRun(s, "must-" + m, pair(m));
             assertEquals(1, r.getTotalIterations(), m + ": one execution");
@@ -115,30 +115,29 @@ class CapabilityMatrixTest {
     }
 
     @Test
-    void must_refusesCdAndMbox_namingTheRule() {
-        for (CommunicationModel m : List.of(CommunicationModel.CD, CommunicationModel.MBOX)) {
-            MustStrategy s = new MustStrategy(1L, REPORT);
-            JmcCheckerException e = assertThrows(JmcCheckerException.class, () -> mustRun(s, "must-" + m, pair(m)));
-            assertTrue(e.getMessage().contains("uses model " + m + ", " + RULE), e.getMessage());
-            assertEquals(MpFailureKind.RULE, s.failureKind(), m + ": a broken rule, not a program failure");
-        }
+    void must_refusesMbox_namingTheRule() {
+        CommunicationModel m = CommunicationModel.MBOX;
+        MustStrategy s = new MustStrategy(1L, REPORT);
+        JmcCheckerException e = assertThrows(JmcCheckerException.class, () -> mustRun(s, "must-" + m, pair(m)));
+        assertTrue(e.getMessage().contains("uses model " + m + ", " + RULE), e.getMessage());
+        assertEquals(MpFailureKind.RULE, s.failureKind(), m + ": a broken rule, not a program failure");
     }
 
     @Test
-    void must_refusesMonitors_namingTheRule() {
+    void must_exploresMonitors() throws Exception {
+        // The client's Send notification is porf-before the server's Recv notification (through the ping's rf), so
+        // under CD the monitor reads them in that order only: one execution.
         MustStrategy s = new MustStrategy(1L, REPORT);
-        JmcCheckerException e = assertThrows(JmcCheckerException.class, () -> mustRun(s, "must-monitors",
-                monitored()));
-        // The monitor's own receive under CD, or a notification sent under CD, whichever comes first.
-        assertTrue(e.getMessage().contains("uses model CD, " + RULE + "; the Monitors wrappers notify under CD"),
-                e.getMessage());
-        assertEquals(MpFailureKind.RULE, s.failureKind());
+        JmcModelCheckerReport r = mustRun(s, "must-monitors", monitored());
+        assertEquals(1, r.getTotalIterations(), "monitors: one execution");
+        assertTrue(s.exhausted(), "monitors: exhausted");
+        assertNull(s.failureKind(), "monitors");
+        // A notification nobody receives: one execution, the notification unread.
         MustStrategy n = new MustStrategy(1L, REPORT);
-        JmcCheckerException sent = assertThrows(JmcCheckerException.class, () -> mustRun(n, "must-notification",
-                notificationSend()));
-        assertTrue(sent.getMessage().contains("uses model CD, " + RULE
-                + "; this send is a Monitors notification"), sent.getMessage());
-        assertEquals(MpFailureKind.RULE, n.failureKind());
+        JmcModelCheckerReport rn = mustRun(n, "must-notification", notificationSend());
+        assertEquals(1, rn.getTotalIterations(), "notification: one execution");
+        assertTrue(n.exhausted(), "notification: exhausted");
+        assertNull(n.failureKind(), "notification");
     }
 
     @Test

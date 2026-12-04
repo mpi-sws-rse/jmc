@@ -19,9 +19,10 @@
  * <table>
  *   <caption>Message-passing support by strategy</caption>
  *   <tr><th></th><th>{@code must}</th><th>{@code mp-random}</th><th>other strategies</th></tr>
- *   <tr><td>{@code P2P}, {@code ASYN}</td><td>explored exhaustively</td><td>sampled</td><td>refused</td></tr>
- *   <tr><td>{@code CD}, {@code MBOX}</td><td>refused</td><td>sampled</td><td>refused</td></tr>
- *   <tr><td>{@link org.mpi_sws.jmc.api.mp.Monitors} (notify under {@code CD})</td><td>refused</td>
+ *   <tr><td>{@code P2P}, {@code ASYN}, {@code CD}</td><td>explored exhaustively</td><td>sampled</td>
+ *       <td>refused</td></tr>
+ *   <tr><td>{@code MBOX}</td><td>refused</td><td>sampled</td><td>refused</td></tr>
+ *   <tr><td>{@link org.mpi_sws.jmc.api.mp.Monitors} (notify under {@code CD})</td><td>explored exhaustively</td>
  *       <td>sampled</td><td>refused</td></tr>
  *   <tr><td>send, blocking and non-blocking receive with guards, {@code Nondet} over several options</td>
  *       <td>yes</td><td>yes</td><td>refused</td></tr>
@@ -29,13 +30,14 @@
  *       <td>yes</td><td>ordinary thread events</td></tr>
  *   <tr><td>{@code assume(false)}, await of a blocked process, daemons (main's final drain)</td><td>yes</td>
  *       <td>yes</td><td>refused</td></tr>
- *   <tr><td>models mixed in one program</td><td>{@code P2P} and {@code ASYN}</td><td>any</td><td></td></tr>
+ *   <tr><td>models mixed in one program</td><td>{@code P2P}, {@code ASYN} and {@code CD}</td><td>any</td>
+ *       <td></td></tr>
  *   <tr><td>summary export (one declared model, {@code MpProgram.model()})</td><td>yes</td><td>yes (sampled)</td>
  *       <td>no</td></tr>
  *   <tr><td>online check, graph store, split runs</td><td>yes</td><td>no</td><td>no</td></tr>
  * </table>
- * {@code must} refuses an unsupported model with a fault that names it ("... uses model CD, which must does
- * not support (p2p and asyn only)"); a strategy that is not a message-passing one refuses sends, receives and
+ * {@code must} refuses an unsupported model with a fault that names it ("... uses model MBOX, which must does
+ * not support (p2p, asyn and cd only)"); a strategy that is not a message-passing one refuses sends, receives and
  * choices among several options with a {@code JmcUnsupportedEventException}. An export also needs the program's
  * declared roles, its shape and encodable values.
  *

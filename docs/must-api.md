@@ -42,9 +42,10 @@ Optional<MpMessage> r = Channel.tryRecv(M);           // non-blocking
 - **Models.** `M` is a `CommunicationModel`: `P2P` (FIFO per sender, like TCP), `ASYN` (any pending message may be
   received, like UDP), `CD` (causal delivery) and `MBOX` (one send order per destination). TraceForge calls the
   first three `fifo`, `bag` and `causal`; the summary header writes `p2p`, `asyn`, `cd`. The `must` strategy
-  supports **P2P and ASYN only**; a send or receive under another model fails the run with
-  `must: task N uses model M, which must does not support (p2p and asyn only)` (for `CD` it adds that the `Monitors`
-  wrappers notify under `CD`, so `must` refuses monitors too). `mp-random` supports all four, and monitors.
+  supports **P2P, ASYN and CD**: under `CD` a receive may read only a send that no other matching, unread send to it
+  causally precedes, so a monitor fed by several processes sees causally ordered notes in that order. A send or
+  receive under `MBOX` fails the run with `must: task N uses model MBOX, which must does not support (p2p, asyn and cd
+  only)`. `mp-random` supports all four. Both support monitors.
 - **`tryRecv`** returns `Optional.empty()` for "nothing received", and the strategy may choose that outcome *even when
   a message is pending*: an empty `tryRecv` is a behaviour, not a failure. Must explores the empty outcome first.
   An empty `tryRecv` is not an observation: it is not in the exported word (it stays in witnesses).
@@ -66,9 +67,9 @@ Optional<MpMessage> r = Channel.tryRecv(M);           // non-blocking
 
 | | `must` | `mp-random` | every other strategy |
 |---|---|---|---|
-| `P2P`, `ASYN` | yes, exhaustive | yes, sampled | no: a message-passing event fails the run |
-| `CD`, `MBOX` | no: the run fails with the message above | yes | no |
-| `Monitors` (send/receive notifications, which use `CD`) | no | yes | no |
+| `P2P`, `ASYN`, `CD` | yes, exhaustive | yes, sampled | no: a message-passing event fails the run |
+| `MBOX` | no: the run fails with the message above | yes | no |
+| `Monitors` (send/receive notifications, which use `CD`) | yes, exhaustive | yes | no |
 | export, online check, graph store | yes | export only | no |
 
 ## Choices: `Nondet`

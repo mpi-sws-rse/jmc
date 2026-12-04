@@ -424,11 +424,13 @@ class MustCountsTest {
         mutant("r3 M2 switched guard counted as 2", () -> count(new R3Guard(true, true), 2, 0));
     }
 
-    private static final String UNSUPPORTED = "which must does not support (p2p and asyn only)";
+    private static final String UNSUPPORTED = "which must does not support (p2p, asyn and cd only)";
 
     @Test
-    void r3_m3_cdSend_refused() throws Exception {
-        failsWith(new R3Model("cd-send"), "uses model CD, " + UNSUPPORTED, 0);
+    void r3_m3_cdSend_explored_1() throws Exception {
+        // must explores CD. r receives under p2p, so s1's CD send never matches it: r reads s2, and s1's message
+        // stays unread -> 1 complete graph.
+        count(new R3Model("cd-send"), 1, 0);
     }
 
     @Test
@@ -437,8 +439,10 @@ class MustCountsTest {
     }
 
     @Test
-    void r3_m3_cdOnReplay_refused() throws Exception {
-        failsWith(new R3Model("cd-replay"), "uses model CD, " + UNSUPPORTED, 1);
+    void r3_m3_cdOnReplay_drift() throws Exception {
+        // All p2p in the first run (r reads s1); the forward alternative r <- s2 replays s2's send, which now uses
+        // CD: the replayed send no longer matches the guide -> replay drift after 1 complete graph.
+        failsWith(new R3Model("cd-replay"), "replay drift", 1);
     }
 
     @Test

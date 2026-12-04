@@ -23,9 +23,9 @@ public final class R3Model extends J1Fixture {
     private final String variant;
     private int runs;
 
-    /** The {@code cd-send} variant. */
+    /** The {@code mbox-recv} variant (a model {@code must} refuses at run time). */
     public R3Model() {
-        this("cd-send");
+        this("mbox-recv");
     }
 
     /**

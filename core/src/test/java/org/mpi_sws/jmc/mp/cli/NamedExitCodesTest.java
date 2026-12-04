@@ -249,16 +249,16 @@ class NamedExitCodesTest {
         }
     }
 
-    /** A plain program that sends under causal delivery, which must does not support. */
-    public static final class Causal implements Runnable {
+    /** A plain program that sends under the mailbox model, which must does not support. */
+    public static final class Mailbox implements Runnable {
         /** Creates the program. */
-        public Causal() {}
+        public Mailbox() {}
 
         @Override
         public void run() {
-            MpProcess.Handle server = MpProcess.spawn("server", () -> Channel.recv(CommunicationModel.CD));
+            MpProcess.Handle server = MpProcess.spawn("server", () -> Channel.recv(CommunicationModel.MBOX));
             MpProcess.Handle client = MpProcess.spawn("client",
-                    () -> Channel.send(CommunicationModel.CD, server.tid(), new Value(1)));
+                    () -> Channel.send(CommunicationModel.MBOX, server.tid(), new Value(1)));
             server.await();
             client.await();
         }
@@ -334,9 +334,9 @@ class NamedExitCodesTest {
         assertTrue(shape.stdout().contains("the format requires main"), shape.stdout());
         // Positional: the same refusal is a failed run.
         expect(1, launch(d, MainSends.class.getName(), "must", "0", "1", "rep-pos", "o2.jsonl"), "positional shape");
-        NamedCliTest.Out causal = launch(d, "count", "--program", Causal.class.getName(), "--seed", "1");
-        expect(2, causal, "a model must does not support, met at run time");
-        assertTrue(causal.stdout().contains("which must does not support"), causal.stdout());
+        NamedCliTest.Out mailbox = launch(d, "count", "--program", Mailbox.class.getName(), "--seed", "1");
+        expect(2, mailbox, "a model must does not support, met at run time");
+        assertTrue(mailbox.stdout().contains("which must does not support"), mailbox.stdout());
         expect(2, launch(d, "count", "--program", CHOICE, "--strategy", "pct"), "not a message-passing strategy");
         Files.writeString(d.resolve("plain"), "x");
         expect(2, launch(d, "export", "--program", CHOICE, "--seed", "1", "--out", "plain/o.jsonl"),

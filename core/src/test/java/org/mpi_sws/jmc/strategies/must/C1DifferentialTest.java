@@ -171,7 +171,7 @@ class C1DifferentialTest {
     }
 
     @Test
-    void cdAndMbox_refused_guardOn() throws Exception {
+    void r3Models_cdExploredMboxRefused_guardOn() throws Exception {
         passes(true, "run:R3-cd-send", "run:R3-mbox-recv", "run:R3-cd-replay", "run:R3-p2p", "run:R3-asyn");
     }
 

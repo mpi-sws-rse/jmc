@@ -4,7 +4,7 @@
  * Algorithm 1, running over JMC's runtime and following the design of the Rust implementation in
  * TraceForge ({@code must.rs}).
  *
- * <p>Supported: the p2p and asyn communication models, blocking and non-blocking receives, and
+ * <p>Supported: the p2p, asyn and cd communication models, blocking and non-blocking receives, and
  * nondeterministic choices. When summaries are exported, the program must also have the shape
  * "main spawns every process first, awaits them all, and performs no message-passing event".
  *

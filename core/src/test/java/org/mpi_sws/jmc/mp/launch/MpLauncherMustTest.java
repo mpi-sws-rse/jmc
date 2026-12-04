@@ -178,8 +178,9 @@ class MpLauncherMustTest {
     }
 
     @Test
-    void r3_m3_cdSend_aborted_headerOnly() throws Exception {
-        Exp e = export("org.mpi_sws.jmc.mp.fixtures.counts.R3Model", "0", "r3-cd.jsonl", 1);
+    void r3_m3_mboxRecv_aborted_headerOnly() throws Exception {
+        // R3Model's no-argument variant receives under MBOX, which must refuses when it meets it.
+        Exp e = export("org.mpi_sws.jmc.mp.fixtures.counts.R3Model", "0", "r3-mbox.jsonl", 1);
         assertTrue(e.out().text().contains("FAILED:") && e.out().text().contains("which must does not support"),
                 e.out().text());
         assertTrue(e.lines().get(0).contains("\"enumeration\":\"aborted\""), e.lines().get(0));

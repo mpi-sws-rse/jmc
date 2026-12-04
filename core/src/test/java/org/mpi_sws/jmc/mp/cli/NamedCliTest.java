@@ -237,11 +237,15 @@ class NamedCliTest {
         Out bag = launch(d, "count", "--program", PROGRAM, "--model", "bag");
         assertEquals(2, bag.exit(), bag.text());
         assertTrue(bag.stderr().contains("--model asyn differs from the model p2p"), bag.stderr());
-        for (String m : List.of("causal", "cd", "mbox")) {
+        for (String m : List.of("causal", "cd")) {
+            // must explores cd; the program declares p2p, so the given model is refused as a mismatch.
             Out o = launch(d, "count", "--program", PROGRAM, "--model", m);
             assertEquals(2, o.exit(), o.text());
-            assertTrue(o.stderr().contains("must supports the p2p and asyn models only"), o.stderr());
+            assertTrue(o.stderr().contains("--model cd differs from the model p2p"), o.stderr());
         }
+        Out mbox = launch(d, "count", "--program", PROGRAM, "--model", "mbox");
+        assertEquals(2, mbox.exit(), mbox.text());
+        assertTrue(mbox.stderr().contains("must supports the p2p, asyn and cd models only"), mbox.stderr());
         Out unknown = launch(d, "count", "--program", PROGRAM, "--model", "tcp");
         assertEquals(2, unknown.exit(), unknown.text());
         assertTrue(unknown.stderr().contains("unknown model tcp"), unknown.stderr());

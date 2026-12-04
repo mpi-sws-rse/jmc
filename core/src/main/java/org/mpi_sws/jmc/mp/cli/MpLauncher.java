@@ -471,8 +471,8 @@ public final class MpLauncher {
                         + NamedCli.canonical(declared) + " that " + className + " declares");
             }
             CommunicationModel model = namedModel != null ? namedModel : declared;
-            if (strategy.equals("must") && (model == CommunicationModel.CD || model == CommunicationModel.MBOX)) {
-                return usage("must supports the p2p and asyn models only, not " + NamedCli.canonical(model)
+            if (strategy.equals("must") && model == CommunicationModel.MBOX) {
+                return usage("must supports the p2p, asyn and cd models only, not " + NamedCli.canonical(model)
                         + "; mp-random samples every model");
             }
             System.out.println("model:      " + (model == null
