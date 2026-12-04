@@ -702,7 +702,7 @@ public class Algo {
 
     /**
      * Checks that the schedule about to be replayed orders every read after the write the graph says
-     * it reads from and after no other write to its location. Under sequential consistency a read
+     * it reads from, with no intervening write to its location. Under sequential consistency a read
      * returns the last write to its location before it in execution order, and the guided replay
      * executes the events in the schedule's order; so for each read, the last write to its location
      * earlier in the schedule (the initial event if there is none) must be its single {@code rf}
