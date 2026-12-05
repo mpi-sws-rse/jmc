@@ -36,7 +36,7 @@ final class H1Support {
      * TraceForge's {@code assume!(cond)}.
      *
      * @param cond the condition
-     * @param model the program's model (Must refuses any other than p2p and asyn)
+     * @param model the program's model (Must refuses MBOX)
      */
     static void assume(boolean cond, CommunicationModel model) {
         if (!cond) {

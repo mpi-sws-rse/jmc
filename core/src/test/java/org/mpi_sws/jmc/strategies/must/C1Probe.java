@@ -535,7 +535,7 @@ public final class C1Probe {
             for (Graph.Node n : g.nodesByStamp()) {
                 CommunicationModel model = n.label instanceof MpLabel.Send sl ? sl.model()
                         : n.label instanceof MpLabel.Recv rl ? rl.model() : null;
-                if (model != null && model != CommunicationModel.P2P && model != CommunicationModel.ASYN) {
+                if (model == CommunicationModel.MBOX) {
                     unsupportedModelNodes++;
                 }
                 if (n.rf != null && g.contains(n.rf) && g.node(n.rf).stamp > n.stamp) {
@@ -600,13 +600,14 @@ public final class C1Probe {
         PROGRAMS.put("NNR3-asyn", new Expect(() -> new NNR(3), 1, 0, null, false, false));
         PROGRAMS.put("SRnb", new Expect(SRnb::new, 2, 0, null, false, false));
         PROGRAMS.put("BlockedAlone", new Expect(BlockedAlone::new, 0, 1, null, false, false));
-        // CD and MBOX: refused before any graph is built
-        PROGRAMS.put("R3-cd-send", new Expect(() -> new R3Model("cd-send"), 0, 0,
-                "uses model CD, which must does not support (p2p and asyn only)", false, false));
+        // CD is explored: r receives under p2p, so s1's CD send never matches it; r reads s2 -> 1.
+        PROGRAMS.put("R3-cd-send", new Expect(() -> new R3Model("cd-send"), 1, 0, null, false, false));
+        // MBOX: refused before any graph is built
         PROGRAMS.put("R3-mbox-recv", new Expect(() -> new R3Model("mbox-recv"), 0, 0,
-                "uses model MBOX, which must does not support (p2p and asyn only)", false, false));
-        PROGRAMS.put("R3-cd-replay", new Expect(() -> new R3Model("cd-replay"), 1, 0,
-                "uses model CD, which must does not support (p2p and asyn only)", false, false));
+                "uses model MBOX, which must does not support (p2p, asyn and cd only)", false, false));
+        // s2 switches to CD on replay: the replayed send no longer matches the guide, after 1 graph.
+        PROGRAMS.put("R3-cd-replay", new Expect(() -> new R3Model("cd-replay"), 1, 0, "replay drift", false,
+                false));
         PROGRAMS.put("R3-p2p", new Expect(() -> new R3Model("p2p"), 2, 0, null, false, false));
         PROGRAMS.put("R3-asyn", new Expect(() -> new R3Model("asyn"), 2, 0, null, false, false));
     }
@@ -655,7 +656,7 @@ public final class C1Probe {
             eq(true, s.exhausted(), name + " exhausted");
             eq(s.iterations(), s.distinctCompleteGraphs() + s.distinctBlockedGraphs(), name + " optimality");
         }
-        eq(0, s.unsupportedModelNodes, name + " no CD or MBOX event in any observed graph");
+        eq(0, s.unsupportedModelNodes, name + " no MBOX event in any observed graph");
         eq(x.complete(), s.distinctCompleteGraphs(), name + " complete");
         eq(x.blocked(), s.distinctBlockedGraphs(), name + " blocked");
         if (x.needBackward()) {

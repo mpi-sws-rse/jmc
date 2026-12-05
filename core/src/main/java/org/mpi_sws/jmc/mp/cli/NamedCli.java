@@ -174,8 +174,8 @@ final class NamedCli {
                 return usage(err, command, "unknown model " + value(opts, "--model")
                         + " (p2p or fifo, asyn or bag, cd or causal, mbox)");
             }
-            if (strategy.equals("must") && (model == CommunicationModel.CD || model == CommunicationModel.MBOX)) {
-                return usage(err, command, "must supports the p2p and asyn models only, not "
+            if (strategy.equals("must") && model == CommunicationModel.MBOX) {
+                return usage(err, command, "must supports the p2p, asyn and cd models only, not "
                         + canonical(model) + "; mp-random samples every model");
             }
         }
@@ -331,8 +331,8 @@ final class NamedCli {
               --program <class[:args]>  the program: a Runnable with a public no-argument constructor, or
                                         Class:a,b,... for its public (String...) constructor; export and
                                         online need an MpProgram
-              --strategy <s>            must (default; explores every distinct execution; p2p and asyn
-                                        only) or mp-random (samples executions; any model)
+              --strategy <s>            must (default; explores every distinct execution; p2p, asyn and
+                                        cd) or mp-random (samples executions; any model)
               --model <m>               the communication model the program uses: p2p (alias fifo), asyn
                                         (bag), cd (causal) or mbox; refused if it differs from the model an
                                         MpProgram declares; printed canonically

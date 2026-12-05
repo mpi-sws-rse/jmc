@@ -3,7 +3,6 @@ package org.mpi_sws.jmc.strategies.must;
 import org.mpi_sws.jmc.strategies.mp.MpFailureKind;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
-import org.mpi_sws.jmc.api.mp.Monitors;
 import org.mpi_sws.jmc.api.mp.MpThread;
 import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
 import org.mpi_sws.jmc.mp.consistency.MpConsistency;
@@ -86,7 +85,7 @@ import java.util.function.Predicate;
  * {@code RevisitCondition}, lines 17–22; a receive is maximal when it reads the least of its
  * options by {@code (tid, index)}; a nondet is maximal when it chose index 0). A receive gets its
  * options — the unread sends to it under its model that its guard accepts, so-minimal (p2p: the
- * earliest per sender; asyn: all), by {@code (tid, index)} — plus ⊥ if non-blocking; a
+ * earliest per sender; cd: the porf-minimal ones; asyn: all), by {@code (tid, index)} — plus ⊥ if non-blocking; a
  * non-blocking receive explores ⊥ first and pushes the sends (as {@code visit_rfs} in
  * {@code must.rs} does); a blocking one explores the least send and pushes the rest; a blocking
  * receive with no option is parked. A nondet explores index 0 and pushes the rest. When nothing
@@ -293,6 +292,14 @@ public class MustStrategy extends TrackActiveTasksStrategy
     private JmcModelCheckerReport report;
     /** Iterations that ended with a blocked graph. */
     private int blockedIterations;
+
+    /**
+     * Applied backward revisits made from a graph that already held a late-stamped rf: {@link Backward} items that
+     * passed the consistency check and became the guide while it holds at least two receives each reading a send with
+     * a later stamp (the revisited one and one from an earlier backward revisit). Read only by tests, as evidence that
+     * a nested revisit was explored.
+     */
+    int nestedRevisitsApplied;
     /**
      * Runtime task id to stable id (the id of the task's creation-path name), and back. The second
      * map is replaced, not cleared, at each iteration, because receive guards raised earlier keep
@@ -550,6 +557,9 @@ public class MustStrategy extends TrackActiveTasksStrategy
                 continue;
             }
             graph = g;
+            if (item instanceof Backward && lateStampedReads(g) >= 2) {
+                nestedRevisitsApplied++;
+            }
             for (Map.Entry<Long, List<Graph.Node>> e : g.tasks().entrySet()) {
                 guideLen.put(e.getKey(), e.getValue().size());
             }
@@ -557,6 +567,17 @@ public class MustStrategy extends TrackActiveTasksStrategy
             active = true;
             return;
         }
+    }
+
+    /** The receives of {@code g} that read a send with a later stamp, i.e. that a backward revisit made. */
+    private static int lateStampedReads(Graph g) {
+        int n = 0;
+        for (Graph.Node x : g.nodesByStamp()) {
+            if (x.isRecv() && x.rf != null && g.node(x.rf).stamp > x.stamp) {
+                n++;
+            }
+        }
+        return n;
     }
 
     /**
@@ -1247,30 +1268,15 @@ public class MustStrategy extends TrackActiveTasksStrategy
     }
 
     /**
-     * Only the p2p and asyn delivery rules are implemented ({@link #deliverable}); an event of any
-     * other model (causal delivery, mailbox) is refused rather than explored under the wrong rule.
+     * Only the p2p, asyn and cd delivery rules are implemented ({@link #deliverable}); an event of
+     * the mailbox model is refused rather than explored under the wrong rule.
      *
      * @throws HaltExecutionException if the model is unsupported
      */
     private void refuseUnsupported(long task, CommunicationModel model) throws HaltExecutionException {
-        refuseUnsupported(task, model, null);
-    }
-
-    /**
-     * As {@link #refuseUnsupported(long, CommunicationModel)}; a send of a {@link Monitors.Notification} is named
-     * as one, since the wrappers of {@link Monitors} always notify under causal delivery.
-     *
-     * @param value the message sent, or {@code null} for a receive
-     * @throws HaltExecutionException if the model is unsupported
-     */
-    private void refuseUnsupported(long task, CommunicationModel model, MpMessage value)
-            throws HaltExecutionException {
-        if (model != CommunicationModel.P2P && model != CommunicationModel.ASYN) {
-            String why = value instanceof Monitors.Notification
-                    ? "; this send is a Monitors notification, which the Monitors wrappers always send under CD"
-                    : model == CommunicationModel.CD ? "; the Monitors wrappers notify under CD" : "";
-            throw halt("task " + task + " uses model " + model + ", which must does not support (p2p and asyn only)"
-                    + why);
+        if (model == CommunicationModel.MBOX) {
+            throw halt("task " + task + " uses model " + model
+                    + ", which must does not support (p2p, asyn and cd only)");
         }
     }
 
@@ -1303,7 +1309,7 @@ public class MustStrategy extends TrackActiveTasksStrategy
             shape("main performs a send");
         }
         checkAnnotation(task, annotation);
-        refuseUnsupported(task, model, value);
+        refuseUnsupported(task, model);
         Tid dstStable = stableTid(dst);
         MpMessage stored = (MpMessage) normalize(value);
         if (replaying(task)) {
@@ -1530,8 +1536,8 @@ public class MustStrategy extends TrackActiveTasksStrategy
     /**
      * The sends a receive of {@code task} may read (the paper's consistent rf options, TraceForge's
      * {@code rfs}): unread (within {@code within}, if given), to {@code task}, under {@code model},
-     * accepted by {@code guard}, so-minimal (p2p: the earliest per sender; asyn: all), sorted by
-     * {@code (tid, index)}.
+     * accepted by {@code guard}, so-minimal (p2p: the earliest per sender; cd: the porf-minimal ones,
+     * {@link #porfMinimal}; asyn: all), sorted by {@code (tid, index)}.
      *
      * @param g the graph
      * @param task the receiving task
@@ -1570,8 +1576,42 @@ public class MustStrategy extends TrackActiveTasksStrategy
             all.add(n.key);
             earliestPerSender.merge(n.key.tid(), n.key, (a, b) -> a.idx() <= b.idx() ? a : b);
         }
-        List<EventKey> out = model == CommunicationModel.P2P ? new ArrayList<>(earliestPerSender.values()) : all;
+        List<EventKey> out = model == CommunicationModel.P2P ? new ArrayList<>(earliestPerSender.values())
+                : model == CommunicationModel.CD ? porfMinimal(g, all) : all;
         out.sort(Comparator.naturalOrder());
+        return out;
+    }
+
+    /**
+     * The causal-delivery options among the available sends {@code available} (Definition 3.6, {@code so = porf}
+     * between sends to one destination): those with no other available send porf-before them. Only available sends
+     * exclude: a send the guard rejects, or one already read, excludes nothing, as in the forced pairs of
+     * {@link MpConsistency#forcedPairs}.
+     *
+     * <p>The porf test reads the clocks of {@code g} even when the caller restricts the candidates to a previous set:
+     * every porf ancestor of a send has a smaller stamp (a node is appended with a fresh stamp, and a receive's rf
+     * changes only while it has no porf successor), so the previous set holds each candidate's whole prefix and the
+     * two porfs agree on the candidates.
+     *
+     * @param g the graph
+     * @param available the available sends
+     * @return the porf-minimal ones, in the order of {@code available}
+     */
+    private static List<EventKey> porfMinimal(Graph g, List<EventKey> available) {
+        List<EventKey> out = new ArrayList<>(available.size());
+        for (EventKey s : available) {
+            Graph.Node n = g.node(s);
+            boolean minimal = true;
+            for (EventKey other : available) {
+                if (!other.equals(s) && n.inPrefix(other)) {
+                    minimal = false;
+                    break;
+                }
+            }
+            if (minimal) {
+                out.add(s);
+            }
+        }
         return out;
     }
 
