@@ -24,6 +24,18 @@ public sealed interface Stmt {
    */
   record Cax(String reg, int loc, Expr expected, Expr update) implements Stmt {}
 
+  /**
+   * {@code start(thread)}: starts another thread. Emits a start event, which synchronizes with
+   * the first action of the started thread.
+   */
+  record Start(int thread) implements Stmt {}
+
+  /**
+   * {@code join(thread)}: waits until a thread started earlier by the same thread has finished.
+   * Emits a join event; the last action of the joined thread synchronizes with it.
+   */
+  record Join(int thread) implements Stmt {}
+
   /** {@code if cond then thenBranch else elseBranch}. Emits no event. */
   record If(Expr cond, List<Stmt> thenBranch, List<Stmt> elseBranch) implements Stmt {}
 }

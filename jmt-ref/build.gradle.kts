@@ -97,7 +97,7 @@ tasks.register<JavaExec>("pinnedRuns") {
 }
 
 tasks.register<JavaExec>("lazyExplorer") {
-    description = "Explorer of lazy states with generated executions, against the reference search: -Pargs=\"<programs> <first seed> [max accesses] [max states] [volatile]\""
+    description = "Explorer of lazy states with generated executions, against the reference search: -Pargs=\"<programs> <first seed> [max accesses] [max states] [volatile|updates|threads]\""
     classpath = sourceSets["main"].runtimeClasspath
     mainClass.set("org.mpi_sws.jmc.jmtref.LazyExplorer")
     systemProperty("jmtref.cacheRuns", (project.findProperty("cacheRuns") as String?) ?: "false")

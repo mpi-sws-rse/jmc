@@ -433,6 +433,32 @@ public final class LazyExplorer {
   }
 
   /**
+   * {@code a = x; if (a == 0) { start(T1); join(T1) }; y = 1} in one thread, an empty thread
+   * {@code T1}, and {@code b = y; x = b} in a third thread, all locations plain. The execution
+   * with {@code a = b = 1} is not valid: the write of {@code y} is committed in an execution
+   * with {@code a = 0}, where the join precedes it, and the committed write freezes the edge
+   * from the last action of {@code T1} to the join; this edge does not exist when
+   * {@code a = 1}. Without the join statement, or without both statements, it is valid.
+   *
+   * @param start whether the start statement is present
+   * @param join whether the join statement is present
+   */
+  static Program frozenJoin(boolean start, boolean join) {
+    List<Stmt> branch =
+        join ? List.of(new Stmt.Start(1), new Stmt.Join(1))
+            : start ? List.of(new Stmt.Start(1)) : List.of();
+    List<Stmt> first =
+        List.of(
+            new Stmt.Load("a", 0),
+            new Stmt.If(Expr.bin(Expr.Op.EQ, Expr.reg("a"), Expr.konst(0)), branch, List.of()),
+            new Stmt.Store(1, Expr.konst(1)));
+    List<Stmt> third = List.of(new Stmt.Load("b", 1), new Stmt.Store(0, Expr.reg("b")));
+    return new Program(
+        "frozen-join", List.of(first, List.of(), third), List.of("x", "y"),
+        new boolean[] {false, false}, new int[] {0, 0}, null, false);
+  }
+
+  /**
    * {@code vol = 5}, {@code vol = 0}, {@code v = vol; r = x; y = v + r} and
    * {@code t = y; x = t} in four threads, {@code vol} volatile. Target: {@code vol = 5} before
    * {@code vol = 0} before the read of {@code vol}, so {@code v = 0}, with {@code r = 5},
@@ -492,7 +518,9 @@ public final class LazyExplorer {
     for (long seed = first; seed < first + programs; seed++) {
       Program program =
           example
-              ? (args.length > 1 && args[1].equals("three") ? threeSimultaneousReads()
+              ? (args.length > 1 && args[1].startsWith("join")
+                      ? frozenJoin(!args[1].equals("join-none"), args[1].equals("join"))
+                  : args.length > 1 && args[1].equals("three") ? threeSimultaneousReads()
                   : args.length > 1 && args[1].equals("order") ? changedOrder()
                   : updateAsSource())
               : RandomPrograms.generate(seed, maxAccesses, mode);

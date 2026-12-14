@@ -24,6 +24,12 @@ import java.util.function.Consumer;
  * pinned write occurs, writes this value, and is not happens-before-related to the read is
  * checked when the run is complete.
  *
+ * <p>A thread started by another thread runs from its start event on: the start event, and
+ * the first action of the started thread, are added when the starting thread reaches the start
+ * statement, and the started thread then runs up to its first volatile access. A thread at a
+ * join statement waits until the joined thread has its last action. Start and join are not
+ * scheduled: the synchronization order is on the volatile accesses.
+ *
  * <p>No value is guessed: the values come from the program and from the pins. Different
  * schedules and different choices give different executions, so no execution is generated
  * twice.
@@ -52,6 +58,14 @@ final class PinnedRuns {
     boolean dead;
     /** For each event, its happens-before predecessors (as events). */
     final long[] pred = new long[64];
+    /** For each event, the targets of its thread edges (as events). */
+    final long[] te = new long[64];
+    /** For each thread, whether it runs: it is not started by another thread, or was started. */
+    boolean[] started;
+    /** For each thread started by another thread, its last-action event, or 0. */
+    int[] ended;
+    /** For each thread, whether it stands at a join statement of an unfinished thread. */
+    boolean[] waiting;
     final int[] order = new int[64];
     int orderLen;
     /** The keys of the scheduled volatile accesses. */
@@ -72,6 +86,10 @@ final class PinnedRuns {
       }
       System.arraycopy(pinned, 0, s.pinned, 0, 64);
       System.arraycopy(pred, 0, s.pred, 0, 64);
+      System.arraycopy(te, 0, s.te, 0, 64);
+      s.started = started.clone();
+      s.ended = ended.clone();
+      s.waiting = waiting.clone();
       s.orderLen = orderLen;
       s.scheduled = scheduled;
       s.chosenCount = chosenCount;
@@ -91,6 +109,8 @@ final class PinnedRuns {
   private final Map<String, Integer> keys;
   private final Map<Integer, Pin> pins;
   private final int threads;
+  /** For each thread, the thread that starts it, or -1. */
+  private final int[] parent;
   private final List<Exec> out = new ArrayList<>();
   /** Extension mode: the execution whose reads may be pinned by choice, or null. */
   private Exec base;
@@ -119,6 +139,7 @@ final class PinnedRuns {
     this.keys = keys;
     this.pins = pins;
     this.threads = program.threads().size();
+    this.parent = Threads.parents(program);
   }
 
   /**
@@ -196,7 +217,11 @@ final class PinnedRuns {
     Arrays.fill(s.chosen, -1);
     s.cont = new Cont[threads];
     s.last = new int[threads];
+    s.started = new boolean[threads];
+    s.ended = new int[threads];
+    s.waiting = new boolean[threads];
     for (int t = 0; t < threads; t++) {
+      s.started[t] = parent[t] < 0;
       s.cont[t] = new Cont(program.threads().get(t), 0, null);
       s.env.add(new HashMap<>());
       s.rank.add(new HashMap<>());
@@ -208,19 +233,25 @@ final class PinnedRuns {
   private void start(State s, int t) {
     if (t == threads) {
       schedule(s);
+    } else if (parent[t] >= 0) {
+      // A thread started by another thread runs when its start statement is reached.
+      start(s, t + 1);
     } else {
       runThread(s, t, s2 -> start(s2, t + 1));
     }
   }
 
-  /** Every thread is finished or stands before a volatile access: choose the next one. */
+  /**
+   * Every thread is finished, not started, waits at a join for an unfinished thread, or stands
+   * before a volatile access: choose the next access.
+   */
   private void schedule(State s) {
     if (s.dead) {
       return;
     }
     boolean done = true;
     for (int t = 0; t < threads; t++) {
-      if (s.cont[t] != null) {
+      if (s.started[t] && s.cont[t] != null && !s.waiting[t]) {
         done = false;
         State s2 = s.copy();
         syncStep(s2, t);
@@ -256,7 +287,7 @@ final class PinnedRuns {
     s.rf[e] = rf;
     s.pinned[e] = pinned;
     s.chosen[e] = -1;
-    if (base != null && typ != ThreadRun.R && (committed & (1L << s.key[e])) != 0
+    if (base != null && ThreadRun.isWrite(typ) && (committed & (1L << s.key[e])) != 0
         && (base.eventOf[s.key[e]] < 0 || base.value[base.eventOf[s.key[e]]] != wr)) {
       s.dead = true;
     }
@@ -280,6 +311,16 @@ final class PinnedRuns {
     while (true) {
       if (c == null) {
         s.cont[t] = null;
+        if (parent[t] >= 0) {
+          s.ended[t] = addEvent(s, t, ThreadRun.E, -1, 0, 0, -1, false);
+          if (s.waiting[parent[t]]) {
+            // The thread that starts this one waits: it continues now, if it waits for this
+            // thread, and otherwise stops again at its join statement.
+            s.waiting[parent[t]] = false;
+            runThread(s, parent[t], k);
+            return;
+          }
+        }
         k.accept(s);
         return;
       }
@@ -295,6 +336,35 @@ final class PinnedRuns {
       } else if (st instanceof Stmt.If f) {
         boolean taken = f.cond().eval(lookup, omega) != 0;
         c = new Cont(taken ? f.thenBranch() : f.elseBranch(), 0, rest);
+      } else if (st instanceof Stmt.Start x) {
+        int u = x.thread();
+        if (s.started[u]) {
+          throw new IllegalArgumentException("thread " + u + " is started twice");
+        }
+        int e = addEvent(s, t, ThreadRun.S, u, 0, 0, -1, false);
+        s.started[u] = true;
+        int b = addEvent(s, u, ThreadRun.B, -1, 0, 0, -1, false);
+        s.pred[b] |= s.pred[e] | (1L << e);
+        s.te[e] |= 1L << b;
+        s.cont[t] = rest;
+        // The started thread runs up to its first volatile access, then this thread goes on.
+        runThread(s, u, s2 -> runThread(s2, t, k));
+        return;
+      } else if (st instanceof Stmt.Join x) {
+        int u = x.thread();
+        if (!s.started[u]) {
+          throw new IllegalArgumentException("thread " + u + " is joined, not started");
+        }
+        if (s.ended[u] == 0) {
+          s.waiting[t] = true;
+          s.cont[t] = c;
+          k.accept(s);
+          return;
+        }
+        int e = addEvent(s, t, ThreadRun.J, u, 0, 0, -1, false);
+        s.pred[e] |= s.pred[s.ended[u]] | (1L << s.ended[u]);
+        s.te[s.ended[u]] |= 1L << e;
+        c = rest;
       } else if (st instanceof Stmt.Store w) {
         if (program.isVolatile()[w.loc()]) {
           s.cont[t] = c;
@@ -319,7 +389,7 @@ final class PinnedRuns {
         long before = s.pred[s.last[t]] | (1L << s.last[t]) | 1L;
         long writes = 0;
         for (int w = 1; w < s.n; w++) {
-          if ((before & (1L << w)) != 0 && s.typ[w] != ThreadRun.R && s.loc[w] == loc) {
+          if ((before & (1L << w)) != 0 && ThreadRun.isWrite(s.typ[w]) && s.loc[w] == loc) {
             writes |= 1L << w;
           }
         }
@@ -399,7 +469,7 @@ final class PinnedRuns {
       long sync = 0;
       for (int i = 0; i < s.orderLen; i++) {
         int a = s.order[i];
-        if (s.typ[a] != ThreadRun.R && s.loc[a] == loc) {
+        if (ThreadRun.isWrite(s.typ[a]) && s.loc[a] == loc) {
           src = a;
           sync |= s.pred[a] | (1L << a);
         }
@@ -415,11 +485,11 @@ final class PinnedRuns {
     if (orderBase != null && !edgesOnly && (orderBase.soOf(s.key[e]) & s.scheduled) != 0) {
       s.dead = true;
     }
-    if (orderBase != null && edgesOnly && s.typ[e] != ThreadRun.W
+    if (orderBase != null && edgesOnly && ThreadRun.isRead(s.typ[e])
         && orderBase.eventOf[s.key[e]] >= 0) {
       for (int i = 0; i < s.orderLen - 1; i++) {
         int a = s.order[i];
-        if (s.typ[a] != ThreadRun.R && s.loc[a] == s.loc[e] && orderBase.eventOf[s.key[a]] >= 0
+        if (ThreadRun.isWrite(s.typ[a]) && s.loc[a] == s.loc[e] && orderBase.eventOf[s.key[a]] >= 0
             && !orderBase.isSw(s.key[a], s.key[e])) {
           s.dead = true;
         }
@@ -452,7 +522,7 @@ final class PinnedRuns {
       }
       Pin pin = s.chosen[r] >= 0 ? new Pin(s.chosen[r], s.rd[r]) : pins.get(s.key[r]);
       int w = pin.source() < 0 || pin.source() > 63 ? -1 : eventOf[pin.source()];
-      if (w <= 0 || w == r || s.typ[w] == ThreadRun.R || s.loc[w] != s.loc[r]
+      if (w <= 0 || w == r || !ThreadRun.isWrite(s.typ[w]) || s.loc[w] != s.loc[r]
           || s.wr[w] != pin.value() || (s.pred[w] & (1L << r)) != 0
           || (s.pred[r] & (1L << w)) != 0) {
         return;
@@ -461,7 +531,7 @@ final class PinnedRuns {
     }
     long[] hb = new long[n];
     long[] so = new long[n];
-    long[] sw = new long[n];
+    long[] sw = Arrays.copyOf(s.te, n);
     for (int y = 0; y < n; y++) {
       for (long m = s.pred[y]; m != 0; m &= m - 1) {
         hb[Long.numberOfTrailingZeros(m)] |= 1L << y;
@@ -472,7 +542,7 @@ final class PinnedRuns {
       for (int j = i + 1; j < s.orderLen; j++) {
         int b = s.order[j];
         so[a] |= 1L << b;
-        if (s.typ[a] != ThreadRun.R && s.typ[b] != ThreadRun.W && s.loc[a] == s.loc[b]) {
+        if (ThreadRun.isWrite(s.typ[a]) && ThreadRun.isRead(s.typ[b]) && s.loc[a] == s.loc[b]) {
           sw[a] |= 1L << b;
         }
       }

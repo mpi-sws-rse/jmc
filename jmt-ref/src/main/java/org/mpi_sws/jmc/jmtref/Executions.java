@@ -17,7 +17,14 @@ import java.util.TreeSet;
  * <p>An execution is a full execution graph (events and a reads-from function) with a
  * synchronization order: a total order on the volatile accesses that contains the program order.
  * A volatile write synchronizes with every later volatile read of the same location, and
- * happens-before is the transitive closure of program order and synchronizes-with. The execution
+ * happens-before is the transitive closure of program order and synchronizes-with.
+ *
+ * <p>A thread may be started by another thread ({@link Stmt.Start}) and joined by it
+ * ({@link Stmt.Join}). Such a thread has events only if its start event occurs; its events begin
+ * with a first-action event and end with a last-action event. The start event synchronizes with
+ * the first action, and the last action with every join event. The synchronization order is on
+ * the volatile accesses only and has to contain the order these edges and the program order
+ * induce on them. The execution
  * is consistent if
  *
  * <ul>
@@ -42,6 +49,8 @@ public final class Executions {
   private final List<Exec> all = new ArrayList<>();
   private List<List<ThreadRun>> runs;
   private List<Map<Long, int[]>> writersOf;
+  /** For each thread, the thread that starts it, or -1. */
+  private final int[] parent;
 
   private Executions(Program program, int omega, Map<String, Integer> keys) {
     this.keys = keys;
@@ -49,6 +58,7 @@ public final class Executions {
     this.omega = omega;
     this.threads = program.threads().size();
     this.locs = program.locs().size();
+    this.parent = Threads.parents(program);
     keys.put("init", 0);
   }
 
@@ -102,11 +112,11 @@ public final class Executions {
         written.add(s);
       }
       for (int t = 0; t < threads; t++) {
-        List<ThreadRun> rs = ThreadRun.enumerate(program.threads().get(t), answers, omega);
+        List<ThreadRun> rs = ThreadRun.enumerate(program.threads().get(t), answers, omega, parent[t] >= 0);
         current.add(rs);
         for (ThreadRun r : rs) {
           for (int i = 0; i < r.size(); i++) {
-            if (r.typ[i] != ThreadRun.R) {
+            if (ThreadRun.isWrite(r.typ[i])) {
               written.get(r.loc[i]).add(r.wr[i]);
             }
           }
@@ -132,7 +142,7 @@ public final class Executions {
         ThreadRun r = rs.get(i);
         Set<Long> seen = new HashSet<>();
         for (int j = 0; j < r.size(); j++) {
-          if (r.typ[j] != ThreadRun.R && seen.add(pair(r.loc[j], r.wr[j]))) {
+          if (ThreadRun.isWrite(r.typ[j]) && seen.add(pair(r.loc[j], r.wr[j]))) {
             index.computeIfAbsent(pair(r.loc[j], r.wr[j]), k -> new ArrayList<>()).add(i);
           }
         }
@@ -155,11 +165,33 @@ public final class Executions {
     joinRec(chosen, new HashSet<>());
   }
 
+  /**
+   * The threads known not to run under a partial choice of runs: a thread started by another
+   * thread whose chosen run has no start event for it, or which does not run itself.
+   */
+  private boolean[] absent(int[] chosen) {
+    boolean[] absent = new boolean[threads];
+    for (int t = 0; t < threads; t++) {
+      if (parent[t] < 0 || chosen[parent[t]] < 0 && !absent[parent[t]]) {
+        continue;
+      }
+      absent[t] = true;
+      if (!absent[parent[t]]) {
+        ThreadRun p = runs.get(parent[t]).get(chosen[parent[t]]);
+        for (int i = 0; i < p.size(); i++) {
+          absent[t] &= !(p.typ[i] == ThreadRun.S && p.loc[i] == t);
+        }
+      }
+    }
+    return absent;
+  }
+
   private void joinRec(int[] chosen, Set<String> emitted) {
-    long need = firstUnsupported(chosen);
+    boolean[] absent = absent(chosen);
+    long need = firstUnsupported(chosen, absent);
     if (need != Long.MIN_VALUE) {
       for (int t = 0; t < threads; t++) {
-        if (chosen[t] >= 0) {
+        if (chosen[t] >= 0 || absent[t]) {
           continue;
         }
         int[] candidates = writersOf.get(t).get(need);
@@ -182,12 +214,22 @@ public final class Executions {
       }
     }
     if (next < 0) {
-      if (emitted.add(Arrays.toString(chosen))) {
-        expand(chosen);
+      // A thread that does not run is represented by its first run only.
+      int[] effective = chosen.clone();
+      for (int t = 0; t < threads; t++) {
+        if (absent[t]) {
+          if (chosen[t] != 0) {
+            return;
+          }
+          effective[t] = -1;
+        }
+      }
+      if (emitted.add(Arrays.toString(effective))) {
+        expand(effective);
       }
       return;
     }
-    for (int r = 0; r < runs.get(next).size(); r++) {
+    for (int r = 0; r < (absent[next] ? 1 : runs.get(next).size()); r++) {
       chosen[next] = r;
       joinRec(chosen, emitted);
     }
@@ -195,26 +237,26 @@ public final class Executions {
   }
 
   /** Returns a (location, value) pair read but not written by the chosen runs, if any. */
-  private long firstUnsupported(int[] chosen) {
+  private long firstUnsupported(int[] chosen, boolean[] absent) {
     Set<Long> written = new HashSet<>();
     for (int t = 0; t < threads; t++) {
-      if (chosen[t] < 0) {
+      if (chosen[t] < 0 || absent[t]) {
         continue;
       }
       ThreadRun r = runs.get(t).get(chosen[t]);
       for (int i = 0; i < r.size(); i++) {
-        if (r.typ[i] != ThreadRun.R) {
+        if (ThreadRun.isWrite(r.typ[i])) {
           written.add(pair(r.loc[i], r.wr[i]));
         }
       }
     }
     for (int t = 0; t < threads; t++) {
-      if (chosen[t] < 0) {
+      if (chosen[t] < 0 || absent[t]) {
         continue;
       }
       ThreadRun r = runs.get(t).get(chosen[t]);
       for (int i = 0; i < r.size(); i++) {
-        if (r.typ[i] != ThreadRun.W
+        if (ThreadRun.isRead(r.typ[i])
             && r.rd[i] != Expr.norm(program.initial()[r.loc[i]], omega)
             && !written.contains(pair(r.loc[i], r.rd[i]))) {
           return pair(r.loc[i], r.rd[i]);
@@ -229,7 +271,7 @@ public final class Executions {
     ThreadRun[] rs = new ThreadRun[threads];
     int n = 1;
     for (int t = 0; t < threads; t++) {
-      rs[t] = runs.get(t).get(chosen[t]);
+      rs[t] = chosen[t] < 0 ? ThreadRun.of(List.of(), Map.of()) : runs.get(t).get(chosen[t]);
       n += rs[t].size();
     }
     if (n > 63) {
@@ -261,7 +303,7 @@ public final class Executions {
         if (keyOf[e] > 63) {
           throw new IllegalArgumentException("more than 63 keys");
         }
-        if (program.isVolatile()[loc[e]]) {
+        if (ThreadRun.isAccess(typ[e]) && program.isVolatile()[loc[e]]) {
           sync.add(e);
         }
       }
@@ -275,9 +317,37 @@ public final class Executions {
         }
       }
     }
+    // Thread edges: a start event to the first action of the started thread, and the last
+    // action of a thread to every join of it. They are synchronizes-with edges.
+    long[] te = new long[n];
+    for (int x = 1; x < n; x++) {
+      for (int y = 1; y < n; y++) {
+        if (typ[x] == ThreadRun.S && typ[y] == ThreadRun.B && tid[y] == loc[x]
+            || typ[x] == ThreadRun.E && typ[y] == ThreadRun.J && loc[y] == tid[x]) {
+          te[x] |= 1L << y;
+        }
+      }
+    }
+    // Program order with the thread edges, transitively closed.
+    long[] epo = new long[n];
+    for (int x = 0; x < n; x++) {
+      epo[x] = po[x] | te[x];
+    }
+    for (int k = 0; k < n; k++) {
+      for (int x = 0; x < n; x++) {
+        if ((epo[x] & (1L << k)) != 0) {
+          epo[x] |= epo[k];
+        }
+      }
+    }
+    for (int x = 0; x < n; x++) {
+      if ((epo[x] & (1L << x)) != 0) {
+        throw new IllegalArgumentException("cyclic thread edges");
+      }
+    }
     int[][] sources = new int[n][];
     for (int r = 1; r < n; r++) {
-      if (typ[r] == ThreadRun.W) {
+      if (!ThreadRun.isRead(typ[r])) {
         continue;
       }
       List<Integer> c = new ArrayList<>();
@@ -285,7 +355,7 @@ public final class Executions {
         c.add(0);
       }
       for (int w = 1; w < n; w++) {
-        if (w != r && typ[w] != ThreadRun.R && loc[w] == loc[r] && wr[w] == rd[r]) {
+        if (w != r && ThreadRun.isWrite(typ[w]) && loc[w] == loc[r] && wr[w] == rd[r]) {
           c.add(w);
         }
       }
@@ -294,11 +364,25 @@ public final class Executions {
       }
       sources[r] = c.stream().mapToInt(Integer::intValue).toArray();
     }
+    List<int[]> all = new ArrayList<>();
+    linearize(syncByThread, new int[threads], new ArrayList<>(), all);
+    // A synchronization order contains the thread edges: an access of a started thread comes
+    // after every access before the start, and before every access after a join.
     List<int[]> orders = new ArrayList<>();
-    linearize(syncByThread, new int[threads], new ArrayList<>(), orders);
+    for (int[] order : all) {
+      boolean ok = true;
+      for (int i = 0; i < order.length; i++) {
+        for (int j = i + 1; j < order.length; j++) {
+          ok &= (epo[order[j]] & (1L << order[i])) == 0;
+        }
+      }
+      if (ok) {
+        orders.add(order);
+      }
+    }
     int[] rf = new int[n];
     Arrays.fill(rf, -1);
-    assignSources(1, n, sources, rf, orders, rs, keyOf, tid, typ, loc, rd, wr, po);
+    assignSources(1, n, sources, rf, orders, rs, keyOf, tid, typ, loc, rd, wr, po, te);
   }
 
   /** Enumerates the interleavings of the per-thread sequences of volatile accesses. */
@@ -333,20 +417,21 @@ public final class Executions {
       int[] loc,
       int[] rd,
       int[] wr,
-      long[] po) {
+      long[] po,
+      long[] te) {
     if (r == n) {
       for (int[] order : orders) {
-        check(n, rf, order, rs, keyOf, tid, typ, loc, rd, wr, po);
+        check(n, rf, order, rs, keyOf, tid, typ, loc, rd, wr, po, te);
       }
       return;
     }
     if (sources[r] == null) {
-      assignSources(r + 1, n, sources, rf, orders, rs, keyOf, tid, typ, loc, rd, wr, po);
+      assignSources(r + 1, n, sources, rf, orders, rs, keyOf, tid, typ, loc, rd, wr, po, te);
       return;
     }
     for (int w : sources[r]) {
       rf[r] = w;
-      assignSources(r + 1, n, sources, rf, orders, rs, keyOf, tid, typ, loc, rd, wr, po);
+      assignSources(r + 1, n, sources, rf, orders, rs, keyOf, tid, typ, loc, rd, wr, po, te);
     }
     rf[r] = -1;
   }
@@ -363,20 +448,21 @@ public final class Executions {
       int[] loc,
       int[] rd,
       int[] wr,
-      long[] po) {
+      long[] po,
+      long[] te) {
     int[] pos = new int[n];
     Arrays.fill(pos, -1);
     for (int i = 0; i < order.length; i++) {
       pos[order[i]] = i;
     }
     long[] so = new long[n];
-    long[] sw = new long[n];
+    long[] sw = te.clone();
     for (int i = 0; i < order.length; i++) {
       int a = order[i];
       for (int j = i + 1; j < order.length; j++) {
         int b = order[j];
         so[a] |= 1L << b;
-        if (typ[a] != ThreadRun.R && typ[b] != ThreadRun.W && loc[a] == loc[b]) {
+        if (ThreadRun.isWrite(typ[a]) && ThreadRun.isRead(typ[b]) && loc[a] == loc[b]) {
           sw[a] |= 1L << b;
         }
       }
@@ -405,7 +491,7 @@ public final class Executions {
         return;
       }
       for (int w = 1; w < n; w++) {
-        if (w == src || w == r || typ[w] == ThreadRun.R || loc[w] != loc[r]) {
+        if (w == src || w == r || !ThreadRun.isWrite(typ[w]) || loc[w] != loc[r]) {
           continue;
         }
         if ((hb[src] & (1L << w)) != 0 && (hb[w] & (1L << r)) != 0) {

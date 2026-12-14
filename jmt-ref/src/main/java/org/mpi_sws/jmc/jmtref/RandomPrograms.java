@@ -21,6 +21,7 @@ public final class RandomPrograms {
 
   private final boolean mostlyVolatile;
   private final boolean plainUpdates;
+  private boolean startAndJoin;
 
   private RandomPrograms(
       Random rnd, int maxAccesses, boolean mostlyVolatile, boolean plainUpdates) {
@@ -49,12 +50,16 @@ public final class RandomPrograms {
    * As {@link #generate(long, int)} for the mode {@code null}; the mode {@code "volatile"} is
    * {@link #generate(long, int, boolean)} with mostly volatile locations; in the mode
    * {@code "updates"} compare-and-exchange is twice as frequent and also placed on plain
-   * locations.
+   * locations; in the mode {@code "threads"} two of three threads other than the first are
+   * started by an earlier thread, at a random position or in a branch of a conditional, and two
+   * of three started threads are joined later by the thread that starts them.
    */
   public static Program generate(long seed, int maxAccesses, String mode) {
-    return new RandomPrograms(
-            new Random(seed), maxAccesses, "volatile".equals(mode), "updates".equals(mode))
-        .program("random-" + seed);
+    RandomPrograms g =
+        new RandomPrograms(
+            new Random(seed), maxAccesses, "volatile".equals(mode), "updates".equals(mode));
+    g.startAndJoin = "threads".equals(mode);
+    return g.program("random-" + seed);
   }
 
   private Program program(String name) {
@@ -81,6 +86,26 @@ public final class RandomPrograms {
     while (accesses < maxAccesses && rnd.nextInt(8) != 0) {
       int t = rnd.nextInt(numThreads);
       threads.get(t).add(statement(regs.get(t), true));
+    }
+    for (int t = 1; startAndJoin && t < numThreads; t++) {
+      if (rnd.nextInt(3) == 0) {
+        continue;
+      }
+      int p = t >= 2 && rnd.nextInt(4) == 0 ? t - 1 : 0;
+      List<Stmt> body = threads.get(p);
+      boolean join = rnd.nextInt(3) != 0;
+      int at = rnd.nextInt(body.size() + 1);
+      if (!regs.get(p).isEmpty() && rnd.nextInt(4) == 0) {
+        Expr cond = Expr.bin(Expr.Op.EQ, Expr.reg(pick(regs.get(p))), Expr.konst(rnd.nextInt(2)));
+        List<Stmt> branch =
+            join ? List.of(new Stmt.Start(t), new Stmt.Join(t)) : List.of(new Stmt.Start(t));
+        body.add(at, new Stmt.If(cond, branch, List.of()));
+      } else {
+        body.add(at, new Stmt.Start(t));
+        if (join) {
+          body.add(at + 1 + rnd.nextInt(body.size() - at), new Stmt.Join(t));
+        }
+      }
     }
     return new Program(name, threads, locs, isVolatile, initial, null, false);
   }

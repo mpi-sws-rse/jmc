@@ -7,9 +7,12 @@ import java.util.List;
  * A consistent execution of a program: a full execution graph together with a synchronization
  * order, with every component transported to keys.
  *
- * <p>A key identifies a memory event across executions of the same program: it is the
+ * <p>A key identifies an action across executions of the same program: it is the
  * initialization event, or the tuple of thread, event type, location, and the number of earlier
- * events of the same thread with the same type and location. Keys are numbered per program (key 0
+ * events of the same thread with the same type and location. The actions are the memory events
+ * and the thread events (start, join, and the first and last action of a started thread; for a
+ * start or join the location is the other thread). The synchronization order relates volatile
+ * accesses only; the thread events contribute synchronizes-with edges. Keys are numbered per program (key 0
  * is the initialization event), and sets of keys are bit masks.
  */
 public final class Exec {
@@ -88,10 +91,10 @@ public final class Exec {
     for (int e = 0; e < size; e++) {
       eventOf[keyOf[e]] = (byte) e;
       acts |= 1L << keyOf[e];
-      if (e == 0 || typOf[e] != ThreadRun.R) {
+      if (e == 0 || ThreadRun.isWrite(typOf[e])) {
         wrs |= 1L << keyOf[e];
       }
-      if (e != 0 && typOf[e] != ThreadRun.W) {
+      if (e != 0 && ThreadRun.isRead(typOf[e])) {
         rds |= 1L << keyOf[e];
       }
     }
