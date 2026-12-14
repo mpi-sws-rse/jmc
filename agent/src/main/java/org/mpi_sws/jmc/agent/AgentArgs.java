@@ -29,6 +29,8 @@ public class AgentArgs {
     private static final String JMC_RUNTIME_JAR_PATH_FLAG = "jmcRuntimeJarPath";
     /** Argument key for the instrumentation level controlling which visitors are applied. */
     private static final String INSTRUMENTATION_LEVEL_FLAG = "instrumentationLevel";
+    /** Argument key for letting the scheduling strategy supply the values of field reads. */
+    private static final String READ_VALUES_FLAG = "readValues";
 
     /** Whether debug mode is enabled; when {@code true}, instrumented classes are written to disk. */
     private boolean debug = false;
@@ -42,6 +44,12 @@ public class AgentArgs {
     private String jmcRuntimeJarPath = "build/deps/jmc-0.3.0.jar";
     /** Instrumentation level; defaults to instrumenting both fields and synchronization points. */
     private InstrumentationLevel instrumentationLevel = InstrumentationLevel.FULL;
+    /**
+     * Whether an instrumented field read takes its value from the scheduling strategy when the
+     * strategy supplies one; defaults to {@code false}, where a read always takes the value in
+     * memory.
+     */
+    private boolean readValues = false;
 
     /**
      * Parses the raw agent argument string, populating the option fields.
@@ -49,7 +57,7 @@ public class AgentArgs {
      * <p>When {@code agentArgs} is non-{@code null} it is split on commas into tokens; each token is
      * then split on {@code =}. A two-part token sets the matching option ({@code debug},
      * {@code debugSavePath}, {@code instrumentingPackages}, {@code excludedPackages},
-     * {@code jmcRuntimeJarPath}, {@code instrumentationLevel}), with the list options further split on {@code ;}. A single-part
+     * {@code jmcRuntimeJarPath}, {@code instrumentationLevel}, {@code readValues}), with the list options further split on {@code ;}. A single-part
      * token equal to {@code debug} enables debug mode. Any option not present keeps its default.
      *
      * @param agentArgs the raw agent argument string (may be {@code null}, in which case all defaults
@@ -73,6 +81,8 @@ public class AgentArgs {
                         jmcRuntimeJarPath = parts[1];
                     } else if (parts[0].equals(INSTRUMENTATION_LEVEL_FLAG)) {
                         instrumentationLevel = InstrumentationLevel.fromString(parts[1]);
+                    } else if (parts[0].equals(READ_VALUES_FLAG)) {
+                        readValues = Boolean.parseBoolean(parts[1]);
                     }
                 } else {
                     if (arg.equals(DEBUG_FLAG)) {
@@ -138,6 +148,15 @@ public class AgentArgs {
     }
 
     /**
+     * Checks whether instrumented field reads take their values from the scheduling strategy.
+     *
+     * @return true if the {@code readValues} option is enabled, false otherwise
+     */
+    public boolean isReadValues() {
+        return readValues;
+    }
+
+    /**
      * Returns a human-readable representation of all parsed options, used for debug logging of the
      * agent configuration.
      *
@@ -159,6 +178,8 @@ public class AgentArgs {
                 + '\''
                 + ", instrumentationLevel="
                 + instrumentationLevel
+                + ", readValues="
+                + readValues
                 + '}';
     }
 }
