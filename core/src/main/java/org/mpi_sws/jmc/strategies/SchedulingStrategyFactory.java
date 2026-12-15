@@ -6,6 +6,7 @@ import org.mpi_sws.jmc.strategies.estimation.dag.fjDag.FjDagEstimationStrategy;
 import org.mpi_sws.jmc.strategies.estimation.trust.TrustEstimationStrategy;
 import org.mpi_sws.jmc.strategies.estimation.trust.testor.TestorStrategy;
 import org.mpi_sws.jmc.strategies.estimation.trust.wgTrust.WgTrustEstimationStrategy;
+import org.mpi_sws.jmc.strategies.jmt.JmtStrategy;
 import org.mpi_sws.jmc.strategies.pct.FairPCTSchedulingStrategy;
 import org.mpi_sws.jmc.strategies.pct.PCTSchedulingStrategy;
 import org.mpi_sws.jmc.strategies.trust.TrustStrategy;
@@ -34,6 +35,7 @@ public class SchedulingStrategyFactory {
         validStrategies.add("trust-estimation");
         validStrategies.add("wg-trust-estimation");
         validStrategies.add("testor");
+        validStrategies.add("jmt");
     }
 
     /**
@@ -74,6 +76,8 @@ public class SchedulingStrategyFactory {
                     config.getDebug(),
                     config.getReportPath(),
                     config.getSolver());
+        } else if (name.equals("jmt")) {
+            return new JmtStrategy();
         } else if (name.equals("pestor")) {
             return new DagEstimationStrategy(config.getSeed());
         } else if (name.equals("abs-dag-estimation")) {

@@ -75,6 +75,8 @@ public class InstrumentationAgent {
         LOGGER.debug("Starting JMC agent");
         LOGGER.info("Arguments: {}", agentArgs);
         loadDependencyJars(inst, args.getJmcRuntimeJarPath());
+        // Strategies that supply the values of field reads check this property.
+        System.setProperty("jmc.agent.readValues", Boolean.toString(args.isReadValues()));
 
         try {
             PremainInstrumentor instrumentor = new PremainInstrumentor(args);
