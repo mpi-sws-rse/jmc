@@ -1,0 +1,177 @@
+package org.mpi_sws.jmc.test.jmt;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import org.mpi_sws.jmc.annotations.JmcCheck;
+import org.mpi_sws.jmc.annotations.JmcCheckConfiguration;
+import org.mpi_sws.jmc.annotations.JmcExpectAssertionFailure;
+import org.mpi_sws.jmc.annotations.JmcExpectExecutions;
+
+/**
+ * Tests of the strategy {@code jmt}: for small programs, the number of executions the Java
+ * memory model allows (JLS §17.4.8) and the values read in them.
+ *
+ * <p>The expected numbers are those of an exhaustive search for justifications on the same
+ * programs. The values read are stored in array elements, which are not instrumented, so that
+ * the programs have no further shared accesses.
+ *
+ * <p>Run with the task {@code testReadValues}; the strategy needs the agent option {@code
+ * readValues}.
+ */
+public class JmtValidTest {
+
+    /** Two plain locations. */
+    static class Plain {
+        int x;
+        int y;
+    }
+
+    /** Two volatile locations. */
+    static class Volatile {
+        volatile int x;
+        volatile int y;
+    }
+
+    private static void runBoth(Runnable first, Runnable second) {
+        Thread a = new Thread(first);
+        Thread b = new Thread(second);
+        a.start();
+        b.start();
+        try {
+            a.join();
+            b.join();
+        } catch (InterruptedException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    /**
+     * {@code x = 1; r = y} and {@code y = 1; s = x} on plain fields: each read may read the
+     * initial value or the write of the other thread, in every combination.
+     */
+    @JmcCheck
+    @JmcCheckConfiguration(strategy = "jmt", numIterations = 10000)
+    @JmcExpectExecutions(4)
+    public void storeBufferingPlain() {
+        Plain m = new Plain();
+        int[] out = new int[2];
+        runBoth(
+                () -> {
+                    m.x = 1;
+                    out[0] = m.y;
+                },
+                () -> {
+                    m.y = 1;
+                    out[1] = m.x;
+                });
+        assertTrue(out[0] == 0 || out[0] == 1);
+        assertTrue(out[1] == 0 || out[1] == 1);
+    }
+
+    /** The same program on volatile fields: the six interleavings, never two zeros. */
+    @JmcCheck
+    @JmcCheckConfiguration(strategy = "jmt", numIterations = 10000)
+    @JmcExpectExecutions(6)
+    public void storeBufferingVolatile() {
+        Volatile m = new Volatile();
+        int[] out = new int[2];
+        runBoth(
+                () -> {
+                    m.x = 1;
+                    out[0] = m.y;
+                },
+                () -> {
+                    m.y = 1;
+                    out[1] = m.x;
+                });
+        assertFalse(out[0] == 0 && out[1] == 0);
+    }
+
+    /**
+     * {@code r = x; y = 1} and {@code s = y; x = s} on plain fields. The write of 1 to {@code
+     * y} does not depend on a read, so {@code s} may read it, and then {@code r} may read the
+     * write of 1 to {@code x}: four executions, among them {@code r = s = 1}, which no
+     * interleaving produces. {@code r = 1, s = 0} is not possible.
+     */
+    @JmcCheck
+    @JmcCheckConfiguration(strategy = "jmt", numIterations = 10000)
+    @JmcExpectExecutions(4)
+    public void loadBufferingConstant() {
+        Plain m = new Plain();
+        int[] out = new int[2];
+        runBoth(
+                () -> {
+                    out[0] = m.x;
+                    m.y = 1;
+                },
+                () -> {
+                    out[1] = m.y;
+                    m.x = out[1];
+                });
+        assertFalse(out[0] == 1 && out[1] == 0);
+    }
+
+    /** The outcome {@code r = s = 1} of {@link #loadBufferingConstant} is found. */
+    @JmcCheck
+    @JmcCheckConfiguration(strategy = "jmt", numIterations = 10000)
+    @JmcExpectAssertionFailure
+    public void loadBufferingConstantBothOne() {
+        Plain m = new Plain();
+        int[] out = new int[2];
+        runBoth(
+                () -> {
+                    out[0] = m.x;
+                    m.y = 1;
+                },
+                () -> {
+                    out[1] = m.y;
+                    m.x = out[1];
+                });
+        assertFalse(out[0] == 1 && out[1] == 1);
+    }
+
+    /**
+     * {@code r = x; y = r} and {@code s = y; x = s} on plain fields. A value other than 0 would
+     * have to justify itself, which the causality requirements exclude: both reads read 0 in
+     * all four executions (each read reads the initial value or the write of 0).
+     */
+    @JmcCheck
+    @JmcCheckConfiguration(strategy = "jmt", numIterations = 10000)
+    @JmcExpectExecutions(4)
+    public void loadBufferingCopy() {
+        Plain m = new Plain();
+        int[] out = new int[2];
+        runBoth(
+                () -> {
+                    out[0] = m.x;
+                    m.y = out[0];
+                },
+                () -> {
+                    out[1] = m.y;
+                    m.x = out[1];
+                });
+        assertEquals(0, out[0]);
+        assertEquals(0, out[1]);
+    }
+
+    /** {@link #loadBufferingConstant} on volatile fields: the six interleavings. */
+    @JmcCheck
+    @JmcCheckConfiguration(strategy = "jmt", numIterations = 10000)
+    @JmcExpectExecutions(6)
+    public void loadBufferingConstantVolatile() {
+        Volatile m = new Volatile();
+        int[] out = new int[2];
+        runBoth(
+                () -> {
+                    out[0] = m.x;
+                    m.y = 1;
+                },
+                () -> {
+                    out[1] = m.y;
+                    m.x = out[1];
+                });
+        assertFalse(out[0] == 1);
+    }
+}

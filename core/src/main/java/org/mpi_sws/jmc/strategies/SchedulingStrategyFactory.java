@@ -36,6 +36,7 @@ public class SchedulingStrategyFactory {
         validStrategies.add("wg-trust-estimation");
         validStrategies.add("testor");
         validStrategies.add("jmt");
+        validStrategies.add("jmt-well-behaved");
     }
 
     /**
@@ -77,7 +78,9 @@ public class SchedulingStrategyFactory {
                     config.getReportPath(),
                     config.getSolver());
         } else if (name.equals("jmt")) {
-            return new JmtStrategy();
+            return new JmtStrategy(false);
+        } else if (name.equals("jmt-well-behaved")) {
+            return new JmtStrategy(true);
         } else if (name.equals("pestor")) {
             return new DagEstimationStrategy(config.getSeed());
         } else if (name.equals("abs-dag-estimation")) {

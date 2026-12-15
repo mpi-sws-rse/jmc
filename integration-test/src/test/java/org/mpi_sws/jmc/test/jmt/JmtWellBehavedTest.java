@@ -9,7 +9,7 @@ import org.mpi_sws.jmc.annotations.JmcCheckConfiguration;
 import org.mpi_sws.jmc.annotations.JmcExpectExecutions;
 
 /**
- * Tests of the strategy {@code jmt}: for small programs, the number of executions in which
+ * Tests of the strategy {@code jmt-well-behaved}: for small programs, the number of executions in which
  * every read reads a write that happens before it, and the values read in them.
  *
  * <p>Run with the task {@code testReadValues}; the strategy needs the agent option {@code
@@ -50,7 +50,7 @@ public class JmtWellBehavedTest {
      * one execution, with the outcome no interleaving produces.
      */
     @JmcCheck
-    @JmcCheckConfiguration(strategy = "jmt", numIterations = 100)
+    @JmcCheckConfiguration(strategy = "jmt-well-behaved", numIterations = 100)
     @JmcExpectExecutions(1)
     public void storeBufferingPlain() {
         Plain s = new Plain();
@@ -72,7 +72,7 @@ public class JmtWellBehavedTest {
      * order within each thread; each is one execution, and in none both reads read 0.
      */
     @JmcCheck
-    @JmcCheckConfiguration(strategy = "jmt", numIterations = 100)
+    @JmcCheckConfiguration(strategy = "jmt-well-behaved", numIterations = 100)
     @JmcExpectExecutions(6)
     public void storeBufferingVolatile() {
         Volatile s = new Volatile();
@@ -94,7 +94,7 @@ public class JmtWellBehavedTest {
      * two executions.
      */
     @JmcCheck
-    @JmcCheckConfiguration(strategy = "jmt", numIterations = 100)
+    @JmcCheckConfiguration(strategy = "jmt-well-behaved", numIterations = 100)
     @JmcExpectExecutions(2)
     public void unorderedWritesBeforeRead() {
         Plain s = new Plain();
@@ -108,7 +108,7 @@ public class JmtWellBehavedTest {
      * again after. Only the first write happens before the read: one execution.
      */
     @JmcCheck
-    @JmcCheckConfiguration(strategy = "jmt", numIterations = 100)
+    @JmcCheckConfiguration(strategy = "jmt-well-behaved", numIterations = 100)
     @JmcExpectExecutions(1)
     public void writeBeforeStartIsRead() throws InterruptedException {
         Plain s = new Plain();
@@ -126,7 +126,7 @@ public class JmtWellBehavedTest {
      * volatile read comes second, it reads 1 and the plain write happens before the plain read.
      */
     @JmcCheck
-    @JmcCheckConfiguration(strategy = "jmt", numIterations = 100)
+    @JmcCheckConfiguration(strategy = "jmt-well-behaved", numIterations = 100)
     @JmcExpectExecutions(2)
     public void volatileWritePublishesPlainWrite() {
         Volatile s = new Volatile();

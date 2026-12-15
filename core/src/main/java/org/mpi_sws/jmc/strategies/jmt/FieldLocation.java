@@ -30,6 +30,16 @@ final class FieldLocation {
         this.name = name;
     }
 
+    /** The object, or {@code null} for a static field. */
+    Object instance() {
+        return instance;
+    }
+
+    /** The name of the field, qualified by the class that declares it. */
+    String fieldName() {
+        return owner.replace('/', '.') + "." + name;
+    }
+
     /** Whether the field is static. */
     boolean isStatic() {
         return instance == null;
