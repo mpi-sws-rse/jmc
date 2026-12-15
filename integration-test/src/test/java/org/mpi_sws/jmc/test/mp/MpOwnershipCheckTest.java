@@ -16,6 +16,8 @@ import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 import org.mpi_sws.jmc.mp.events.CommunicationModel;
 import org.mpi_sws.jmc.mp.events.MpMessage;
 
+import java.util.concurrent.locks.ReentrantLock;
+
 /**
  * The ownership check of {@code must} ({@code -Djmc.must.ownership=true}): a mutable object reached by two
  * processes is refused by name; an immutable value sent by message is not. Each test sets the flag itself (and
@@ -66,6 +68,47 @@ public class MpOwnershipCheckTest {
         w.await();
     }
 
+    /** Main and a worker enter the monitor of one plain object; no field is touched. */
+    private static void sharedMonitor() {
+        Object lock = new Object();
+        synchronized (lock) {
+            lock.hashCode();
+        }
+        MpProcess.Handle w = MpProcess.spawn("worker", () -> {
+            synchronized (lock) {
+                lock.hashCode();
+            }
+        });
+        w.await();
+    }
+
+    /** Main and a worker take one {@code ReentrantLock}. */
+    private static void sharedReentrantLock() {
+        ReentrantLock lock = new ReentrantLock();
+        lock.lock();
+        lock.unlock();
+        MpProcess.Handle w = MpProcess.spawn("worker", () -> {
+            lock.lock();
+            lock.unlock();
+        });
+        w.await();
+    }
+
+    /** A worker takes a monitor and a lock of its own, twice; nobody else touches them. */
+    private static void ownLocks() {
+        MpProcess.Handle w = MpProcess.spawn("worker", () -> {
+            Object mon = new Object();
+            ReentrantLock lock = new ReentrantLock();
+            for (int i = 0; i < 2; i++) {
+                synchronized (mon) {
+                    lock.lock();
+                    lock.unlock();
+                }
+            }
+        });
+        w.await();
+    }
+
     private static JmcModelCheckerReport run(String flag, String name, Runnable body) throws Exception {
         String before = System.getProperty("jmc.must.ownership");
         System.setProperty("jmc.must.ownership", flag);
@@ -110,6 +153,36 @@ public class MpOwnershipCheckTest {
     @SuppressWarnings("checkstyle:MethodName")
     public void recordSentByMessage_withCheck_passes() {
         JmcModelCheckerReport r = assertDoesNotThrow(() -> run("true", "job", MpOwnershipCheckTest::jobByMessage));
+        assertEquals(1, r.getTotalIterations());
+    }
+
+    /** With the check on, the worker entering a monitor main entered first is refused, naming both. */
+    @Test
+    @SuppressWarnings("checkstyle:MethodName")
+    public void sharedMonitor_withCheck_isRefused() {
+        JmcCheckerException e = assertThrows(JmcCheckerException.class,
+                () -> run("true", "shared-monitor", MpOwnershipCheckTest::sharedMonitor));
+        String why = String.valueOf(e.getMessage());
+        assertTrue(why.contains("ownership") && why.contains("monitor or lock"), why);
+        assertTrue(why.contains("process worker") && why.contains("which process main took first"), why);
+    }
+
+    /** With the check on, the worker taking a {@code ReentrantLock} main took first is refused. */
+    @Test
+    @SuppressWarnings("checkstyle:MethodName")
+    public void sharedReentrantLock_withCheck_isRefused() {
+        JmcCheckerException e = assertThrows(JmcCheckerException.class,
+                () -> run("true", "shared-lock", MpOwnershipCheckTest::sharedReentrantLock));
+        String why = String.valueOf(e.getMessage());
+        assertTrue(why.contains("ownership") && why.contains("monitor or lock"), why);
+        assertTrue(why.contains("process worker") && why.contains("which process main took first"), why);
+    }
+
+    /** With the check on, locks used by one process only pass. */
+    @Test
+    @SuppressWarnings("checkstyle:MethodName")
+    public void ownLocks_withCheck_pass() {
+        JmcModelCheckerReport r = assertDoesNotThrow(() -> run("true", "own-locks", MpOwnershipCheckTest::ownLocks));
         assertEquals(1, r.getTotalIterations());
     }
 }

@@ -945,6 +945,10 @@ public class MustStrategy extends TrackActiveTasksStrategy
             checkOwnership(event, task);
             return;
         }
+        if (ownership && LOCK_EVENTS.contains(event.getType())) {
+            checkLockOwnership(event, task);
+            return;
+        }
         if (asserted.containsKey(task) && event.getType() != JmcRuntimeEvent.Type.FINISH_EVENT) {
             // The process stops at its failed check: its word is its events before it. An event raised after it (e.g.
             // by a finally block) would add to that word, so it is refused.
@@ -1089,6 +1093,44 @@ public class MustStrategy extends TrackActiveTasksStrategy
         throw halt("ownership: process " + processName(task) + " " + kind + " " + what + ", which process "
                 + processName(first) + " accessed first; under Must a mutable object may be reached by one process"
                 + " only (send an immutable value instead, or make the field final)");
+    }
+
+    /**
+     * The lock events of the ownership check: acquiring a monitor ({@code synchronized}, rewritten by the agent to a
+     * lock kept per object) or a {@code ReentrantLock}, blocking or not, and asking whether it is held. Must does
+     * not model locks, so a lock reached by two processes would otherwise pass silently.
+     */
+    private static final Set<JmcRuntimeEvent.Type> LOCK_EVENTS = Set.of(
+            JmcRuntimeEvent.Type.FAIR_BLOCKING_LOCK_ACQUIRE_EVENT,
+            JmcRuntimeEvent.Type.UNFAIR_BLOCKING_LOCK_ACQUIRE_EVENT,
+            JmcRuntimeEvent.Type.FAIR_NONBLOCKING_LOCK_ACQUIRE_EVENT,
+            JmcRuntimeEvent.Type.UNFAIR_NONBLOCKING_LOCK_ACQUIRE_EVENT,
+            JmcRuntimeEvent.Type.IS_LOCKED_EVENT,
+            JmcRuntimeEvent.Type.IS_LOCK_OWNER_EVENT);
+
+    /**
+     * The ownership check on a lock event: the first process to take a lock owns it for the iteration; another
+     * process taking it, or asking about it, is refused. The event carries the lock, not the object a
+     * {@code synchronized} block names, so that object's class cannot be named here.
+     *
+     * @param event the lock event
+     * @param task the process's stable id
+     */
+    private void checkLockOwnership(JmcRuntimeEvent event, long task) {
+        Object lock = optParam(event, "instance");
+        if (lock == null) {
+            throw halt("ownership: process " + processName(task) + " raised " + event.getType() + " without a lock");
+        }
+        Long first = ownerOfObject.putIfAbsent(lock, task);
+        if (first == null || first == task) {
+            return;
+        }
+        // A synchronized block or method locks a JmcReentrantLock whose instance is the object's hash key.
+        String which = lock instanceof Integer key ? "the monitor of an object, key " + key
+                : lock.getClass().getSimpleName() + "@" + Integer.toHexString(System.identityHashCode(lock));
+        throw halt("ownership: process " + processName(task) + " took a monitor or lock (" + which + ", "
+                + event.getType() + ") which process " + processName(first) + " took first; Must does not model"
+                + " locks, so under Must a lock may be used by one process only");
     }
 
     /** A process's name for a message: its role when it has one, else its creation path. */
