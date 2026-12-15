@@ -174,4 +174,68 @@ public class JmtValidTest {
                 });
         assertFalse(out[0] == 1);
     }
+
+    /**
+     * {@code a = x; if (a == 0) { start(T); join(T) }; y = 1} in the main thread and {@code b =
+     * y; x = b} in another, on plain fields; {@code T} does nothing. Without the start and join
+     * of {@code T}, {@code a = b = 1} would be allowed as in {@link #loadBufferingConstant}.
+     * Here the write of {@code y} is first committed in an execution with {@code a = 0}, where
+     * it follows the join; this freezes the synchronizes-with edge from the last action of
+     * {@code T} to the join (JLS §17.4.8, rule 8), and that edge does not exist when {@code a =
+     * 1}. Three executions remain.
+     */
+    @JmcCheck
+    @JmcCheckConfiguration(strategy = "jmt", numIterations = 10000)
+    @JmcExpectExecutions(3)
+    public void joinBeforeCommittedWrite() throws InterruptedException {
+        Plain m = new Plain();
+        int[] out = new int[2];
+        Thread other =
+                new Thread(
+                        () -> {
+                            out[1] = m.y;
+                            m.x = out[1];
+                        });
+        Thread idle = new Thread(() -> {});
+        other.start();
+        out[0] = m.x;
+        if (out[0] == 0) {
+            idle.start();
+            idle.join();
+        }
+        m.y = 1;
+        other.join();
+        assertFalse(out[0] == 1 && out[1] == 1);
+    }
+
+    /**
+     * {@link #joinBeforeCommittedWrite} with the join of {@code T} after the write of {@code
+     * y}: neither the first action of {@code T} nor the join happens before that write, no
+     * edge is frozen, and {@code a = b = 1} is allowed: four executions.
+     */
+    @JmcCheck
+    @JmcCheckConfiguration(strategy = "jmt", numIterations = 10000)
+    @JmcExpectExecutions(4)
+    public void startBeforeCommittedWrite() throws InterruptedException {
+        Plain m = new Plain();
+        int[] out = new int[2];
+        Thread other =
+                new Thread(
+                        () -> {
+                            out[1] = m.y;
+                            m.x = out[1];
+                        });
+        Thread idle = new Thread(() -> {});
+        other.start();
+        out[0] = m.x;
+        if (out[0] == 0) {
+            idle.start();
+        }
+        m.y = 1;
+        other.join();
+        if (out[0] == 0) {
+            idle.join();
+        }
+        assertFalse(out[0] == 1 && out[1] == 0);
+    }
 }

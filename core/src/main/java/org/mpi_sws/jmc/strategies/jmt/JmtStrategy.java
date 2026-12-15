@@ -62,7 +62,8 @@ import java.util.concurrent.SynchronousQueue;
  * <p>Supported are reads and writes of instance and static fields, thread start and join.
  * Locks, monitors, wait and notify, atomic classes, futures, executors and message passing are
  * rejected with {@link JmcUnsupportedEventException}. Array elements are not instrumented and
- * keep the values in memory. A pinned read of a field of reference type can only take the
+ * keep the values in memory. Every started thread has to be joined before the test method
+ * returns. A pinned read of a field of reference type can only take the
  * object written in the current run; if the write has not been executed when the read is, the
  * run is abandoned and counted ({@link #unsupportedPins}).
  */
@@ -277,6 +278,12 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
             finished &=
                     task.getValue() == Status.FINISHED
                             || deferred != null && !startedByAnother.contains(task.getKey());
+        }
+        if (!abandoned && failure == null && !finished) {
+            // The run is over although a task has not finished: its execution is incomplete.
+            failure =
+                    "the strategy jmt requires every started thread to be joined before the"
+                            + " test method returns";
         }
         if (!abandoned && failure == null && finished) {
             KeyedExecution e = execution.complete();
