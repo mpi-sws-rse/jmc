@@ -101,7 +101,7 @@ class DuplicateControlTest {
                 sorter.add(DigestFiles.record(bl, x.substring(1)));
                 (bl ? blocked : complete).add(x.substring(1));
             }
-            Path f = dir.resolve("f" + i + ".bin");
+            Path f = dir.resolve("out-" + i).resolve("f.bin"); // a directory that does not exist yet
             sorter.finish(f);
             assertTrue(DigestFiles.scan(f) != null, "a sorted file without repeats");
             files.add(f);

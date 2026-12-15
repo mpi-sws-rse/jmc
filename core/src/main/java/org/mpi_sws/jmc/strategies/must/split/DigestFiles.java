@@ -133,6 +133,9 @@ public final class DigestFiles {
          */
         long finish(Path out) {
             try {
+                if (out.getParent() != null) {
+                    Files.createDirectories(out.getParent());
+                }
                 Path tmp = out.resolveSibling(out.getFileName() + ".tmp");
                 if (runs.isEmpty()) {
                     writeSorted(tmp);
