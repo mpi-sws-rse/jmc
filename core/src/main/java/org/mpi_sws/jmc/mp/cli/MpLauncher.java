@@ -1509,7 +1509,8 @@ public final class MpLauncher {
                 }
                 partialNanos = System.nanoTime() - exportStart;
             }
-            if (result.timedOut() && exportFile == null) {
+            if (result.timedOut()) {
+                // With or without an export: the distinct counts reached so far, marked partial.
                 printPartialCount(result, runDir);
             }
             printSplitMeasurements(st, result, partialNanos, partialFailed);
