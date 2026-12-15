@@ -35,50 +35,6 @@ tasks.register<JavaExec>("theoremCheck") {
     maxHeapSize = "8g"
 }
 
-tasks.register<JavaExec>("parentCheck") {
-    description = "Experiment on parent functions for stage states: -Pargs=\"<programs> <first seed> [max accesses] [max states]\""
-    classpath = sourceSets["main"].runtimeClasspath
-    mainClass.set("org.mpi_sws.jmc.jmtref.ParentCheck")
-    systemProperty("jmtref.strict", (project.findProperty("strict") as String?) ?: "false")
-    args = (project.findProperty("args") as String? ?: "100 1").split(" ")
-    maxHeapSize = "8g"
-}
-
-tasks.register<JavaExec>("cycleCheck") {
-    description = "Compares validity with acyclicity of program order and reads-from: -Pargs=\"<programs> <first seed> [max accesses] [max states] [volatile]\""
-    classpath = sourceSets["main"].runtimeClasspath
-    mainClass.set("org.mpi_sws.jmc.jmtref.CycleCheck")
-    args = (project.findProperty("args") as String? ?: "100 1").split(" ")
-    maxHeapSize = "8g"
-}
-
-tasks.register<JavaExec>("commitGraphCheck") {
-    description = "Experiment on committed graphs: -Pargs=\"<programs> <first seed> [max accesses] [max states]\""
-    classpath = sourceSets["main"].runtimeClasspath
-    mainClass.set("org.mpi_sws.jmc.jmtref.CommitGraphCheck")
-    args = (project.findProperty("args") as String? ?: "100 1").split(" ")
-    maxHeapSize = "8g"
-}
-
-tasks.register<JavaExec>("readTreeCheck") {
-    description = "Experiment on a tree of valid executions: -Pargs=\"<programs> <first seed> [max accesses] [max states]\""
-    classpath = sourceSets["main"].runtimeClasspath
-    mainClass.set("org.mpi_sws.jmc.jmtref.ReadTreeCheck")
-    args = (project.findProperty("args") as String? ?: "100 1").split(" ")
-    maxHeapSize = "8g"
-}
-
-tasks.register<JavaExec>("readTreeExplorer") {
-    description = "Stateless explorer of valid executions against the reference search: -Pargs=\"<programs> <first seed> [max accesses] [max states]\""
-    classpath = sourceSets["main"].runtimeClasspath
-    mainClass.set("org.mpi_sws.jmc.jmtref.ReadTreeExplorer")
-    systemProperty("jmtref.noObligations", (project.findProperty("noObligations") as String?) ?: "false")
-    systemProperty("jmtref.batch", (project.findProperty("batch") as String?) ?: "1")
-    systemProperty("jmtref.cheapParent", (project.findProperty("cheapParent") as String?) ?: "false")
-    args = (project.findProperty("args") as String? ?: "100 1").split(" ")
-    maxHeapSize = "8g"
-}
-
 tasks.register<JavaExec>("lazyCheck") {
     description = "Lazy stage paths against the reference search: -Pargs=\"<programs> <first seed> [max accesses] [max states] [volatile]\""
     classpath = sourceSets["main"].runtimeClasspath

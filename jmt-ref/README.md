@@ -6,7 +6,21 @@ volatile locations. It is an oracle for tests, not a model checker: it enumerate
 execution of a small loop-free program over fixed-width integers and decides validity of an
 execution by exhaustive search for a justification (section 17.4.8).
 
-It does not depend on the other modules.
+It does not depend on the other modules, and it is not meant to be merged into the main branch:
+it is the answer key against which the checker in `core` is tested, and a test bed for the
+statements of the theory.
+
+## Contents
+
+| Class | Role |
+|---|---|
+| `Program`, `Stmt`, `Expr`, `Litmus`, `RandomPrograms` | programs: syntax, litmus parser, random generator |
+| `ThreadRun`, `Threads`, `Executions`, `Exec` | all consistent executions of a program, by enumeration |
+| `Justifier`, `StageSearch` | validity of an execution, by exhaustive search |
+| `TheoremCheck`, `LazyCheck` | tests of the statements on stage states and lazy states |
+| `PinnedRuns` | generator of executions by running the program with given unjustified reads |
+| `LazyExplorer` | exploration of the valid executions without a store, compared with `StageSearch` |
+| `Main` | command line |
 
 ## Use
 
@@ -27,8 +41,10 @@ jmt-ref/build/install/jmt-ref/bin/jmt-ref [--omega N] [--single] [--count] test.
 ## Limits
 
 - At most 63 events per execution and 63 distinct keys per program.
-- No monitors, thread start or join, final fields, fences, or access modes other than plain and
-  volatile.
+- No monitors, final fields, fences, or access modes other than plain and volatile. Thread
+  start and join are supported in programs built in code (`Stmt.Start`, `Stmt.Join`), not in
+  the litmus format: a thread is started and joined by one other thread, and joined only after
+  it is started.
 - An update (a successful compare-and-exchange) may read a happens-before-earlier write. The
   happens-before consistency check exempts the update itself from the writes that may not lie
   between a read and its source.
