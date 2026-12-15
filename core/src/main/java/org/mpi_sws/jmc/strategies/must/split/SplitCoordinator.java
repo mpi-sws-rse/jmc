@@ -146,6 +146,27 @@ public final class SplitCoordinator {
         return "outcomes-" + address + "." + attempt + ".jsonl";
     }
 
+    /**
+     * An item's sorted digest file in disk mode ({@link DigestFiles}): written by the worker beside the outcome file,
+     * before its result.
+     *
+     * @param address the address
+     * @param attempt the attempt
+     * @return the file name
+     */
+    public static String itemDigests(String address, int attempt) {
+        return "digests-" + address + "." + attempt + ".bin";
+    }
+
+    /**
+     * Disk mode ({@code -Djmc.split.digests=disk} on the coordinator's JVM): the distinct graph counts are merged
+     * from sorted digest files on disk ({@link DigestFiles}) instead of in-memory digest sets; {@code run.json}
+     * then carries {@code "digests":"disk"} (absent otherwise, so that run.json is unchanged).
+     */
+    static boolean diskMode() {
+        return "disk".equals(System.getProperty("jmc.split.digests"));
+    }
+
     /** The prefix a retryable fail marker gets once its item has been requeued. */
     static final String RETRIED = "retried-";
 
@@ -591,8 +612,13 @@ public final class SplitCoordinator {
         }
         Set<String> complete = new HashSet<>();
         Set<String> blocked = new HashSet<>();
-        for (ItemResult.Outcome o : root.outcomes) {
-            (o.blocked() ? blocked : complete).add(o.digest());
+        DigestStore store = root.split && diskMode() ? new DigestStore(dir) : null;
+        if (store != null) {
+            store.addRoot(root.outcomes);
+        } else {
+            for (ItemResult.Outcome o : root.outcomes) {
+                (o.blocked() ? blocked : complete).add(o.digest());
+            }
         }
         if (!root.split) {
             return new Result(false, root.rootIterations, 0, complete.size(), blocked.size(), root.iterations,
@@ -634,6 +660,10 @@ public final class SplitCoordinator {
             // Absent when off, so that run.json is unchanged without the option.
             runJson.addProperty("assertions_as_err", true);
         }
+        if (store != null) {
+            // Absent when off, so that run.json is unchanged without disk mode.
+            runJson.addProperty("digests", "disk");
+        }
         if (config.graphsLimit() != null) {
             runJson.addProperty("graphs", config.graphsLimit());
         }
@@ -657,7 +687,7 @@ public final class SplitCoordinator {
         int[] lostOut = new int[1];
         long[] lastCommitOut = {System.nanoTime()};
         Checks checks = new Checks(config.spec(), startMillis, config.assertionsAsErr());
-        Unions unions = new Unions(complete, blocked);
+        Unions unions = new Unions(complete, blocked, store);
         MpOutcome[] outcome = {MpOutcome.INCOMPLETE};
         boolean[] timedOut = {false};
         String failure = dispatch(config, dir, runId, root, committed, lostOut, lastCommitOut, checks, unions,
@@ -671,7 +701,8 @@ public final class SplitCoordinator {
                         failure, System.nanoTime() - startNanos, -1, Map.of(), online, outcome[0], false);
             }
             Merged m = mergeCommitted(root, committed);
-            return new Result(true, root.rootIterations, root.entries, complete.size(), blocked.size(), m.ran(),
+            return new Result(true, root.rootIterations, root.entries, (int) unions.distinctComplete(),
+                    (int) unions.distinctBlocked(), m.ran(),
                     m.blocked(), m.lines(), m.sizes(), lost, failure, System.nanoTime() - startNanos,
                     workerPeakRss(committed), Map.of(), online, outcome[0], true, committedOrder(root, committed),
                     uncommittedOrder(root, committed), m.assertions());
@@ -690,7 +721,8 @@ public final class SplitCoordinator {
                 maxima.merge(key, mx.get(key).getAsLong(), Math::max);
             }
         }
-        return new Result(true, root.rootIterations, root.entries, complete.size(), blocked.size(), ran,
+        return new Result(true, root.rootIterations, root.entries, (int) unions.distinctComplete(),
+                (int) unions.distinctBlocked(), ran,
                 blockedIterations, lines,
                 sizes, lost, null, lastCommitOut[0] - startNanos, workerRss, maxima,
                 mergeOnline(config, root, committed, true, startMillis), null, false, committedOrder(root, committed),
@@ -1527,7 +1559,11 @@ public final class SplitCoordinator {
                 return "item " + addr + ": its outcome file is not the transcript its snapshot record binds";
             }
         }
-        foldOutcomes(outcomes, count, unions);
+        if (unions.store() != null) {
+            unions.store().addItem(outcomes, dir.resolve(itemDigests(addr, s.attempt)), addr + "." + s.attempt);
+        } else {
+            foldOutcomes(outcomes, count, unions);
+        }
         // The committed envelope carries its file's digest under a key no result has (a name with a space).
         env.addProperty(FILE_DIGEST, rawDigest);
         committed.put(s.address, env);
@@ -1702,7 +1738,113 @@ public final class SplitCoordinator {
      * @param complete digests of the distinct complete graphs
      * @param blocked digests of the distinct blocked graphs
      */
-    record Unions(Set<String> complete, Set<String> blocked) {}
+    record Unions(Set<String> complete, Set<String> blocked, DigestStore store) {
+        Unions(Set<String> complete, Set<String> blocked) {
+            this(complete, blocked, null);
+        }
+
+        /** The distinct complete graphs. */
+        long distinctComplete() {
+            return store == null ? complete.size() : store.counts()[0];
+        }
+
+        /** The distinct blocked graphs. */
+        long distinctBlocked() {
+            return store == null ? blocked.size() : store.counts()[1];
+        }
+    }
+
+    /**
+     * Disk mode's union: the sorted digest files of the root and of every committed item, merged once when the
+     * counts are first asked for.
+     */
+    static final class DigestStore {
+        private final Path dir;
+        private final List<Path> files = new ArrayList<>();
+        private int built;
+        private long[] counts;
+
+        DigestStore(Path dir) {
+            this.dir = dir;
+        }
+
+        /** Sorts the root's outcomes into a file of the store. */
+        void addRoot(List<ItemResult.Outcome> outcomes) {
+            DigestFiles.Sorter sorter = new DigestFiles.Sorter(dir.resolve("digests-tmp"), "root");
+            for (ItemResult.Outcome o : outcomes) {
+                sorter.add(DigestFiles.record(o.blocked(), o.digest()));
+            }
+            Path f = dir.resolve("digests-tmp").resolve("root.bin");
+            sorter.finish(f);
+            files.add(f);
+        }
+
+        /**
+         * Adds a committed item: the worker's digest file when it is well-formed and holds exactly the outcome
+         * file's records (equal count and check sum), else a file sorted here from the outcome file. Called after
+         * the outcome file passed {@link #foldOutcomes}.
+         *
+         * @param outcomes the item's outcome file
+         * @param workerFile the worker's digest file (may be missing)
+         * @param name a name unique to this commit, for a file sorted here
+         */
+        void addItem(Path outcomes, Path workerFile, String name) {
+            long[] scanned = DigestFiles.scan(workerFile);
+            long lines = 0;
+            long sum = 0;
+            DigestFiles.Sorter sorter = null;
+            try (java.io.BufferedReader r = Files.newBufferedReader(outcomes, StandardCharsets.UTF_8)) {
+                for (String line = r.readLine(); line != null; line = r.readLine()) {
+                    JsonObject o = JsonParser.parseString(line).getAsJsonObject();
+                    byte[] rec = DigestFiles.record(o.get("blocked").getAsBoolean(), o.get("digest").getAsString());
+                    lines++;
+                    sum += DigestFiles.check(rec);
+                    if (scanned == null) {
+                        if (sorter == null) {
+                            sorter = new DigestFiles.Sorter(dir.resolve("digests-tmp"), name);
+                        }
+                        sorter.add(rec);
+                    }
+                }
+            } catch (IOException e) {
+                throw new IllegalStateException("cannot read " + outcomes + ": " + e, e);
+            }
+            if (scanned != null && scanned[0] == lines && scanned[1] == sum) {
+                files.add(workerFile);
+                return;
+            }
+            if (sorter == null) {
+                // The worker's file did not match (a repeat inside the item, or a damaged file): sort here.
+                sorter = new DigestFiles.Sorter(dir.resolve("digests-tmp"), name);
+                try (java.io.BufferedReader r = Files.newBufferedReader(outcomes, StandardCharsets.UTF_8)) {
+                    for (String line = r.readLine(); line != null; line = r.readLine()) {
+                        JsonObject o = JsonParser.parseString(line).getAsJsonObject();
+                        sorter.add(DigestFiles.record(o.get("blocked").getAsBoolean(),
+                                o.get("digest").getAsString()));
+                    }
+                } catch (IOException e) {
+                    throw new IllegalStateException("cannot read " + outcomes + ": " + e, e);
+                }
+            }
+            Path f = dir.resolve("digests-tmp").resolve(name + ".bin");
+            sorter.finish(f);
+            files.add(f);
+            built++;
+        }
+
+        /** {@code [complete, blocked]} over every file added, merged on first use. */
+        long[] counts() {
+            if (counts == null) {
+                counts = DigestFiles.countDistinct(files, dir.resolve("digests-tmp"));
+            }
+            return counts;
+        }
+
+        /** Items whose digest file was sorted by the coordinator. */
+        int built() {
+            return built;
+        }
+    }
 
     /**
      * The outcome of an operational failure of the coordinator: {@link MpOutcome#REFUSED} when a file could not
