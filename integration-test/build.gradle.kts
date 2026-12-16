@@ -55,6 +55,30 @@ tasks.test {
     val agentArg =
         "-javaagent:$agentJar=debug,instrumentingPackages=org.mpi_sws.jmc.test,jmcRuntimeJarPath=$jmcRuntimeJar"
     jvmArgs(agentArg)
+
+    // These tests need the agent option readValues; they run in testReadValues.
+    exclude("**/jmt/**")
+}
+
+// Test task with the agent option readValues: an instrumented field read takes its value from
+// the scheduling strategy. Runs the tests of the strategy jmt, which supplies these values.
+tasks.register<Test>("testReadValues") {
+    useJUnitPlatform()
+    dependsOn(":agent:agentJar")
+
+    val agentJar = project(":agent").projectDir.resolve("build/libs").resolve("agent.jar").absolutePath
+    val jmcRuntimeJar = project(":core").projectDir.resolve("build/libs/core-${project(":core").version}.jar").absolutePath
+
+    val agentArg =
+        "-javaagent:$agentJar=debug,instrumentingPackages=org.mpi_sws.jmc.test,readValues=true,jmcRuntimeJarPath=$jmcRuntimeJar"
+    jvmArgs(agentArg)
+
+    include("**/jmt/**")
+
+    testLogging {
+        events("passed", "failed", "skipped")
+        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+    }
 }
 
 // Test task with SYNC_POINTS_ONLY instrumentation level (no field read/write yields).

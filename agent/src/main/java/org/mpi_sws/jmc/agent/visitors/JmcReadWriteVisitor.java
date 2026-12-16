@@ -35,8 +35,23 @@ public class JmcReadWriteVisitor {
          * @param cv The underlying ClassVisitor
          */
         public ReadWriteClassVisitor(ClassVisitor cv) {
-            super(Opcodes.ASM9, cv);
+            this(cv, false);
         }
+
+        /**
+         * Constructor.
+         *
+         * @param cv The underlying ClassVisitor
+         * @param readValues Whether a field read takes its value from the scheduling strategy
+         *     when the strategy supplies one
+         */
+        public ReadWriteClassVisitor(ClassVisitor cv, boolean readValues) {
+            super(Opcodes.ASM9, cv);
+            this.readValues = readValues;
+        }
+
+        /** Whether a field read takes its value from the scheduling strategy. */
+        private final boolean readValues;
 
         /** Internal name of the class being visited (captured in {@link #visit}). */
         private String className;
@@ -115,7 +130,8 @@ public class JmcReadWriteVisitor {
                 return mv;
             }
 
-            return new ReadWriteMethodVisitor(mv, access, descriptor, "<init>".equals(name), className, finalFields);
+            return new ReadWriteMethodVisitor(
+                    mv, access, descriptor, "<init>".equals(name), className, finalFields, readValues);
         }
     }
 
@@ -151,7 +167,29 @@ public class JmcReadWriteVisitor {
         public ReadWriteMethodVisitor(
                 MethodVisitor mv, int access, String descriptor, boolean constructor,
                 String className, Set<String> finalFields) {
+            this(mv, access, descriptor, constructor, className, finalFields, false);
+        }
+
+        /** Whether a field read takes its value from the scheduling strategy. */
+        private final boolean readValues;
+
+        /**
+         * Constructor.
+         *
+         * @param mv         The underlying MethodVisitor
+         * @param access     The method's access flags
+         * @param descriptor The method descriptor (e.g., "(I)V")
+         * @param constructor Whether this is a constructor
+         * @param className The name of the class being visited
+         * @param finalFields Set of final field keys (format: "owner/name")
+         * @param readValues Whether a field read takes its value from the scheduling strategy
+         *     when the strategy supplies one
+         */
+        public ReadWriteMethodVisitor(
+                MethodVisitor mv, int access, String descriptor, boolean constructor,
+                String className, Set<String> finalFields, boolean readValues) {
             super(Opcodes.ASM9, mv, access, descriptor);
+            this.readValues = readValues;
             this.instrumented = false;
             this.constructor = constructor;
             this.className = className;
@@ -245,7 +283,7 @@ public class JmcReadWriteVisitor {
                 super.visitFieldInsn(opcode, owner, name, descriptor);
                 insertStaticReadAfterCall(owner, name, descriptor);
                 if (instrumented) {
-                    VisitorHelper.insertYield(mv);
+                    insertYieldAfterRead(descriptor);
                     instrumented = false;
                 }
             } else if (shouldInstrument && isStatic && isWrite) {
@@ -266,12 +304,31 @@ public class JmcReadWriteVisitor {
                 insertUpdateEventCall(owner, false, isWrite, name, descriptor);
                 super.visitFieldInsn(opcode, owner, name, descriptor);
                 if (instrumented) {
-                    VisitorHelper.insertYield(mv);
+                    if (isWrite) {
+                        VisitorHelper.insertYield(mv);
+                    } else {
+                        insertYieldAfterRead(descriptor);
+                    }
                     instrumented = false;
                 }
             } else {
                 // No instrumentation needed
                 super.visitFieldInsn(opcode, owner, name, descriptor);
+            }
+        }
+
+        /**
+         * Inserts the yield that follows a field read. The value read from memory is on top of
+         * the stack. By default it stays there. With {@link #readValues} the yield replaces it by
+         * the value the scheduling strategy supplies, if it supplies one.
+         *
+         * @param descriptor the field descriptor
+         */
+        private void insertYieldAfterRead(String descriptor) {
+            if (readValues) {
+                VisitorHelper.insertYieldRead(mv, descriptor);
+            } else {
+                VisitorHelper.insertYield(mv);
             }
         }
 

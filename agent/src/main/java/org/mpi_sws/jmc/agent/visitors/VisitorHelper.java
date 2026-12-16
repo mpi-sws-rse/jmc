@@ -130,6 +130,85 @@ public class VisitorHelper {
 
 
     /**
+     * Inserts the yield that follows a field read whose value the scheduling strategy may supply.
+     *
+     * <p>Called after the {@code GETFIELD}/{@code GETSTATIC} and the read event. The value read
+     * from memory is on top of the stack. It is boxed and passed to {@code
+     * JmcRuntimeUtils.yieldRead}, which yields and returns the value supplied by the strategy,
+     * or the value passed in if the strategy supplies none; the result is converted back to the
+     * type of the field.
+     *
+     * @param mv the {@link MethodVisitor} to which the instrumentation will be added
+     * @param descriptor the descriptor of the field
+     */
+    public static void insertYieldRead(MethodVisitor mv, String descriptor) {
+        Type fieldType = Type.getType(descriptor);
+        // Stack before: [value]; after: [value], of the same type.
+        addObjectConverter(mv, fieldType);
+        mv.visitMethodInsn(
+                Opcodes.INVOKESTATIC,
+                "org/mpi_sws/jmc/runtime/JmcRuntimeUtils",
+                "yieldRead",
+                "(Ljava/lang/Object;)Ljava/lang/Object;",
+                false);
+        addObjectUnconverter(mv, fieldType);
+    }
+
+    /**
+     * Adds instructions to convert an {@code Object} on the stack to a value of the given type:
+     * a cast for a reference type, a cast to the wrapper class and an unboxing call for a
+     * primitive type. The inverse of {@link #addObjectConverter}.
+     *
+     * @param mv the {@link MethodVisitor} to which the conversion instructions will be added
+     * @param fieldType the type to convert to
+     */
+    public static void addObjectUnconverter(MethodVisitor mv, Type fieldType) {
+        String wrapper;
+        String method;
+        switch (fieldType.getSort()) {
+            case Type.BOOLEAN:
+                wrapper = "java/lang/Boolean";
+                method = "booleanValue";
+                break;
+            case Type.CHAR:
+                wrapper = "java/lang/Character";
+                method = "charValue";
+                break;
+            case Type.BYTE:
+                wrapper = "java/lang/Byte";
+                method = "byteValue";
+                break;
+            case Type.SHORT:
+                wrapper = "java/lang/Short";
+                method = "shortValue";
+                break;
+            case Type.INT:
+                wrapper = "java/lang/Integer";
+                method = "intValue";
+                break;
+            case Type.FLOAT:
+                wrapper = "java/lang/Float";
+                method = "floatValue";
+                break;
+            case Type.LONG:
+                wrapper = "java/lang/Long";
+                method = "longValue";
+                break;
+            case Type.DOUBLE:
+                wrapper = "java/lang/Double";
+                method = "doubleValue";
+                break;
+            default:
+                // An object or array type.
+                mv.visitTypeInsn(Opcodes.CHECKCAST, fieldType.getInternalName());
+                return;
+        }
+        mv.visitTypeInsn(Opcodes.CHECKCAST, wrapper);
+        mv.visitMethodInsn(
+                Opcodes.INVOKEVIRTUAL, wrapper, method, "()" + fieldType.getDescriptor(), false);
+    }
+
+    /**
      * Inserts instrumentation for a static field read AFTER the GETSTATIC instruction.
      * At this point, the field value is on top of the stack and must remain there.
      *

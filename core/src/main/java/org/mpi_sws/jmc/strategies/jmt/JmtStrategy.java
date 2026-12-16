@@ -1,0 +1,671 @@
+package org.mpi_sws.jmc.strategies.jmt;
+
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
+import org.mpi_sws.jmc.runtime.HaltCheckerException;
+import org.mpi_sws.jmc.runtime.HaltExecutionException;
+import org.mpi_sws.jmc.runtime.HaltTaskException;
+import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
+import org.mpi_sws.jmc.runtime.JmcUnsupportedEventException;
+import org.mpi_sws.jmc.runtime.scheduling.ReadValue;
+import org.mpi_sws.jmc.runtime.scheduling.SchedulingChoice;
+import org.mpi_sws.jmc.strategies.ExecutionReportingStrategy;
+import org.mpi_sws.jmc.strategies.tracker.TrackActiveTasksStrategy;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.TreeSet;
+import java.util.concurrent.SynchronousQueue;
+
+/**
+ * Explores the executions of a program that the Java memory model allows (JLS §17.4): the
+ * happens-before model of §17.4.5 with the causality requirements of §17.4.8.
+ *
+ * <p>These executions include some that no interleaving of the threads produces: a read of a
+ * field that is not volatile may read a write that does not happen before it. The strategy
+ * therefore supplies the value of every field read itself, which requires the agent option
+ * {@code readValues}.
+ *
+ * <p>The strategy has two modes.
+ *
+ * <ul>
+ *   <li><b>Well-behaved executions only.</b> Every read reads a write that happens before it.
+ *       Each iteration is one such execution and none is explored twice.
+ *   <li><b>All valid executions.</b> A {@link JmtExplorer} decides which executions are valid
+ *       and asks the strategy for runs of the program; an iteration is one such run. The
+ *       explored executions are the ones the explorer reports, each once; an assertion failure
+ *       ends the checking only when its execution is reported.
+ * </ul>
+ *
+ * <p>A run is determined by the order of the accesses to volatile fields (the synchronization
+ * order) and by the write each read of a non-volatile field reads; a {@link ChoiceTrail}
+ * enumerates these choices over the runs of one {@link RunRequest}:
+ *
+ * <ul>
+ *   <li>a task runs without interruption up to its next access to a volatile field;
+ *   <li>when every task stands before such an access, has finished, or waits at a join, the
+ *       strategy chooses which access comes next; a volatile read reads the last volatile write
+ *       of its field;
+ *   <li>a read of a non-volatile field reads a write that happens before it and is not
+ *       followed, in happens-before, by another such write, or it is <em>pinned</em>: it reads
+ *       the value the request names for it, and the end of the run checks that the write of
+ *       the pin occurred with this value.
+ * </ul>
+ *
+ * <p>Supported are reads and writes of instance and static fields, thread start and join.
+ * Locks, monitors, wait and notify, atomic classes, futures, executors and message passing are
+ * rejected with {@link JmcUnsupportedEventException}. Array elements are not instrumented and
+ * keep the values in memory. Every started thread has to be joined before the test method
+ * returns. A pinned read of a field of reference type can only take the object written in
+ * the current run: its task waits until the write has been executed. If the write cannot be
+ * executed while the task waits, the run is abandoned and counted ({@link #unsupportedPins}).
+ */
+public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionReportingStrategy {
+
+    private static final Logger LOGGER = LogManager.getLogger(JmtStrategy.class);
+
+    /**
+     * The system property the agent sets to {@code true} when it instruments field reads to
+     * take their values from the strategy.
+     */
+    public static final String READ_VALUES_PROPERTY = "jmc.agent.readValues";
+
+    private enum Status {
+        /** May run; the strategy has no choice to make for it. */
+        FREE,
+        /** Stands before an access to a volatile field. */
+        AT_VOLATILE_ACCESS,
+        /** Waits at a join for a task that has not finished. */
+        AT_JOIN,
+        /** Waits at a pinned read for the write that produces the object to read. */
+        AT_PINNED_READ,
+        FINISHED
+    }
+
+    /** What the explorer thread hands to the strategy: a run to perform, or its end. */
+    private static final class Message {
+        final RunRequest request;
+        final ChoiceTrail trail;
+        final String error;
+        final Throwable cause;
+
+        Message(RunRequest request, ChoiceTrail trail, String error, Throwable cause) {
+            this.request = request;
+            this.trail = trail;
+            this.error = error;
+            this.cause = cause;
+        }
+    }
+
+    /** Whether only the well-behaved executions are explored. */
+    private final boolean wellBehavedOnly;
+
+    private JmtExplorer explorer;
+    private Thread explorerThread;
+    private final SynchronousQueue<Message> fromExplorer = new SynchronousQueue<>();
+    private final SynchronousQueue<Optional<KeyedExecution>> toExplorer = new SynchronousQueue<>();
+
+    /** Whether the explorer waits for the execution of the last run. */
+    private boolean resultOwed;
+
+    /** The execution of the last run, or {@code null} if the run did not satisfy its request. */
+    private KeyedExecution result;
+
+    private RunRequest request = new RunRequest(new TreeMap<>(), null, Set.of());
+    private ChoiceTrail trail = new ChoiceTrail();
+    private JmtExecution execution = new JmtExecution();
+
+    private final Map<Long, Status> status = new HashMap<>();
+
+    /** For a task before an access to a volatile field: the event of the access. */
+    private final Map<Long, JmcRuntimeEvent> pendingAccess = new HashMap<>();
+
+    /** For a task that has read a field: the value the read takes when the task resumes. */
+    private final Map<Long, ReadValue> pendingValue = new HashMap<>();
+
+    /** For a task waiting at a pinned read: the read. */
+    private final Map<Long, PendingRead> pendingRead = new HashMap<>();
+
+    /** The static fields written in the current run. */
+    private final Set<String> staticsWritten = new HashSet<>();
+
+    /**
+     * The static fields written in earlier runs. Static fields keep their values between
+     * runs, so the value such a field holds at the start of a run is not its initial value.
+     */
+    private final Set<String> staticsWrittenBefore = new HashSet<>();
+
+    /** For a task waiting at a join: the task it waits for. */
+    private final Map<Long, Long> joining = new HashMap<>();
+
+    /** The tasks started by another task; the main task is not among them. */
+    private final Set<Long> startedByAnother = new HashSet<>();
+
+    /** For a finished task that was started by another task: its last action. */
+    private final Map<Long, Integer> lastAction = new HashMap<>();
+
+    /** The number of reads of the current run pinned by choice of the strategy. */
+    private int chosenPins;
+
+    /** Whether the current run cannot satisfy its request any more. */
+    private boolean abandoned;
+
+    /** The assertion failure of the current run, if the strategy has taken it over. */
+    private Throwable deferred;
+
+    /** A failure of the strategy itself, reported when the iteration is over. */
+    private String failure;
+
+    /** The number of runs abandoned because a pin needed an object of another run. */
+    private int unsupportedPins;
+
+    private int wellBehavedExecutions;
+
+    /** Whether a run is in progress: its iteration was initialized and not yet reset. */
+    private boolean running;
+
+    /**
+     * Creates the strategy.
+     *
+     * @param wellBehavedOnly whether only the executions in which every read reads a write
+     *     that happens before it are explored
+     */
+    public JmtStrategy(boolean wellBehavedOnly) {
+        this.wellBehavedOnly = wellBehavedOnly;
+    }
+
+    @Override
+    public synchronized void initIteration(int iteration, JmcModelCheckerReport report)
+            throws HaltCheckerException {
+        super.initIteration(iteration, report);
+        if (!Boolean.getBoolean(READ_VALUES_PROPERTY)) {
+            throw HaltCheckerException.error(
+                    "the strategy jmt needs the agent option readValues=true");
+        }
+        if (failure != null) {
+            throw HaltCheckerException.error(failure);
+        }
+        if (wellBehavedOnly) {
+            if (iteration > 0 && !trail.advance()) {
+                throw HaltCheckerException.ok();
+            }
+        } else {
+            nextRequest();
+        }
+        execution = new JmtExecution();
+        status.clear();
+        pendingAccess.clear();
+        pendingRead.clear();
+        pendingValue.clear();
+        joining.clear();
+        lastAction.clear();
+        startedByAnother.clear();
+        staticsWrittenBefore.addAll(staticsWritten);
+        staticsWritten.clear();
+        chosenPins = 0;
+        abandoned = false;
+        deferred = null;
+        result = null;
+        running = true;
+    }
+
+    /** Hands the last execution to the explorer and takes the next run from it. */
+    private void nextRequest() throws HaltCheckerException {
+        try {
+            if (explorerThread == null) {
+                explorer = new JmtExplorer(this::run);
+                explorerThread = new Thread(this::explore, "jmt-explorer");
+                explorerThread.setDaemon(true);
+                explorerThread.start();
+            } else if (resultOwed) {
+                toExplorer.put(Optional.ofNullable(result));
+                resultOwed = false;
+            }
+            Message next = fromExplorer.take();
+            if (next.request == null) {
+                if (unsupportedPins > 0) {
+                    LOGGER.warn(
+                            "The strategy jmt abandoned {} runs in which a pinned read needed an"
+                                    + " object of another run; executions may be missing",
+                            unsupportedPins);
+                }
+                if (next.error != null) {
+                    throw HaltCheckerException.error(next.error, next.cause);
+                }
+                throw HaltCheckerException.ok();
+            }
+            request = next.request;
+            trail = next.trail;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw HaltCheckerException.error("the strategy jmt was interrupted");
+        }
+    }
+
+    /** The body of the explorer thread. */
+    private void explore() {
+        Message end;
+        try {
+            explorer.explore();
+            end = new Message(null, null, null, null);
+        } catch (JmtExplorer.FailureReported e) {
+            // The failure may be wrapped by the reflective call of the test method.
+            Throwable assertion = e.getCause();
+            while (!(assertion instanceof AssertionError) && assertion.getCause() != null) {
+                assertion = assertion.getCause();
+            }
+            end = new Message(null, null, "Assertion error: " + assertion.getMessage(), e.getCause());
+        } catch (InterruptedException e) {
+            return;
+        } catch (RuntimeException e) {
+            end = new Message(null, null, "the strategy jmt failed: " + e, e);
+        }
+        try {
+            fromExplorer.put(end);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    /** Called by the explorer thread: performs one run in the next iteration. */
+    private KeyedExecution run(RunRequest request, ChoiceTrail trail) throws InterruptedException {
+        fromExplorer.put(new Message(request, trail, null, null));
+        return toExplorer.take().orElse(null);
+    }
+
+    @Override
+    public synchronized void resetIteration(int iteration) {
+        if (!running) {
+            // The checker also resets after an iteration that did not start.
+            super.resetIteration(iteration);
+            return;
+        }
+        running = false;
+        result = null;
+        boolean finished = true;
+        for (Map.Entry<Long, Status> task : status.entrySet()) {
+            // The main task has no finish event if it ended with an assertion failure.
+            finished &=
+                    task.getValue() == Status.FINISHED
+                            || deferred != null && !startedByAnother.contains(task.getKey());
+        }
+        if (!abandoned && failure == null && !finished) {
+            // The run is over although a task has not finished: its execution is incomplete.
+            failure =
+                    "the strategy jmt requires every started thread to be joined before the"
+                            + " test method returns";
+        }
+        if (!abandoned && failure == null && finished) {
+            KeyedExecution e = execution.complete();
+            if (e != null
+                    && execution.pinnedReads() == request.pins.size() + chosenPins
+                    && (request.base == null || chosenPins > 0)) {
+                e.setFailure(deferred);
+                result = e;
+                wellBehavedExecutions++;
+            }
+        }
+        resultOwed = true;
+        super.resetIteration(iteration);
+    }
+
+    @Override
+    public synchronized void teardown(JmcModelCheckerReport report) {
+        if (explorerThread != null) {
+            explorerThread.interrupt();
+        }
+        super.teardown(report);
+    }
+
+    @Override
+    public synchronized boolean deferFailure(Throwable failure) {
+        if (wellBehavedOnly) {
+            return false;
+        }
+        for (Map.Entry<Long, Status> task : status.entrySet()) {
+            if (startedByAnother.contains(task.getKey()) && task.getValue() != Status.FINISHED) {
+                // The execution is not complete; it cannot be compared with others.
+                return false;
+            }
+        }
+        deferred = failure;
+        return true;
+    }
+
+    @Override
+    public synchronized int exploredExecutions() {
+        return wellBehavedOnly ? wellBehavedExecutions : explorer == null ? 0 : explorer.reported();
+    }
+
+    @Override
+    public synchronized void updateEvent(JmcRuntimeEvent event)
+            throws HaltTaskException, HaltExecutionException {
+        super.updateEvent(event);
+        Long task = event.getTaskId();
+        switch (event.getType()) {
+            case START_EVENT:
+                Long startedBy = event.getParam("startedBy");
+                if (!task.equals(startedBy)) {
+                    execution.start(startedBy, task);
+                    startedByAnother.add(task);
+                }
+                status.put(task, Status.FREE);
+                break;
+            case FINISH_EVENT:
+                finish(task);
+                break;
+            case JOIN_REQUEST_EVENT:
+                join(task, event.getParam("waitingTask"));
+                break;
+            case JOIN_COMPLETE_EVENT:
+                break;
+            case READ_EVENT:
+            case WRITE_EVENT:
+                try {
+                    if (event.getType() == JmcRuntimeEvent.Type.READ_EVENT) {
+                        read(task, event);
+                    } else {
+                        write(task, event);
+                    }
+                } catch (IllegalStateException e) {
+                    // An exception would end only the task of the access; the failure is
+                    // reported when the iteration is over.
+                    LOGGER.error("The strategy jmt stops the execution: {}", e.getMessage());
+                    failure = e.getMessage();
+                    abandoned = true;
+                }
+                break;
+            default:
+                throw new JmcUnsupportedEventException(event.getType(), "the strategy jmt");
+        }
+    }
+
+    private void finish(Long task) {
+        status.put(task, Status.FINISHED);
+        if (!startedByAnother.contains(task)) {
+            return;
+        }
+        int last = execution.finish(task);
+        lastAction.put(task, last);
+        for (Map.Entry<Long, Long> waiting : new ArrayList<>(joining.entrySet())) {
+            if (waiting.getValue().equals(task)) {
+                execution.join(waiting.getKey(), task, last);
+                status.put(waiting.getKey(), Status.FREE);
+                joining.remove(waiting.getKey());
+            }
+        }
+    }
+
+    private void join(Long task, Long joined) {
+        Integer last = lastAction.get(joined);
+        if (last != null) {
+            execution.join(task, joined, last);
+        } else if (status.containsKey(joined)) {
+            joining.put(task, joined);
+            status.put(task, Status.AT_JOIN);
+        } else {
+            throw HaltExecutionException.error(
+                    "the strategy jmt does not support the join of a thread that is not started");
+        }
+    }
+
+    private static FieldLocation location(JmcRuntimeEvent event) {
+        return new FieldLocation(
+                event.getParam("instance"), event.getParam("owner"), event.getParam("name"));
+    }
+
+    /** One way a read of a non-volatile field can get its value. */
+    private static final class ReadOption {
+        /** The write read if it happens before the read; unused for a pin. */
+        final JmtExecution.Write justified;
+
+        /** The pin, or {@code null} for a read of a write that happens before it. */
+        final RunRequest.Pin pin;
+
+        /** Whether the pin is chosen by the strategy, not given by the request. */
+        final boolean chosen;
+
+        ReadOption(JmtExecution.Write justified, RunRequest.Pin pin, boolean chosen) {
+            this.justified = justified;
+            this.pin = pin;
+            this.chosen = chosen;
+        }
+    }
+
+    private void read(Long task, JmcRuntimeEvent event) {
+        FieldLocation location = location(event);
+        if (!execution.isKnown(location)) {
+            if (location.isStatic() && staticsWrittenBefore.contains(location.toString())) {
+                // Reported when the iteration is over: an exception thrown here would end
+                // only the task that reads.
+                failure =
+                        "the strategy jmt cannot tell the initial value of the static field "
+                                + location
+                                + ": an earlier run has written it, and static fields keep"
+                                + " their values between runs. Assign the field at the start"
+                                + " of the test method.";
+                abandoned = true;
+            }
+            // No write of this run has reached memory yet: memory holds the initial value.
+            execution.register(location, task, location.instance(), true, location.load());
+        }
+        if (location.isVolatile()) {
+            pendingAccess.put(task, event);
+            status.put(task, Status.AT_VOLATILE_ACCESS);
+            return;
+        }
+        ActionKey key = execution.nextKey(task, ActionKey.Kind.READ, execution.name(location));
+        List<ReadOption> options = new ArrayList<>();
+        RunRequest.Pin given = request.pins.get(key);
+        if (given != null) {
+            options.add(new ReadOption(null, given, false));
+        } else {
+            for (JmtExecution.Write w : execution.plainReadOptions(task, location)) {
+                options.add(new ReadOption(w, null, false));
+            }
+            if (request.base != null
+                    && request.base.reads.contains(key)
+                    && !request.committed.contains(key)) {
+                // An extension: the read may become unjustified by reading a write of the
+                // base execution with the value it has there.
+                for (ActionKey w : request.base.writes) {
+                    if (w.kind == ActionKey.Kind.WRITE && w.location.equals(key.location)) {
+                        RunRequest.Pin pin =
+                                new RunRequest.Pin(
+                                        w,
+                                        request.base.valueWritten.get(w),
+                                        request.base.valueName.get(w));
+                        options.add(new ReadOption(null, pin, true));
+                    }
+                }
+            }
+        }
+        ReadOption option = options.get(trail.choose(options.size()));
+        if (option.pin == null) {
+            Object value = execution.plainRead(task, location, option.justified);
+            pendingValue.put(task, new ReadValue(value));
+            return;
+        }
+        if (option.chosen) {
+            chosenPins++;
+        }
+        pendingRead.put(task, new PendingRead(location, option.pin));
+        status.put(task, Status.AT_PINNED_READ);
+        completePinnedRead(task);
+    }
+
+    /** A pinned read whose task waits for the object to read. */
+    private static final class PendingRead {
+        final FieldLocation location;
+        final RunRequest.Pin pin;
+
+        PendingRead(FieldLocation location, RunRequest.Pin pin) {
+            this.location = location;
+            this.pin = pin;
+        }
+    }
+
+    /**
+     * Performs the pinned read a task waits at, if the value of its pin can be read in this
+     * run by now.
+     *
+     * @return whether the read was performed
+     */
+    private boolean completePinnedRead(Long task) {
+        PendingRead read = pendingRead.get(task);
+        RunRequest.Pin usable = inThisRun(read.pin);
+        if (usable == null) {
+            return false;
+        }
+        pendingRead.remove(task);
+        execution.pinnedRead(task, read.location, usable);
+        pendingValue.put(task, new ReadValue(usable.value));
+        status.put(task, Status.FREE);
+        return true;
+    }
+
+    /**
+     * A pin with a value that can be read in this run: the pin itself if its value means the
+     * same in every run; otherwise a pin with the object its write has written in this run, or
+     * {@code null} if that write has not been executed yet.
+     */
+    private RunRequest.Pin inThisRun(RunRequest.Pin pin) {
+        if (KeyedExecution.isPlainValue(pin.value)) {
+            return pin;
+        }
+        JmtExecution.Write written = execution.writeOf(pin.source);
+        return written == null ? null : new RunRequest.Pin(pin.source, written.value, pin.name);
+    }
+
+    private void write(Long task, JmcRuntimeEvent event) {
+        FieldLocation location = location(event);
+        if (location.isStatic()) {
+            staticsWritten.add(location.toString());
+        }
+        if (!execution.isKnown(location)) {
+            // The event of a write of an instance field precedes the write; the event of a
+            // write of a static field follows it, so the initial value is lost.
+            boolean before = !location.isStatic();
+            execution.register(
+                    location, task, location.instance(), before, before ? location.load() : null);
+        }
+        if (location.isVolatile()) {
+            pendingAccess.put(task, event);
+            status.put(task, Status.AT_VOLATILE_ACCESS);
+        } else {
+            Object value = event.getParam("newValue");
+            written(execution.plainWrite(task, location, value), value);
+        }
+    }
+
+    /** In a search for extensions, a committed write has to keep its value of the base. */
+    private void written(ActionKey key, Object value) {
+        if (request.base != null
+                && request.committed.contains(key)
+                && (!request.base.actions.contains(key)
+                        || !request.base.valueName.get(key).equals(execution.valueName(value)))) {
+            abandoned = true;
+        }
+    }
+
+    @Override
+    public synchronized SchedulingChoice<?> nextTask() {
+        if (abandoned) {
+            return SchedulingChoice.blockExecution();
+        }
+        Set<Long> active = getActiveTasks();
+        List<Long> atAccess = new ArrayList<>();
+        boolean waiting = false;
+        boolean atRead = false;
+        for (Long task : new TreeSet<>(status.keySet())) {
+            if (!active.contains(task)) {
+                continue;
+            }
+            if (status.get(task) == Status.AT_PINNED_READ && !completePinnedRead(task)) {
+                atRead = true;
+            }
+            if (status.get(task) == Status.FREE) {
+                return resume(task);
+            }
+            if (status.get(task) == Status.AT_VOLATILE_ACCESS && !waitsForCommitted(task)) {
+                waiting = true;
+                atAccess.add(task);
+            } else if (status.get(task) == Status.AT_VOLATILE_ACCESS) {
+                waiting = true;
+            }
+        }
+        if (atAccess.isEmpty()) {
+            if (atRead && !waiting) {
+                // A pinned read waits for an object that no task can write any more.
+                unsupportedPins++;
+                abandoned = true;
+                return SchedulingChoice.blockExecution();
+            }
+            if (waiting) {
+                // Every access that could be next has to follow a committed access of the
+                // base that this run cannot perform: the run is not an extension.
+                abandoned = true;
+                return SchedulingChoice.blockExecution();
+            }
+            return null;
+        }
+        try {
+            Long task = atAccess.get(trail.choose(atAccess.size()));
+            JmcRuntimeEvent access = pendingAccess.remove(task);
+            FieldLocation location = location(access);
+            if (access.getType() == JmcRuntimeEvent.Type.WRITE_EVENT) {
+                Object value = access.getParam("newValue");
+                written(execution.volatileWrite(task, location, value), value);
+            } else {
+                pendingValue.put(task, new ReadValue(execution.volatileRead(task, location)));
+            }
+            status.put(task, Status.FREE);
+            return resume(task);
+        } catch (IllegalStateException e) {
+            // An exception would end the scheduler thread; stop the execution instead.
+            LOGGER.error("The strategy jmt stops the execution: {}", e.getMessage());
+            failure = e.getMessage();
+            return SchedulingChoice.blockExecution();
+        }
+    }
+
+    /**
+     * In a search for extensions, the committed accesses to volatile fields keep the order
+     * they have in the base. Whether the pending access of a task is committed and a committed
+     * access that precedes it in the base has not been performed in this run.
+     */
+    private boolean waitsForCommitted(Long task) {
+        if (request.base == null) {
+            return false;
+        }
+        JmcRuntimeEvent access = pendingAccess.get(task);
+        ActionKey.Kind kind =
+                access.getType() == JmcRuntimeEvent.Type.WRITE_EVENT
+                        ? ActionKey.Kind.WRITE
+                        : ActionKey.Kind.READ;
+        ActionKey key = execution.nextKey(task, kind, execution.name(location(access)));
+        Integer own = request.base.position.get(key);
+        if (own == null || !request.committed.contains(key)) {
+            return false;
+        }
+        for (ActionKey other : request.committed) {
+            Integer position = request.base.position.get(other);
+            if (position != null && position < own && !execution.has(other)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private SchedulingChoice<?> resume(Long task) {
+        ReadValue value = pendingValue.remove(task);
+        return value == null ? SchedulingChoice.task(task) : SchedulingChoice.task(task, value);
+    }
+}

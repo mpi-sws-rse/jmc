@@ -6,6 +6,7 @@ import org.mpi_sws.jmc.api.symbolic.bool.JmcBooleanFormula;
 import org.mpi_sws.jmc.api.util.concurrent.JmcReentrantLock;
 import org.mpi_sws.jmc.api.util.concurrent.JmcThread;
 import org.mpi_sws.jmc.runtime.scheduling.PrimitiveValue;
+import org.mpi_sws.jmc.runtime.scheduling.ReadValue;
 
 
 import java.lang.reflect.InvocationTargetException;
@@ -94,6 +95,25 @@ public class JmcRuntimeUtils {
         var2.put("name", name);
         var2.put("descriptor", descriptor);
         JmcRuntime.updateEventAndYield(builder.params(var2).param("instance", instance).build());
+    }
+
+    /**
+     * Yields after a field read and returns the value the read takes.
+     *
+     * <p>The agent emits this call after a field read when its {@code readValues} option is
+     * enabled. If the scheduling strategy resumes the task with a {@link ReadValue}, the read
+     * takes the value it carries, which may be {@code null}. Otherwise the read takes the value
+     * that was in memory.
+     *
+     * @param actual the value read from memory, boxed if primitive
+     * @return the value the read takes, boxed if primitive
+     */
+    public static Object yieldRead(Object actual) {
+        Object supplied = JmcRuntime.yield();
+        if (supplied instanceof ReadValue) {
+            return ((ReadValue) supplied).asObject();
+        }
+        return actual;
     }
 
     /**

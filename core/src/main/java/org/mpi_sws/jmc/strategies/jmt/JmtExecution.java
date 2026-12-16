@@ -1,0 +1,474 @@
+package org.mpi_sws.jmc.strategies.jmt;
+
+import java.util.ArrayList;
+import java.util.BitSet;
+import java.util.HashMap;
+import java.util.IdentityHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
+
+/**
+ * The execution built during one run of the program: its events with the happens-before order
+ * of the Java memory model (JLS §17.4.5), and the writes of every location with their values.
+ *
+ * <p>Events are numbered in the order they are added. Happens-before is the transitive closure
+ * of
+ *
+ * <ul>
+ *   <li>the order of the events of one thread;
+ *   <li>the edge from the start of a thread to its first action, and from its last action to a
+ *       join of it;
+ *   <li>the edge from a write of a volatile field to every later read of this field, where
+ *       "later" refers to the order in which the volatile accesses are added (the
+ *       synchronization order).
+ * </ul>
+ *
+ * <p>Happens-before enters a thread only at its own events, so the predecessors of an event are
+ * known when it is added. The exception is a <em>pinned</em> read, whose source is named by a
+ * key and may be added later; {@link #complete} resolves these sources.
+ */
+final class JmtExecution {
+
+    /** A write of a location: its event and the value written. */
+    static final class Write {
+        final int event;
+        final Object value;
+
+        Write(int event, Object value) {
+            this.event = event;
+            this.value = value;
+        }
+    }
+
+    /** What is known about one location in this run. */
+    private static final class Cell {
+        /** The name of the location in keys. */
+        String name;
+
+        /** The value before the first write of the run. */
+        Object initial;
+
+        /** Whether {@link #initial} is known. */
+        boolean initialKnown;
+
+        /** The writes, in the order they were added. */
+        final List<Write> writes = new ArrayList<>();
+
+        /** For a volatile field: the reads and writes in the synchronization order. */
+        final List<Integer> accesses = new ArrayList<>();
+
+        /** For a volatile field: the writes added so far and their predecessors. */
+        final BitSet synchronizedPast = new BitSet();
+    }
+
+    /** The source of a read of the initial value. */
+    private static final int INITIAL = -1;
+
+    /** The source of an event that is not a read. */
+    private static final int NONE = -2;
+
+    /** The source of a pinned read before it is resolved. */
+    private static final int PINNED = -3;
+
+    private final List<ActionKey> keys = new ArrayList<>();
+    private final List<Long> tasks = new ArrayList<>();
+    private final List<Cell> cellOf = new ArrayList<>();
+    private final List<Integer> sources = new ArrayList<>();
+    private final List<Object> values = new ArrayList<>();
+    private final List<RunRequest.Pin> pinOf = new ArrayList<>();
+
+    /** For each event, the events that happen before it. */
+    private final List<BitSet> before = new ArrayList<>();
+
+    /** For each task, its last event. */
+    private final Map<Long, Integer> last = new HashMap<>();
+
+    /** For each task, kind and location, the number of events added. */
+    private final Map<String, Integer> ranks = new HashMap<>();
+
+    private final Map<ActionKey, Integer> eventOf = new HashMap<>();
+
+    private final Map<FieldLocation, Cell> cells = new HashMap<>();
+
+    /** The names of the objects whose fields are accessed. */
+    private final Map<Object, String> objectNames = new IdentityHashMap<>();
+
+    /** For each task, the number of objects it was the first to access. */
+    private final Map<Long, Integer> objectCounts = new HashMap<>();
+
+    /** The accesses to volatile fields, in the synchronization order. */
+    private final List<Integer> order = new ArrayList<>();
+
+    /** The edges from a start to a first action and from a last action to a join. */
+    private final List<int[]> threadEdges = new ArrayList<>();
+
+    /** The key the next event of this task, kind and location would get. */
+    ActionKey nextKey(Long task, ActionKey.Kind kind, String location) {
+        return new ActionKey(
+                kind, task, location, ranks.getOrDefault(task + ":" + kind + ":" + location, 0));
+    }
+
+    /**
+     * Adds an event of a task, after the task's earlier events.
+     *
+     * @return the new event
+     */
+    private int add(Long task, ActionKey.Kind kind, String location, Cell cell) {
+        ActionKey key = nextKey(task, kind, location);
+        ranks.merge(task + ":" + kind + ":" + location, 1, Integer::sum);
+        int event = keys.size();
+        keys.add(key);
+        tasks.add(task);
+        cellOf.add(cell);
+        sources.add(NONE);
+        values.add(null);
+        pinOf.add(null);
+        before.add(past(task));
+        eventOf.put(key, event);
+        last.put(task, event);
+        return event;
+    }
+
+    /** The events that happen before the next event of a task, as a new set. */
+    private BitSet past(Long task) {
+        BitSet past = new BitSet();
+        Integer previous = last.get(task);
+        if (previous != null) {
+            past.or(before.get(previous));
+            past.set(previous);
+        }
+        return past;
+    }
+
+    /** Adds an event to the predecessors of another, together with its own predecessors. */
+    private void order(int earlier, int later) {
+        before.get(later).or(before.get(earlier));
+        before.get(later).set(earlier);
+    }
+
+    /**
+     * Registers a location at its first access of the run. The location is named after its
+     * object: the task that accesses the object first, the number of objects this task was
+     * the first to access before, and the class.
+     *
+     * @param task the task of the first access
+     * @param instance the object, or {@code null} for a static field
+     * @param initialKnown whether memory still holds the value from before the run's first
+     *     write of the location
+     * @param value that value, if known
+     */
+    void register(
+            FieldLocation location, Long task, Object instance, boolean initialKnown, Object value) {
+        Cell cell = new Cell();
+        cell.name = objectName(instance, task) + "." + location.fieldName();
+        cell.initialKnown = initialKnown;
+        cell.initial = value;
+        cells.put(location, cell);
+    }
+
+    /** Gives an object that a task writes to a field its name, if it has none yet. */
+    private void nameValue(Object value, Long task) {
+        if (!KeyedExecution.isPlainValue(value)) {
+            objectName(value, task);
+        }
+    }
+
+    private String objectName(Object instance, Long task) {
+        if (instance == null) {
+            return "static";
+        }
+        return objectNames.computeIfAbsent(
+                instance,
+                o ->
+                        o.getClass().getName()
+                                + "#"
+                                + task
+                                + "."
+                                + objectCounts.merge(task, 1, Integer::sum));
+    }
+
+    /** Whether the location has been registered in this run. */
+    boolean isKnown(FieldLocation location) {
+        return cells.containsKey(location);
+    }
+
+    /** The name of a registered location in keys. */
+    String name(FieldLocation location) {
+        return cells.get(location).name;
+    }
+
+    /**
+     * The start of a thread: an event of the starting task and the first action of the started
+     * task, which happens after it.
+     */
+    void start(Long parent, Long child) {
+        int start = add(parent, ActionKey.Kind.START, Long.toString(child), null);
+        int first = add(child, ActionKey.Kind.BEGIN, "", null);
+        order(start, first);
+        threadEdges.add(new int[] {start, first});
+    }
+
+    /**
+     * The last action of a task.
+     *
+     * @return the event
+     */
+    int finish(Long task) {
+        return add(task, ActionKey.Kind.END, "", null);
+    }
+
+    /** A join: an event of the joining task that happens after the last action of the other. */
+    void join(Long task, Long joined, int lastActionOfJoined) {
+        int join = add(task, ActionKey.Kind.JOIN, Long.toString(joined), null);
+        order(lastActionOfJoined, join);
+        threadEdges.add(new int[] {lastActionOfJoined, join});
+    }
+
+    /**
+     * Adds a write of a field that is not volatile.
+     *
+     * @return the key of the write
+     */
+    ActionKey plainWrite(Long task, FieldLocation location, Object value) {
+        Cell cell = cells.get(location);
+        int event = add(task, ActionKey.Kind.WRITE, cell.name, cell);
+        values.set(event, value);
+        nameValue(value, task);
+        cell.writes.add(new Write(event, value));
+        return keys.get(event);
+    }
+
+    /**
+     * Adds a write of a volatile field at the end of the synchronization order.
+     *
+     * @return the key of the write
+     */
+    ActionKey volatileWrite(Long task, FieldLocation location, Object value) {
+        Cell cell = cells.get(location);
+        int event = add(task, ActionKey.Kind.WRITE, cell.name, cell);
+        values.set(event, value);
+        nameValue(value, task);
+        cell.writes.add(new Write(event, value));
+        cell.accesses.add(event);
+        cell.synchronizedPast.or(before.get(event));
+        cell.synchronizedPast.set(event);
+        order.add(event);
+        return keys.get(event);
+    }
+
+    /**
+     * Adds a read of a volatile field at the end of the synchronization order. It happens after
+     * every write of the field added so far and reads the last of them.
+     *
+     * @return the value read
+     * @throws IllegalStateException if the read reads the initial value and that is not known
+     */
+    Object volatileRead(Long task, FieldLocation location) {
+        Cell cell = cells.get(location);
+        int event = add(task, ActionKey.Kind.READ, cell.name, cell);
+        before.get(event).or(cell.synchronizedPast);
+        cell.accesses.add(event);
+        order.add(event);
+        Object value;
+        if (cell.writes.isEmpty()) {
+            sources.set(event, INITIAL);
+            value = initial(location, cell);
+        } else {
+            Write w = cell.writes.get(cell.writes.size() - 1);
+            sources.set(event, w.event);
+            value = w.value;
+        }
+        values.set(event, value);
+        return value;
+    }
+
+    /**
+     * The writes a read of a field that is not volatile may read if it is added now for the
+     * task and its source is to happen before it: the writes of the field that happen before
+     * the read and are not followed, in happens-before, by another such write. {@code null}
+     * stands for the initial value, which is the only option if no write happens before the
+     * read.
+     */
+    List<Write> plainReadOptions(Long task, FieldLocation location) {
+        Cell cell = cells.get(location);
+        BitSet past = past(task);
+        List<Write> earlier = new ArrayList<>();
+        for (Write w : cell.writes) {
+            if (past.get(w.event)) {
+                earlier.add(w);
+            }
+        }
+        List<Write> options = new ArrayList<>();
+        for (Write w : earlier) {
+            boolean maximal = true;
+            for (Write other : earlier) {
+                maximal &= !before.get(other.event).get(w.event);
+            }
+            if (maximal) {
+                options.add(w);
+            }
+        }
+        if (options.isEmpty()) {
+            options.add(null);
+        }
+        return options;
+    }
+
+    /**
+     * Adds a read of a field that is not volatile.
+     *
+     * @param source the write read, one of {@link #plainReadOptions}; {@code null} for the
+     *     initial value
+     * @return the value read
+     * @throws IllegalStateException if the read reads the initial value and that is not known
+     */
+    Object plainRead(Long task, FieldLocation location, Write source) {
+        Cell cell = cells.get(location);
+        int event = add(task, ActionKey.Kind.READ, cell.name, cell);
+        sources.set(event, source == null ? INITIAL : source.event);
+        Object value = source == null ? initial(location, cell) : source.value;
+        values.set(event, value);
+        return value;
+    }
+
+    /**
+     * Adds a pinned read of a field that is not volatile: it reads the value of the pin, and
+     * {@link #complete} checks that the write of the pin occurs with this value and is not
+     * ordered with the read by happens-before.
+     */
+    void pinnedRead(Long task, FieldLocation location, RunRequest.Pin pin) {
+        Cell cell = cells.get(location);
+        int event = add(task, ActionKey.Kind.READ, cell.name, cell);
+        sources.set(event, PINNED);
+        values.set(event, pin.value);
+        pinOf.set(event, pin);
+    }
+
+    /** The number of pinned reads. */
+    int pinnedReads() {
+        int n = 0;
+        for (RunRequest.Pin pin : pinOf) {
+            if (pin != null) {
+                n++;
+            }
+        }
+        return n;
+    }
+
+    /** Whether the action with this key has been added. */
+    boolean has(ActionKey key) {
+        return eventOf.containsKey(key);
+    }
+
+    /** The value the write with this key has in this run, if the write has been added. */
+    Write writeOf(ActionKey key) {
+        Integer event = eventOf.get(key);
+        return event == null ? null : new Write(event, values.get(event));
+    }
+
+    private Object initial(FieldLocation location, Cell cell) {
+        if (!cell.initialKnown) {
+            throw new IllegalStateException(
+                    "the initial value of "
+                            + location
+                            + " is not known: the first access of the run is a write of a"
+                            + " static field");
+        }
+        return cell.initial;
+    }
+
+    /** The name of a value read or written in this run. */
+    String valueName(Object value) {
+        if (KeyedExecution.isPlainValue(value)) {
+            return value == null ? "null" : value.getClass().getSimpleName() + ":" + value;
+        }
+        String name = objectNames.get(value);
+        return name != null ? name : value.getClass().getName();
+    }
+
+    /**
+     * Resolves the sources of the pinned reads and returns the execution on keys.
+     *
+     * @return the execution, or {@code null} if a pin is not realized: its write does not
+     *     occur, is not a write of the location of the read, writes another value, or is
+     *     ordered with the read by happens-before
+     */
+    KeyedExecution complete() {
+        int n = keys.size();
+        for (int r = 0; r < n; r++) {
+            RunRequest.Pin pin = pinOf.get(r);
+            if (pin == null) {
+                continue;
+            }
+            Integer w = eventOf.get(pin.source);
+            if (w == null
+                    || w == r
+                    || keys.get(w).kind != ActionKey.Kind.WRITE
+                    || cellOf.get(w) != cellOf.get(r)
+                    || !KeyedExecution.sameValue(values.get(w), pin.value)
+                    || before.get(w).get(r)
+                    || before.get(r).get(w)) {
+                return null;
+            }
+            sources.set(r, w);
+        }
+        Set<ActionKey> actions = new TreeSet<>(keys);
+        actions.add(ActionKey.INIT);
+        Map<ActionKey, ActionKey> source = new HashMap<>();
+        Map<ActionKey, Object> written = new HashMap<>();
+        Map<ActionKey, Object> read = new HashMap<>();
+        Map<ActionKey, Set<ActionKey>> hb = new HashMap<>();
+        Map<ActionKey, String> names = new HashMap<>();
+        for (int e = 0; e < n; e++) {
+            ActionKey key = keys.get(e);
+            if (key.isRead()) {
+                source.put(key, sources.get(e) == INITIAL ? ActionKey.INIT : keys.get(sources.get(e)));
+                read.put(key, values.get(e));
+                names.put(key, valueName(values.get(e)));
+            } else if (key.isWrite()) {
+                written.put(key, values.get(e));
+                names.put(key, valueName(values.get(e)));
+            }
+            Set<ActionKey> earlier = new TreeSet<>();
+            for (int x = before.get(e).nextSetBit(0); x >= 0; x = before.get(e).nextSetBit(x + 1)) {
+                earlier.add(keys.get(x));
+            }
+            hb.put(key, earlier);
+        }
+        List<int[]> edges = new ArrayList<>(threadEdges);
+        for (Cell cell : cells.values()) {
+            for (int i = 0; i < cell.accesses.size(); i++) {
+                for (int j = i + 1; j < cell.accesses.size(); j++) {
+                    int w = cell.accesses.get(i);
+                    int r = cell.accesses.get(j);
+                    if (keys.get(w).isWrite() && keys.get(r).isRead()) {
+                        edges.add(new int[] {w, r});
+                    }
+                }
+            }
+        }
+        Set<ActionKey.Edge> sw = new TreeSet<>();
+        Set<ActionKey.Edge> sufficient = new TreeSet<>();
+        for (int[] edge : edges) {
+            ActionKey.Edge keyed = new ActionKey.Edge(keys.get(edge[0]), keys.get(edge[1]));
+            sw.add(keyed);
+            // Immediate in happens-before: no event lies between the two.
+            BitSet between = (BitSet) before.get(edge[1]).clone();
+            boolean immediate = true;
+            for (int z = between.nextSetBit(0); z >= 0; z = between.nextSetBit(z + 1)) {
+                immediate &= !before.get(z).get(edge[0]);
+            }
+            if (immediate && !tasks.get(edge[0]).equals(tasks.get(edge[1]))) {
+                sufficient.add(keyed);
+            }
+        }
+        List<ActionKey> synchronizationOrder = new ArrayList<>();
+        for (int e : order) {
+            synchronizationOrder.add(keys.get(e));
+        }
+        return new KeyedExecution(
+                actions, source, written, read, hb, synchronizationOrder, sw, sufficient, names);
+    }
+}

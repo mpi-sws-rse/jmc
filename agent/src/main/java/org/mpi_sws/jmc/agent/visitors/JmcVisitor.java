@@ -63,6 +63,22 @@ public class JmcVisitor {
      * @return the transformed bytes, or the original bytes for an enum or a class with a finalizer
      */
     public static byte[] transform(byte[] classFileBuffer, InstrumentationLevel level) {
+        return transform(classFileBuffer, level, false);
+    }
+
+    /**
+     * Applies the pipeline of {@link #transform(byte[], InstrumentationLevel)}. With {@code
+     * readValues}, an instrumented field read additionally takes its value from the scheduling
+     * strategy when the strategy supplies one (see {@link JmcReadWriteVisitor}); without it the
+     * result is that of {@link #transform(byte[], InstrumentationLevel)}.
+     *
+     * @param classFileBuffer the input class file as a byte array
+     * @param level the instrumentation level controlling which visitors are applied
+     * @param readValues whether field reads take their values from the scheduling strategy
+     * @return the transformed bytes, or the original bytes for an enum or a class with a finalizer
+     */
+    public static byte[] transform(
+            byte[] classFileBuffer, InstrumentationLevel level, boolean readValues) {
         // Phase 1: pre-scan for synchronized methods/blocks (consumed by JmcSyncMethodVisitor).
         ClassReader syncCr = new ClassReader(classFileBuffer);
         ClassWriter syncCw = new ClassWriter(ClassWriter.COMPUTE_MAXS | ClassWriter.COMPUTE_FRAMES);
@@ -107,7 +123,7 @@ public class JmcVisitor {
             // Skip JmcReadWriteVisitor — no field read/write instrumentation
             innermost = cw;
         } else {
-            innermost = new JmcReadWriteVisitor.ReadWriteClassVisitor(cw);
+            innermost = new JmcReadWriteVisitor.ReadWriteClassVisitor(cw, readValues);
         }
 
         ClassVisitor cv =

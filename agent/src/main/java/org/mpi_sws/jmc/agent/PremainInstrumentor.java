@@ -111,7 +111,10 @@ public class PremainInstrumentor implements ClassFileTransformer {
             }
 
             LOGGER.info("Instrumenting class: {}", finalClassName);
-            byte[] transformed = JmcVisitor.transform(copiedClassBuffer, agentArgs.getInstrumentationLevel());
+            byte[] transformed = JmcVisitor.transform(
+                            copiedClassBuffer,
+                            agentArgs.getInstrumentationLevel(),
+                            agentArgs.isReadValues());
             if (this.agentArgs.isDebug()) {
                 record(className, transformed);
             }

@@ -9,6 +9,7 @@ import org.mpi_sws.jmc.runtime.HaltTaskException;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeConfiguration;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
+import org.mpi_sws.jmc.strategies.ExecutionReportingStrategy;
 import org.mpi_sws.jmc.util.ExceptionUtil;
 
 /**
@@ -38,6 +39,18 @@ public class JmcModelChecker {
      */
     public JmcModelChecker(JmcCheckerConfiguration config) {
         this.config = config;
+    }
+
+    /**
+     * Offers an assertion failure of the current iteration to the strategy.
+     *
+     * @param failure the assertion failure
+     * @return whether the strategy has taken over the failure (see {@link
+     *     ExecutionReportingStrategy#deferFailure})
+     */
+    private static boolean deferredToStrategy(Throwable failure) {
+        return JmcRuntime.strategy() instanceof ExecutionReportingStrategy
+                && ((ExecutionReportingStrategy) JmcRuntime.strategy()).deferFailure(failure);
     }
 
     /**
@@ -116,6 +129,12 @@ public class JmcModelChecker {
                         throw e;
                     }
                 } catch (Throwable e) {
+                    if (ExceptionUtil.isAssertionError(e) && deferredToStrategy(e)) {
+                        // The strategy reports the failure later, if the execution of this
+                        // iteration is an execution of the program under its model.
+                        LOGGER.debug("Assertion error in iteration {} left to the strategy", iteration);
+                        continue;
+                    }
                     successfulIteration = false;
                     // Catchall for any other throwable. Throwable rather than Exception, because
                     // an AssertionError raised by the program under test is an Error; if it were
@@ -177,6 +196,13 @@ public class JmcModelChecker {
             }
         } catch (HaltCheckerException e) {
             if (e.isOkay()) {
+                if (JmcRuntime.strategy() instanceof ExecutionReportingStrategy) {
+                    // For such a strategy the iterations are runs, not explored executions.
+                    LOGGER.info("Model checking performed: {} runs", completedIterations);
+                    completedIterations =
+                            ((ExecutionReportingStrategy) JmcRuntime.strategy())
+                                    .exploredExecutions();
+                }
                 report.setTotalIterations(completedIterations);
                 LOGGER.info("Model checking completed covering: {} iterations", completedIterations);
             } else if (e.isTimeout()) {
