@@ -133,6 +133,15 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
     /** For a task waiting at a pinned read: the read. */
     private final Map<Long, PendingRead> pendingRead = new HashMap<>();
 
+    /** The static fields written in the current run. */
+    private final Set<String> staticsWritten = new HashSet<>();
+
+    /**
+     * The static fields written in earlier runs. Static fields keep their values between
+     * runs, so the value such a field holds at the start of a run is not its initial value.
+     */
+    private final Set<String> staticsWrittenBefore = new HashSet<>();
+
     /** For a task waiting at a join: the task it waits for. */
     private final Map<Long, Long> joining = new HashMap<>();
 
@@ -198,6 +207,8 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
         joining.clear();
         lastAction.clear();
         startedByAnother.clear();
+        staticsWrittenBefore.addAll(staticsWritten);
+        staticsWritten.clear();
         chosenPins = 0;
         abandoned = false;
         deferred = null;
@@ -356,10 +367,20 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
             case JOIN_COMPLETE_EVENT:
                 break;
             case READ_EVENT:
-                read(task, event);
-                break;
             case WRITE_EVENT:
-                write(task, event);
+                try {
+                    if (event.getType() == JmcRuntimeEvent.Type.READ_EVENT) {
+                        read(task, event);
+                    } else {
+                        write(task, event);
+                    }
+                } catch (IllegalStateException e) {
+                    // An exception would end only the task of the access; the failure is
+                    // reported when the iteration is over.
+                    LOGGER.error("The strategy jmt stops the execution: {}", e.getMessage());
+                    failure = e.getMessage();
+                    abandoned = true;
+                }
                 break;
             default:
                 throw new JmcUnsupportedEventException(event.getType(), "the strategy jmt");
@@ -421,6 +442,17 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
     private void read(Long task, JmcRuntimeEvent event) {
         FieldLocation location = location(event);
         if (!execution.isKnown(location)) {
+            if (location.isStatic() && staticsWrittenBefore.contains(location.toString())) {
+                // Reported when the iteration is over: an exception thrown here would end
+                // only the task that reads.
+                failure =
+                        "the strategy jmt cannot tell the initial value of the static field "
+                                + location
+                                + ": an earlier run has written it, and static fields keep"
+                                + " their values between runs. Assign the field at the start"
+                                + " of the test method.";
+                abandoned = true;
+            }
             // No write of this run has reached memory yet: memory holds the initial value.
             execution.register(location, task, location.instance(), true, location.load());
         }
@@ -514,6 +546,9 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
 
     private void write(Long task, JmcRuntimeEvent event) {
         FieldLocation location = location(event);
+        if (location.isStatic()) {
+            staticsWritten.add(location.toString());
+        }
         if (!execution.isKnown(location)) {
             // The event of a write of an instance field precedes the write; the event of a
             // write of a static field follows it, so the initial value is lost.

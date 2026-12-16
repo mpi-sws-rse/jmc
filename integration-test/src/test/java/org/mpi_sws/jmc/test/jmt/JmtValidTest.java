@@ -297,4 +297,35 @@ public class JmtValidTest {
         runBoth(() -> out[0] = observe(h), () -> publish(h));
         assertFalse(out[0] == 0);
     }
+
+    /** Two static locations. */
+    static class Statics {
+        static int x;
+        static int y;
+    }
+
+    /**
+     * {@link #storeBufferingPlain} on static fields. Static fields keep their values between
+     * the runs of the program, so the method assigns them first; the reads may read these
+     * writes or the write of the other thread: four executions.
+     */
+    @JmcCheck
+    @JmcCheckConfiguration(strategy = "jmt", numIterations = 10000)
+    @JmcExpectExecutions(4)
+    public void storeBufferingStatic() {
+        Statics.x = 0;
+        Statics.y = 0;
+        int[] out = new int[2];
+        runBoth(
+                () -> {
+                    Statics.x = 1;
+                    out[0] = Statics.y;
+                },
+                () -> {
+                    Statics.y = 1;
+                    out[1] = Statics.x;
+                });
+        assertTrue(out[0] == 0 || out[0] == 1);
+        assertTrue(out[1] == 0 || out[1] == 1);
+    }
 }
