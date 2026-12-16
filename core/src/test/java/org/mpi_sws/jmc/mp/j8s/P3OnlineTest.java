@@ -1,7 +1,6 @@
 package org.mpi_sws.jmc.mp.j8s;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -12,6 +11,7 @@ import org.junit.jupiter.api.Test;
 import org.mpi_sws.jmc.mp.j8.J8P3FakeWorker;
 import org.mpi_sws.jmc.mp.j8.P3Commit;
 import org.mpi_sws.jmc.mp.summary.SpecificationFile;
+import org.mpi_sws.jmc.strategies.must.MustStrategy;
 import org.mpi_sws.jmc.strategies.must.split.SplitCoordinator;
 
 import java.nio.file.Path;
@@ -33,8 +33,8 @@ import java.util.UUID;
  *   <li>Change (commit boundary, reflection through {@link P3Commit}, item 3 of an exporting online run on
  *       bank2-multi, unions seeded {@code complete = {D}}): an invalid online object with valid outcomes is
  *       refused by the existing message and folds nothing; a valid online object with a malformed later outcome
- *       is refused as "malformed outcome" and folds nothing; a valid result is committed without
- *       {@code outcomes}, its {@code online} kept.</li>
+ *       is refused as "malformed outcome" and folds nothing; a valid result is committed as a compact record
+ *       that keeps its {@code online} segment, and its (empty) summaries merge to no line.</li>
  *   <li>Change (end to end): OnlineBank:2 at K 1 (root [1], item2 [2,3], item1 [4,5,6], item0 [7..12]; J8S
  *       round 04), spec without iteration 9 (item0, first_local 3), W 2: worker 0 real, worker 1
  *       {@link J8P3FakeWorker} {@code malformed-null}, which publishes item 1 only after {@code assigned/2.0.json}
@@ -196,11 +196,11 @@ class P3OnlineTest {
         assertNull(c.commit());
         assertEquals(Set.of(P3Commit.D, P3Commit.A), c.complete);
         assertEquals(Set.of(P3Commit.B), c.blocked);
-        JsonObject kept = c.committed.get(List.of(3));
+        Object kept = c.committed.get(List.of(3));
         assertNotNull(kept);
-        assertFalse(kept.has("outcomes"));
-        assertEquals(JsonParser.parseString(NO_MISS), kept.get("online"));
-        assertEquals(new com.google.gson.JsonArray(), kept.get("summaries"));
+        assertEquals(new MustStrategy.Online(0, List.of(), 0, null, null, -1, 2, 2, 0, 0),
+                P3Commit.component(kept, "online"));
+        assertEquals(List.of(), c.mergedLines());
         assertEquals(-1, c.slotItem());
     }
 
