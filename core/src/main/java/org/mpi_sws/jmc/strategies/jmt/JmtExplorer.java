@@ -153,8 +153,11 @@ final class JmtExplorer {
     private List<LazyState> successors(LazyState s) throws InterruptedException {
         KeyedExecution e = s.execution;
         List<LazyState> out = new ArrayList<>();
-        for (KeyedExecution next :
-                generate(new RunRequest(RunRequest.pinsOf(e), e, s.committed()))) {
+        Set<ActionKey> committed = s.committed();
+        if (!canExtend(e, committed)) {
+            return out;
+        }
+        for (KeyedExecution next : generate(new RunRequest(RunRequest.pinsOf(e), e, committed))) {
             Set<ActionKey> batch = new TreeSet<>(next.unjustified);
             batch.removeAll(e.unjustified);
             LazyState t = s.step(batch, next);
@@ -163,6 +166,25 @@ final class JmtExplorer {
             }
         }
         return out;
+    }
+
+    /**
+     * Whether an execution has a read that an extension can pin: a read of a field that is not
+     * volatile, outside the committed set, with a write of its location other than the
+     * initialization. Without such a read the search for extensions needs no run.
+     */
+    private static boolean canExtend(KeyedExecution e, Set<ActionKey> committed) {
+        for (ActionKey r : e.reads) {
+            if (committed.contains(r) || e.position.containsKey(r)) {
+                continue;
+            }
+            for (ActionKey w : e.writes) {
+                if (w.kind == ActionKey.Kind.WRITE && w.location.equals(r.location)) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     /** The non-empty subsets of a set, smaller ones first, in a fixed order. */

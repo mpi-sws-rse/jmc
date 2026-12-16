@@ -518,6 +518,7 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
         }
         Set<Long> active = getActiveTasks();
         List<Long> atAccess = new ArrayList<>();
+        boolean waiting = false;
         for (Long task : new TreeSet<>(status.keySet())) {
             if (!active.contains(task)) {
                 continue;
@@ -525,11 +526,20 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
             if (status.get(task) == Status.FREE) {
                 return resume(task);
             }
-            if (status.get(task) == Status.AT_VOLATILE_ACCESS) {
+            if (status.get(task) == Status.AT_VOLATILE_ACCESS && !waitsForCommitted(task)) {
+                waiting = true;
                 atAccess.add(task);
+            } else if (status.get(task) == Status.AT_VOLATILE_ACCESS) {
+                waiting = true;
             }
         }
         if (atAccess.isEmpty()) {
+            if (waiting) {
+                // Every access that could be next has to follow a committed access of the
+                // base that this run cannot perform: the run is not an extension.
+                abandoned = true;
+                return SchedulingChoice.blockExecution();
+            }
             return null;
         }
         try {
@@ -550,6 +560,34 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
             failure = e.getMessage();
             return SchedulingChoice.blockExecution();
         }
+    }
+
+    /**
+     * In a search for extensions, the committed accesses to volatile fields keep the order
+     * they have in the base. Whether the pending access of a task is committed and a committed
+     * access that precedes it in the base has not been performed in this run.
+     */
+    private boolean waitsForCommitted(Long task) {
+        if (request.base == null) {
+            return false;
+        }
+        JmcRuntimeEvent access = pendingAccess.get(task);
+        ActionKey.Kind kind =
+                access.getType() == JmcRuntimeEvent.Type.WRITE_EVENT
+                        ? ActionKey.Kind.WRITE
+                        : ActionKey.Kind.READ;
+        ActionKey key = execution.nextKey(task, kind, execution.name(location(access)));
+        Integer own = request.base.position.get(key);
+        if (own == null || !request.committed.contains(key)) {
+            return false;
+        }
+        for (ActionKey other : request.committed) {
+            Integer position = request.base.position.get(other);
+            if (position != null && position < own && !execution.has(other)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private SchedulingChoice<?> resume(Long task) {

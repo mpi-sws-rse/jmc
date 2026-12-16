@@ -348,6 +348,11 @@ final class JmtExecution {
         return n;
     }
 
+    /** Whether the action with this key has been added. */
+    boolean has(ActionKey key) {
+        return eventOf.containsKey(key);
+    }
+
     /** The value the write with this key has in this run, if the write has been added. */
     Write writeOf(ActionKey key) {
         Integer event = eventOf.get(key);
