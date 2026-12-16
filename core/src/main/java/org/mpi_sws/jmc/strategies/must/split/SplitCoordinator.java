@@ -700,6 +700,7 @@ public final class SplitCoordinator {
         String failure = dispatch(config, dir, runId, root, committed, summaries, lostOut, lastCommitOut, checks,
                 unions, outcome, timedOut, tau, depth);
         sweepSpecSnapshots(dir);
+        sweepWorkerDigestScratch(dir);
         int lost = lostOut[0];
         if (failure != null) {
             Online online = mergeOnline(config, root, committed, unions.uncovered(), false, startMillis);
@@ -920,6 +921,33 @@ public final class SplitCoordinator {
                     Files.deleteIfExists(f);
                 }
             }
+        }
+    }
+
+    /**
+     * Disk mode: deletes the workers' scratch directories ({@code digests-tmp-w<id>}) and unfinished digest files
+     * ({@code digests-*.bin.tmp}), which a worker killed mid-item (timeout, abort, lost worker) leaves behind.
+     * Called after dispatch, when no worker is alive; a committed item's digest file is neither.
+     */
+    private static void sweepWorkerDigestScratch(Path runDir) throws IOException {
+        List<Path> dirs = new ArrayList<>();
+        try (java.util.stream.Stream<Path> files = Files.list(runDir)) {
+            for (Path f : (Iterable<Path>) files::iterator) {
+                String name = f.getFileName().toString();
+                if (name.startsWith("digests-tmp-w") && Files.isDirectory(f)) {
+                    dirs.add(f);
+                } else if (name.startsWith("digests-") && name.endsWith(".bin.tmp") && Files.isRegularFile(f)) {
+                    Files.deleteIfExists(f);
+                }
+            }
+        }
+        for (Path d : dirs) {
+            try (java.util.stream.Stream<Path> files = Files.list(d)) {
+                for (Path f : (Iterable<Path>) files::iterator) {
+                    Files.deleteIfExists(f);
+                }
+            }
+            Files.deleteIfExists(d);
         }
     }
 

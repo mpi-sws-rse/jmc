@@ -56,13 +56,14 @@ public final class DigestFiles {
     }
 
     /**
-     * An order-independent check value of a record: the kind and the digest's first eight bytes, as a long. Summed
-     * over a file's records and over an outcome file's lines, equal sums and equal counts say the two hold the
-     * same multiset (the digests are SHA-256 values).
+     * An order-independent check value of a record: the kind in the top byte and the digest's first seven bytes
+     * below it, as a long. Summed over a file's records and over an outcome file's lines, equal sums and equal counts
+     * say the two hold the same multiset (the digests are SHA-256 values); a record whose kind differs has a
+     * different value.
      */
     static long check(byte[] r) {
         long v = r[0];
-        for (int i = 1; i <= 8; i++) {
+        for (int i = 1; i <= 7; i++) {
             v = v * 256 + (r[i] & 0xff);
         }
         return v;
@@ -100,12 +101,15 @@ public final class DigestFiles {
         }
 
         private void spill() {
+            Path run = tmpDir.resolve(prefix + ".run" + runs.size());
             try {
                 Files.createDirectories(tmpDir);
-                Path run = tmpDir.resolve(prefix + ".run" + runs.size());
                 writeSorted(run);
                 runs.add(run);
             } catch (IOException e) {
+                deleteQuietly(List.of(run));
+                deleteQuietly(runs);
+                runs.clear();
                 throw new UncheckedIOException("cannot spill a digest run in " + tmpDir, e);
             }
         }
@@ -126,33 +130,36 @@ public final class DigestFiles {
 
         /**
          * Writes every record added, sorted and without repeats, to {@code out} (through a temporary file and an
-         * atomic rename), and deletes the runs.
+         * atomic rename), merging the runs in rounds of at most {@link #FAN_IN} files, and deletes the runs. On a
+         * failure the runs and the temporary file are deleted too.
          *
          * @param out the result file
          * @return the records written
          */
         long finish(Path out) {
+            Path tmp = out.resolveSibling(out.getFileName() + ".tmp");
             try {
                 if (out.getParent() != null) {
                     Files.createDirectories(out.getParent());
                 }
-                Path tmp = out.resolveSibling(out.getFileName() + ".tmp");
                 if (runs.isEmpty()) {
                     writeSorted(tmp);
                 } else {
                     if (!buffer.isEmpty()) {
                         spill();
                     }
-                    merge(runs, tmp, null);
-                    for (Path r : runs) {
-                        Files.deleteIfExists(r);
-                    }
-                    runs.clear();
+                    mergeInRounds(runs, tmpDir, prefix + ".merge", tmp, null);
                 }
                 Files.move(tmp, out, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
                 return Files.size(out) / RECORD;
-            } catch (IOException e) {
-                throw new UncheckedIOException("cannot write the digest file " + out, e);
+            } catch (IOException | UncheckedIOException e) {
+                deleteQuietly(List.of(tmp));
+                throw e instanceof UncheckedIOException u ? u
+                        : new UncheckedIOException("cannot write the digest file " + out, (IOException) e);
+            } finally {
+                deleteQuietly(runs);
+                runs.clear();
+                buffer.clear();
             }
         }
     }
@@ -226,36 +233,62 @@ public final class DigestFiles {
      */
     static long[] countDistinct(List<Path> files, Path tmpDir) {
         try {
-            Files.createDirectories(tmpDir);
+            long[] counts = new long[2];
+            mergeInRounds(files, tmpDir, "merge", null, counts);
+            return counts;
+        } catch (IOException e) {
+            throw new UncheckedIOException("cannot merge the digest files in " + tmpDir, e);
+        }
+    }
+
+    /**
+     * Merges sorted files without repeats in rounds of at most {@link #FAN_IN} open files: intermediate files go to
+     * {@code tmpDir} (named after {@code prefix}) and are deleted, also when a step fails. The given files are not
+     * changed.
+     *
+     * @param files the sorted files
+     * @param tmpDir where intermediate merges go (created if needed)
+     * @param prefix the intermediate files' name prefix, unique to this merge in {@code tmpDir}
+     * @param out the merged file, or {@code null} to count only
+     * @param counts {@code [complete, blocked]} incremented per distinct record, or {@code null}
+     */
+    static void mergeInRounds(List<Path> files, Path tmpDir, String prefix, Path out, long[] counts)
+            throws IOException {
+        List<Path> made = new ArrayList<>();
+        try {
             List<Path> level = new ArrayList<>(files);
-            List<Path> made = new ArrayList<>();
             int round = 0;
             while (level.size() > FAN_IN) {
+                Files.createDirectories(tmpDir);
                 List<Path> next = new ArrayList<>();
                 for (int i = 0; i < level.size(); i += FAN_IN) {
-                    Path m = tmpDir.resolve("merge-" + round + "-" + (i / FAN_IN) + ".bin");
+                    Path m = tmpDir.resolve(prefix + "-" + round + "-" + (i / FAN_IN) + ".bin");
+                    made.add(m);
                     merge(level.subList(i, Math.min(level.size(), i + FAN_IN)), m, null);
                     next.add(m);
                 }
                 for (Path p : level) {
-                    if (made.contains(p)) {
+                    if (made.remove(p)) {
                         Files.deleteIfExists(p);
                     }
                 }
-                made.addAll(next);
                 level = next;
                 round++;
             }
-            long[] counts = new long[2];
-            merge(level, null, counts);
-            for (Path p : level) {
-                if (made.contains(p)) {
-                    Files.deleteIfExists(p);
-                }
+            merge(level, out, counts);
+        } finally {
+            deleteQuietly(made);
+        }
+    }
+
+    /** Deletes the files, ignoring failures (cleanup on a path that already failed). */
+    static void deleteQuietly(List<Path> files) {
+        for (Path p : files) {
+            try {
+                Files.deleteIfExists(p);
+            } catch (IOException | RuntimeException e) {
+                // Best effort: the caller reports the original failure.
             }
-            return counts;
-        } catch (IOException e) {
-            throw new UncheckedIOException("cannot merge the digest files in " + tmpDir, e);
         }
     }
 
