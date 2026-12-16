@@ -286,7 +286,7 @@ public class JmtLitmusCausalityTest {
                 () -> {
                     int r1 = m.x;
                     out[0] = r1;
-                    int r2 = 1 + r1*r1 - r1;
+                    int r2 = 1 + r1 * r1 - r1;
                     out[1] = r2;
                     m.y = r2;
                 },
@@ -317,7 +317,7 @@ public class JmtLitmusCausalityTest {
                 () -> {
                     int r1 = m.x;
                     out[0] = r1;
-                    int r2 = 1 + r1*r1 - r1;
+                    int r2 = 1 + r1 * r1 - r1;
                     out[1] = r2;
                     m.y = r2;
                 },
