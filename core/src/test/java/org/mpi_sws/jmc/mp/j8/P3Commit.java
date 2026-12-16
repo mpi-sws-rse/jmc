@@ -168,6 +168,12 @@ public final class P3Commit {
         return (java.util.List<String>) m.invoke(summaries);
     }
 
+    /** The committed items' distinct uncovered lines of the online check ({@code Unions.uncovered}). */
+    @SuppressWarnings("unchecked")
+    public Set<String> uncoveredLines() throws Exception {
+        return (Set<String>) component(unions, "uncovered");
+    }
+
     /** The slot's outstanding item (-1 once committed). */
     public int slotItem() throws IllegalAccessException {
         return slotItem.getInt(slot);

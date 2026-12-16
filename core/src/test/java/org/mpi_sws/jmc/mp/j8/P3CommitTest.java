@@ -3,6 +3,7 @@ package org.mpi_sws.jmc.mp.j8;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.google.gson.JsonArray;
@@ -294,5 +295,74 @@ class P3CommitTest {
         on.publish(ok);
         assertNull(on.commit());
         assertEquals(2, P3Commit.component(on.committed.get(List.of(ITEM)), "assertions"));
+    }
+
+    static P3Commit exporting(String name) throws Exception {
+        P3Commit c = new P3Commit(P3Commit.freshDir(name), ITEM, true, null, System.currentTimeMillis());
+        c.complete.add(P3Commit.D);
+        return c;
+    }
+
+    static JsonArray strings(String... xs) {
+        JsonArray a = new JsonArray();
+        for (String x : xs) {
+            a.add(x);
+        }
+        return a;
+    }
+
+    /**
+     * An exporting run commits a result's summary lines into the run's merge: one identity's multiplicities are
+     * summed, identities in their first-occurrence order.
+     */
+    @Test
+    void commit_summaryLines_mergedAtCommit() throws Throwable {
+        P3Commit c = exporting("commit-summaries");
+        JsonObject env = c.envelope(P3Commit.array(P3Commit.outcome(false, P3Commit.A)), 1, 0);
+        env.add("summaries", strings("{\"x\":2,\"n\":1}", "{\"x\":1,\"n\":2}", "{\"x\":2,\"n\":3}"));
+        c.publish(env);
+        assertNull(c.commit());
+        assertEquals(List.of("{\"x\":2,\"n\":4}", "{\"x\":1,\"n\":2}"), c.mergedLines());
+        assertEquals(Set.of(List.of(ITEM)), c.committed.keySet());
+    }
+
+    /**
+     * A valid summary line followed by one without its multiplicity: the result is refused at commit and
+     * contributes nothing (unions, records and merged lines unchanged; the slot still outstanding).
+     */
+    @Test
+    void commit_malformedSummaryLine_refused_nothingFolded() throws Throwable {
+        P3Commit c = exporting("commit-bad-summary");
+        JsonObject env = c.envelope(P3Commit.array(P3Commit.outcome(false, P3Commit.A)), 1, 0);
+        env.add("summaries", strings("{\"x\":1,\"n\":1}", "{\"x\":2}"));
+        c.publish(env);
+        assertEquals("item " + ITEM + ": summary line without a multiplicity: {\"x\":2}", c.commit());
+        assertEquals(Set.of(P3Commit.D), c.complete);
+        assertTrue(c.blocked.isEmpty());
+        assertTrue(c.committed.isEmpty());
+        assertEquals(List.of(), c.mergedLines());
+        assertEquals(ITEM, c.slotItem());
+        assertEquals(0, c.slotAttempt());
+    }
+
+    /**
+     * A result without its iteration counts fails the commit step (the dispatcher reports a coordinator failure)
+     * before anything is folded.
+     */
+    @Test
+    void commit_missingIterationCounts_failAtCommit_nothingFolded() throws Throwable {
+        for (String key : List.of("iterations", "blockedIterations")) {
+            P3Commit c = exporting("commit-no-" + key);
+            JsonObject env = c.envelope(P3Commit.array(P3Commit.outcome(false, P3Commit.A)), 1, 0);
+            env.add("summaries", strings("{\"x\":1,\"n\":1}"));
+            env.remove(key);
+            c.publish(env);
+            assertThrows(NullPointerException.class, c::commit, key);
+            assertEquals(Set.of(P3Commit.D), c.complete, key);
+            assertTrue(c.blocked.isEmpty(), key);
+            assertTrue(c.committed.isEmpty(), key);
+            assertEquals(List.of(), c.mergedLines(), key);
+            assertEquals(ITEM, c.slotItem(), key);
+        }
     }
 }

@@ -1,15 +1,18 @@
 package org.mpi_sws.jmc.mp.j8s;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import org.junit.jupiter.api.Test;
 import org.mpi_sws.jmc.mp.j8.J8P3FakeWorker;
 import org.mpi_sws.jmc.mp.j8.P3Commit;
+import org.mpi_sws.jmc.mp.summary.SetIndex;
 import org.mpi_sws.jmc.mp.summary.SpecificationFile;
 import org.mpi_sws.jmc.strategies.must.MustStrategy;
 import org.mpi_sws.jmc.strategies.must.split.SplitCoordinator;
@@ -230,5 +233,43 @@ class P3OnlineTest {
         assertEquals(on.lookups() - 1, on.found());
         assertEquals(on.lookups(), on.found() + on.notFound() + on.noSig());
         assertEquals(List.of(), left);
+    }
+
+    /**
+     * A result with a miss: its uncovered lines go to the run's union at commit; the kept online segment holds the
+     * counters, the witness and the answer, but no lines.
+     */
+    @Test
+    void commit_miss_linesGoToTheRunUnion_notToTheRecord() throws Throwable {
+        P3Commit c = seeded("online-miss");
+        SpecificationFile.Loaded spec = SpecificationFile.load(J8SSupport.bankSpec("multi", 3, 5, 9, 12),
+                new OnlineBank("2").expected());
+        // Iteration 9 is one of those the specification leaves out, so its line is not covered.
+        String line = J8SSupport.bankLine(9);
+        SetIndex.Covers covers = spec.index().covers(SpecificationFile.parseLine(line, spec.visible()));
+        assertFalse(covers instanceof SetIndex.Covers.Found, "the line must be uncovered");
+        boolean noSig = covers instanceof SetIndex.Covers.NoSig;
+        long at = System.currentTimeMillis();
+        JsonObject on = new JsonObject();
+        on.addProperty("uncovered", 1);
+        JsonArray lines = new JsonArray();
+        lines.add(line);
+        on.add("lines", lines);
+        on.addProperty("first_local", 1);
+        on.addProperty("witness", line);
+        on.addProperty("answer", noSig ? "NoSig" : "NotFound");
+        on.addProperty("first_at_ms", at);
+        on.addProperty("lookups", 2);
+        on.addProperty("found", 1);
+        on.addProperty("not_found", noSig ? 0 : 1);
+        on.addProperty("no_sig", noSig ? 1 : 0);
+        JsonObject env = c.envelope(P3Commit.array(P3Commit.outcome(false, P3Commit.A),
+                P3Commit.outcome(true, P3Commit.B)), 2, 1);
+        env.add("online", on);
+        c.publish(env);
+        assertNull(c.commit());
+        assertEquals(new MustStrategy.Online(1, List.of(), 1, line, noSig ? "NoSig" : "NotFound", at, 2, 1,
+                noSig ? 0 : 1, noSig ? 1 : 0), P3Commit.component(c.committed.get(List.of(3)), "online"));
+        assertEquals(Set.of(line), c.uncoveredLines());
     }
 }

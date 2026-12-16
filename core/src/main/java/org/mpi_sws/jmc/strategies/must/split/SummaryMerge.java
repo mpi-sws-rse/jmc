@@ -39,6 +39,35 @@ final class SummaryMerge {
         return entries.size();
     }
 
+    /** A result's summary lines, parsed: each line's identity and multiplicity, in the result's order. */
+    record Parsed(String[] ids, int[] ns) {}
+
+    /**
+     * Parses a result's summary lines without merging them.
+     *
+     * @param lines the result's summary lines, in its order
+     * @return the parsed lines
+     * @throws IllegalArgumentException with the first malformed line's reason
+     */
+    static Parsed parse(List<String> lines) {
+        String[] ids = new String[lines.size()];
+        int[] ns = new int[lines.size()];
+        for (int i = 0; i < ids.length; i++) {
+            String line = lines.get(i);
+            Matcher m = N_SUFFIX.matcher(line);
+            if (!m.find()) {
+                throw new IllegalArgumentException("summary line without a multiplicity: " + line);
+            }
+            try {
+                ns[i] = Integer.parseInt(m.group(1));
+            } catch (NumberFormatException e) {
+                throw new IllegalArgumentException("summary line with a multiplicity out of range: " + line);
+            }
+            ids[i] = line.substring(0, m.start());
+        }
+        return new Parsed(ids, ns);
+    }
+
     /**
      * Merges the root's lines, or a committed result's lines.
      *
@@ -47,21 +76,25 @@ final class SummaryMerge {
      * @return {@code null} if merged, else the first malformed line's reason; nothing is merged then
      */
     String add(List<Integer> at, List<String> lines) {
-        String[] ids = new String[lines.size()];
-        int[] ns = new int[lines.size()];
-        for (int i = 0; i < ids.length; i++) {
-            String line = lines.get(i);
-            Matcher m = N_SUFFIX.matcher(line);
-            if (!m.find()) {
-                return "summary line without a multiplicity: " + line;
-            }
-            try {
-                ns[i] = Integer.parseInt(m.group(1));
-            } catch (NumberFormatException e) {
-                return "summary line with a multiplicity out of range: " + line;
-            }
-            ids[i] = line.substring(0, m.start());
+        Parsed p;
+        try {
+            p = parse(lines);
+        } catch (IllegalArgumentException e) {
+            return e.getMessage();
         }
+        add(at, p);
+        return null;
+    }
+
+    /**
+     * Merges lines already parsed by {@link #parse}.
+     *
+     * @param at the result's address, {@code null} for the root
+     * @param p the result's parsed lines
+     */
+    void add(List<Integer> at, Parsed p) {
+        String[] ids = p.ids();
+        int[] ns = p.ns();
         for (int i = 0; i < ids.length; i++) {
             Entry e = entries.get(ids[i]);
             if (e == null) {
@@ -74,7 +107,6 @@ final class SummaryMerge {
                 e.index = i;
             }
         }
-        return null;
     }
 
     /** The merged lines, {@code <identity>,"n":<sum>}, in the order of first occurrence in the pre-order. */

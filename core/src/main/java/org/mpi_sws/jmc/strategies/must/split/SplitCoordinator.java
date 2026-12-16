@@ -606,7 +606,7 @@ public final class SplitCoordinator {
         if (root.failure != null) {
             return new Result(root.split, root.rootIterations, root.entries, 0, 0, 0, 0, null, Map.of(), 0,
                     root.failure, System.nanoTime() - startNanos, -1, Map.of(),
-                    mergeOnline(config, root, Map.of(), false, startMillis), root.outcome, false);
+                    mergeOnline(config, root, Map.of(), Set.of(), false, startMillis), root.outcome, false);
         }
         Set<String> complete = new HashSet<>();
         Set<String> blocked = new HashSet<>();
@@ -621,8 +621,8 @@ public final class SplitCoordinator {
         if (!root.split) {
             return new Result(false, root.rootIterations, 0, complete.size(), blocked.size(), root.iterations,
                     root.blocked, root.summaryLines, Map.of(), 0, null, System.nanoTime() - startNanos, -1,
-                    root.maxima, mergeOnline(config, root, Map.of(), true, startMillis), null, false, List.of(),
-                    List.of(), root.assertions);
+                    root.maxima, mergeOnline(config, root, Map.of(), Set.of(), true, startMillis), null, false,
+                    List.of(), List.of(), root.assertions);
         }
         String runId = UUID.randomUUID().toString();
         JsonObject runJson = new JsonObject();
@@ -702,7 +702,7 @@ public final class SplitCoordinator {
         sweepSpecSnapshots(dir);
         int lost = lostOut[0];
         if (failure != null) {
-            Online online = mergeOnline(config, root, committed, false, startMillis);
+            Online online = mergeOnline(config, root, committed, unions.uncovered(), false, startMillis);
             if (!timedOut[0]) {
                 return new Result(true, root.rootIterations, root.entries, 0, 0, 0, 0, null, Map.of(), lost,
                         failure, System.nanoTime() - startNanos, -1, Map.of(), online, outcome[0], false);
@@ -731,8 +731,8 @@ public final class SplitCoordinator {
                 (int) unions.distinctBlocked(), ran,
                 blockedIterations, lines,
                 sizes, lost, null, lastCommitOut[0] - startNanos, workerRss, maxima,
-                mergeOnline(config, root, committed, true, startMillis), null, false, committedOrder(root, committed),
-                List.of(), m.assertions());
+                mergeOnline(config, root, committed, unions.uncovered(), true, startMillis), null, false,
+                committedOrder(root, committed), List.of(), m.assertions());
     }
 
     /**
@@ -931,7 +931,7 @@ public final class SplitCoordinator {
      * @return the merge, {@code null} without an online check
      */
     private static Online mergeOnline(Config config, Root root, Map<List<Integer>, Committed> committed,
-                                      boolean complete,
+                                      Set<String> itemLines, boolean complete,
                                       long startMillis) {
         if (config.spec() == null) {
             return null;
@@ -984,18 +984,18 @@ public final class SplitCoordinator {
             }
             offset += sizes.get(i);
         }
+        lines.addAll(itemLines);
         boolean miss = witness != null;
         return new Online(miss, complete ? total : null, complete ? lines.size() : null, firstIteration, witness,
                 answer, miss ? Math.max(0, earliest - startMillis) : -1, lookups, found, notFound, noSig);
     }
 
-    /** A result's {@code online} object, already validated. */
+    /**
+     * A result's {@code online} object, already validated, without its uncovered lines: those go to the run's
+     * {@link Unions#uncovered} at commit, so the kept object does not grow with the result.
+     */
     private static MustStrategy.Online onlineOf(JsonObject x) {
-        List<String> lines = new ArrayList<>();
-        for (JsonElement e : x.getAsJsonArray("lines")) {
-            lines.add(e.getAsString());
-        }
-        return new MustStrategy.Online(x.get("uncovered").getAsLong(), lines, x.get("first_local").getAsInt(),
+        return new MustStrategy.Online(x.get("uncovered").getAsLong(), List.of(), x.get("first_local").getAsInt(),
                 x.get("witness").isJsonNull() ? null : x.get("witness").getAsString(),
                 x.get("answer").isJsonNull() ? null : x.get("answer").getAsString(),
                 x.get("first_at_ms").getAsLong(), x.get("lookups").getAsLong(), x.get("found").getAsLong(),
@@ -1015,6 +1015,15 @@ public final class SplitCoordinator {
         Checks(SpecificationFile.Loaded spec, long startMillis) {
             this(spec, startMillis, false);
         }
+    }
+
+    /** A result's distinct uncovered lines, from its validated {@code online} object. */
+    private static List<String> onlineLines(JsonObject x) {
+        List<String> lines = new ArrayList<>();
+        for (JsonElement e : x.getAsJsonArray("lines")) {
+            lines.add(e.getAsString());
+        }
+        return lines;
     }
 
     /** A result's count of iterations with a failed assertion; absent when 0. */
@@ -1542,24 +1551,32 @@ public final class SplitCoordinator {
                 return "item " + addr + ": its outcome file is not the transcript its snapshot record binds";
             }
         }
-        // The compact record, then the summary lines: both before the unions change, so a refused result contributes
-        // nothing. The envelope itself is dropped after this commit.
+        // The compact record, the parsed summary lines and the online lines, all before the unions change, so a
+        // refused result contributes nothing. The envelope itself is dropped after this commit.
         Committed record = Committed.of(env, rawDigest, checks.spec() != null);
+        SummaryMerge.Parsed parsed = null;
         if (summaries != null) {
             List<String> lines = new ArrayList<>();
             for (JsonElement e : env.getAsJsonArray("summaries")) {
                 lines.add(e.getAsString());
             }
-            bad = summaries.add(s.address, lines);
-            if (bad != null) {
-                return "item " + addr + ": " + bad;
+            try {
+                parsed = SummaryMerge.parse(lines);
+            } catch (IllegalArgumentException e) {
+                return "item " + addr + ": " + e.getMessage();
             }
         }
+        List<String> uncovered = checks.spec() != null ? onlineLines(env.getAsJsonObject("online")) : List.of();
         if (unions.store() != null) {
             unions.store().addItem(outcomes, dir.resolve(itemDigests(addr, s.attempt)), addr + "." + s.attempt);
         } else {
             foldOutcomes(outcomes, count, unions);
         }
+        // Nothing below can refuse the result: its lines enter the merges exactly when it is committed.
+        if (parsed != null) {
+            summaries.add(s.address, parsed);
+        }
+        unions.uncovered().addAll(uncovered);
         committed.put(s.address, record);
         if (record.splitN() >= 0) {
             // Committing a split result creates its children, all pending, in one step.
@@ -1597,7 +1614,8 @@ public final class SplitCoordinator {
             return "final sweep: the published results " + published + " are not the committed ones " + expected;
         }
         // Each file still has the digest it had when it was committed. Its summary lines were merged at commit time;
-        // a changed file refuses the run here, so nothing merged from it reaches an export.
+        // a changed file refuses the run here, so nothing merged from it reaches a completed run's export. A timed-out
+        // run returns before this sweep, and its partial export is not checked against the files.
         for (Map.Entry<List<Integer>, Committed> e : committed.entrySet()) {
             String a = SplitWorker.join(e.getKey());
             if (!fileSha256(dir.resolve("item-" + a + ".json"))
@@ -1629,8 +1647,9 @@ public final class SplitCoordinator {
     /**
      * What the run keeps of a committed result after its commit: the counts, the peak RSS, the graph-shape maxima
      * (in {@link SplitWorker#MAXIMA} order), a split result's R, N and node fingerprint ({@code splitN} -1 for a
-     * result that did not split), the SHA-256 of its file for the final sweep, and its online segment when the run
-     * checks online ({@code null} otherwise). Its summary lines go to the {@link SummaryMerge} at commit.
+     * result that did not split), the SHA-256 of its file for the final sweep, and its online segment without its
+     * uncovered lines when the run checks online ({@code null} otherwise). Its summary lines go to the
+     * {@link SummaryMerge} and its uncovered lines to {@link Unions#uncovered} at commit.
      */
     record Committed(int iterations, int blockedIterations, int assertions, long peakRssKb, long[] maxima,
                      int splitR, int splitN, String splitNode, byte[] fileDigest, MustStrategy.Online online) {
@@ -1757,10 +1776,17 @@ public final class SplitCoordinator {
      *
      * @param complete digests of the distinct complete graphs
      * @param blocked digests of the distinct blocked graphs
+     * @param store disk mode's digest files, {@code null} in memory mode
+     * @param uncovered the committed items' distinct uncovered lines of the online check (the root's stay in its
+     *     segment)
      */
-    record Unions(Set<String> complete, Set<String> blocked, DigestStore store) {
+    record Unions(Set<String> complete, Set<String> blocked, DigestStore store, Set<String> uncovered) {
         Unions(Set<String> complete, Set<String> blocked) {
             this(complete, blocked, null);
+        }
+
+        Unions(Set<String> complete, Set<String> blocked, DigestStore store) {
+            this(complete, blocked, store, new HashSet<>());
         }
 
         /** The distinct complete graphs. */
