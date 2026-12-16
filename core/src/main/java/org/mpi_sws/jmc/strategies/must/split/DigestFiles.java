@@ -56,12 +56,13 @@ public final class DigestFiles {
     }
 
     /**
-     * The order-independent tally of a multiset of records: {@code [records, complete records, sum of record
-     * values]}, where a record's value mixes all of its 33 bytes into a long ({@link #value}). Equal tallies of a
-     * worker's file and of an outcome file say the two hold the same records: a changed byte of a record changes its
-     * value unpredictably, and the per-kind count catches a changed kind as well.
+     * The order-independent tally of a multiset of records: {@code [records, complete records, then the SHA-256 of
+     * each record summed as four 64-bit lanes]}. Equal tallies of a worker's file and of an outcome file say the two
+     * hold the same records: a record changed in any byte, or in its kind, changes its SHA-256, and matching sums
+     * would need a hash coincidence. The check guards against damage (a truncated, partly written or wrongly built
+     * file); it does not authenticate a worker, which writes the outcome file as well.
      */
-    static final int TALLY = 3;
+    static final int TALLY = 6;
 
     /** Adds a record to a tally (see {@link #TALLY}). */
     static void tally(byte[] r, long[] t) {
@@ -69,30 +70,23 @@ public final class DigestFiles {
         if (r[0] == 0) {
             t[1]++;
         }
-        t[2] += value(r);
-    }
-
-    /**
-     * A record's value: its kind and its four eight-byte words of digest, each folded in through the SplitMix64
-     * finaliser, so the value of a record depends non-linearly on every byte.
-     */
-    static long value(byte[] r) {
-        long h = mix(r[0] + 0x9E3779B97F4A7C15L);
-        for (int w = 0; w < 4; w++) {
-            long x = 0;
-            for (int i = 1 + 8 * w; i < 9 + 8 * w; i++) {
-                x = x * 256 + (r[i] & 0xff);
+        byte[] h = SHA256.get().digest(r);
+        for (int lane = 0; lane < 4; lane++) {
+            long v = 0;
+            for (int i = 8 * lane; i < 8 * lane + 8; i++) {
+                v = v * 256 + (h[i] & 0xff);
             }
-            h = mix(h ^ x);
+            t[2 + lane] += v;
         }
-        return h;
     }
 
-    private static long mix(long z) {
-        z = (z ^ (z >>> 30)) * 0xBF58476D1CE4E5B9L;
-        z = (z ^ (z >>> 27)) * 0x94D049BB133111EBL;
-        return z ^ (z >>> 31);
-    }
+    private static final ThreadLocal<java.security.MessageDigest> SHA256 = ThreadLocal.withInitial(() -> {
+        try {
+            return java.security.MessageDigest.getInstance("SHA-256");
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    });
 
     /** Sorts records with bounded memory into one sorted file without repeats. */
     static final class Sorter {
