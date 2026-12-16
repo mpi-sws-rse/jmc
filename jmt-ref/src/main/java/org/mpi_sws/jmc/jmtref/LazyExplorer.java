@@ -459,6 +459,37 @@ public final class LazyExplorer {
   }
 
   /**
+   * {@code a = x; if (a == 0) { sync(m) {} }; y = 1} in one thread and
+   * {@code sync(m) {}; b = y; x = b} in another, all locations plain. The execution with
+   * {@code a = b = 1} is not valid: the write of {@code y} is committed in an execution with
+   * {@code a = 0}, which has both blocks; if the block of the first thread is the later one,
+   * the committed write freezes the edge into its lock event, and otherwise the edge into the
+   * lock event of the second thread is frozen when the read of {@code y} is committed. With
+   * {@code a = 1} there is no such edge. Without the block of the second thread it is valid.
+   *
+   * @param both whether the second thread has its block
+   */
+  static Program frozenLock(boolean both) {
+    List<Stmt> first =
+        List.of(
+            new Stmt.Load("a", 0),
+            new Stmt.If(
+                Expr.bin(Expr.Op.EQ, Expr.reg("a"), Expr.konst(0)),
+                List.of(new Stmt.Sync(0, List.of())),
+                List.of()),
+            new Stmt.Store(1, Expr.konst(1)));
+    List<Stmt> second = new ArrayList<>();
+    if (both) {
+      second.add(new Stmt.Sync(0, List.of()));
+    }
+    second.add(new Stmt.Load("b", 1));
+    second.add(new Stmt.Store(0, Expr.reg("b")));
+    return new Program(
+        "frozen-lock", List.of(first, second), List.of("x", "y"),
+        new boolean[] {false, false}, new int[] {0, 0}, null, false);
+  }
+
+  /**
    * {@code vol = 5}, {@code vol = 0}, {@code v = vol; r = x; y = v + r} and
    * {@code t = y; x = t} in four threads, {@code vol} volatile. Target: {@code vol = 5} before
    * {@code vol = 0} before the read of {@code vol}, so {@code v = 0}, with {@code r = 5},
@@ -484,7 +515,8 @@ public final class LazyExplorer {
    * Entry point: {@code <programs> <first seed> [max accesses] [max states] [mode]} with the
    * modes of {@link RandomPrograms#generate(long, int, String)}, or {@code example} for the
    * program {@link #updateAsSource}, {@code example three} for
-   * {@link #threeSimultaneousReads}.
+   * {@link #threeSimultaneousReads}, {@code example lock} and {@code example lock-none} for
+   * {@link #frozenLock}.
    */
   public static void main(String[] args) {
     boolean example = args[0].equals("example");
@@ -520,6 +552,8 @@ public final class LazyExplorer {
           example
               ? (args.length > 1 && args[1].startsWith("join")
                       ? frozenJoin(!args[1].equals("join-none"), args[1].equals("join"))
+                  : args.length > 1 && args[1].startsWith("lock")
+                      ? frozenLock(args[1].equals("lock"))
                   : args.length > 1 && args[1].equals("three") ? threeSimultaneousReads()
                   : args.length > 1 && args[1].equals("order") ? changedOrder()
                   : updateAsSource())

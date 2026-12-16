@@ -36,6 +36,19 @@ public sealed interface Stmt {
    */
   record Join(int thread) implements Stmt {}
 
+  /**
+   * {@code sync(monitor) { body }}: emits a lock event, executes the body, and emits an unlock
+   * event. Between the two events no other thread has a lock event of the monitor. The body
+   * contains no block of the same monitor.
+   */
+  record Sync(int monitor, List<Stmt> body) implements Stmt {}
+
+  /**
+   * The end of a block of {@code monitor}: emits the unlock event. Not written in programs; a
+   * thread executes it after the body of a {@link Sync}.
+   */
+  record Unlock(int monitor) implements Stmt {}
+
   /** {@code if cond then thenBranch else elseBranch}. Emits no event. */
   record If(Expr cond, List<Stmt> thenBranch, List<Stmt> elseBranch) implements Stmt {}
 }

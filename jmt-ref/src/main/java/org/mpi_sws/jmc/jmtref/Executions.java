@@ -24,8 +24,15 @@ import java.util.TreeSet;
  * with a first-action event and end with a last-action event. The start event synchronizes with
  * the first action, and the last action with every join event. The synchronization order is on
  * the volatile accesses only and has to contain the order these edges and the program order
- * induce on them. The execution
- * is consistent if
+ * induce on them.
+ *
+ * <p>A block {@link Stmt.Sync} gives a lock event and an unlock event. The synchronization
+ * order is then on the volatile accesses and the lock events. For two lock events of one
+ * monitor, the unlock event of the earlier block synchronizes with the later lock event; the
+ * order must be acyclic together with these edges, the thread edges and the program order
+ * (then no lock event lies between the two events of another block of its monitor).
+ *
+ * <p>The execution is consistent if
  *
  * <ul>
  *   <li>no read happens-before the write it reads from;
@@ -51,6 +58,8 @@ public final class Executions {
   private List<Map<Long, int[]>> writersOf;
   /** For each thread, the thread that starts it, or -1. */
   private final int[] parent;
+  /** In the combination of runs being expanded: for each lock event, its unlock event. */
+  private int[] unlockOf;
 
   private Executions(Program program, int omega, Map<String, Integer> keys) {
     this.keys = keys;
@@ -303,11 +312,20 @@ public final class Executions {
         if (keyOf[e] > 63) {
           throw new IllegalArgumentException("more than 63 keys");
         }
-        if (ThreadRun.isAccess(typ[e]) && program.isVolatile()[loc[e]]) {
+        if (typ[e] == ThreadRun.LOCK
+            || ThreadRun.isAccess(typ[e]) && program.isVolatile()[loc[e]]) {
           sync.add(e);
         }
       }
       syncByThread.add(sync);
+    }
+    unlockOf = new int[n];
+    for (int x = 1; x < n; x++) {
+      for (int y = n - 1; y > x && typ[x] == ThreadRun.LOCK; y--) {
+        if (tid[y] == tid[x] && typ[y] == ThreadRun.UNLOCK && loc[y] == loc[x]) {
+          unlockOf[x] = y;
+        }
+      }
     }
     long[] po = new long[n];
     for (int x = 0; x < n; x++) {
@@ -370,11 +388,28 @@ public final class Executions {
     // after every access before the start, and before every access after a join.
     List<int[]> orders = new ArrayList<>();
     for (int[] order : all) {
-      boolean ok = true;
+      long[] rel = epo.clone();
       for (int i = 0; i < order.length; i++) {
-        for (int j = i + 1; j < order.length; j++) {
-          ok &= (epo[order[j]] & (1L << order[i])) == 0;
+        if (i + 1 < order.length) {
+          rel[order[i]] |= 1L << order[i + 1];
         }
+        for (int j = i + 1; j < order.length; j++) {
+          if (typ[order[i]] == ThreadRun.LOCK && typ[order[j]] == ThreadRun.LOCK
+              && loc[order[i]] == loc[order[j]]) {
+            rel[unlockOf[order[i]]] |= 1L << order[j];
+          }
+        }
+      }
+      for (int k = 0; k < n; k++) {
+        for (int x = 0; x < n; x++) {
+          if ((rel[x] & (1L << k)) != 0) {
+            rel[x] |= rel[k];
+          }
+        }
+      }
+      boolean ok = true;
+      for (int x = 0; x < n; x++) {
+        ok &= (rel[x] & (1L << x)) == 0;
       }
       if (ok) {
         orders.add(order);
@@ -385,7 +420,7 @@ public final class Executions {
     assignSources(1, n, sources, rf, orders, rs, keyOf, tid, typ, loc, rd, wr, po, te);
   }
 
-  /** Enumerates the interleavings of the per-thread sequences of volatile accesses. */
+  /** Enumerates the interleavings of the per-thread sequences of ordered events. */
   private void linearize(
       List<List<Integer>> byThread, int[] next, List<Integer> prefix, List<int[]> out) {
     boolean done = true;
@@ -464,6 +499,9 @@ public final class Executions {
         so[a] |= 1L << b;
         if (ThreadRun.isWrite(typ[a]) && ThreadRun.isRead(typ[b]) && loc[a] == loc[b]) {
           sw[a] |= 1L << b;
+        }
+        if (typ[a] == ThreadRun.LOCK && typ[b] == ThreadRun.LOCK && loc[a] == loc[b]) {
+          sw[unlockOf[a]] |= 1L << b;
         }
       }
     }

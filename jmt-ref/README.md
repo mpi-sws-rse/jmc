@@ -41,10 +41,14 @@ jmt-ref/build/install/jmt-ref/bin/jmt-ref [--omega N] [--single] [--count] test.
 ## Limits
 
 - At most 63 events per execution and 63 distinct keys per program.
-- No monitors, final fields, fences, or access modes other than plain and volatile. Thread
+- No final fields, fences, wait/notify, or access modes other than plain and volatile. Thread
   start and join are supported in programs built in code (`Stmt.Start`, `Stmt.Join`), not in
   the litmus format: a thread is started and joined by one other thread, and joined only after
   it is started.
+- Monitors are supported in programs built in code (`Stmt.Sync`): a block must not contain a
+  block of the same monitor. The synchronization order is on the volatile accesses and the
+  lock events. A run in which a thread never finishes (it waits for a monitor, or joins a
+  thread that waits) is not an execution and is not reported.
 - An update (a successful compare-and-exchange) may read a happens-before-earlier write. The
   happens-before consistency check exempts the update itself from the writes that may not lie
   between a read and its source.

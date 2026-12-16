@@ -27,11 +27,42 @@ final class Threads {
     return parent;
   }
 
+  /**
+   * The number of monitors of a program: one more than the greatest monitor of a block.
+   *
+   * @throws IllegalArgumentException if a block contains a block of the same monitor
+   */
+  static int monitors(Program program) {
+    int count = 0;
+    for (List<Stmt> body : program.threads()) {
+      count = Math.max(count, monitors(body, 0L));
+    }
+    return count;
+  }
+
+  private static int monitors(List<Stmt> body, long held) {
+    int count = 0;
+    for (Stmt s : body) {
+      if (s instanceof Stmt.If f) {
+        count = Math.max(count, Math.max(monitors(f.thenBranch(), held), monitors(f.elseBranch(), held)));
+      } else if (s instanceof Stmt.Sync y) {
+        if ((held & (1L << y.monitor())) != 0) {
+          throw new IllegalArgumentException("nested blocks of monitor " + y.monitor());
+        }
+        count = Math.max(count, y.monitor() + 1);
+        count = Math.max(count, monitors(y.body(), held | (1L << y.monitor())));
+      }
+    }
+    return count;
+  }
+
   private static void collect(List<Stmt> body, int t, int[] parent, boolean starts) {
     for (Stmt s : body) {
       if (s instanceof Stmt.If f) {
         collect(f.thenBranch(), t, parent, starts);
         collect(f.elseBranch(), t, parent, starts);
+      } else if (s instanceof Stmt.Sync y) {
+        collect(y.body(), t, parent, starts);
       } else if (starts && s instanceof Stmt.Start st) {
         int u = st.thread();
         if (u <= t || u >= parent.length || parent[u] >= 0 && parent[u] != t) {

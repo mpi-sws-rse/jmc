@@ -6,7 +6,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * One complete run of one thread: the memory events it emits, in order, for one sequence of
+ * One complete run of one thread: the events it emits, in order, for one sequence of
  * values received at its reads, and its final registers.
  */
 public final class ThreadRun {
@@ -31,6 +31,12 @@ public final class ThreadRun {
 
   /** Event type: the last action of a thread that is started by another thread. */
   public static final int E = 6;
+
+  /** Event type: the lock of a monitor; the location field holds the monitor. */
+  public static final int LOCK = 7;
+
+  /** Event type: the unlock of a monitor; the location field holds the monitor. */
+  public static final int UNLOCK = 8;
 
   /** Whether an event of this type reads a location. */
   static boolean isRead(int typ) {
@@ -156,6 +162,12 @@ public final class ThreadRun {
       } else if (s instanceof Stmt.If f) {
         boolean taken = f.cond().eval(lookup, omega) != 0;
         c = new Cont(taken ? f.thenBranch() : f.elseBranch(), 0, rest);
+      } else if (s instanceof Stmt.Sync y) {
+        events.add(new int[] {LOCK, y.monitor(), 0, 0});
+        c = new Cont(y.body(), 0, new Cont(List.of(new Stmt.Unlock(y.monitor())), 0, rest));
+      } else if (s instanceof Stmt.Unlock y) {
+        events.add(new int[] {UNLOCK, y.monitor(), 0, 0});
+        c = rest;
       } else if (s instanceof Stmt.Load l) {
         for (int v : answers[l.loc()]) {
           Map<String, Integer> env2 = new HashMap<>(env);

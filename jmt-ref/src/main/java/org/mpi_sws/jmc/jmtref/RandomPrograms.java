@@ -22,6 +22,7 @@ public final class RandomPrograms {
   private final boolean mostlyVolatile;
   private final boolean plainUpdates;
   private boolean startAndJoin;
+  private boolean monitors;
 
   private RandomPrograms(
       Random rnd, int maxAccesses, boolean mostlyVolatile, boolean plainUpdates) {
@@ -52,13 +53,18 @@ public final class RandomPrograms {
    * {@code "updates"} compare-and-exchange is twice as frequent and also placed on plain
    * locations; in the mode {@code "threads"} two of three threads other than the first are
    * started by an earlier thread, at a random position or in a branch of a conditional, and two
-   * of three started threads are joined later by the thread that starts them.
+   * of three started threads are joined later by the thread that starts them; in the mode
+   * {@code "monitors"} every thread gets up to two blocks over one or two monitors, each
+   * around a random range of its statements or around the first branch of a conditional
+   * (blocks may be nested, and a program may have runs that do not finish); the mode
+   * {@code "all"} combines the last two.
    */
   public static Program generate(long seed, int maxAccesses, String mode) {
     RandomPrograms g =
         new RandomPrograms(
             new Random(seed), maxAccesses, "volatile".equals(mode), "updates".equals(mode));
-    g.startAndJoin = "threads".equals(mode);
+    g.startAndJoin = "threads".equals(mode) || "all".equals(mode);
+    g.monitors = "monitors".equals(mode) || "all".equals(mode);
     return g.program("random-" + seed);
   }
 
@@ -107,7 +113,37 @@ public final class RandomPrograms {
         }
       }
     }
+    int numMonitors = 1 + rnd.nextInt(2);
+    for (int t = 0; monitors && t < numThreads; t++) {
+      List<Stmt> body = threads.get(t);
+      for (int i = rnd.nextInt(3); i > 0; i--) {
+        int from = rnd.nextInt(body.size());
+        int m = rnd.nextInt(numMonitors);
+        if (body.get(from) instanceof Stmt.If f && rnd.nextBoolean()) {
+          if (!locks(f.thenBranch(), m)) {
+            body.set(from, new Stmt.If(f.cond(), List.of(new Stmt.Sync(m, f.thenBranch())), f.elseBranch()));
+          }
+          continue;
+        }
+        int to = from + 1 + rnd.nextInt(body.size() - from);
+        List<Stmt> inner = new ArrayList<>(body.subList(from, to));
+        if (!locks(inner, m)) {
+          body.subList(from, to).clear();
+          body.add(from, new Stmt.Sync(m, inner));
+        }
+      }
+    }
     return new Program(name, threads, locs, isVolatile, initial, null, false);
+  }
+
+  private static boolean locks(List<Stmt> body, int m) {
+    for (Stmt s : body) {
+      if (s instanceof Stmt.If f && (locks(f.thenBranch(), m) || locks(f.elseBranch(), m))
+          || s instanceof Stmt.Sync y && (y.monitor() == m || locks(y.body(), m))) {
+        return true;
+      }
+    }
+    return false;
   }
 
   private Stmt statement(List<String> regs, boolean allowIf) {
