@@ -53,13 +53,30 @@ class DigestFilesTest {
             for (int i = 0; i < n; i++) {
                 DigestFiles.tally(DigestFiles.record(i % 2 == 1, hex(i)), asWritten);
                 DigestFiles.tally(DigestFiles.record(true, hex(i)), flipped);
-                // the kinds of records 0 and 1 exchanged: the per-kind counts stay, the per-kind sums do not
+                // the kinds of records 0 and 1 exchanged: the per-kind count stays, the values do not
                 DigestFiles.tally(DigestFiles.record(i < 2 ? i == 0 : i % 2 == 1, hex(i)), swapped);
             }
             assertFalse(Arrays.equals(asWritten, flipped), "all blocked, n " + n);
             if (n >= 2) {
                 assertFalse(Arrays.equals(asWritten, swapped), "kinds swapped, n " + n);
             }
+        }
+    }
+
+    @Test
+    void tally_anyChangedBitOfARecord_changesIt() {
+        byte[] r = DigestFiles.record(false, hex(42));
+        long[] base = new long[DigestFiles.TALLY];
+        DigestFiles.tally(r, base);
+        for (int bit = 0; bit < 8 * DigestFiles.RECORD; bit++) {
+            if (bit < 8 && bit != 0) {
+                continue; // kinds are 0 or 1: only the lowest bit of the kind byte varies
+            }
+            byte[] x = r.clone();
+            x[bit / 8] ^= (byte) (1 << (bit % 8));
+            long[] t = new long[DigestFiles.TALLY];
+            DigestFiles.tally(x, t);
+            assertFalse(Arrays.equals(base, t), "bit " + bit);
         }
     }
 

@@ -56,26 +56,42 @@ public final class DigestFiles {
     }
 
     /**
-     * The order-independent tally of a multiset of records: {@code [records, complete records, sum over complete
-     * records, sum over blocked records]}, each sum over the digest's first eight bytes as a long. Equal tallies of
-     * a worker's file and of an outcome file say the two hold the same records (the digests are SHA-256 values): a
-     * record whose kind differs moves between the per-kind counts and sums.
+     * The order-independent tally of a multiset of records: {@code [records, complete records, sum of record
+     * values]}, where a record's value mixes all of its 33 bytes into a long ({@link #value}). Equal tallies of a
+     * worker's file and of an outcome file say the two hold the same records: a changed byte of a record changes its
+     * value unpredictably, and the per-kind count catches a changed kind as well.
      */
-    static final int TALLY = 4;
+    static final int TALLY = 3;
 
     /** Adds a record to a tally (see {@link #TALLY}). */
     static void tally(byte[] r, long[] t) {
-        long v = 0;
-        for (int i = 1; i <= 8; i++) {
-            v = v * 256 + (r[i] & 0xff);
-        }
         t[0]++;
         if (r[0] == 0) {
             t[1]++;
-            t[2] += v;
-        } else {
-            t[3] += v;
         }
+        t[2] += value(r);
+    }
+
+    /**
+     * A record's value: its kind and its four eight-byte words of digest, each folded in through the SplitMix64
+     * finaliser, so the value of a record depends non-linearly on every byte.
+     */
+    static long value(byte[] r) {
+        long h = mix(r[0] + 0x9E3779B97F4A7C15L);
+        for (int w = 0; w < 4; w++) {
+            long x = 0;
+            for (int i = 1 + 8 * w; i < 9 + 8 * w; i++) {
+                x = x * 256 + (r[i] & 0xff);
+            }
+            h = mix(h ^ x);
+        }
+        return h;
+    }
+
+    private static long mix(long z) {
+        z = (z ^ (z >>> 30)) * 0xBF58476D1CE4E5B9L;
+        z = (z ^ (z >>> 27)) * 0x94D049BB133111EBL;
+        return z ^ (z >>> 31);
     }
 
     /** Sorts records with bounded memory into one sorted file without repeats. */
