@@ -139,10 +139,8 @@ final class JmtExplorer {
             throws InterruptedException {
         StringBuilder text = new StringBuilder();
         for (Map.Entry<ActionKey, RunRequest.Pin> pin : pins.entrySet()) {
-            Object value = pin.getValue().value;
             text.append(pin.getKey()).append('<').append(pin.getValue().source).append('=');
-            text.append(KeyedExecution.isPlainValue(value) ? value : System.identityHashCode(value));
-            text.append('\n');
+            text.append(pin.getValue().name).append('\n');
         }
         List<KeyedExecution> known = generated.get(text.toString());
         if (known == null) {
@@ -150,11 +148,6 @@ final class JmtExplorer {
             generated.put(text.toString(), known);
         }
         return known;
-    }
-
-    private static String valueText(Object value) {
-        return String.valueOf(
-                KeyedExecution.isPlainValue(value) ? value : System.identityHashCode(value));
     }
 
     /**
@@ -169,7 +162,7 @@ final class JmtExplorer {
         StringBuilder text = new StringBuilder();
         for (Map.Entry<ActionKey, RunRequest.Pin> pin : pins.entrySet()) {
             text.append(pin.getKey()).append('<').append(pin.getValue().source).append('=');
-            text.append(valueText(pin.getValue().value)).append('\n');
+            text.append(pin.getValue().name).append('\n');
         }
         text.append("committed ").append(committed).append('\n');
         List<ActionKey> ordered = new ArrayList<>();
@@ -187,7 +180,7 @@ final class JmtExplorer {
         }
         for (ActionKey w : e.writes) {
             if (w.kind == ActionKey.Kind.WRITE) {
-                text.append(w).append('=').append(valueText(e.valueWritten.get(w))).append('\n');
+                text.append(w).append('=').append(e.valueName.get(w)).append('\n');
             }
         }
         List<KeyedExecution> known = extended.get(text.toString());

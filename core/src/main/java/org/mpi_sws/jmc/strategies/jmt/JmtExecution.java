@@ -168,6 +168,13 @@ final class JmtExecution {
         cells.put(location, cell);
     }
 
+    /** Gives an object that a task writes to a field its name, if it has none yet. */
+    private void nameValue(Object value, Long task) {
+        if (!KeyedExecution.isPlainValue(value)) {
+            objectName(value, task);
+        }
+    }
+
     private String objectName(Object instance, Long task) {
         if (instance == null) {
             return "static";
@@ -228,6 +235,7 @@ final class JmtExecution {
         Cell cell = cells.get(location);
         int event = add(task, ActionKey.Kind.WRITE, cell.name, cell);
         values.set(event, value);
+        nameValue(value, task);
         cell.writes.add(new Write(event, value));
         return keys.get(event);
     }
@@ -241,6 +249,7 @@ final class JmtExecution {
         Cell cell = cells.get(location);
         int event = add(task, ActionKey.Kind.WRITE, cell.name, cell);
         values.set(event, value);
+        nameValue(value, task);
         cell.writes.add(new Write(event, value));
         cell.accesses.add(event);
         cell.synchronizedPast.or(before.get(event));
@@ -370,7 +379,8 @@ final class JmtExecution {
         return cell.initial;
     }
 
-    private String valueName(Object value) {
+    /** The name of a value read or written in this run. */
+    String valueName(Object value) {
         if (KeyedExecution.isPlainValue(value)) {
             return value == null ? "null" : value.getClass().getSimpleName() + ":" + value;
         }

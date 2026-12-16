@@ -37,6 +37,13 @@ final class KeyedExecution {
     /** For each read, the value read. */
     final Map<ActionKey, Object> valueRead;
 
+    /**
+     * For each read and each write other than the initialization, a name of the value read or
+     * written. Objects are created anew in every run; the name of a value is the same in
+     * every run.
+     */
+    final Map<ActionKey, String> valueName;
+
     /** For each action, the actions that happen before it. */
     final Map<ActionKey, Set<ActionKey>> before;
 
@@ -87,6 +94,7 @@ final class KeyedExecution {
         this.source = Collections.unmodifiableMap(new TreeMap<>(source));
         this.valueWritten = Collections.unmodifiableMap(new HashMap<>(valueWritten));
         this.valueRead = Collections.unmodifiableMap(new HashMap<>(valueRead));
+        this.valueName = Collections.unmodifiableMap(new HashMap<>(valueNames));
         this.before = before;
         Map<ActionKey, Integer> pos = new HashMap<>();
         for (int i = 0; i < order.size(); i++) {
@@ -160,7 +168,7 @@ final class KeyedExecution {
         return out;
     }
 
-    /** Whether two values written or read are the same value. */
+    /** Whether two values written or read in one run are the same value. */
     static boolean sameValue(Object a, Object b) {
         return isPlainValue(a) || isPlainValue(b) ? Objects.equals(a, b) : a == b;
     }

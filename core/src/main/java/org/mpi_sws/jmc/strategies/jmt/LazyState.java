@@ -114,7 +114,7 @@ final class LazyState {
                 }
             }
             if (a.kind == ActionKey.Kind.WRITE
-                    && !KeyedExecution.sameValue(e.valueWritten.get(a), next.valueWritten.get(a))) {
+                    && !e.valueName.get(a).equals(next.valueName.get(a))) {
                 return false;
             }
             if (a.isRead()) {

@@ -21,9 +21,13 @@ final class RunRequest {
         final ActionKey source;
         final Object value;
 
-        Pin(ActionKey source, Object value) {
+        /** A name of the value that is the same in every run. */
+        final String name;
+
+        Pin(ActionKey source, Object value, String name) {
             this.source = source;
             this.value = value;
+            this.name = name;
         }
     }
 
@@ -46,7 +50,7 @@ final class RunRequest {
     static Map<ActionKey, Pin> pinsOf(KeyedExecution e) {
         Map<ActionKey, Pin> pins = new TreeMap<>();
         for (ActionKey r : e.unjustified) {
-            pins.put(r, new Pin(e.source.get(r), e.valueRead.get(r)));
+            pins.put(r, new Pin(e.source.get(r), e.valueRead.get(r), e.valueName.get(r)));
         }
         return pins;
     }

@@ -238,4 +238,63 @@ public class JmtValidTest {
         }
         assertFalse(out[0] == 1 && out[1] == 0);
     }
+
+    /** An object with a field. */
+    static class Box {
+        int v;
+    }
+
+    /** A field of reference type that is not volatile. */
+    static class Holder {
+        Box box;
+    }
+
+    private static void publish(Holder h) {
+        Box b = new Box();
+        b.v = 1;
+        h.box = b;
+    }
+
+    private static int observe(Holder h) {
+        Box b = h.box;
+        return b == null ? -1 : b.v;
+    }
+
+    /**
+     * An object is published through a field that is not volatile while another thread reads
+     * the field: the reader sees no object, or the object with its field still 0, or the
+     * object with its field 1. Three executions; the reader is started first, so that its
+     * read of the object has to wait for the write of the reference.
+     */
+    @JmcCheck
+    @JmcCheckConfiguration(strategy = "jmt", numIterations = 10000)
+    @JmcExpectExecutions(3)
+    public void unsafePublicationReaderFirst() {
+        Holder h = new Holder();
+        int[] out = new int[1];
+        runBoth(() -> out[0] = observe(h), () -> publish(h));
+        assertTrue(out[0] == -1 || out[0] == 0 || out[0] == 1);
+    }
+
+    /** {@link #unsafePublicationReaderFirst} with the publishing thread started first. */
+    @JmcCheck
+    @JmcCheckConfiguration(strategy = "jmt", numIterations = 10000)
+    @JmcExpectExecutions(3)
+    public void unsafePublicationWriterFirst() {
+        Holder h = new Holder();
+        int[] out = new int[1];
+        runBoth(() -> publish(h), () -> out[0] = observe(h));
+        assertTrue(out[0] == -1 || out[0] == 0 || out[0] == 1);
+    }
+
+    /** The reader of {@link #unsafePublicationReaderFirst} can see the object with field 0. */
+    @JmcCheck
+    @JmcCheckConfiguration(strategy = "jmt", numIterations = 10000)
+    @JmcExpectAssertionFailure
+    public void unsafePublicationSeesDefaultValue() {
+        Holder h = new Holder();
+        int[] out = new int[1];
+        runBoth(() -> out[0] = observe(h), () -> publish(h));
+        assertFalse(out[0] == 0);
+    }
 }

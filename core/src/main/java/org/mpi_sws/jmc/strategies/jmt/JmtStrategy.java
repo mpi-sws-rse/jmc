@@ -63,9 +63,9 @@ import java.util.concurrent.SynchronousQueue;
  * Locks, monitors, wait and notify, atomic classes, futures, executors and message passing are
  * rejected with {@link JmcUnsupportedEventException}. Array elements are not instrumented and
  * keep the values in memory. Every started thread has to be joined before the test method
- * returns. A pinned read of a field of reference type can only take the
- * object written in the current run; if the write has not been executed when the read is, the
- * run is abandoned and counted ({@link #unsupportedPins}).
+ * returns. A pinned read of a field of reference type can only take the object written in
+ * the current run: its task waits until the write has been executed. If the write cannot be
+ * executed while the task waits, the run is abandoned and counted ({@link #unsupportedPins}).
  */
 public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionReportingStrategy {
 
@@ -84,6 +84,8 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
         AT_VOLATILE_ACCESS,
         /** Waits at a join for a task that has not finished. */
         AT_JOIN,
+        /** Waits at a pinned read for the write that produces the object to read. */
+        AT_PINNED_READ,
         FINISHED
     }
 
@@ -127,6 +129,9 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
 
     /** For a task that has read a field: the value the read takes when the task resumes. */
     private final Map<Long, ReadValue> pendingValue = new HashMap<>();
+
+    /** For a task waiting at a pinned read: the read. */
+    private final Map<Long, PendingRead> pendingRead = new HashMap<>();
 
     /** For a task waiting at a join: the task it waits for. */
     private final Map<Long, Long> joining = new HashMap<>();
@@ -188,6 +193,7 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
         execution = new JmtExecution();
         status.clear();
         pendingAccess.clear();
+        pendingRead.clear();
         pendingValue.clear();
         joining.clear();
         lastAction.clear();
@@ -427,13 +433,7 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
         List<ReadOption> options = new ArrayList<>();
         RunRequest.Pin given = request.pins.get(key);
         if (given != null) {
-            RunRequest.Pin usable = inThisRun(given);
-            if (usable == null) {
-                unsupportedPins++;
-                abandoned = true;
-                usable = given;
-            }
-            options.add(new ReadOption(null, usable, false));
+            options.add(new ReadOption(null, given, false));
         } else {
             for (JmtExecution.Write w : execution.plainReadOptions(task, location)) {
                 options.add(new ReadOption(w, null, false));
@@ -445,29 +445,58 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
                 // base execution with the value it has there.
                 for (ActionKey w : request.base.writes) {
                     if (w.kind == ActionKey.Kind.WRITE && w.location.equals(key.location)) {
-                        RunRequest.Pin usable =
-                                inThisRun(new RunRequest.Pin(w, request.base.valueWritten.get(w)));
-                        if (usable == null) {
-                            unsupportedPins++;
-                        } else {
-                            options.add(new ReadOption(null, usable, true));
-                        }
+                        RunRequest.Pin pin =
+                                new RunRequest.Pin(
+                                        w,
+                                        request.base.valueWritten.get(w),
+                                        request.base.valueName.get(w));
+                        options.add(new ReadOption(null, pin, true));
                     }
                 }
             }
         }
         ReadOption option = options.get(trail.choose(options.size()));
-        Object value;
-        if (option.pin != null) {
-            execution.pinnedRead(task, location, option.pin);
-            value = option.pin.value;
-            if (option.chosen) {
-                chosenPins++;
-            }
-        } else {
-            value = execution.plainRead(task, location, option.justified);
+        if (option.pin == null) {
+            Object value = execution.plainRead(task, location, option.justified);
+            pendingValue.put(task, new ReadValue(value));
+            return;
         }
-        pendingValue.put(task, new ReadValue(value));
+        if (option.chosen) {
+            chosenPins++;
+        }
+        pendingRead.put(task, new PendingRead(location, option.pin));
+        status.put(task, Status.AT_PINNED_READ);
+        completePinnedRead(task);
+    }
+
+    /** A pinned read whose task waits for the object to read. */
+    private static final class PendingRead {
+        final FieldLocation location;
+        final RunRequest.Pin pin;
+
+        PendingRead(FieldLocation location, RunRequest.Pin pin) {
+            this.location = location;
+            this.pin = pin;
+        }
+    }
+
+    /**
+     * Performs the pinned read a task waits at, if the value of its pin can be read in this
+     * run by now.
+     *
+     * @return whether the read was performed
+     */
+    private boolean completePinnedRead(Long task) {
+        PendingRead read = pendingRead.get(task);
+        RunRequest.Pin usable = inThisRun(read.pin);
+        if (usable == null) {
+            return false;
+        }
+        pendingRead.remove(task);
+        execution.pinnedRead(task, read.location, usable);
+        pendingValue.put(task, new ReadValue(usable.value));
+        status.put(task, Status.FREE);
+        return true;
     }
 
     /**
@@ -480,7 +509,7 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
             return pin;
         }
         JmtExecution.Write written = execution.writeOf(pin.source);
-        return written == null ? null : new RunRequest.Pin(pin.source, written.value);
+        return written == null ? null : new RunRequest.Pin(pin.source, written.value, pin.name);
     }
 
     private void write(Long task, JmcRuntimeEvent event) {
@@ -506,7 +535,7 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
         if (request.base != null
                 && request.committed.contains(key)
                 && (!request.base.actions.contains(key)
-                        || !KeyedExecution.sameValue(request.base.valueWritten.get(key), value))) {
+                        || !request.base.valueName.get(key).equals(execution.valueName(value)))) {
             abandoned = true;
         }
     }
@@ -519,9 +548,13 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
         Set<Long> active = getActiveTasks();
         List<Long> atAccess = new ArrayList<>();
         boolean waiting = false;
+        boolean atRead = false;
         for (Long task : new TreeSet<>(status.keySet())) {
             if (!active.contains(task)) {
                 continue;
+            }
+            if (status.get(task) == Status.AT_PINNED_READ && !completePinnedRead(task)) {
+                atRead = true;
             }
             if (status.get(task) == Status.FREE) {
                 return resume(task);
@@ -534,6 +567,12 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
             }
         }
         if (atAccess.isEmpty()) {
+            if (atRead && !waiting) {
+                // A pinned read waits for an object that no task can write any more.
+                unsupportedPins++;
+                abandoned = true;
+                return SchedulingChoice.blockExecution();
+            }
             if (waiting) {
                 // Every access that could be next has to follow a committed access of the
                 // base that this run cannot perform: the run is not an extension.
