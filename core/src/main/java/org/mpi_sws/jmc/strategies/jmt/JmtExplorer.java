@@ -58,6 +58,9 @@ final class JmtExplorer {
     /** The executions generated for each set of pins asked for. */
     private final Map<String, List<KeyedExecution>> generated = new HashMap<>();
 
+    /** The extensions generated so far, by what the search for them depends on. */
+    private final Map<String, List<KeyedExecution>> extended = new HashMap<>();
+
     /** The decisions on reachability made so far. */
     private final Map<LazyState, Boolean> reachable = new HashMap<>();
 
@@ -149,6 +152,52 @@ final class JmtExplorer {
         return known;
     }
 
+    private static String valueText(Object value) {
+        return String.valueOf(
+                KeyedExecution.isPlainValue(value) ? value : System.identityHashCode(value));
+    }
+
+    /**
+     * The extensions of an execution for a committed set; remembered. The search uses the
+     * execution only through its pins, its reads outside the committed set, its writes with
+     * their values, and the order of the committed accesses to volatile fields, so that
+     * executions that agree on these have the same extensions.
+     */
+    private List<KeyedExecution> extensions(KeyedExecution e, Set<ActionKey> committed)
+            throws InterruptedException {
+        Map<ActionKey, RunRequest.Pin> pins = RunRequest.pinsOf(e);
+        StringBuilder text = new StringBuilder();
+        for (Map.Entry<ActionKey, RunRequest.Pin> pin : pins.entrySet()) {
+            text.append(pin.getKey()).append('<').append(pin.getValue().source).append('=');
+            text.append(valueText(pin.getValue().value)).append('\n');
+        }
+        text.append("committed ").append(committed).append('\n');
+        List<ActionKey> ordered = new ArrayList<>();
+        for (ActionKey k : committed) {
+            if (e.position.containsKey(k)) {
+                ordered.add(k);
+            }
+        }
+        ordered.sort(Comparator.comparing(e.position::get));
+        text.append("order ").append(ordered).append('\n');
+        for (ActionKey r : e.reads) {
+            if (!committed.contains(r)) {
+                text.append("read ").append(r).append('\n');
+            }
+        }
+        for (ActionKey w : e.writes) {
+            if (w.kind == ActionKey.Kind.WRITE) {
+                text.append(w).append('=').append(valueText(e.valueWritten.get(w))).append('\n');
+            }
+        }
+        List<KeyedExecution> known = extended.get(text.toString());
+        if (known == null) {
+            known = generate(new RunRequest(pins, e, committed));
+            extended.put(text.toString(), known);
+        }
+        return known;
+    }
+
     /** The states with a lazy step from {@code s}. */
     private List<LazyState> successors(LazyState s) throws InterruptedException {
         KeyedExecution e = s.execution;
@@ -157,7 +206,7 @@ final class JmtExplorer {
         if (!canExtend(e, committed)) {
             return out;
         }
-        for (KeyedExecution next : generate(new RunRequest(RunRequest.pinsOf(e), e, committed))) {
+        for (KeyedExecution next : extensions(e, committed)) {
             Set<ActionKey> batch = new TreeSet<>(next.unjustified);
             batch.removeAll(e.unjustified);
             LazyState t = s.step(batch, next);
