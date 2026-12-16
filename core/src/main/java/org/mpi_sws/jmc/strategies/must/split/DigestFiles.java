@@ -56,17 +56,26 @@ public final class DigestFiles {
     }
 
     /**
-     * An order-independent check value of a record: the kind in the top byte and the digest's first seven bytes
-     * below it, as a long. Summed over a file's records and over an outcome file's lines, equal sums and equal counts
-     * say the two hold the same multiset (the digests are SHA-256 values); a record whose kind differs has a
-     * different value.
+     * The order-independent tally of a multiset of records: {@code [records, complete records, sum over complete
+     * records, sum over blocked records]}, each sum over the digest's first eight bytes as a long. Equal tallies of
+     * a worker's file and of an outcome file say the two hold the same records (the digests are SHA-256 values): a
+     * record whose kind differs moves between the per-kind counts and sums.
      */
-    static long check(byte[] r) {
-        long v = r[0];
-        for (int i = 1; i <= 7; i++) {
+    static final int TALLY = 4;
+
+    /** Adds a record to a tally (see {@link #TALLY}). */
+    static void tally(byte[] r, long[] t) {
+        long v = 0;
+        for (int i = 1; i <= 8; i++) {
             v = v * 256 + (r[i] & 0xff);
         }
-        return v;
+        t[0]++;
+        if (r[0] == 0) {
+            t[1]++;
+            t[2] += v;
+        } else {
+            t[3] += v;
+        }
     }
 
     /** Sorts records with bounded memory into one sorted file without repeats. */
@@ -296,7 +305,7 @@ public final class DigestFiles {
      * Checks a worker's digest file: whole records, kinds 0 or 1, strictly increasing.
      *
      * @param file the file
-     * @return {@code [records, check sum]}, or {@code null} if the file is missing or malformed
+     * @return its tally (see {@link #TALLY}), or {@code null} if the file is missing or malformed
      */
     static long[] scan(Path file) {
         if (!Files.isRegularFile(file)) {
@@ -308,17 +317,15 @@ public final class DigestFiles {
             }
             byte[] cur = new byte[RECORD];
             byte[] last = null;
-            long n = 0;
-            long sum = 0;
+            long[] t = new long[TALLY];
             while (in.readNBytes(cur, 0, RECORD) == RECORD) {
                 if ((cur[0] != 0 && cur[0] != 1) || (last != null && Arrays.compareUnsigned(last, cur) >= 0)) {
                     return null;
                 }
-                n++;
-                sum += check(cur);
+                tally(cur, t);
                 last = cur.clone();
             }
-            return new long[] {n, sum};
+            return t;
         } catch (IOException e) {
             return null;
         }

@@ -1,7 +1,8 @@
 package org.mpi_sws.jmc.strategies.must.split;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
@@ -12,19 +13,26 @@ import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.stream.Stream;
 
 /**
- * Disk mode's digest files: the check value tells the kinds apart, a sorter with more runs than one merge opens
+ * Disk mode's digest files: the tally tells the kinds apart, a sorter with more runs than one merge opens
  * merges them in rounds, and no scratch file is left behind, after a success or a failure.
  */
 class DigestFilesTest {
 
+    /** A SHA-256 value, as an outcome digest is. */
     private static String hex(int i) {
-        return String.format("%064x", i * 7919L);
+        try {
+            return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(Integer.toString(i).getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     private static List<Path> list(Path dir) throws IOException {
@@ -37,11 +45,42 @@ class DigestFilesTest {
     }
 
     @Test
-    void check_aBlockedAndACompleteRecordOfOneDigest_differ() {
-        for (String d : List.of("a".repeat(64), "0".repeat(64), "f".repeat(64), hex(12345))) {
-            assertNotEquals(DigestFiles.check(DigestFiles.record(false, d)),
-                    DigestFiles.check(DigestFiles.record(true, d)), d);
+    void tally_flippingKinds_changesIt_evenForManyRecords() {
+        for (int n : new int[] {1, 2, 256, 512}) {
+            long[] asWritten = new long[DigestFiles.TALLY];
+            long[] flipped = new long[DigestFiles.TALLY];
+            long[] swapped = new long[DigestFiles.TALLY];
+            for (int i = 0; i < n; i++) {
+                DigestFiles.tally(DigestFiles.record(i % 2 == 1, hex(i)), asWritten);
+                DigestFiles.tally(DigestFiles.record(true, hex(i)), flipped);
+                // the kinds of records 0 and 1 exchanged: the per-kind counts stay, the per-kind sums do not
+                DigestFiles.tally(DigestFiles.record(i < 2 ? i == 0 : i % 2 == 1, hex(i)), swapped);
+            }
+            assertFalse(Arrays.equals(asWritten, flipped), "all blocked, n " + n);
+            if (n >= 2) {
+                assertFalse(Arrays.equals(asWritten, swapped), "kinds swapped, n " + n);
+            }
         }
+    }
+
+    @Test
+    void scan_ofAFileWhoseKindsWereFlipped_differsFromTheOutcomesTally() throws IOException {
+        Path dir = Files.createTempDirectory(Path.of("build"), "digest-flip");
+        long[] outcomes = new long[DigestFiles.TALLY];
+        DigestFiles.Sorter good = new DigestFiles.Sorter(dir.resolve("tmp"), "good");
+        DigestFiles.Sorter bad = new DigestFiles.Sorter(dir.resolve("tmp"), "bad");
+        for (int i = 0; i < 256; i++) {
+            byte[] r = DigestFiles.record(false, hex(i));
+            DigestFiles.tally(r, outcomes);
+            good.add(r);
+            bad.add(DigestFiles.record(true, hex(i)));
+        }
+        good.finish(dir.resolve("good.bin"));
+        bad.finish(dir.resolve("bad.bin"));
+        assertArrayEquals(outcomes, DigestFiles.scan(dir.resolve("good.bin")));
+        long[] flipped = DigestFiles.scan(dir.resolve("bad.bin"));
+        assertNotNull(flipped, "still a sorted file");
+        assertFalse(Arrays.equals(outcomes, flipped));
     }
 
     @Test

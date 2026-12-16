@@ -1855,8 +1855,8 @@ public final class SplitCoordinator {
 
         /**
          * Adds a committed item: the worker's digest file when it is well-formed and holds exactly the outcome
-         * file's records (equal count and check sum), else a file sorted here from the outcome file. Called after
-         * the outcome file passed {@link #foldOutcomes}.
+         * file's records (equal tallies, {@link DigestFiles#TALLY}), else a file sorted here from the outcome file.
+         * Called after the outcome file passed {@link #foldOutcomes}.
          *
          * @param outcomes the item's outcome file
          * @param workerFile the worker's digest file (may be missing)
@@ -1864,15 +1864,13 @@ public final class SplitCoordinator {
          */
         void addItem(Path outcomes, Path workerFile, String name) {
             long[] scanned = DigestFiles.scan(workerFile);
-            long lines = 0;
-            long sum = 0;
+            long[] tally = new long[DigestFiles.TALLY];
             DigestFiles.Sorter sorter = null;
             try (java.io.BufferedReader r = Files.newBufferedReader(outcomes, StandardCharsets.UTF_8)) {
                 for (String line = r.readLine(); line != null; line = r.readLine()) {
                     JsonObject o = JsonParser.parseString(line).getAsJsonObject();
                     byte[] rec = DigestFiles.record(o.get("blocked").getAsBoolean(), o.get("digest").getAsString());
-                    lines++;
-                    sum += DigestFiles.check(rec);
+                    DigestFiles.tally(rec, tally);
                     if (scanned == null) {
                         if (sorter == null) {
                             sorter = new DigestFiles.Sorter(dir.resolve("digests-tmp"), name);
@@ -1883,7 +1881,7 @@ public final class SplitCoordinator {
             } catch (IOException e) {
                 throw new IllegalStateException("cannot read " + outcomes + ": " + e, e);
             }
-            if (scanned != null && scanned[0] == lines && scanned[1] == sum) {
+            if (scanned != null && java.util.Arrays.equals(scanned, tally)) {
                 files.add(workerFile);
                 return;
             }
