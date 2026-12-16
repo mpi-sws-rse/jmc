@@ -9,7 +9,8 @@ import java.util.Objects;
  * <p>A key is the initialization of memory, or the tuple of the task, the kind of the action,
  * a location, and the number of earlier actions of the task with the same kind and location.
  * For a field access the location names the field; for the start or join of a thread it names
- * the other thread; the first and last action of a started thread have none. The key does not
+ * the other thread; for the lock or unlock of a monitor it names the monitor; the first and
+ * last action of a started thread have none. The key does not
  * depend on the control flow that leads to the action.
  */
 final class ActionKey implements Comparable<ActionKey> {
@@ -21,7 +22,9 @@ final class ActionKey implements Comparable<ActionKey> {
         START,
         JOIN,
         BEGIN,
-        END
+        END,
+        LOCK,
+        UNLOCK
     }
 
     /** The key of the initialization of memory. */
