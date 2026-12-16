@@ -1073,7 +1073,9 @@ public class MustStrategy extends TrackActiveTasksStrategy
 
     /**
      * The ownership check on one field access: the first process to access an object owns it for the iteration;
-     * an access by another process is refused.
+     * an access by another process is refused. The instrumentation omits reads of final fields only within the
+     * class that declares them; a final field of another class read directly is checked like any field (finality is
+     * not looked up here, which would mean loading classes from the checker).
      *
      * @param event the read or write event
      * @param task the accessing process's stable id
@@ -1092,7 +1094,9 @@ public class MustStrategy extends TrackActiveTasksStrategy
         String kind = event.getType() == JmcRuntimeEvent.Type.WRITE_EVENT ? "wrote" : "read";
         throw halt("ownership: process " + processName(task) + " " + kind + " " + what + ", which process "
                 + processName(first) + " accessed first; under Must a mutable object may be reached by one process"
-                + " only (send an immutable value instead, or make the field final)");
+                + " only (send an immutable value instead, or make the field final; a final field read directly from"
+                + " another class counts as an access too, so read it through a method of its own class, as a record's"
+                + " accessor does)");
     }
 
     /**

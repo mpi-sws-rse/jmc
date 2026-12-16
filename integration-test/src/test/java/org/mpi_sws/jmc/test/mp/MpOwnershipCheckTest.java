@@ -39,6 +39,15 @@ public class MpOwnershipCheckTest {
     /** A job sent by message: a record, all fields final. */
     public record Job(int n) implements MpMessage {}
 
+    /** A ticket sent by message: a plain class whose final field the receiver reads directly. */
+    public static final class Ticket implements MpMessage {
+        public final int n;
+
+        Ticket(int n) {
+            this.n = n;
+        }
+    }
+
     /**
      * Main creates the flag; a worker process reads it.
      *
@@ -65,6 +74,26 @@ public class MpOwnershipCheckTest {
             }
         });
         Channel.send(m, w.tid(), new Job(7));
+        w.await();
+    }
+
+    /**
+     * Main makes a ticket and reads its final field, then sends it; a worker process receives it and reads the field
+     * too. Both reads are from outside the ticket's class.
+     */
+    private static void ticketByMessage() {
+        CommunicationModel m = CommunicationModel.P2P;
+        MpProcess.Handle w = MpProcess.spawn("worker", () -> {
+            Ticket t = (Ticket) Channel.recv(m);
+            if (t.n != 7) {
+                throw new IllegalStateException("ticket " + t.n);
+            }
+        });
+        Ticket t = new Ticket(7);
+        if (t.n != 7) {
+            throw new IllegalStateException("ticket " + t.n);
+        }
+        Channel.send(m, w.tid(), t);
         w.await();
     }
 
@@ -154,6 +183,21 @@ public class MpOwnershipCheckTest {
     public void recordSentByMessage_withCheck_passes() {
         JmcModelCheckerReport r = assertDoesNotThrow(() -> run("true", "job", MpOwnershipCheckTest::jobByMessage));
         assertEquals(1, r.getTotalIterations());
+    }
+
+    /**
+     * With the check on, a final field of another class read directly by the receiver is refused (a known limit:
+     * finality is not looked up), and the message says to read it through a method of its class.
+     */
+    @Test
+    @SuppressWarnings("checkstyle:MethodName")
+    public void finalFieldReadFromAnotherClass_withCheck_isRefused_namingTheWayOut() {
+        JmcCheckerException e = assertThrows(JmcCheckerException.class,
+                () -> run("true", "ticket", MpOwnershipCheckTest::ticketByMessage));
+        String why = String.valueOf(e.getMessage());
+        assertTrue(why.contains("MpOwnershipCheckTest$Ticket.n"), why);
+        assertTrue(why.contains("process worker") && why.contains("read"), why);
+        assertTrue(why.contains("read it through a method of its own class"), why);
     }
 
     /** With the check on, the worker entering a monitor main entered first is refused, naming both. */
