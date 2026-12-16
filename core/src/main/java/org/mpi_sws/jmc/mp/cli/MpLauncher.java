@@ -1645,16 +1645,28 @@ public final class MpLauncher {
      * are neither committed nor deduplicated, so they bound nothing.
      */
     static void printPartialCount(SplitCoordinator.Result result, Path runDir) {
-        List<Integer> missing = new ArrayList<>();
-        for (int j = 0; j < result.n(); j++) {
-            if (!result.itemIterations().containsKey(j)) {
-                missing.add(j);
-            }
-        }
-        System.out.println("partial:    " + result.itemIterations().size() + " of " + result.n() + " items committed: "
-                + result.ran() + " iterations (" + result.blockedIterations() + " blocked), "
+        String counts = result.ran() + " iterations (" + result.blockedIterations() + " blocked), "
                 + result.distinctComplete() + " distinct complete and " + result.distinctBlocked()
-                + " distinct blocked over the root and the committed items; items not committed: " + missing);
+                + " distinct blocked over the root and the committed ";
+        boolean deeper = result.addresses().stream().anyMatch(a -> a.contains("."))
+                || result.uncommitted().stream().anyMatch(a -> a.contains("."));
+        if (deeper) {
+            // Every created address, dot-joined, as the exported line counts them: a re-split item counts its prefix
+            // and its children.
+            int created = result.addresses().size() + result.uncommitted().size();
+            System.out.println("partial:    " + result.addresses().size() + " of " + created
+                    + " addresses committed: " + counts + "addresses; addresses not committed: "
+                    + result.uncommitted());
+        } else {
+            List<Integer> missing = new ArrayList<>();
+            for (int j = 0; j < result.n(); j++) {
+                if (!result.itemIterations().containsKey(j)) {
+                    missing.add(j);
+                }
+            }
+            System.out.println("partial:    " + result.itemIterations().size() + " of " + result.n()
+                    + " items committed: " + counts + "items; items not committed: " + missing);
+        }
         long inFlight = 0;
         int parts = 0;
         try (java.util.stream.Stream<Path> files = Files.list(runDir)) {
