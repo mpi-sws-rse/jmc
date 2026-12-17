@@ -14,6 +14,8 @@ import java.lang.reflect.Method;
 import java.net.URL;
 import java.net.URLClassLoader;
 import java.util.*;
+import java.util.function.Predicate;
+import java.util.function.UnaryOperator;
 
 import static org.mpi_sws.jmc.api.JmcObject.handleHashCode;
 
@@ -95,6 +97,51 @@ public class JmcRuntimeUtils {
         var2.put("name", name);
         var2.put("descriptor", descriptor);
         JmcRuntime.updateEventAndYield(builder.params(var2).param("instance", instance).build());
+    }
+
+    /**
+     * Whether the agent runs with its {@code readValues} option. Then the scheduling strategy
+     * may supply the value of a read, and code that reports reads itself has to take the value
+     * from {@link #yieldRead}.
+     *
+     * @return whether the option is enabled
+     */
+    public static boolean readValuesEnabled() {
+        return Boolean.getBoolean("jmc.agent.readValues");
+    }
+
+    /**
+     * Creates the event of an operation that reads a field and, depending on the value read,
+     * writes it, as one action, without yielding. The event is a read event with two more
+     * parameters: {@code updateWrites} tells for the value read whether the operation writes,
+     * and {@code updateValue} gives the value it writes. The caller yields with {@link
+     * #yieldRead} and performs the write in memory itself, without a write event.
+     *
+     * @param instance the instance on which the field is accessed
+     * @param owner the owner of the field
+     * @param name the name of the field
+     * @param descriptor the descriptor of the field
+     * @param writes whether the operation writes the field when it reads the given value
+     * @param newValue the value the operation writes when it reads the given value
+     */
+    public static void updateEventWithoutYield(
+            Object instance,
+            String owner,
+            String name,
+            String descriptor,
+            Predicate<Object> writes,
+            UnaryOperator<Object> newValue) {
+        JmcRuntimeEvent.Builder builder = new JmcRuntimeEvent.Builder();
+        builder.type(JmcRuntimeEvent.Type.READ_EVENT).taskId(JmcRuntime.currentTask());
+
+        HashMap<String, Object> params = new HashMap<>();
+        params.put("owner", owner);
+        params.put("name", name);
+        params.put("descriptor", descriptor);
+        params.put("instance", instance);
+        params.put("updateWrites", writes);
+        params.put("updateValue", newValue);
+        JmcRuntime.updateEvent(builder.params(params).build());
     }
 
     /**

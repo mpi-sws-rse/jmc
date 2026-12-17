@@ -24,7 +24,9 @@ final class ActionKey implements Comparable<ActionKey> {
         BEGIN,
         END,
         LOCK,
-        UNLOCK
+        UNLOCK,
+        /** An action that reads a location and writes it. */
+        UPDATE
     }
 
     /** The key of the initialization of memory. */
@@ -50,12 +52,12 @@ final class ActionKey implements Comparable<ActionKey> {
     }
 
     boolean isRead() {
-        return kind == Kind.READ;
+        return kind == Kind.READ || kind == Kind.UPDATE;
     }
 
     /** Whether the action writes a location; the initialization writes every location. */
     boolean isWrite() {
-        return kind == Kind.WRITE || kind == Kind.INIT;
+        return kind == Kind.WRITE || kind == Kind.UPDATE || kind == Kind.INIT;
     }
 
     @Override

@@ -45,9 +45,16 @@ final class FieldLocation {
         return instance == null;
     }
 
-    /** Whether the field is declared {@code volatile}. */
+    /** The prefix of the internal names of the classes that stand for the atomic classes. */
+    private static final String ATOMIC = "org/mpi_sws/jmc/api/util/concurrent/JmcAtomic";
+
+    /**
+     * Whether the field is declared {@code volatile}, or holds the value of an object that
+     * stands for an atomic object (the value of an atomic object is a volatile field).
+     */
     boolean isVolatile() {
-        return Modifier.isVolatile(field().getModifiers());
+        return owner.startsWith(ATOMIC) && name.equals("value")
+                || Modifier.isVolatile(field().getModifiers());
     }
 
     /**

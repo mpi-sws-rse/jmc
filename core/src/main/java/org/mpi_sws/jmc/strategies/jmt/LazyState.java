@@ -113,7 +113,8 @@ final class LazyState {
                     return false;
                 }
             }
-            if (a.kind == ActionKey.Kind.WRITE
+            if (a.isWrite()
+                    && a.kind != ActionKey.Kind.INIT
                     && !e.valueName.get(a).equals(next.valueName.get(a))) {
                 return false;
             }
