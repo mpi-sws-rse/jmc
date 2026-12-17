@@ -92,6 +92,9 @@ class SplitPartialExportTest {
         String t = part.text();
         assertEquals(1, part.exit(), t);
         assertTrue(t.contains("FAILED:     incomplete: timed out with 4 of 5 items committed"), t);
+        // The partial distinct counts are printed in export mode too.
+        assertTrue(t.contains("partial:    4 of 5 items committed: "), t);
+        assertTrue(t.contains(" distinct complete and ") && t.contains("items not committed: [0]"), t);
         assertEquals("timeout", block(part, "stop_reason"), t);
         String exported = part.field("exported");
         assertNotNull(exported, t);

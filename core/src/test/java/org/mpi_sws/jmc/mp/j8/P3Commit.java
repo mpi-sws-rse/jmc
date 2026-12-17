@@ -25,9 +25,11 @@ import java.util.Set;
  * they are locals of {@code SplitCoordinator.run}). One instance is one outstanding assignment: slot 0, item
  * {@code item}, attempt 0, run id {@link #RUN}, fingerprint {@link #FP}, name table {@code {m}}.
  *
- * <p>Needs the P3 signature {@code (Path, String, String, Slot, Set, boolean, Map, long[], Checks, Unions)};
- * on 4ce59e76 (no {@code Unions}) the constructor fails with {@link ClassNotFoundException}, so every test
- * built on this harness is a change test by construction.
+ * <p>Needs the signature {@code (Path, String, String, Slot, Set, boolean, Map, SummaryMerge, long[], Checks,
+ * Unions, ...)}; on 4ce59e76 (no {@code Unions}) the constructor fails with {@link ClassNotFoundException}, so every
+ * test built on this harness is a change test by construction. The committed map holds the coordinator's compact
+ * records ({@code SplitCoordinator.Committed}, package-private), read here through {@link #component}; an exporting
+ * run's summary lines go to {@link #summaries} ({@code SummaryMerge}, package-private).
  */
 public final class P3Commit {
 
@@ -50,8 +52,10 @@ public final class P3Commit {
     public final Set<String> complete = new HashSet<>();
     /** The run's blocked-digest union. */
     public final Set<String> blocked = new HashSet<>();
-    /** The coordinator's committed map. */
-    public final Map<java.util.List<Integer>, JsonObject> committed = new java.util.LinkedHashMap<>();
+    /** The coordinator's committed map: address to its compact record. */
+    public final Map<java.util.List<Integer>, Object> committed = new java.util.LinkedHashMap<>();
+    /** The run's merge of distinct summary lines, {@code null} in a counting run. */
+    public final Object summaries;
     public final long[] lastCommit = {0L};
     private final Object slot;
     private final Object checks;
@@ -113,10 +117,14 @@ public final class P3Commit {
         Constructor<?> uk = unionsC.getDeclaredConstructor(Set.class, Set.class);
         uk.setAccessible(true);
         unions = uk.newInstance(complete, blocked);
+        Class<?> mergeC = Class.forName("org.mpi_sws.jmc.strategies.must.split.SummaryMerge");
+        Constructor<?> mk = mergeC.getDeclaredConstructor();
+        mk.setAccessible(true);
+        summaries = export ? mk.newInstance() : null;
         // Without re-splitting: tau 64, depth 1, no queue of further assignments, insertion order.
         commit = SplitCoordinator.class.getDeclaredMethod("commitIfPublished", Path.class, String.class, String.class,
-                slotC, Set.class, boolean.class, Map.class, long[].class, checksC, unionsC, int.class, int.class,
-                java.util.Deque.class, int[].class, boolean.class);
+                slotC, Set.class, boolean.class, Map.class, mergeC, long[].class, checksC, unionsC, int.class,
+                int.class, java.util.Deque.class, int[].class, boolean.class);
         commit.setAccessible(true);
     }
 
@@ -128,11 +136,42 @@ public final class P3Commit {
      */
     public String commit() throws Throwable {
         try {
-            return (String) commit.invoke(null, dir, RUN, FP, slot, Set.of("m"), export, committed, lastCommit, checks,
-                    unions, 64, 1, new java.util.ArrayDeque<>(), new int[1], false);
+            return (String) commit.invoke(null, dir, RUN, FP, slot, Set.of("m"), export, committed, summaries,
+                    lastCommit, checks, unions, 64, 1, new java.util.ArrayDeque<>(), new int[1], false);
         } catch (InvocationTargetException e) {
             throw e.getCause();
         }
+    }
+
+    /**
+     * A component of a committed record, by its accessor's name.
+     *
+     * @param record a value of {@link #committed}
+     * @param name the component, e.g. {@code iterations}
+     * @return its value
+     * @throws Exception if the reflection fails
+     */
+    public static Object component(Object record, String name) throws Exception {
+        Method m = record.getClass().getDeclaredMethod(name);
+        m.setAccessible(true);
+        return m.invoke(record);
+    }
+
+    /** The merged summary lines so far ({@code SummaryMerge.lines()}); {@code null} in a counting run. */
+    @SuppressWarnings("unchecked")
+    public java.util.List<String> mergedLines() throws Exception {
+        if (summaries == null) {
+            return null;
+        }
+        Method m = summaries.getClass().getDeclaredMethod("lines");
+        m.setAccessible(true);
+        return (java.util.List<String>) m.invoke(summaries);
+    }
+
+    /** The committed items' distinct uncovered lines of the online check ({@code Unions.uncovered}). */
+    @SuppressWarnings("unchecked")
+    public Set<String> uncoveredLines() throws Exception {
+        return (Set<String>) component(unions, "uncovered");
     }
 
     /** The slot's outstanding item (-1 once committed). */

@@ -42,6 +42,7 @@ import java.util.Comparator;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -324,6 +325,24 @@ public class MustStrategy extends TrackActiveTasksStrategy
     private boolean drainRaised;
     /** Each task's role, the name it was spawned with, from its creation event; empty for none. */
     private final Map<Long, String> roleOfStable = new HashMap<>();
+
+    /**
+     * The ownership check ({@code -Djmc.must.ownership=true}, off by default): under Must a mutable object may be
+     * reached by one process only, since field accesses are not events of the search. With the check on, the
+     * first access by a process to a non-final field of an object (or a static field of a class) that another
+     * process accessed before in the iteration is refused, naming the class, the field and both processes.
+     * Construction counts as an access (the constructor's field writes are instrumented), so an object created by
+     * one process and touched by another is refused too. Final fields are not instrumented and never refused: an
+     * immutable value sent by message stays readable. Without the agent there are no field events and the check
+     * sees nothing.
+     */
+    private final boolean ownership = Boolean.getBoolean("jmc.must.ownership");
+
+    /** The ownership check: the process that accessed each object first in this iteration (by identity). */
+    private final Map<Object, Long> ownerOfObject = new IdentityHashMap<>();
+
+    /** The ownership check: the process that accessed static fields of each class first in this iteration. */
+    private final Map<String, Long> ownerOfClass = new HashMap<>();
     /** A process failed and the fault has not yet been handed to main. */
     private boolean failureToMain;
     /** Main ended blocked on an await of a process that itself ended blocked. */
@@ -853,6 +872,8 @@ public class MustStrategy extends TrackActiveTasksStrategy
         childCount.clear();
         pending.clear();
         roleOfStable.clear();
+        ownerOfObject.clear();
+        ownerOfClass.clear();
         inserted.clear();
         daemons.clear();
         awaitBlockedTasks.clear();
@@ -919,6 +940,15 @@ public class MustStrategy extends TrackActiveTasksStrategy
             return;
         }
         long task = stable;
+        if (ownership && (event.getType() == JmcRuntimeEvent.Type.READ_EVENT
+                || event.getType() == JmcRuntimeEvent.Type.WRITE_EVENT)) {
+            checkOwnership(event, task);
+            return;
+        }
+        if (ownership && LOCK_EVENTS.contains(event.getType())) {
+            checkLockOwnership(event, task);
+            return;
+        }
         if (asserted.containsKey(task) && event.getType() != JmcRuntimeEvent.Type.FINISH_EVENT) {
             // The process stops at its failed check: its word is its events before it. An event raised after it (e.g.
             // by a finally block) would add to that word, so it is refused.
@@ -1039,6 +1069,81 @@ public class MustStrategy extends TrackActiveTasksStrategy
             {
             }
         }
+    }
+
+    /**
+     * The ownership check on one field access: the first process to access an object owns it for the iteration;
+     * an access by another process is refused. The instrumentation omits reads of final fields only within the
+     * class that declares them; a final field of another class read directly is checked like any field (finality is
+     * not looked up here, which would mean loading classes from the checker).
+     *
+     * @param event the read or write event
+     * @param task the accessing process's stable id
+     */
+    private void checkOwnership(JmcRuntimeEvent event, long task) {
+        Object instance = optParam(event, "instance");
+        String owner = String.valueOf(optParam(event, "owner")).replace('/', '.');
+        String field = owner + "." + optParam(event, "name");
+        Long first = instance == null ? ownerOfClass.putIfAbsent(owner, task)
+                : ownerOfObject.putIfAbsent(instance, task);
+        if (first == null || first == task) {
+            return;
+        }
+        String what = instance == null ? "static field " + field
+                : "field " + field + " of an object of class " + instance.getClass().getName();
+        String kind = event.getType() == JmcRuntimeEvent.Type.WRITE_EVENT ? "wrote" : "read";
+        throw halt("ownership: process " + processName(task) + " " + kind + " " + what + ", which process "
+                + processName(first) + " accessed first; under Must a mutable object may be reached by one process"
+                + " only (send an immutable value instead, or make the field final; a final field read directly from"
+                + " another class counts as an access too, so read it through a method of its own class, as a record's"
+                + " accessor does)");
+    }
+
+    /**
+     * The lock events of the ownership check: acquiring a monitor ({@code synchronized}, rewritten by the agent to a
+     * lock kept per object) or a {@code ReentrantLock}, blocking or not, and asking whether it is held. Must does
+     * not model locks, so a lock reached by two processes would otherwise pass silently.
+     */
+    private static final Set<JmcRuntimeEvent.Type> LOCK_EVENTS = Set.of(
+            JmcRuntimeEvent.Type.FAIR_BLOCKING_LOCK_ACQUIRE_EVENT,
+            JmcRuntimeEvent.Type.UNFAIR_BLOCKING_LOCK_ACQUIRE_EVENT,
+            JmcRuntimeEvent.Type.FAIR_NONBLOCKING_LOCK_ACQUIRE_EVENT,
+            JmcRuntimeEvent.Type.UNFAIR_NONBLOCKING_LOCK_ACQUIRE_EVENT,
+            JmcRuntimeEvent.Type.IS_LOCKED_EVENT,
+            JmcRuntimeEvent.Type.IS_LOCK_OWNER_EVENT);
+
+    /**
+     * The ownership check on a lock event: the first process to take a lock owns it for the iteration; another
+     * process taking it, or asking about it, is refused. The event carries the lock, not the object a
+     * {@code synchronized} block names, so that object's class cannot be named here.
+     *
+     * @param event the lock event
+     * @param task the process's stable id
+     */
+    private void checkLockOwnership(JmcRuntimeEvent event, long task) {
+        Object lock = optParam(event, "instance");
+        if (lock == null) {
+            throw halt("ownership: process " + processName(task) + " raised " + event.getType() + " without a lock");
+        }
+        Long first = ownerOfObject.putIfAbsent(lock, task);
+        if (first == null || first == task) {
+            return;
+        }
+        // A synchronized block or method locks a JmcReentrantLock whose instance is the object's hash key.
+        String which = lock instanceof Integer key ? "the monitor of an object, key " + key
+                : lock.getClass().getSimpleName() + "@" + Integer.toHexString(System.identityHashCode(lock));
+        throw halt("ownership: process " + processName(task) + " took a monitor or lock (" + which + ", "
+                + event.getType() + ") which process " + processName(first) + " took first; Must does not model"
+                + " locks, so under Must a lock may be used by one process only");
+    }
+
+    /** A process's name for a message: its role when it has one, else its creation path. */
+    private String processName(long task) {
+        if (task == 1L) {
+            return "main";
+        }
+        String role = roleOfStable.getOrDefault(task, "");
+        return role.isEmpty() ? nameOfId.get(task) : role + " (" + nameOfId.get(task) + ")";
     }
 
     /** A task whose guide is not fully consumed at the end of the iteration, or {@code null}. */

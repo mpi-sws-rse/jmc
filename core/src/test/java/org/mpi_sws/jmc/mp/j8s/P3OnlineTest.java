@@ -6,12 +6,15 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import org.junit.jupiter.api.Test;
 import org.mpi_sws.jmc.mp.j8.J8P3FakeWorker;
 import org.mpi_sws.jmc.mp.j8.P3Commit;
+import org.mpi_sws.jmc.mp.summary.SetIndex;
 import org.mpi_sws.jmc.mp.summary.SpecificationFile;
+import org.mpi_sws.jmc.strategies.must.MustStrategy;
 import org.mpi_sws.jmc.strategies.must.split.SplitCoordinator;
 
 import java.nio.file.Path;
@@ -33,8 +36,8 @@ import java.util.UUID;
  *   <li>Change (commit boundary, reflection through {@link P3Commit}, item 3 of an exporting online run on
  *       bank2-multi, unions seeded {@code complete = {D}}): an invalid online object with valid outcomes is
  *       refused by the existing message and folds nothing; a valid online object with a malformed later outcome
- *       is refused as "malformed outcome" and folds nothing; a valid result is committed without
- *       {@code outcomes}, its {@code online} kept.</li>
+ *       is refused as "malformed outcome" and folds nothing; a valid result is committed as a compact record
+ *       that keeps its {@code online} segment, and its (empty) summaries merge to no line.</li>
  *   <li>Change (end to end): OnlineBank:2 at K 1 (root [1], item2 [2,3], item1 [4,5,6], item0 [7..12]; J8S
  *       round 04), spec without iteration 9 (item0, first_local 3), W 2: worker 0 real, worker 1
  *       {@link J8P3FakeWorker} {@code malformed-null}, which publishes item 1 only after {@code assigned/2.0.json}
@@ -196,11 +199,11 @@ class P3OnlineTest {
         assertNull(c.commit());
         assertEquals(Set.of(P3Commit.D, P3Commit.A), c.complete);
         assertEquals(Set.of(P3Commit.B), c.blocked);
-        JsonObject kept = c.committed.get(List.of(3));
+        Object kept = c.committed.get(List.of(3));
         assertNotNull(kept);
-        assertFalse(kept.has("outcomes"));
-        assertEquals(JsonParser.parseString(NO_MISS), kept.get("online"));
-        assertEquals(new com.google.gson.JsonArray(), kept.get("summaries"));
+        assertEquals(new MustStrategy.Online(0, List.of(), 0, null, null, -1, 2, 2, 0, 0),
+                P3Commit.component(kept, "online"));
+        assertEquals(List.of(), c.mergedLines());
         assertEquals(-1, c.slotItem());
     }
 
@@ -230,5 +233,43 @@ class P3OnlineTest {
         assertEquals(on.lookups() - 1, on.found());
         assertEquals(on.lookups(), on.found() + on.notFound() + on.noSig());
         assertEquals(List.of(), left);
+    }
+
+    /**
+     * A result with a miss: its uncovered lines go to the run's union at commit; the kept online segment holds the
+     * counters, the witness and the answer, but no lines.
+     */
+    @Test
+    void commit_miss_linesGoToTheRunUnion_notToTheRecord() throws Throwable {
+        P3Commit c = seeded("online-miss");
+        SpecificationFile.Loaded spec = SpecificationFile.load(J8SSupport.bankSpec("multi", 3, 5, 9, 12),
+                new OnlineBank("2").expected());
+        // Iteration 9 is one of those the specification leaves out, so its line is not covered.
+        String line = J8SSupport.bankLine(9);
+        SetIndex.Covers covers = spec.index().covers(SpecificationFile.parseLine(line, spec.visible()));
+        assertFalse(covers instanceof SetIndex.Covers.Found, "the line must be uncovered");
+        boolean noSig = covers instanceof SetIndex.Covers.NoSig;
+        long at = System.currentTimeMillis();
+        JsonObject on = new JsonObject();
+        on.addProperty("uncovered", 1);
+        JsonArray lines = new JsonArray();
+        lines.add(line);
+        on.add("lines", lines);
+        on.addProperty("first_local", 1);
+        on.addProperty("witness", line);
+        on.addProperty("answer", noSig ? "NoSig" : "NotFound");
+        on.addProperty("first_at_ms", at);
+        on.addProperty("lookups", 2);
+        on.addProperty("found", 1);
+        on.addProperty("not_found", noSig ? 0 : 1);
+        on.addProperty("no_sig", noSig ? 1 : 0);
+        JsonObject env = c.envelope(P3Commit.array(P3Commit.outcome(false, P3Commit.A),
+                P3Commit.outcome(true, P3Commit.B)), 2, 1);
+        env.add("online", on);
+        c.publish(env);
+        assertNull(c.commit());
+        assertEquals(new MustStrategy.Online(1, List.of(), 1, line, noSig ? "NoSig" : "NotFound", at, 2, 1,
+                noSig ? 0 : 1, noSig ? 1 : 0), P3Commit.component(c.committed.get(List.of(3)), "online"));
+        assertEquals(Set.of(line), c.uncoveredLines());
     }
 }

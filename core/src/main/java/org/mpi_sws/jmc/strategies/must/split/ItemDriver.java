@@ -138,6 +138,9 @@ public final class ItemDriver {
                          int distinctComplete, int distinctBlocked, int ran, int blockedIterations,
                          Map<Summary, Integer> summaries, String failure) {}
 
+    /** Test seam: report the first outcome after the boundary twice (the negative control of the comparison). */
+    static volatile boolean injectDuplicate;
+
     private ItemDriver() {}
 
     /**
@@ -223,7 +226,14 @@ public final class ItemDriver {
         public void outcome(boolean blocked, GraphCanon canon, LongFunction<String> names) {
             String digest = TypedGraphEncoding.sha256(TypedGraphEncoding.outcome(canon, names));
             outcomes.add(new ItemResult.Outcome(blocked, digest));
+            if (injectDuplicate && split && !duplicated) {
+                // Test seam: the first item outcome is reported twice (a non-optimal search's repeat).
+                outcomes.add(new ItemResult.Outcome(blocked, digest));
+                duplicated = true;
+            }
         }
+
+        private boolean duplicated;
 
         @Override
         public boolean atBoundary(MustStrategy.SplitView view) {

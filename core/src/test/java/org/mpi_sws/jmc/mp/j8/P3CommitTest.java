@@ -1,9 +1,9 @@
 package org.mpi_sws.jmc.mp.j8;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.google.gson.JsonArray;
@@ -33,8 +33,9 @@ import java.util.UUID;
  * <ul>
  *   <li>valid result {@code [(false,A), (true,B), (false,A), (true,A)]}: answer {@code null}; complete
  *       {@code {D, A}}, blocked {@code {B, A}} (one digest in both, kept separate as the old merge did);
- *       {@code committed} holds item 3 without {@code outcomes} and with every other member of the published
- *       envelope unchanged; the slot is cleared (-1/-1); the outcome file still holds the four outcomes;</li>
+ *       {@code committed} holds item 3 as a compact record of the published envelope (iterations 4, blocked 2,
+ *       assertions 0, peak RSS 1, maxima 0, no split, the file's SHA-256, no online segment); the slot is cleared
+ *       (-1/-1); the outcome file still holds the four outcomes;</li>
  *   <li>a valid first outcome {@code (false,A)} then a malformed one (Gson cannot convert {@code blocked}:
  *       {@code null}, {@code {}}, missing, {@code []}, {@code [true,false]}): answer
  *       {@code "item 3: malformed outcome " + <element>}; unions unchanged (A not added), {@code committed}
@@ -68,16 +69,19 @@ class P3CommitTest {
         assertEquals(Set.of(P3Commit.D, P3Commit.A), c.complete, "complete union");
         assertEquals(Set.of(P3Commit.B, P3Commit.A), c.blocked, "blocked union");
         assertEquals(Set.of(List.of(ITEM)), c.committed.keySet());
-        JsonObject kept = c.committed.get(List.of(ITEM));
-        assertFalse(kept.has("outcomes"), "the retained envelope carries no outcomes: " + kept);
-        JsonObject expected = env.deepCopy();
-        expected.remove("outcomes");
-        // The coordinator adds the published file's SHA-256, which the final sweep compares with the file on disk.
-        JsonObject withoutDigest = kept.deepCopy();
-        assertTrue(withoutDigest.has("file sha256")
-                && withoutDigest.remove("file sha256").getAsString().matches("[0-9a-f]{64}"),
-                "the file digest: " + kept);
-        assertEquals(expected, withoutDigest, "every other member kept");
+        Object kept = c.committed.get(List.of(ITEM));
+        assertEquals(4, P3Commit.component(kept, "iterations"));
+        assertEquals(2, P3Commit.component(kept, "blockedIterations"));
+        assertEquals(0, P3Commit.component(kept, "assertions"));
+        assertEquals(1L, P3Commit.component(kept, "peakRssKb"));
+        assertTrue(java.util.Arrays.equals(new long[J8EnvelopeFakeWorker.MAXIMA.length],
+                (long[]) P3Commit.component(kept, "maxima")), "maxima");
+        assertEquals(-1, P3Commit.component(kept, "splitN"));
+        assertNull(P3Commit.component(kept, "online"));
+        // The published file's SHA-256, which the final sweep compares with the file on disk.
+        assertEquals(java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                .digest(java.nio.file.Files.readAllBytes(c.dir.resolve("item-" + ITEM + ".json")))),
+                java.util.HexFormat.of().formatHex((byte[]) P3Commit.component(kept, "fileDigest")), "file digest");
         assertEquals(-1, c.slotItem());
         assertEquals(-1, c.slotAttempt());
         assertTrue(c.lastCommit[0] > 0, "commit time recorded");
@@ -290,6 +294,75 @@ class P3CommitTest {
         ok.addProperty("assertion_iterations", 2);
         on.publish(ok);
         assertNull(on.commit());
-        assertEquals(2, on.committed.get(List.of(ITEM)).get("assertion_iterations").getAsInt());
+        assertEquals(2, P3Commit.component(on.committed.get(List.of(ITEM)), "assertions"));
+    }
+
+    static P3Commit exporting(String name) throws Exception {
+        P3Commit c = new P3Commit(P3Commit.freshDir(name), ITEM, true, null, System.currentTimeMillis());
+        c.complete.add(P3Commit.D);
+        return c;
+    }
+
+    static JsonArray strings(String... xs) {
+        JsonArray a = new JsonArray();
+        for (String x : xs) {
+            a.add(x);
+        }
+        return a;
+    }
+
+    /**
+     * An exporting run commits a result's summary lines into the run's merge: one identity's multiplicities are
+     * summed, identities in their first-occurrence order.
+     */
+    @Test
+    void commit_summaryLines_mergedAtCommit() throws Throwable {
+        P3Commit c = exporting("commit-summaries");
+        JsonObject env = c.envelope(P3Commit.array(P3Commit.outcome(false, P3Commit.A)), 1, 0);
+        env.add("summaries", strings("{\"x\":2,\"n\":1}", "{\"x\":1,\"n\":2}", "{\"x\":2,\"n\":3}"));
+        c.publish(env);
+        assertNull(c.commit());
+        assertEquals(List.of("{\"x\":2,\"n\":4}", "{\"x\":1,\"n\":2}"), c.mergedLines());
+        assertEquals(Set.of(List.of(ITEM)), c.committed.keySet());
+    }
+
+    /**
+     * A valid summary line followed by one without its multiplicity: the result is refused at commit and
+     * contributes nothing (unions, records and merged lines unchanged; the slot still outstanding).
+     */
+    @Test
+    void commit_malformedSummaryLine_refused_nothingFolded() throws Throwable {
+        P3Commit c = exporting("commit-bad-summary");
+        JsonObject env = c.envelope(P3Commit.array(P3Commit.outcome(false, P3Commit.A)), 1, 0);
+        env.add("summaries", strings("{\"x\":1,\"n\":1}", "{\"x\":2}"));
+        c.publish(env);
+        assertEquals("item " + ITEM + ": summary line without a multiplicity: {\"x\":2}", c.commit());
+        assertEquals(Set.of(P3Commit.D), c.complete);
+        assertTrue(c.blocked.isEmpty());
+        assertTrue(c.committed.isEmpty());
+        assertEquals(List.of(), c.mergedLines());
+        assertEquals(ITEM, c.slotItem());
+        assertEquals(0, c.slotAttempt());
+    }
+
+    /**
+     * A result without its iteration counts fails the commit step (the dispatcher reports a coordinator failure)
+     * before anything is folded.
+     */
+    @Test
+    void commit_missingIterationCounts_failAtCommit_nothingFolded() throws Throwable {
+        for (String key : List.of("iterations", "blockedIterations")) {
+            P3Commit c = exporting("commit-no-" + key);
+            JsonObject env = c.envelope(P3Commit.array(P3Commit.outcome(false, P3Commit.A)), 1, 0);
+            env.add("summaries", strings("{\"x\":1,\"n\":1}"));
+            env.remove(key);
+            c.publish(env);
+            assertThrows(NullPointerException.class, c::commit, key);
+            assertEquals(Set.of(P3Commit.D), c.complete, key);
+            assertTrue(c.blocked.isEmpty(), key);
+            assertTrue(c.committed.isEmpty(), key);
+            assertEquals(List.of(), c.mergedLines(), key);
+            assertEquals(ITEM, c.slotItem(), key);
+        }
     }
 }

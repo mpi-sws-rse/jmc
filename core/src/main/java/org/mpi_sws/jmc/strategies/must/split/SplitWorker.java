@@ -241,6 +241,9 @@ public final class SplitWorker implements MustStrategy.SplitControl {
         // An item's: streamed, so the worker holds none of them (an item may run billions of iterations).
         try {
             itemOutcomes.write("{\"blocked\":" + blocked + ",\"digest\":\"" + digest + "\"}\n");
+            if (itemDigests != null) {
+                itemDigests.add(DigestFiles.record(blocked, digest));
+            }
         } catch (IOException e) {
             throw new java.io.UncheckedIOException("cannot write the outcome part " + outcomePart(), e);
         }
@@ -258,7 +261,13 @@ public final class SplitWorker implements MustStrategy.SplitControl {
         itemOutcomes = Files.newBufferedWriter(outcomePart(), java.nio.charset.StandardCharsets.UTF_8,
                 java.nio.file.StandardOpenOption.CREATE_NEW, java.nio.file.StandardOpenOption.WRITE);
         itemOutcomeCount = 0;
+        if (run.has("digests") && "disk".equals(run.get("digests").getAsString())) {
+            itemDigests = new DigestFiles.Sorter(runDir.resolve("digests-tmp-w" + workerId), "item");
+        }
     }
+
+    /** Disk mode: the current item's digests, sorted with bounded memory; {@code null} otherwise. */
+    private DigestFiles.Sorter itemDigests;
 
     @Override
     public boolean atBoundary(MustStrategy.SplitView view) {
@@ -400,6 +409,11 @@ public final class SplitWorker implements MustStrategy.SplitControl {
             itemOutcomes = null;
             Files.move(outcomePart(), runDir.resolve(SplitCoordinator.itemOutcomes(addr, attempt)),
                     java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+            if (itemDigests != null) {
+                // Disk mode: the sorted digests, before the result (the coordinator checks them against the outcomes).
+                itemDigests.finish(runDir.resolve(SplitCoordinator.itemDigests(addr, attempt)));
+                itemDigests = null;
+            }
             if (shortCount) {
                 // The seam's file is shortened with its count: one outcome fewer than R, consistently declared.
                 Path file = runDir.resolve(SplitCoordinator.itemOutcomes(addr, attempt));

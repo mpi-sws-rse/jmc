@@ -50,4 +50,29 @@ class PartialCountLinesTest {
                 + "in flight:  5 iterations in 2 unfinished item(s), counted by the workers so far; not committed,"
                 + " not deduplicated\n", buf.toString(StandardCharsets.UTF_8));
     }
+
+    /**
+     * A re-split run whose top-level items are all committed but whose children are not: the line counts every
+     * created address, as the exported line does, and names the uncommitted children.
+     */
+    @Test
+    void partial_reSplitRun_countsAddresses_namesUncommittedChildren() throws Exception {
+        Path run = Path.of("build/test-results/partial-count-lines").resolve("deep-" + System.nanoTime());
+        Files.createDirectories(run);
+        Map<Integer, Integer> items = new TreeMap<>(Map.of(0, 1, 1, 5, 2, 3));
+        SplitCoordinator.Result r = new SplitCoordinator.Result(true, 1, 3, 7, 1, 10, 2, null, items, 0, "timed out",
+                0L, -1L, Map.of(), null, MpOutcome.INCOMPLETE, true, List.of("2", "1", "0"), List.of("0.1", "0.0"));
+        PrintStream old = System.out;
+        ByteArrayOutputStream buf = new ByteArrayOutputStream();
+        System.setOut(new PrintStream(buf, true, StandardCharsets.UTF_8));
+        try {
+            MpLauncher.printPartialCount(r, run);
+        } finally {
+            System.setOut(old);
+        }
+        assertEquals("partial:    3 of 5 addresses committed: 10 iterations (2 blocked), 7 distinct complete and 1"
+                + " distinct blocked over the root and the committed addresses; addresses not committed: [0.1, 0.0]\n"
+                + "in flight:  0 iterations in 0 unfinished item(s), counted by the workers so far; not committed,"
+                + " not deduplicated\n", buf.toString(StandardCharsets.UTF_8));
+    }
 }
