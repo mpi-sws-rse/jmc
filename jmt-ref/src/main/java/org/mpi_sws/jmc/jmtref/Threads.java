@@ -28,7 +28,8 @@ final class Threads {
   }
 
   /**
-   * The number of monitors of a program: one more than the greatest monitor of a block.
+   * The number of monitors of a program: one more than the greatest monitor of a block. A block
+   * may contain a block of the same monitor.
    *
    * @throws IllegalArgumentException if a block contains a block of the same monitor
    */
@@ -46,9 +47,6 @@ final class Threads {
       if (s instanceof Stmt.If f) {
         count = Math.max(count, Math.max(monitors(f.thenBranch(), held), monitors(f.elseBranch(), held)));
       } else if (s instanceof Stmt.Sync y) {
-        if ((held & (1L << y.monitor())) != 0) {
-          throw new IllegalArgumentException("nested blocks of monitor " + y.monitor());
-        }
         count = Math.max(count, y.monitor() + 1);
         count = Math.max(count, monitors(y.body(), held | (1L << y.monitor())));
       }

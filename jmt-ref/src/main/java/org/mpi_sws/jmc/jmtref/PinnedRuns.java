@@ -32,7 +32,8 @@ import java.util.function.Consumer;
  *
  * <p>A lock event is scheduled like a volatile access, when no other thread is inside a block
  * of the monitor; the unlock event is added when the thread reaches the end of the block and
- * is not scheduled. Happens-before enters a thread at a lock event from the preceding unlock
+ * is not scheduled. The lock event of a block inside a block of the same monitor is not
+ * scheduled either. Happens-before enters a thread at a lock event from the preceding unlock
  * event of the monitor. A run in which a thread is not finished and nothing can be scheduled
  * is not an execution and is dropped.
  *
@@ -78,8 +79,13 @@ final class PinnedRuns {
     int[] lastUnlock;
     /** For each monitor, its last lock event. */
     int[] lockEvent;
-    /** For each lock event, its unlock event. */
-    final int[] unlockOf = new int[64];
+    /** For each monitor, the number of blocks of it its holder is inside. */
+    int[] depth;
+    /**
+     * For each lock and unlock event, the lock event of the outermost block of its monitor that
+     * contains it.
+     */
+    final int[] outerOf = new int[64];
     final int[] order = new int[64];
     int orderLen;
     /** The keys of the scheduled volatile accesses. */
@@ -94,7 +100,7 @@ final class PinnedRuns {
       s.n = n;
       for (int[][] pair : new int[][][] {
         {tid, s.tid}, {typ, s.typ}, {loc, s.loc}, {rd, s.rd}, {wr, s.wr}, {rf, s.rf},
-        {key, s.key}, {order, s.order}, {chosen, s.chosen}, {unlockOf, s.unlockOf}
+        {key, s.key}, {order, s.order}, {chosen, s.chosen}, {outerOf, s.outerOf}
       }) {
         System.arraycopy(pair[0], 0, pair[1], 0, 64);
       }
@@ -105,6 +111,7 @@ final class PinnedRuns {
       s.ended = ended.clone();
       s.waiting = waiting.clone();
       s.holder = holder.clone();
+      s.depth = depth.clone();
       s.lastUnlock = lastUnlock.clone();
       s.lockEvent = lockEvent.clone();
       s.orderLen = orderLen;
@@ -240,6 +247,7 @@ final class PinnedRuns {
     int monitors = Threads.monitors(program);
     s.holder = new int[monitors];
     Arrays.fill(s.holder, -1);
+    s.depth = new int[monitors];
     s.lastUnlock = new int[monitors];
     s.lockEvent = new int[monitors];
     for (int t = 0; t < threads; t++) {
@@ -293,7 +301,9 @@ final class PinnedRuns {
   /** Whether thread {@code t} stands before a block whose monitor another thread holds. */
   private static boolean atHeldMonitor(State s, int t) {
     Cont c = s.cont[t];
-    return c.body.get(c.idx) instanceof Stmt.Sync y && s.holder[y.monitor()] >= 0;
+    return c.body.get(c.idx) instanceof Stmt.Sync y
+        && s.holder[y.monitor()] >= 0
+        && s.holder[y.monitor()] != t;
   }
 
   private Integer peekKey(State s, int t, int typ, int loc) {
@@ -398,14 +408,22 @@ final class PinnedRuns {
         s.pred[e] |= s.pred[s.ended[u]] | (1L << s.ended[u]);
         s.te[s.ended[u]] |= 1L << e;
         c = rest;
+      } else if (st instanceof Stmt.Sync y && s.holder[y.monitor()] == t) {
+        // A block inside a block of the same monitor: its lock event is not scheduled.
+        int e = addEvent(s, t, ThreadRun.LOCK, y.monitor(), 0, 0, -1, false);
+        s.outerOf[e] = s.lockEvent[y.monitor()];
+        s.depth[y.monitor()]++;
+        c = new Cont(y.body(), 0, new Cont(List.of(new Stmt.Unlock(y.monitor())), 0, rest));
       } else if (st instanceof Stmt.Sync) {
         s.cont[t] = c;
         k.accept(s);
         return;
       } else if (st instanceof Stmt.Unlock y) {
         int e = addEvent(s, t, ThreadRun.UNLOCK, y.monitor(), 0, 0, -1, false);
-        s.unlockOf[s.lockEvent[y.monitor()]] = e;
-        s.holder[y.monitor()] = -1;
+        s.outerOf[e] = s.lockEvent[y.monitor()];
+        if (--s.depth[y.monitor()] == 0) {
+          s.holder[y.monitor()] = -1;
+        }
         s.lastUnlock[y.monitor()] = e;
         c = rest;
       } else if (st instanceof Stmt.Store w) {
@@ -508,7 +526,9 @@ final class PinnedRuns {
         s.pred[e] |= s.pred[s.lastUnlock[m]] | (1L << s.lastUnlock[m]);
       }
       s.holder[m] = t;
+      s.depth[m] = 1;
       s.lockEvent[m] = e;
+      s.outerOf[e] = e;
       after = new Cont(y.body(), 0, new Cont(List.of(new Stmt.Unlock(m)), 0, after));
     } else if (st instanceof Stmt.Store w) {
       e = addEvent(s, t, ThreadRun.W, w.loc(), 0, w.expr().eval(lookup, omega), -1, false);
@@ -598,8 +618,19 @@ final class PinnedRuns {
         if (ThreadRun.isWrite(s.typ[a]) && ThreadRun.isRead(s.typ[b]) && s.loc[a] == s.loc[b]) {
           sw[a] |= 1L << b;
         }
-        if (s.typ[a] == ThreadRun.LOCK && s.typ[b] == ThreadRun.LOCK && s.loc[a] == s.loc[b]) {
-          sw[s.unlockOf[a]] |= 1L << b;
+      }
+    }
+    // An unlock event synchronizes with every later lock event of its monitor: in its thread
+    // by the program order, in another thread by the order of the two outermost blocks.
+    int[] at = new int[64];
+    for (int i = 0; i < s.orderLen; i++) {
+      at[s.order[i]] = i;
+    }
+    for (int u = 1; u < s.n; u++) {
+      for (int b = 1; b < s.n && s.typ[u] == ThreadRun.UNLOCK; b++) {
+        if (s.typ[b] == ThreadRun.LOCK && s.loc[b] == s.loc[u]
+            && (s.tid[b] == s.tid[u] ? u < b : at[s.outerOf[u]] < at[s.outerOf[b]])) {
+          sw[u] |= 1L << b;
         }
       }
     }

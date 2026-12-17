@@ -26,11 +26,13 @@ import java.util.TreeSet;
  * the volatile accesses only and has to contain the order these edges and the program order
  * induce on them.
  *
- * <p>A block {@link Stmt.Sync} gives a lock event and an unlock event. The synchronization
- * order is then on the volatile accesses and the lock events. For two lock events of one
- * monitor, the unlock event of the earlier block synchronizes with the later lock event; the
- * order must be acyclic together with these edges, the thread edges and the program order
- * (then no lock event lies between the two events of another block of its monitor).
+ * <p>A block {@link Stmt.Sync} gives a lock event and an unlock event. A block is outermost if
+ * it is not inside a block of the same monitor. The synchronization order is then on the
+ * volatile accesses and the lock events of the outermost blocks. For two of these lock events
+ * of one monitor, the unlock event of the earlier block comes before the later lock event; the
+ * order must be acyclic together with these pairs, the thread edges and the program order
+ * (then no lock event of another thread lies between the two events of an outermost block of
+ * its monitor). An unlock event synchronizes with every later lock event of its monitor.
  *
  * <p>The execution is consistent if
  *
@@ -58,8 +60,17 @@ public final class Executions {
   private List<Map<Long, int[]>> writersOf;
   /** For each thread, the thread that starts it, or -1. */
   private final int[] parent;
-  /** In the combination of runs being expanded: for each lock event, its unlock event. */
+  /**
+   * In the combination of runs being expanded: for each lock event of an outermost block, its
+   * unlock event.
+   */
   private int[] unlockOf;
+
+  /**
+   * In the combination of runs being expanded: for each lock and unlock event, the lock event of
+   * the outermost block of its monitor that contains it.
+   */
+  private int[] outerOf;
 
   private Executions(Program program, int omega, Map<String, Integer> keys) {
     this.keys = keys;
@@ -297,8 +308,12 @@ public final class Executions {
     loc[0] = -1;
     int e = 1;
     List<List<Integer>> syncByThread = new ArrayList<>();
+    unlockOf = new int[n];
+    outerOf = new int[n];
     for (int t = 0; t < threads; t++) {
       List<Integer> sync = new ArrayList<>();
+      int[] depth = new int[64];
+      int[] outer = new int[64];
       Map<String, Integer> rank = new HashMap<>();
       for (int i = 0; i < rs[t].size(); i++, e++) {
         tid[e] = t;
@@ -312,20 +327,22 @@ public final class Executions {
         if (keyOf[e] > 63) {
           throw new IllegalArgumentException("more than 63 keys");
         }
-        if (typ[e] == ThreadRun.LOCK
-            || ThreadRun.isAccess(typ[e]) && program.isVolatile()[loc[e]]) {
+        if (typ[e] == ThreadRun.LOCK) {
+          if (depth[loc[e]]++ == 0) {
+            outer[loc[e]] = e;
+            sync.add(e);
+          }
+          outerOf[e] = outer[loc[e]];
+        } else if (typ[e] == ThreadRun.UNLOCK) {
+          outerOf[e] = outer[loc[e]];
+          if (--depth[loc[e]] == 0) {
+            unlockOf[outerOf[e]] = e;
+          }
+        } else if (ThreadRun.isAccess(typ[e]) && program.isVolatile()[loc[e]]) {
           sync.add(e);
         }
       }
       syncByThread.add(sync);
-    }
-    unlockOf = new int[n];
-    for (int x = 1; x < n; x++) {
-      for (int y = n - 1; y > x && typ[x] == ThreadRun.LOCK; y--) {
-        if (tid[y] == tid[x] && typ[y] == ThreadRun.UNLOCK && loc[y] == loc[x]) {
-          unlockOf[x] = y;
-        }
-      }
     }
     long[] po = new long[n];
     for (int x = 0; x < n; x++) {
@@ -500,8 +517,19 @@ public final class Executions {
         if (ThreadRun.isWrite(typ[a]) && ThreadRun.isRead(typ[b]) && loc[a] == loc[b]) {
           sw[a] |= 1L << b;
         }
-        if (typ[a] == ThreadRun.LOCK && typ[b] == ThreadRun.LOCK && loc[a] == loc[b]) {
-          sw[unlockOf[a]] |= 1L << b;
+      }
+    }
+    // An unlock event synchronizes with every later lock event of its monitor: in its thread
+    // by the program order, in another thread by the order of the two outermost blocks.
+    int[] at = new int[n];
+    for (int i = 0; i < order.length; i++) {
+      at[order[i]] = i;
+    }
+    for (int u = 1; u < n; u++) {
+      for (int b = 1; b < n && typ[u] == ThreadRun.UNLOCK; b++) {
+        if (typ[b] == ThreadRun.LOCK && loc[b] == loc[u]
+            && (tid[b] == tid[u] ? u < b : at[outerOf[u]] < at[outerOf[b]])) {
+          sw[u] |= 1L << b;
         }
       }
     }

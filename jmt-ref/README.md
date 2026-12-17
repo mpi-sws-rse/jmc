@@ -45,9 +45,10 @@ jmt-ref/build/install/jmt-ref/bin/jmt-ref [--omega N] [--single] [--count] test.
   start and join are supported in programs built in code (`Stmt.Start`, `Stmt.Join`), not in
   the litmus format: a thread is started and joined by one other thread, and joined only after
   it is started.
-- Monitors are supported in programs built in code (`Stmt.Sync`): a block must not contain a
-  block of the same monitor. The synchronization order is on the volatile accesses and the
-  lock events. A run in which a thread never finishes (it waits for a monitor, or joins a
+- Monitors are supported in programs built in code (`Stmt.Sync`): a block may contain a
+  block of the same monitor, and its lock and unlock are events too. The synchronization order
+  is on the volatile accesses and the lock events of the blocks that are not inside a block of
+  the same monitor. A run in which a thread never finishes (it waits for a monitor, or joins a
   thread that waits) is not an execution and is not reported.
 - An update (a successful compare-and-exchange) may read a happens-before-earlier write. The
   happens-before consistency check exempts the update itself from the writes that may not lie

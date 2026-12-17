@@ -39,7 +39,7 @@ public sealed interface Stmt {
   /**
    * {@code sync(monitor) { body }}: emits a lock event, executes the body, and emits an unlock
    * event. Between the two events no other thread has a lock event of the monitor. The body
-   * contains no block of the same monitor.
+   * may contain a block of the same monitor.
    */
   record Sync(int monitor, List<Stmt> body) implements Stmt {}
 

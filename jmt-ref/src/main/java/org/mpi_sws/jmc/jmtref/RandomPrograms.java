@@ -23,6 +23,7 @@ public final class RandomPrograms {
   private final boolean plainUpdates;
   private boolean startAndJoin;
   private boolean monitors;
+  private boolean reentrant;
 
   private RandomPrograms(
       Random rnd, int maxAccesses, boolean mostlyVolatile, boolean plainUpdates) {
@@ -57,14 +58,16 @@ public final class RandomPrograms {
    * {@code "monitors"} every thread gets up to two blocks over one or two monitors, each
    * around a random range of its statements or around the first branch of a conditional
    * (blocks may be nested, and a program may have runs that do not finish); the mode
-   * {@code "all"} combines the last two.
+   * {@code "all"} combines the last two. With {@code "reentrant"} blocks are placed as with
+   * {@code "monitors"}, more of them, and a block may contain a block of the same monitor.
    */
   public static Program generate(long seed, int maxAccesses, String mode) {
     RandomPrograms g =
         new RandomPrograms(
             new Random(seed), maxAccesses, "volatile".equals(mode), "updates".equals(mode));
     g.startAndJoin = "threads".equals(mode) || "all".equals(mode);
-    g.monitors = "monitors".equals(mode) || "all".equals(mode);
+    g.monitors = "monitors".equals(mode) || "all".equals(mode) || "reentrant".equals(mode);
+    g.reentrant = "reentrant".equals(mode);
     return g.program("random-" + seed);
   }
 
@@ -113,21 +116,21 @@ public final class RandomPrograms {
         }
       }
     }
-    int numMonitors = 1 + rnd.nextInt(2);
+    int numMonitors = reentrant ? 1 + rnd.nextInt(3) / 2 : 1 + rnd.nextInt(2);
     for (int t = 0; monitors && t < numThreads; t++) {
       List<Stmt> body = threads.get(t);
-      for (int i = rnd.nextInt(3); i > 0; i--) {
+      for (int i = reentrant ? 1 + rnd.nextInt(3) : rnd.nextInt(3); i > 0; i--) {
         int from = rnd.nextInt(body.size());
         int m = rnd.nextInt(numMonitors);
         if (body.get(from) instanceof Stmt.If f && rnd.nextBoolean()) {
-          if (!locks(f.thenBranch(), m)) {
+          if (reentrant || !locks(f.thenBranch(), m)) {
             body.set(from, new Stmt.If(f.cond(), List.of(new Stmt.Sync(m, f.thenBranch())), f.elseBranch()));
           }
           continue;
         }
         int to = from + 1 + rnd.nextInt(body.size() - from);
         List<Stmt> inner = new ArrayList<>(body.subList(from, to));
-        if (!locks(inner, m)) {
+        if (reentrant || !locks(inner, m)) {
           body.subList(from, to).clear();
           body.add(from, new Stmt.Sync(m, inner));
         }
