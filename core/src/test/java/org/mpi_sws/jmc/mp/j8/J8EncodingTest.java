@@ -108,6 +108,8 @@ class J8EncodingTest {
     @Tag("Ls") record Ls(List<Integer> l) implements MpMessage {}
     @Tag("Who") record Who(Tid t) implements MpMessage {}
     record Holder(Object x) implements MpMessage {}
+
+    record NoFields() {}
     static final class Plain implements MpMessage {}
     // P2 round 01 fixtures: ewd998's Idle, Memcached's Res(Got(int, Optional<Integer>)), an optional record
     @Tag("Idle") record Idle(int node, Optional<Integer> sent, int got) implements MpMessage {}
@@ -296,6 +298,22 @@ class J8EncodingTest {
         assertNotEquals(v(new Holder(null)), v(new Holder("")));
         assertNotEquals(v(new Holder(null)), v(new Holder(Optional.empty())));
         assertNotEquals(v(new Holder(null)), v(new Holder(List.of())));
+        assertNotEquals(v(new Holder(null)), v(new Holder(0)));
+        assertNotEquals(v(new Holder(null)), v(new Holder(new NoFields())));
+        assertNotEquals(v(null), v(0));
+        assertNotEquals(v(null), v(new NoFields()));
+    }
+
+    @Test
+    void label_sendsDifferingOnlyInANullPayloadPart_encodeDifferently() {
+        // the same send label but for the payload: what an outcome digest sees when two graphs differ only there
+        MpMessage[] payloads = {new Holder(null), new Holder(Optional.empty()), new Holder(0), new Holder(new NoFields()),
+                new Holder(List.of())};
+        Set<String> labels = new java.util.HashSet<>();
+        for (MpMessage p : payloads) {
+            labels.add(l(new MpLabel.Send(CommunicationModel.P2P, Tid.of(2), p)));
+        }
+        assertEquals(payloads.length, labels.size(), labels.toString());
     }
 
     @Test
