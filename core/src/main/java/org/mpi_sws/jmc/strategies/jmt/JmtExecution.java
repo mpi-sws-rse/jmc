@@ -98,11 +98,20 @@ final class JmtExecution {
     /** For each task, the number of objects it was the first to access. */
     private final Map<Long, Integer> objectCounts = new HashMap<>();
 
-    /** The accesses to volatile fields, in the synchronization order. */
+    /** The accesses to volatile fields and the locks of monitors, in the synchronization order. */
     private final List<Integer> order = new ArrayList<>();
 
     /** The edges from a start to a first action and from a last action to a join. */
     private final List<int[]> threadEdges = new ArrayList<>();
+
+    /** The names of the monitors. */
+    private final Map<Object, String> monitorNames = new IdentityHashMap<>();
+
+    /** For each monitor, its unlock events so far. */
+    private final Map<String, List<Integer>> unlocks = new HashMap<>();
+
+    /** The edges from an unlock of a monitor to the later locks of the same monitor. */
+    private final List<int[]> monitorEdges = new ArrayList<>();
 
     /** The key the next event of this task, kind and location would get. */
     ActionKey nextKey(Long task, ActionKey.Kind kind, String location) {
@@ -224,6 +233,34 @@ final class JmtExecution {
         int join = add(task, ActionKey.Kind.JOIN, Long.toString(joined), null);
         order(lastActionOfJoined, join);
         threadEdges.add(new int[] {lastActionOfJoined, join});
+    }
+
+    /**
+     * The name of a monitor in keys: the number of monitors named before it in this run. The
+     * name is given at the first call for the monitor. It does not depend on the task, since
+     * which task locks a shared monitor first differs between runs.
+     */
+    String monitorName(Object monitor) {
+        return monitorNames.computeIfAbsent(monitor, m -> "monitor#" + (monitorNames.size() + 1));
+    }
+
+    /**
+     * Adds the lock of a monitor at the end of the synchronization order. It happens after
+     * every earlier unlock of the monitor.
+     */
+    void lock(Long task, String monitor) {
+        int event = add(task, ActionKey.Kind.LOCK, monitor, null);
+        List<Integer> earlier = unlocks.computeIfAbsent(monitor, m -> new ArrayList<>());
+        for (int unlock : earlier) {
+            order(unlock, event);
+            monitorEdges.add(new int[] {unlock, event});
+        }
+        order.add(event);
+    }
+
+    /** Adds the unlock of a monitor. It has no place in the synchronization order. */
+    void unlock(Long task, String monitor) {
+        unlocks.get(monitor).add(add(task, ActionKey.Kind.UNLOCK, monitor, null));
     }
 
     /**
@@ -438,6 +475,7 @@ final class JmtExecution {
             hb.put(key, earlier);
         }
         List<int[]> edges = new ArrayList<>(threadEdges);
+        edges.addAll(monitorEdges);
         for (Cell cell : cells.values()) {
             for (int i = 0; i < cell.accesses.size(); i++) {
                 for (int j = i + 1; j < cell.accesses.size(); j++) {

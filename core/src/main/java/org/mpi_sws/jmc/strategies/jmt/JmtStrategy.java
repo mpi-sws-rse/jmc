@@ -12,10 +12,14 @@ import org.mpi_sws.jmc.runtime.scheduling.ReadValue;
 import org.mpi_sws.jmc.runtime.scheduling.SchedulingChoice;
 import org.mpi_sws.jmc.strategies.ExecutionReportingStrategy;
 import org.mpi_sws.jmc.strategies.tracker.TrackActiveTasksStrategy;
+import org.mpi_sws.jmc.strategies.tracker.TrackExecutors;
+import org.mpi_sws.jmc.strategies.tracker.TrackStaticInit;
+import org.mpi_sws.jmc.strategies.tracker.TrackTasks;
 
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -59,8 +63,14 @@ import java.util.concurrent.SynchronousQueue;
  *       the pin occurred with this value.
  * </ul>
  *
- * <p>Supported are reads and writes of instance and static fields, thread start and join.
- * Locks, monitors, wait and notify, atomic classes, futures, executors and message passing are
+ * <p>Supported are reads and writes of instance and static fields, thread start and join,
+ * {@code synchronized} methods and blocks and the blocking {@code lock} and {@code unlock} of
+ * a lock. The lock of a monitor is ordered with the accesses to volatile fields; the unlock of
+ * a monitor happens before every later lock of it. A lock of a monitor by the task that holds
+ * it, and the matching unlock, are no events. A run that cannot go on because tasks wait for
+ * monitors is a deadlock: it is reported as an error if no read of the run is pinned, and
+ * otherwise dropped and counted ({@link #blockedRuns}). {@code tryLock}, wait and notify,
+ * atomic classes, futures, executors and message passing are
  * rejected with {@link JmcUnsupportedEventException}. Array elements are not instrumented and
  * keep the values in memory. Every started thread has to be joined before the test method
  * returns. A pinned read of a field of reference type can only take the object written in
@@ -82,6 +92,8 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
         FREE,
         /** Stands before an access to a volatile field. */
         AT_VOLATILE_ACCESS,
+        /** Stands before the lock of a monitor. */
+        AT_LOCK,
         /** Waits at a join for a task that has not finished. */
         AT_JOIN,
         /** Waits at a pinned read for the write that produces the object to read. */
@@ -145,6 +157,18 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
     /** For a task waiting at a join: the task it waits for. */
     private final Map<Long, Long> joining = new HashMap<>();
 
+    /** For a task before the lock of a monitor: the monitor. */
+    private final Map<Long, Object> pendingLock = new HashMap<>();
+
+    /** For each monitor that is held: the task that holds it. */
+    private final Map<Object, Long> holder = new IdentityHashMap<>();
+
+    /** For each monitor that is held: how often its holder has locked it again. */
+    private final Map<Object, Integer> depth = new IdentityHashMap<>();
+
+    /** The number of runs with pinned reads dropped because tasks waited for monitors. */
+    private int blockedRuns;
+
     /** The tasks started by another task; the main task is not among them. */
     private final Set<Long> startedByAnother = new HashSet<>();
 
@@ -178,6 +202,8 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
      *     that happens before it are explored
      */
     public JmtStrategy(boolean wellBehavedOnly) {
+        // Without the tracker of locks: this strategy decides itself which task gets a monitor.
+        super(List.of(new TrackTasks(), new TrackStaticInit(), new TrackExecutors()));
         this.wellBehavedOnly = wellBehavedOnly;
     }
 
@@ -205,6 +231,9 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
         pendingRead.clear();
         pendingValue.clear();
         joining.clear();
+        pendingLock.clear();
+        holder.clear();
+        depth.clear();
         lastAction.clear();
         startedByAnother.clear();
         staticsWrittenBefore.addAll(staticsWritten);
@@ -235,6 +264,12 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
                             "The strategy jmt abandoned {} runs in which a pinned read needed an"
                                     + " object of another run; executions may be missing",
                             unsupportedPins);
+                }
+                if (blockedRuns > 0) {
+                    LOGGER.warn(
+                            "The strategy jmt dropped {} runs with pinned reads in which tasks"
+                                    + " waited for monitors without end",
+                            blockedRuns);
                 }
                 if (next.error != null) {
                     throw HaltCheckerException.error(next.error, next.cause);
@@ -365,6 +400,14 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
                 join(task, event.getParam("waitingTask"));
                 break;
             case JOIN_COMPLETE_EVENT:
+            case LOCK_ACQUIRED_EVENT:
+                break;
+            case FAIR_BLOCKING_LOCK_ACQUIRE_EVENT:
+            case UNFAIR_BLOCKING_LOCK_ACQUIRE_EVENT:
+                lockRequested(task, event.getParam("instance"));
+                break;
+            case LOCK_RELEASE_EVENT:
+                unlock(task, event.getParam("instance"));
                 break;
             case READ_EVENT:
             case WRITE_EVENT:
@@ -400,6 +443,29 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
                 status.put(waiting.getKey(), Status.FREE);
                 joining.remove(waiting.getKey());
             }
+        }
+    }
+
+    private void lockRequested(Long task, Object monitor) {
+        if (task.equals(holder.get(monitor))) {
+            depth.merge(monitor, 1, Integer::sum);
+            return;
+        }
+        // The monitor gets its name now, not when the lock is scheduled.
+        execution.monitorName(monitor);
+        pendingLock.put(task, monitor);
+        status.put(task, Status.AT_LOCK);
+    }
+
+    private void unlock(Long task, Object monitor) {
+        if (!task.equals(holder.get(monitor))) {
+            failure = "the strategy jmt: a task unlocks a monitor it does not hold";
+            abandoned = true;
+        } else if (depth.getOrDefault(monitor, 0) > 0) {
+            depth.merge(monitor, -1, Integer::sum);
+        } else {
+            holder.remove(monitor);
+            execution.unlock(task, execution.monitorName(monitor));
         }
     }
 
@@ -584,6 +650,7 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
         List<Long> atAccess = new ArrayList<>();
         boolean waiting = false;
         boolean atRead = false;
+        boolean atHeldMonitor = false;
         for (Long task : new TreeSet<>(status.keySet())) {
             if (!active.contains(task)) {
                 continue;
@@ -599,6 +666,15 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
                 atAccess.add(task);
             } else if (status.get(task) == Status.AT_VOLATILE_ACCESS) {
                 waiting = true;
+            } else if (status.get(task) == Status.AT_LOCK) {
+                if (holder.containsKey(pendingLock.get(task))) {
+                    atHeldMonitor = true;
+                } else {
+                    waiting = true;
+                    if (!waitsForCommitted(task)) {
+                        atAccess.add(task);
+                    }
+                }
             }
         }
         if (atAccess.isEmpty()) {
@@ -614,10 +690,27 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
                 abandoned = true;
                 return SchedulingChoice.blockExecution();
             }
+            if (atHeldMonitor) {
+                if (request.base == null && request.pins.isEmpty()) {
+                    failure = "Deadlock: every task that has not finished waits for a monitor";
+                    LOGGER.error(failure);
+                } else {
+                    blockedRuns++;
+                }
+                abandoned = true;
+                return SchedulingChoice.blockExecution();
+            }
             return null;
         }
         try {
             Long task = atAccess.get(trail.choose(atAccess.size()));
+            if (status.get(task) == Status.AT_LOCK) {
+                Object monitor = pendingLock.remove(task);
+                execution.lock(task, execution.monitorName(monitor));
+                holder.put(monitor, task);
+                status.put(task, Status.FREE);
+                return resume(task);
+            }
             JmcRuntimeEvent access = pendingAccess.remove(task);
             FieldLocation location = location(access);
             if (access.getType() == JmcRuntimeEvent.Type.WRITE_EVENT) {
@@ -637,20 +730,27 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
     }
 
     /**
-     * In a search for extensions, the committed accesses to volatile fields keep the order
-     * they have in the base. Whether the pending access of a task is committed and a committed
-     * access that precedes it in the base has not been performed in this run.
+     * In a search for extensions, the committed accesses to volatile fields and the committed
+     * locks of monitors keep the order they have in the base. Whether the pending access or
+     * lock of a task is committed and a committed one that precedes it in the base has not
+     * been performed in this run.
      */
     private boolean waitsForCommitted(Long task) {
         if (request.base == null) {
             return false;
         }
-        JmcRuntimeEvent access = pendingAccess.get(task);
-        ActionKey.Kind kind =
-                access.getType() == JmcRuntimeEvent.Type.WRITE_EVENT
-                        ? ActionKey.Kind.WRITE
-                        : ActionKey.Kind.READ;
-        ActionKey key = execution.nextKey(task, kind, execution.name(location(access)));
+        ActionKey key;
+        if (status.get(task) == Status.AT_LOCK) {
+            String monitor = execution.monitorName(pendingLock.get(task));
+            key = execution.nextKey(task, ActionKey.Kind.LOCK, monitor);
+        } else {
+            JmcRuntimeEvent access = pendingAccess.get(task);
+            ActionKey.Kind kind =
+                    access.getType() == JmcRuntimeEvent.Type.WRITE_EVENT
+                            ? ActionKey.Kind.WRITE
+                            : ActionKey.Kind.READ;
+            key = execution.nextKey(task, kind, execution.name(location(access)));
+        }
         Integer own = request.base.position.get(key);
         if (own == null || !request.committed.contains(key)) {
             return false;
