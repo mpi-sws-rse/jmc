@@ -450,121 +450,245 @@ class SharedMemoryWitnessTest {
 
     private static final List<String> X = List.of("x");
 
+    /**
+     * The witness programs by name: K1-K12 as in Mixed/Witness.lean, W1-W5 as in Mixed/Proof/M0Corr.lean, PW5, PW10, PW11, PW13 under asyn and OW1 as in
+     * Mixed/Proof/MixWitness.lean, and SB3, a larger program for the split runs (three threads each store to their
+     * location, load the next one and send what they read to thread 0, which receives three times; no expected set).
+     */
+    static final Map<String, Runnable> PROGRAMS = programs();
+
+    private static Map<String, Runnable> programs() {
+        Map<String, Runnable> m = new java.util.LinkedHashMap<>();
+        Code w = new St("x", 1, DONE);
+        m.put("K1", program(X, new Ld("x", by(new Sd(1, 0, DONE), new Sd(1, 0, DONE))), new Rb(null, by(DONE, DONE)),
+                new St("x", 1, DONE)));
+        m.put("K2", program(X, new Rn(null, w, by(w, w)), new Ld("x", by(DONE, DONE)), new Sd(0, 0, DONE)));
+        m.put("K3", program(X, new Rb(null, by(new Ld("x", by(DONE, DONE)), new Ld("x", by(DONE, DONE)))),
+                new Ld("x", by(DONE, DONE)), new St("x", 1, new Sd(0, 0, DONE))));
+        m.put("K4", program(X, new Ld("x", by(DONE, DONE)), new Rn(null, w, by(w, w)), new Sd(1, 0, DONE)));
+        m.put("K5", program(X, new St("x", 1, new Sd(1, 0, DONE)),
+                new Rb(null, by(new Ld("x", by(DONE, DONE)), new Ld("x", by(DONE, DONE))))));
+        m.put("K6", program(X, new Sd(1, 0, new Sd(1, 1, DONE)), new Rb(null, by(DONE, DONE)), new Sd(1, 0, DONE)));
+        m.put("K7", program(X, new Rb(null, by(DONE, DONE)), new Sd(0, 0, new St("x", 1, DONE))));
+        m.put("K8", program(X, new Ld("x", by(DONE, new Err())), new St("x", 1, DONE)));
+        m.put("K9", program(X, new Ch(by(new St("x", 1, DONE), DONE))));
+        m.put("K10", program(X, new Rn(null, DONE, by(DONE, DONE)), new Sd(0, 1, DONE)));
+        m.put("K11", program(X, new Blk(), new St("x", 1, DONE)));
+        m.put("K12", program(X, new St("x", 1, DONE), new St("x", 0, DONE)));
+        Code ld2 = new Ld("x", by(DONE, DONE));
+        m.put("W1", program(X, new Rb(null, by(ld2, ld2)), new Sd(0, 0, DONE), new Sd(0, 1, new St("x", 1, DONE))));
+        m.put("W2", program(X, new St("x", 1, new St("x", 0, DONE)), new Ld("x", by(ld2, ld2)),
+                new St("x", 1, DONE)));
+        m.put("W3", program(X, new Ld("x", by(new Sd(1, 0, DONE), new Sd(1, 1, DONE))),
+                new Rb(null, by(new St("x", 0, DONE), new St("x", 0, DONE))), new St("x", 1, DONE)));
+        m.put("W4", program(X, new Rn(null, new St("x", 1, DONE), by(new St("x", 0, DONE), new St("x", 1, DONE))),
+                new Sd(0, 0, DONE), new Sd(0, 1, ld2)));
+        m.put("W5", program(X, new Rn(null, new St("x", 1, ld2), by(ld2, ld2)), new St("x", 0, DONE),
+                new Sd(0, 1, DONE)));
+        Code recv2 = new Rb(null, any(new Rb(null, any(DONE))));
+        m.put("PW5", program(X, recv2, new Sd(0, 1, new St("x", 1, DONE)), new Ld("x", any(new Sd(0, 2, DONE)))));
+        m.put("PW10", program(X, new Ld("x", v -> new Sd(1, v, new Sd(1, 1, DONE))), new Rb(1, any(DONE)),
+                new St("x", 1, DONE)));
+        m.put("PW11", program(X, recv2, new Sd(0, 1, new St("x", 1, DONE)), new St("x", 2, new Sd(0, 2, DONE))));
+        m.put("PW13", program(X, recv2, new Ld("x", any(new Sd(0, 2, DONE))), new Sd(0, 1, new St("x", 1, DONE))));
+        m.put("OW1", program(List.of("x2"), new St("x2", 1, DONE), new St("x2", 2, DONE)));
+        Code recv3 = new Rb(null, any(new Rb(null, any(new Rb(null, any(DONE))))));
+        m.put("SB3", program(List.of("a", "b", "c"),
+                new St("a", 1, new Ld("b", v -> new Sd(0, v, recv3))),
+                new St("b", 1, new Ld("c", v -> new Sd(0, v, DONE))),
+                new St("c", 1, new Ld("a", v -> new Sd(0, v, DONE)))));
+        return java.util.Collections.unmodifiableMap(m);
+    }
+
     // ---------------------------------------------------------------- K1-K12 (Mixed/Witness.lean)
 
     @Test
     void k1_storeRevisitsLoadBehindASend() throws Exception {
-        Code t0 = new Ld("x", by(new Sd(1, 0, DONE), new Sd(1, 0, DONE)));
-        Code t1 = new Rb(null, by(DONE, DONE));
-        Code t2 = new St("x", 1, DONE);
         Set<String> x1 = Set.of(
                 sig(ld(0, 0, ini()), sd(0, 1, 1, 0), rb(1, 0, e(0, 1)), st(2, 0, 1, ini())),
                 sig(ld(0, 0, e(2, 0)), sd(0, 1, 1, 0), rb(1, 0, e(0, 1)), st(2, 0, 1, ini())));
-        holds("K1", program(X, t0, t1, t2), x1);
+        holds("K1", PROGRAMS.get("K1"), x1);
     }
 
     @Test
     void k2_nonBlockingReceiveThenStore() throws Exception {
-        Code w = new St("x", 1, DONE);
-        Code t0 = new Rn(null, w, by(w, w));
-        Code t1 = new Ld("x", by(DONE, DONE));
-        Code t2 = new Sd(0, 0, DONE);
         Set<String> x2 = new java.util.HashSet<>();
         for (String r : List.of(bot(), e(2, 0))) {
             for (String l : List.of(ini(), e(0, 1))) {
                 x2.add(sig(rn(0, 0, r), st(0, 1, 1, ini()), ld(1, 0, l), sd(2, 0, 0, 0)));
             }
         }
-        holds("K2", program(X, t0, t1, t2), x2);
+        holds("K2", PROGRAMS.get("K2"), x2);
     }
 
     @Test
     void k3_receiveWaitsForStoreThenSend() throws Exception {
-        Code t0 = new Rb(null, by(new Ld("x", by(DONE, DONE)), new Ld("x", by(DONE, DONE))));
-        Code t1 = new Ld("x", by(DONE, DONE));
-        Code t2 = new St("x", 1, new Sd(0, 0, DONE));
         Set<String> x3 = new java.util.HashSet<>();
         for (String l : List.of(ini(), e(2, 0))) {
             x3.add(sig(rb(0, 0, e(2, 1)), ld(0, 1, e(2, 0)), ld(1, 0, l), st(2, 0, 1, ini()), sd(2, 1, 0, 0)));
         }
-        holds("K3", program(X, t0, t1, t2), x3);
+        holds("K3", PROGRAMS.get("K3"), x3);
     }
 
     @Test
     void k4_twoRevisitsOfOneLoad() throws Exception {
-        Code w = new St("x", 1, DONE);
-        Code t0 = new Ld("x", by(DONE, DONE));
-        Code t1 = new Rn(null, w, by(w, w));
-        Code t2 = new Sd(1, 0, DONE);
         Set<String> x4 = new java.util.HashSet<>();
         for (String l : List.of(ini(), e(1, 1))) {
             for (String r : List.of(bot(), e(2, 0))) {
                 x4.add(sig(ld(0, 0, l), rn(1, 0, r), st(1, 1, 1, ini()), sd(2, 0, 1, 0)));
             }
         }
-        holds("K4", program(X, t0, t1, t2), x4);
+        holds("K4", PROGRAMS.get("K4"), x4);
     }
 
     @Test
     void k5_loadAfterAReceiveReadsTheStore() throws Exception {
-        Code t0 = new St("x", 1, new Sd(1, 0, DONE));
-        Code t1 = new Rb(null, by(new Ld("x", by(DONE, DONE)), new Ld("x", by(DONE, DONE))));
-        holds("K5", program(X, t0, t1),
+        holds("K5", PROGRAMS.get("K5"),
                 Set.of(sig(st(0, 0, 1, ini()), sd(0, 1, 1, 0), rb(1, 0, e(0, 1)), ld(1, 1, e(0, 0)))));
     }
 
     @Test
     void k6_threeSendsToOneReceive() throws Exception {
-        Code t0 = new Sd(1, 0, new Sd(1, 1, DONE));
-        Code t1 = new Rb(null, by(DONE, DONE));
-        Code t2 = new Sd(1, 0, DONE);
         Set<String> x6 = new java.util.HashSet<>();
         for (String r : List.of(e(0, 0), e(0, 1), e(2, 0))) {
             x6.add(sig(sd(0, 0, 1, 0), sd(0, 1, 1, 1), rb(1, 0, r), sd(2, 0, 1, 0)));
         }
-        holds("K6", program(X, t0, t1, t2), x6);
+        holds("K6", PROGRAMS.get("K6"), x6);
     }
 
     @Test
     void k7_receiveOfALowerThreadFirst() throws Exception {
-        Code t0 = new Rb(null, by(DONE, DONE));
-        Code t1 = new Sd(0, 0, new St("x", 1, DONE));
-        holds("K7", program(X, t0, t1), Set.of(sig(rb(0, 0, e(1, 0)), sd(1, 0, 0, 0), st(1, 1, 1, ini()))));
+        holds("K7", PROGRAMS.get("K7"), Set.of(sig(rb(0, 0, e(1, 0)), sd(1, 0, 0, 0), st(1, 1, 1, ini()))));
     }
 
     @Test
     void k8_errorAfterLoadingTheStore() throws Exception {
-        Code t0 = new Ld("x", by(DONE, new Err()));
-        Code t1 = new St("x", 1, DONE);
-        holds("K8", program(X, t0, t1), Set.of(
+        holds("K8", PROGRAMS.get("K8"), Set.of(
                 sig(ld(0, 0, ini()), st(1, 0, 1, ini())),
                 sig(ld(0, 0, e(1, 0)), er(0, 1), st(1, 0, 1, ini()))));
     }
 
     @Test
     void k9_choice() throws Exception {
-        Code t0 = new Ch(by(new St("x", 1, DONE), DONE));
-        holds("K9", program(X, t0), Set.of(sig(ch(0, 0, 0), st(0, 1, 1, ini())), sig(ch(0, 0, 1))));
+        holds("K9", PROGRAMS.get("K9"), Set.of(sig(ch(0, 0, 0), st(0, 1, 1, ini())), sig(ch(0, 0, 1))));
     }
 
     @Test
     void k10_nonBlockingReceiveRevisited() throws Exception {
-        Code t0 = new Rn(null, DONE, by(DONE, DONE));
-        Code t1 = new Sd(0, 1, DONE);
-        holds("K10", program(X, t0, t1),
+        holds("K10", PROGRAMS.get("K10"),
                 Set.of(sig(rn(0, 0, bot()), sd(1, 0, 0, 1)), sig(rn(0, 0, e(1, 0)), sd(1, 0, 0, 1))));
     }
 
     @Test
     void k11_blockAndStore() throws Exception {
-        holds("K11", program(X, new Blk(), new St("x", 1, DONE)), Set.of(sig(bl(0, 0), st(1, 0, 1, ini()))));
+        holds("K11", PROGRAMS.get("K11"), Set.of(sig(bl(0, 0), st(1, 0, 1, ini()))));
     }
 
     @Test
     void k12_twoCoherenceOrders() throws Exception {
-        holds("K12", program(X, new St("x", 1, DONE), new St("x", 0, DONE)), Set.of(
+        holds("K12", PROGRAMS.get("K12"), Set.of(
                 sig(st(0, 0, 1, ini()), st(1, 0, 0, e(0, 0))),
                 sig(st(0, 0, 1, e(1, 0)), st(1, 0, 0, ini()))));
+    }
+
+    // ---------------------------------------------------------------- W1-W5 (Mixed/Proof/M0Corr.lean), hand-derived
+
+    /**
+     * W1: {@code recv; load ‖ send(0,0) ‖ send(0,1); x := 1}. The receive takes 1.0 or 2.0; the load reads init or 2.1
+     * (reading init after taking 2.0 is consistent: 2.0, 0.0, 0.1 and then 2.1). 2 x 2 = 4.
+     */
+    @Test
+    void w1_competingSendsAndAStore() throws Exception {
+        Set<String> exp = new java.util.HashSet<>();
+        for (String r : List.of(e(1, 0), e(2, 0))) {
+            for (String l : List.of(ini(), e(2, 1))) {
+                exp.add(sig(rb(0, 0, r), ld(0, 1, l), sd(1, 0, 0, 0), sd(2, 0, 0, 1), st(2, 1, 1, ini())));
+            }
+        }
+        holds("W1", PROGRAMS.get("W1"), exp);
+    }
+
+    /**
+     * W2: {@code x := 1; x := 0 ‖ a := x; b := x ‖ x := 1}. Coherence keeps 0.0 before 0.1 and puts 2.0 at one of
+     * three places; under each order the two loads read a pair of sources that does not go back in coherence
+     * (init first): 10 pairs of 4 sources. 3 x 10 = 30.
+     */
+    @Test
+    void w2_severalCoherencePositionsAndTwoLoads() throws Exception {
+        String w00 = e(0, 0);
+        String w01 = e(0, 1);
+        String w20 = e(2, 0);
+        List<List<String>> orders = List.of(List.of(w20, w00, w01), List.of(w00, w20, w01), List.of(w00, w01, w20));
+        Map<String, Integer> value = Map.of(w00, 1, w01, 0, w20, 1);
+        Set<String> exp = new java.util.HashSet<>();
+        for (List<String> co : orders) {
+            List<String> sources = new ArrayList<>(List.of(ini()));
+            sources.addAll(co);
+            List<String> stores = new ArrayList<>();
+            for (int i = 0; i < co.size(); i++) {
+                String w = co.get(i);
+                String[] ti = w.split("\\.");
+                stores.add(st(Integer.parseInt(ti[0]), Integer.parseInt(ti[1]), value.get(w),
+                        i == 0 ? ini() : co.get(i - 1)));
+            }
+            for (int a = 0; a < sources.size(); a++) {
+                for (int b = a; b < sources.size(); b++) {
+                    List<String> es = new ArrayList<>(stores);
+                    es.add(ld(1, 0, sources.get(a)));
+                    es.add(ld(1, 1, sources.get(b)));
+                    exp.add(sig(es.toArray(new String[0])));
+                }
+            }
+        }
+        assertEquals(30, exp.size());
+        holds("W2", PROGRAMS.get("W2"), exp);
+    }
+
+    /**
+     * W3: {@code a := x; send(1,a) ‖ recv; x := 0 ‖ x := 1}. The load cannot read 1.1 (it is causally after the load);
+     * reading init, 1.1 and 2.0 take either coherence order; reading 2.0 puts 2.0 causally before 1.1, so 2.0 comes
+     * first. 2 + 1 = 3.
+     */
+    @Test
+    void w3_storeRevisitsALoadAheadOfASendAndAReceive() throws Exception {
+        Set<String> exp = Set.of(
+                sig(ld(0, 0, ini()), sd(0, 1, 1, 0), rb(1, 0, e(0, 1)), st(1, 1, 0, ini()), st(2, 0, 1, e(1, 1))),
+                sig(ld(0, 0, ini()), sd(0, 1, 1, 0), rb(1, 0, e(0, 1)), st(1, 1, 0, e(2, 0)), st(2, 0, 1, ini())),
+                sig(ld(0, 0, e(2, 0)), sd(0, 1, 1, 1), rb(1, 0, e(0, 1)), st(1, 1, 0, e(2, 0)), st(2, 0, 1, ini())));
+        holds("W3", PROGRAMS.get("W3"), exp);
+    }
+
+    /**
+     * W4: {@code recv_nb; x := v' ‖ send(0,0) ‖ send(0,1); a := x}, where the store writes 1 after bot, 0 after
+     * value 0, 1 after value 1. The receive reads bot, 1.0 or 2.0; the load reads init or 0.1 in each case. 3 x 2 = 6.
+     */
+    @Test
+    void w4_competingSendsToANonBlockingReceive() throws Exception {
+        Set<String> exp = new java.util.HashSet<>();
+        for (String[] r : List.of(new String[] {bot(), "1"}, new String[] {e(1, 0), "0"},
+                new String[] {e(2, 0), "1"})) {
+            for (String l : List.of(ini(), e(0, 1))) {
+                exp.add(sig(rn(0, 0, r[0]), st(0, 1, Integer.parseInt(r[1]), ini()), sd(1, 0, 0, 0), sd(2, 0, 0, 1),
+                        ld(2, 1, l)));
+            }
+        }
+        holds("W4", PROGRAMS.get("W4"), exp);
+    }
+
+    /**
+     * W5: {@code recv_nb; (x := 1; a := x after bot | a := x) ‖ x := 0 ‖ send(0,1)}. After bot: with 0.1 before 1.0
+     * in coherence the load reads 0.1 or 1.0, with 1.0 first only 0.1 (3). After receiving 2.0: the load reads init or
+     * 1.0 (2). 3 + 2 = 5.
+     */
+    @Test
+    void w5_sendRevisitsAReceiveAheadOfAStoreAndALoad() throws Exception {
+        Set<String> exp = Set.of(
+                sig(rn(0, 0, bot()), st(0, 1, 1, ini()), ld(0, 2, e(0, 1)), st(1, 0, 0, e(0, 1)), sd(2, 0, 0, 1)),
+                sig(rn(0, 0, bot()), st(0, 1, 1, ini()), ld(0, 2, e(1, 0)), st(1, 0, 0, e(0, 1)), sd(2, 0, 0, 1)),
+                sig(rn(0, 0, bot()), st(0, 1, 1, e(1, 0)), ld(0, 2, e(0, 1)), st(1, 0, 0, ini()), sd(2, 0, 0, 1)),
+                sig(rn(0, 0, e(2, 0)), ld(0, 1, ini()), st(1, 0, 0, ini()), sd(2, 0, 0, 1)),
+                sig(rn(0, 0, e(2, 0)), ld(0, 1, e(1, 0)), st(1, 0, 0, ini()), sd(2, 0, 0, 1)));
+        holds("W5", PROGRAMS.get("W5"), exp);
     }
 
     // ---------------------------------------------------------------- PW5, PW10, PW11, PW13, OW1 under asyn
@@ -575,9 +699,6 @@ class SharedMemoryWitnessTest {
      */
     @Test
     void pw5_asyn() throws Exception {
-        Code t0 = new Rb(null, any(new Rb(null, any(DONE))));
-        Code t1 = new Sd(0, 1, new St("x", 1, DONE));
-        Code t2 = new Ld("x", any(new Sd(0, 2, DONE)));
         Set<String> exp = new java.util.HashSet<>();
         for (String l : List.of(ini(), e(1, 1))) {
             for (String[] r : List.of(new String[] {e(1, 0), e(2, 1)}, new String[] {e(2, 1), e(1, 0)})) {
@@ -585,7 +706,7 @@ class SharedMemoryWitnessTest {
                         sd(2, 1, 0, 2)));
             }
         }
-        holds("PW5", program(X, t0, t1, t2), exp);
+        holds("PW5", PROGRAMS.get("PW5"), exp);
     }
 
     /**
@@ -594,14 +715,11 @@ class SharedMemoryWitnessTest {
      */
     @Test
     void pw10_asyn() throws Exception {
-        Code t0 = new Ld("x", v -> new Sd(1, v, new Sd(1, 1, DONE)));
-        Code t1 = new Rb(1, any(DONE));
-        Code t2 = new St("x", 1, DONE);
         Set<String> exp = Set.of(
                 sig(ld(0, 0, ini()), sd(0, 1, 1, 0), sd(0, 2, 1, 1), rb(1, 0, e(0, 2)), st(2, 0, 1, ini())),
                 sig(ld(0, 0, e(2, 0)), sd(0, 1, 1, 1), sd(0, 2, 1, 1), rb(1, 0, e(0, 1)), st(2, 0, 1, ini())),
                 sig(ld(0, 0, e(2, 0)), sd(0, 1, 1, 1), sd(0, 2, 1, 1), rb(1, 0, e(0, 2)), st(2, 0, 1, ini())));
-        holds("PW10", program(X, t0, t1, t2), exp);
+        holds("PW10", PROGRAMS.get("PW10"), exp);
     }
 
     /**
@@ -610,9 +728,6 @@ class SharedMemoryWitnessTest {
      */
     @Test
     void pw11_asyn() throws Exception {
-        Code t0 = new Rb(null, any(new Rb(null, any(DONE))));
-        Code t1 = new Sd(0, 1, new St("x", 1, DONE));
-        Code t2 = new St("x", 2, new Sd(0, 2, DONE));
         Set<String> exp = new java.util.HashSet<>();
         for (boolean oneFirst : new boolean[] {true, false}) {
             for (String[] r : List.of(new String[] {e(1, 0), e(2, 1)}, new String[] {e(2, 1), e(1, 0)})) {
@@ -621,7 +736,7 @@ class SharedMemoryWitnessTest {
                         sd(2, 1, 0, 2)));
             }
         }
-        holds("PW11", program(X, t0, t1, t2), exp);
+        holds("PW11", PROGRAMS.get("PW11"), exp);
     }
 
     /**
@@ -630,9 +745,6 @@ class SharedMemoryWitnessTest {
      */
     @Test
     void pw13_asyn() throws Exception {
-        Code t0 = new Rb(null, any(new Rb(null, any(DONE))));
-        Code t1 = new Ld("x", any(new Sd(0, 2, DONE)));
-        Code t2 = new Sd(0, 1, new St("x", 1, DONE));
         Set<String> exp = new java.util.HashSet<>();
         for (String l : List.of(ini(), e(2, 1))) {
             for (String[] r : List.of(new String[] {e(1, 1), e(2, 0)}, new String[] {e(2, 0), e(1, 1)})) {
@@ -640,13 +752,13 @@ class SharedMemoryWitnessTest {
                         st(2, 1, 1, ini())));
             }
         }
-        holds("PW13", program(X, t0, t1, t2), exp);
+        holds("PW13", PROGRAMS.get("PW13"), exp);
     }
 
     /** OW1: {@code x2 := 1 ‖ x2 := 2}. Two coherence orders (proved count 2). */
     @Test
     void ow1_twoCoherenceOrders() throws Exception {
-        holds("OW1", program(List.of("x2"), new St("x2", 1, DONE), new St("x2", 2, DONE)), Set.of(
+        holds("OW1", PROGRAMS.get("OW1"), Set.of(
                 sig(st(0, 0, 1, ini()), st(1, 0, 2, e(0, 0))),
                 sig(st(0, 0, 1, e(1, 0)), st(1, 0, 2, ini()))));
     }

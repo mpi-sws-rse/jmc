@@ -1,0 +1,143 @@
+package org.mpi_sws.jmc.test.mpmem;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import org.junit.jupiter.api.Test;
+import org.mpi_sws.jmc.api.mp.MpProcess;
+import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
+import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
+import org.mpi_sws.jmc.checker.JmcModelChecker;
+import org.mpi_sws.jmc.strategies.must.MustStrategy;
+
+import java.time.Duration;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.concurrent.ConcurrentSkipListSet;
+
+/**
+ * Shared memory under {@code must} through the real agent launch: plain Java field accesses, rewritten by the agent
+ * with its {@code readValues} option (this class runs in the {@code testReadValues} task), become reads and writes of
+ * the search, and every read takes the value of the write it reads. Expected numbers are derived by hand next to each
+ * case. No static state is touched by the processes except where a test says so: a static field stays under the
+ * ownership check in this stage.
+ */
+public class MpSharedMemoryAgentTest {
+
+    private static final String REPORT_PATH = "build/test-results/jmc-report";
+
+    /** A shared cell; its initializer is a write by the creating process. */
+    static final class Cell {
+        int x = 0;
+    }
+
+    /** A class with a static field written by two processes. */
+    static final class Shared {
+        static int n;
+    }
+
+    private static MustStrategy run(String name, Runnable body) throws Exception {
+        assertEquals("true", System.getProperty("jmc.agent.readValues"), "this class needs the agent's readValues");
+        MustStrategy s = new MustStrategy(1L, REPORT_PATH);
+        new JmcModelChecker(new JmcCheckerConfiguration.Builder().strategyType("must").strategyConstructor(c -> s)
+                .numIterations(0).timeout(Duration.ofSeconds(120)).seed(1L).reportPath(REPORT_PATH).build())
+                .check(new JmcFunctionalTestTarget(name, () -> MpProcess.runMain(body)));
+        return s;
+    }
+
+    /**
+     * Main creates a cell ({@code x := 0}); process a writes {@code x := 1}; process b reads {@code x}. The read takes
+     * main's write or a's (reading the initial value would put a from-read edge against the spawn edge from main's
+     * write): 2 graphs, values 0 and 1, each graph once.
+     */
+    @Test
+    void writeAndRead_twoGraphs_bothValuesRead() throws Exception {
+        Set<Integer> seen = new ConcurrentSkipListSet<>();
+        MustStrategy s = run("write-read", () -> {
+            Cell c = new Cell();
+            MpProcess.Handle a = MpProcess.spawn("a", () -> c.x = 1);
+            MpProcess.Handle b = MpProcess.spawn("b", () -> seen.add(c.x));
+            a.await();
+            b.await();
+        });
+        assertTrue(s.exhausted());
+        assertEquals(2, s.distinctCompleteGraphs());
+        assertEquals(2, s.iterations());
+        assertEquals(Set.of(0, 1), new TreeSet<>(seen));
+    }
+
+    /**
+     * Two processes write {@code x := 1} and {@code x := 2}; main reads {@code x} after awaiting both. Two coherence
+     * orders; main's read takes the last write in each: 2 graphs, values 1 and 2.
+     */
+    @Test
+    void twoWritesThenReadAfterJoin_twoCoherenceOrders() throws Exception {
+        Set<Integer> seen = new ConcurrentSkipListSet<>();
+        MustStrategy s = run("write-write", () -> {
+            Cell c = new Cell();
+            MpProcess.Handle a = MpProcess.spawn("a", () -> c.x = 1);
+            MpProcess.Handle b = MpProcess.spawn("b", () -> c.x = 2);
+            a.await();
+            b.await();
+            seen.add(c.x);
+        });
+        assertTrue(s.exhausted());
+        assertEquals(2, s.distinctCompleteGraphs());
+        assertEquals(2, s.iterations());
+        assertEquals(Set.of(1, 2), new TreeSet<>(seen));
+    }
+
+    /**
+     * Store buffering on two cells: a writes {@code p.x := 1} then reads {@code q.x}; b writes {@code q.x := 1} then
+     * reads {@code p.x}. Under sequential consistency not both reads see 0: of the four value pairs, three; and each
+     * pair is one graph (main's initializing writes are fixed).
+     */
+    @Test
+    void storeBuffering_noBothZero() throws Exception {
+        Set<String> seen = new ConcurrentSkipListSet<>();
+        MustStrategy s = run("store-buffering", () -> {
+            Cell p = new Cell();
+            Cell q = new Cell();
+            int[] ra = new int[1];
+            int[] rb = new int[1];
+            MpProcess.Handle a = MpProcess.spawn("a", () -> {
+                p.x = 1;
+                ra[0] = q.x;
+            });
+            MpProcess.Handle b = MpProcess.spawn("b", () -> {
+                q.x = 1;
+                rb[0] = p.x;
+            });
+            a.await();
+            b.await();
+            seen.add(ra[0] + "" + rb[0]);
+        });
+        assertTrue(s.exhausted());
+        assertEquals(Set.of("01", "10", "11"), new TreeSet<>(seen));
+        assertEquals(3, s.distinctCompleteGraphs());
+        assertEquals(3, s.iterations());
+    }
+
+    /** A static field written by two processes stays under the ownership check, which refuses it by name. */
+    @Test
+    void staticFieldOfTwoProcesses_refused() {
+        Throwable thrown = null;
+        try {
+            run("static", () -> {
+                MpProcess.Handle a = MpProcess.spawn("a", () -> Shared.n = 1);
+                MpProcess.Handle b = MpProcess.spawn("b", () -> Shared.n = 2);
+                a.await();
+                b.await();
+            });
+        } catch (Throwable t) {
+            thrown = t;
+        }
+        assertNotNull(thrown);
+        StringBuilder all = new StringBuilder();
+        for (Throwable t = thrown; t != null; t = t.getCause()) {
+            all.append(" | ").append(t.getMessage());
+        }
+        assertTrue(all.toString().contains("static field") && all.toString().contains("Shared.n"), all.toString());
+    }
+}

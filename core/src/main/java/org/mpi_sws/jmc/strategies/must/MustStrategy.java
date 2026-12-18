@@ -96,7 +96,13 @@ import java.util.function.Predicate;
  * blocked complete graph.
  *
  * <p><b>Scheduling.</b> Lowest-id runnable, unparked task first (FIFO). The explored set does not
- * depend on it; the seed is accepted for the factory's signature and unused.
+ * depend on it; the seed is accepted for the factory's signature and unused. With shared memory (see
+ * {@code memory}), a parked receive is re-tested at every step and goes first when its id is the lowest usable one.
+ *
+ * <p><b>Shared memory</b> (stage 1: sequential consistency, asyn messages). A read gets the latest write of its
+ * location in coherence order (or the initial value) and pushes its other sources; a write goes last in coherence,
+ * pushes its other positions and revisits the reads of its location not porf-before it, as a send revisits
+ * receives (one revisit per position of the write in the kept graph). Memory reads-from is in porf.
  *
  * <p><b>At the end of an iteration</b> without a recorded error, the graph's {@code GraphCanon} is
  * counted (complete and blocked separately; under a split control it is only handed to the control, which
@@ -1488,14 +1494,15 @@ public class MustStrategy extends TrackActiveTasksStrategy
     /**
      * Whether a read or write event names a location of the search: a field of an object of a program class, or a
      * location of the test-only shared-location API (an event with a {@code location} parameter). Static fields and
-     * fields of JMC's own classes (atomics, which are not modelled yet) are not: they stay under the ownership check.
+     * fields of JMC's API classes ({@code org.mpi_sws.jmc.api}: atomics, locks, futures, which raise their own events
+     * and are not modelled yet) are not: they stay under the ownership check.
      */
     private static boolean isProgramLocation(JmcRuntimeEvent event) {
         if (optParam(event, "location") instanceof String) {
             return true;
         }
         Object owner = optParam(event, "owner");
-        return optParam(event, "instance") != null && owner instanceof String o && !o.startsWith("org/mpi_sws/jmc/");
+        return optParam(event, "instance") != null && owner instanceof String o && !o.startsWith("org/mpi_sws/jmc/api/");
     }
 
     /**
@@ -2199,9 +2206,11 @@ public class MustStrategy extends TrackActiveTasksStrategy
                 least = st;
             }
         }
-        // A parked free receive of a lower id that has a message now goes first: the next task is the first usable
-        // one in id order, re-tested at every step.
-        for (Map.Entry<Long, Parked> e : new ArrayList<>(parked.entrySet())) {
+        // With shared memory, a parked free receive of a lower id that has a message now goes first: the next task is
+        // the first usable one in id order, re-tested at every step, as in the proved search. Without memory the
+        // order is unchanged (it would change the stacks, hence the split items, of message-only runs).
+        List<Map.Entry<Long, Parked>> early = memory ? new ArrayList<>(parked.entrySet()) : List.of();
+        for (Map.Entry<Long, Parked> e : early) {
             long t = e.getKey();
             if (least != null && t > least) {
                 break;
