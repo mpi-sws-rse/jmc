@@ -67,7 +67,7 @@ import java.util.concurrent.SynchronousQueue;
  * {@code synchronized} methods and blocks and the blocking {@code lock} and {@code unlock} of
  * a lock. The lock of a monitor is ordered with the accesses to volatile fields; the unlock of
  * a monitor happens before every later lock of it. A lock of a monitor by the task that holds
- * it, and the matching unlock, are no events. A run that cannot go on because tasks wait for
+ * it, and the matching unlock, are events too; this lock is not ordered. A run that cannot go on because tasks wait for
  * monitors is a deadlock: it is reported as an error if no read of the run is pinned, and
  * otherwise dropped and counted ({@link #blockedRuns}). {@code tryLock}, wait and notify,
  * atomic classes, futures, executors and message passing are
@@ -449,6 +449,7 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
     private void lockRequested(Long task, Object monitor) {
         if (task.equals(holder.get(monitor))) {
             depth.merge(monitor, 1, Integer::sum);
+            execution.lockAgain(task, execution.monitorName(monitor));
             return;
         }
         // The monitor gets its name now, not when the lock is scheduled.
@@ -463,6 +464,7 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
             abandoned = true;
         } else if (depth.getOrDefault(monitor, 0) > 0) {
             depth.merge(monitor, -1, Integer::sum);
+            execution.unlock(task, execution.monitorName(monitor));
         } else {
             holder.remove(monitor);
             execution.unlock(task, execution.monitorName(monitor));

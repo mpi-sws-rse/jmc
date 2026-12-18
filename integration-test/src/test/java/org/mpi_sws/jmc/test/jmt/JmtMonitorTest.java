@@ -174,7 +174,7 @@ public class JmtMonitorTest {
         assertEquals(out[0], out[1]);
     }
 
-    /** A block the holder enters again is no new lock. */
+    /** A block the holder enters again gives a lock that is not ordered. */
     @JmcCheck
     @JmcCheckConfiguration(strategy = "jmt", numIterations = 10000)
     @JmcExpectExecutions(2)
@@ -197,6 +197,69 @@ public class JmtMonitorTest {
                     }
                 });
         assertTrue(out[0] == 0 || out[0] == 2);
+    }
+
+    /**
+     * A block the holder enters again only if it read 0: the runs with and without it have
+     * different events of the first thread on the monitor.
+     */
+    @JmcCheck
+    @JmcCheckConfiguration(strategy = "jmt", numIterations = 10000)
+    @JmcExpectExecutions(5)
+    public void conditionalReentrantBlock() {
+        Plain m = new Plain();
+        Object lock = new Object();
+        int[] out = new int[2];
+        JmtLitmus.run(
+                () -> {
+                    out[0] = m.x;
+                    synchronized (lock) {
+                        if (out[0] == 0) {
+                            synchronized (lock) {
+                            }
+                        }
+                        m.y = 1;
+                    }
+                },
+                () -> {
+                    synchronized (lock) {
+                    }
+                    out[1] = m.y;
+                    m.x = out[1];
+                });
+    }
+
+    /**
+     * The second lock of the first thread is ordered in the runs that read 0 and is a lock of
+     * the holder in the runs that read 1.
+     */
+    @JmcCheck
+    @JmcCheckConfiguration(strategy = "jmt", numIterations = 10000)
+    @JmcExpectExecutions(4)
+    public void secondLockOrderedOrOfTheHolder() {
+        Plain m = new Plain();
+        Object lock = new Object();
+        int[] out = new int[1];
+        JmtLitmus.run(
+                () -> {
+                    out[0] = m.x;
+                    if (out[0] == 0) {
+                        synchronized (lock) {
+                        }
+                        synchronized (lock) {
+                        }
+                    } else {
+                        synchronized (lock) {
+                            synchronized (lock) {
+                            }
+                        }
+                    }
+                },
+                () -> {
+                    synchronized (lock) {
+                        m.x = 1;
+                    }
+                });
     }
 
     /** Two monitors, nested in the same order in both threads. */

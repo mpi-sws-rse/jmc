@@ -249,13 +249,23 @@ final class JmtExecution {
      * every earlier unlock of the monitor.
      */
     void lock(Long task, String monitor) {
+        order.add(lockAgain(task, monitor));
+    }
+
+    /**
+     * Adds the lock of a monitor by the task that holds it. It happens after every earlier
+     * unlock of the monitor and has no place in the synchronization order.
+     *
+     * @return the event
+     */
+    int lockAgain(Long task, String monitor) {
         int event = add(task, ActionKey.Kind.LOCK, monitor, null);
         List<Integer> earlier = unlocks.computeIfAbsent(monitor, m -> new ArrayList<>());
         for (int unlock : earlier) {
             order(unlock, event);
             monitorEdges.add(new int[] {unlock, event});
         }
-        order.add(event);
+        return event;
     }
 
     /** Adds the unlock of a monitor. It has no place in the synchronization order. */
