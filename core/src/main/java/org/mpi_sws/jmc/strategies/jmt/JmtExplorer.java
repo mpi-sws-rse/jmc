@@ -213,7 +213,10 @@ final class JmtExplorer {
     /**
      * Whether an execution has a read that an extension can pin: a read of a field that is not
      * volatile, outside the committed set, with a write of its location other than the
-     * initialization. Without such a read the search for extensions needs no run.
+     * initialization that is not ordered with the read by happens-before. A lazy step commits
+     * the read and the write and keeps the happens-before order of committed actions, and the
+     * source of an unjustified read is not ordered with it. Without such a read the search for
+     * extensions needs no run.
      */
     private static boolean canExtend(KeyedExecution e, Set<ActionKey> committed) {
         for (ActionKey r : e.reads) {
@@ -221,7 +224,10 @@ final class JmtExplorer {
                 continue;
             }
             for (ActionKey w : e.writes) {
-                if (w.kind == ActionKey.Kind.WRITE && w.location.equals(r.location)) {
+                if (w.kind == ActionKey.Kind.WRITE
+                        && w.location.equals(r.location)
+                        && !e.happensBefore(w, r)
+                        && !e.happensBefore(r, w)) {
                     return true;
                 }
             }
