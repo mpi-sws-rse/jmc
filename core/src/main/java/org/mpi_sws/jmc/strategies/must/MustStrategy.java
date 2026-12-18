@@ -2453,7 +2453,8 @@ public class MustStrategy extends TrackActiveTasksStrategy
 
     /**
      * Processes a held free event on the scheduler thread. Receive guards are evaluated tagged ({@link #tagged},
-     * {@link #guardOf}); any fault (a refusal, a guard's throw, naming the receiver) is recorded and stops the
+     * {@link #guardOf}); any fault (a refusal, a guard's throw, naming the receiver, any other throw, an {@code Error}
+     * too) is recorded and stops the
      * execution, so that no process runs on past an event whose fault it would not see; the iteration then fails.
      *
      * @return the choice resuming the process, or {@code null} if processing parked it
@@ -2481,7 +2482,9 @@ public class MustStrategy extends TrackActiveTasksStrategy
                     + ") threw " + g.getCause() + "; a guard must not throw or call the JMC API",
                     MpFailureKind.PROCESS);
             return SchedulingChoice.blockExecution();
-        } catch (RuntimeException e) {
+        } catch (Throwable e) {
+            // Anything else, an Error too (a payload nested deeply enough to overflow the scheduler's stack): the
+            // scheduler thread must not die with the processes suspended.
             fail("processing a held event of process " + nameOfId.get(t) + " failed: " + e);
             return SchedulingChoice.blockExecution();
         } finally {

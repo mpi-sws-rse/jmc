@@ -908,6 +908,36 @@ class SharedMemoryWitnessTest {
         assertTrue(!ranOn[0], "the process ran on past its refused event");
     }
 
+    /**
+     * A message whose payload is a record with one component.
+     *
+     * @param v the component
+     */
+    record Deep(Object v) implements MpMessage {}
+
+    /**
+     * An {@code Error} while a held event is processed on the scheduler thread (normalising a payload nested deeply
+     * enough to overflow the stack) fails the run instead of ending the scheduler.
+     */
+    @Test
+    void errorWhileProcessingAHeldEvent_failsTheRun() throws Exception {
+        Object nested = 0;
+        for (int i = 0; i < 200_000; i++) {
+            nested = List.of(nested);
+        }
+        Object payload = nested;
+        String bad = verify("held-error", () -> {
+            MpProcess.Pending pa = MpProcess.create("a");
+            Tid ta = pa.tid();
+            MpProcess.Handle a = pa.start(() -> Channel.tryRecv(ASYN, m -> false));
+            MpProcess.Handle b = MpProcess.spawn("b", () -> Channel.send(ASYN, ta, new Deep(payload)));
+            a.await();
+            b.await();
+        }, Set.of());
+        assertTrue(bad != null && bad.contains("processing a held event of process m/1 failed")
+                && bad.contains("StackOverflowError"), bad);
+    }
+
     /** An iteration that ends while a process holds an event (main did not await it) fails. */
     @Test
     void iterationEndingWithAHeldEvent_fails() throws Exception {
