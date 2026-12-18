@@ -202,6 +202,43 @@ public class MpSharedMemoryAgentTest {
     }
 
     /**
+     * Object names stable when a replaying process is not started yet: processes A, B, C, D created in that order;
+     * main starts D, A, B, awaits D, then starts C. A reads the flag ({@code v := 0} by main), B reads a cell with no
+     * initializer, C writes the cell, then the flag; D returns. Four graphs, pairs 00, 01, 10, 11. On the replay of a
+     * graph where C's writes are kept and B's read is deleted, B's free read must wait until C, started late, has
+     * replayed its write.
+     */
+    @Test
+    void replayOfALateStartedProcess_keepsObjectNames() throws Exception {
+        Set<String> seen = new ConcurrentSkipListSet<>();
+        MustStrategy s = run("late-start-replay", () -> {
+            Cell flag = new Cell();
+            Plain c = new Plain();
+            int[] r = new int[2];
+            MpProcess.Pending pa = MpProcess.create("a");
+            MpProcess.Pending pb = MpProcess.create("b");
+            MpProcess.Pending pc = MpProcess.create("c");
+            MpProcess.Pending pd = MpProcess.create("d");
+            MpProcess.Handle d = pd.start(() -> { });
+            MpProcess.Handle a = pa.start(() -> r[0] = flag.x);
+            MpProcess.Handle b = pb.start(() -> r[1] = c.x);
+            d.await();
+            MpProcess.Handle cc = pc.start(() -> {
+                c.x = 1;
+                flag.x = 1;
+            });
+            a.await();
+            b.await();
+            cc.await();
+            seen.add(r[0] + "" + r[1]);
+        });
+        assertTrue(s.exhausted());
+        assertEquals(Set.of("00", "01", "10", "11"), new TreeSet<>(seen));
+        assertEquals(4, s.distinctCompleteGraphs());
+        assertEquals(4, s.iterations());
+    }
+
+    /**
      * A field written through a reference of the declaring class and read through a reference of a subclass is one
      * location: one process writes {@code ((Base) c).x := 5} and reads {@code c.x} through {@code Child}: 5, one
      * graph.

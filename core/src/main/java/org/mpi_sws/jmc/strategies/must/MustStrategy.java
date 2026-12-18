@@ -97,9 +97,9 @@ import java.util.function.Predicate;
  *
  * <p><b>Scheduling.</b> Lowest-id runnable, unparked task first (FIFO). The explored set does not
  * depend on it; the seed is accepted for the factory's signature and unused. With shared memory (see
- * {@code memory}), the guide is replayed completely before any free event, and then a parked receive is re-tested at
- * every step and goes first when its id is the lowest usable one: the proved search's first usable event in thread
- * order after the graph.
+ * {@code memory}), a free event is held until every process stands at its next event, and then the first usable one
+ * in id order is processed (a parked receive with a message counts): the proved search's first usable event in
+ * thread order after the graph. Guide events are processed when raised.
  *
  * <p><b>Shared memory</b> (stage 1: sequential consistency, asyn messages). A read gets the latest write of its
  * location in coherence order (or the initial value) and pushes its other sources; a write goes last in coherence,
@@ -387,8 +387,16 @@ public class MustStrategy extends TrackActiveTasksStrategy
     /** Shared memory: the value of each write raised in this iteration (as the program wrote it). */
     private final Map<EventKey, Object> writeValue = new HashMap<>();
 
-    /** Shared memory: per process (stable id) waiting at an await, the process it awaits (stable id). */
-    private final Map<Long, Long> awaiting = new HashMap<>();
+    /**
+     * Shared memory: the free events raised and not yet processed, by process (stable id). A free event is processed
+     * only when every process stands at its next event (none can run), the lowest id first: the proved search's
+     * scheduler, which picks the first usable next event in thread order after the whole graph. Guide events are
+     * processed when raised.
+     */
+    private final TreeMap<Long, JmcRuntimeEvent> deferred = new TreeMap<>();
+
+    /** Shared memory: a held free event is being processed (it is not held again). */
+    private boolean processingDeferred;
 
     /** Shared memory: the tasks (stable ids) parked at a read that waits for its write to be raised. */
     private final Set<Long> parkedReads = new HashSet<>();
@@ -957,7 +965,8 @@ public class MustStrategy extends TrackActiveTasksStrategy
         ownerOfClass.clear();
         writeValue.clear();
         parkedReads.clear();
-        awaiting.clear();
+        deferred.clear();
+        processingDeferred = false;
         objectNames.clear();
         inserted.clear();
         daemons.clear();
@@ -1075,6 +1084,11 @@ public class MustStrategy extends TrackActiveTasksStrategy
         if (event.getType() == JmcRuntimeEvent.Type.START_EVENT && runtimeTask != 1L) {
             inheritSpawnFrontier(task, event.getParam("startedBy"));
         }
+        if (memory && !processingDeferred && !replaying(task) && (createsItems(event) || access)) {
+            // A free event waits until every process stands at its next event (firstUsable).
+            deferred.put(task, event);
+            return;
+        }
         switch (event.getType()) {
             case START_EVENT ->
             {
@@ -1094,14 +1108,9 @@ public class MustStrategy extends TrackActiveTasksStrategy
                 if (task != 1L) {
                     shape("process " + task + " awaits another process");
                 }
-                Long target = optParam(event, "waitingTask") instanceof Long w ? stableOfRuntime.get(w) : null;
-                if (target != null) {
-                    awaiting.put(task, target);
-                }
             }
             case JOIN_COMPLETE_EVENT ->
             {
-                awaiting.remove(task);
                 Long joinedRuntime = event.getParam("joinedTask");
                 Long joined = joinedRuntime == null ? null : stableOfRuntime.get(joinedRuntime);
                 if (task == 1L) {
@@ -2007,7 +2016,8 @@ public class MustStrategy extends TrackActiveTasksStrategy
      */
     private void issueReceive(long task, CommunicationModel model, Predicate<MpMessage> guard, boolean blocking,
             Annotation annotation) {
-        issueReceive(task, model, guard, guard, blocking, annotation);
+        // On the scheduler thread (a held receive), a throwing guard is tagged, as for a re-issued one.
+        issueReceive(task, model, guard, processingDeferred ? tagged(guard) : guard, blocking, annotation);
     }
 
     /**
@@ -2320,51 +2330,8 @@ public class MustStrategy extends TrackActiveTasksStrategy
         Long least = null;
         for (Long rt : getActiveTasks()) {
             Long st = stableOfRuntime.get(rt);
-            if (st != null && !parked.containsKey(st) && (least == null || st < least)) {
+            if (st != null && !parked.containsKey(st) && !deferred.containsKey(st) && (least == null || st < least)) {
                 least = st;
-            }
-        }
-        // With shared memory the order is the proved search's: the guide is the graph, so every guide event is
-        // replayed before any free event (a task waiting for a replayed send, or awaiting a process, does not let
-        // another task run free first: the awaited process runs, to its end); then a parked free receive of a lower id that has a message now goes first, the next task being the
-        // first usable one in id order, re-tested at every step. Without memory the order is unchanged (it would
-        // change the stacks, hence the split items, of message-only runs).
-        if (memory) {
-            // The processes the replay still needs: those with guide events left, and the processes they await
-            // (transitively), whose ends the awaits wait for.
-            Set<Long> needed = new HashSet<>();
-            for (Long st : guideLen.keySet()) {
-                for (Long x = replaying(st) ? st : null; x != null && needed.add(x); x = awaiting.get(x)) {
-                    // follow the await chain
-                }
-            }
-            Long replaying = null;
-            for (Long rt : getActiveTasks()) {
-                Long st = stableOfRuntime.get(rt);
-                if (st != null && !parked.containsKey(st) && needed.contains(st)
-                        && (replaying == null || st < replaying)) {
-                    replaying = st;
-                }
-            }
-            if (replaying != null) {
-                long t = replaying;
-                SchedulingChoiceValue a = answers.remove(t);
-                long rt = runtimeOfStable.get(t);
-                return a != null ? SchedulingChoice.task(rt, a) : SchedulingChoice.task(rt);
-            }
-        }
-        List<Map.Entry<Long, Parked>> early = memory ? new ArrayList<>(parked.entrySet()) : List.of();
-        for (Map.Entry<Long, Parked> e : early) {
-            long t = e.getKey();
-            if (least != null && t > least) {
-                break;
-            }
-            if (!reissuable(t, e.getValue())) {
-                continue;
-            }
-            SchedulingChoice<?> c = reissue(t, e.getValue());
-            if (c != null) {
-                return c;
             }
         }
         if (least != null) {
@@ -2372,6 +2339,14 @@ public class MustStrategy extends TrackActiveTasksStrategy
             SchedulingChoiceValue a = answers.remove(t);
             long rt = runtimeOfStable.get(t);
             return a != null ? SchedulingChoice.task(rt, a) : SchedulingChoice.task(rt);
+        }
+        if (memory) {
+            // Every process stands at its next event (or has ended): the first usable one in id order goes, as in the
+            // proved search. A held free event is processed now; a parked free receive is re-tested.
+            SchedulingChoice<?> c = firstUsable();
+            if (c != null) {
+                return c;
+            }
         }
         if (parked.isEmpty()) {
             return null;
@@ -2432,6 +2407,78 @@ public class MustStrategy extends TrackActiveTasksStrategy
             }
         }
         return SchedulingChoice.blockTask(runtimeOfStable.get(t));
+    }
+
+    /**
+     * Shared memory: every process stands at its next event or has ended. Takes the processes in id order that have a
+     * held free event or are parked at a free receive, and returns the choice resuming the first usable one: a held
+     * event is processed (a blocking receive with no message, or a read waiting for its write, parks its process and
+     * the next one is tried); a parked receive is re-issued if it has a message now. {@code null} if none is usable.
+     */
+    private SchedulingChoice<?> firstUsable() {
+        boolean progress = true;
+        while (progress) {
+            progress = false;
+            TreeSet<Long> ids = new TreeSet<>(deferred.keySet());
+            parked.forEach((t, p) -> {
+                if (reissuable(t, p)) {
+                    ids.add(t);
+                }
+            });
+            for (long t : ids) {
+                if (deferred.containsKey(t)) {
+                    SchedulingChoice<?> c = processDeferred(t);
+                    if (c != null) {
+                        return c;
+                    }
+                    progress = true;
+                    break;
+                }
+                Parked p = parked.get(t);
+                SchedulingChoice<?> c = reissue(t, p);
+                if (c != null) {
+                    return c;
+                }
+                if (parked.get(t) != p) {
+                    progress = true;
+                    break;
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Processes a held free event on the scheduler thread. A fault is delivered to its process; a receive guard is
+     * evaluated through {@link #tagged}, as for a re-issued receive.
+     *
+     * @return the choice resuming the process, or {@code null} if processing parked it
+     */
+    private SchedulingChoice<?> processDeferred(long t) {
+        JmcRuntimeEvent ev = deferred.remove(t);
+        long rt = runtimeOfStable.get(t);
+        processingDeferred = true;
+        try {
+            switch (ev.getType()) {
+                case MP_SEND_EVENT -> onSend(t, ev);
+                case ND_EVENT -> onNondet(t, ev);
+                case MP_RECV_REQUEST_EVENT -> onRecv(t, ev);
+                case READ_EVENT -> onRead(t, ev);
+                case WRITE_EVENT -> onWrite(t, ev);
+                default -> throw new IllegalStateException("held event " + ev.getType());
+            }
+        } catch (HaltExecutionException e) {
+            return SchedulingChoice.task(rt, new MpFaultValue("must: " + fault));
+        } catch (GuardThrew g) {
+            return guardFault(t, g.getCause());
+        } finally {
+            processingDeferred = false;
+        }
+        if (parked.containsKey(t)) {
+            return null;
+        }
+        SchedulingChoiceValue a = answers.remove(t);
+        return a != null ? SchedulingChoice.task(rt, a) : SchedulingChoice.task(rt);
     }
 
     /**
