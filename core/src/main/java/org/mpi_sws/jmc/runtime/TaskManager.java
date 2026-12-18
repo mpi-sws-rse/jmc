@@ -23,11 +23,21 @@ import java.util.function.LongConsumer;
  * <p>Centralizing task ownership here ensures futures are completed and dropped consistently,
  * avoiding memory leaks when many tasks are created. Used by {@link JmcRuntime} and by the {@code
  * Scheduler} (via the runtime) to pause, resume, block, and terminate tasks.
+ *
+ * <p>The acts a program thread makes here (taking an id, adding, pausing, terminating a task, and
+ * looking up or removing its future in {@link #wait(Long)}) first check, inside the lock that guards
+ * the state they change, that the calling thread is not left over ({@link
+ * Generation#exitIfLeftover()}): a leftover thread ends there before it changes the state of the
+ * current iteration.
  */
 public class TaskManager {
 
     /** Logger used to trace task resume failures and the "stop all" path. */
     private static final Logger LOGGER = LogManager.getLogger(TaskManager.class);
+
+    static {
+        Generation.init();
+    }
 
     /**
      * The lifecycle state of a task managed by the {@link TaskManager}.
@@ -73,6 +83,7 @@ public class TaskManager {
      */
     private Long nextTaskId() {
         synchronized (idCounterLock) {
+            Generation.exitIfLeftover();
             return idCounter++;
         }
     }
@@ -104,6 +115,32 @@ public class TaskManager {
     }
 
     /**
+     * Internal testing support, not part of JMC's user API: the generation seen at the start of the
+     * last {@link #reset()}. No production code reads it.
+     */
+    volatile long lastResetGenerationForTest = -1L;
+
+    /**
+     * Internal testing support, not part of JMC's user API: the lock guarding the task states and
+     * futures. No production code reads it.
+     *
+     * @return the lock
+     */
+    Object tasksLockForTest() {
+        return tasksLock;
+    }
+
+    /**
+     * Internal testing support, not part of JMC's user API: the lock guarding the id counter. No
+     * production code reads it.
+     *
+     * @return the lock
+     */
+    Object idCounterLockForTest() {
+        return idCounterLock;
+    }
+
+    /**
      * Constructs a new TaskManager object.
      */
     public TaskManager() {
@@ -116,6 +153,7 @@ public class TaskManager {
      * Resets the TaskManager object.
      */
     public void reset() {
+        lastResetGenerationForTest = Generation.current();
         synchronized (idCounterLock) {
             idCounter = 1L;
         }
@@ -137,6 +175,7 @@ public class TaskManager {
     public Long addNextTask() {
         Long customTaskId = nextTaskId();
         synchronized (tasksLock) {
+            Generation.exitIfLeftover();
             taskStates.put(customTaskId, TaskState.CREATED);
         }
         return customTaskId;
@@ -154,6 +193,7 @@ public class TaskManager {
     public <T> CompletableFuture<T> pause(Long taskId) throws TaskAlreadyPaused {
         CompletableFuture<T> future = new CompletableFuture<>();
         synchronized (tasksLock) {
+            Generation.exitIfLeftover();
             if (taskFutures.containsKey(taskId)) {
                 throw new TaskAlreadyPaused();
             }
@@ -250,6 +290,7 @@ public class TaskManager {
      */
     public void terminate(Long taskId) {
         synchronized (tasksLock) {
+            Generation.exitIfLeftover();
             taskStates.put(taskId, TaskState.TERMINATED);
             CompletableFuture<?> future = taskFutures.get(taskId);
             if (future == null) {
@@ -367,6 +408,7 @@ public class TaskManager {
     public <T> T wait(Long taskId) throws InterruptedException, ExecutionException {
         CompletableFuture<?> future;
         synchronized (tasksLock) {
+            Generation.exitIfLeftover();
             future = taskFutures.get(taskId);
         }
         if (future == null) {
@@ -382,6 +424,7 @@ public class TaskManager {
             // Remove it only if the map still holds this same future: after a reset the id may
             // already belong to a newer task, whose future must stay.
             synchronized (tasksLock) {
+                Generation.exitIfLeftover();
                 taskFutures.remove(taskId, future);
             }
             LOGGER.debug("Task {} is now resumed with value {} from future {}", taskId, result, future);
@@ -391,6 +434,7 @@ public class TaskManager {
             // The future must be removed even if an exception happens; as above, only if the map
             // still holds this same future.
             synchronized (tasksLock) {
+                Generation.exitIfLeftover();
                 taskFutures.remove(taskId, future);
             }
             Throwable cause = e.getCause();

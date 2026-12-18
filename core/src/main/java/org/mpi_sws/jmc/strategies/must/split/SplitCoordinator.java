@@ -29,7 +29,6 @@ import java.nio.file.StandardCopyOption;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -94,7 +93,6 @@ public final class SplitCoordinator {
 
     private static final Gson GSON = new GsonBuilder().disableHtmlEscaping().serializeNulls().create();
     private static final Pattern DIGEST = Pattern.compile("[0-9a-f]{64}");
-    private static final Pattern N_SUFFIX = Pattern.compile(",\"n\":(\\d+)}$");
 
     /** The root's graph part in the run directory (with a graph store). */
     public static final String ROOT_GRAPHS = "graphs-root.jsonl";
@@ -144,6 +142,27 @@ public final class SplitCoordinator {
      */
     public static String itemOutcomes(String address, int attempt) {
         return "outcomes-" + address + "." + attempt + ".jsonl";
+    }
+
+    /**
+     * An item's sorted digest file in disk mode ({@link DigestFiles}): written by the worker beside the outcome file,
+     * before its result.
+     *
+     * @param address the address
+     * @param attempt the attempt
+     * @return the file name
+     */
+    public static String itemDigests(String address, int attempt) {
+        return "digests-" + address + "." + attempt + ".bin";
+    }
+
+    /**
+     * Disk mode ({@code -Djmc.split.digests=disk} on the coordinator's JVM): the distinct graph counts are merged
+     * from sorted digest files on disk ({@link DigestFiles}) instead of in-memory digest sets; {@code run.json}
+     * then carries {@code "digests":"disk"} (absent otherwise, so that run.json is unchanged).
+     */
+    static boolean diskMode() {
+        return "disk".equals(System.getProperty("jmc.split.digests"));
     }
 
     /** The prefix a retryable fail marker gets once its item has been requeued. */
@@ -587,18 +606,23 @@ public final class SplitCoordinator {
         if (root.failure != null) {
             return new Result(root.split, root.rootIterations, root.entries, 0, 0, 0, 0, null, Map.of(), 0,
                     root.failure, System.nanoTime() - startNanos, -1, Map.of(),
-                    mergeOnline(config, root, Map.of(), false, startMillis), root.outcome, false);
+                    mergeOnline(config, root, Map.of(), Set.of(), false, startMillis), root.outcome, false);
         }
         Set<String> complete = new HashSet<>();
         Set<String> blocked = new HashSet<>();
-        for (ItemResult.Outcome o : root.outcomes) {
-            (o.blocked() ? blocked : complete).add(o.digest());
+        DigestStore store = root.split && diskMode() ? new DigestStore(dir) : null;
+        if (store != null) {
+            store.addRoot(root.outcomes);
+        } else {
+            for (ItemResult.Outcome o : root.outcomes) {
+                (o.blocked() ? blocked : complete).add(o.digest());
+            }
         }
         if (!root.split) {
             return new Result(false, root.rootIterations, 0, complete.size(), blocked.size(), root.iterations,
                     root.blocked, root.summaryLines, Map.of(), 0, null, System.nanoTime() - startNanos, -1,
-                    root.maxima, mergeOnline(config, root, Map.of(), true, startMillis), null, false, List.of(),
-                    List.of(), root.assertions);
+                    root.maxima, mergeOnline(config, root, Map.of(), Set.of(), true, startMillis), null, false,
+                    List.of(), List.of(), root.assertions);
         }
         String runId = UUID.randomUUID().toString();
         JsonObject runJson = new JsonObject();
@@ -634,6 +658,10 @@ public final class SplitCoordinator {
             // Absent when off, so that run.json is unchanged without the option.
             runJson.addProperty("assertions_as_err", true);
         }
+        if (store != null) {
+            // Absent when off, so that run.json is unchanged without disk mode.
+            runJson.addProperty("digests", "disk");
+        }
         if (config.graphsLimit() != null) {
             runJson.addProperty("graphs", config.graphsLimit());
         }
@@ -653,48 +681,59 @@ public final class SplitCoordinator {
             probe.accept(released);
         }
 
-        Map<List<Integer>, JsonObject> committed = new java.util.HashMap<>();
+        Map<List<Integer>, Committed> committed = new java.util.HashMap<>();
+        // The distinct summary lines, merged at each commit (the root's first); null when the run does not export.
+        SummaryMerge summaries = null;
+        if (root.summaryLines != null) {
+            summaries = new SummaryMerge();
+            String bad = summaries.add(null, root.summaryLines);
+            if (bad != null) {
+                throw new IllegalStateException(bad);
+            }
+        }
         int[] lostOut = new int[1];
         long[] lastCommitOut = {System.nanoTime()};
         Checks checks = new Checks(config.spec(), startMillis, config.assertionsAsErr());
-        Unions unions = new Unions(complete, blocked);
+        Unions unions = new Unions(complete, blocked, store);
         MpOutcome[] outcome = {MpOutcome.INCOMPLETE};
         boolean[] timedOut = {false};
-        String failure = dispatch(config, dir, runId, root, committed, lostOut, lastCommitOut, checks, unions,
-                outcome, timedOut, tau, depth);
+        String failure = dispatch(config, dir, runId, root, committed, summaries, lostOut, lastCommitOut, checks,
+                unions, outcome, timedOut, tau, depth);
         sweepSpecSnapshots(dir);
+        sweepWorkerDigestScratch(dir);
         int lost = lostOut[0];
         if (failure != null) {
-            Online online = mergeOnline(config, root, committed, false, startMillis);
+            Online online = mergeOnline(config, root, committed, unions.uncovered(), false, startMillis);
             if (!timedOut[0]) {
                 return new Result(true, root.rootIterations, root.entries, 0, 0, 0, 0, null, Map.of(), lost,
                         failure, System.nanoTime() - startNanos, -1, Map.of(), online, outcome[0], false);
             }
-            Merged m = mergeCommitted(root, committed);
-            return new Result(true, root.rootIterations, root.entries, complete.size(), blocked.size(), m.ran(),
+            Merged m = mergeCommitted(root, committed, summaries);
+            return new Result(true, root.rootIterations, root.entries, (int) unions.distinctComplete(),
+                    (int) unions.distinctBlocked(), m.ran(),
                     m.blocked(), m.lines(), m.sizes(), lost, failure, System.nanoTime() - startNanos,
                     workerPeakRss(committed), Map.of(), online, outcome[0], true, committedOrder(root, committed),
                     uncommittedOrder(root, committed), m.assertions());
         }
-        Merged m = mergeCommitted(root, committed);
+        Merged m = mergeCommitted(root, committed, summaries);
         int ran = m.ran();
         int blockedIterations = m.blocked();
         Map<Integer, Integer> sizes = m.sizes();
         List<String> lines = m.lines();
         long workerRss = -1;
         Map<String, Long> maxima = new TreeMap<>(root.maxima);
-        for (JsonObject env : committed.values()) {
-            workerRss = Math.max(workerRss, env.get("peak_rss_kb").getAsLong());
-            JsonObject mx = env.getAsJsonObject("maxima");
-            for (String key : SplitWorker.MAXIMA) {
-                maxima.merge(key, mx.get(key).getAsLong(), Math::max);
+        for (Committed c : committed.values()) {
+            workerRss = Math.max(workerRss, c.peakRssKb());
+            for (int i = 0; i < SplitWorker.MAXIMA.size(); i++) {
+                maxima.merge(SplitWorker.MAXIMA.get(i), c.maxima()[i], Math::max);
             }
         }
-        return new Result(true, root.rootIterations, root.entries, complete.size(), blocked.size(), ran,
+        return new Result(true, root.rootIterations, root.entries, (int) unions.distinctComplete(),
+                (int) unions.distinctBlocked(), ran,
                 blockedIterations, lines,
                 sizes, lost, null, lastCommitOut[0] - startNanos, workerRss, maxima,
-                mergeOnline(config, root, committed, true, startMillis), null, false, committedOrder(root, committed),
-                List.of(), m.assertions());
+                mergeOnline(config, root, committed, unions.uncovered(), true, startMillis), null, false,
+                committedOrder(root, committed), List.of(), m.assertions());
     }
 
     /**
@@ -702,7 +741,7 @@ public final class SplitCoordinator {
      * followed (when committed as a split result) by its children, highest index first, recursively. An uncommitted
      * address is included (a gap); its children, unknown, are not. At depth 1: {@code [N − 1]} … {@code [0]}.
      */
-    static List<List<Integer>> preOrder(int entries, Map<List<Integer>, JsonObject> committed) {
+    static List<List<Integer>> preOrder(int entries, Map<List<Integer>, Committed> committed) {
         List<List<Integer>> out = new ArrayList<>();
         for (int j = entries - 1; j >= 0; j--) {
             visit(List.of(j), committed, out);
@@ -710,13 +749,13 @@ public final class SplitCoordinator {
         return out;
     }
 
-    private static void visit(List<Integer> p, Map<List<Integer>, JsonObject> committed, List<List<Integer>> out) {
+    private static void visit(List<Integer> p, Map<List<Integer>, Committed> committed, List<List<Integer>> out) {
         out.add(p);
-        JsonObject env = committed.get(p);
-        if (env == null || !env.has("split")) {
+        Committed env = committed.get(p);
+        if (env == null || env.splitN() < 0) {
             return;
         }
-        int n = env.getAsJsonObject("split").get("n").getAsInt();
+        int n = env.splitN();
         for (int i = n - 1; i >= 0; i--) {
             List<Integer> c = new ArrayList<>(p);
             c.add(i);
@@ -725,7 +764,7 @@ public final class SplitCoordinator {
     }
 
     /** The created but uncommitted addresses, dot-joined, in the sequential pre-order (a timed-out run's gaps). */
-    private static List<String> uncommittedOrder(Root root, Map<List<Integer>, JsonObject> committed) {
+    private static List<String> uncommittedOrder(Root root, Map<List<Integer>, Committed> committed) {
         List<String> out = new ArrayList<>();
         for (List<Integer> p : preOrder(root.entries, committed)) {
             if (!committed.containsKey(p)) {
@@ -736,7 +775,7 @@ public final class SplitCoordinator {
     }
 
     /** The committed addresses, dot-joined, in the sequential pre-order. */
-    private static List<String> committedOrder(Root root, Map<List<Integer>, JsonObject> committed) {
+    private static List<String> committedOrder(Root root, Map<List<Integer>, Committed> committed) {
         List<String> out = new ArrayList<>();
         for (List<Integer> p : preOrder(root.entries, committed)) {
             if (committed.containsKey(p)) {
@@ -759,56 +798,39 @@ public final class SplitCoordinator {
 
     /**
      * Merges the root and the committed items in the sequential order (the root, then items {@code N − 1} …
-     * {@code 0}), skipping an item that is not committed: summary lines deduplicated on the line without its
-     * multiplicity, the first occurrence kept and the multiplicities summed.
+     * {@code 0}), skipping an item that is not committed. The summary lines were merged at each commit
+     * ({@link SummaryMerge}: deduplicated on the line without its multiplicity, listed in the order of first
+     * occurrence in this sequential order, the multiplicities summed).
      */
-    private static Merged mergeCommitted(Root root, Map<List<Integer>, JsonObject> committed) {
+    private static Merged mergeCommitted(Root root, Map<List<Integer>, Committed> committed,
+                                         SummaryMerge summaries) {
         int ran = root.iterations;
         int blockedIterations = root.blocked;
         int assertions = root.assertions;
         Map<Integer, Integer> sizes = new TreeMap<>();
-        LinkedHashMap<String, Integer> merged = new LinkedHashMap<>();
-        if (root.summaryLines != null) {
-            for (String line : root.summaryLines) {
-                mergeLine(merged, line);
-            }
-        }
         // The sequential pre-order; a re-split item's own segment is its prefix.
         for (List<Integer> p : preOrder(root.entries, committed)) {
-            JsonObject env = committed.get(p);
+            Committed env = committed.get(p);
             if (env == null) {
                 continue;
             }
-            ran += env.get("iterations").getAsInt();
-            blockedIterations += env.get("blockedIterations").getAsInt();
-            if (env.has(ASSERTION_ITERATIONS)) {
-                assertions += env.get(ASSERTION_ITERATIONS).getAsInt();
-            }
+            ran += env.iterations();
+            blockedIterations += env.blockedIterations();
+            assertions += env.assertions();
             if (p.size() == 1) {
                 // The item-size distribution: a depth-1 item's own segment (its prefix, if it split again).
-                sizes.put(p.get(0), env.get("iterations").getAsInt());
-            }
-            if (env.has("summaries")) {
-                for (JsonElement e : env.getAsJsonArray("summaries")) {
-                    mergeLine(merged, e.getAsString());
-                }
+                sizes.put(p.get(0), env.iterations());
             }
         }
-        List<String> lines = null;
-        if (root.summaryLines != null) {
-            lines = new ArrayList<>();
-            for (Map.Entry<String, Integer> e : merged.entrySet()) {
-                lines.add(e.getKey() + ",\"n\":" + e.getValue() + "}");
-            }
-        }
+        List<String> lines = summaries == null ? null : summaries.lines();
         return new Merged(ran, blockedIterations, sizes, lines, assertions);
     }
 
     /** The largest worker peak RSS carried by a committed result, -1 for none. */
-    private static long workerPeakRss(Map<List<Integer>, JsonObject> committed) {
+    private static long workerPeakRss(Map<List<Integer>, Committed> committed) {
         long rss = -1;
-        for (JsonObject env : committed.values()) {
-            rss = Math.max(rss, env.get("peak_rss_kb").getAsLong());
+        for (Committed c : committed.values()) {
+            rss = Math.max(rss, c.peakRssKb());
         }
         return rss;
     }
@@ -903,14 +925,41 @@ public final class SplitCoordinator {
     }
 
     /**
+     * Disk mode: deletes the workers' scratch directories ({@code digests-tmp-w<id>}) and unfinished digest files
+     * ({@code digests-*.bin.tmp}), which a worker killed mid-item (timeout, abort, lost worker) leaves behind.
+     * Called after dispatch, when no worker is alive; a committed item's digest file is neither.
+     */
+    private static void sweepWorkerDigestScratch(Path runDir) throws IOException {
+        List<Path> dirs = new ArrayList<>();
+        try (java.util.stream.Stream<Path> files = Files.list(runDir)) {
+            for (Path f : (Iterable<Path>) files::iterator) {
+                String name = f.getFileName().toString();
+                if (name.startsWith("digests-tmp-w") && Files.isDirectory(f)) {
+                    dirs.add(f);
+                } else if (name.startsWith("digests-") && name.endsWith(".bin.tmp") && Files.isRegularFile(f)) {
+                    Files.deleteIfExists(f);
+                }
+            }
+        }
+        for (Path d : dirs) {
+            try (java.util.stream.Stream<Path> files = Files.list(d)) {
+                for (Path f : (Iterable<Path>) files::iterator) {
+                    Files.deleteIfExists(f);
+                }
+            }
+            Files.deleteIfExists(d);
+        }
+    }
+
+    /**
      * Merges the online check over the root and the committed results, in the sequential order (the
      * root, then items {@code N − 1} … {@code 0}).
      *
      * @param complete whether every item was committed (otherwise the totals are not given)
      * @return the merge, {@code null} without an online check
      */
-    private static Online mergeOnline(Config config, Root root, Map<List<Integer>, JsonObject> committed,
-                                      boolean complete,
+    private static Online mergeOnline(Config config, Root root, Map<List<Integer>, Committed> committed,
+                                      Set<String> itemLines, boolean complete,
                                       long startMillis) {
         if (config.spec() == null) {
             return null;
@@ -924,15 +973,15 @@ public final class SplitCoordinator {
         // A gap (a missing root segment or an uncommitted item) ends the prefix whose positions are exact.
         int gapAt = root.online != null ? -1 : 0;
         for (List<Integer> p : preOrder(root.entries, committed)) {
-            JsonObject env = committed.get(p);
+            Committed env = committed.get(p);
             if (env == null) {
                 if (gapAt < 0) {
                     gapAt = segments.size();
                 }
                 continue;
             }
-            segments.add(onlineOf(env.getAsJsonObject("online")));
-            sizes.add(env.get("iterations").getAsInt());
+            segments.add(env.online());
+            sizes.add(env.iterations());
         }
         long total = 0;
         Set<String> lines = new HashSet<>();
@@ -963,18 +1012,18 @@ public final class SplitCoordinator {
             }
             offset += sizes.get(i);
         }
+        lines.addAll(itemLines);
         boolean miss = witness != null;
         return new Online(miss, complete ? total : null, complete ? lines.size() : null, firstIteration, witness,
                 answer, miss ? Math.max(0, earliest - startMillis) : -1, lookups, found, notFound, noSig);
     }
 
-    /** A result's {@code online} object, already validated. */
+    /**
+     * A result's {@code online} object, already validated, without its uncovered lines: those go to the run's
+     * {@link Unions#uncovered} at commit, so the kept object does not grow with the result.
+     */
     private static MustStrategy.Online onlineOf(JsonObject x) {
-        List<String> lines = new ArrayList<>();
-        for (JsonElement e : x.getAsJsonArray("lines")) {
-            lines.add(e.getAsString());
-        }
-        return new MustStrategy.Online(x.get("uncovered").getAsLong(), lines, x.get("first_local").getAsInt(),
+        return new MustStrategy.Online(x.get("uncovered").getAsLong(), List.of(), x.get("first_local").getAsInt(),
                 x.get("witness").isJsonNull() ? null : x.get("witness").getAsString(),
                 x.get("answer").isJsonNull() ? null : x.get("answer").getAsString(),
                 x.get("first_at_ms").getAsLong(), x.get("lookups").getAsLong(), x.get("found").getAsLong(),
@@ -994,6 +1043,15 @@ public final class SplitCoordinator {
         Checks(SpecificationFile.Loaded spec, long startMillis) {
             this(spec, startMillis, false);
         }
+    }
+
+    /** A result's distinct uncovered lines, from its validated {@code online} object. */
+    private static List<String> onlineLines(JsonObject x) {
+        List<String> lines = new ArrayList<>();
+        for (JsonElement e : x.getAsJsonArray("lines")) {
+            lines.add(e.getAsString());
+        }
+        return lines;
     }
 
     /** A result's count of iterations with a failed assertion; absent when 0. */
@@ -1113,15 +1171,6 @@ public final class SplitCoordinator {
             }
         }
         return null;
-    }
-
-    /** Adds one summary line (with its multiplicity) to the merge, keyed by the line without it. */
-    private static void mergeLine(Map<String, Integer> merged, String line) {
-        java.util.regex.Matcher m = N_SUFFIX.matcher(line);
-        if (!m.find()) {
-            throw new IllegalStateException("summary line without a multiplicity: " + line);
-        }
-        merged.merge(line.substring(0, m.start()), Integer.parseInt(m.group(1)), Integer::sum);
     }
 
     /** The root's run and its state at the boundary. */
@@ -1289,7 +1338,7 @@ public final class SplitCoordinator {
      * @return {@code null} when every item is committed and every worker has ended, else the abort reason
      */
     private static String dispatch(Config config, Path dir, String runId, Root root,
-                                   Map<List<Integer>, JsonObject> committed,
+                                   Map<List<Integer>, Committed> committed, SummaryMerge summaries,
                                    int[] lostOut, long[] lastCommitOut, Checks checks, Unions unions,
                                    MpOutcome[] outcome, boolean[] timedOut, int tau, int depth) {
         List<Slot> slots = new ArrayList<>();
@@ -1334,7 +1383,8 @@ public final class SplitCoordinator {
                         continue;
                     }
                     String bad = commitIfPublished(dir, runId, root.fingerprint, s, tableNames, export, committed,
-                            lastCommitOut, checks, unions, tau, depth, queue, created, config.reversedAssignment());
+                            summaries, lastCommitOut, checks, unions, tau, depth, queue, created,
+                            config.reversedAssignment());
                     if (bad != null) {
                         return abort(slots, bad);
                     }
@@ -1348,7 +1398,8 @@ public final class SplitCoordinator {
                         // The result may have been renamed into place between the check above and the exit:
                         // look again now that the process is known to be dead.
                         bad = commitIfPublished(dir, runId, root.fingerprint, s, tableNames, export, committed,
-                                lastCommitOut, checks, unions, tau, depth, queue, created, config.reversedAssignment());
+                                summaries, lastCommitOut, checks, unions, tau, depth, queue, created,
+                                config.reversedAssignment());
                         if (bad != null) {
                             return abort(slots, bad);
                         }
@@ -1409,12 +1460,12 @@ public final class SplitCoordinator {
                             JsonArray chain = new JsonArray();
                             for (int d = 1; d < s.address.size(); d++) {
                                 List<Integer> l = s.address.subList(0, d);
-                                JsonObject sp = committed.get(l).getAsJsonObject("split");
+                                Committed sp = committed.get(l);
                                 JsonObject c = new JsonObject();
                                 c.addProperty("address", SplitWorker.join(l));
-                                c.addProperty("r", sp.get("r").getAsInt());
-                                c.addProperty("n", sp.get("n").getAsInt());
-                                c.addProperty("fp", sp.get("node").getAsString());
+                                c.addProperty("r", sp.splitR());
+                                c.addProperty("n", sp.splitN());
+                                c.addProperty("fp", sp.splitNode());
                                 chain.add(c);
                             }
                             a.add("chain", chain);
@@ -1468,7 +1519,8 @@ public final class SplitCoordinator {
      *     otherwise the reason the result is refused
      */
     private static String commitIfPublished(Path dir, String runId, String fingerprint, Slot s, Set<String> names,
-                                            boolean export, Map<List<Integer>, JsonObject> committed,
+                                            boolean export, Map<List<Integer>, Committed> committed,
+                                            SummaryMerge summaries,
                                             long[] lastCommitOut, Checks checks, Unions unions, int tau, int depth,
                                             java.util.Deque<Task> queue, int[] created, boolean reversed) {
         if (s.item < 0) {
@@ -1482,13 +1534,13 @@ public final class SplitCoordinator {
         // Read once, streamed: the envelope is parsed while its bytes are digested for the final sweep (a result may
         // be larger than any array).
         JsonObject env;
-        String rawDigest;
+        byte[] rawDigest;
         java.security.MessageDigest md = newSha256();
         try (java.security.DigestInputStream in = new java.security.DigestInputStream(Files.newInputStream(result), md);
              java.io.Reader reader = new java.io.InputStreamReader(in, StandardCharsets.UTF_8)) {
             env = JsonParser.parseReader(reader).getAsJsonObject();
             in.transferTo(java.io.OutputStream.nullOutputStream());
-            rawDigest = java.util.HexFormat.of().formatHex(md.digest());
+            rawDigest = md.digest();
         } catch (IOException | RuntimeException e) {
             // As readJson: a malformed or unreadable result names its file.
             throw new IllegalStateException("cannot read " + result + ": " + e, e);
@@ -1527,13 +1579,36 @@ public final class SplitCoordinator {
                 return "item " + addr + ": its outcome file is not the transcript its snapshot record binds";
             }
         }
-        foldOutcomes(outcomes, count, unions);
-        // The committed envelope carries its file's digest under a key no result has (a name with a space).
-        env.addProperty(FILE_DIGEST, rawDigest);
-        committed.put(s.address, env);
-        if (env.has("split")) {
+        // The compact record, the parsed summary lines and the online lines, all before the unions change, so a
+        // refused result contributes nothing. The envelope itself is dropped after this commit.
+        Committed record = Committed.of(env, rawDigest, checks.spec() != null);
+        SummaryMerge.Parsed parsed = null;
+        if (summaries != null) {
+            List<String> lines = new ArrayList<>();
+            for (JsonElement e : env.getAsJsonArray("summaries")) {
+                lines.add(e.getAsString());
+            }
+            try {
+                parsed = SummaryMerge.parse(lines);
+            } catch (IllegalArgumentException e) {
+                return "item " + addr + ": " + e.getMessage();
+            }
+        }
+        List<String> uncovered = checks.spec() != null ? onlineLines(env.getAsJsonObject("online")) : List.of();
+        if (unions.store() != null) {
+            unions.store().addItem(outcomes, dir.resolve(itemDigests(addr, s.attempt)), addr + "." + s.attempt);
+        } else {
+            foldOutcomes(outcomes, count, unions);
+        }
+        // Nothing below can refuse the result: its lines enter the merges exactly when it is committed.
+        if (parsed != null) {
+            summaries.add(s.address, parsed);
+        }
+        unions.uncovered().addAll(uncovered);
+        committed.put(s.address, record);
+        if (record.splitN() >= 0) {
             // Committing a split result creates its children, all pending, in one step.
-            int n = env.getAsJsonObject("split").get("n").getAsInt();
+            int n = record.splitN();
             for (int i = 0; i < n; i++) {
                 List<Integer> c = new ArrayList<>(s.address);
                 c.add(reversed ? n - 1 - i : i);
@@ -1549,7 +1624,7 @@ public final class SplitCoordinator {
     }
 
     /** The final sweep: {@code null} if the result files are exactly the committed results, unchanged. */
-    private static String sweep(Path dir, Map<List<Integer>, JsonObject> committed) throws IOException {
+    private static String sweep(Path dir, Map<List<Integer>, Committed> committed) throws IOException {
         Set<String> published = new java.util.TreeSet<>();
         try (java.util.stream.Stream<Path> files = Files.list(dir)) {
             for (Path p : (Iterable<Path>) files::iterator) {
@@ -1566,9 +1641,13 @@ public final class SplitCoordinator {
         if (!published.equals(expected)) {
             return "final sweep: the published results " + published + " are not the committed ones " + expected;
         }
-        for (Map.Entry<List<Integer>, JsonObject> e : committed.entrySet()) {
+        // Each file still has the digest it had when it was committed. Its summary lines were merged at commit time;
+        // a changed file refuses the run here, so nothing merged from it reaches a completed run's export. A timed-out
+        // run returns before this sweep, and its partial export is not checked against the files.
+        for (Map.Entry<List<Integer>, Committed> e : committed.entrySet()) {
             String a = SplitWorker.join(e.getKey());
-            if (!fileSha256(dir.resolve("item-" + a + ".json")).equals(e.getValue().get(FILE_DIGEST).getAsString())) {
+            if (!fileSha256(dir.resolve("item-" + a + ".json"))
+                    .equals(java.util.HexFormat.of().formatHex(e.getValue().fileDigest()))) {
                 return "final sweep: item-" + a + ".json changed after it was committed";
             }
         }
@@ -1593,8 +1672,32 @@ public final class SplitCoordinator {
         return java.util.HexFormat.of().formatHex(md.digest());
     }
 
-    /** The in-memory key of a committed envelope's file digest (never in a result: a name with a space). */
-    private static final String FILE_DIGEST = "file sha256";
+    /**
+     * What the run keeps of a committed result after its commit: the counts, the peak RSS, the graph-shape maxima
+     * (in {@link SplitWorker#MAXIMA} order), a split result's R, N and node fingerprint ({@code splitN} -1 for a
+     * result that did not split), the SHA-256 of its file for the final sweep, and its online segment without its
+     * uncovered lines when the run checks online ({@code null} otherwise). Its summary lines go to the
+     * {@link SummaryMerge} and its uncovered lines to {@link Unions#uncovered} at commit.
+     */
+    record Committed(int iterations, int blockedIterations, int assertions, long peakRssKb, long[] maxima,
+                     int splitR, int splitN, String splitNode, byte[] fileDigest, MustStrategy.Online online) {
+
+        /** The record of a validated envelope. */
+        static Committed of(JsonObject env, byte[] fileDigest, boolean online) {
+            JsonObject mx = env.getAsJsonObject("maxima");
+            long[] maxima = new long[SplitWorker.MAXIMA.size()];
+            for (int i = 0; i < maxima.length; i++) {
+                maxima[i] = mx.get(SplitWorker.MAXIMA.get(i)).getAsLong();
+            }
+            JsonObject sp = env.has("split") ? env.getAsJsonObject("split") : null;
+            return new Committed(env.get("iterations").getAsInt(), env.get("blockedIterations").getAsInt(),
+                    env.has(ASSERTION_ITERATIONS) ? env.get(ASSERTION_ITERATIONS).getAsInt() : 0,
+                    env.get("peak_rss_kb").getAsLong(), maxima,
+                    sp == null ? -1 : sp.get("r").getAsInt(), sp == null ? -1 : sp.get("n").getAsInt(),
+                    sp == null ? null : sp.get("node").getAsString(), fileDigest,
+                    online ? onlineOf(env.getAsJsonObject("online")) : null);
+        }
+    }
 
     /**
      * The SHA-256 of an outcome file in the transcript form a worker hashes for a node fingerprint: one line
@@ -1701,8 +1804,119 @@ public final class SplitCoordinator {
      *
      * @param complete digests of the distinct complete graphs
      * @param blocked digests of the distinct blocked graphs
+     * @param store disk mode's digest files, {@code null} in memory mode
+     * @param uncovered the committed items' distinct uncovered lines of the online check (the root's stay in its
+     *     segment)
      */
-    record Unions(Set<String> complete, Set<String> blocked) {}
+    record Unions(Set<String> complete, Set<String> blocked, DigestStore store, Set<String> uncovered) {
+        Unions(Set<String> complete, Set<String> blocked) {
+            this(complete, blocked, null);
+        }
+
+        Unions(Set<String> complete, Set<String> blocked, DigestStore store) {
+            this(complete, blocked, store, new HashSet<>());
+        }
+
+        /** The distinct complete graphs. */
+        long distinctComplete() {
+            return store == null ? complete.size() : store.counts()[0];
+        }
+
+        /** The distinct blocked graphs. */
+        long distinctBlocked() {
+            return store == null ? blocked.size() : store.counts()[1];
+        }
+    }
+
+    /**
+     * Disk mode's union: the sorted digest files of the root and of every committed item, merged once when the
+     * counts are first asked for.
+     */
+    static final class DigestStore {
+        private final Path dir;
+        private final List<Path> files = new ArrayList<>();
+        private int built;
+        private long[] counts;
+
+        DigestStore(Path dir) {
+            this.dir = dir;
+        }
+
+        /** Sorts the root's outcomes into a file of the store. */
+        void addRoot(List<ItemResult.Outcome> outcomes) {
+            DigestFiles.Sorter sorter = new DigestFiles.Sorter(dir.resolve("digests-tmp"), "root");
+            for (ItemResult.Outcome o : outcomes) {
+                sorter.add(DigestFiles.record(o.blocked(), o.digest()));
+            }
+            Path f = dir.resolve("digests-tmp").resolve("root.bin");
+            sorter.finish(f);
+            files.add(f);
+        }
+
+        /**
+         * Adds a committed item: the worker's digest file when it is well-formed and holds exactly the outcome
+         * file's records (equal tallies, {@link DigestFiles#TALLY}), else a file sorted here from the outcome file.
+         * Called after the outcome file passed {@link #foldOutcomes}.
+         *
+         * @param outcomes the item's outcome file
+         * @param workerFile the worker's digest file (may be missing)
+         * @param name a name unique to this commit, for a file sorted here
+         */
+        void addItem(Path outcomes, Path workerFile, String name) {
+            long[] scanned = DigestFiles.scan(workerFile);
+            long[] tally = new long[DigestFiles.TALLY];
+            DigestFiles.Sorter sorter = null;
+            try (java.io.BufferedReader r = Files.newBufferedReader(outcomes, StandardCharsets.UTF_8)) {
+                for (String line = r.readLine(); line != null; line = r.readLine()) {
+                    JsonObject o = JsonParser.parseString(line).getAsJsonObject();
+                    byte[] rec = DigestFiles.record(o.get("blocked").getAsBoolean(), o.get("digest").getAsString());
+                    DigestFiles.tally(rec, tally);
+                    if (scanned == null) {
+                        if (sorter == null) {
+                            sorter = new DigestFiles.Sorter(dir.resolve("digests-tmp"), name);
+                        }
+                        sorter.add(rec);
+                    }
+                }
+            } catch (IOException e) {
+                throw new IllegalStateException("cannot read " + outcomes + ": " + e, e);
+            }
+            if (scanned != null && java.util.Arrays.equals(scanned, tally)) {
+                files.add(workerFile);
+                return;
+            }
+            if (sorter == null) {
+                // The worker's file did not match (a repeat inside the item, or a damaged file): sort here.
+                sorter = new DigestFiles.Sorter(dir.resolve("digests-tmp"), name);
+                try (java.io.BufferedReader r = Files.newBufferedReader(outcomes, StandardCharsets.UTF_8)) {
+                    for (String line = r.readLine(); line != null; line = r.readLine()) {
+                        JsonObject o = JsonParser.parseString(line).getAsJsonObject();
+                        sorter.add(DigestFiles.record(o.get("blocked").getAsBoolean(),
+                                o.get("digest").getAsString()));
+                    }
+                } catch (IOException e) {
+                    throw new IllegalStateException("cannot read " + outcomes + ": " + e, e);
+                }
+            }
+            Path f = dir.resolve("digests-tmp").resolve(name + ".bin");
+            sorter.finish(f);
+            files.add(f);
+            built++;
+        }
+
+        /** {@code [complete, blocked]} over every file added, merged on first use. */
+        long[] counts() {
+            if (counts == null) {
+                counts = DigestFiles.countDistinct(files, dir.resolve("digests-tmp"));
+            }
+            return counts;
+        }
+
+        /** Items whose digest file was sorted by the coordinator. */
+        int built() {
+            return built;
+        }
+    }
 
     /**
      * The outcome of an operational failure of the coordinator: {@link MpOutcome#REFUSED} when a file could not

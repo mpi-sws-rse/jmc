@@ -5,6 +5,7 @@ import org.mpi_sws.jmc.runtime.HaltCheckerException;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
 import org.mpi_sws.jmc.runtime.JmcRuntimeUtils;
+import org.mpi_sws.jmc.runtime.LeftoverThreadExit;
 
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
@@ -140,6 +141,22 @@ public class JmcObject {
     // ========== Native Object Method Handlers ==========
 
     /**
+     * Rethrows the {@link LeftoverThreadExit} that a reflectively invoked method threw, so that a
+     * thread of an earlier iteration or check keeps unwinding; wraps any other failure.
+     *
+     * @param e the failure of the reflective call
+     * @param message the message of the wrapping exception
+     * @return the wrapping exception, to be thrown by the caller
+     * @throws LeftoverThreadExit if the invoked method threw it
+     */
+    private static RuntimeException exitOrWrap(InvocationTargetException e, String message) {
+        if (e.getCause() instanceof LeftoverThreadExit) {
+            throw (LeftoverThreadExit) e.getCause();
+        }
+        return new RuntimeException(message, e);
+    }
+
+    /**
      * Handles hashCode() calls - invokes jmcHashCode() via reflection if it exists,
      * otherwise calls obj.hashCode()
      */
@@ -152,7 +169,9 @@ public class JmcObject {
             return (int) method.invoke(obj);
         } catch (NoSuchMethodException e) {
             return obj.hashCode();
-        } catch (IllegalAccessException | InvocationTargetException e) {
+        } catch (InvocationTargetException e) {
+            throw exitOrWrap(e, "Failed to invoke jmcHashCode");
+        } catch (IllegalAccessException e) {
             throw new RuntimeException("Failed to invoke jmcHashCode", e);
         }
     }
@@ -183,7 +202,9 @@ public class JmcObject {
         } catch (NoSuchMethodException e) {
             return toString(obj);
 
-        } catch (IllegalAccessException | InvocationTargetException e) {
+        } catch (InvocationTargetException e) {
+            throw exitOrWrap(e, "Failed to invoke jmcToString");
+        } catch (IllegalAccessException e) {
             throw new RuntimeException("Failed to invoke jmcToString", e);
         }
     }
@@ -201,7 +222,9 @@ public class JmcObject {
             return (boolean) method.invoke(obj, other);
         } catch (NoSuchMethodException e) {
             return obj.equals(other);
-        } catch (IllegalAccessException | InvocationTargetException e) {
+        } catch (InvocationTargetException e) {
+            throw exitOrWrap(e, "Failed to invoke jmcEquals");
+        } catch (IllegalAccessException e) {
             throw new RuntimeException("Failed to invoke jmcEquals", e);
         }
     }
@@ -226,10 +249,14 @@ public class JmcObject {
                 Method cloneMethod = obj.getClass().getMethod("clone");
                 cloneMethod.setAccessible(true);
                 return cloneMethod.invoke(obj);
+            } catch (InvocationTargetException ex) {
+                throw exitOrWrap(ex, "Failed to invoke clone");
             } catch (Exception ex) {
                 throw new RuntimeException("Failed to invoke clone", ex);
             }
-        } catch (IllegalAccessException | InvocationTargetException e) {
+        } catch (InvocationTargetException e) {
+            throw exitOrWrap(e, "Failed to invoke clone__jmc__");
+        } catch (IllegalAccessException e) {
             throw new RuntimeException("Failed to invoke clone__jmc__", e);
         }
     }
@@ -246,7 +273,9 @@ public class JmcObject {
             method.invoke(obj);
         } catch (NoSuchMethodException e) {
             // No custom finalize, do nothing
-        } catch (IllegalAccessException | InvocationTargetException e) {
+        } catch (InvocationTargetException e) {
+            throw exitOrWrap(e, "Failed to invoke finalize__jmc__");
+        } catch (IllegalAccessException e) {
             throw new RuntimeException("Failed to invoke finalize__jmc__", e);
         }
     }

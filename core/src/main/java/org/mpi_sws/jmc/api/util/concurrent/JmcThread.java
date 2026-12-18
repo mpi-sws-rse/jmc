@@ -2,10 +2,13 @@ package org.mpi_sws.jmc.api.util.concurrent;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.mpi_sws.jmc.runtime.Generation;
+import org.mpi_sws.jmc.runtime.GenerationCarrier;
 import org.mpi_sws.jmc.runtime.HaltExecutionException;
 import org.mpi_sws.jmc.runtime.HaltTaskException;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
+import org.mpi_sws.jmc.runtime.LeftoverThreadExit;
 
 /**
  * This class is a wrapper around the Java Thread class - {@link java.lang.Thread}. It is used to
@@ -14,8 +17,14 @@ import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
  * <p>The goal is to replace all references to Thread with JmcThread in bytecode instrumentation.
  *
  * <p>The method to be overridden is now run1 and similarly the method to join is join1.
+ *
+ * <p>A JmcThread belongs to the iteration it was created in (its {@link Generation}). When that
+ * iteration ends while the thread still runs, the thread is left over and ends at its next runtime
+ * entry by a {@link LeftoverThreadExit}, which its own {@link #run()} catches. A thread object of an
+ * earlier iteration or check cannot be started, joined or run by a current thread: those calls throw
+ * {@link IllegalStateException}.
  */
-public class JmcThread extends Thread {
+public class JmcThread extends Thread implements GenerationCarrier {
 
     /** Logger for this thread; re-bound with the task id once one is assigned. */
     private static Logger LOGGER = LogManager.getLogger(JmcThread.class);
@@ -30,6 +39,11 @@ public class JmcThread extends Thread {
      * without {@code start()} ({@link #runWithoutJoin()}, as executors do) reports its creator.
      */
     private Long startedBy;
+    /**
+     * The generation this thread was created in, or {@link GenerationCarrier#NONE} for a wrapper of
+     * a thread that is not a JmcThread.
+     */
+    private final long generation;
 
     // TODO: extend to all constructors of Thread and handle ThreadGroups, also all join methods
     //      Should be a drop in replacement for all possible ways to use Threads
@@ -63,10 +77,12 @@ public class JmcThread extends Thread {
         if (initialize) {
             this.jmcThreadId = JmcRuntime.addNewTask();
             this.createdBy = JmcRuntime.currentTask();
+            this.generation = Generation.current();
             super.setUncaughtExceptionHandler(this::handleInterrupt);
         } else {
             this.jmcThreadId = null;
             this.createdBy = null;
+            this.generation = NONE;
         }
         this.startedBy = createdBy;
     }
@@ -79,6 +95,7 @@ public class JmcThread extends Thread {
         this.jmcThreadId = jmcThreadId;
         this.createdBy = JmcRuntime.currentTask();
         this.startedBy = createdBy;
+        this.generation = Generation.current();
         super.setUncaughtExceptionHandler(this::handleInterrupt);
         LOGGER = LogManager.getLogger(JmcThread.class.getName() + " Task=" + jmcThreadId);
     }
@@ -91,6 +108,7 @@ public class JmcThread extends Thread {
         this.jmcThreadId = jmcThreadId;
         this.createdBy = JmcRuntime.currentTask();
         this.startedBy = createdBy;
+        this.generation = Generation.current();
         super.setUncaughtExceptionHandler(this::handleInterrupt);
     }
 
@@ -122,6 +140,30 @@ public class JmcThread extends Thread {
     }
 
     /**
+     * Returns the generation this thread was created in.
+     *
+     * @return the generation, or {@link GenerationCarrier#NONE} for a wrapper of a thread that is not
+     *     a JmcThread
+     */
+    @Override
+    public final long carriedGeneration() {
+        return generation;
+    }
+
+    /**
+     * Refuses a thread object of an earlier iteration or check. Called by a current thread (after
+     * {@link Generation#exitIfLeftover()}) before it starts, joins or runs this object.
+     *
+     * @throws IllegalStateException if this object was created in an earlier generation
+     */
+    final void requireCurrentGeneration() {
+        if (generation != NONE && generation != Generation.current()) {
+            throw new IllegalStateException(
+                    "thread object JmcThread-" + jmcThreadId + " was created in an earlier iteration or check");
+        }
+    }
+
+    /**
      * JMC harness for a started thread.
      *
      * <p>Reports a {@code START_EVENT} (with the starting task as {@code startedBy}), yields under this
@@ -130,43 +172,55 @@ public class JmcThread extends Thread {
      * task. Re-execution and blocked-task signals are logged rather than propagated. This method is
      * the entry point the JVM invokes when {@link #start()} launches the thread; user code lives in
      * {@code run1}.
+     *
+     * <p>A {@link LeftoverThreadExit} ends the thread's own run silently. When this method is called
+     * inline by another thread, the exit is rethrown to that thread, and a current caller cannot run
+     * a thread object of an earlier iteration or check ({@link IllegalStateException}).
      */
     @Override
     public void run() {
-        JmcRuntimeEvent event =
-                new JmcRuntimeEvent.Builder()
-                        .type(JmcRuntimeEvent.Type.START_EVENT)
-                        .taskId(jmcThreadId)
-                        .param("startedBy", startedBy)
-                        .build();
         try {
-            JmcRuntime.updateEvent(event);
-        } catch (HaltTaskException e) {
-            LOGGER.error("Failed to start task: {}", e.getMessage());
-        }
-        try {
-            JmcRuntime.yield(jmcThreadId);
-            run1();
-        } catch (Exception e) {
-            if (e instanceof HaltExecutionException && ((HaltExecutionException) e).isReexecutionNeeded()) {
-                LOGGER.debug("Re-execution needed, throwing HaltExecutionException");
-            } else if (e instanceof HaltTaskException && ((HaltTaskException) e).isBlocked()) {
-                LOGGER.debug("Blocked task execution, throwing HaltTaskException");
-            } else {
-                LOGGER.error("Exception running the thread: {}", e.getMessage());
-            }
-        } finally {
-            event =
+            Generation.exitIfLeftover();
+            requireCurrentGeneration();
+            JmcRuntimeEvent event =
                     new JmcRuntimeEvent.Builder()
-                            .type(JmcRuntimeEvent.Type.FINISH_EVENT)
+                            .type(JmcRuntimeEvent.Type.START_EVENT)
                             .taskId(jmcThreadId)
+                            .param("startedBy", startedBy)
                             .build();
             try {
                 JmcRuntime.updateEvent(event);
             } catch (HaltTaskException e) {
-                LOGGER.error("Failed to finish task : {}", e.getMessage());
+                LOGGER.error("Failed to start task: {}", e.getMessage());
             }
-            JmcRuntime.join(jmcThreadId);
+            try {
+                JmcRuntime.yield(jmcThreadId);
+                run1();
+            } catch (Exception e) {
+                if (e instanceof HaltExecutionException && ((HaltExecutionException) e).isReexecutionNeeded()) {
+                    LOGGER.debug("Re-execution needed, throwing HaltExecutionException");
+                } else if (e instanceof HaltTaskException && ((HaltTaskException) e).isBlocked()) {
+                    LOGGER.debug("Blocked task execution, throwing HaltTaskException");
+                } else {
+                    LOGGER.error("Exception running the thread: {}", e.getMessage());
+                }
+            } finally {
+                event =
+                        new JmcRuntimeEvent.Builder()
+                                .type(JmcRuntimeEvent.Type.FINISH_EVENT)
+                                .taskId(jmcThreadId)
+                                .build();
+                try {
+                    JmcRuntime.updateEvent(event);
+                } catch (HaltTaskException e) {
+                    LOGGER.error("Failed to finish task : {}", e.getMessage());
+                }
+                JmcRuntime.join(jmcThreadId);
+            }
+        } catch (LeftoverThreadExit x) {
+            if (Thread.currentThread() != this) {
+                throw x;
+            }
         }
     }
 
@@ -175,8 +229,13 @@ public class JmcThread extends Thread {
      *
      * <p>Used internally by the Executor service that will invoke threads in a larger thread
      * context.
+     *
+     * <p>A leftover caller ends here by a {@link LeftoverThreadExit}; a current caller cannot run a
+     * thread object of an earlier iteration or check ({@link IllegalStateException}).
      */
     public void runWithoutJoin() {
+        Generation.exitIfLeftover();
+        requireCurrentGeneration();
         JmcRuntimeEvent event =
                 new JmcRuntimeEvent.Builder()
                         .type(JmcRuntimeEvent.Type.START_EVENT)
@@ -225,6 +284,8 @@ public class JmcThread extends Thread {
      */
     @Override
     public void start() {
+        Generation.exitIfLeftover();
+        requireCurrentGeneration();
         Long taskId = JmcRuntime.currentTask();
         if (getState() == State.NEW) {
             // The started task inherits the starter's causal past, which need not be the creator's.
@@ -277,6 +338,8 @@ public class JmcThread extends Thread {
      * Replacing the Thread join to intercept the join Event.
      */
     public void join1(Long millis) throws InterruptedException {
+        Generation.exitIfLeftover();
+        requireCurrentGeneration();
         Long requestingTask = JmcRuntime.currentTask();
         JmcRuntimeEvent requestEvent =
                 new JmcRuntimeEvent.Builder()
