@@ -18,7 +18,7 @@ import java.util.concurrent.locks.ReentrantLock;
  * <p>An execution orders the locks of monitors and the accesses to volatile fields; the unlock
  * of a monitor happens before every later lock of it. The expected numbers are those of an
  * exhaustive search for justifications on the same programs. The values read are stored in
- * array elements, which are not instrumented.
+ * array elements; their accesses are ordered by happens-before and add no execution.
  *
  * <p>Run with the task {@code testReadValues}; the strategy needs the agent option {@code
  * readValues}.

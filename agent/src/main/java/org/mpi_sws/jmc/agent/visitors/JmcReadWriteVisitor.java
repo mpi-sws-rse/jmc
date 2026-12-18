@@ -403,6 +403,105 @@ public class JmcReadWriteVisitor {
             super.visitMethodInsn(opcode, owner, name, descriptor, isInterface);
         }
 
+        /** The class whose static methods stand for the array load and store instructions. */
+        private static final String ARRAYS = "org/mpi_sws/jmc/runtime/JmcArrays";
+
+        /**
+         * With the option {@code readValues}, replaces an array load or store instruction by a
+         * call that reports the access as an event and, for a load, returns the value the
+         * strategy supplies. The call takes the operands of the instruction and leaves its
+         * result. For {@code aaload} the instruction is kept, because only it gives the value
+         * the static type of the element; a call before it reports the read. Without the
+         * option the instructions are not changed.
+         *
+         * @param opcode the opcode of the instruction
+         */
+        @Override
+        public void visitInsn(int opcode) {
+            if (!readValues) {
+                super.visitInsn(opcode);
+                return;
+            }
+            String name;
+            String descriptor;
+            switch (opcode) {
+                case Opcodes.IALOAD:
+                    name = "loadInt";
+                    descriptor = "([II)I";
+                    break;
+                case Opcodes.LALOAD:
+                    name = "loadLong";
+                    descriptor = "([JI)J";
+                    break;
+                case Opcodes.FALOAD:
+                    name = "loadFloat";
+                    descriptor = "([FI)F";
+                    break;
+                case Opcodes.DALOAD:
+                    name = "loadDouble";
+                    descriptor = "([DI)D";
+                    break;
+                case Opcodes.CALOAD:
+                    name = "loadChar";
+                    descriptor = "([CI)C";
+                    break;
+                case Opcodes.SALOAD:
+                    name = "loadShort";
+                    descriptor = "([SI)S";
+                    break;
+                case Opcodes.BALOAD:
+                    name = "loadByte";
+                    descriptor = "(Ljava/lang/Object;I)I";
+                    break;
+                case Opcodes.IASTORE:
+                    name = "storeInt";
+                    descriptor = "([III)V";
+                    break;
+                case Opcodes.LASTORE:
+                    name = "storeLong";
+                    descriptor = "([JIJ)V";
+                    break;
+                case Opcodes.FASTORE:
+                    name = "storeFloat";
+                    descriptor = "([FIF)V";
+                    break;
+                case Opcodes.DASTORE:
+                    name = "storeDouble";
+                    descriptor = "([DID)V";
+                    break;
+                case Opcodes.CASTORE:
+                    name = "storeChar";
+                    descriptor = "([CIC)V";
+                    break;
+                case Opcodes.SASTORE:
+                    name = "storeShort";
+                    descriptor = "([SIS)V";
+                    break;
+                case Opcodes.BASTORE:
+                    name = "storeByte";
+                    descriptor = "(Ljava/lang/Object;II)V";
+                    break;
+                case Opcodes.AASTORE:
+                    name = "storeRef";
+                    descriptor = "([Ljava/lang/Object;ILjava/lang/Object;)V";
+                    break;
+                case Opcodes.AALOAD:
+                    mv.visitInsn(Opcodes.DUP2);
+                    mv.visitMethodInsn(
+                            Opcodes.INVOKESTATIC,
+                            ARRAYS,
+                            "readRef",
+                            "([Ljava/lang/Object;I)V",
+                            false);
+                    super.visitInsn(opcode);
+                    return;
+                default:
+                    super.visitInsn(opcode);
+                    return;
+            }
+            mv.visitMethodInsn(Opcodes.INVOKESTATIC, ARRAYS, name, descriptor, false);
+        }
+
         /**
          * Forwards the max-stack/max-locals, reserving extra operand-stack slots when field-access
          * instrumentation was emitted (the inserted event calls duplicate values on the stack).
