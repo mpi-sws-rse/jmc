@@ -64,6 +64,9 @@ public class JmcAtomicReference<V> {
      * @return {@code true} if the reference was updated, {@code false} otherwise
      */
     public boolean compareAndSet(V expectedReference, V newReference) {
+        if (JmcRuntimeUtils.readValuesEnabled()) {
+            return compareAndSetValue(expectedReference, newReference);
+        }
         lock.lock();
         try {
             JmcRuntimeUtils.readEventWithoutYield(
@@ -96,6 +99,9 @@ public class JmcAtomicReference<V> {
      * @return the current reference
      */
     public V get() {
+        if (JmcRuntimeUtils.readValuesEnabled()) {
+            return readValue();
+        }
         JmcRuntimeUtils.readEventWithoutYield(
                 this,
                 "org/mpi_sws/jmc/api/util/concurrent/JmcAtomicReference",
@@ -130,6 +136,9 @@ public class JmcAtomicReference<V> {
      * @return the previous reference
      */
     public V getAndSet(V newValue) {
+        if (JmcRuntimeUtils.readValuesEnabled()) {
+            return exchange(newValue);
+        }
         lock.lock();
         try {
             JmcRuntimeUtils.readEventWithoutYield(
@@ -152,6 +161,59 @@ public class JmcAtomicReference<V> {
         } finally {
             lock.unlock();
         }
+    }
+
+    /**
+     * Reads the value. The read takes the value the scheduling strategy supplies when it
+     * resumes the task, or the value in memory if it supplies none.
+     */
+    @SuppressWarnings("unchecked")
+    private V readValue() {
+        JmcRuntimeUtils.readEventWithoutYield(
+                this,
+                "org/mpi_sws/jmc/api/util/concurrent/JmcAtomicReference",
+                "value",
+                "Ljava/lang/Object;");
+        return (V) JmcRuntimeUtils.yieldRead(value);
+    }
+
+    /**
+     * Compare-and-set as one action: it reads the value and, if that is the expected one,
+     * writes the new one.
+     */
+    @SuppressWarnings("unchecked")
+    private boolean compareAndSetValue(V expected, V newValue) {
+        JmcRuntimeUtils.updateEventWithoutYield(
+                this,
+                "org/mpi_sws/jmc/api/util/concurrent/JmcAtomicReference",
+                "value",
+                "Ljava/lang/Object;",
+                v -> v == expected,
+                v -> newValue);
+        if ((V) JmcRuntimeUtils.yieldRead(value) != expected) {
+            return false;
+        }
+        value = newValue;
+        return true;
+    }
+
+    /**
+     * Reads the value and writes the given one, as one action.
+     *
+     * @return the value read
+     */
+    @SuppressWarnings("unchecked")
+    private V exchange(V newValue) {
+        JmcRuntimeUtils.updateEventWithoutYield(
+                this,
+                "org/mpi_sws/jmc/api/util/concurrent/JmcAtomicReference",
+                "value",
+                "Ljava/lang/Object;",
+                v -> true,
+                v -> newValue);
+        V old = (V) JmcRuntimeUtils.yieldRead(value);
+        value = newValue;
+        return old;
     }
 
     /**

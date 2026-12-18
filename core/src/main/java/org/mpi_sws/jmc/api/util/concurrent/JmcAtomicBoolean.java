@@ -52,6 +52,9 @@ public class JmcAtomicBoolean {
      * @return the current value
      */
     public boolean get() {
+        if (JmcRuntimeUtils.readValuesEnabled()) {
+            return readValue();
+        }
         JmcRuntimeUtils.readEventWithoutYield(
                 this, "org/mpi_sws/jmc/api/util/concurrent/JmcAtomicBoolean", "value", "Z");
         boolean out = value;
@@ -85,6 +88,9 @@ public class JmcAtomicBoolean {
      * @return true if successful, false otherwise
      */
     public boolean compareAndSet(boolean expectedValue, boolean newValue) {
+        if (JmcRuntimeUtils.readValuesEnabled()) {
+            return compareAndSetValue(expectedValue, newValue);
+        }
         lock.lock();
         try {
             JmcRuntimeUtils.readEventWithoutYield(
@@ -107,6 +113,38 @@ public class JmcAtomicBoolean {
         } finally {
             lock.unlock();
         }
+    }
+
+    /**
+     * Reads the value. The read takes the value the scheduling strategy supplies when it
+     * resumes the task, or the value in memory if it supplies none.
+     */
+    private boolean readValue() {
+        JmcRuntimeUtils.readEventWithoutYield(
+                this,
+                "org/mpi_sws/jmc/api/util/concurrent/JmcAtomicBoolean",
+                "value",
+                "Z");
+        return (Boolean) JmcRuntimeUtils.yieldRead(value);
+    }
+
+    /**
+     * Compare-and-set as one action: it reads the value and, if that is the expected one,
+     * writes the new one.
+     */
+    private boolean compareAndSetValue(boolean expected, boolean newValue) {
+        JmcRuntimeUtils.updateEventWithoutYield(
+                this,
+                "org/mpi_sws/jmc/api/util/concurrent/JmcAtomicBoolean",
+                "value",
+                "Z",
+                v -> (Boolean) v == expected,
+                v -> newValue);
+        if ((Boolean) JmcRuntimeUtils.yieldRead(value) != expected) {
+            return false;
+        }
+        value = newValue;
+        return true;
     }
 
     /**

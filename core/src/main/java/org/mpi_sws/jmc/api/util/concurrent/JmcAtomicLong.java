@@ -3,6 +3,8 @@ package org.mpi_sws.jmc.api.util.concurrent;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeUtils;
 
+import java.util.function.LongUnaryOperator;
+
 /**
  * A redefinition of {@link java.util.concurrent.atomic.AtomicLong} for JMC model checking.
  *
@@ -57,6 +59,9 @@ public class JmcAtomicLong {
      * @return the current value
      */
     public long get() {
+        if (JmcRuntimeUtils.readValuesEnabled()) {
+            return readValue();
+        }
         JmcRuntimeUtils.readEventWithoutYield(
                 this, "org/mpi_sws/jmc/api/util/concurrent/JmcAtomicLong", "value", "J");
         long out = value;
@@ -89,6 +94,9 @@ public class JmcAtomicLong {
      * @return {@code true} if the value was updated, {@code false} otherwise
      */
     public boolean compareAndSet(long expect, long update) {
+        if (JmcRuntimeUtils.readValuesEnabled()) {
+            return compareAndSetValue(expect, update);
+        }
         lock.lock();
         try {
             JmcRuntimeUtils.readEventWithoutYield(
@@ -119,6 +127,9 @@ public class JmcAtomicLong {
      * @return the previous value
      */
     public long getAndIncrement() {
+        if (JmcRuntimeUtils.readValuesEnabled()) {
+            return update(v -> v + 1);
+        }
         lock.lock();
         try {
             JmcRuntimeUtils.readEventWithoutYield(
@@ -147,6 +158,9 @@ public class JmcAtomicLong {
      * @return the previous value
      */
     public long getAndSet(long newValue) {
+        if (JmcRuntimeUtils.readValuesEnabled()) {
+            return update(v -> newValue);
+        }
         lock.lock();
         try {
             JmcRuntimeUtils.readEventWithoutYield(
@@ -175,6 +189,9 @@ public class JmcAtomicLong {
      * @return the updated value
      */
     public long addAndGet(long delta) {
+        if (JmcRuntimeUtils.readValuesEnabled()) {
+            return update(v -> v + delta) + delta;
+        }
         lock.lock();
         try {
             JmcRuntimeUtils.writeEventWithoutYield(
@@ -203,6 +220,9 @@ public class JmcAtomicLong {
      * @return the previous value
      */
     public long getAndAdd(long delta) {
+        if (JmcRuntimeUtils.readValuesEnabled()) {
+            return update(v -> v + delta);
+        }
         lock.lock();
         try {
             JmcRuntimeUtils.readEventWithoutYield(
@@ -230,6 +250,9 @@ public class JmcAtomicLong {
      * @return the updated value
      */
     public long incrementAndGet() {
+        if (JmcRuntimeUtils.readValuesEnabled()) {
+            return update(v -> v + 1) + 1L;
+        }
         lock.lock();
         try {
             JmcRuntimeUtils.writeEventWithoutYield(
@@ -257,6 +280,9 @@ public class JmcAtomicLong {
      * @return the previous value
      */
     public long getAndDecrement() {
+        if (JmcRuntimeUtils.readValuesEnabled()) {
+            return update(v -> v - 1);
+        }
         lock.lock();
         try {
             JmcRuntimeUtils.readEventWithoutYield(
@@ -284,6 +310,9 @@ public class JmcAtomicLong {
      * @return the updated value
      */
     public long decrementAndGet() {
+        if (JmcRuntimeUtils.readValuesEnabled()) {
+            return update(v -> v - 1) - 1L;
+        }
         lock.lock();
         try {
             JmcRuntimeUtils.writeEventWithoutYield(
@@ -303,5 +332,55 @@ public class JmcAtomicLong {
         } finally {
             lock.unlock();
         }
+    }
+
+    /**
+     * Reads the value. The read takes the value the scheduling strategy supplies when it
+     * resumes the task, or the value in memory if it supplies none.
+     */
+    private long readValue() {
+        JmcRuntimeUtils.readEventWithoutYield(
+                this,
+                "org/mpi_sws/jmc/api/util/concurrent/JmcAtomicLong",
+                "value",
+                "J");
+        return (Long) JmcRuntimeUtils.yieldRead(value);
+    }
+
+    /**
+     * Compare-and-set as one action: it reads the value and, if that is the expected one,
+     * writes the new one.
+     */
+    private boolean compareAndSetValue(long expected, long newValue) {
+        JmcRuntimeUtils.updateEventWithoutYield(
+                this,
+                "org/mpi_sws/jmc/api/util/concurrent/JmcAtomicLong",
+                "value",
+                "J",
+                v -> (Long) v == expected,
+                v -> newValue);
+        if ((Long) JmcRuntimeUtils.yieldRead(value) != expected) {
+            return false;
+        }
+        value = newValue;
+        return true;
+    }
+
+    /**
+     * Reads the value and writes the result of the function for it, as one action.
+     *
+     * @return the value read
+     */
+    private long update(LongUnaryOperator function) {
+        JmcRuntimeUtils.updateEventWithoutYield(
+                this,
+                "org/mpi_sws/jmc/api/util/concurrent/JmcAtomicLong",
+                "value",
+                "J",
+                v -> true,
+                v -> function.applyAsLong((Long) v));
+        long old = (Long) JmcRuntimeUtils.yieldRead(value);
+        value = function.applyAsLong(old);
+        return old;
     }
 }

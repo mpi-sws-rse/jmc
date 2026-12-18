@@ -113,6 +113,9 @@ final class JmtExecution {
     /** The edges from an unlock of a monitor to the later locks of the same monitor. */
     private final List<int[]> monitorEdges = new ArrayList<>();
 
+    /** For each update: the value it reads (its value among the events is the one it writes). */
+    private final Map<Integer, Object> readByUpdate = new HashMap<>();
+
     /** The key the next event of this task, kind and location would get. */
     ActionKey nextKey(Long task, ActionKey.Kind kind, String location) {
         return new ActionKey(
@@ -306,6 +309,44 @@ final class JmtExecution {
     }
 
     /**
+     * The value a read of a volatile field reads if it is added now: the value of the last
+     * write of the field in the synchronization order.
+     *
+     * @throws IllegalStateException if that is the initial value and it is not known
+     */
+    Object volatileValue(FieldLocation location) {
+        Cell cell = cells.get(location);
+        return cell.writes.isEmpty()
+                ? initial(location, cell)
+                : cell.writes.get(cell.writes.size() - 1).value;
+    }
+
+    /**
+     * Adds an update of a volatile field at the end of the synchronization order: one action
+     * that reads the field as {@link #volatileRead} does and writes it.
+     *
+     * @return the key of the update
+     */
+    ActionKey volatileUpdate(Long task, FieldLocation location, Object value) {
+        Cell cell = cells.get(location);
+        Object old = volatileValue(location);
+        int event = add(task, ActionKey.Kind.UPDATE, cell.name, cell);
+        before.get(event).or(cell.synchronizedPast);
+        sources.set(
+                event,
+                cell.writes.isEmpty() ? INITIAL : cell.writes.get(cell.writes.size() - 1).event);
+        readByUpdate.put(event, old);
+        values.set(event, value);
+        nameValue(value, task);
+        cell.writes.add(new Write(event, value));
+        cell.accesses.add(event);
+        cell.synchronizedPast.or(before.get(event));
+        cell.synchronizedPast.set(event);
+        order.add(event);
+        return keys.get(event);
+    }
+
+    /**
      * Adds a read of a volatile field at the end of the synchronization order. It happens after
      * every write of the field added so far and reads the last of them.
      *
@@ -472,9 +513,11 @@ final class JmtExecution {
             ActionKey key = keys.get(e);
             if (key.isRead()) {
                 source.put(key, sources.get(e) == INITIAL ? ActionKey.INIT : keys.get(sources.get(e)));
-                read.put(key, values.get(e));
-                names.put(key, valueName(values.get(e)));
-            } else if (key.isWrite()) {
+                Object value = readByUpdate.containsKey(e) ? readByUpdate.get(e) : values.get(e);
+                read.put(key, value);
+                names.put(key, valueName(value));
+            }
+            if (key.isWrite()) {
                 written.put(key, values.get(e));
                 names.put(key, valueName(values.get(e)));
             }

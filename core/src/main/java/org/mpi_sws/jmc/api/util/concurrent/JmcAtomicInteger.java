@@ -3,6 +3,8 @@ package org.mpi_sws.jmc.api.util.concurrent;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeUtils;
 
+import java.util.function.IntUnaryOperator;
+
 /**
  * A redefinition of {@link java.util.concurrent.atomic.AtomicInteger} for JMC model checking. This
  * class provides atomic operations on an integer value, ensuring thread safety through the use of a
@@ -53,6 +55,9 @@ public class JmcAtomicInteger {
      * @return the current value
      */
     public int get() {
+        if (JmcRuntimeUtils.readValuesEnabled()) {
+            return readValue();
+        }
         JmcRuntimeUtils.readEventWithoutYield(
                 this, "org/mpi_sws/jmc/api/util/concurrent/JmcAtomicInteger", "value", "I");
         int out = value;
@@ -86,6 +91,9 @@ public class JmcAtomicInteger {
      * @return true if successful, false otherwise
      */
     public boolean compareAndSet(int expectedValue, int newValue) {
+        if (JmcRuntimeUtils.readValuesEnabled()) {
+            return compareAndSetValue(expectedValue, newValue);
+        }
         lock.lock();
         try {
             JmcRuntimeUtils.readEventWithoutYield(
@@ -117,6 +125,9 @@ public class JmcAtomicInteger {
      * @return the previous value before incrementing
      */
     public int getAndIncrement() {
+        if (JmcRuntimeUtils.readValuesEnabled()) {
+            return update(v -> v + 1);
+        }
         lock.lock();
         try {
             JmcRuntimeUtils.readEventWithoutYield(
@@ -146,6 +157,9 @@ public class JmcAtomicInteger {
      * @return the previous value before setting the new value
      */
     public int getAndSet(int newValue) {
+        if (JmcRuntimeUtils.readValuesEnabled()) {
+            return update(v -> newValue);
+        }
         lock.lock();
         try {
             JmcRuntimeUtils.readEventWithoutYield(
@@ -175,6 +189,9 @@ public class JmcAtomicInteger {
      * @return the updated value after addition
      */
     public int addAndGet(int delta) {
+        if (JmcRuntimeUtils.readValuesEnabled()) {
+            return update(v -> v + delta) + delta;
+        }
         lock.lock();
         try {
             JmcRuntimeUtils.writeEventWithoutYield(
@@ -204,6 +221,9 @@ public class JmcAtomicInteger {
      * @return the previous value
      */
     public int getAndAdd(int delta) {
+        if (JmcRuntimeUtils.readValuesEnabled()) {
+            return update(v -> v + delta);
+        }
         lock.lock();
         try {
             JmcRuntimeUtils.readEventWithoutYield(
@@ -232,6 +252,9 @@ public class JmcAtomicInteger {
      * @return the previous value before incrementing
      */
     public int incrementAndGet() {
+        if (JmcRuntimeUtils.readValuesEnabled()) {
+            return update(v -> v + 1) + 1;
+        }
         lock.lock();
         try {
             JmcRuntimeUtils.writeEventWithoutYield(
@@ -261,6 +284,9 @@ public class JmcAtomicInteger {
      * @return the previous value
      */
     public int getAndDecrement() {
+        if (JmcRuntimeUtils.readValuesEnabled()) {
+            return update(v -> v - 1);
+        }
         lock.lock();
         try {
             JmcRuntimeUtils.readEventWithoutYield(
@@ -289,6 +315,9 @@ public class JmcAtomicInteger {
      * @return the updated value
      */
     public int decrementAndGet() {
+        if (JmcRuntimeUtils.readValuesEnabled()) {
+            return update(v -> v - 1) - 1;
+        }
         lock.lock();
         try {
             JmcRuntimeUtils.writeEventWithoutYield(
@@ -308,6 +337,56 @@ public class JmcAtomicInteger {
         } finally {
             lock.unlock();
         }
+    }
+
+    /**
+     * Reads the value. The read takes the value the scheduling strategy supplies when it
+     * resumes the task, or the value in memory if it supplies none.
+     */
+    private int readValue() {
+        JmcRuntimeUtils.readEventWithoutYield(
+                this,
+                "org/mpi_sws/jmc/api/util/concurrent/JmcAtomicInteger",
+                "value",
+                "I");
+        return (Integer) JmcRuntimeUtils.yieldRead(value);
+    }
+
+    /**
+     * Compare-and-set as one action: it reads the value and, if that is the expected one,
+     * writes the new one.
+     */
+    private boolean compareAndSetValue(int expected, int newValue) {
+        JmcRuntimeUtils.updateEventWithoutYield(
+                this,
+                "org/mpi_sws/jmc/api/util/concurrent/JmcAtomicInteger",
+                "value",
+                "I",
+                v -> (Integer) v == expected,
+                v -> newValue);
+        if ((Integer) JmcRuntimeUtils.yieldRead(value) != expected) {
+            return false;
+        }
+        value = newValue;
+        return true;
+    }
+
+    /**
+     * Reads the value and writes the result of the function for it, as one action.
+     *
+     * @return the value read
+     */
+    private int update(IntUnaryOperator function) {
+        JmcRuntimeUtils.updateEventWithoutYield(
+                this,
+                "org/mpi_sws/jmc/api/util/concurrent/JmcAtomicInteger",
+                "value",
+                "I",
+                v -> true,
+                v -> function.applyAsInt((Integer) v));
+        int old = (Integer) JmcRuntimeUtils.yieldRead(value);
+        value = function.applyAsInt(old);
+        return old;
     }
 
     /**

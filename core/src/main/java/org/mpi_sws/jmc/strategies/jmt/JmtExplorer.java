@@ -179,7 +179,7 @@ final class JmtExplorer {
             }
         }
         for (ActionKey w : e.writes) {
-            if (w.kind == ActionKey.Kind.WRITE) {
+            if (w.kind != ActionKey.Kind.INIT) {
                 text.append(w).append('=').append(e.valueName.get(w)).append('\n');
             }
         }

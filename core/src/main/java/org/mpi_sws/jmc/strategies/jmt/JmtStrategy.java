@@ -27,6 +27,8 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.concurrent.SynchronousQueue;
+import java.util.function.Predicate;
+import java.util.function.UnaryOperator;
 
 /**
  * Explores the executions of a program that the Java memory model allows (JLS §17.4): the
@@ -69,8 +71,10 @@ import java.util.concurrent.SynchronousQueue;
  * a monitor happens before every later lock of it. A lock of a monitor by the task that holds
  * it, and the matching unlock, are events too; this lock is not ordered. A run that cannot go on because tasks wait for
  * monitors is a deadlock: it is reported as an error if no read of the run is pinned, and
- * otherwise dropped and counted ({@link #blockedRuns}). {@code tryLock}, wait and notify,
- * atomic classes, futures, executors and message passing are
+ * otherwise dropped and counted ({@link #blockedRuns}). The value of an atomic object is a
+ * volatile field. An operation of an atomic object that reads the value and writes it is
+ * one action, an update; a compare-and-set that does not see the expected value is a read.
+ * {@code tryLock}, wait and notify, futures, executors and message passing are
  * rejected with {@link JmcUnsupportedEventException}. Array elements are not instrumented and
  * keep the values in memory. Every started thread has to be joined before the test method
  * returns. A pinned read of a field of reference type can only take the object written in
@@ -718,6 +722,12 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
             if (access.getType() == JmcRuntimeEvent.Type.WRITE_EVENT) {
                 Object value = access.getParam("newValue");
                 written(execution.volatileWrite(task, location, value), value);
+            } else if (updates(access, location)) {
+                Object old = execution.volatileValue(location);
+                UnaryOperator<Object> newValue = access.getParam("updateValue");
+                Object value = newValue.apply(old);
+                written(execution.volatileUpdate(task, location, value), value);
+                pendingValue.put(task, new ReadValue(old));
             } else {
                 pendingValue.put(task, new ReadValue(execution.volatileRead(task, location)));
             }
@@ -750,7 +760,9 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
             ActionKey.Kind kind =
                     access.getType() == JmcRuntimeEvent.Type.WRITE_EVENT
                             ? ActionKey.Kind.WRITE
-                            : ActionKey.Kind.READ;
+                            : updates(access, location(access))
+                                    ? ActionKey.Kind.UPDATE
+                                    : ActionKey.Kind.READ;
             key = execution.nextKey(task, kind, execution.name(location(access)));
         }
         Integer own = request.base.position.get(key);
@@ -764,6 +776,15 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
             }
         }
         return false;
+    }
+
+    /**
+     * Whether the pending access of a task to a volatile field is an update if it is performed
+     * now: the event says for the value it would read that the operation writes the field.
+     */
+    private boolean updates(JmcRuntimeEvent access, FieldLocation location) {
+        Predicate<Object> writes = access.getParam("updateWrites");
+        return writes != null && writes.test(execution.volatileValue(location));
     }
 
     private SchedulingChoice<?> resume(Long task) {
