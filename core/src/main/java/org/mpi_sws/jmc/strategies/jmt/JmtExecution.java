@@ -82,6 +82,37 @@ final class JmtExecution {
     /** For each event, the events that happen before it. */
     private final List<BitSet> before = new ArrayList<>();
 
+    /**
+     * For each event, the events that come before it in every total order of the events that
+     * contains the order of each thread, the start and join edges and the synchronization
+     * order, and in which the periods in which a monitor is held do not overlap and a failed
+     * attempt to lock a monitor lies in its period.
+     */
+    private final List<BitSet> preceding = new ArrayList<>();
+
+    /** A period in which a task holds a monitor. */
+    private static final class Block {
+        final Long task;
+        final int lock;
+
+        /** The event that ends the period, or -1. */
+        int unlock = -1;
+
+        /** How often the task has locked the monitor again. */
+        int depth;
+
+        /** The failed attempts in this period, while it has no end. */
+        final List<Integer> failures = new ArrayList<>();
+
+        Block(Long task, int lock) {
+            this.task = task;
+            this.lock = lock;
+        }
+    }
+
+    /** For each monitor, the periods in which it is held, in their order. */
+    private final Map<String, List<Block>> blocks = new HashMap<>();
+
     /** For each task, its last event. */
     private final Map<Long, Integer> last = new HashMap<>();
 
@@ -138,6 +169,13 @@ final class JmtExecution {
         values.add(null);
         pinOf.add(null);
         before.add(past(task));
+        BitSet earlier = new BitSet();
+        Integer previous = last.get(task);
+        if (previous != null) {
+            earlier.or(preceding.get(previous));
+            earlier.set(previous);
+        }
+        preceding.add(earlier);
         eventOf.put(key, event);
         last.put(task, event);
         return event;
@@ -219,6 +257,7 @@ final class JmtExecution {
         int start = add(parent, ActionKey.Kind.START, Long.toString(child), null);
         int first = add(child, ActionKey.Kind.BEGIN, "", null);
         order(start, first);
+        follow(start, first);
         threadEdges.add(new int[] {start, first});
     }
 
@@ -235,6 +274,7 @@ final class JmtExecution {
     void join(Long task, Long joined, int lastActionOfJoined) {
         int join = add(task, ActionKey.Kind.JOIN, Long.toString(joined), null);
         order(lastActionOfJoined, join);
+        follow(lastActionOfJoined, join);
         threadEdges.add(new int[] {lastActionOfJoined, join});
     }
 
@@ -252,16 +292,26 @@ final class JmtExecution {
      * every earlier unlock of the monitor.
      */
     void lock(Long task, String monitor) {
-        order.add(lockAgain(task, monitor));
+        int event = addLock(task, monitor);
+        List<Block> earlier = blocks.computeIfAbsent(monitor, m -> new ArrayList<>());
+        if (!earlier.isEmpty()) {
+            follow(earlier.get(earlier.size() - 1).unlock, event);
+        }
+        earlier.add(new Block(task, event));
+        ordered(event);
     }
 
     /**
      * Adds the lock of a monitor by the task that holds it. It happens after every earlier
      * unlock of the monitor and has no place in the synchronization order.
-     *
-     * @return the event
      */
-    int lockAgain(Long task, String monitor) {
+    void lockAgain(Long task, String monitor) {
+        addLock(task, monitor);
+        List<Block> all = blocks.get(monitor);
+        all.get(all.size() - 1).depth++;
+    }
+
+    private int addLock(Long task, String monitor) {
         int event = add(task, ActionKey.Kind.LOCK, monitor, null);
         List<Integer> earlier = unlocks.computeIfAbsent(monitor, m -> new ArrayList<>());
         for (int unlock : earlier) {
@@ -271,9 +321,84 @@ final class JmtExecution {
         return event;
     }
 
+    /**
+     * The periods in which another task holds a monitor and in which the next event of a task
+     * can lie: the period has begun, and its end, if it has been added, does not have to
+     * precede the next event of the task. The end of a period is added as soon as its task
+     * reaches it, so an event added later can still lie in the period.
+     *
+     * @return the periods, as arguments of {@link #fail}
+     */
+    List<Integer> periodsAround(Long task, String monitor) {
+        List<Integer> out = new ArrayList<>();
+        List<Block> all = blocks.getOrDefault(monitor, List.of());
+        Integer previous = last.get(task);
+        for (int i = 0; i < all.size(); i++) {
+            Block b = all.get(i);
+            if (!b.task.equals(task)
+                    && (b.unlock < 0
+                            || previous == null
+                            || (previous != b.unlock && !preceding.get(previous).get(b.unlock)))) {
+                out.add(i);
+            }
+        }
+        return out;
+    }
+
+    /**
+     * Adds an attempt to lock a monitor that fails because another task holds the monitor in
+     * the given period. The attempt lies between the lock and the unlock of the period. It
+     * adds no happens-before edge, and it has no place in the
+     * synchronization order: executions that differ only in the position of such an attempt
+     * are the same execution.
+     */
+    void fail(Long task, String monitor, int period) {
+        Block b = blocks.get(monitor).get(period);
+        int event = add(task, ActionKey.Kind.FAIL, monitor, null);
+        follow(b.lock, event);
+        if (b.unlock < 0) {
+            b.failures.add(event);
+        } else {
+            follow(event, b.unlock);
+        }
+    }
+
     /** Adds the unlock of a monitor. It has no place in the synchronization order. */
     void unlock(Long task, String monitor) {
-        unlocks.get(monitor).add(add(task, ActionKey.Kind.UNLOCK, monitor, null));
+        int event = add(task, ActionKey.Kind.UNLOCK, monitor, null);
+        unlocks.get(monitor).add(event);
+        List<Block> all = blocks.get(monitor);
+        Block b = all.get(all.size() - 1);
+        if (b.depth > 0) {
+            b.depth--;
+            return;
+        }
+        b.unlock = event;
+        for (int failure : b.failures) {
+            follow(failure, event);
+        }
+    }
+
+    /** Adds an event at the end of the synchronization order. */
+    private void ordered(int event) {
+        if (!order.isEmpty()) {
+            follow(order.get(order.size() - 1), event);
+        }
+        order.add(event);
+    }
+
+    /**
+     * Records that an event has to come before another in every order of the events that
+     * agrees with this run, also for the events that come after the later one.
+     */
+    private void follow(int earlier, int later) {
+        BitSet more = (BitSet) preceding.get(earlier).clone();
+        more.set(earlier);
+        for (int x = 0; x < preceding.size(); x++) {
+            if (x == later || preceding.get(x).get(later)) {
+                preceding.get(x).or(more);
+            }
+        }
     }
 
     /**
@@ -304,7 +429,7 @@ final class JmtExecution {
         cell.accesses.add(event);
         cell.synchronizedPast.or(before.get(event));
         cell.synchronizedPast.set(event);
-        order.add(event);
+        ordered(event);
         return keys.get(event);
     }
 
@@ -342,7 +467,7 @@ final class JmtExecution {
         cell.accesses.add(event);
         cell.synchronizedPast.or(before.get(event));
         cell.synchronizedPast.set(event);
-        order.add(event);
+        ordered(event);
         return keys.get(event);
     }
 
@@ -358,7 +483,7 @@ final class JmtExecution {
         int event = add(task, ActionKey.Kind.READ, cell.name, cell);
         before.get(event).or(cell.synchronizedPast);
         cell.accesses.add(event);
-        order.add(event);
+        ordered(event);
         Object value;
         if (cell.writes.isEmpty()) {
             sources.set(event, INITIAL);
