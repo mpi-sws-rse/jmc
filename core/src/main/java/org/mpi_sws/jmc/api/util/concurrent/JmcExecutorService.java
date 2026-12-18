@@ -2,8 +2,11 @@ package org.mpi_sws.jmc.api.util.concurrent;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.mpi_sws.jmc.runtime.Generation;
+import org.mpi_sws.jmc.runtime.GenerationCarrier;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeUtils;
+import org.mpi_sws.jmc.runtime.LeftoverThreadExit;
 
 import java.util.ArrayList;
 import java.util.Collection;
@@ -420,7 +423,7 @@ public class JmcExecutorService extends ThreadPoolExecutor {
      * A pool worker thread: repeatedly takes a {@link JmcFuture} from the shared queue and runs it,
      * joining the task when the queue drains (or terminating it otherwise), until shut down.
      */
-    private static class JmcExecutorWorker extends Thread {
+    private static class JmcExecutorWorker extends Thread implements GenerationCarrier {
 
         /** Logger for this worker. */
         private static final Logger LOGGER = LogManager.getLogger(JmcExecutorWorker.class);
@@ -433,6 +436,12 @@ public class JmcExecutorService extends ThreadPoolExecutor {
         private final AtomicInteger workCounter;
         /** This worker's index in the pool. */
         private final int id;
+
+        /**
+         * The generation of the task this worker runs now, or {@link GenerationCarrier#NONE} while it
+         * runs none. Written and read only by this worker.
+         */
+        private long carried = NONE;
 
         /**
          * @param id this worker's index
@@ -457,8 +466,28 @@ public class JmcExecutorService extends ThreadPoolExecutor {
         }
 
         /**
+         * Returns the generation of the task this worker runs now.
+         *
+         * @return the generation, or {@link GenerationCarrier#NONE} while the worker runs no task
+         */
+        @Override
+        public final long carriedGeneration() {
+            return carried;
+        }
+
+        /**
          * Worker loop: take a future, run it, and on completion join its task (if the queue is now
          * empty) or terminate it — until shutdown.
+         *
+         * <p>While it runs a task the worker carries the task's {@link Generation}. A task of an
+         * earlier iteration or check ends at its next runtime entry by a {@link LeftoverThreadExit},
+         * which the loop catches; such a task is neither joined nor terminated, and the worker goes on.
+         * If the iteration ends after the worker has found its task current but before the join or
+         * termination has acted, the join or termination ends by a {@link LeftoverThreadExit}; the loop
+         * catches it as well, the task is neither joined nor terminated, and the worker goes on.
+         * A pool that no reset shuts down (under a strategy without executor tracking, such as trust,
+         * its estimators and must, or in tests) lowers its running-task count only when that task
+         * ends, which may be after the next iteration has started.
          */
         @Override
         public void run() {
@@ -468,18 +497,28 @@ public class JmcExecutorService extends ThreadPoolExecutor {
                     task = queue.take();
                     LOGGER.debug("Received task {} in worker {}", task.getTaskId(), id);
                     workCounter.incrementAndGet();
-                    task.run();
+                    carried = task.taskGeneration();
+                    try {
+                        task.run();
+                    } catch (LeftoverThreadExit x) {
+                        // A task of an earlier iteration or check ended; nothing is reported for it.
+                    }
                     workCounter.decrementAndGet();
                 } catch (InterruptedException e) {
                     LOGGER.debug("Interrupted", e);
                 } finally {
-                    if (task != null) {
-                        if (queue.isEmpty()) {
-                            JmcRuntime.join(task.getTaskId());
-                        } else {
-                            JmcRuntime.terminate(task.getTaskId());
+                    try {
+                        if (task != null && !Generation.isLeftover()) {
+                            if (queue.isEmpty()) {
+                                JmcRuntime.join(task.getTaskId());
+                            } else {
+                                JmcRuntime.terminate(task.getTaskId());
+                            }
                         }
+                    } catch (LeftoverThreadExit x) {
+                        // The iteration ended between the check above and the join or termination.
                     }
+                    carried = NONE;
                     LOGGER.debug("Completed task in worker {}", id);
                 }
             }

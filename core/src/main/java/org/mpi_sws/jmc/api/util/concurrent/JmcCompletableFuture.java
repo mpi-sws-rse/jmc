@@ -1,5 +1,7 @@
 package org.mpi_sws.jmc.api.util.concurrent;
 
+import org.mpi_sws.jmc.runtime.LeftoverThreadExit;
+
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.function.Supplier;
@@ -7,6 +9,11 @@ import java.util.function.Supplier;
 /**
  * A JMC-specific version of {@link java.util.concurrent.CompletableFuture} that allows for custom
  * execution and provides a way to set an underlying JmcFuture.
+ *
+ * <p>A stage run by a thread of an earlier iteration or check does not store the {@link
+ * LeftoverThreadExit} that ends that thread: the exit is rethrown, and the stage stays incomplete.
+ * The class's own initializer builds an executor and calls the runtime; if a leftover thread is the
+ * first to initialize the class, the class stays failed for the life of the JVM.
  *
  * @param <T> the type of the result of the future
  */
@@ -118,6 +125,9 @@ public class JmcCompletableFuture<T> extends CompletableFuture<T> {
                     future.complete(supplier.get());
                 }
             } catch (Throwable ex) {
+                if (ex instanceof LeftoverThreadExit) {
+                    throw (LeftoverThreadExit) ex;
+                }
                 future.completeExceptionally(ex);
             }
         }
@@ -144,6 +154,9 @@ public class JmcCompletableFuture<T> extends CompletableFuture<T> {
                                 try {
                                     d.complete(f.get());
                                 } catch (Throwable ex) {
+                                    if (ex instanceof LeftoverThreadExit) {
+                                        throw (LeftoverThreadExit) ex;
+                                    }
                                     d.completeExceptionally(ex);
                                 }
                             }
@@ -174,6 +187,9 @@ public class JmcCompletableFuture<T> extends CompletableFuture<T> {
                                     f.run();
                                     d.complete(null);
                                 } catch (Throwable ex) {
+                                    if (ex instanceof LeftoverThreadExit) {
+                                        throw (LeftoverThreadExit) ex;
+                                    }
                                     d.completeExceptionally(ex);
                                 }
                             }

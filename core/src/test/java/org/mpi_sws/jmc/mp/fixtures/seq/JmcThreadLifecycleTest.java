@@ -87,9 +87,6 @@ class JmcThreadLifecycleTest {
         }
     }
 
-    @Disabled("Fails today: a JmcThread has no iteration counter, so a thread left over from a failed run "
-            + "reports its FINISH event and join into the next run. Enabled once JmcThread executions are "
-            + "scoped to their run.")
     @Test
     @Timeout(180)
     void staleJmcThread_reportsNothingIntoTheNextRun() throws Exception {

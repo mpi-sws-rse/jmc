@@ -1,0 +1,15 @@
+// Init script (passed with -I) for class-run.sh: prints one line when a test method starts and one
+// when it ends, for every Test task, so that the order of the methods of a class run in one JVM and
+// their results are recorded. It configures nothing else.
+//   CLASSRUN ORDER <class>.<method>
+//   CLASSRUN RESULT <class>.<method> <SUCCESS|FAILURE|SKIPPED> <milliseconds>
+allprojects {
+    tasks.withType(Test).configureEach { t ->
+        t.beforeTest { d ->
+            println "CLASSRUN ORDER ${d.className}.${d.name}"
+        }
+        t.afterTest { d, r ->
+            println "CLASSRUN RESULT ${d.className}.${d.name} ${r.resultType} ${r.endTime - r.startTime}"
+        }
+    }
+}
