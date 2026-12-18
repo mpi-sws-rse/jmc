@@ -387,6 +387,9 @@ public class MustStrategy extends TrackActiveTasksStrategy
     /** Shared memory: the value of each write raised in this iteration (as the program wrote it). */
     private final Map<EventKey, Object> writeValue = new HashMap<>();
 
+    /** Shared memory: per process (stable id) waiting at an await, the process it awaits (stable id). */
+    private final Map<Long, Long> awaiting = new HashMap<>();
+
     /** Shared memory: the tasks (stable ids) parked at a read that waits for its write to be raised. */
     private final Set<Long> parkedReads = new HashSet<>();
 
@@ -954,6 +957,7 @@ public class MustStrategy extends TrackActiveTasksStrategy
         ownerOfClass.clear();
         writeValue.clear();
         parkedReads.clear();
+        awaiting.clear();
         objectNames.clear();
         inserted.clear();
         daemons.clear();
@@ -1090,9 +1094,14 @@ public class MustStrategy extends TrackActiveTasksStrategy
                 if (task != 1L) {
                     shape("process " + task + " awaits another process");
                 }
+                Long target = optParam(event, "waitingTask") instanceof Long w ? stableOfRuntime.get(w) : null;
+                if (target != null) {
+                    awaiting.put(task, target);
+                }
             }
             case JOIN_COMPLETE_EVENT ->
             {
+                awaiting.remove(task);
                 Long joinedRuntime = event.getParam("joinedTask");
                 Long joined = joinedRuntime == null ? null : stableOfRuntime.get(joinedRuntime);
                 if (task == 1L) {
@@ -2316,15 +2325,24 @@ public class MustStrategy extends TrackActiveTasksStrategy
             }
         }
         // With shared memory the order is the proved search's: the guide is the graph, so every guide event is
-        // replayed before any free event (a task waiting for a replayed send does not let a higher task run free
-        // first); then a parked free receive of a lower id that has a message now goes first, the next task being the
+        // replayed before any free event (a task waiting for a replayed send, or awaiting a process, does not let
+        // another task run free first: the awaited process runs, to its end); then a parked free receive of a lower id that has a message now goes first, the next task being the
         // first usable one in id order, re-tested at every step. Without memory the order is unchanged (it would
         // change the stacks, hence the split items, of message-only runs).
         if (memory) {
+            // The processes the replay still needs: those with guide events left, and the processes they await
+            // (transitively), whose ends the awaits wait for.
+            Set<Long> needed = new HashSet<>();
+            for (Long st : guideLen.keySet()) {
+                for (Long x = replaying(st) ? st : null; x != null && needed.add(x); x = awaiting.get(x)) {
+                    // follow the await chain
+                }
+            }
             Long replaying = null;
             for (Long rt : getActiveTasks()) {
                 Long st = stableOfRuntime.get(rt);
-                if (st != null && !parked.containsKey(st) && replaying(st) && (replaying == null || st < replaying)) {
+                if (st != null && !parked.containsKey(st) && needed.contains(st)
+                        && (replaying == null || st < replaying)) {
                     replaying = st;
                 }
             }

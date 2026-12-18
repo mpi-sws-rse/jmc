@@ -164,6 +164,44 @@ public class MpSharedMemoryAgentTest {
     }
 
     /**
+     * Object names stable when a replaying process awaits another: processes A, B, C, D (created in that order, D
+     * started first); A reads the flag ({@code v := 0} by main), B reads a cell with no initializer, C awaits D and
+     * then writes the cell, then the flag; D returns. A and B are unordered: four graphs, value pairs 00, 01, 10, 11.
+     * A revisit of A's read by C's flag write keeps C's cell write; on replay C waits for D, and D, not B, must run
+     * before any free event, so that C's write names the cell as the guide does.
+     */
+    @Test
+    void replayAwaitingAProcess_keepsObjectNames() throws Exception {
+        Set<String> seen = new ConcurrentSkipListSet<>();
+        MustStrategy s = run("await-replay", () -> {
+            Cell flag = new Cell();
+            Plain c = new Plain();
+            int[] r = new int[2];
+            MpProcess.Pending pa = MpProcess.create("a");
+            MpProcess.Pending pb = MpProcess.create("b");
+            MpProcess.Pending pc = MpProcess.create("c");
+            MpProcess.Pending pd = MpProcess.create("d");
+            MpProcess.Handle d = pd.start(() -> { });
+            MpProcess.Handle a = pa.start(() -> r[0] = flag.x);
+            MpProcess.Handle b = pb.start(() -> r[1] = c.x);
+            MpProcess.Handle cc = pc.start(() -> {
+                d.await();
+                c.x = 1;
+                flag.x = 1;
+            });
+            a.await();
+            b.await();
+            cc.await();
+            d.await();
+            seen.add(r[0] + "" + r[1]);
+        });
+        assertTrue(s.exhausted());
+        assertEquals(Set.of("00", "01", "10", "11"), new TreeSet<>(seen));
+        assertEquals(4, s.distinctCompleteGraphs());
+        assertEquals(4, s.iterations());
+    }
+
+    /**
      * A field written through a reference of the declaring class and read through a reference of a subclass is one
      * location: one process writes {@code ((Base) c).x := 5} and reads {@code c.x} through {@code Child}: 5, one
      * graph.
