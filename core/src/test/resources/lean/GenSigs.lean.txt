@@ -1,0 +1,26 @@
+import Mazurkiewicz.Mixed.Proof.CrossX
+
+/-! `GenSigs <smoke|accept> k m`: for the generated programs of the bound whose generation index is `k` mod `m`,
+under thread order 0, 1, 2 and the least tie, the verified explorer `exploreXC`: one line
+`P <index> <exhausted> <program>` and one line `G <index> <signature>` per reported graph. -/
+
+open Mixed Mixed.Corr
+
+def main (args : List String) : IO UInt32 := do
+  match args with
+  | [b, ks, ms] =>
+    match boundOf b, ks.toNat?, ms.toNat? with
+    | some (T, L, N, cap), some k, some m => do
+      let idx ← IO.mkRef 0
+      let _ ← forGen T L N cap fun P => do
+        let n ← idx.modifyGet fun n => (n, n + 1)
+        if n % m != k then return true
+        let o := List.range P.codes.size
+        let R := Pf.exploreXC (selOf .least) (progPfO P o) 100000
+        IO.println s!"P\t{n}\t{R.exhausted}\t{P.str}"
+        for c in R.reported do
+          IO.println s!"G\t{n}\t{(toM0 c).sig.str}"
+        return true
+      return 0
+    | _, _, _ => return 3
+  | _ => return 3

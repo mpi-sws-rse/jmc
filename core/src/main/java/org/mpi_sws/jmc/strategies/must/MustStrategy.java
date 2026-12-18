@@ -97,7 +97,9 @@ import java.util.function.Predicate;
  *
  * <p><b>Scheduling.</b> Lowest-id runnable, unparked task first (FIFO). The explored set does not
  * depend on it; the seed is accepted for the factory's signature and unused. With shared memory (see
- * {@code memory}), a parked receive is re-tested at every step and goes first when its id is the lowest usable one.
+ * {@code memory}), the guide is replayed completely before any free event, and then a parked receive is re-tested at
+ * every step and goes first when its id is the lowest usable one: the proved search's first usable event in thread
+ * order after the graph.
  *
  * <p><b>Shared memory</b> (stage 1: sequential consistency, asyn messages). A read gets the latest write of its
  * location in coherence order (or the initial value) and pushes its other sources; a write goes last in coherence,
@@ -360,15 +362,27 @@ public class MustStrategy extends TrackActiveTasksStrategy
     private final boolean ownership = Boolean.getBoolean("jmc.must.ownership");
 
     /**
-     * Shared memory ({@code -Djmc.must.memory=true}, or the agent's {@code readValues} option): field reads and
-     * writes of program classes are events of the search, and every read takes the value of the write it reads
-     * (or the initial value of its location). Without it, reads and writes are not events (the ownership check, if
-     * on, still refuses objects reached by two processes). Static fields, fields of JMC's own classes (atomics) and
-     * locks stay under the ownership check, which is always on for them in this mode; messages may only use
-     * {@code asyn} together with shared memory.
+     * Field reads and writes of program objects are events of the search: only with the agent's {@code readValues}
+     * option, under which an instrumented read takes the value the strategy hands it (without it the read keeps the
+     * value in memory, which may not be the value of the write the graph says it reads).
      */
-    private final boolean memory = Boolean.getBoolean("jmc.must.memory")
-            || Boolean.getBoolean("jmc.agent.readValues");
+    private final boolean agentMemory = Boolean.getBoolean("jmc.agent.readValues");
+
+    /**
+     * Shared memory ({@link #agentMemory}, or {@code -Djmc.must.memory=true} for the test-only shared-location API,
+     * whose reads always take the handed value): reads and writes are events of the search, and every read takes the
+     * value of the write it reads (or the initial value of its location). Without it, reads and writes are not events
+     * (the ownership check, if on, still refuses objects reached by two processes). Static fields, fields of JMC's
+     * API classes (atomics), program fields without {@link #agentMemory}, and locks stay under the ownership check,
+     * which is always on for them in this mode; messages may only use {@code asyn} together with shared memory.
+     */
+    private final boolean memory = Boolean.getBoolean("jmc.must.memory") || agentMemory;
+
+    /**
+     * Test seam: when not {@code null}, every backward revisit whose guards pass is recorded here as the revisited
+     * event, the revisiting event, then the deleted events in key order.
+     */
+    List<List<EventKey>> revisitLog;
 
     /** Shared memory: the value of each write raised in this iteration (as the program wrote it). */
     private final Map<EventKey, Object> writeValue = new HashMap<>();
@@ -379,8 +393,8 @@ public class MustStrategy extends TrackActiveTasksStrategy
     /** Shared memory: each object's name in this iteration (by identity), from the first process that names it. */
     private final Map<Object, String> objectNames = new IdentityHashMap<>();
 
-    /** Shared memory: per process (stable id), the objects it named so far in this iteration. */
-    private final Map<Long, Integer> objectCounts = new HashMap<>();
+    /** Shared memory: the declaring class of a field reference, by the accessed object's class and the reference. */
+    private final Map<String, String> declaringClass = new HashMap<>();
 
     /** The ownership check: the process that accessed each object first in this iteration (by identity). */
     private final Map<Object, Long> ownerOfObject = new IdentityHashMap<>();
@@ -941,7 +955,6 @@ public class MustStrategy extends TrackActiveTasksStrategy
         writeValue.clear();
         parkedReads.clear();
         objectNames.clear();
-        objectCounts.clear();
         inserted.clear();
         daemons.clear();
         awaitBlockedTasks.clear();
@@ -1497,35 +1510,122 @@ public class MustStrategy extends TrackActiveTasksStrategy
      * fields of JMC's API classes ({@code org.mpi_sws.jmc.api}: atomics, locks, futures, which raise their own events
      * and are not modelled yet) are not: they stay under the ownership check.
      */
-    private static boolean isProgramLocation(JmcRuntimeEvent event) {
+    private boolean isProgramLocation(JmcRuntimeEvent event) {
         if (optParam(event, "location") instanceof String) {
             return true;
         }
         Object owner = optParam(event, "owner");
-        return optParam(event, "instance") != null && owner instanceof String o && !o.startsWith("org/mpi_sws/jmc/api/");
+        return agentMemory && optParam(event, "instance") != null && owner instanceof String o
+                && !o.startsWith("org/mpi_sws/jmc/api/");
     }
 
     /**
-     * The location an access names: the test API's name, or the accessed object's name, the field's declaring class
-     * and the field's name. An object is named by the first process that accesses it or writes it to a field, in this
-     * iteration: its class, that process's creation path and a per-process count. A replay that names an object
-     * differently is detected as drift (the location differs from the guide's).
+     * The location an access names: the test API's name, or the accessed object's name, a colon, the field's
+     * declaring class (resolved from the field reference, which may name a subclass) and the field's name.
+     *
+     * <p>Object names. A replayed access takes the object's name from its guide node, so an object keeps the name the
+     * graph gave it however the replay orders the processes; a free access to an object without a name gives it a
+     * fresh one: its class, the accessing process's creation path and a count above every count of that class and
+     * process already in the graph or in this iteration. An object first met by a replayed access whose guide names
+     * a different location, or one already named differently, is detected as drift (the labels differ).
+     *
+     * @param guide the task's guide node if it is replaying, else {@code null}
      */
-    private String locationOf(JmcRuntimeEvent event, long task) {
+    private String locationOf(JmcRuntimeEvent event, long task, Graph.Node guide) {
         if (optParam(event, "location") instanceof String l) {
             return l;
         }
-        String owner = String.valueOf(optParam(event, "owner")).replace('/', '.');
-        return objectName(optParam(event, "instance"), task) + ":" + owner + "." + optParam(event, "name");
-    }
-
-    private String objectName(Object o, long task) {
+        Object o = optParam(event, "instance");
+        String name = String.valueOf(optParam(event, "name"));
+        String field = declaringClassOf(o, String.valueOf(optParam(event, "owner")), name,
+                String.valueOf(optParam(event, "descriptor"))) + "." + name;
         String n = objectNames.get(o);
         if (n == null) {
-            n = o.getClass().getName() + "#" + nameOfId.get(task) + "." + objectCounts.merge(task, 1, Integer::sum);
+            String g = guide == null ? null : guide.location();
+            int colon = g == null ? -1 : g.indexOf(':');
+            String guided = colon > 0 && g.substring(colon + 1).equals(field) ? g.substring(0, colon) : null;
+            if (guided != null && !objectNames.containsValue(guided)) {
+                n = guided;
+            } else {
+                n = freshObjectName(o.getClass().getName() + "#" + nameOfId.get(task) + ".");
+            }
             objectNames.put(o, n);
         }
-        return n;
+        return n + ":" + field;
+    }
+
+    /** {@code prefix} and a count above every count of names with that prefix in the graph and this iteration. */
+    private String freshObjectName(String prefix) {
+        int max = 0;
+        List<String> used = new ArrayList<>(objectNames.values());
+        for (Graph.Node x : graph.nodesByStamp()) {
+            String l = x.location();
+            if (l != null && l.indexOf(':') > 0) {
+                used.add(l.substring(0, l.indexOf(':')));
+            }
+        }
+        for (String u : used) {
+            if (u.startsWith(prefix)) {
+                try {
+                    max = Math.max(max, Integer.parseInt(u.substring(prefix.length())));
+                } catch (NumberFormatException e) {
+                    // another class whose name extends the prefix
+                }
+            }
+        }
+        return prefix + (max + 1);
+    }
+
+    /**
+     * The class declaring the instance field a reference names: from the object's class, the class the reference
+     * names ({@code owner}, which may be a subclass of the declaring class), then its superclasses, the first with a
+     * field of that name and type descriptor. The reference's own class if none is found.
+     */
+    private String declaringClassOf(Object o, String owner, String name, String descriptor) {
+        String key = o.getClass().getName() + " " + owner + " " + name + " " + descriptor;
+        String d = declaringClass.get(key);
+        if (d != null) {
+            return d;
+        }
+        d = owner.replace('/', '.');
+        Class<?> c = o.getClass();
+        while (c != null && !c.getName().replace('.', '/').equals(owner)) {
+            c = c.getSuperclass();
+        }
+        for (; c != null; c = c.getSuperclass()) {
+            try {
+                java.lang.reflect.Field f = c.getDeclaredField(name);
+                if (descriptorOf(f.getType()).equals(descriptor)) {
+                    d = c.getName();
+                    break;
+                }
+            } catch (NoSuchFieldException e) {
+                // look in the superclass
+            }
+        }
+        declaringClass.put(key, d);
+        return d;
+    }
+
+    /** The JVM type descriptor of a class. */
+    private static String descriptorOf(Class<?> t) {
+        if (t.isArray()) {
+            return "[" + descriptorOf(t.getComponentType());
+        }
+        if (t.isPrimitive()) {
+            return switch (t.getName()) {
+                case "boolean" -> "Z";
+                case "byte" -> "B";
+                case "char" -> "C";
+                case "short" -> "S";
+                case "int" -> "I";
+                case "long" -> "J";
+                case "float" -> "F";
+                case "double" -> "D";
+                default -> "V";
+            };
+        }
+        return "L" + t.getName().replace('.', '/') + ";";
     }
 
     /**
@@ -1564,7 +1664,7 @@ public class MustStrategy extends TrackActiveTasksStrategy
      * dropped on pop if inconsistent.
      */
     private void onRead(long task, JmcRuntimeEvent event) throws HaltExecutionException {
-        String x = locationOf(event, task);
+        String x = locationOf(event, task, replaying(task) ? guideNode(task) : null);
         Object init = initialValue(event);
         if (hasOrderedMessages()) {
             throw halt("process " + processName(task) + " reads " + x + " in an execution with p2p or cd messages;"
@@ -1630,13 +1730,9 @@ public class MustStrategy extends TrackActiveTasksStrategy
      * revisits of reads are computed ({@link #writeRevisits}).
      */
     private void onWrite(long task, JmcRuntimeEvent event) throws HaltExecutionException {
-        String x = locationOf(event, task);
+        String x = locationOf(event, task, replaying(task) ? guideNode(task) : null);
         Map<String, Object> ps = event.getParams();
         Object value = ps == null ? null : ps.containsKey("value") ? ps.get("value") : ps.get("newValue");
-        if (value != null && !(value instanceof Boolean || value instanceof Number || value instanceof Character
-                || value instanceof String || value instanceof Enum<?>)) {
-            objectName(value, task);
-        }
         MpLabel.Write label = new MpLabel.Write(x, MpLabel.Write.render(value));
         if (hasOrderedMessages()) {
             throw halt("process " + processName(task) + " writes " + x + " in an execution with p2p or cd messages;"
@@ -1728,6 +1824,7 @@ public class MustStrategy extends TrackActiveTasksStrategy
                     keep.add(e.key);
                 }
             }
+            logRevisit(r.key, w.key, deleted);
             Graph kept = graph.restrictTo(keep);
             int positions = kept.co(x).size() - 1;
             for (int pos = positions; pos >= 0; pos--) {
@@ -1737,6 +1834,14 @@ public class MustStrategy extends TrackActiveTasksStrategy
                 stack.push(new Backward(g));
             }
             LOGGER.debug("must: write revisit {} <- {}", r.key, w.key);
+        }
+    }
+
+    private void logRevisit(EventKey r, EventKey e, Set<EventKey> deleted) {
+        if (revisitLog != null) {
+            List<EventKey> l = new ArrayList<>(List.of(r, e));
+            l.addAll(new TreeSet<>(deleted));
+            revisitLog.add(l);
         }
     }
 
@@ -1854,7 +1959,10 @@ public class MustStrategy extends TrackActiveTasksStrategy
         }
         checkAnnotation(task, annotation);
         refuseUnsupported(task, model);
-        refuseOrderedWithMemory(task, model);
+        if (!assumeTasks.contains(task)) {
+            // A failed assume is not a message event (its receive accepts nothing); any other receive is.
+            refuseOrderedWithMemory(task, model);
+        }
         if (replaying(task)) {
             Graph.Node n = guideNode(task);
             if (!(n.label instanceof MpLabel.Recv r) || r.model() != model || r.blocking() != blocking) {
@@ -2125,6 +2233,7 @@ public class MustStrategy extends TrackActiveTasksStrategy
             Graph restricted = graph.restrictTo(keep);
             restricted.setRf(r.key, s.key);
             stack.push(new Backward(restricted));
+            logRevisit(r.key, s.key, deleted);
             LOGGER.debug("must: backward revisit {} <- {}", r.key, s.key);
         }
     }
@@ -2206,9 +2315,26 @@ public class MustStrategy extends TrackActiveTasksStrategy
                 least = st;
             }
         }
-        // With shared memory, a parked free receive of a lower id that has a message now goes first: the next task is
-        // the first usable one in id order, re-tested at every step, as in the proved search. Without memory the
-        // order is unchanged (it would change the stacks, hence the split items, of message-only runs).
+        // With shared memory the order is the proved search's: the guide is the graph, so every guide event is
+        // replayed before any free event (a task waiting for a replayed send does not let a higher task run free
+        // first); then a parked free receive of a lower id that has a message now goes first, the next task being the
+        // first usable one in id order, re-tested at every step. Without memory the order is unchanged (it would
+        // change the stacks, hence the split items, of message-only runs).
+        if (memory) {
+            Long replaying = null;
+            for (Long rt : getActiveTasks()) {
+                Long st = stableOfRuntime.get(rt);
+                if (st != null && !parked.containsKey(st) && replaying(st) && (replaying == null || st < replaying)) {
+                    replaying = st;
+                }
+            }
+            if (replaying != null) {
+                long t = replaying;
+                SchedulingChoiceValue a = answers.remove(t);
+                long rt = runtimeOfStable.get(t);
+                return a != null ? SchedulingChoice.task(rt, a) : SchedulingChoice.task(rt);
+            }
+        }
         List<Map.Entry<Long, Parked>> early = memory ? new ArrayList<>(parked.entrySet()) : List.of();
         for (Map.Entry<Long, Parked> e : early) {
             long t = e.getKey();

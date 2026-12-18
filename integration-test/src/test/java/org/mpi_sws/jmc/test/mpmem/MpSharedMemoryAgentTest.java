@@ -32,6 +32,20 @@ public class MpSharedMemoryAgentTest {
         int x = 0;
     }
 
+    /** A cell whose field has no initializer: its constructor writes nothing. */
+    static final class Plain {
+        int x;
+    }
+
+    /** A base class declaring a field, and a subclass inheriting it. */
+    static class Base {
+        int x;
+    }
+
+    /** Inherits {@code x}. */
+    static final class Child extends Base {
+    }
+
     /** A class with a static field written by two processes. */
     static final class Shared {
         static int n;
@@ -117,6 +131,58 @@ public class MpSharedMemoryAgentTest {
         assertEquals(Set.of("01", "10", "11"), new TreeSet<>(seen));
         assertEquals(3, s.distinctCompleteGraphs());
         assertEquals(3, s.iterations());
+    }
+
+    /**
+     * Object names stable under revisits: main creates a flag ({@code v := 0}) and a cell with no initializer; T0
+     * reads the flag, then the cell; T1 writes the cell, then the flag. Under SC: flag 1 forces cell 1; flag 0 allows
+     * cell 0 or 1: three graphs, values 00, 01, 11. The revisit of T0's flag read by T1's flag write keeps T1's cell
+     * write, which is the cell's first access when the revisited graph is replayed.
+     */
+    @Test
+    void defaultInitializedField_revisitKeepsItsName() throws Exception {
+        Set<String> seen = new ConcurrentSkipListSet<>();
+        MustStrategy s = run("default-init", () -> {
+            Cell flag = new Cell();
+            Plain c = new Plain();
+            MpProcess.Handle t0 = MpProcess.spawn("t0", () -> {
+                int a = flag.x;
+                int b = c.x;
+                seen.add(a + "" + b);
+            });
+            MpProcess.Handle t1 = MpProcess.spawn("t1", () -> {
+                c.x = 1;
+                flag.x = 1;
+            });
+            t0.await();
+            t1.await();
+        });
+        assertTrue(s.exhausted());
+        assertEquals(Set.of("00", "01", "11"), new TreeSet<>(seen));
+        assertEquals(3, s.distinctCompleteGraphs());
+        assertEquals(3, s.iterations());
+    }
+
+    /**
+     * A field written through a reference of the declaring class and read through a reference of a subclass is one
+     * location: one process writes {@code ((Base) c).x := 5} and reads {@code c.x} through {@code Child}: 5, one
+     * graph.
+     */
+    @Test
+    void inheritedField_isOneLocation() throws Exception {
+        Set<Integer> seen = new ConcurrentSkipListSet<>();
+        MustStrategy s = run("inherited", () -> {
+            MpProcess.Handle t = MpProcess.spawn("t", () -> {
+                Child c = new Child();
+                Base b = c;
+                b.x = 5;
+                seen.add(c.x);
+            });
+            t.await();
+        });
+        assertTrue(s.exhausted());
+        assertEquals(Set.of(5), new TreeSet<>(seen));
+        assertEquals(1, s.distinctCompleteGraphs());
     }
 
     /** A static field written by two processes stays under the ownership check, which refuses it by name. */

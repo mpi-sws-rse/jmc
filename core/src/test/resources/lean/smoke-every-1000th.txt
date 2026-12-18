@@ -1,0 +1,196 @@
+P	0	false	T0: done
+G	0	{}
+P	1000	false	T0: block ‖ T1: send(1,0); choose{0:done, 1:done}
+G	1000	{0.0 B, 1.0 S(1,0), 1.1 C0}
+G	1000	{0.0 B, 1.0 S(1,0), 1.1 C1}
+P	2000	false	T0: store 0 ‖ T1: send(1,1); send(0,1)
+G	2000	{0.0 W0[init], 1.0 S(1,1), 1.1 S(0,1)}
+P	3000	false	T0: send(0,0) ‖ T1: send(1,1); recvB(1){1:done}
+G	3000	{0.0 S(0,0), 1.0 S(1,1), 1.1 R[1.0]}
+P	4000	false	T0: send(1,0) ‖ T1: load{0:done, 1:error}
+G	4000	{0.0 S(1,0), 1.0 L[init]}
+P	5000	false	T0: load{0:done, 1:done} ‖ T1: load{0:done, 1:send(1,1)}
+G	5000	{0.0 L[init], 1.0 L[init]}
+P	6000	false	T0: recvB(0){0:done} ‖ T1: load{0:done, 1:recvNB(0){⊥:done, 0:done}}
+G	6000	{1.0 L[init]}
+P	7000	false	T0: recvNB(*){⊥:done, 0:done, 1:done} ‖ T1: load{0:error, 1:error}
+G	7000	{0.0 R[bot], 1.0 L[init], 1.1 E}
+P	8000	false	T0: recvNB(1){⊥:done, 1:done} ‖ T1: load{0:send(0,0), 1:send(0,0)}
+G	8000	{0.0 R[bot], 1.0 L[init], 1.1 S(0,0)}
+P	9000	false	T0: store 0; load{0:done, 1:done} ‖ T1: send(1,1)
+G	9000	{0.0 W0[init], 0.1 L[0.0], 1.0 S(1,1)}
+P	10000	false	T0: send(1,0); store 1 ‖ T1: send(0,0)
+G	10000	{0.0 S(1,0), 0.1 W1[init], 1.0 S(0,0)}
+P	11000	false	T0: load{0:send(1,1), 1:done} ‖ T1: error
+G	11000	{0.0 L[init], 0.1 S(1,1), 1.0 E}
+P	12000	false	T0: recvB(*){0:recvNB(*){⊥:done, 0:done, 1:done}, 1:done} ‖ T1: choose{0:done, 1:done}
+G	12000	{1.0 C0}
+G	12000	{1.0 C1}
+P	13000	false	T0: recvNB(*){⊥:done, 0:error, 1:error} ‖ T1: recvNB(*){⊥:done, 0:done, 1:done}
+G	13000	{0.0 R[bot], 1.0 R[bot]}
+P	14000	false	T0: recvNB(*){⊥:send(1,1), 0:send(1,1), 1:done} ‖ T1: recvB(*){0:done, 1:done}
+G	14000	{0.0 R[bot], 0.1 S(1,1), 1.0 R[0.1]}
+P	15000	false	T0: recvNB(0){⊥:send(0,0), 0:send(0,0)} ‖ T1: send(1,0)
+G	15000	{0.0 R[bot], 0.1 S(0,0), 1.0 S(1,0)}
+P	16000	false	T0: recvNB(1){⊥:recvB(0){0:done}, 1:done} ‖ T1: store 1
+G	16000	{0.0 R[bot], 1.0 W1[init]}
+P	17000	false	T0: choose{0:choose{0:done, 1:done}, 1:choose{0:done, 1:done}} ‖ T1: block
+G	17000	{0.0 C0, 0.1 C0, 1.0 B}
+G	17000	{0.0 C0, 0.1 C1, 1.0 B}
+G	17000	{0.0 C1, 0.1 C0, 1.0 B}
+G	17000	{0.0 C1, 0.1 C1, 1.0 B}
+P	18000	false	T0: done ‖ T1: block ‖ T2: recvNB(*){⊥:send(1,1), 0:done, 1:done}
+G	18000	{1.0 B, 2.0 R[bot], 2.1 S(1,1)}
+P	19000	false	T0: done ‖ T1: store 0 ‖ T2: load{0:send(2,1), 1:done}
+G	19000	{1.0 W0[init], 2.0 L[init], 2.1 S(2,1)}
+G	19000	{1.0 W0[init], 2.0 L[1.0], 2.1 S(2,1)}
+P	20000	false	T0: done ‖ T1: send(0,0) ‖ T2: send(2,0)
+G	20000	{1.0 S(0,0), 2.0 S(2,0)}
+P	21000	false	T0: done ‖ T1: send(0,1) ‖ T2: recvNB(*){⊥:recvB(1){1:done}, 0:done, 1:recvB(1){1:done}}
+G	21000	{1.0 S(0,1), 2.0 R[bot]}
+P	22000	false	T0: done ‖ T1: send(1,1) ‖ T2: recvB(*){0:done, 1:send(1,1)}
+G	22000	{1.0 S(1,1)}
+P	23000	false	T0: done ‖ T1: send(2,1) ‖ T2: store 0; recvNB(0){⊥:done, 0:done}
+G	23000	{1.0 S(2,1), 2.0 W0[init], 2.1 R[bot]}
+P	24000	false	T0: done ‖ T1: load{0:done, 1:done} ‖ T2: recvNB(0){⊥:done, 0:send(1,0)}
+G	24000	{1.0 L[init], 2.0 R[bot]}
+P	25000	false	T0: done ‖ T1: recvB(0){0:done} ‖ T2: recvB(*){0:send(1,1), 1:done}
+G	25000	{}
+P	26000	false	T0: done ‖ T1: recvNB(*){⊥:done, 0:done, 1:done} ‖ T2: send(0,0); send(0,0)
+G	26000	{1.0 R[bot], 2.0 S(0,0), 2.1 S(0,0)}
+P	27000	false	T0: done ‖ T1: recvNB(0){⊥:done, 0:done} ‖ T2: recvNB(0){⊥:send(1,0), 0:send(1,0)}
+G	27000	{1.0 R[bot], 2.0 R[bot], 2.1 S(1,0)}
+G	27000	{1.0 R[2.1], 2.0 R[bot], 2.1 S(1,0)}
+P	28000	false	T0: done ‖ T1: choose{0:done, 1:done} ‖ T2: recvB(0){0:store 1}
+G	28000	{1.0 C0}
+G	28000	{1.0 C1}
+P	29000	false	T0: done ‖ T1: store 1; choose{0:done, 1:done} ‖ T2: recvB(1){1:done}
+G	29000	{1.0 W1[init], 1.1 C0}
+G	29000	{1.0 W1[init], 1.1 C1}
+P	30000	false	T0: done ‖ T1: send(1,0); recvNB(1){⊥:done, 1:done} ‖ T2: send(1,0)
+G	30000	{1.0 S(1,0), 1.1 R[bot], 2.0 S(1,0)}
+P	31000	false	T0: done ‖ T1: send(2,1); recvNB(0){⊥:done, 0:done} ‖ T2: done
+G	31000	{1.0 S(2,1), 1.1 R[bot]}
+P	32000	false	T0: done ‖ T1: load{0:recvNB(0){⊥:done, 0:done}, 1:recvNB(0){⊥:done, 0:done}} ‖ T2: recvB(*){0:done, 1:done}
+G	32000	{1.0 L[init], 1.1 R[bot]}
+P	33000	false	T0: done ‖ T1: recvB(*){0:recvNB(0){⊥:done, 0:done}, 1:done} ‖ T2: send(0,0)
+G	33000	{2.0 S(0,0)}
+P	34000	false	T0: done ‖ T1: recvNB(*){⊥:done, 0:done, 1:load{0:done, 1:done}} ‖ T2: recvNB(1){⊥:done, 1:done}
+G	34000	{1.0 R[bot], 2.0 R[bot]}
+P	35000	false	T0: done ‖ T1: recvNB(*){⊥:store 0, 0:done, 1:store 0} ‖ T2: send(2,1)
+G	35000	{1.0 R[bot], 1.1 W0[init], 2.0 S(2,1)}
+P	36000	false	T0: done ‖ T1: recvNB(*){⊥:recvNB(0){⊥:done, 0:done}, 0:recvNB(0){⊥:done, 0:done}, 1:done} ‖ T2: store 0
+G	36000	{1.0 R[bot], 1.1 R[bot], 2.0 W0[init]}
+P	37000	false	T0: done ‖ T1: recvNB(0){⊥:recvB(0){0:done}, 0:done} ‖ T2: recvNB(*){⊥:done, 0:done, 1:done}
+G	37000	{1.0 R[bot], 2.0 R[bot]}
+P	38000	false	T0: done ‖ T1: recvNB(1){⊥:recvB(*){0:done, 1:done}, 1:recvB(*){0:done, 1:done}} ‖ T2: send(1,1)
+G	38000	{1.0 R[bot], 1.1 R[2.0], 2.0 S(1,1)}
+G	38000	{1.0 R[2.0], 2.0 S(1,1)}
+P	39000	false	T0: done ‖ T1: choose{0:recvB(*){0:done, 1:done}, 1:done} ‖ T2: block
+G	39000	{1.0 C0, 2.0 B}
+G	39000	{1.0 C1, 2.0 B}
+P	40000	false	T0: block ‖ T1: send(1,1) ‖ T2: send(1,0)
+G	40000	{0.0 B, 1.0 S(1,1), 2.0 S(1,0)}
+P	41000	false	T0: error ‖ T1: done ‖ T2: recvB(*){0:done, 1:send(0,1)}
+G	41000	{0.0 E}
+P	42000	false	T0: error ‖ T1: recvB(1){1:recvNB(0){⊥:done, 0:done}} ‖ T2: done
+G	42000	{0.0 E}
+P	43000	false	T0: store 0 ‖ T1: send(1,0) ‖ T2: done
+G	43000	{0.0 W0[init], 1.0 S(1,0)}
+P	44000	false	T0: store 1 ‖ T1: done ‖ T2: load{0:send(1,1), 1:send(1,1)}
+G	44000	{0.0 W1[init], 2.0 L[init], 2.1 S(1,1)}
+G	44000	{0.0 W1[init], 2.0 L[0.0], 2.1 S(1,1)}
+P	45000	false	T0: store 1 ‖ T1: recvB(0){0:send(1,1)} ‖ T2: done
+G	45000	{0.0 W1[init]}
+P	46000	false	T0: send(0,0) ‖ T1: send(0,0) ‖ T2: recvB(*){0:done, 1:done}
+G	46000	{0.0 S(0,0), 1.0 S(0,0)}
+P	47000	false	T0: send(0,1) ‖ T1: done ‖ T2: load{0:done, 1:send(1,1)}
+G	47000	{0.0 S(0,1), 2.0 L[init]}
+P	48000	false	T0: send(0,1) ‖ T1: recvB(*){0:send(2,0), 1:send(2,0)} ‖ T2: done
+G	48000	{0.0 S(0,1)}
+P	49000	false	T0: send(1,0) ‖ T1: store 1 ‖ T2: send(0,0)
+G	49000	{0.0 S(1,0), 1.0 W1[init], 2.0 S(0,0)}
+P	50000	false	T0: send(1,1) ‖ T1: done ‖ T2: send(2,0); choose{0:done, 1:done}
+G	50000	{0.0 S(1,1), 2.0 S(2,0), 2.1 C0}
+G	50000	{0.0 S(1,1), 2.0 S(2,0), 2.1 C1}
+P	51000	false	T0: send(1,1) ‖ T1: recvB(*){0:done, 1:send(2,1)} ‖ T2: done
+G	51000	{0.0 S(1,1), 1.0 R[0.0], 1.1 S(2,1)}
+P	52000	false	T0: send(2,0) ‖ T1: error ‖ T2: recvNB(1){⊥:done, 1:done}
+G	52000	{0.0 S(2,0), 1.0 E, 2.0 R[bot]}
+P	53000	false	T0: send(2,1) ‖ T1: done ‖ T2: send(1,1); send(2,1)
+G	53000	{0.0 S(2,1), 2.0 S(1,1), 2.1 S(2,1)}
+P	54000	false	T0: send(2,1) ‖ T1: load{0:send(2,1), 1:send(2,1)} ‖ T2: done
+G	54000	{0.0 S(2,1), 1.0 L[init], 1.1 S(2,1)}
+P	55000	false	T0: load{0:done, 1:done} ‖ T1: block ‖ T2: send(2,1)
+G	55000	{0.0 L[init], 1.0 B, 2.0 S(2,1)}
+P	56000	false	T0: recvB(*){0:done, 1:done} ‖ T1: done ‖ T2: send(1,0); error
+G	56000	{2.0 S(1,0), 2.1 E}
+P	57000	false	T0: recvB(*){0:done, 1:done} ‖ T1: load{0:done, 1:recvB(*){0:done, 1:done}} ‖ T2: done
+G	57000	{1.0 L[init]}
+P	58000	false	T0: recvB(0){0:done} ‖ T1: done ‖ T2: choose{0:load{0:done, 1:done}, 1:done}
+G	58000	{2.0 C0, 2.1 L[init]}
+G	58000	{2.0 C1}
+P	59000	false	T0: recvB(1){1:done} ‖ T1: done ‖ T2: send(0,0); recvB(*){0:done, 1:done}
+G	59000	{2.0 S(0,0)}
+P	60000	false	T0: recvB(1){1:done} ‖ T1: send(2,1); store 1 ‖ T2: done
+G	60000	{1.0 S(2,1), 1.1 W1[init]}
+P	61000	false	T0: recvNB(*){⊥:done, 0:done, 1:done} ‖ T1: done ‖ T2: choose{0:done, 1:recvB(0){0:done}}
+G	61000	{0.0 R[bot], 2.0 C0}
+G	61000	{0.0 R[bot], 2.0 C1}
+P	62000	false	T0: recvNB(0){⊥:done, 0:done} ‖ T1: done ‖ T2: store 1; store 1
+G	62000	{0.0 R[bot], 2.0 W1[init], 2.1 W1[2.0]}
+P	63000	false	T0: recvNB(0){⊥:done, 0:done} ‖ T1: send(1,1); recvB(1){1:done} ‖ T2: done
+G	63000	{0.0 R[bot], 1.0 S(1,1), 1.1 R[1.0]}
+P	64000	false	T0: recvNB(1){⊥:done, 1:done} ‖ T1: done ‖ T2: recvNB(1){⊥:recvB(*){0:done, 1:done}, 1:done}
+G	64000	{0.0 R[bot], 2.0 R[bot]}
+P	65000	false	T0: choose{0:done, 1:done} ‖ T1: done ‖ T2: recvB(1){1:done}
+G	65000	{0.0 C0}
+G	65000	{0.0 C1}
+P	66000	false	T0: choose{0:done, 1:done} ‖ T1: send(1,0); send(0,1) ‖ T2: done
+G	66000	{0.0 C0, 1.0 S(1,0), 1.1 S(0,1)}
+G	66000	{0.0 C1, 1.0 S(1,0), 1.1 S(0,1)}
+P	67000	false	T0: store 0; recvB(1){1:done} ‖ T1: error ‖ T2: done
+G	67000	{0.0 W0[init], 1.0 E}
+P	68000	false	T0: send(0,0); send(0,0) ‖ T1: store 0 ‖ T2: done
+G	68000	{0.0 S(0,0), 0.1 S(0,0), 1.0 W0[init]}
+P	69000	false	T0: send(0,1); recvB(1){1:done} ‖ T1: store 1 ‖ T2: done
+G	69000	{0.0 S(0,1), 0.1 R[0.0], 1.0 W1[init]}
+P	70000	false	T0: send(1,1); send(0,0) ‖ T1: send(0,0) ‖ T2: done
+G	70000	{0.0 S(1,1), 0.1 S(0,0), 1.0 S(0,0)}
+P	71000	false	T0: send(2,0); recvB(1){1:done} ‖ T1: send(0,1) ‖ T2: done
+G	71000	{0.0 S(2,0), 0.1 R[1.0], 1.0 S(0,1)}
+P	72000	false	T0: load{0:done, 1:send(0,0)} ‖ T1: send(1,0) ‖ T2: done
+G	72000	{0.0 L[init], 1.0 S(1,0)}
+P	73000	false	T0: load{0:send(1,0), 1:send(1,0)} ‖ T1: send(1,1) ‖ T2: done
+G	73000	{0.0 L[init], 0.1 S(1,0), 1.0 S(1,1)}
+P	74000	false	T0: recvB(*){0:done, 1:send(0,0)} ‖ T1: send(2,0) ‖ T2: done
+G	74000	{1.0 S(2,0)}
+P	75000	false	T0: recvB(*){0:send(1,0), 1:send(1,0)} ‖ T1: send(2,1) ‖ T2: done
+G	75000	{1.0 S(2,1)}
+P	76000	false	T0: recvB(0){0:send(0,0)} ‖ T1: load{0:done, 1:done} ‖ T2: done
+G	76000	{1.0 L[init]}
+P	77000	false	T0: recvB(1){1:recvB(1){1:done}} ‖ T1: recvB(*){0:done, 1:done} ‖ T2: done
+G	77000	{}
+P	78000	false	T0: recvNB(*){⊥:done, 0:store 0, 1:done} ‖ T1: recvB(0){0:done} ‖ T2: done
+G	78000	{0.0 R[bot]}
+P	79000	false	T0: recvNB(*){⊥:done, 0:recvNB(0){⊥:done, 0:done}, 1:recvNB(0){⊥:done, 0:done}} ‖ T1: recvB(1){1:done} ‖ T2: done
+G	79000	{0.0 R[bot]}
+P	80000	false	T0: recvNB(*){⊥:send(0,1), 0:send(0,1), 1:done} ‖ T1: recvNB(*){⊥:done, 0:done, 1:done} ‖ T2: done
+G	80000	{0.0 R[bot], 0.1 S(0,1), 1.0 R[bot]}
+P	81000	false	T0: recvNB(*){⊥:recvB(0){0:done}, 0:done, 1:recvB(0){0:done}} ‖ T1: recvNB(0){⊥:done, 0:done} ‖ T2: done
+G	81000	{0.0 R[bot], 1.0 R[bot]}
+P	82000	false	T0: recvNB(0){⊥:done, 0:send(0,0)} ‖ T1: recvNB(1){⊥:done, 1:done} ‖ T2: done
+G	82000	{0.0 R[bot], 1.0 R[bot]}
+P	83000	false	T0: recvNB(0){⊥:send(1,0), 0:send(1,0)} ‖ T1: choose{0:done, 1:done} ‖ T2: done
+G	83000	{0.0 R[bot], 0.1 S(1,0), 1.0 C0}
+G	83000	{0.0 R[bot], 0.1 S(1,0), 1.0 C1}
+P	84000	false	T0: recvNB(1){⊥:done, 1:send(0,1)} ‖ T1: done ‖ T2: done
+G	84000	{0.0 R[bot]}
+P	85000	false	T0: recvNB(1){⊥:send(1,1), 1:done} ‖ T1: done ‖ T2: block
+G	85000	{0.0 R[bot], 0.1 S(1,1), 2.0 B}
+P	86000	false	T0: choose{0:done, 1:send(0,1)} ‖ T1: done ‖ T2: error
+G	86000	{0.0 C0, 2.0 E}
+G	86000	{0.0 C1, 0.1 S(0,1), 2.0 E}
+P	87000	false	T0: choose{0:send(1,1), 1:done} ‖ T1: done ‖ T2: store 0
+G	87000	{0.0 C0, 0.1 S(1,1), 2.0 W0[init]}
+G	87000	{0.0 C1, 2.0 W0[init]}

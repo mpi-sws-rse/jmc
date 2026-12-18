@@ -88,4 +88,47 @@ class SharedMemorySplitTest {
         evidence.forEach(e -> System.out.println("SMSPLIT " + e));
         assertTrue(resplit > 0, "no run re-split");
     }
+    /**
+     * The outcomes themselves, not only their number: for each witness (K8 aside, whose failed check fails the probe's
+     * sequential run) and SB3, the multiset of outcome digests ({@code TypedGraphEncoding.outcome}, with the blocked
+     * flag) of the sequential run equals that of the split run taken over all its segments, at K = 1 with (tau, D) in
+     * {(0, 1), (0, 3), (1, 3)} and the reversed order at (0, 3). The probe ({@code J8Step0Probe}) runs each in its own
+     * JVM with {@code -Djmc.must.memory=true}; each sequential digest is distinct (no graph twice).
+     */
+    @Test
+    void outcomeDigestsEqualSequential() throws Exception {
+        String[][] combos = {{"SEQUENTIAL", "0", "1"}, {"SEQUENTIAL", "0", "3"}, {"SEQUENTIAL", "1", "3"},
+            {"REVERSED", "0", "3"}};
+        int split = 0;
+        List<String> bad = new ArrayList<>();
+        for (String[] r : ROWS) {
+            if (r[0].equals("K8")) {
+                continue;
+            }
+            String spec = FIX + r[0];
+            J8Step0Test.Run seq = J8Step0Test.probeWith(MEMORY, "seq", spec, "count");
+            List<String> s = new ArrayList<>(seq.outs());
+            s.sort(null);
+            if (new java.util.TreeSet<>(s).size() != s.size()) {
+                bad.add(r[0] + ": a sequential graph twice");
+            }
+            for (String[] c : combos) {
+                J8Step0Test.Run d = J8Step0Test.probeWith(MEMORY, "split", spec, "count", "1", c[0], "-", c[1], c[2]);
+                List<String> o = new ArrayList<>();
+                for (J8Step0Test.Seg g : d.segs()) {
+                    o.addAll(g.outcomes());
+                }
+                o.sort(null);
+                if (d.segs().size() > 1) {
+                    split++;
+                }
+                if (!o.equals(s)) {
+                    bad.add(r[0] + " " + String.join(",", c) + ": " + o.size() + " outcomes, sequential " + s.size());
+                }
+            }
+            System.out.println("SMDIGESTS " + r[0] + " " + s.size() + " outcomes");
+        }
+        assertEquals(List.of(), bad);
+        assertTrue(split > 0, "no run split");
+    }
 }

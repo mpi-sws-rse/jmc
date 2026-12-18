@@ -288,8 +288,12 @@ class SharedMemoryWitnessTest {
         return e(th(k.tid()), (int) k.idx());
     }
 
-    /** The signature of a finished graph, with the processes whose check failed. */
-    static String signature(Graph g, Set<Long> failed) {
+    /**
+     * The signature of a finished graph, with the processes whose check failed and those blocked at a failed assume
+     * (a {@code block} of the term). A Block of a process waiting at a receive with nothing to read is no event of the
+     * explorer (it adds nothing for a pending receive) and is left out.
+     */
+    static String signature(Graph g, Set<Long> failed, Set<Long> assumed) {
         List<String> out = new ArrayList<>();
         for (Map.Entry<Long, List<Graph.Node>> e : g.tasks().entrySet()) {
             if (e.getKey() == 1L) {
@@ -318,7 +322,9 @@ class SharedMemoryWitnessTest {
                 } else if (n.label instanceof MpLabel.Nondet nd) {
                     out.add(ch(t, i, nd.chosen()));
                 } else if (n.label instanceof MpLabel.Block) {
-                    out.add(bl(t, i));
+                    if (assumed.contains(e.getKey())) {
+                        out.add(bl(t, i));
+                    }
                 } else {
                     out.add(t + "." + i + " ?" + n.label);
                 }
@@ -341,9 +347,12 @@ class SharedMemoryWitnessTest {
     static final class Recorder extends MustStrategy {
         final List<String> signatures = new ArrayList<>();
         final List<String> problems = new ArrayList<>();
+        /** Per finished graph, its events in insertion order, in the explorer's notation. */
+        final List<String> orders = new ArrayList<>();
         private final Field graphField;
         private final Field assertedField;
         private final Field activeField;
+        private final Field assumeField;
 
         Recorder() throws ReflectiveOperationException {
             super(1L, REPORT);
@@ -353,7 +362,10 @@ class SharedMemoryWitnessTest {
             assertedField.setAccessible(true);
             activeField = MustStrategy.class.getDeclaredField("active");
             activeField.setAccessible(true);
+            assumeField = MustStrategy.class.getDeclaredField("assumeTasks");
+            assumeField.setAccessible(true);
             setAssertionsAsErr(true);
+            revisitLog = new ArrayList<>();
         }
 
         @Override
@@ -363,7 +375,7 @@ class SharedMemoryWitnessTest {
                 @SuppressWarnings("unchecked")
                 Map<Long, String> asserted = (Map<Long, String>) assertedField.get(this);
                 // The checker's reset after the run's end finds no iteration running (and the last graph still set).
-                if (g != null && g.size() > 0 && activeField.getBoolean(this)) {
+                if (g != null && activeField.getBoolean(this)) {
                     ExecutionGraph eg = g.toExecutionGraph();
                     MpConsistency.check(eg).ifPresent(v -> problems.add(iteration + ": inconsistent: " + v));
                     for (Graph.Node x : g.nodesByStamp()) {
@@ -373,13 +385,39 @@ class SharedMemoryWitnessTest {
                             }
                         }
                     }
-                    signatures.add(signature(g, new TreeSet<>(asserted.keySet())));
+                    @SuppressWarnings("unchecked")
+                    Set<Long> assumed = (Set<Long>) assumeField.get(this);
+                    signatures.add(signature(g, new TreeSet<>(asserted.keySet()), new TreeSet<>(assumed)));
+                    List<String> order = new ArrayList<>();
+                    for (Graph.Node n : g.nodesByStamp()) {
+                        if (n.key.tid() != 1L) {
+                            order.add(src(n.key));
+                        }
+                    }
+                    orders.add(String.join(" ", order));
                 }
             } catch (ReflectiveOperationException | RuntimeException e) {
                 problems.add(iteration + ": observer: " + e);
             }
             super.resetIteration(iteration);
         }
+    }
+
+    /** The last run's recorder (for the revisit and order assertions). */
+    static Recorder last;
+
+    /** The guard-passing revisits of the last run, as {@code r by e [deleted]} in the explorer's notation, sorted. */
+    static List<String> revisits() {
+        List<String> out = new ArrayList<>();
+        for (List<EventKey> l : last.revisitLog) {
+            List<String> d = new ArrayList<>();
+            for (EventKey k : l.subList(2, l.size())) {
+                d.add(src(k));
+            }
+            out.add(src(l.get(0)) + " by " + src(l.get(1)) + " " + d);
+        }
+        out.sort(null);
+        return out;
     }
 
     /** Runs a program under must with shared memory; returns what failed, or {@code null}. */
@@ -405,6 +443,7 @@ class SharedMemoryWitnessTest {
                 System.setProperty("jmc.must.memory", old);
             }
         }
+        last = s;
         Set<String> seen = new TreeSet<>(s.signatures);
         System.out.println("SMWITNESS " + name + " graphs=" + seen.size() + " iterations=" + s.iterations()
                 + " complete=" + s.distinctCompleteGraphs() + " blocked=" + s.distinctBlockedGraphs()
@@ -589,6 +628,47 @@ class SharedMemoryWitnessTest {
         holds("K12", PROGRAMS.get("K12"), Set.of(
                 sig(st(0, 0, 1, ini()), st(1, 0, 0, e(0, 0))),
                 sig(st(0, 0, 1, e(1, 0)), st(1, 0, 0, ini()))));
+    }
+
+    // ---------------------------------------------------------------- revisits and insertion orders (Witness.lean)
+
+    /**
+     * The guard-passing revisits {@code (r by e, D)} of K1-K12 under thread order T0, T1, T2 and the least tie, as
+     * the explorer's {@code rvIs} guards of Mixed/Witness.lean pin them (a multiset; K4 has one revisit twice), and
+     * the insertion orders the file pins: K3's run reading init holds 1.0, 2.0, 2.1, 0.0, 0.1 (T0 deferred), K7's
+     * only run is 1.0, 0.0, 1.1 (a usable receive of a lower thread runs first).
+     */
+    @Test
+    void revisitsAndInsertionOrders_asTheExplorer() throws Exception {
+        Map<String, List<String>> rv = new java.util.LinkedHashMap<>();
+        rv.put("K1", List.of("0.0 by 2.0 [0.1, 1.0]"));
+        rv.put("K2", List.of("0.0 by 2.0 [0.1, 1.0]"));
+        rv.put("K3", List.of("1.0 by 2.0 []"));
+        rv.put("K4", List.of("0.0 by 1.1 []", "0.0 by 1.1 []", "1.0 by 2.0 [1.1]"));
+        rv.put("K6", List.of("1.0 by 2.0 []"));
+        rv.put("K8", List.of("0.0 by 1.0 []"));
+        rv.put("K10", List.of("0.0 by 1.0 []"));
+        for (String k : List.of("K5", "K7", "K9", "K11", "K12")) {
+            rv.put(k, List.of());
+        }
+        List<String> bad = new ArrayList<>();
+        Map<String, List<String>> ordersOf = new HashMap<>();
+        for (Map.Entry<String, List<String>> e : rv.entrySet()) {
+            verify(e.getKey() + "-rv", PROGRAMS.get(e.getKey()), Set.of());
+            List<String> got = revisits();
+            System.out.println("SMREVISITS " + e.getKey() + " " + got + " orders " + last.orders);
+            if (!got.equals(e.getValue())) {
+                bad.add(e.getKey() + ": revisits " + got + " != " + e.getValue());
+            }
+            ordersOf.put(e.getKey(), new ArrayList<>(last.orders));
+        }
+        if (!ordersOf.get("K3").contains("1.0 2.0 2.1 0.0 0.1")) {
+            bad.add("K3: orders " + ordersOf.get("K3") + " lack 1.0 2.0 2.1 0.0 0.1");
+        }
+        if (!ordersOf.get("K7").equals(List.of("1.0 0.0 1.1"))) {
+            bad.add("K7: orders " + ordersOf.get("K7") + " != [1.0 0.0 1.1]");
+        }
+        assertEquals(List.of(), bad);
     }
 
     // ---------------------------------------------------------------- W1-W5 (Mixed/Proof/M0Corr.lean), hand-derived
