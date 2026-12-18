@@ -2,7 +2,7 @@ package org.mpi_sws.jmc.mp.events;
 
 /**
  * The label {@code l ∈ Lab} of a Must execution-graph event (Definition 3.1): a send, a receive,
- * a nondeterministic choice, a block, or an error.
+ * a nondeterministic choice, a block, or an error; with shared memory also a read or a write of a location.
  *
  * <p>Labels are pure values. A receive label records its model and blocking attribute
  * {@code β ∈ {b, nb}} but not its predicate: the predicate is behaviour, not identity, and two
@@ -128,4 +128,78 @@ public sealed interface MpLabel {
      * @param message the failure message
      */
     record Error(String message) implements MpLabel {}
+
+    /**
+     * {@code R(x)}: a read of the shared location {@code x}. Its source (the initial value or a write of
+     * {@code x}) is part of the graph, not of the label.
+     *
+     * @param location the location's name
+     */
+    record Read(String location) implements MpLabel {
+        public Read {
+            java.util.Objects.requireNonNull(location, "location");
+        }
+    }
+
+    /**
+     * {@code W(x, v)}: a write of {@code v} to the shared location {@code x}.
+     *
+     * <p>The value is kept as a rendering, so that the label stays a pure value: a boxed primitive, a string, an
+     * enum constant or {@code null} by its value ({@link #render}), any other object by its class only. Two writes
+     * of different objects of one class to one location have equal labels.
+     *
+     * @param location the location's name
+     * @param value the rendering of the written value
+     */
+    record Write(String location, String value) implements MpLabel {
+        public Write {
+            java.util.Objects.requireNonNull(location, "location");
+            java.util.Objects.requireNonNull(value, "value");
+        }
+
+        /**
+         * The rendering of a written value: {@code N} for {@code null}; a type letter, a colon and the value for a
+         * boxed primitive ({@code Z B C S I J F D}), a string ({@code T}) or an enum constant ({@code E}, with its
+         * class); {@code O:} and the class name for any other object.
+         *
+         * @param v the value, boxed if primitive
+         * @return its rendering
+         */
+        public static String render(Object v) {
+            if (v == null) {
+                return "N";
+            }
+            if (v instanceof Boolean) {
+                return "Z:" + v;
+            }
+            if (v instanceof Byte) {
+                return "B:" + v;
+            }
+            if (v instanceof Character) {
+                return "C:" + (int) (Character) v;
+            }
+            if (v instanceof Short) {
+                return "S:" + v;
+            }
+            if (v instanceof Integer) {
+                return "I:" + v;
+            }
+            if (v instanceof Long) {
+                return "J:" + v;
+            }
+            if (v instanceof Float) {
+                return "F:" + Float.floatToRawIntBits((Float) v);
+            }
+            if (v instanceof Double) {
+                return "D:" + Double.doubleToRawLongBits((Double) v);
+            }
+            if (v instanceof String str) {
+                return "T:" + str;
+            }
+            if (v instanceof Enum<?> e) {
+                return "E:" + e.getDeclaringClass().getName() + "." + e.name();
+            }
+            return "O:" + v.getClass().getName();
+        }
+    }
 }

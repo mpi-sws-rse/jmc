@@ -34,6 +34,12 @@ import java.util.function.Predicate;
  * <p>Spawn and join edges ({@link Node#hbIn}) are part of porf: a node's prefix includes them,
  * and {@link #toExecutionGraph()} emits them as {@code hb} edges.
  *
+ * <p><b>Shared memory.</b> A read's source is held in the same fields as a receive's: {@link Node#rf} is the write
+ * it reads and {@link Node#bottom} says that it reads the initial value of its location. Memory reads-from is part
+ * of porf ({@code porf = (po ∪ rf ∪ mrf)⁺}), so the clocks include it; a write may be read by several reads, and
+ * {@link #readerOf} holds receives only. The coherence order of each location's writes is kept in {@link #co}
+ * (the initial value implicitly first); it is not part of porf.
+ *
  * <p><b>Prefixes as vector clocks.</b> A node's prefix is po-downward-closed (each source enters
  * with its own prefix, which holds its po predecessor), so it is stored as a clock: per thread
  * slot ({@link Slots}), the largest po index in the prefix, −1 for none. The clock is computed
@@ -178,6 +184,20 @@ final class Graph {
             return label instanceof MpLabel.Send;
         }
 
+        boolean isRead() {
+            return label instanceof MpLabel.Read;
+        }
+
+        boolean isWrite() {
+            return label instanceof MpLabel.Write;
+        }
+
+        /** The location of a read or a write, else {@code null}. */
+        String location() {
+            return label instanceof MpLabel.Read r ? r.location()
+                    : label instanceof MpLabel.Write w ? w.location() : null;
+        }
+
         boolean isBlockingRecv() {
             return label instanceof MpLabel.Recv r && r.blocking();
         }
@@ -192,8 +212,10 @@ final class Graph {
     private final TreeMap<Long, List<Node>> tasks = new TreeMap<>();
     /** All nodes by stamp, i.e. in insertion order. */
     private final TreeMap<Integer, Node> byStamp = new TreeMap<>();
-    /** For each send that is read, the receive reading it. */
+    /** For each send that is read, the receive reading it (receives only; a write's readers are not kept). */
     private final Map<EventKey, EventKey> readerOf = new HashMap<>();
+    /** Per location, its writes in coherence order (the initial value implicitly first). */
+    private final TreeMap<String, List<EventKey>> co = new TreeMap<>();
     /** The stamp the next appended node gets; it never decreases along a graph's lineage. */
     private int nextStamp;
     /** The thread slots of this graph's lineage, shared with its copies and restrictions. */
@@ -225,6 +247,7 @@ final class Graph {
             g.tasks.put(e.getKey(), l);
         }
         g.readerOf.putAll(readerOf);
+        co.forEach((x, l) -> g.co.put(x, new ArrayList<>(l)));
         g.nextStamp = nextStamp;
         if (CHECK) {
             g.checkPrefixes("copy");
@@ -261,10 +284,21 @@ final class Graph {
             Node c = n.copy();
             l.add(c);
             g.byStamp.put(c.stamp, c);
-            if (c.rf != null) {
+            if (c.rf != null && c.isRecv()) {
                 g.readerOf.put(c.rf, c.key);
             }
         }
+        co.forEach((x, l) -> {
+            List<EventKey> kept = new ArrayList<>();
+            for (EventKey w : l) {
+                if (keep.contains(w)) {
+                    kept.add(w);
+                }
+            }
+            if (!kept.isEmpty()) {
+                g.co.put(x, kept);
+            }
+        });
         g.nextStamp = nextStamp;
         if (CHECK) {
             g.checkPrefixes("restrictTo");
@@ -359,6 +393,97 @@ final class Graph {
         if (CHECK) {
             checkPrefixes("setBottom " + recv);
         }
+    }
+
+    /**
+     * Points a read at a write of its location and recomputes the read's prefix. Contract: as {@link #setRf}, the
+     * read has no porf successor and the write is in the graph.
+     *
+     * @throws IllegalStateException if the read is porf-before the write (a porf cycle)
+     */
+    void setMrf(EventKey read, EventKey write) {
+        Node r = node(read);
+        if (CHECK) {
+            checkNoSuccessor(r);
+            if (!contains(write)) {
+                throw new IllegalStateException(
+                        "prefix check: mrf target " + read + " reads the absent write " + write);
+            }
+        }
+        if (contains(write) && node(write).inPrefix(read)) {
+            throw new IllegalStateException("porf cycle through " + read);
+        }
+        r.rf = write;
+        r.bottom = false;
+        r.clock = clockOf(r);
+        if (CHECK) {
+            checkPrefixes("setMrf " + read + " <- " + write);
+        }
+    }
+
+    /**
+     * Makes a read read the initial value of its location and recomputes its prefix. Contract: as
+     * {@link #setRf}, the read has no porf successor.
+     */
+    void setInit(EventKey read) {
+        Node r = node(read);
+        if (CHECK) {
+            checkNoSuccessor(r);
+        }
+        r.rf = null;
+        r.bottom = true;
+        r.clock = clockOf(r);
+        if (CHECK) {
+            checkPrefixes("setInit " + read);
+        }
+    }
+
+    /**
+     * Places a write of the graph in the coherence order of its location: after {@code position} writes of the
+     * location (0 = immediately after the initial value). The write is first taken out of the list if it is there.
+     *
+     * @param write the write
+     * @param position its index in the list without it, from 0 to the list's size
+     * @throws IndexOutOfBoundsException if the position is outside the list
+     */
+    void placeCo(EventKey write, int position) {
+        String x = node(write).location();
+        List<EventKey> l = co.computeIfAbsent(x, k -> new ArrayList<>());
+        l.remove(write);
+        l.add(position, write);
+    }
+
+    /** The writes to a location in coherence order (empty if none); a read-only view. */
+    List<EventKey> co(String location) {
+        return Collections.unmodifiableList(co.getOrDefault(location, List.of()));
+    }
+
+    /** The coherence lists by location; a read-only view of the lists. */
+    SortedMap<String, List<EventKey>> coLists() {
+        TreeMap<String, List<EventKey>> out = new TreeMap<>();
+        co.forEach((x, l) -> out.put(x, Collections.unmodifiableList(l)));
+        return Collections.unmodifiableSortedMap(out);
+    }
+
+    /** The reads of the graph that read the write {@code w}. */
+    List<EventKey> readersOfWrite(EventKey w) {
+        List<EventKey> out = new ArrayList<>();
+        for (Node n : byStamp.values()) {
+            if (n.isRead() && w.equals(n.rf)) {
+                out.add(n.key);
+            }
+        }
+        return out;
+    }
+
+    /** Whether the graph has a read or a write. */
+    boolean hasMemory() {
+        for (Node n : byStamp.values()) {
+            if (n.isRead() || n.isWrite()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -564,6 +689,12 @@ final class Graph {
                 } else if (n.bottom) {
                     b.readsBottom(n.key);
                 }
+            } else if (n.isRead()) {
+                if (n.rf != null && contains(n.rf)) {
+                    b.readsFromWrite(n.key, n.rf);
+                } else if (n.bottom) {
+                    b.readsInit(n.key);
+                }
             }
             for (EventKey h : n.hbIn) {
                 if (contains(h)) {
@@ -571,6 +702,7 @@ final class Graph {
                 }
             }
         }
+        co.forEach(b::co);
         ExecutionGraph eg = b.build();
         if (CHECK) {
             for (Node x : byStamp.values()) {

@@ -18,16 +18,23 @@ import java.util.SortedSet;
  *
  * <p>Identity is: per thread, the sequence of labels (a {@link MpLabel.Nondet} records the value
  * taken, so a different choice is a different graph); the reads-from map; the set of receives
- * reading {@code ⊥}; and the spawn/join edges. It excludes the insertion order and every receive
- * predicate ({@link GraphEvent}).
+ * reading {@code ⊥}; the spawn/join edges; and, with shared memory, the memory reads-from, the reads of
+ * initial values and the coherence order per location (all empty without memory events). It excludes the
+ * insertion order and every receive predicate ({@link GraphEvent}).
  *
  * @param labels per thread id, the labels in program order
  * @param rf receive → send
  * @param bottoms receives reading {@code ⊥}
  * @param hb spawn/join edges
+ * @param mrf read → write
+ * @param initReads reads of the initial value
+ * @param co per location, its writes in coherence order
  */
 public record GraphCanon(
         SortedMap<Long, List<MpLabel>> labels,
         SortedMap<EventKey, EventKey> rf,
         SortedSet<EventKey> bottoms,
-        SortedSet<ExecutionGraph.Edge> hb) {}
+        SortedSet<ExecutionGraph.Edge> hb,
+        SortedMap<EventKey, EventKey> mrf,
+        SortedSet<EventKey> initReads,
+        SortedMap<String, List<EventKey>> co) {}
