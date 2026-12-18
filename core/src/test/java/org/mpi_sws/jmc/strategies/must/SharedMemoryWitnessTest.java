@@ -863,6 +863,63 @@ class SharedMemoryWitnessTest {
         assertTrue(bad != null && bad.contains("must supports shared memory with asyn messages only"), bad);
     }
 
+    /**
+     * A receive guard that throws while a held send is processed on the scheduler thread (the send's revisit of a
+     * non-blocking receive evaluates it) fails the run naming the receiver, and does not hang it.
+     */
+    @Test
+    void guardThrowingDuringAHeldSendsRevisit_failsNamingTheReceiver() throws Exception {
+        String bad = verify("guard-throws", () -> {
+            MpProcess.Pending pa = MpProcess.create("a");
+            Tid ta = pa.tid();
+            MpProcess.Handle a = pa.start(() -> Channel.tryRecv(ASYN, m -> {
+                if (m instanceof V v && v.v() == 7) {
+                    throw new IllegalStateException("guard refuses 7");
+                }
+                return true;
+            }));
+            MpProcess.Handle b = MpProcess.spawn("b", () -> Channel.send(ASYN, ta, new V(7)));
+            a.await();
+            b.await();
+        }, Set.of());
+        assertTrue(bad != null && bad.contains("the receive guard of process m/0") && bad.contains("guard refuses 7"),
+                bad);
+    }
+
+    /**
+     * A held event whose processing is refused (a p2p send in an execution with shared memory) stops the execution:
+     * its process does not run on past it.
+     */
+    @Test
+    void refusedHeldEvent_stopsItsProcess() throws Exception {
+        boolean[] ranOn = new boolean[1];
+        String bad = verify("refused-held", () -> {
+            Loc x = new Loc("x", 0);
+            MpProcess.Pending pa = MpProcess.create("a");
+            Tid ta = pa.tid();
+            MpProcess.Handle a = pa.start(() -> {
+                x.write(1);
+                Channel.send(CommunicationModel.P2P, ta, new V(1));
+                ranOn[0] = true;
+            });
+            a.await();
+        }, Set.of());
+        assertTrue(bad != null && bad.contains("must supports shared memory with asyn messages only"), bad);
+        assertTrue(!ranOn[0], "the process ran on past its refused event");
+    }
+
+    /** An iteration that ends while a process holds an event (main did not await it) fails. */
+    @Test
+    void iterationEndingWithAHeldEvent_fails() throws Exception {
+        String bad = verify("held-at-end", () -> {
+            Loc x = new Loc("x", 0);
+            MpProcess.spawn("a", () -> x.write(Nondet.chooseIndex(2)));
+            MpProcess.Handle b = MpProcess.spawn("b", () -> { });
+            b.await();
+        }, Set.of());
+        assertTrue(bad != null && (bad.contains("held events") || bad.contains("still")), bad);
+    }
+
     /** Without the memory switch, the test API's events are not part of the search: one graph, no memory event. */
     @Test
     void memoryOff_noMemoryEvents() throws Exception {

@@ -744,6 +744,9 @@ public class MustStrategy extends TrackActiveTasksStrategy
             if (!errorRecorded && problem == null) {
                 if (!parked.isEmpty()) {
                     problem = "iteration ended with parked tasks " + parked.keySet();
+                } else if (!deferred.isEmpty()) {
+                    problem = "iteration ended with held events of processes " + deferred.keySet()
+                            + " (a process had raised an event that never ran: main returned without awaiting it)";
                 } else if (unconsumedGuide() != null) {
                     problem = "replay drift: " + unconsumedGuide();
                 } else {
@@ -2219,7 +2222,7 @@ public class MustStrategy extends TrackActiveTasksStrategy
             if (!(r.label instanceof MpLabel.Recv rl) || r.key.tid() != sl.dst().raw() || rl.model() != sl.model()) {
                 continue;
             }
-            if (r == s || !r.guard.test(sl.value()) || s.inPrefix(r.key)) {
+            if (r == s || !guardOf(r).test(sl.value()) || s.inPrefix(r.key)) {
                 continue;
             }
             candidates.add(r);
@@ -2311,7 +2314,7 @@ public class MustStrategy extends TrackActiveTasksStrategy
             return reader == null || !previous.contains(reader);
         }
         MpLabel.Recv r = (MpLabel.Recv) e.label;
-        List<EventKey> options = deliverable(graph, e.key.tid(), r.model(), e.guard, previous, e.key);
+        List<EventKey> options = deliverable(graph, e.key.tid(), r.model(), guardOf(e), previous, e.key);
         return !options.isEmpty() && options.get(0).equals(e.rf);
     }
 
@@ -2449,8 +2452,9 @@ public class MustStrategy extends TrackActiveTasksStrategy
     }
 
     /**
-     * Processes a held free event on the scheduler thread. A fault is delivered to its process; a receive guard is
-     * evaluated through {@link #tagged}, as for a re-issued receive.
+     * Processes a held free event on the scheduler thread. Receive guards are evaluated tagged ({@link #tagged},
+     * {@link #guardOf}); any fault (a refusal, a guard's throw, naming the receiver) is recorded and stops the
+     * execution, so that no process runs on past an event whose fault it would not see; the iteration then fails.
      *
      * @return the choice resuming the process, or {@code null} if processing parked it
      */
@@ -2468,9 +2472,18 @@ public class MustStrategy extends TrackActiveTasksStrategy
                 default -> throw new IllegalStateException("held event " + ev.getType());
             }
         } catch (HaltExecutionException e) {
-            return SchedulingChoice.task(rt, new MpFaultValue("must: " + fault));
+            // The fault is recorded; the execution stops here, since the held event's caller (a send, a read, a write)
+            // would not unwrap a delivered fault and would run on.
+            return SchedulingChoice.blockExecution();
         } catch (GuardThrew g) {
-            return guardFault(t, g.getCause());
+            long receiver = g.receiver >= 0 ? g.receiver : t;
+            fail("the receive guard of process " + nameOfId.get(receiver) + " (task " + runtimeOfStable.get(receiver)
+                    + ") threw " + g.getCause() + "; a guard must not throw or call the JMC API",
+                    MpFailureKind.PROCESS);
+            return SchedulingChoice.blockExecution();
+        } catch (RuntimeException e) {
+            fail("processing a held event of process " + nameOfId.get(t) + " failed: " + e);
+            return SchedulingChoice.blockExecution();
         } finally {
             processingDeferred = false;
         }
@@ -2629,9 +2642,38 @@ public class MustStrategy extends TrackActiveTasksStrategy
 
     /** A throw of a receive guard, tagged by {@link #tagged} to tell it from the strategy's own throws. */
     private static final class GuardThrew extends RuntimeException {
+        /** The receiving process (stable id) whose guard threw, or -1 if the caller knows it. */
+        final long receiver;
+
         GuardThrew(Throwable cause) {
-            super(cause);
+            this(cause, -1);
         }
+
+        GuardThrew(Throwable cause, long receiver) {
+            super(cause);
+            this.receiver = receiver;
+        }
+    }
+
+    /**
+     * The guard of a receive node, as evaluated by a revisit: on the scheduler thread (a held event being processed)
+     * any throw is wrapped in {@link GuardThrew} naming the receiver.
+     */
+    private Predicate<MpMessage> guardOf(Graph.Node r) {
+        if (!processingDeferred) {
+            return r.guard;
+        }
+        Predicate<MpMessage> g = r.guard;
+        long receiver = r.key.tid();
+        return m -> {
+            try {
+                return g.test(m);
+            } catch (GuardThrew t) {
+                throw t;
+            } catch (Throwable t) {
+                throw new GuardThrew(t, receiver);
+            }
+        };
     }
 
     /** {@code guard}, with any throw of its evaluation (an {@code Error} too) wrapped in {@link GuardThrew}. */
