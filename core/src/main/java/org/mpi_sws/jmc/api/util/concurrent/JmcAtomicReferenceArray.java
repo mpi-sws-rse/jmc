@@ -1,5 +1,7 @@
 package org.mpi_sws.jmc.api.util.concurrent;
 
+import org.mpi_sws.jmc.runtime.JmcRuntimeUtils;
+
 /**
  * A redefinition of the {@link java.util.concurrent.atomic.AtomicReferenceArray} class. This class
  * provides an array of references that can be atomically updated. It uses a {@link
@@ -25,6 +27,13 @@ public class JmcAtomicReferenceArray<V> {
      * @param length the array length
      */
     public JmcAtomicReferenceArray(int length) {
+        if (JmcRuntimeUtils.readValuesEnabled()) {
+            // With this option the strategy supplies the value of every read and needs the
+            // elements as volatile locations. This class only serializes its operations by a
+            // lock, which orders more operations than an atomic array does.
+            throw new UnsupportedOperationException(
+                    "JmcAtomicReferenceArray is not supported with the agent option readValues");
+        }
         // TODO: No initial write here.
         array = (V[]) new Object[length];
         lock = new JmcReentrantLock();
