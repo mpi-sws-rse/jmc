@@ -445,6 +445,15 @@ final class JmtExecution {
         return n;
     }
 
+    /**
+     * Whether the action with this key has been added and happens before the next event of the
+     * task.
+     */
+    boolean precedesNext(Long task, ActionKey key) {
+        Integer event = eventOf.get(key);
+        return event != null && past(task).get(event);
+    }
+
     /** Whether the action with this key has been added. */
     boolean has(ActionKey key) {
         return eventOf.containsKey(key);

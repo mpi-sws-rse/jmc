@@ -13,7 +13,7 @@ import org.mpi_sws.jmc.annotations.JmcExpectExecutions;
  * <p>The programs and their expected verdicts are those of the litmus suite of jMT (Panneke and
  * Wehrheim), directory {@code jcstress-java5}, written as Java methods: a location is a field, volatile if
  * the litmus test accesses it in volatile mode; a thread is a started and joined thread; a register
- * of the condition is an array element, which is not instrumented. Each method asserts that the
+ * of the condition is an array element, read after the threads are joined. Each method asserts that the
  * outcome of the litmus test does not occur. For an allowed outcome the assertion failure is
  * expected; for a forbidden one the method also expects the number of executions the Java memory
  * model allows for the program (JLS §17.4.8), computed by an exhaustive search for justifications.

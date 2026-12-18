@@ -75,8 +75,9 @@ import java.util.function.UnaryOperator;
  * volatile field. An operation of an atomic object that reads the value and writes it is
  * one action, an update; a compare-and-set that does not see the expected value is a read.
  * {@code tryLock}, wait and notify, futures, executors and message passing are
- * rejected with {@link JmcUnsupportedEventException}. Array elements are not instrumented and
- * keep the values in memory. Every started thread has to be joined before the test method
+ * rejected with {@link JmcUnsupportedEventException}. An element of an array is a
+ * non-volatile location, for accesses in instrumented code; an array that was written in an
+ * earlier run keeps those values. Every started thread has to be joined before the test method
  * returns. A pinned read of a field of reference type can only take the object written in
  * the current run: its task waits until the write has been executed. If the write cannot be
  * executed while the task waits, the run is abandoned and counted ({@link #unsupportedPins}).
@@ -548,7 +549,11 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
                 // An extension: the read may become unjustified by reading a write of the
                 // base execution with the value it has there.
                 for (ActionKey w : request.base.writes) {
-                    if (w.kind == ActionKey.Kind.WRITE && w.location.equals(key.location)) {
+                    // A write that already happens before this read cannot be the source of
+                    // an unjustified read: the end of the run would reject the pin.
+                    if (w.kind == ActionKey.Kind.WRITE
+                            && w.location.equals(key.location)
+                            && !execution.precedesNext(task, w)) {
                         RunRequest.Pin pin =
                                 new RunRequest.Pin(
                                         w,

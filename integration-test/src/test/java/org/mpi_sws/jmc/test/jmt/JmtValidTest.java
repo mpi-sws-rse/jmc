@@ -14,8 +14,8 @@ import org.mpi_sws.jmc.annotations.JmcExpectExecutions;
  * memory model allows (JLS §17.4.8) and the values read in them.
  *
  * <p>The expected numbers are those of an exhaustive search for justifications on the same
- * programs. The values read are stored in array elements, which are not instrumented, so that
- * the programs have no further shared accesses.
+ * programs. The values read are stored in array elements; their accesses are ordered by
+ * happens-before and add no execution.
  *
  * <p>Run with the task {@code testReadValues}; the strategy needs the agent option {@code
  * readValues}.

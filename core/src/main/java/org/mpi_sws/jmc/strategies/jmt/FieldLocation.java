@@ -1,10 +1,15 @@
 package org.mpi_sws.jmc.strategies.jmt;
 
+import org.mpi_sws.jmc.runtime.JmcArrays;
+
+import java.lang.reflect.Array;
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
 
 /**
- * A shared memory location: an instance field of an object, or a static field of a class.
+ * A shared memory location: an instance field of an object, a static field of a class, or an
+ * element of an array. For an element the object is the array, the owner is {@link
+ * JmcArrays#OWNER} and the name is the index; an element is never volatile.
  *
  * <p>Two locations are equal if they name the same field of the same object (compared by
  * identity) or the same static field. The location also knows whether the field is declared
@@ -37,7 +42,15 @@ final class FieldLocation {
 
     /** The name of the field, qualified by the class that declares it. */
     String fieldName() {
+        if (isElement()) {
+            return "[" + name + "]";
+        }
         return owner.replace('/', '.') + "." + name;
+    }
+
+    /** Whether the location is an element of an array. */
+    private boolean isElement() {
+        return owner.equals(JmcArrays.OWNER);
     }
 
     /** Whether the field is static. */
@@ -53,6 +66,9 @@ final class FieldLocation {
      * stands for an atomic object (the value of an atomic object is a volatile field).
      */
     boolean isVolatile() {
+        if (isElement()) {
+            return false;
+        }
         return owner.startsWith(ATOMIC) && name.equals("value")
                 || Modifier.isVolatile(field().getModifiers());
     }
@@ -63,6 +79,9 @@ final class FieldLocation {
      * @return the value, boxed if the field has a primitive type
      */
     Object load() {
+        if (isElement()) {
+            return Array.get(instance, Integer.parseInt(name));
+        }
         try {
             return field().get(instance);
         } catch (IllegalAccessException e) {
@@ -144,6 +163,9 @@ final class FieldLocation {
 
     @Override
     public String toString() {
+        if (isElement()) {
+            return "array element " + name;
+        }
         return owner.replace('/', '.') + "." + name + (instance == null ? " (static)" : "");
     }
 }
