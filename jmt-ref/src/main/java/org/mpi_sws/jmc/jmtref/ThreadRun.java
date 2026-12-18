@@ -65,7 +65,28 @@ public final class ThreadRun {
   final int[] wr;
   final Map<String, Integer> regs;
 
+  /** The run is finished. */
+  static final int FINISHED = 0;
+
+  /** The run ends before a block of the monitor {@link #stopAt}. */
+  static final int AT_LOCK = 1;
+
+  /** The run ends before a join of the thread {@link #stopAt}. */
+  static final int AT_JOIN = 2;
+
+  /** How the run ends: {@link #FINISHED}, {@link #AT_LOCK} or {@link #AT_JOIN}. */
+  final int stop;
+
+  /** The monitor or thread of the command the run ends before, if it is not finished. */
+  final int stopAt;
+
   private ThreadRun(List<int[]> events, Map<String, Integer> regs) {
+    this(events, regs, FINISHED, -1);
+  }
+
+  private ThreadRun(List<int[]> events, Map<String, Integer> regs, int stop, int stopAt) {
+    this.stop = stop;
+    this.stopAt = stopAt;
     int n = events.size();
     typ = new int[n];
     loc = new int[n];
@@ -106,16 +127,57 @@ public final class ThreadRun {
    *     not started
    */
   static List<ThreadRun> enumerate(List<Stmt> body, int[][] answers, int omega, boolean started) {
+    return enumerate(body, answers, omega, started, false);
+  }
+
+  /**
+   * As {@link #enumerate(List, int[][], int, boolean)}. With {@code blocked} the runs that end
+   * before a block of a monitor the thread is not inside, or before a join, are enumerated too
+   * (see {@link #stop}); whether the thread cannot go on there is decided when the runs of the
+   * threads are combined.
+   */
+  static List<ThreadRun> enumerate(
+      List<Stmt> body, int[][] answers, int omega, boolean started, boolean blocked) {
     List<ThreadRun> out = new ArrayList<>();
     List<int[]> events = new ArrayList<>();
     if (started) {
       events.add(new int[] {B, -1, 0, 0});
     }
-    step(new Cont(body, 0, null), new HashMap<>(), events, answers, omega, started, out);
+    step(new Cont(body, 0, null), new HashMap<>(), events, answers, omega, started, blocked, out);
     return out;
   }
 
   private record Cont(List<Stmt> body, int idx, Cont next) {}
+
+  /** The number of blocks of a monitor a thread is inside after the given events. */
+  private static int depth(List<int[]> events, int monitor) {
+    int depth = 0;
+    for (int[] e : events) {
+      if (e[1] == monitor) {
+        depth += e[0] == LOCK ? 1 : e[0] == UNLOCK ? -1 : 0;
+      }
+    }
+    return depth;
+  }
+
+  /** The monitors a thread is inside a block of at the end of this run, as a bit mask. */
+  long held() {
+    long held = 0;
+    int[] depth = new int[64];
+    for (int i = 0; i < typ.length; i++) {
+      if (typ[i] == LOCK) {
+        depth[loc[i]]++;
+      } else if (typ[i] == UNLOCK) {
+        depth[loc[i]]--;
+      }
+    }
+    for (int m = 0; m < 64; m++) {
+      if (depth[m] > 0) {
+        held |= 1L << m;
+      }
+    }
+    return held;
+  }
 
   private static void step(
       Cont cont,
@@ -124,6 +186,7 @@ public final class ThreadRun {
       int[][] answers,
       int omega,
       boolean started,
+      boolean blocked,
       List<ThreadRun> out) {
     Cont c = cont;
     Expr.Env lookup = (tid, reg) -> env.getOrDefault(reg, 0);
@@ -163,31 +226,32 @@ public final class ThreadRun {
         if (!seen) {
           throw new IllegalArgumentException("thread " + j.thread() + " is joined, not started");
         }
+        if (blocked) {
+          out.add(new ThreadRun(events, new HashMap<>(env), AT_JOIN, j.thread()));
+        }
         events.add(new int[] {J, j.thread(), 0, 0});
         c = rest;
       } else if (s instanceof Stmt.If f) {
         boolean taken = f.cond().eval(lookup, omega) != 0;
         c = new Cont(taken ? f.thenBranch() : f.elseBranch(), 0, rest);
       } else if (s instanceof Stmt.Sync y) {
+        if (blocked && depth(events, y.monitor()) == 0) {
+          out.add(new ThreadRun(events, new HashMap<>(env), AT_LOCK, y.monitor()));
+        }
         events.add(new int[] {LOCK, y.monitor(), 0, 0});
         c = new Cont(y.body(), 0, new Cont(List.of(new Stmt.Unlock(y.monitor())), 0, rest));
       } else if (s instanceof Stmt.Try y) {
         // Both outcomes are enumerated; whether an outcome is possible is decided when the runs
         // of the threads are combined. A thread inside a block of the monitor cannot fail.
-        int depth = 0;
-        for (int[] e : events) {
-          if (e[1] == y.monitor()) {
-            depth += e[0] == LOCK ? 1 : e[0] == UNLOCK ? -1 : 0;
-          }
-        }
+        int depth = depth(events, y.monitor());
         List<int[]> locked = new ArrayList<>(events);
         locked.add(new int[] {LOCK, y.monitor(), 0, 0});
         Cont body = new Cont(y.body(), 0, new Cont(List.of(new Stmt.Unlock(y.monitor())), 0, rest));
-        step(body, new HashMap<>(env), locked, answers, omega, started, out);
+        step(body, new HashMap<>(env), locked, answers, omega, started, blocked, out);
         if (depth == 0) {
           List<int[]> failed = new ArrayList<>(events);
           failed.add(new int[] {FAIL, y.monitor(), 0, 0});
-          step(new Cont(y.otherwise(), 0, rest), new HashMap<>(env), failed, answers, omega, started, out);
+          step(new Cont(y.otherwise(), 0, rest), new HashMap<>(env), failed, answers, omega, started, blocked, out);
         }
         return;
       } else if (s instanceof Stmt.Unlock y) {
@@ -199,7 +263,7 @@ public final class ThreadRun {
           List<int[]> events2 = new ArrayList<>(events);
           env2.put(l.reg(), v);
           events2.add(new int[] {R, l.loc(), v, 0});
-          step(rest, env2, events2, answers, omega, started, out);
+          step(rest, env2, events2, answers, omega, started, blocked, out);
         }
         return;
       } else if (s instanceof Stmt.Cax x) {
@@ -214,7 +278,7 @@ public final class ThreadRun {
           } else {
             events2.add(new int[] {R, x.loc(), v, 0});
           }
-          step(rest, env2, events2, answers, omega, started, out);
+          step(rest, env2, events2, answers, omega, started, blocked, out);
         }
         return;
       } else {

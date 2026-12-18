@@ -82,6 +82,9 @@ public final class Executions {
    */
   private int[] outerOf;
 
+  /** Whether executions with threads that end before a command are enumerated. */
+  private boolean blocked;
+
   private Executions(Program program, int omega, Map<String, Integer> keys) {
     this.keys = keys;
     this.program = program;
@@ -108,7 +111,25 @@ public final class Executions {
    * executions of the same program can use the same numbers.
    */
   static List<Exec> enumerate(Program program, int omega, Map<String, Integer> keys) {
+    return enumerate(program, omega, keys, false);
+  }
+
+  /**
+   * As {@link #enumerate(Program, int)}. With {@code blocked} the executions in which threads
+   * end before a command they cannot execute are enumerated too. A thread ends there if it
+   * stands before a block of a monitor that another thread is inside at its end, or before the
+   * join of a thread that is not finished; every other thread is finished. Such a thread has no
+   * event for that command and, if it is started by another thread, no last-action event. A
+   * block without unlock event is the last block of its monitor in the synchronization order.
+   */
+  public static List<Exec> enumerate(Program program, int omega, boolean blocked) {
+    return enumerate(program, omega, new HashMap<>(), blocked);
+  }
+
+  static List<Exec> enumerate(
+      Program program, int omega, Map<String, Integer> keys, boolean blocked) {
     Executions e = new Executions(program, omega, keys);
+    e.blocked = blocked;
     e.computeRuns();
     e.join();
     return e.all;
@@ -142,7 +163,8 @@ public final class Executions {
         written.add(s);
       }
       for (int t = 0; t < threads; t++) {
-        List<ThreadRun> rs = ThreadRun.enumerate(program.threads().get(t), answers, omega, parent[t] >= 0);
+        List<ThreadRun> rs =
+            ThreadRun.enumerate(program.threads().get(t), answers, omega, parent[t] >= 0, blocked);
         current.add(rs);
         for (ThreadRun r : rs) {
           for (int i = 0; i < r.size(); i++) {
@@ -296,6 +318,36 @@ public final class Executions {
     return Long.MIN_VALUE;
   }
 
+  /**
+   * Whether no thread of a combination of runs can go on: a run that ends before a block needs
+   * another run that ends inside a block of that monitor, a run that ends before a join needs
+   * an unfinished run of the joined thread, and a join event needs a finished run of the joined
+   * thread.
+   */
+  private boolean terminal(ThreadRun[] rs) {
+    for (int t = 0; t < threads; t++) {
+      ThreadRun r = rs[t];
+      for (int i = 0; i < r.size(); i++) {
+        if (r.typ[i] == ThreadRun.J && rs[r.loc[i]].stop != ThreadRun.FINISHED) {
+          return false;
+        }
+      }
+      if (r.stop == ThreadRun.AT_JOIN && rs[r.stopAt].stop == ThreadRun.FINISHED) {
+        return false;
+      }
+      if (r.stop == ThreadRun.AT_LOCK) {
+        boolean held = false;
+        for (int u = 0; u < threads; u++) {
+          held |= u != t && (rs[u].held() & (1L << r.stopAt)) != 0;
+        }
+        if (!held) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
   /** Expands one combination of runs into all its consistent executions. */
   private void expand(int[] chosen) {
     ThreadRun[] rs = new ThreadRun[threads];
@@ -306,6 +358,9 @@ public final class Executions {
     }
     if (n > 63) {
       throw new IllegalArgumentException("more than 63 events in one execution");
+    }
+    if (!terminal(rs)) {
+      return;
     }
     int[] tid = new int[n];
     int[] typ = new int[n];
@@ -321,6 +376,7 @@ public final class Executions {
     List<List<Integer>> allByThread = new ArrayList<>();
     boolean attempts = false;
     unlockOf = new int[n];
+    Arrays.fill(unlockOf, -1);
     outerOf = new int[n];
     for (int t = 0; t < threads; t++) {
       List<Integer> sync = new ArrayList<>();
@@ -426,6 +482,8 @@ public final class Executions {
     List<int[]> orders = new ArrayList<>();
     for (int[] order : all) {
       long[] rel = epo.clone();
+      // A block without unlock event has no later block of its monitor.
+      boolean ok = true;
       for (int i = 0; i < order.length; i++) {
         if (i + 1 < order.length) {
           rel[order[i]] |= 1L << order[i + 1];
@@ -433,7 +491,11 @@ public final class Executions {
         for (int j = i + 1; j < order.length; j++) {
           if (typ[order[i]] == ThreadRun.LOCK && typ[order[j]] == ThreadRun.LOCK
               && loc[order[i]] == loc[order[j]]) {
-            rel[unlockOf[order[i]]] |= 1L << order[j];
+            if (unlockOf[order[i]] < 0) {
+              ok = false;
+            } else {
+              rel[unlockOf[order[i]]] |= 1L << order[j];
+            }
           }
         }
       }
@@ -444,7 +506,6 @@ public final class Executions {
           }
         }
       }
-      boolean ok = true;
       for (int x = 0; x < n; x++) {
         ok &= (rel[x] & (1L << x)) == 0;
       }
