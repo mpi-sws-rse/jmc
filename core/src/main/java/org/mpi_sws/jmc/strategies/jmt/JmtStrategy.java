@@ -70,9 +70,12 @@ import java.util.function.UnaryOperator;
  * {@code synchronized} methods and blocks and the blocking {@code lock} and {@code unlock} of
  * a lock. The lock of a monitor is ordered with the accesses to volatile fields; the unlock of
  * a monitor happens before every later lock of it. A lock of a monitor by the task that holds
- * it, and the matching unlock, are events too; this lock is not ordered. A run that cannot go on because tasks wait for
- * monitors is a deadlock: it is reported as an error if no read of the run is pinned, and
- * otherwise dropped and counted ({@link #blockedRuns}). The value of an atomic object is a
+ * it, and the matching unlock, are events too; this lock is not ordered. A run that cannot go
+ * on because every task that has not finished waits for a monitor or at a join gives an
+ * execution like every other run: the waiting tasks have no event for the lock or the join
+ * they wait at. Such an execution can be a stage in the justification of another execution.
+ * If it is valid, it is a deadlock and reported as an error, unless the strategy was created
+ * to count such executions. The value of an atomic object is a
  * volatile field. An operation of an atomic object that reads the value and writes it is
  * one action, an update; a compare-and-set that does not see the expected value is a read.
  * {@code tryLock} without a timeout locks the monitor if no other task holds it and fails
@@ -183,6 +186,19 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
     /** The number of runs with pinned reads dropped because tasks waited for monitors. */
     private int blockedRuns;
 
+    /** Whether a valid execution in which tasks wait without end is reported as an error. */
+    private final boolean deadlockIsError;
+
+    /** Whether the current run has ended with tasks that wait without end. */
+    private boolean blocked;
+
+    /** The error of a valid execution in which tasks wait without end. */
+    static final class Deadlock extends RuntimeException {
+        Deadlock() {
+            super("Deadlock: every task that has not finished waits for a monitor or at a join");
+        }
+    }
+
     /** The tasks started by another task; the main task is not among them. */
     private final Set<Long> startedByAnother = new HashSet<>();
 
@@ -216,9 +232,22 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
      *     that happens before it are explored
      */
     public JmtStrategy(boolean wellBehavedOnly) {
+        this(wellBehavedOnly, true);
+    }
+
+    /**
+     * Creates the strategy.
+     *
+     * @param wellBehavedOnly whether only the executions in which every read reads a write
+     *     that happens before it are explored
+     * @param deadlockIsError whether a valid execution in which tasks wait without end is
+     *     reported as an error; otherwise it is counted like every other valid execution
+     */
+    public JmtStrategy(boolean wellBehavedOnly, boolean deadlockIsError) {
         // Without the tracker of locks: this strategy decides itself which task gets a monitor.
         super(List.of(new TrackTasks(), new TrackStaticInit(), new TrackExecutors()));
         this.wellBehavedOnly = wellBehavedOnly;
+        this.deadlockIsError = deadlockIsError;
     }
 
     @Override
@@ -256,6 +285,7 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
         staticsWritten.clear();
         chosenPins = 0;
         abandoned = false;
+        blocked = false;
         deferred = null;
         result = null;
         running = true;
@@ -312,7 +342,14 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
             while (!(assertion instanceof AssertionError) && assertion.getCause() != null) {
                 assertion = assertion.getCause();
             }
-            end = new Message(null, null, "Assertion error: " + assertion.getMessage(), e.getCause());
+            end =
+                    assertion instanceof Deadlock
+                            ? new Message(null, null, assertion.getMessage(), null)
+                            : new Message(
+                                    null,
+                                    null,
+                                    "Assertion error: " + assertion.getMessage(),
+                                    e.getCause());
         } catch (InterruptedException e) {
             return;
         } catch (RuntimeException e) {
@@ -347,6 +384,10 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
                     task.getValue() == Status.FINISHED
                             || deferred != null && !startedByAnother.contains(task.getKey());
         }
+        if (blocked) {
+            // No task can go on: the events of the run are an execution.
+            finished = true;
+        }
         if (!abandoned && failure == null && !finished) {
             // The run is over although a task has not finished: its execution is incomplete.
             failure =
@@ -358,7 +399,8 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
             if (e != null
                     && execution.pinnedReads() == request.pins.size() + chosenPins
                     && (request.base == null || chosenPins > 0)) {
-                e.setFailure(deferred);
+                e.setFailure(
+                        deferred != null || !blocked || !deadlockIsError ? deferred : new Deadlock());
                 result = e;
                 wellBehavedExecutions++;
             }
@@ -748,6 +790,11 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
                 // Every access that could be next has to follow a committed access of the
                 // base that this run cannot perform: the run is not an extension.
                 abandoned = true;
+                return SchedulingChoice.blockExecution();
+            }
+            if (atHeldMonitor && !wellBehavedOnly) {
+                // Every task that has not finished waits for a monitor or at a join.
+                blocked = true;
                 return SchedulingChoice.blockExecution();
             }
             if (atHeldMonitor) {
