@@ -2479,13 +2479,13 @@ public class MustStrategy extends TrackActiveTasksStrategy
         } catch (GuardThrew g) {
             long receiver = g.receiver >= 0 ? g.receiver : t;
             fail("the receive guard of process " + nameOfId.get(receiver) + " (task " + runtimeOfStable.get(receiver)
-                    + ") threw " + g.getCause() + "; a guard must not throw or call the JMC API",
+                    + ") threw " + describe(g.getCause()) + "; a guard must not throw or call the JMC API",
                     MpFailureKind.PROCESS);
             return SchedulingChoice.blockExecution();
         } catch (Throwable e) {
             // Anything else, an Error too (a payload nested deeply enough to overflow the scheduler's stack): the
             // scheduler thread must not die with the processes suspended.
-            fail("processing a held event of process " + nameOfId.get(t) + " failed: " + e);
+            fail("processing a held event of process " + nameOfId.get(t) + " failed: " + describe(e));
             return SchedulingChoice.blockExecution();
         } finally {
             processingDeferred = false;
@@ -2634,7 +2634,7 @@ public class MustStrategy extends TrackActiveTasksStrategy
                 return guard.test(m);
             } catch (Throwable t) {
                 fail("the receive guard of process " + nameOfId.get(receiver) + " (task "
-                        + runtimeOfStable.get(receiver) + ") threw " + t
+                        + runtimeOfStable.get(receiver) + ") threw " + describe(t)
                         + "; a guard must not throw or call the JMC API", MpFailureKind.PROCESS);
                 throw t;
             } finally {
@@ -2653,8 +2653,18 @@ public class MustStrategy extends TrackActiveTasksStrategy
         }
 
         GuardThrew(Throwable cause, long receiver) {
-            super(cause);
+            // Not super(cause): that would call the cause's toString(), which the program may override to throw.
+            super(null, cause, false, false);
             this.receiver = receiver;
+        }
+    }
+
+    /** A throwable's text for a diagnostic: its {@code toString()}, or its class name if that throws. */
+    private static String describe(Throwable t) {
+        try {
+            return String.valueOf(t);
+        } catch (Throwable x) {
+            return t.getClass().getName() + " (whose toString() threw)";
         }
     }
 
@@ -2696,7 +2706,8 @@ public class MustStrategy extends TrackActiveTasksStrategy
      */
     private SchedulingChoice<?> guardFault(long task, Throwable thrown) {
         fail("the receive guard of process " + nameOfId.get(task) + " (task " + runtimeOfStable.get(task)
-                + ") threw " + thrown + "; a guard must not throw or call the JMC API", MpFailureKind.PROCESS);
+                + ") threw " + describe(thrown) + "; a guard must not throw or call the JMC API",
+                MpFailureKind.PROCESS);
         return SchedulingChoice.task(runtimeOfStable.get(task), new MpFaultValue("must: " + fault));
     }
 

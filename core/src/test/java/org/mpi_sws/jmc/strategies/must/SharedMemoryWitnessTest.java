@@ -938,6 +938,64 @@ class SharedMemoryWitnessTest {
                 && bad.contains("StackOverflowError"), bad);
     }
 
+    /** An error whose {@code toString()} throws. */
+    static final class BadText extends Error {
+        @Override
+        public String toString() {
+            throw new StackOverflowError("toString");
+        }
+    }
+
+    /** A list whose {@code size()} throws {@link BadText}. */
+    static final class BadList extends java.util.AbstractList<Object> {
+        @Override
+        public Object get(int i) {
+            throw new BadText();
+        }
+
+        @Override
+        public int size() {
+            throw new BadText();
+        }
+    }
+
+    /**
+     * A throw whose text cannot be formatted, while a held send is processed (its payload's list throws {@link
+     * BadText}): the run fails, the diagnostic naming the class.
+     */
+    @Test
+    void unformattableThrowWhileProcessingAHeldEvent_failsTheRun() throws Exception {
+        String bad = verify("held-badtext", () -> {
+            MpProcess.Pending pa = MpProcess.create("a");
+            Tid ta = pa.tid();
+            MpProcess.Handle a = pa.start(() -> Channel.tryRecv(ASYN, m -> false));
+            MpProcess.Handle b = MpProcess.spawn("b", () -> Channel.send(ASYN, ta, new Deep(new BadList())));
+            a.await();
+            b.await();
+        }, Set.of());
+        assertTrue(bad != null && bad.contains("BadText (whose toString() threw)"), bad);
+    }
+
+    /**
+     * A parked receive re-issued on the scheduler thread whose guard throws {@link BadText}: the run fails naming the
+     * receiver and the class.
+     */
+    @Test
+    void unformattableGuardThrowOnReissue_failsTheRun() throws Exception {
+        String bad = verify("reissue-badtext", () -> {
+            MpProcess.Pending pa = MpProcess.create("a");
+            Tid ta = pa.tid();
+            MpProcess.Handle a = pa.start(() -> Channel.recv(ASYN, m -> {
+                throw new BadText();
+            }));
+            MpProcess.Handle b = MpProcess.spawn("b", () -> Channel.send(ASYN, ta, new V(7)));
+            a.await();
+            b.await();
+        }, Set.of());
+        assertTrue(bad != null && bad.contains("the receive guard of process m/0")
+                && bad.contains("BadText (whose toString() threw)"), bad);
+    }
+
     /** An iteration that ends while a process holds an event (main did not await it) fails. */
     @Test
     void iterationEndingWithAHeldEvent_fails() throws Exception {
