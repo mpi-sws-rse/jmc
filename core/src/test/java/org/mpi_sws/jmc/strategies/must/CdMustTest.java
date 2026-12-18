@@ -319,6 +319,43 @@ class CdMustTest {
         };
     }
 
+    /**
+     * Case 9: the unordered pool. Feeder a notes n1 then n2, feeder b notes n3 then n4 (n1 porf n2, n3 porf n4, no
+     * other edge). M receives four times, accepting {n2, n3}, {n1, n4}, {n1, n4}, {n2, n3}. A receive may take any
+     * accepted note with no unread accepted porf-predecessor, so the order 2413 is consistent: n1 does not hold back
+     * n2 at the first receive (rejected there), nor n3 n4 at the second. A per-receiver queue in causal order that a
+     * receive scans for its first accepted note cannot produce 2413. When the first receive takes n2, n1 is queued
+     * ahead of it. If n3 is queued by then, it sits behind n2 (it is accepted there), and n4 behind n3; otherwise n4
+     * arrives after the first receive, behind n1. Either way n1 is ahead of n4 at the second receive, which then takes
+     * n1.
+     */
+    static Runnable crossedPairs(CommunicationModel m, Set<String> seen) {
+        return () -> {
+            MpProcess.Handle mon = MpProcess.spawn("monitor", () -> {
+                StringBuilder order = new StringBuilder();
+                order.append(recvOneOf(m, 2, 3)).append(recvOneOf(m, 1, 4)).append(recvOneOf(m, 1, 4))
+                        .append(recvOneOf(m, 2, 3));
+                seen.add(order.toString());
+            });
+            Tid t = mon.tid();
+            MpProcess.Handle a = MpProcess.spawn("a", () -> {
+                note(m, t, 1);
+                note(m, t, 2);
+            });
+            MpProcess.Handle b = MpProcess.spawn("b", () -> {
+                note(m, t, 3);
+                note(m, t, 4);
+            });
+            a.await();
+            b.await();
+            mon.await();
+        };
+    }
+
+    private static int recvOneOf(CommunicationModel m, int x, int y) {
+        return ((N) Channel.recv(m, v -> v instanceof N n && (n.k() == x || n.k() == y))).k();
+    }
+
     static {
         // 1. CD: once both exist, M's first receive has the options {n1} (n1 porf n2): 12.
         CASES.put("case1-cd", new Case(CdMustTest::twoFeeders, CD, Set.of("12"), false));
@@ -351,6 +388,11 @@ class CdMustTest {
         CASES.put("case8-cd", new Case(CdMustTest::twoNonBlocking, CD, Set.of("⊥⊥", "⊥1", "1⊥", "12"), true));
         CASES.put("case8-p2p", new Case(CdMustTest::twoNonBlocking, P2P,
                 Set.of("⊥⊥", "⊥1", "⊥2", "1⊥", "2⊥", "12", "21"), false));
+        // 9. Each receive rejects the porf-predecessor of the note it may take, so nothing is excluded: 2143, 2413,
+        //    3142, 3412 under both models. 2413 is the order a causally ordered queue cannot produce.
+        CASES.put("case9-cd", new Case(CdMustTest::crossedPairs, CD, Set.of("2143", "2413", "3142", "3412"), false));
+        CASES.put("case9-p2p", new Case(CdMustTest::crossedPairs, P2P, Set.of("2143", "2413", "3142", "3412"),
+                false));
     }
 
     private static void holds(String name) throws ReflectiveOperationException {
@@ -419,6 +461,12 @@ class CdMustTest {
     void case8_twoNonBlocking_nestedRevisit() throws Exception {
         holds("case8-cd");
         holds("case8-p2p");
+    }
+
+    @Test
+    void case9_crossedPairs_unorderedPool() throws Exception {
+        holds("case9-cd");
+        holds("case9-p2p");
     }
 
     @Test
