@@ -34,6 +34,16 @@ import java.util.TreeSet;
  * (then no lock event of another thread lies between the two events of an outermost block of
  * its monitor). An unlock event synchronizes with every later lock event of its monitor.
  *
+ * <p>A lock attempt {@link Stmt.Try} gives a lock event, or a failure event. A combination of
+ * runs with a failure event is expanded from the definition: all total orders on the volatile
+ * accesses, the lock and unlock events of the outermost blocks and the failure events are
+ * enumerated; an order is kept if it contains the program order and the thread edges, no lock
+ * event of a monitor lies between the two events of an outermost block of it, and every failure
+ * event lies between the two events of an outermost block of its monitor in another thread.
+ * The synchronization order of the execution is the kept order without the unlock and failure
+ * events; two kept orders that agree on it give the same execution. A failure event has no
+ * synchronizes-with edge.
+ *
  * <p>The execution is consistent if
  *
  * <ul>
@@ -308,10 +318,13 @@ public final class Executions {
     loc[0] = -1;
     int e = 1;
     List<List<Integer>> syncByThread = new ArrayList<>();
+    List<List<Integer>> allByThread = new ArrayList<>();
+    boolean attempts = false;
     unlockOf = new int[n];
     outerOf = new int[n];
     for (int t = 0; t < threads; t++) {
       List<Integer> sync = new ArrayList<>();
+      List<Integer> ordered = new ArrayList<>();
       int[] depth = new int[64];
       int[] outer = new int[64];
       Map<String, Integer> rank = new HashMap<>();
@@ -331,18 +344,25 @@ public final class Executions {
           if (depth[loc[e]]++ == 0) {
             outer[loc[e]] = e;
             sync.add(e);
+            ordered.add(e);
           }
           outerOf[e] = outer[loc[e]];
         } else if (typ[e] == ThreadRun.UNLOCK) {
           outerOf[e] = outer[loc[e]];
           if (--depth[loc[e]] == 0) {
             unlockOf[outerOf[e]] = e;
+            ordered.add(e);
           }
+        } else if (typ[e] == ThreadRun.FAIL) {
+          attempts = true;
+          ordered.add(e);
         } else if (ThreadRun.isAccess(typ[e]) && program.isVolatile()[loc[e]]) {
           sync.add(e);
+          ordered.add(e);
         }
       }
       syncByThread.add(sync);
+      allByThread.add(ordered);
     }
     long[] po = new long[n];
     for (int x = 0; x < n; x++) {
@@ -432,9 +452,54 @@ public final class Executions {
         orders.add(order);
       }
     }
+    if (attempts) {
+      orders = ordersWithAttempts(allByThread, epo, tid, typ, loc);
+    }
     int[] rf = new int[n];
     Arrays.fill(rf, -1);
     assignSources(1, n, sources, rf, orders, rs, keyOf, tid, typ, loc, rd, wr, po, te);
+  }
+
+  /**
+   * The synchronization orders of a combination of runs with failure events, from the
+   * definition. {@code byThread} holds, per thread, its volatile accesses, the lock and unlock
+   * events of its outermost blocks and its failure events.
+   */
+  private List<int[]> ordersWithAttempts(
+      List<List<Integer>> byThread, long[] epo, int[] tid, int[] typ, int[] loc) {
+    List<int[]> all = new ArrayList<>();
+    linearize(byThread, new int[threads], new ArrayList<>(), all);
+    Map<String, int[]> kept = new java.util.LinkedHashMap<>();
+    for (int[] order : all) {
+      boolean ok = true;
+      for (int i = 0; i < order.length && ok; i++) {
+        for (int j = i + 1; j < order.length; j++) {
+          ok &= (epo[order[j]] & (1L << order[i])) == 0;
+        }
+      }
+      // For each monitor, the thread between the two events of an outermost block of it.
+      int[] holder = new int[64];
+      Arrays.fill(holder, -1);
+      List<Integer> reduced = new ArrayList<>();
+      for (int i = 0; i < order.length && ok; i++) {
+        int e = order[i];
+        if (typ[e] == ThreadRun.LOCK) {
+          ok = holder[loc[e]] < 0;
+          holder[loc[e]] = tid[e];
+          reduced.add(e);
+        } else if (typ[e] == ThreadRun.UNLOCK) {
+          holder[loc[e]] = -1;
+        } else if (typ[e] == ThreadRun.FAIL) {
+          ok = holder[loc[e]] >= 0 && holder[loc[e]] != tid[e];
+        } else {
+          reduced.add(e);
+        }
+      }
+      if (ok) {
+        kept.putIfAbsent(reduced.toString(), reduced.stream().mapToInt(Integer::intValue).toArray());
+      }
+    }
+    return new ArrayList<>(kept.values());
   }
 
   /** Enumerates the interleavings of the per-thread sequences of ordered events. */

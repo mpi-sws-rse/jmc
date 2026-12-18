@@ -38,6 +38,12 @@ public final class ThreadRun {
   /** Event type: the unlock of a monitor; the location field holds the monitor. */
   public static final int UNLOCK = 8;
 
+  /**
+   * Event type: a failed lock attempt; the location field holds the monitor. It has no
+   * synchronizes-with edge.
+   */
+  public static final int FAIL = 9;
+
   /** Whether an event of this type reads a location. */
   static boolean isRead(int typ) {
     return typ == R || typ == U;
@@ -165,6 +171,25 @@ public final class ThreadRun {
       } else if (s instanceof Stmt.Sync y) {
         events.add(new int[] {LOCK, y.monitor(), 0, 0});
         c = new Cont(y.body(), 0, new Cont(List.of(new Stmt.Unlock(y.monitor())), 0, rest));
+      } else if (s instanceof Stmt.Try y) {
+        // Both outcomes are enumerated; whether an outcome is possible is decided when the runs
+        // of the threads are combined. A thread inside a block of the monitor cannot fail.
+        int depth = 0;
+        for (int[] e : events) {
+          if (e[1] == y.monitor()) {
+            depth += e[0] == LOCK ? 1 : e[0] == UNLOCK ? -1 : 0;
+          }
+        }
+        List<int[]> locked = new ArrayList<>(events);
+        locked.add(new int[] {LOCK, y.monitor(), 0, 0});
+        Cont body = new Cont(y.body(), 0, new Cont(List.of(new Stmt.Unlock(y.monitor())), 0, rest));
+        step(body, new HashMap<>(env), locked, answers, omega, started, out);
+        if (depth == 0) {
+          List<int[]> failed = new ArrayList<>(events);
+          failed.add(new int[] {FAIL, y.monitor(), 0, 0});
+          step(new Cont(y.otherwise(), 0, rest), new HashMap<>(env), failed, answers, omega, started, out);
+        }
+        return;
       } else if (s instanceof Stmt.Unlock y) {
         events.add(new int[] {UNLOCK, y.monitor(), 0, 0});
         c = rest;

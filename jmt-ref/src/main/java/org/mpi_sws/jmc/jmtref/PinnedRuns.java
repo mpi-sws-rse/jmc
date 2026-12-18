@@ -434,6 +434,8 @@ final class PinnedRuns {
         }
         addEvent(s, t, ThreadRun.W, w.loc(), 0, w.expr().eval(lookup, omega), -1, false);
         c = rest;
+      } else if (st instanceof Stmt.Try) {
+        throw new UnsupportedOperationException("lock attempt");
       } else {
         boolean cax = st instanceof Stmt.Cax;
         int loc = cax ? ((Stmt.Cax) st).loc() : ((Stmt.Load) st).loc();

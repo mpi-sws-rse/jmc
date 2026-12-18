@@ -44,6 +44,14 @@ public sealed interface Stmt {
   record Sync(int monitor, List<Stmt> body) implements Stmt {}
 
   /**
+   * {@code try(monitor) { body } else { otherwise }}: a lock attempt. If no other thread is
+   * inside a block of the monitor, it emits a lock event, executes the body, and emits an unlock
+   * event, like {@link Sync}. Otherwise it emits a failure event and executes {@code otherwise}.
+   * It never waits. An attempt inside a block of the same monitor of its thread succeeds.
+   */
+  record Try(int monitor, List<Stmt> body, List<Stmt> otherwise) implements Stmt {}
+
+  /**
    * The end of a block of {@code monitor}: emits the unlock event. Not written in programs; a
    * thread executes it after the body of a {@link Sync}.
    */
