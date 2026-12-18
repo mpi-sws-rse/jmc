@@ -35,6 +35,10 @@ public class JmcRuntime {
     /** Logger used to trace runtime setup, task switching, and event handling. */
     private static final Logger LOGGER = LogManager.getLogger(JmcRuntime.class);
 
+    static {
+        Generation.init();
+    }
+
     /**
      * Owns all per-task state (state machine and pausing futures).
      *
@@ -108,11 +112,14 @@ public class JmcRuntime {
     /**
      * Tears down the runtime by clearing the task manager and shutting down the scheduler.
      *
-     * <p>Called once after all iterations are complete.
+     * <p>Called once after all iterations are complete. Moves the {@link Generation} on first, so that
+     * every thread still running or parked for this check is left over before any of them is
+     * released.
      *
      * @param report the report passed to the strategy teardown via the scheduler
      */
     public static void tearDown(JmcModelCheckerReport report) {
+        Generation.advance();
         LOGGER.debug("Tearing down!");
         taskManager.reset();
         scheduler.shutdown(report);
@@ -188,12 +195,15 @@ public class JmcRuntime {
     /**
      * Resets the runtime at the end of an iteration.
      *
-     * <p>Resets the strategy, clears the task manager, and clears the synchronized-method/-block
-     * lock store so the next iteration starts from a clean state.
+     * <p>Moves the {@link Generation} on first, so that every thread still running or parked for this
+     * iteration is left over before any of them is released. Then resets the strategy, clears the
+     * task manager, and clears the synchronized-method/-block lock store so the next iteration starts
+     * from a clean state.
      *
      * @param iteration the iteration number being reset
      */
     public static void resetIteration(int iteration) {
+        Generation.advance();
         scheduler.resetIteration(iteration);
         taskManager.reset();
         JmcRuntimeUtils.clearSyncLocks();
@@ -327,6 +337,7 @@ public class JmcRuntime {
      * @return the current task id
      */
     public static Long currentTask() {
+        Generation.exitIfLeftover();
         Long currentTask = scheduler.currentTask();
         if (currentTask == null) {
             LOGGER.error("No current task.");
@@ -341,6 +352,7 @@ public class JmcRuntime {
      * @param event to be added
      */
     public static void updateEvent(JmcRuntimeEvent event) throws HaltTaskException {
+        Generation.exitIfLeftover();
         LOGGER.debug("Updating event: {}", event);
         try {
             scheduler.updateEvent(event);
@@ -388,5 +400,15 @@ public class JmcRuntime {
         Long newTaskId = taskManager.addNextTask();
         LOGGER.debug("Adding new task {}", newTaskId);
         return newTaskId;
+    }
+
+    /**
+     * Internal testing support, not part of JMC's user API: the task manager of the runtime. No
+     * production code reads it.
+     *
+     * @return the task manager
+     */
+    static TaskManager taskManagerForTest() {
+        return taskManager;
     }
 }

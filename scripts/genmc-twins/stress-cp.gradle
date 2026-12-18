@@ -1,0 +1,17 @@
+// Init script (passed with -I) that only registers a task printing the test runtime class path
+// and the test JVM arguments of :integration-test, for the stress launcher (stress-run.sh).
+// It configures nothing else.
+allprojects { p ->
+    p.afterEvaluate {
+        if (p.path == ':integration-test') {
+            p.tasks.register('printStressCp') {
+                dependsOn 'testClasses', ':agent:agentJar', ':core:jar'
+                doLast {
+                    def t = p.tasks.getByName('test')
+                    println 'STRESS_CP=' + p.sourceSets.test.runtimeClasspath.asPath
+                    t.allJvmArgs.each { println 'STRESS_JVM_ARG=' + it }
+                }
+            }
+        }
+    }
+}

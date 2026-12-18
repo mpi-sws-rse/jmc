@@ -23,6 +23,12 @@ import static org.mpi_sws.jmc.api.JmcObject.handleHashCode;
  * <p>This class provides methods to create and manage JMC runtime events, synchronize method
  * execution, and handle thread join operations. It is primarily used for bytecode instrumentation
  * and is not intended for direct use within the codebase.
+ *
+ * <p>On a leftover thread (see {@link Generation}) the lock entries of the synchronized-method and
+ * -block store, {@link #getSyncLock(Object)} and the static-initializer and static-executor
+ * registrations throw a {@link LeftoverThreadExit} before they touch the store or the registry; the
+ * unlock entries return without effect, so that the instrumented {@code synchronized} handlers rethrow
+ * the exit instead of failing again.
  */
 public class JmcRuntimeUtils {
     /** Logger used to trace utility operations (static-init invocation, executor registration). */
@@ -418,6 +424,7 @@ public class JmcRuntimeUtils {
      * @param instance the instance to lock
      */
     public static void syncMethodLock(Object instance) {
+        Generation.exitIfLeftover();
         syncMethodLocksStore.getLock(handleHashCode(instance)).lock();
     }
 
@@ -429,6 +436,9 @@ public class JmcRuntimeUtils {
      * @param instance the instance to unlock
      */
     public static void syncMethodUnLock(Object instance) {
+        if (Generation.isLeftover()) {
+            return;
+        }
         syncMethodLocksStore.getLock(handleHashCode(instance)).unlock();
     }
 
@@ -440,6 +450,7 @@ public class JmcRuntimeUtils {
      * @param className the class name to lock
      */
     public static void syncMethodLock(String className) {
+        Generation.exitIfLeftover();
         syncMethodLocksStore.getLock(handleHashCode(className)).lock();
     }
 
@@ -451,6 +462,9 @@ public class JmcRuntimeUtils {
      * @param className the class name to unlock
      */
     public static void syncMethodUnLock(String className) {
+        if (Generation.isLeftover()) {
+            return;
+        }
         syncMethodLocksStore.getLock(handleHashCode(className)).unlock();
     }
 
@@ -484,6 +498,7 @@ public class JmcRuntimeUtils {
      * @param instance the instance to lock
      */
     public static void syncBlockLock(Object instance) {
+        Generation.exitIfLeftover();
         syncMethodLocksStore.getWithRegister(handleHashCode(instance)).lock();
     }
 
@@ -495,6 +510,9 @@ public class JmcRuntimeUtils {
      * @param instance the instance to unlock
      */
     public static void syncBlockUnLock(Object instance) {
+        if (Generation.isLeftover()) {
+            return;
+        }
         syncMethodLocksStore.getWithRegister(handleHashCode(instance)).unlock();
     }
 
@@ -508,6 +526,7 @@ public class JmcRuntimeUtils {
      * @return the JmcReentrantLock associated with the instance
      */
     public static JmcReentrantLock getSyncLock(Object instance) {
+        Generation.exitIfLeftover();
         return syncMethodLocksStore.getLock(handleHashCode(instance));
     }
 
@@ -518,6 +537,27 @@ public class JmcRuntimeUtils {
      */
     public static void clearSyncLocks() {
         syncMethodLocksStore.clear();
+    }
+
+    /**
+     * Internal testing support, not part of JMC's user API: the number of locks in the store of
+     * synchronized methods and blocks. No production code reads it.
+     *
+     * @return the number of locks in the store
+     */
+    static int syncLockStoreSizeForTest() {
+        return syncMethodLocksStore.lockMap.size();
+    }
+
+    /**
+     * Internal testing support, not part of JMC's user API: whether a class is registered as a class
+     * with a static initializer. No production code reads it.
+     *
+     * @param clazz the class
+     * @return {@code true} if the class is registered
+     */
+    static boolean isStaticInitRegisteredForTest(Class<?> clazz) {
+        return staticInitializedClasses.contains(clazz.getName());
     }
 
     /**
@@ -584,6 +624,7 @@ public class JmcRuntimeUtils {
      * @param clazz the instrumented class to register
      */
     public static void registerStaticInitializedClass(Class<?> clazz) {
+        Generation.exitIfLeftover();
         if (!staticInitializedClasses.contains(clazz.getName())) {
             LOGGER.debug("Static classes registered are : {}", clazz.getName());
             staticInitializedClasses.add(clazz.getName());
@@ -757,6 +798,7 @@ public class JmcRuntimeUtils {
      * @param fieldName the name of the static ExecutorService field
      */
     public static void registerStaticExecutorField(String className, String fieldName) {
+        Generation.exitIfLeftover();
         try {
             Class<?> clazz = Class.forName(className);
             java.lang.reflect.Field field = clazz.getDeclaredField(fieldName);

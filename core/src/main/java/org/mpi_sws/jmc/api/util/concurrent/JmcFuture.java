@@ -2,6 +2,7 @@ package org.mpi_sws.jmc.api.util.concurrent;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.mpi_sws.jmc.runtime.Generation;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeUtils;
 
@@ -116,8 +117,11 @@ public class JmcFuture<T> implements RunnableFuture<T> {
      *
      * @param thread the JMC thread whose body to run
      * @param result the value to complete with
+     * @throws IllegalStateException if {@code thread} was created in an earlier iteration or check
      */
     public JmcFuture(JmcThread thread, T result) {
+        Generation.exitIfLeftover();
+        thread.requireCurrentGeneration();
         this.future = new CompletableFuture<>();
         JmcRuntimeUtils.writeEventWithoutYield(
                 this.future ,
@@ -141,8 +145,11 @@ public class JmcFuture<T> implements RunnableFuture<T> {
      * Creates a future backed directly by an existing {@link JmcThread} (reusing its task id).
      *
      * @param thread the JMC thread to run
+     * @throws IllegalStateException if {@code thread} was created in an earlier iteration or check
      */
     public JmcFuture(JmcThread thread) {
+        Generation.exitIfLeftover();
+        thread.requireCurrentGeneration();
         this.future = new CompletableFuture<>();
         JmcRuntimeUtils.writeEventWithoutYield(
                 this.future ,
@@ -159,6 +166,16 @@ public class JmcFuture<T> implements RunnableFuture<T> {
      */
     public Long getTaskId() {
         return taskId;
+    }
+
+    /**
+     * Returns the generation of the thread object that runs this future's work; an executor worker
+     * carries it while it runs this future.
+     *
+     * @return the generation of the inner thread object
+     */
+    final long taskGeneration() {
+        return thread.carriedGeneration();
     }
 
     /**

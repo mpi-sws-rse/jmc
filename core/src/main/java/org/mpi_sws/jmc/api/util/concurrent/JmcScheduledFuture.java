@@ -2,6 +2,7 @@ package org.mpi_sws.jmc.api.util.concurrent;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.mpi_sws.jmc.runtime.Generation;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeUtils;
 
@@ -140,8 +141,12 @@ public class JmcScheduledFuture<T> implements RunnableScheduledFuture<T> {
 
     /**
      * Creates a scheduled future from an existing JmcThread with a result value and delay information.
+     *
+     * @throws IllegalStateException if {@code thread} was created in an earlier iteration or check
      */
     public JmcScheduledFuture(JmcThread thread, T result, long delay, TimeUnit unit, boolean periodic) {
+        Generation.exitIfLeftover();
+        thread.requireCurrentGeneration();
         this.future = new CompletableFuture<>();
         JmcRuntimeUtils.writeEventWithoutYield(
                 this.future,
@@ -172,8 +177,12 @@ public class JmcScheduledFuture<T> implements RunnableScheduledFuture<T> {
 
     /**
      * Creates a scheduled future from an existing JmcThread with delay information.
+     *
+     * @throws IllegalStateException if {@code thread} was created in an earlier iteration or check
      */
     public JmcScheduledFuture(JmcThread thread, long delay, TimeUnit unit, boolean periodic) {
+        Generation.exitIfLeftover();
+        thread.requireCurrentGeneration();
         this.future = new CompletableFuture<>();
         JmcRuntimeUtils.writeEventWithoutYield(
                 this.future,
@@ -193,6 +202,16 @@ public class JmcScheduledFuture<T> implements RunnableScheduledFuture<T> {
      */
     public Long getTaskId() {
         return taskId;
+    }
+
+    /**
+     * Returns the generation of the thread object that runs this future's work; an executor worker
+     * carries it while it runs this future.
+     *
+     * @return the generation of the inner thread object
+     */
+    final long taskGeneration() {
+        return thread.carriedGeneration();
     }
 
     /**

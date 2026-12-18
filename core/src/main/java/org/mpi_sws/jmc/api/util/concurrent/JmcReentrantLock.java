@@ -1,5 +1,6 @@
 package org.mpi_sws.jmc.api.util.concurrent;
 
+import org.mpi_sws.jmc.runtime.Generation;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeUtils;
 import java.util.Objects;
@@ -87,9 +88,17 @@ public class JmcReentrantLock {
      * Releases the lock (replacement for {@code ReentrantLock.unlock()}). Marks the lock free and
      * reports a {@code LOCK_RELEASE_EVENT}, which makes {@code TrackLocks} re-activate any tasks
      * waiting on it.
+     *
+     * <p>On a thread of an earlier iteration or check (see {@link Generation}) it only marks the lock
+     * free and returns, so that the instrumented {@code synchronized} handlers and {@code finally}
+     * blocks of that thread rethrow its exit instead of failing again. If a current thread holds the
+     * same lock object at that moment, its next {@code lock()} of the object sees the lock free.
      */
     public void unlock() {
         token = 0;
+        if (Generation.isLeftover()) {
+            return;
+        }
 
         JmcRuntimeUtils.lockReleaseEvent(
                 getInstance(),
