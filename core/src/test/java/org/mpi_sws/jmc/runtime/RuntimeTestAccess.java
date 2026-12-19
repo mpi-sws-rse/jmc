@@ -1,0 +1,25 @@
+package org.mpi_sws.jmc.runtime;
+
+/**
+ * Test-only access to the runtime's task manager for tests outside this package: a wake of a parked task off its
+ * turn, as the shutdown interrupt or a late resume would make it.
+ */
+public final class RuntimeTestAccess {
+
+    private RuntimeTestAccess() {}
+
+    /**
+     * Completes the future of a parked task with {@code null}, as {@link TaskManager#resume(Long)} does.
+     *
+     * @param taskId the task
+     * @return {@code true} if the task was parked and is now woken
+     */
+    public static boolean wake(long taskId) {
+        try {
+            JmcRuntime.taskManagerForTest().resume(taskId);
+            return true;
+        } catch (TaskNotExists e) {
+            return false;
+        }
+    }
+}
