@@ -474,4 +474,34 @@ class MpStaleGenerationTest {
                 "events of the holder after the wake: []", "holder caught: LeftoverThreadExit",
                 "uncaught on the holder's thread: null"), seen);
     }
+
+    /**
+     * Point 3, a process object: a pending process (made by {@code MpProcess.create}, not started) in a replay whose
+     * run fails is of an earlier generation, though the epoch has not moved. A later check's main starts it. Derived:
+     * the start is refused as of an earlier execution, so the later run fails with that message (it does not hang on
+     * a harness that ends at once, and the process does not run under the old task id). Mutant: the pending process's
+     * check tests the epoch only.
+     */
+    @Test
+    void point3_pendingFromFailedReplay_refusedInTheNextCheck() throws Exception {
+        AtomicReference<MpProcess.Pending> pending = new AtomicReference<>();
+        Recorder s = new Recorder(7L, REPORT_PATH + "/replay-pending");
+        Future<?> replay = POOL.submit(() -> {
+            new JmcModelChecker(new JmcCheckerConfiguration.Builder().strategyConstructor(c -> s).numIterations(1)
+                    .reportPath(REPORT_PATH + "/replay-pending").build())
+                    .replay(new JmcFunctionalTestTarget("stale-generation-replay-pending", () -> {
+                        pending.set(MpProcess.create("late"));
+                        MpProcess.spawn("failer", () -> {
+                            throw new IllegalStateException(FAILURE);
+                        }).await();
+                    }));
+            return null;
+        });
+        replay.get(60, TimeUnit.SECONDS);
+        Recorder next = new Recorder(11L, REPORT_PATH + "/after-replay");
+        String o = outcome(start("stale-generation-after-replay", 1, next, () -> pending.get().start(() -> {})));
+        System.out.println("STALE-GEN point3-pending pending made: " + (pending.get() != null) + " next run: " + o);
+        assertTrue(pending.get() != null, "the replay made the pending process");
+        assertTrue(o.contains("belongs to an earlier execution"), "the start must be refused: " + o);
+    }
 }

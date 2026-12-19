@@ -328,15 +328,6 @@ public final class MpThread extends Thread {
         return createdBy;
     }
 
-    /** The iteration this process belongs to. */
-    long epoch() {
-        return epoch;
-    }
-
-    /** The current iteration counter ({@link #EPOCH}). */
-    static long currentEpoch() {
-        return EPOCH.get();
-    }
 
     /**
      * The JMC task id of this process.
@@ -729,8 +720,10 @@ public final class MpThread extends Thread {
      * Whether the iteration of this process is over: either counter has moved on since it was created, the strategy's
      * epoch ({@link #EPOCH}) or the runtime's {@link Generation} (which also moves at the tear-down of a check, and
      * under a strategy that does not move the epoch).
+     *
+     * @return {@code true} if the process belongs to an iteration or check that is over
      */
-    private boolean outlived() {
+    boolean outlived() {
         return epoch != EPOCH.get() || generation != Generation.current();
     }
 
