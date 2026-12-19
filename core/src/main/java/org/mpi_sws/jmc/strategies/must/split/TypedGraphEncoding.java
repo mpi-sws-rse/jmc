@@ -37,10 +37,13 @@ import java.util.function.LongFunction;
  *       encoded recursively;</li>
  *   <li>{@code L} a {@link List} of any implementation class: its size, then its elements;</li>
  *   <li>{@code O} an {@link Optional}: no field when empty, its value when present;</li>
- *   <li>{@code T} a {@link Tid}: the task's creation-path name.</li>
+ *   <li>{@code T} a {@link Tid}: the task's creation-path name;</li>
+ *   <li>{@code N} {@code null}, anywhere in the payload (a record component, a list element or the
+ *       payload itself): no field. The tag differs from every other one, so a null field and an
+ *       absent {@code Optional} ({@code O} with no field) encode differently.</li>
  * </ul>
  *
- * <p>Anything else ({@code null}, other numeric wrappers, arrays, sets, non-record classes) is
+ * <p>Anything else (other numeric wrappers, arrays, sets, non-record classes) is
  * refused with an {@link IllegalArgumentException} that names the outermost record (the message
  * class) and the field path to the refused value, as {@code MpValueEncoder} does. Labels: {@code send(model, dst
  * name, value)}, {@code recv(model, blocking)} (each with a last
@@ -128,8 +131,7 @@ public final class TypedGraphEncoding {
      */
     private static String value(Object v, LongFunction<String> names, String message, String path) {
         if (v == null) {
-            throw refused("split mode refuses a null payload value: null is allowed only as ⊥ (use Optional for"
-                    + " an absent value)", message, path);
+            return composite("N");
         }
         if (v instanceof Integer i) {
             return composite("I", Integer.toString(i));

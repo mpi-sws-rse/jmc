@@ -26,6 +26,9 @@ import java.util.Optional;
  *       an Optional (the paxos / eokv case).</li>
  *   <li>{@code null}: "c" sends {@code Res(Got(5, null))} to srv: a visible payload with a null component at
  *       path {@code res.cas} of message {@code OptionalPayload$Msg$Res}.</li>
+ *   <li>{@code nulls}: "a" sends {@code Res(Got(1, x))} with {@code x} null, empty or {@code Some(0)} (a nondet, in that
+ *       order); "b" sends {@code Lst(l)} with {@code l} null, {@code [null]} or {@code []}; srv receives both. 3 × 3
+ *       choices × 2 receive orders = 18 executions.</li>
  * </ul>
  */
 public final class OptionalPayload implements MpProgram {
@@ -47,13 +50,15 @@ public final class OptionalPayload implements MpProgram {
 
     @Tag("Hidden") record Hidden(Optional<Object> o) implements MpMessage {}
 
+    @Tag("Lst") record Lst(List<Integer> l) implements MpMessage {}
+
     private static final CommunicationModel M = CommunicationModel.P2P;
     private final String mode;
 
     public OptionalPayload(String... args) {
         this.mode = args[0].trim();
-        if (!List.of("visible", "invisible", "null").contains(mode)) {
-            throw new IllegalArgumentException("mode visible|invisible|null, not " + mode);
+        if (!List.of("visible", "invisible", "null", "nulls").contains(mode)) {
+            throw new IllegalArgumentException("mode visible|invisible|null|nulls, not " + mode);
         }
     }
 
@@ -96,6 +101,25 @@ public final class OptionalPayload implements MpProgram {
                 z.await();
                 x.await();
             }
+            case "nulls" -> {
+                MpProcess.Handle srv = MpProcess.spawn("srv", () -> {
+                    Channel.recv(M);
+                    Channel.recv(M);
+                });
+                MpProcess.Handle a = MpProcess.spawn("a", () -> {
+                    int i = Nondet.chooseIndex(3);
+                    Channel.send(M, srv.tid(), new Msg.Res(new Got(1,
+                            i == 0 ? null : i == 1 ? Optional.empty() : Optional.of(0))));
+                });
+                MpProcess.Handle b = MpProcess.spawn("b", () -> {
+                    int i = Nondet.chooseIndex(3);
+                    Channel.send(M, srv.tid(), new Lst(i == 0 ? null : i == 1 ? java.util.Arrays.asList((Integer) null)
+                            : List.of()));
+                });
+                srv.await();
+                a.await();
+                b.await();
+            }
             default -> {
                 MpProcess.Handle srv = MpProcess.spawn("srv", () -> Channel.recv(M));
                 MpProcess.Handle c = MpProcess.spawn("c", () -> Channel.send(M, srv.tid(),
@@ -115,6 +139,7 @@ public final class OptionalPayload implements MpProgram {
         return switch (mode) {
             case "visible" -> List.of("srv", "a", "b");
             case "invisible" -> List.of("srv", "c", "z", "x");
+            case "nulls" -> List.of("srv", "a", "b");
             default -> List.of("srv", "c");
         };
     }
