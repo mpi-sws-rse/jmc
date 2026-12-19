@@ -29,13 +29,23 @@ package org.mpi_sws.jmc.runtime;
  *       NoClassDefFoundError}.
  *   <li>A {@link java.util.concurrent.CompletableFuture} stage completed by a leftover thread can hold
  *       the exit; a current thread that reads that stage sees it as the cause of a failure.
- *   <li>Message-passing process threads are no carriers; they have their own epochs.
+ *   <li>A thread that is no carrier can still carry a generation for the work it runs now ({@link #carry}):
+ *       the message-passing harness does so for the duration of a process, on whatever thread runs it (a
+ *       platform or a virtual thread, or a thread that runs the process directly). A carrier's own generation
+ *       comes first: a carrier that runs a process directly is judged by its own work.
  * </ul>
  */
 public final class Generation {
 
     /** The current generation; written only by the thread that runs the model checker. */
     private static volatile long current = 0L;
+
+    /**
+     * The generation carried by a thread that is no {@link GenerationCarrier}, while it runs work of an iteration
+     * ({@link #carry}); unset otherwise. Read only when the calling thread is no carrier, so that a carrier's
+     * check is as before.
+     */
+    private static final ThreadLocal<Long> CARRIED = new ThreadLocal<>();
 
     private Generation() {}
 
@@ -68,8 +78,8 @@ public final class Generation {
     }
 
     /**
-     * Tells whether the calling thread is a leftover thread: a carrier whose work belongs to an earlier
-     * generation.
+     * Tells whether the calling thread is a leftover thread: a carrier, or a thread carrying a generation ({@link
+     * #carry}), whose work belongs to an earlier generation.
      *
      * @return {@code true} if the calling thread is left over
      */
@@ -79,7 +89,36 @@ public final class Generation {
             long g = ((GenerationCarrier) t).carriedGeneration();
             return g != GenerationCarrier.NONE && g != current;
         }
-        return false;
+        Long g = CARRIED.get();
+        return g != null && g != current;
+    }
+
+    /**
+     * Makes the calling thread carry a generation until {@link #restore} is called with the returned value: from
+     * then on, if it is no {@link GenerationCarrier}, it counts as left over once the generation has moved past
+     * {@code g}. Used by JMC's message-passing harness around the run of a process; not meant for programs.
+     *
+     * @param g the generation of the work the thread runs from now on
+     * @return what the thread carried before, to be passed to {@link #restore}: a generation, or {@link
+     *     GenerationCarrier#NONE} if it carried none
+     */
+    public static long carry(long g) {
+        Long before = CARRIED.get();
+        CARRIED.set(g);
+        return before == null ? GenerationCarrier.NONE : before;
+    }
+
+    /**
+     * Restores what the calling thread carried before a {@link #carry} call.
+     *
+     * @param before the value that call returned
+     */
+    public static void restore(long before) {
+        if (before == GenerationCarrier.NONE) {
+            CARRIED.remove();
+        } else {
+            CARRIED.set(before);
+        }
     }
 
     /**

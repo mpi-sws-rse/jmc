@@ -343,4 +343,135 @@ class MpStaleGenerationTest {
                 "events of the holder after the wake: []", "holder caught: LeftoverThreadExit",
                 "uncaught on the holder's thread: null", "holder's failure: null"), seen);
     }
+
+    // ------------------------------------------------------------------ C: exitIfStale on either counter
+
+    /**
+     * C: in the window of the test above, the woken holder catches the exit and then constructs a daemon process. The
+     * construction's own check ({@code exitIfStale}) runs before it counts the daemon and before any runtime call.
+     * Derived: the construction ends with {@code Stale} and the daemon count is unchanged. Mutant: {@code
+     * exitIfStale} tests the epoch only (the runtime's exit then comes later, from the task id, after the count).
+     */
+    @Test
+    void c_window_constructionStopsBeforeItCounts() throws Exception {
+        Recorder holding = new Recorder(7L, REPORT_PATH + "/c-window");
+        AtomicReference<MpThread> holder = new AtomicReference<>();
+        AtomicReference<Thread> holderThread = new AtomicReference<>();
+        AtomicReference<Throwable> construction = new AtomicReference<>();
+        AtomicInteger countChange = new AtomicInteger(-1);
+        AtomicInteger done = new AtomicInteger();
+        holding.beforeReset = () -> {
+            MpThread p = holder.get();
+            Thread t = holderThread.get();
+            if (p == null || t == null || done.getAndIncrement() > 0) {
+                return;
+            }
+            RuntimeTestAccess.wake(p.getTaskId());
+            try {
+                t.join(BOUND_S * 1000L);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        };
+        Future<JmcModelCheckerReport> run = start("stale-generation-c", 1, holding, () -> {
+            final Tid main = MpProcess.self();
+            MpProcess.spawn("holder", () -> {
+                holder.set(MpThread.current());
+                holderThread.set(Thread.currentThread());
+                try {
+                    Channel.send(M, main, new Ready(0));
+                    Channel.recv(M, Never.class);
+                } catch (Throwable e) {
+                    int before = MpThread.daemonsCreated();
+                    try {
+                        new MpThread(() -> {}, true);
+                    } catch (Throwable c) {
+                        construction.set(c);
+                    }
+                    countChange.set(MpThread.daemonsCreated() - before);
+                }
+            });
+            Channel.recv(M, Ready.class);
+            MpProcess.spawn("failer", () -> {
+                throw new IllegalStateException(FAILURE);
+            }).await();
+        });
+        String o = outcome(run);
+        List<String> seen = List.of("construction threw: " + name(construction.get()),
+                "daemon count change: " + countChange.get());
+        System.out.println("STALE-GEN c " + seen + " run: " + o);
+        assertTrue(o.contains(FAILURE), "the run fails deliberately: " + o);
+        assertEquals(List.of("construction threw: Stale", "daemon count change: 0"), seen);
+    }
+
+    // ------------------------------------------------------------------ point 3: only the tear-down moves on
+
+    /**
+     * Point 3: a replay whose run fails skips the iteration reset, so only the tear-down moves the runtime's
+     * generation; the strategy's epoch stays. A process parked at the tear-down is woken by the task manager's reset.
+     * Derived: its receive ends with the runtime's exit, it posts nothing after the wake, and its thread ends without
+     * an uncaught throwable. Mutant: the process's checks test the epoch only and it carries no generation.
+     */
+    @Test
+    void point3_replayTearDownOnly_processExits() throws Exception {
+        Recorder s = new Recorder(7L, REPORT_PATH + "/replay");
+        AtomicReference<Thread> holderThread = new AtomicReference<>();
+        AtomicReference<Throwable> caught = new AtomicReference<>();
+        AtomicReference<Throwable> uncaught = new AtomicReference<>();
+        AtomicInteger atWake = new AtomicInteger(-1);
+        CountDownLatch ended = new CountDownLatch(1);
+        Runnable body = () -> {
+            final Tid main = MpProcess.self();
+            MpProcess.spawn("holder", () -> {
+                holderThread.set(Thread.currentThread());
+                Thread.currentThread().setUncaughtExceptionHandler((th, e) -> {
+                    uncaught.set(e);
+                });
+                try {
+                    Channel.send(M, main, new Ready(0));
+                    Channel.recv(M, Never.class);
+                } catch (Throwable e) {
+                    caught.set(e);
+                } finally {
+                    atWake.set(s.postedBy(Thread.currentThread()).size());
+                    ended.countDown();
+                }
+            });
+            Channel.recv(M, Ready.class);
+            MpProcess.spawn("failer", () -> {
+                throw new IllegalStateException(FAILURE);
+            }).await();
+        };
+        Future<?> replay = POOL.submit(() -> {
+            new JmcModelChecker(new JmcCheckerConfiguration.Builder().strategyConstructor(c -> s).numIterations(1)
+                    .reportPath(REPORT_PATH + "/replay").build())
+                    .replay(new JmcFunctionalTestTarget("stale-generation-replay", body::run));
+            return null;
+        });
+        String o;
+        try {
+            replay.get(60, TimeUnit.SECONDS);
+            o = "returned";
+        } catch (ExecutionException e) {
+            o = "failed: " + MpStaleLifecycleTest.chain(e.getCause());
+        } catch (TimeoutException e) {
+            o = "TIMEOUT";
+        }
+        List<String> seen = new ArrayList<>();
+        seen.add("holder left its receive: " + ended.await(BOUND_S, TimeUnit.SECONDS));
+        Thread t = holderThread.get();
+        if (t != null) {
+            t.join(BOUND_S * 1000L);
+            seen.add("holder alive: " + t.isAlive());
+            List<JmcRuntimeEvent.Type> all = s.postedBy(t);
+            int w = Math.max(0, atWake.get());
+            seen.add("events of the holder after the wake: " + all.subList(Math.min(w, all.size()), all.size()));
+        }
+        seen.add("holder caught: " + name(caught.get()));
+        seen.add("uncaught on the holder's thread: " + name(uncaught.get()));
+        System.out.println("STALE-GEN point3 " + seen + " replay: " + o);
+        assertEquals(List.of("holder left its receive: true", "holder alive: false",
+                "events of the holder after the wake: []", "holder caught: LeftoverThreadExit",
+                "uncaught on the holder's thread: null"), seen);
+    }
 }
