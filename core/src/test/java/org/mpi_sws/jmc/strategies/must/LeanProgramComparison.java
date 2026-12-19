@@ -4,6 +4,7 @@ import org.mpi_sws.jmc.api.mp.MpProcess;
 import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
 import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
 import org.mpi_sws.jmc.checker.JmcModelChecker;
+import org.mpi_sws.jmc.mp.events.CommunicationModel;
 
 import java.io.BufferedReader;
 import java.io.IOException;
@@ -13,6 +14,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -35,22 +37,46 @@ public final class LeanProgramComparison {
 
     private LeanProgramComparison() {}
 
-    /** One program of the input with the explorer's signatures. */
-    record Case(long index, boolean exhausted, String program, List<String> graphs) {}
+    /**
+     * One program of the input with the explorer's signatures. For the mixed driver ({@code GenSigsMix}), one program
+     * under one assignment of models: {@code variant} numbers the assignments of the program and {@code kinds} is the
+     * assignment ({@code t.i=a|p|c}, comma separated, {@code -} if the program has no message); otherwise the variant
+     * is 0 and every message is asyn.
+     */
+    record Case(long index, int variant, boolean exhausted, String kinds, String program, List<String> graphs) {
 
-    /** Reads the driver's output. */
+        Case(long index, boolean exhausted, String program, List<String> graphs) {
+            this(index, 0, exhausted, "-", program, graphs);
+        }
+
+        /** The case's name in outputs: the index, and the variant if any. */
+        String id() {
+            return kinds.equals("-") && variant == 0 ? Long.toString(index) : index + "/" + variant;
+        }
+    }
+
+    /**
+     * Reads the driver's output: {@code GenSigs} ({@code P <index> <exhausted> <program>}, {@code G <index> <sig>}) or
+     * {@code GenSigsMix} ({@code P <index> <variant> <exhausted> <kinds> <program>}, {@code G <index> <variant> <sig>}).
+     */
     static List<Case> read(Path in) throws IOException {
-        Map<Long, Case> byIndex = new LinkedHashMap<>();
+        Map<String, Case> byIndex = new LinkedHashMap<>();
         try (BufferedReader r = Files.newBufferedReader(in, StandardCharsets.UTF_8)) {
             String l;
             while ((l = r.readLine()) != null) {
-                String[] f = l.split("\t", 4);
-                if (f[0].equals("P")) {
+                String[] f = l.split("\t");
+                if (f[0].equals("P") && f.length == 4) {
                     long i = Long.parseLong(f[1]);
-                    byIndex.put(i, new Case(i, Boolean.parseBoolean(f[2]), f[3], new ArrayList<>()));
-                } else if (f[0].equals("G")) {
-                    String g = f[2];
-                    byIndex.get(Long.parseLong(f[1])).graphs().add(g.substring(1, g.length() - 1));
+                    byIndex.put(f[1], new Case(i, Boolean.parseBoolean(f[2]), f[3], new ArrayList<>()));
+                } else if (f[0].equals("P") && f.length == 6) {
+                    byIndex.put(f[1] + "/" + f[2], new Case(Long.parseLong(f[1]), Integer.parseInt(f[2]),
+                            Boolean.parseBoolean(f[3]), f[4], f[5], new ArrayList<>()));
+                } else if (f[0].equals("G") && f.length == 3) {
+                    byIndex.get(f[1]).graphs().add(f[2].substring(1, f[2].length() - 1));
+                } else if (f[0].equals("G") && f.length == 4) {
+                    byIndex.get(f[1] + "/" + f[2]).graphs().add(f[3].substring(1, f[3].length() - 1));
+                } else {
+                    throw new IllegalArgumentException("unknown line: " + l);
                 }
             }
         }
@@ -59,13 +85,39 @@ public final class LeanProgramComparison {
 
     // ---------------------------------------------------------------- the explorer's program notation
 
-    /** A recursive-descent parser of {@code Code.str} and {@code Prog.str}. */
+    /**
+     * A recursive-descent parser of {@code Code.str} and {@code Prog.str}. A send or receive at depth {@code i} (the
+     * number of labels before it on its path) of thread {@code t} gets the model the assignment gives position
+     * {@code t.i} ({@code MixCross.kappa}), asyn if none.
+     */
     static final class Parser {
         private final String s;
+        private final Map<String, CommunicationModel> kinds;
         private int at;
+        private int thread;
 
         Parser(String s) {
+            this(s, "-");
+        }
+
+        Parser(String s, String kinds) {
             this.s = s;
+            this.kinds = new HashMap<>();
+            if (!kinds.equals("-")) {
+                for (String k : kinds.split(",")) {
+                    String[] kv = k.split("=");
+                    this.kinds.put(kv[0], switch (kv[1]) {
+                        case "a" -> CommunicationModel.ASYN;
+                        case "p" -> CommunicationModel.P2P;
+                        case "c" -> CommunicationModel.CD;
+                        default -> throw new IllegalArgumentException("unknown model " + k);
+                    });
+                }
+            }
+        }
+
+        private CommunicationModel model(int depth) {
+            return kinds.getOrDefault(thread + "." + depth, CommunicationModel.ASYN);
         }
 
         private boolean take(String t) {
@@ -98,19 +150,19 @@ public final class LeanProgramComparison {
             return take("*") ? null : number();
         }
 
-        /** {@code v:code}. */
-        private SharedMemoryWitnessTest.Code branch(int v) {
+        /** {@code v:code} at depth {@code d}. */
+        private SharedMemoryWitnessTest.Code branch(int v, int d) {
             expect(v + ":");
-            return code();
+            return code(d);
         }
 
-        /** After {@code store v} or {@code send(t,v)}: {@code ; code} or nothing. */
-        private SharedMemoryWitnessTest.Code tail() {
-            return take("; ") ? code() : SharedMemoryWitnessTest.DONE;
+        /** After {@code store v} or {@code send(t,v)}: {@code ; code} at depth {@code d}, or nothing. */
+        private SharedMemoryWitnessTest.Code tail(int d) {
+            return take("; ") ? code(d) : SharedMemoryWitnessTest.DONE;
         }
 
         /** The branches of a receive accepting {@code p}: {@code 0:c, 1:c} without the excluded ones. */
-        private SharedMemoryWitnessTest.Code[] branches(Integer p) {
+        private SharedMemoryWitnessTest.Code[] branches(Integer p, int d) {
             SharedMemoryWitnessTest.Code[] k = {SharedMemoryWitnessTest.DONE, SharedMemoryWitnessTest.DONE};
             boolean first = true;
             for (int v = 0; v <= 1; v++) {
@@ -120,13 +172,18 @@ public final class LeanProgramComparison {
                 if (!first) {
                     expect(", ");
                 }
-                k[v] = branch(v);
+                k[v] = branch(v, d);
                 first = false;
             }
             return k;
         }
 
         SharedMemoryWitnessTest.Code code() {
+            return code(0);
+        }
+
+        /** A code tree whose first label is at depth {@code d}. */
+        SharedMemoryWitnessTest.Code code(int d) {
             if (take("done")) {
                 return SharedMemoryWitnessTest.DONE;
             }
@@ -138,44 +195,44 @@ public final class LeanProgramComparison {
             }
             if (take("store ")) {
                 int v = number();
-                return new SharedMemoryWitnessTest.St("x", v, tail());
+                return new SharedMemoryWitnessTest.St("x", v, tail(d + 1));
             }
             if (take("send(")) {
                 int t = number();
                 expect(",");
                 int v = number();
                 expect(")");
-                return new SharedMemoryWitnessTest.Sd(t, v, tail());
+                return new SharedMemoryWitnessTest.Sd(t, v, tail(d + 1), model(d));
             }
             if (take("load{")) {
-                SharedMemoryWitnessTest.Code k0 = branch(0);
+                SharedMemoryWitnessTest.Code k0 = branch(0, d + 1);
                 expect(", ");
-                SharedMemoryWitnessTest.Code k1 = branch(1);
+                SharedMemoryWitnessTest.Code k1 = branch(1, d + 1);
                 expect("}");
                 return new SharedMemoryWitnessTest.Ld("x", SharedMemoryWitnessTest.by(k0, k1));
             }
             if (take("choose{")) {
-                SharedMemoryWitnessTest.Code k0 = branch(0);
+                SharedMemoryWitnessTest.Code k0 = branch(0, d + 1);
                 expect(", ");
-                SharedMemoryWitnessTest.Code k1 = branch(1);
+                SharedMemoryWitnessTest.Code k1 = branch(1, d + 1);
                 expect("}");
                 return new SharedMemoryWitnessTest.Ch(SharedMemoryWitnessTest.by(k0, k1));
             }
             if (take("recvB(")) {
                 Integer p = pred();
                 expect("){");
-                SharedMemoryWitnessTest.Code[] k = branches(p);
+                SharedMemoryWitnessTest.Code[] k = branches(p, d + 1);
                 expect("}");
-                return new SharedMemoryWitnessTest.Rb(p, SharedMemoryWitnessTest.by(k[0], k[1]));
+                return new SharedMemoryWitnessTest.Rb(p, SharedMemoryWitnessTest.by(k[0], k[1]), model(d));
             }
             if (take("recvNB(")) {
                 Integer p = pred();
                 expect("){⊥:");
-                SharedMemoryWitnessTest.Code kb = code();
+                SharedMemoryWitnessTest.Code kb = code(d + 1);
                 expect(", ");
-                SharedMemoryWitnessTest.Code[] k = branches(p);
+                SharedMemoryWitnessTest.Code[] k = branches(p, d + 1);
                 expect("}");
-                return new SharedMemoryWitnessTest.Rn(p, kb, SharedMemoryWitnessTest.by(k[0], k[1]));
+                return new SharedMemoryWitnessTest.Rn(p, kb, SharedMemoryWitnessTest.by(k[0], k[1]), model(d));
             }
             throw new IllegalArgumentException("unknown code at " + at + " in " + s);
         }
@@ -185,7 +242,8 @@ public final class LeanProgramComparison {
             List<SharedMemoryWitnessTest.Code> out = new ArrayList<>();
             for (int t = 0; ; t++) {
                 expect("T" + t + ": ");
-                out.add(code());
+                thread = t;
+                out.add(code(0));
                 if (!take(" ‖ ")) {
                     break;
                 }
@@ -197,9 +255,14 @@ public final class LeanProgramComparison {
         }
     }
 
-    /** The program as a runnable term on location {@code x} (initially 0). */
+    /** The program as a runnable term on location {@code x} (initially 0), every message asyn. */
     static Runnable program(String text) {
-        List<SharedMemoryWitnessTest.Code> threads = new Parser(text).program();
+        return program(text, "-");
+    }
+
+    /** The program as a runnable term on location {@code x} (initially 0), messages by the assignment {@code kinds}. */
+    static Runnable program(String text, String kinds) {
+        List<SharedMemoryWitnessTest.Code> threads = new Parser(text, kinds).program();
         return SharedMemoryWitnessTest.program(List.of("x"), threads.toArray(new SharedMemoryWitnessTest.Code[0]));
     }
 
@@ -209,14 +272,15 @@ public final class LeanProgramComparison {
      * @return {@code null} if must reports exactly the explorer's graphs, each once, exhaustively; else what differs
      */
     static String compare(Case c) throws ReflectiveOperationException {
-        Runnable body = program(c.program());
+        Runnable body = program(c.program(), c.kinds());
         SharedMemoryWitnessTest.Recorder s = new SharedMemoryWitnessTest.Recorder();
         Throwable thrown = null;
         try {
             new JmcModelChecker(new JmcCheckerConfiguration.Builder().strategyType("must").strategyConstructor(x -> s)
                     .numIterations(0).timeout(Duration.ofSeconds(120)).seed(1L)
                     .reportPath("build/test-results/lean-comparison").build())
-                    .check(new JmcFunctionalTestTarget("lean-" + c.index(), () -> MpProcess.runMain(body)));
+                    .check(new JmcFunctionalTestTarget("lean-" + c.id().replace('/', '-'),
+                            () -> MpProcess.runMain(body)));
         } catch (Throwable t) {
             thrown = t;
         }
@@ -282,7 +346,7 @@ public final class LeanProgramComparison {
                 }
                 if (bad != null) {
                     differences++;
-                    out.println("DIFF\t" + c.index() + "\t" + c.program() + "\t" + bad);
+                    out.println("DIFF\t" + c.id() + "\t" + c.kinds() + "\t" + c.program() + "\t" + bad);
                     out.flush();
                 }
             }

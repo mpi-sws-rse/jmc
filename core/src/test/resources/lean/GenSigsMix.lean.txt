@@ -1,0 +1,54 @@
+import Mazurkiewicz.Mixed.Proof.MixCross
+import Mazurkiewicz.Mixed.Proof.MixWitness
+import Mazurkiewicz.Mixed.Proof.CrossX
+
+/-! `GenSigsMix witnesses`: for each witness of `MixWitness.lean` without locks (PW1-PW5, PW7-PW13 under
+`asyn`, `p2p` and `cd`; PW6, PW14, PW15, PW16, OW1 at their fixed models), the verified explorer with exclusive
+accesses `exploreMixEC` (the least tie): one line `W <name> <exhausted> <reports>` and one line `S <name> <signature>`
+per reported graph (`MixOracle.sigOf`).
+
+`GenSigsMix <smoke|accept> k m`: for the generated programs of the bound whose generation index is `k` mod `m`, and
+for every assignment of a model to the program's message positions (`MixCross.msgPos`, `kindsN`), the same explorer
+on `xOf (progPfK P κ)`: one line `P <index> <variant> <exhausted> <kinds> <program>` (kinds: `t.i=a|p|c`, comma
+separated, `-` if none) and one line `G <index> <variant> <signature>` per reported graph (`Sig.str` of `toM0`). -/
+
+open Mixed Mixed.Corr
+
+def kindsStr (pos : List (Nat × Nat)) (ks : List Mixed.Pf.Comm) : String :=
+  let l := (pos.zip ks).map fun ((t, i), k) => s!"{t}.{i}={commS k}"
+  if l.isEmpty then "-" else ",".intercalate l
+
+def mixWitnesses : List (String × Mixed.Pf.XProg Must.VPred) :=
+  (Mixed.Pf.MixWitness.parW.flatMap fun (n, f, _) =>
+    ([.asyn, .p2p, .cd] : List Mixed.Pf.Comm).map fun m => (s!"{n}-{commS m}", f m)) ++
+  [("PW6", Mixed.Pf.MixWitness.PW6X), ("PW14", Mixed.Pf.MixWitness.PW14X), ("PW15", Mixed.Pf.MixWitness.PW15X),
+   ("PW16", Mixed.Pf.MixWitness.PW16X), ("OW1", Mixed.Pf.MixWitness.OW1X)]
+
+def main (args : List String) : IO UInt32 := do
+  match args with
+  | ["witnesses"] =>
+    for (n, P) in mixWitnesses do
+      let R := Mixed.Pf.exploreMixEC .least P 100000
+      IO.println s!"W\t{n}\t{R.exhausted}\t{R.reported.length}"
+      for c in R.reported do
+        IO.println s!"S\t{n}\t{Mixed.Pf.MixOracle.sigOf c}"
+    return 0
+  | [b, ks, ms] =>
+    match boundOf b, ks.toNat?, ms.toNat? with
+    | some (T, L, N, cap), some k, some m => do
+      let idx ← IO.mkRef 0
+      let _ ← forGen T L N cap fun P => do
+        let n ← idx.modifyGet fun n => (n, n + 1)
+        if n % m != k then return true
+        let pos := msgPos P
+        let mut j := 0
+        for kk in kindsN pos.length do
+          let R := Mixed.Pf.exploreMixEC (selOf .least) (xOf (progPfK P (kappa pos kk))) 100000
+          IO.println s!"P\t{n}\t{j}\t{R.exhausted}\t{kindsStr pos kk}\t{P.str}"
+          for c in R.reported do
+            IO.println s!"G\t{n}\t{j}\t{(toM0 c).sig.str}"
+          j := j + 1
+        return true
+      return 0
+    | _, _, _ => return 3
+  | _ => return 3

@@ -31,6 +31,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.function.IntFunction;
 
@@ -124,17 +125,32 @@ class SharedMemoryWitnessTest {
     /** {@code loc := v; k}. */
     record St(String loc, int v, Code k) implements Code {}
 
-    /** {@code send(t, v); k}, asyn. */
-    record Sd(int t, int v, Code k) implements Code {}
+    /** {@code send(t, v); k} under model {@code m} (asyn if not given). */
+    record Sd(int t, int v, Code k, CommunicationModel m) implements Code {
+        Sd(int t, int v, Code k) {
+            this(t, v, k, ASYN);
+        }
+    }
 
     /** {@code a := loc; k(a)}. */
     record Ld(String loc, IntFunction<Code> k) implements Code {}
 
-    /** A blocking asyn receive accepting {@code only} (or any value if {@code null}); continues with the value. */
-    record Rb(Integer only, IntFunction<Code> k) implements Code {}
+    /**
+     * A blocking receive under model {@code m} (asyn if not given) accepting {@code only} (or any value if
+     * {@code null}); continues with the value.
+     */
+    record Rb(Integer only, IntFunction<Code> k, CommunicationModel m) implements Code {
+        Rb(Integer only, IntFunction<Code> k) {
+            this(only, k, ASYN);
+        }
+    }
 
-    /** A non-blocking asyn receive: {@code kb} after {@code ⊥}, else continues with the value. */
-    record Rn(Integer only, Code kb, IntFunction<Code> k) implements Code {}
+    /** A non-blocking receive under model {@code m} (asyn if not given): {@code kb} after {@code ⊥}, else as Rb. */
+    record Rn(Integer only, Code kb, IntFunction<Code> k, CommunicationModel m) implements Code {
+        Rn(Integer only, Code kb, IntFunction<Code> k) {
+            this(only, kb, k, ASYN);
+        }
+    }
 
     /** A choice of 0 or 1. */
     record Ch(IntFunction<Code> k) implements Code {}
@@ -177,17 +193,18 @@ class SharedMemoryWitnessTest {
                 locs.get(s.loc()).write(s.v());
                 c = s.k();
             } else if (c instanceof Sd s) {
-                Channel.send(ASYN, tids[s.t()], new V(s.v()));
+                Channel.send(s.m(), tids[s.t()], new V(s.v()));
                 c = s.k();
             } else if (c instanceof Ld l) {
                 c = l.k().apply(locs.get(l.loc()).read());
             } else if (c instanceof Rb r) {
                 Integer only = r.only();
-                MpMessage m = Channel.recv(ASYN, x -> x instanceof V v && (only == null || v.v() == only));
+                MpMessage m = Channel.recv(r.m(), x -> x instanceof V v && (only == null || v.v() == only));
                 c = r.k().apply(((V) m).v());
             } else if (c instanceof Rn r) {
                 Integer only = r.only();
-                Optional<MpMessage> m = Channel.tryRecv(ASYN, x -> x instanceof V v && (only == null || v.v() == only));
+                Optional<MpMessage> m =
+                        Channel.tryRecv(r.m(), x -> x instanceof V v && (only == null || v.v() == only));
                 c = m.isEmpty() ? r.kb() : r.k().apply(((V) m.get()).v());
             } else {
                 c = ((Ch) c).k().apply(Nondet.chooseIndex(2));
@@ -341,11 +358,64 @@ class SharedMemoryWitnessTest {
         return sig(out.toArray(new String[0]));
     }
 
+    /** The Lean number of a location: {@code x} is 0, {@code x<k>} is k. */
+    private static int leanLoc(String location) {
+        return location.equals("x") ? 0 : Integer.parseInt(location.substring(1));
+    }
+
+    /**
+     * The signature of a finished graph in the notation of the Lean oracle's {@code MixOracle.sigOf}: the events of
+     * the threads sorted by (thread, index), each with its source ({@code <-bot} or {@code <-t.i} for a receive,
+     * {@code <-init} or {@code <-t.i} for a read, {@code =v} for a choice), then {@code " | "} and, per written
+     * location in increasing order, {@code co<loc>=} and its writes in coherence order. Main and Block labels are
+     * left out (the explorer adds nothing for a pending receive); the witnesses that use it have neither errors nor
+     * failed assumptions.
+     */
+    static String leanSignature(Graph g) {
+        List<String> evs = new ArrayList<>();
+        TreeMap<Integer, String> co = new TreeMap<>();
+        for (Map.Entry<Long, List<Graph.Node>> e : g.tasks().entrySet()) {
+            if (e.getKey() == 1L) {
+                continue;
+            }
+            int t = th(e.getKey());
+            for (Graph.Node n : e.getValue()) {
+                String id = t + "." + n.key.idx();
+                if (n.label instanceof MpLabel.Read) {
+                    evs.add(id + "<-" + (n.bottom ? "init" : src(n.rf)));
+                } else if (n.label instanceof MpLabel.Recv) {
+                    evs.add(id + "<-" + (n.bottom ? "bot" : src(n.rf)));
+                } else if (n.label instanceof MpLabel.Nondet nd) {
+                    evs.add(id + "=" + nd.chosen());
+                } else if (n.label instanceof MpLabel.Write w) {
+                    evs.add(id);
+                    List<String> c = new ArrayList<>();
+                    for (EventKey k : g.co(w.location())) {
+                        c.add(src(k));
+                    }
+                    co.put(leanLoc(w.location()), String.join(",", c));
+                } else if (!(n.label instanceof MpLabel.Block)) {
+                    evs.add(id);
+                }
+            }
+        }
+        evs.sort(SharedMemoryWitnessTest::byLeanEvent);
+        List<String> cos = new ArrayList<>();
+        co.forEach((x, l) -> cos.add("co" + x + "=" + l));
+        return String.join(" ", evs) + " | " + String.join(" ", cos);
+    }
+
+    private static int byLeanEvent(String a, String b) {
+        return byEvent(a.replaceFirst("(<-|=|$)", " $1"), b.replaceFirst("(<-|=|$)", " $1"));
+    }
+
     // ---------------------------------------------------------------- the checked run
 
     /** A must strategy that records each finished graph's signature and checks it. */
     static final class Recorder extends MustStrategy {
         final List<String> signatures = new ArrayList<>();
+        /** Per finished graph, its signature in the Lean oracle's notation ({@link #leanSignature}). */
+        final List<String> leanSignatures = new ArrayList<>();
         final List<String> problems = new ArrayList<>();
         /** Per finished graph, its events in insertion order, in the explorer's notation. */
         final List<String> orders = new ArrayList<>();
@@ -388,6 +458,7 @@ class SharedMemoryWitnessTest {
                     @SuppressWarnings("unchecked")
                     Set<Long> assumed = (Set<Long>) assumeField.get(this);
                     signatures.add(signature(g, new TreeSet<>(asserted.keySet()), new TreeSet<>(assumed)));
+                    leanSignatures.add(leanSignature(g));
                     List<String> order = new ArrayList<>();
                     for (Graph.Node n : g.nodesByStamp()) {
                         if (n.key.tid() != 1L) {
@@ -845,24 +916,6 @@ class SharedMemoryWitnessTest {
 
     // ---------------------------------------------------------------- refusals
 
-    /** A p2p message in an execution with shared memory is refused (p2p and cd with memory are a later stage). */
-    @Test
-    void p2pWithMemory_refused() throws Exception {
-        String bad = verify("p2p-memory", () -> {
-            Loc x = new Loc("x", 0);
-            MpProcess.Pending a = MpProcess.create("a");
-            Tid ta = a.tid();
-            MpProcess.Handle ha = a.start(() -> Channel.recv(CommunicationModel.P2P, m -> true));
-            MpProcess.Handle hb = MpProcess.spawn("b", () -> {
-                x.write(1);
-                Channel.send(CommunicationModel.P2P, ta, new V(1));
-            });
-            ha.await();
-            hb.await();
-        }, Set.of());
-        assertTrue(bad != null && bad.contains("must supports shared memory with asyn messages only"), bad);
-    }
-
     /**
      * A receive guard that throws while a held send is processed on the scheduler thread (the send's revisit of a
      * non-blocking receive evaluates it) fails the run naming the receiver, and does not hang it.
@@ -887,8 +940,8 @@ class SharedMemoryWitnessTest {
     }
 
     /**
-     * A held event whose processing is refused (a p2p send in an execution with shared memory) stops the execution:
-     * its process does not run on past it.
+     * A held event whose processing is refused (a mailbox send, a model must does not support, in an execution with
+     * shared memory) stops the execution: its process does not run on past it.
      */
     @Test
     void refusedHeldEvent_stopsItsProcess() throws Exception {
@@ -899,12 +952,12 @@ class SharedMemoryWitnessTest {
             Tid ta = pa.tid();
             MpProcess.Handle a = pa.start(() -> {
                 x.write(1);
-                Channel.send(CommunicationModel.P2P, ta, new V(1));
+                Channel.send(CommunicationModel.MBOX, ta, new V(1));
                 ranOn[0] = true;
             });
             a.await();
         }, Set.of());
-        assertTrue(bad != null && bad.contains("must supports shared memory with asyn messages only"), bad);
+        assertTrue(bad != null && bad.contains("which must does not support"), bad);
         assertTrue(!ranOn[0], "the process ran on past its refused event");
     }
 
