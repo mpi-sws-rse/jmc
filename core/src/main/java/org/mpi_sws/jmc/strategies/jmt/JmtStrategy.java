@@ -8,6 +8,7 @@ import org.mpi_sws.jmc.runtime.HaltExecutionException;
 import org.mpi_sws.jmc.runtime.HaltTaskException;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
 import org.mpi_sws.jmc.runtime.JmcUnsupportedEventException;
+import org.mpi_sws.jmc.runtime.scheduling.PrimitiveValue;
 import org.mpi_sws.jmc.runtime.scheduling.ReadValue;
 import org.mpi_sws.jmc.runtime.scheduling.SchedulingChoice;
 import org.mpi_sws.jmc.strategies.ExecutionReportingStrategy;
@@ -74,7 +75,9 @@ import java.util.function.UnaryOperator;
  * otherwise dropped and counted ({@link #blockedRuns}). The value of an atomic object is a
  * volatile field. An operation of an atomic object that reads the value and writes it is
  * one action, an update; a compare-and-set that does not see the expected value is a read.
- * {@code tryLock}, wait and notify, futures, executors and message passing are
+ * {@code tryLock} without a timeout locks the monitor if no other task holds it and fails
+ * otherwise; a failed attempt is an event that adds no happens-before edge.
+ * {@code tryLock} with a timeout, wait and notify, futures, executors and message passing are
  * rejected with {@link JmcUnsupportedEventException}. An element of an array is a
  * non-volatile location, for accesses in instrumented code; an array that was written in an
  * earlier run keeps those values. Every started thread has to be joined before the test method
@@ -146,6 +149,12 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
 
     /** For a task that has read a field: the value the read takes when the task resumes. */
     private final Map<Long, ReadValue> pendingValue = new HashMap<>();
+
+    /** For a task that has attempted to lock a monitor: whether it holds the monitor now. */
+    private final Map<Long, Boolean> pendingAttempt = new HashMap<>();
+
+    /** The tasks before the lock of a monitor that do not wait if another task holds it. */
+    private final Set<Long> attempting = new HashSet<>();
 
     /** For a task waiting at a pinned read: the read. */
     private final Map<Long, PendingRead> pendingRead = new HashMap<>();
@@ -235,6 +244,8 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
         pendingAccess.clear();
         pendingRead.clear();
         pendingValue.clear();
+        pendingAttempt.clear();
+        attempting.clear();
         joining.clear();
         pendingLock.clear();
         holder.clear();
@@ -411,6 +422,9 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
             case UNFAIR_BLOCKING_LOCK_ACQUIRE_EVENT:
                 lockRequested(task, event.getParam("instance"));
                 break;
+            case UNFAIR_NONBLOCKING_LOCK_ACQUIRE_EVENT:
+                lockAttempted(task, event.getParam("instance"));
+                break;
             case LOCK_RELEASE_EVENT:
                 unlock(task, event.getParam("instance"));
                 break;
@@ -461,6 +475,36 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
         execution.monitorName(monitor);
         pendingLock.put(task, monitor);
         status.put(task, Status.AT_LOCK);
+    }
+
+    /**
+     * A lock that does not wait ({@code tryLock}). The task that holds the monitor locks it
+     * again. Any other task stands before a scheduled step, which locks the monitor if no task
+     * holds it then, or fails in a period in which another task holds the monitor. Unlocks are
+     * not scheduled, so such a period may have ended in this run already; the attempt can
+     * fail in it as long as nothing orders the end of the period before the attempt.
+     */
+    private void lockAttempted(Long task, Object monitor) {
+        if (task.equals(holder.get(monitor))) {
+            depth.merge(monitor, 1, Integer::sum);
+            execution.lockAgain(task, execution.monitorName(monitor));
+            pendingAttempt.put(task, true);
+            return;
+        }
+        execution.monitorName(monitor);
+        pendingLock.put(task, monitor);
+        attempting.add(task);
+        status.put(task, Status.AT_LOCK);
+    }
+
+    /** Whether the attempt a task stands before can lock the monitor now. */
+    private boolean canLock(Long task) {
+        return !holder.containsKey(pendingLock.get(task)) && !waitsForCommitted(task);
+    }
+
+    /** The periods in which the attempt a task stands before can fail. */
+    private List<Integer> periodsAround(Long task) {
+        return execution.periodsAround(task, execution.monitorName(pendingLock.get(task)));
     }
 
     private void unlock(Long task, Object monitor) {
@@ -678,7 +722,12 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
             } else if (status.get(task) == Status.AT_VOLATILE_ACCESS) {
                 waiting = true;
             } else if (status.get(task) == Status.AT_LOCK) {
-                if (holder.containsKey(pendingLock.get(task))) {
+                if (attempting.contains(task)) {
+                    waiting = true;
+                    if (canLock(task) || !periodsAround(task).isEmpty()) {
+                        atAccess.add(task);
+                    }
+                } else if (holder.containsKey(pendingLock.get(task))) {
                     atHeldMonitor = true;
                 } else {
                     waiting = true;
@@ -716,9 +765,25 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
         try {
             Long task = atAccess.get(trail.choose(atAccess.size()));
             if (status.get(task) == Status.AT_LOCK) {
+                boolean attempt = attempting.contains(task);
+                // An attempt locks the monitor or fails in one of the periods in which
+                // another task holds the monitor.
+                List<Integer> periods = attempt ? periodsAround(task) : List.of();
+                int locks = !attempt || canLock(task) ? 1 : 0;
+                int choice = trail.choose(locks + periods.size());
                 Object monitor = pendingLock.remove(task);
-                execution.lock(task, execution.monitorName(monitor));
-                holder.put(monitor, task);
+                attempting.remove(task);
+                if (choice < locks) {
+                    execution.lock(task, execution.monitorName(monitor));
+                    holder.put(monitor, task);
+                    if (attempt) {
+                        pendingAttempt.put(task, true);
+                    }
+                } else {
+                    execution.fail(
+                            task, execution.monitorName(monitor), periods.get(choice - locks));
+                    pendingAttempt.put(task, false);
+                }
                 status.put(task, Status.FREE);
                 return resume(task);
             }
@@ -793,6 +858,10 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
     }
 
     private SchedulingChoice<?> resume(Long task) {
+        Boolean locked = pendingAttempt.remove(task);
+        if (locked != null) {
+            return SchedulingChoice.task(task, new PrimitiveValue(locked));
+        }
         ReadValue value = pendingValue.remove(task);
         return value == null ? SchedulingChoice.task(task) : SchedulingChoice.task(task, value);
     }

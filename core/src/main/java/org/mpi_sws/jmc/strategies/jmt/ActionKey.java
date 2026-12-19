@@ -26,7 +26,9 @@ final class ActionKey implements Comparable<ActionKey> {
         LOCK,
         UNLOCK,
         /** An action that reads a location and writes it. */
-        UPDATE
+        UPDATE,
+        /** A lock attempt that fails because another task holds the monitor. */
+        FAIL
     }
 
     /** The key of the initialization of memory. */
