@@ -21,10 +21,12 @@ import java.util.function.LongFunction;
  * <ul>
  *   <li>{@code o = outcome(complete|blocked, outcome digest)}, one per root iteration in order;</li>
  *   <li>the stack top first; an entry is {@code Forward(g, task, label, send, hb(…))}, {@code
- *       Nondet(g, task, optionCount, chosen, hb(…))} or {@code Backward(g)}, with {@code send} the
- *       event read or {@code bot()} for {@code ⊥};</li>
+ *       Nondet(g, task, optionCount, chosen, hb(…))}, {@code ForwardRead(g, task, label, write, hb(…))},
+ *       {@code ForwardWrite(g, task, label, position, hb(…))} or {@code Backward(g)}, with {@code send} the
+ *       event read or {@code bot()} for {@code ⊥}, and {@code write} the write read or {@code init()};</li>
  *   <li>a graph is {@code g(node…, nextStamp)}, nodes in stamp order, each {@code node(key, label,
- *       stamp, rf or none(), bottom, hb(…), prefix(…))} with sorted event sets;</li>
+ *       stamp, rf or none(), bottom, hb(…), prefix(…))} with sorted event sets; a graph with shared memory has a
+ *       last field {@code co(loc(location, write…)…)}, its coherence lists by location;</li>
  *   <li>{@code n = name(creation-path name, stable id)}, sorted by name.</li>
  * </ul>
  */
@@ -167,6 +169,16 @@ public final class StackFingerprint {
             case "Nondet":
                 return TypedGraphEncoding.composite("Nondet", g, Long.toString(e.task()),
                         Integer.toString(e.optionCount()), Integer.toString(e.chosen()), keys("hb", e.hbIn(), names));
+            case "ForwardRead":
+                return TypedGraphEncoding.composite("ForwardRead", g, Long.toString(e.task()),
+                        TypedGraphEncoding.label(e.label(), names),
+                        e.send() == null ? TypedGraphEncoding.composite("init")
+                                : TypedGraphEncoding.key(e.send(), names),
+                        keys("hb", e.hbIn(), names));
+            case "ForwardWrite":
+                return TypedGraphEncoding.composite("ForwardWrite", g, Long.toString(e.task()),
+                        TypedGraphEncoding.label(e.label(), names), Integer.toString(e.chosen()),
+                        keys("hb", e.hbIn(), names));
             case "Backward":
                 return TypedGraphEncoding.composite("Backward", g);
             default:
@@ -183,6 +195,19 @@ public final class StackFingerprint {
                     Boolean.toString(n.bottom()), keys("hb", n.hbIn(), names), keys("prefix", n.prefix(), names)));
         }
         fields.add(Integer.toString(g.nextStamp()));
+        if (!g.co().isEmpty()) {
+            // Only a graph with shared memory has this field; other graphs encode as before.
+            List<String> co = new ArrayList<>();
+            for (Map.Entry<String, List<EventKey>> c : g.co().entrySet()) {
+                List<String> ws = new ArrayList<>();
+                ws.add(c.getKey());
+                for (EventKey w : c.getValue()) {
+                    ws.add(TypedGraphEncoding.key(w, names));
+                }
+                co.add(TypedGraphEncoding.composite("loc", ws));
+            }
+            fields.add(TypedGraphEncoding.composite("co", co));
+        }
         return TypedGraphEncoding.composite("g", fields);
     }
 

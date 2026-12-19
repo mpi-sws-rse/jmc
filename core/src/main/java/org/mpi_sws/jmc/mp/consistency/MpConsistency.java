@@ -102,6 +102,12 @@ public final class MpConsistency {
         if (v.isPresent()) {
             return v;
         }
+        if (g.hasMemory()) {
+            v = memory(g);
+            if (v.isPresent()) {
+                return v;
+            }
+        }
         for (CommunicationModel m : modelsUsed(g)) {
             v = checkModel(g, m);
             if (v.isPresent()) {
@@ -164,6 +170,120 @@ public final class MpConsistency {
             return Optional.of(new Violation("Def. 3.3 (no causal cycles)", "porf is not irreflexive"));
         }
         return Optional.empty();
+    }
+
+    /**
+     * Shared memory under sequential consistency: the memory clauses of well-formedness, then acyclicity of
+     * {@code hb = (po ∪ rf ∪ mrf ∪ hb-edges ∪ co ∪ fr)⁺}, where {@code hb-edges} are the spawn and join edges.
+     * Well-formed: every read reads exactly one source, the initial value or a write of its location; the
+     * coherence list of a location holds exactly its writes, each once. {@code fr} relates a read to every write
+     * coherence-after its source (after the initial value: every write of the location); acyclicity is tested with
+     * the coherence successor of each write and the first write after each read's source, which have the same
+     * transitive closure.
+     *
+     * @param g the graph (message well-formedness already checked)
+     * @return the first violation, or empty
+     */
+    public static Optional<Violation> memory(ExecutionGraph g) {
+        Map<String, List<EventKey>> writesOf = new HashMap<>();
+        List<GraphEvent> reads = new ArrayList<>();
+        for (List<GraphEvent> l : g.threads().values()) {
+            for (GraphEvent e : l) {
+                if (e.label() instanceof MpLabel.Write w) {
+                    writesOf.computeIfAbsent(w.location(), x -> new ArrayList<>()).add(e.key());
+                } else if (e.isRead()) {
+                    reads.add(e);
+                }
+            }
+        }
+        for (Map.Entry<String, List<EventKey>> c : g.co().entrySet()) {
+            Set<EventKey> seen = new HashSet<>();
+            for (EventKey w : c.getValue()) {
+                if (!seen.add(w)) {
+                    return Optional.of(new Violation("SC (co lists each write once)", w + " twice in co " + c.getKey()));
+                }
+                if (!(g.event(w).label() instanceof MpLabel.Write wl) || !wl.location().equals(c.getKey())) {
+                    return Optional.of(new Violation("SC (co lists the writes of its location)",
+                            w + " in co " + c.getKey()));
+                }
+            }
+        }
+        for (Map.Entry<String, List<EventKey>> e : writesOf.entrySet()) {
+            if (!new HashSet<>(g.co(e.getKey())).containsAll(e.getValue())) {
+                return Optional.of(new Violation("SC (co lists every write)",
+                        "co " + e.getKey() + " " + g.co(e.getKey()) + " misses a write of " + e.getValue()));
+            }
+        }
+        for (GraphEvent r : reads) {
+            String x = ((MpLabel.Read) r.label()).location();
+            Optional<EventKey> w = g.mrf(r.key());
+            if (w.isEmpty() && !g.readsInit(r.key())) {
+                return Optional.of(new Violation("SC (mrf total)", r.key() + " reads no source"));
+            }
+            if (w.isPresent() && !(g.event(w.get()).label() instanceof MpLabel.Write wl && wl.location().equals(x))) {
+                return Optional.of(new Violation("SC (mrf location)", r.key() + " of " + x + " reads " + w.get()));
+            }
+        }
+        // hb, by its generating edges.
+        Map<EventKey, List<EventKey>> succ = new HashMap<>();
+        Map<EventKey, Integer> indegree = new HashMap<>();
+        for (List<GraphEvent> l : g.threads().values()) {
+            for (int i = 0; i < l.size(); i++) {
+                indegree.putIfAbsent(l.get(i).key(), 0);
+                if (i + 1 < l.size()) {
+                    hbEdge(succ, indegree, l.get(i).key(), l.get(i + 1).key());
+                }
+            }
+        }
+        for (GraphEvent r : g.receives()) {
+            g.rf(r.key()).ifPresent(s -> hbEdge(succ, indegree, s, r.key()));
+        }
+        for (ExecutionGraph.Edge e : g.hb()) {
+            hbEdge(succ, indegree, e.from(), e.to());
+        }
+        for (List<EventKey> c : g.co().values()) {
+            for (int i = 0; i + 1 < c.size(); i++) {
+                hbEdge(succ, indegree, c.get(i), c.get(i + 1));
+            }
+        }
+        for (GraphEvent r : reads) {
+            List<EventKey> c = g.co(((MpLabel.Read) r.label()).location());
+            Optional<EventKey> w = g.mrf(r.key());
+            if (w.isPresent()) {
+                hbEdge(succ, indegree, w.get(), r.key());
+            }
+            int next = w.isPresent() ? c.indexOf(w.get()) + 1 : 0;
+            if (next < c.size()) {
+                hbEdge(succ, indegree, r.key(), c.get(next));
+            }
+        }
+        Deque<EventKey> ready = new ArrayDeque<>();
+        indegree.forEach((k, d) -> {
+            if (d == 0) {
+                ready.add(k);
+            }
+        });
+        int done = 0;
+        while (!ready.isEmpty()) {
+            EventKey k = ready.poll();
+            done++;
+            for (EventKey v : succ.getOrDefault(k, List.of())) {
+                if (indegree.merge(v, -1, Integer::sum) == 0) {
+                    ready.add(v);
+                }
+            }
+        }
+        if (done < indegree.size()) {
+            return Optional.of(new Violation("SC (hb acyclic)", "po ∪ rf ∪ mrf ∪ co ∪ fr has a cycle"));
+        }
+        return Optional.empty();
+    }
+
+    private static void hbEdge(Map<EventKey, List<EventKey>> succ, Map<EventKey, Integer> indegree, EventKey a,
+            EventKey b) {
+        succ.computeIfAbsent(a, k -> new ArrayList<>()).add(b);
+        indegree.merge(b, 1, Integer::sum);
+        indegree.putIfAbsent(a, 0);
     }
 
     /**
