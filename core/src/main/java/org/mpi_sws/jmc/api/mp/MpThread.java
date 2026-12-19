@@ -288,6 +288,9 @@ public final class MpThread extends Thread {
         this.epoch = EPOCH.get();
         this.generation = Generation.current();
         awaitOlderThreads(epoch);
+        // Counted before the runtime calls below: if the generation moves on between the check above and them,
+        // they end the thread after the count (a creation that never happened is counted, in an iteration that is
+        // over; runMain resets the count before the next body).
         if (daemon) {
             DAEMONS_CREATED.incrementAndGet();
         }
@@ -345,6 +348,11 @@ public final class MpThread extends Thread {
     @Override
     public void start() {
         exitIfStale();
+        if (outlived()) {
+            // A process object of an earlier iteration or check: its harness would end at once, without the start
+            // event that lets the starter go on, so the starter would wait for ever.
+            throw new IllegalStateException("process " + taskId + " belongs to an earlier execution");
+        }
         Long current = JmcRuntime.currentTask();
         if (VIRTUAL == null ? getState() == State.NEW : carrier == null) {
             // The started process inherits the starter's causal past, which need not be the
@@ -633,7 +641,10 @@ public final class MpThread extends Thread {
      * Waits until no process thread of an iteration before {@code current} is alive (class field
      * {@link #EPOCH}): its cleanup may still remove a task future by an id this iteration is about
      * to reuse. Normally returns at once; after an iteration that ended with a paused process it
-     * waits for that thread's silent exit.
+     * waits for that thread's silent exit. It compares epochs only: a thread left over only by the
+     * runtime's generation (a replay whose run failed moves the generation at its tear-down, not the
+     * epoch) is not waited for; the task manager removes a future only if it is still the same
+     * object, and the generation checks end that thread at its next runtime entry.
      *
      * @throws IllegalStateException if a thread of an earlier iteration is still alive after
      *     {@link #staleWaitMillis}: a body's {@code finally} code blocked or looped

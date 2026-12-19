@@ -283,7 +283,9 @@ class MpStaleGenerationTest {
      * holder off its turn and waits until its thread has ended. The holder's body catches whatever its receive
      * throws and returns. Derived: the holder posts no event after the wake (no {@code FINISH_EVENT} into an
      * iteration that is over), its thread ends without an uncaught throwable, and no failure is recorded. Mutant:
-     * the harness tests only the epoch before it raises the end of the process.
+     * the harness tests only the epoch before it raises the end of the process, together with no catch of the exit
+     * in {@code run()}: either one alone still ends the thread silently here (the end event's runtime call throws the
+     * exit, which {@code run()} catches; or it is not reached), so only both together are caught.
      */
     @Test
     void window_generationMovedEpochNot_caughtExitRaisesNoFinish() throws Exception {
@@ -502,6 +504,35 @@ class MpStaleGenerationTest {
         String o = outcome(start("stale-generation-after-replay", 1, next, () -> pending.get().start(() -> {})));
         System.out.println("STALE-GEN point3-pending pending made: " + (pending.get() != null) + " next run: " + o);
         assertTrue(pending.get() != null, "the replay made the pending process");
+        assertTrue(o.contains("belongs to an earlier execution"), "the start must be refused: " + o);
+    }
+
+    /**
+     * Point 3, the public start: as above, with a process object made by {@code new MpThread(body, role)} in the
+     * failed replay and started by the next check's main through {@code MpThread.start()}. Derived: the start is
+     * refused as of an earlier execution. Mutant: {@code start()} does not check the process object itself (the
+     * starter then waits for ever on a harness that ends at once).
+     */
+    @Test
+    void point3_unstartedThreadFromFailedReplay_refusedInTheNextCheck() throws Exception {
+        AtomicReference<MpThread> old = new AtomicReference<>();
+        Recorder s = new Recorder(7L, REPORT_PATH + "/replay-thread");
+        Future<?> replay = POOL.submit(() -> {
+            new JmcModelChecker(new JmcCheckerConfiguration.Builder().strategyConstructor(c -> s).numIterations(1)
+                    .reportPath(REPORT_PATH + "/replay-thread").build())
+                    .replay(new JmcFunctionalTestTarget("stale-generation-replay-thread", () -> {
+                        old.set(new MpThread(() -> {}, "late"));
+                        MpProcess.spawn("failer", () -> {
+                            throw new IllegalStateException(FAILURE);
+                        }).await();
+                    }));
+            return null;
+        });
+        replay.get(60, TimeUnit.SECONDS);
+        Recorder next = new Recorder(11L, REPORT_PATH + "/after-replay-thread");
+        String o = outcome(start("stale-generation-after-replay-thread", 1, next, () -> old.get().start()));
+        System.out.println("STALE-GEN point3-thread made: " + (old.get() != null) + " next run: " + o);
+        assertTrue(old.get() != null, "the replay made the process object");
         assertTrue(o.contains("belongs to an earlier execution"), "the start must be refused: " + o);
     }
 }

@@ -58,6 +58,8 @@ public final class Generation {
     static void init() {
         new LeftoverThreadExit();
         isLeftover();
+        // The branch for threads that are no carrier, whatever thread runs this.
+        CARRIED.get();
     }
 
     /**
