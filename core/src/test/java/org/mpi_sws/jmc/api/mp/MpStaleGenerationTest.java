@@ -482,7 +482,8 @@ class MpStaleGenerationTest {
      * run fails is of an earlier generation, though the epoch has not moved. A later check's main starts it. Derived:
      * the start is refused as of an earlier execution, so the later run fails with that message (it does not hang on
      * a harness that ends at once, and the process does not run under the old task id). Mutant: the pending process's
-     * check tests the epoch only.
+     * check tests the epoch only, together with no check of the process object in {@code MpThread.start()}: either
+     * check alone refuses the start with the same message, so only both removed are caught.
      */
     @Test
     void point3_pendingFromFailedReplay_refusedInTheNextCheck() throws Exception {
