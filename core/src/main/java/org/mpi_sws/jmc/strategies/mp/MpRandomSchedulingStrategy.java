@@ -425,6 +425,14 @@ public class MpRandomSchedulingStrategy extends RandomSchedulingStrategy
         resolving = true;
         try {
             return Delivery.deliverable(buffers, model, Tid.of(task), guard);
+        } catch (Throwable t) {
+            if (assertionsAsErr) {
+                // The receiver's guard fault, recorded here: the thread it propagates on (the receiver's or a
+                // sender's) may catch it, and a failed check in the guard raises no event (evaluatingGuard).
+                latch("the receive guard of process " + task + " threw " + describe(t)
+                        + "; a guard must not throw or call the JMC API", MpFailureKind.PROCESS);
+            }
+            throw t;
         } finally {
             resolving = false;
         }
@@ -503,6 +511,15 @@ public class MpRandomSchedulingStrategy extends RandomSchedulingStrategy
      */
     public MpFailureKind failureKind() {
         return failureKind;
+    }
+
+    /** {@code t} as text; its class name if its {@code toString} throws. */
+    private static String describe(Throwable t) {
+        try {
+            return String.valueOf(t);
+        } catch (Throwable e) {
+            return t.getClass().getName() + " (whose toString() threw)";
+        }
     }
 
     /** The fault of a process made by {@code MpProcess.create} and never started. */

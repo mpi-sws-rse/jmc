@@ -66,9 +66,27 @@ class GuardAssertionPathsTest {
         s.await();
     }
 
+    /** As (a), but r catches the guard's error and returns normally. */
+    static void pathACaught() {
+        MpProcess.Handle r = MpProcess.spawn("r", () -> {
+            Channel.recv(M);
+            try {
+                Channel.recv(M, m -> guardFails(((Value) m).n(), 2, "guard a"));
+            } catch (AssertionError e) {
+                // the program swallows its guard's error
+            }
+        });
+        MpProcess.Handle s = MpProcess.spawn("s", () -> {
+            Channel.send(M, r.tid(), new Value(1));
+            Channel.send(M, r.tid(), new Value(2));
+        });
+        r.await();
+        s.await();
+    }
+
     /**
-     * (b): s0 (spawned before r) sends 1 and r takes it; s2's later send of 2 re-tests r's receive, and the guard is
-     * evaluated on 2 on s2's thread.
+     * (b): s0 (spawned before r) sends 1 and r takes it; s2's later send of 2 makes its backward revisits test r's
+     * guard on 2, on s2's thread.
      */
     static void pathB() {
         Tid[] rt = new Tid[1];
@@ -213,6 +231,14 @@ class GuardAssertionPathsTest {
         assertTrue(String.valueOf(o.thrown()).contains("the receive guard of process"), o.toString());
     }
 
+    @Test
+    void must_caughtByTheReceiver_stillAGuardFault() {
+        Outcome o = must("must-a-caught", GuardAssertionPathsTest::pathACaught);
+        assertEquals(2L, o.taskOn(o.guardThread()), "evaluated on r's thread" + o);
+        assertGuardFault(o);
+        assertTrue(String.valueOf(o.thrown()).contains("the receive guard of process"), o.toString());
+    }
+
     /**
      * Under {@code mp-random}, over several seeds (the guard runs on the receiver's or a sender's thread): no
      * failed-assertion event, so the run fails with the guard's own error, not with a re-entrant event of the guard.
@@ -230,6 +256,12 @@ class GuardAssertionPathsTest {
                 assertTrue(o.events(JmcRuntimeEvent.Type.MP_ASSERT_FAILED_EVENT).isEmpty(), o.toString());
                 assertNotNull(o.thrown(), o.toString());
                 assertFalse(String.valueOf(o.thrown()).contains("instrumented access"), o.toString());
+                assertTrue(String.valueOf(o.thrown()).contains(a ? "guard a" : "guard c"), o.toString());
+                assertEquals(MpFailureKind.PROCESS, s.failureKind(), o.toString());
+                for (Rec f : o.events(JmcRuntimeEvent.Type.FINISH_EVENT)) {
+                    assertFalse(Boolean.TRUE.equals(f.assertion()) || Boolean.TRUE.equals(f.caughtAssertion()),
+                            "no process ends with its own failed assertion" + o);
+                }
                 Long t = o.taskOn(o.guardThread());
                 if (t != null && t == 2L) {
                     onReceiver++;
@@ -240,5 +272,24 @@ class GuardAssertionPathsTest {
         }
         assertTrue(onReceiver > 0 && onSender > 0, "both threads seen: receiver " + onReceiver + ", sender "
                 + onSender);
+    }
+
+    /** Under {@code mp-random}, a guard error the receiver catches still fails the run as the receiver's guard fault. */
+    @Test
+    void mpRandom_caughtByTheReceiver_stillAGuardFault() {
+        int evaluated = 0;
+        for (long seed = 1; seed <= 20; seed++) {
+            RandomRecorder s = new RandomRecorder(seed, "build/test-results/guard-assertion-paths/random-caught");
+            s.setAssertionsAsErr(true);
+            Outcome o = run("random-a-caught-" + seed, GuardAssertionPathsTest::pathACaught, s, 5);
+            if (o.log().stream().noneMatch(r -> r.kind().equals("guard"))) {
+                continue;
+            }
+            evaluated++;
+            assertTrue(o.events(JmcRuntimeEvent.Type.MP_ASSERT_FAILED_EVENT).isEmpty(), o.toString());
+            assertTrue(String.valueOf(o.thrown()).contains("the receive guard of process"), o.toString());
+            assertEquals(MpFailureKind.PROCESS, s.failureKind(), o.toString());
+        }
+        assertTrue(evaluated > 0, "the guard was evaluated");
     }
 }
