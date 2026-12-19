@@ -35,7 +35,8 @@ import java.util.function.Function;
 
 /**
  * Shared memory with p2p and cd messages (and asyn) under must against the proved search: the witnesses of
- * {@code Mixed/Proof/MixWitness.lean} that need no lock, PW1-PW5 and PW7-PW13 under each of asyn, p2p and cd, and
+ * {@code Mixed/Proof/MixWitness.lean} that need no lock, PW1-PW5 and PW7-PW13 (and PW5R, PW5 with the receiver
+ * last, defined in the driver) under each of asyn, p2p and cd, and
  * PW6, PW14, PW15, PW16 and OW1 at their fixed models. For each, must's graphs, in the notation of the Lean oracle
  * ({@link SharedMemoryWitnessTest#leanSignature}), must be exactly the graphs the verified explorer
  * {@code exploreMixEC} (the least tie) reports for the same program, each once, and must's run exhaustive. The
@@ -105,7 +106,9 @@ class MixedModelWitnessTest {
             Map.entry("PW12", m -> program(X, recv(m, recv(m, DONE)), send(m, 0, 1, send(m, 2, 9, DONE)),
                     recv(m, send(m, 0, 2, DONE)))),
             Map.entry("PW13", m -> program(X, recv(m, recv(m, DONE)), new Ld("x", any(send(m, 0, 2, DONE))),
-                    send(m, 0, 1, new St("x", 1, DONE)))));
+                    send(m, 0, 1, new St("x", 1, DONE)))),
+            Map.entry("PW5R", m -> program(X, send(m, 2, 1, new St("x", 1, DONE)),
+                    new Ld("x", any(send(m, 2, 2, DONE))), recv(m, recv(m, DONE)))));
 
     /** The witnesses at fixed models. */
     private static final Map<String, Runnable> FIXED = Map.of(
@@ -127,6 +130,7 @@ class MixedModelWitnessTest {
             Map.entry("PW8", new int[] {6, 3, 3}), Map.entry("PW9", new int[] {2, 1, 1}),
             Map.entry("PW10", new int[] {3, 2, 2}), Map.entry("PW11", new int[] {4, 4, 4}),
             Map.entry("PW12", new int[] {2, 2, 1}), Map.entry("PW13", new int[] {4, 4, 3}),
+            Map.entry("PW5R", new int[] {4, 4, 3}),
             Map.entry("PW6", new int[] {2}), Map.entry("PW14", new int[] {2}), Map.entry("PW15", new int[] {2}),
             Map.entry("PW16", new int[] {2}), Map.entry("OW1", new int[] {2}));
 
@@ -147,6 +151,7 @@ class MixedModelWitnessTest {
         Throwable thrown = null;
         try {
             s = new SharedMemoryWitnessTest.Recorder();
+            s.recordLean = true;
             try {
                 new JmcModelChecker(new JmcCheckerConfiguration.Builder().strategyType("must")
                         .strategyConstructor(c -> s).numIterations(0).timeout(Duration.ofSeconds(120)).seed(1L)
@@ -211,8 +216,8 @@ class MixedModelWitnessTest {
 
     @Test
     void resourceHoldsEveryWitness() {
-        assertEquals(41, LEAN.size());
-        assertEquals(96, LEAN.values().stream().mapToInt(Set::size).sum());
+        assertEquals(44, LEAN.size());
+        assertEquals(107, LEAN.values().stream().mapToInt(Set::size).sum());
     }
 
     @Test
@@ -273,6 +278,16 @@ class MixedModelWitnessTest {
     @Test
     void pw13_writeRevisitOrdersTwoSends() throws Exception {
         parametric("PW13");
+    }
+
+    /**
+     * PW5R, PW5 with the receiver last (defined in the driver, not in MixWitness.lean): {@code send(2,1); x := 1 ‖
+     * r := x; send(2,2) ‖ recv; recv}. When the read takes 1, both sends are pending when the receiver runs: p2p
+     * must offer both (different senders), cd only the first (porf through mrf). Hand-derived 4 / 4 / 3.
+     */
+    @Test
+    void pw5r_receiverLast() throws Exception {
+        parametric("PW5R");
     }
 
     @Test

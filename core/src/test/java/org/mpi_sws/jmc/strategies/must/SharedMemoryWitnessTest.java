@@ -414,8 +414,13 @@ class SharedMemoryWitnessTest {
     /** A must strategy that records each finished graph's signature and checks it. */
     static final class Recorder extends MustStrategy {
         final List<String> signatures = new ArrayList<>();
-        /** Per finished graph, its signature in the Lean oracle's notation ({@link #leanSignature}). */
+        /**
+         * Per finished graph, its signature in the Lean oracle's notation ({@link #leanSignature}), if
+         * {@link #recordLean} (the notation names locations {@code x} and {@code x<k>} only).
+         */
         final List<String> leanSignatures = new ArrayList<>();
+        /** Whether to record {@link #leanSignatures}. */
+        boolean recordLean;
         final List<String> problems = new ArrayList<>();
         /** Per finished graph, its events in insertion order, in the explorer's notation. */
         final List<String> orders = new ArrayList<>();
@@ -458,7 +463,9 @@ class SharedMemoryWitnessTest {
                     @SuppressWarnings("unchecked")
                     Set<Long> assumed = (Set<Long>) assumeField.get(this);
                     signatures.add(signature(g, new TreeSet<>(asserted.keySet()), new TreeSet<>(assumed)));
-                    leanSignatures.add(leanSignature(g));
+                    if (recordLean) {
+                        leanSignatures.add(leanSignature(g));
+                    }
                     List<String> order = new ArrayList<>();
                     for (Graph.Node n : g.nodesByStamp()) {
                         if (n.key.tid() != 1L) {

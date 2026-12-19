@@ -2286,7 +2286,50 @@ public class MustStrategy extends TrackActiveTasksStrategy
         }
         MpLabel.Recv r = (MpLabel.Recv) e.label;
         List<EventKey> options = deliverable(graph, e.key.tid(), r.model(), guardOf(e), previous, e.key);
+        if (memory && graph.hasMemory()) {
+            return e.rf != null && e.rf.equals(consistentTie(graph, e, previous, options));
+        }
         return !options.isEmpty() && options.get(0).equals(e.rf);
+    }
+
+    /**
+     * The tie of a blocking receive {@code e} among the {@code previous} events with shared memory: the least of
+     * {@code options} whose reading by {@code e} gives a consistent graph of {@code previous} (the proved search's tie,
+     * least selection over the sends that give a consistent graph), or {@code null} if none does. If an event of
+     * {@code previous} other than {@code e} reads from, or is spawned or joined after, an event outside
+     * {@code previous} (a read whose write was inserted later), that graph is not well formed and no option
+     * qualifies. Graphs without memory keep the least option unfiltered ({@link #revisitCondition}), so that runs
+     * without memory events explore as before.
+     *
+     * @param g the graph
+     * @param e the blocking receive
+     * @param previous the events inserted no later than {@code e} or porf-before the revisiting event
+     * @param options the deliverable sends of {@code e} within {@code previous}, in order
+     * @return the tie, or {@code null}
+     */
+    static EventKey consistentTie(Graph g, Graph.Node e, Set<EventKey> previous, List<EventKey> options) {
+        for (Graph.Node x : g.nodesByStamp()) {
+            if (!previous.contains(x.key) || x.key.equals(e.key)) {
+                continue;
+            }
+            if (x.rf != null && !previous.contains(x.rf)) {
+                return null;
+            }
+            for (EventKey h : x.hbIn) {
+                if (!previous.contains(h)) {
+                    return null;
+                }
+            }
+        }
+        Graph ctx = g.restrictTo(previous);
+        for (EventKey o : options) {
+            Graph c = ctx.copy();
+            c.setRf(e.key, o);
+            if (consistent(c)) {
+                return o;
+            }
+        }
+        return null;
     }
 
     // ---------------------------------------------------------------- scheduling

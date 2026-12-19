@@ -2,9 +2,9 @@ import Mazurkiewicz.Mixed.Proof.MixCross
 import Mazurkiewicz.Mixed.Proof.MixWitness
 import Mazurkiewicz.Mixed.Proof.CrossX
 
-/-! `GenSigsMix witnesses`: for each witness of `MixWitness.lean` without locks (PW1-PW5, PW7-PW13 under
-`asyn`, `p2p` and `cd`; PW6, PW14, PW15, PW16, OW1 at their fixed models), the verified explorer with exclusive
-accesses `exploreMixEC` (the least tie): one line `W <name> <exhausted> <reports>` and one line `S <name> <signature>`
+/-! `GenSigsMix witnesses`: for each witness of `MixWitness.lean` without locks (PW1-PW5, PW7-PW13 and PW5R,
+defined here, under `asyn`, `p2p` and `cd`; PW6, PW14, PW15, PW16, OW1 at their fixed models), the verified
+explorer with exclusive accesses `exploreMixEC` (the least tie): one line `W <name> <exhausted> <reports>` and one line `S <name> <signature>`
 per reported graph (`MixOracle.sigOf`).
 
 `GenSigsMix <smoke|accept> k m`: for the generated programs of the bound whose generation index is `k` mod `m`, and
@@ -18,8 +18,18 @@ def kindsStr (pos : List (Nat × Nat)) (ks : List Mixed.Pf.Comm) : String :=
   let l := (pos.zip ks).map fun ((t, i), k) => s!"{t}.{i}={commS k}"
   if l.isEmpty then "-" else ",".intercalate l
 
+/-- PW5R, PW5 with the receiver last: `send(2,1); x := 1 ‖ r := x; send(2,2) ‖ recv; recv` (hand-derived:
+4 / 4 / 3; under `cd`, `r = 1` orders the two sends, both pending when the receiver runs). -/
+def PW5RX (m : Mixed.Pf.Comm) := Mixed.Pf.ExclWitness.prog3
+  [[Mixed.Pf.MixWitness.sendM m 2 1, .wr 0 1], [.rd 0, Mixed.Pf.MixWitness.sendM m 2 2],
+   [Mixed.Pf.MixWitness.recvM m true, Mixed.Pf.MixWitness.recvM m true]]
+
+/-- The parametric witnesses: those of `MixWitness.parW` and PW5R. -/
+def parF : List (String × (Mixed.Pf.Comm → Mixed.Pf.XProg Must.VPred)) :=
+  (Mixed.Pf.MixWitness.parW.map fun (n, f, _) => (n, f)) ++ [("PW5R", PW5RX)]
+
 def mixWitnesses : List (String × Mixed.Pf.XProg Must.VPred) :=
-  (Mixed.Pf.MixWitness.parW.flatMap fun (n, f, _) =>
+  (parF.flatMap fun (n, f) =>
     ([.asyn, .p2p, .cd] : List Mixed.Pf.Comm).map fun m => (s!"{n}-{commS m}", f m)) ++
   [("PW6", Mixed.Pf.MixWitness.PW6X), ("PW14", Mixed.Pf.MixWitness.PW14X), ("PW15", Mixed.Pf.MixWitness.PW15X),
    ("PW16", Mixed.Pf.MixWitness.PW16X), ("OW1", Mixed.Pf.MixWitness.OW1X)]
