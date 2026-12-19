@@ -22,4 +22,15 @@ public interface AssertionSummariser {
      * @return {@code true} if its failed assertion is summarised
      */
     boolean assertionSummarised(long runtimeTask);
+
+    /**
+     * Whether a receive guard is being evaluated on the calling thread. A guard may run on any process's thread (the
+     * receiver's, or a sender's whose message re-tests it); a failed {@code JmcAssert.check} inside it is the guard's
+     * fault, not that process's failed assertion, so it is not reported as one.
+     *
+     * @return {@code true} while a receive guard is being evaluated
+     */
+    default boolean evaluatingGuard() {
+        return false;
+    }
 }

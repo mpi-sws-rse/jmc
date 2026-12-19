@@ -248,7 +248,7 @@ public class MpRandomSchedulingStrategy extends RandomSchedulingStrategy
                     + "captured locals or final fields", task == 1L);
         }
         if (type == JmcRuntimeEvent.Type.MP_ASSERT_FAILED_EVENT) {
-            // Raised only when summarising is on (see MpThread.reportAssertion); a guard's check was refused above.
+            // Raised only when summarising is on and outside a receive guard (see MpThread.reportAssertion).
             if (assertionsAsErr && task != 1L) {
                 if (asserted.containsKey(task)) {
                     fail("process " + task + " failed a second JmcAssert.check after its failed assertion; a process"
@@ -712,6 +712,11 @@ public class MpRandomSchedulingStrategy extends RandomSchedulingStrategy
     @Override
     public boolean summarisesAssertions() {
         return assertionsAsErr;
+    }
+
+    @Override
+    public boolean evaluatingGuard() {
+        return resolving;
     }
 
     @Override

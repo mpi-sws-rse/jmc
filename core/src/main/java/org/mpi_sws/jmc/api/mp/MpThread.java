@@ -660,8 +660,9 @@ public final class MpThread extends Thread {
      * a process thread of the current iteration, raises {@link JmcRuntimeEvent.Type#MP_ASSERT_FAILED_EVENT} with the
      * message and remembers the error, so that the process's end and its awaiter can tell this very error from
      * another failure. A thread of an iteration that is over ends here, as at every other runtime call. Nothing happens
-     * on a thread that is not a process, or when the run's strategy does not summarise failed assertions (the error
-     * is then thrown exactly as without this call).
+     * on a thread that is not a process, when the run's strategy does not summarise failed assertions, or inside a
+     * receive guard, whichever process's thread evaluates it (the error is then thrown exactly as without this
+     * call).
      *
      * @param error the error about to be thrown
      */
@@ -671,6 +672,10 @@ public final class MpThread extends Thread {
             return;
         }
         exitIfStale();
+        if (s.evaluatingGuard()) {
+            // The guard's own throw, not a failed check of this process.
+            return;
+        }
         if (t.reportedAssertion == null) {
             // A second failed check (e.g. in a finally block) is refused by the strategy; the first error stays the
             // one the process's end is compared with.
