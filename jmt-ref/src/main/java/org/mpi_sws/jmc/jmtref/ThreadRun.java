@@ -44,6 +44,18 @@ public final class ThreadRun {
    */
   public static final int FAIL = 9;
 
+  /**
+   * Event type: a notification of one waiting thread; the location field holds the monitor. It
+   * has no synchronizes-with edge.
+   */
+  public static final int NOTIFY = 10;
+
+  /**
+   * Event type: a notification of all waiting threads; the location field holds the monitor. It
+   * has no synchronizes-with edge.
+   */
+  public static final int NOTIFY_ALL = 11;
+
   /** Whether an event of this type reads a location. */
   static boolean isRead(int typ) {
     return typ == R || typ == U;
@@ -63,6 +75,10 @@ public final class ThreadRun {
   final int[] loc;
   final int[] rd;
   final int[] wr;
+
+  /** Whether the event is an unlock or lock event emitted by a {@link Stmt.Wait}. */
+  final boolean[] wait;
+
   final Map<String, Integer> regs;
 
   /** The run is finished. */
@@ -74,7 +90,13 @@ public final class ThreadRun {
   /** The run ends before a join of the thread {@link #stopAt}. */
   static final int AT_JOIN = 2;
 
-  /** How the run ends: {@link #FINISHED}, {@link #AT_LOCK} or {@link #AT_JOIN}. */
+  /**
+   * The run ends inside a wait on the monitor {@link #stopAt}, after its unlock events and
+   * before its lock events.
+   */
+  static final int AT_WAIT = 3;
+
+  /** How the run ends: {@link #FINISHED}, {@link #AT_LOCK}, {@link #AT_JOIN} or {@link #AT_WAIT}. */
   final int stop;
 
   /** The monitor or thread of the command the run ends before, if it is not finished. */
@@ -92,12 +114,14 @@ public final class ThreadRun {
     loc = new int[n];
     rd = new int[n];
     wr = new int[n];
+    wait = new boolean[n];
     for (int i = 0; i < n; i++) {
       int[] e = events.get(i);
       typ[i] = e[0];
       loc[i] = e[1];
       rd[i] = e[2];
       wr[i] = e[3];
+      wait[i] = e.length > 4 && e[4] != 0;
     }
     this.regs = regs;
   }
@@ -132,8 +156,8 @@ public final class ThreadRun {
 
   /**
    * As {@link #enumerate(List, int[][], int, boolean)}. With {@code blocked} the runs that end
-   * before a block of a monitor the thread is not inside, or before a join, are enumerated too
-   * (see {@link #stop}); whether the thread cannot go on there is decided when the runs of the
+   * before a block of a monitor the thread is not inside, before a join, or inside a wait, are
+   * enumerated too (see {@link #stop}); whether the thread cannot go on there is decided when the runs of the
    * threads are combined.
    */
   static List<ThreadRun> enumerate(
@@ -256,6 +280,29 @@ public final class ThreadRun {
         return;
       } else if (s instanceof Stmt.Unlock y) {
         events.add(new int[] {UNLOCK, y.monitor(), 0, 0});
+        c = rest;
+      } else if (s instanceof Stmt.Wait y) {
+        int depth = depth(events, y.monitor());
+        if (depth == 0) {
+          throw new IllegalArgumentException("wait outside a block of monitor " + y.monitor());
+        }
+        for (int i = 0; i < depth; i++) {
+          events.add(new int[] {UNLOCK, y.monitor(), 0, 0, 1});
+        }
+        if (blocked) {
+          out.add(new ThreadRun(events, new HashMap<>(env), AT_WAIT, y.monitor()));
+        }
+        for (int i = 0; i < depth; i++) {
+          events.add(new int[] {LOCK, y.monitor(), 0, 0, 1});
+        }
+        c = rest;
+      } else if (s instanceof Stmt.Notify || s instanceof Stmt.NotifyAll) {
+        boolean one = s instanceof Stmt.Notify;
+        int monitor = one ? ((Stmt.Notify) s).monitor() : ((Stmt.NotifyAll) s).monitor();
+        if (depth(events, monitor) == 0) {
+          throw new IllegalArgumentException("notification outside a block of monitor " + monitor);
+        }
+        events.add(new int[] {one ? NOTIFY : NOTIFY_ALL, monitor, 0, 0});
         c = rest;
       } else if (s instanceof Stmt.Load l) {
         for (int v : answers[l.loc()]) {

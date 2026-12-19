@@ -44,6 +44,17 @@ import java.util.TreeSet;
  * events; two kept orders that agree on it give the same execution. A failure event has no
  * synchronizes-with edge.
  *
+ * <p>A {@link Stmt.Wait} gives unlock events and, later, lock events; {@link Stmt.Notify} and
+ * {@link Stmt.NotifyAll} give notification events, which have no synchronizes-with edge. A
+ * combination of runs with such events is expanded from the definition in the same way, with
+ * the notification events in the enumerated orders. An order is kept if, in addition, the wait
+ * sets can be followed along it: the last unlock event of a wait puts its thread into the wait
+ * set of the monitor, a notification of one thread removes one thread of a nonempty wait set
+ * (any), a notification of all threads empties it, and the first lock event after a wait needs
+ * that its thread has been removed. If a run ends inside a wait, the order is kept only if,
+ * whichever threads the notifications remove, at the end that thread is still in the wait set
+ * or another thread is inside the monitor.
+ *
  * <p>The execution is consistent if
  *
  * <ul>
@@ -374,7 +385,10 @@ public final class Executions {
     int e = 1;
     List<List<Integer>> syncByThread = new ArrayList<>();
     List<List<Integer>> allByThread = new ArrayList<>();
+    // Whether the combination has failure events, notification events or waits; it is then
+    // expanded from the definition.
     boolean attempts = false;
+    boolean[] waitEvent = new boolean[n];
     unlockOf = new int[n];
     Arrays.fill(unlockOf, -1);
     outerOf = new int[n];
@@ -390,6 +404,8 @@ public final class Executions {
         loc[e] = rs[t].loc[i];
         rd[e] = rs[t].rd[i];
         wr[e] = rs[t].wr[i];
+        waitEvent[e] = rs[t].wait[i];
+        attempts |= waitEvent[e];
         String similar = t + ":" + typ[e] + ":" + loc[e];
         int k = rank.merge(similar, 1, Integer::sum) - 1;
         keyOf[e] = keys.computeIfAbsent(similar + ":" + k, s -> keys.size());
@@ -409,7 +425,9 @@ public final class Executions {
             unlockOf[outerOf[e]] = e;
             ordered.add(e);
           }
-        } else if (typ[e] == ThreadRun.FAIL) {
+        } else if (typ[e] == ThreadRun.FAIL
+            || typ[e] == ThreadRun.NOTIFY
+            || typ[e] == ThreadRun.NOTIFY_ALL) {
           attempts = true;
           ordered.add(e);
         } else if (ThreadRun.isAccess(typ[e]) && program.isVolatile()[loc[e]]) {
@@ -514,7 +532,7 @@ public final class Executions {
       }
     }
     if (attempts) {
-      orders = ordersWithAttempts(allByThread, epo, tid, typ, loc);
+      orders = ordersWithAttempts(allByThread, epo, tid, typ, loc, waitEvent, rs);
     }
     int[] rf = new int[n];
     Arrays.fill(rf, -1);
@@ -522,12 +540,19 @@ public final class Executions {
   }
 
   /**
-   * The synchronization orders of a combination of runs with failure events, from the
-   * definition. {@code byThread} holds, per thread, its volatile accesses, the lock and unlock
-   * events of its outermost blocks and its failure events.
+   * The synchronization orders of a combination of runs with failure events, notification
+   * events or waits, from the definition. {@code byThread} holds, per thread, its volatile
+   * accesses, the lock and unlock events that start and end its periods inside a monitor, its
+   * failure events and its notification events.
    */
   private List<int[]> ordersWithAttempts(
-      List<List<Integer>> byThread, long[] epo, int[] tid, int[] typ, int[] loc) {
+      List<List<Integer>> byThread,
+      long[] epo,
+      int[] tid,
+      int[] typ,
+      int[] loc,
+      boolean[] waitEvent,
+      ThreadRun[] rs) {
     List<int[]> all = new ArrayList<>();
     linearize(byThread, new int[threads], new ArrayList<>(), all);
     Map<String, int[]> kept = new java.util.LinkedHashMap<>();
@@ -538,29 +563,84 @@ public final class Executions {
           ok &= (epo[order[j]] & (1L << order[i])) == 0;
         }
       }
-      // For each monitor, the thread between the two events of an outermost block of it.
+      if (!ok) {
+        continue;
+      }
       int[] holder = new int[64];
       Arrays.fill(holder, -1);
-      List<Integer> reduced = new ArrayList<>();
-      for (int i = 0; i < order.length && ok; i++) {
-        int e = order[i];
-        if (typ[e] == ThreadRun.LOCK) {
-          ok = holder[loc[e]] < 0;
-          holder[loc[e]] = tid[e];
-          reduced.add(e);
-        } else if (typ[e] == ThreadRun.UNLOCK) {
-          holder[loc[e]] = -1;
-        } else if (typ[e] == ThreadRun.FAIL) {
-          ok = holder[loc[e]] >= 0 && holder[loc[e]] != tid[e];
-        } else {
-          reduced.add(e);
+      boolean[] found = new boolean[2];
+      histories(order, 0, holder, new long[64], tid, typ, loc, waitEvent, rs, found);
+      if (found[0] && !found[1]) {
+        List<Integer> reduced = new ArrayList<>();
+        for (int e : order) {
+          if (typ[e] == ThreadRun.LOCK || ThreadRun.isAccess(typ[e])) {
+            reduced.add(e);
+          }
         }
-      }
-      if (ok) {
         kept.putIfAbsent(reduced.toString(), reduced.stream().mapToInt(Integer::intValue).toArray());
       }
     }
     return new ArrayList<>(kept.values());
+  }
+
+  /**
+   * Follows an order from position {@code from} with, per monitor, the thread inside it
+   * ({@code holder}) and the set of threads in its wait set ({@code waiting}), over all choices
+   * of the thread a notification removes. A lock event needs a free monitor, and after a wait
+   * a thread that is no longer in the wait set; a failure event needs another thread inside
+   * the monitor. Sets {@code found[0]} if some choice reaches the end, and {@code found[1]} if
+   * at the end of some such choice a thread whose run ends inside a wait is no longer in the
+   * wait set and its monitor is free: that thread can go on, so the combination of runs with
+   * this order is not an execution.
+   */
+  private void histories(
+      int[] order,
+      int from,
+      int[] holder,
+      long[] waiting,
+      int[] tid,
+      int[] typ,
+      int[] loc,
+      boolean[] waitEvent,
+      ThreadRun[] rs,
+      boolean[] found) {
+    for (int i = from; i < order.length; i++) {
+      int e = order[i];
+      if (typ[e] == ThreadRun.LOCK) {
+        if (holder[loc[e]] >= 0 || waitEvent[e] && (waiting[loc[e]] & (1L << tid[e])) != 0) {
+          return;
+        }
+        holder[loc[e]] = tid[e];
+      } else if (typ[e] == ThreadRun.UNLOCK) {
+        holder[loc[e]] = -1;
+        if (waitEvent[e]) {
+          waiting[loc[e]] |= 1L << tid[e];
+        }
+      } else if (typ[e] == ThreadRun.FAIL) {
+        if (holder[loc[e]] < 0 || holder[loc[e]] == tid[e]) {
+          return;
+        }
+      } else if (typ[e] == ThreadRun.NOTIFY_ALL) {
+        waiting[loc[e]] = 0;
+      } else if (typ[e] == ThreadRun.NOTIFY && waiting[loc[e]] != 0) {
+        for (int t = 0; t < threads; t++) {
+          if ((waiting[loc[e]] & (1L << t)) != 0) {
+            long[] rest = waiting.clone();
+            rest[loc[e]] &= ~(1L << t);
+            histories(order, i + 1, holder.clone(), rest, tid, typ, loc, waitEvent, rs, found);
+          }
+        }
+        return;
+      }
+    }
+    found[0] = true;
+    for (int t = 0; t < threads; t++) {
+      if (rs[t].stop == ThreadRun.AT_WAIT
+          && holder[rs[t].stopAt] < 0
+          && (waiting[rs[t].stopAt] & (1L << t)) == 0) {
+        found[1] = true;
+      }
+    }
   }
 
   /** Enumerates the interleavings of the per-thread sequences of ordered events. */
