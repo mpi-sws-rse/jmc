@@ -210,6 +210,62 @@ public class JmtWaitTest {
     }
 
     /**
+     * Two waiting threads and a thread with two blocks, with locks {@code la} before {@code
+     * lb}, each with one notification. Both waiting threads finish iff one has {@code la} and
+     * the other {@code lb} between its lock and its lock after the wait: 10 orders for each
+     * assignment, 4 of them in both, so 16. Only the first finishes: 5 orders with {@code l2}
+     * after {@code lb}, 2 orders {@code la, {l1, l2}, lb, r1}, and none with {@code l2} before
+     * {@code la} (then the second could go on too); 7, and 7 with the threads exchanged. None
+     * finishes: {@code la lb} first, two orders.
+     */
+    @JmcCheck
+    @JmcCheckConfiguration(strategy = "jmt-blocked", numIterations = 10000)
+    @JmcExpectExecutions(32)
+    public void twoWaitersNotificationsInTwoBlocks() {
+        Object m = new Object();
+        JmtLitmus.run(
+                waiter(m),
+                waiter(m),
+                () -> {
+                    synchronized (m) {
+                        m.notify();
+                    }
+                    synchronized (m) {
+                        m.notify();
+                    }
+                });
+    }
+
+    /**
+     * Both threads enter a second monitor and inside it the first one; one waits on the first
+     * monitor and keeps the second, the other notifies. Either the first thread waits and the
+     * second cannot enter the second monitor, or the second thread runs first and its
+     * notification is lost.
+     */
+    @JmcCheck
+    @JmcCheckConfiguration(strategy = "jmt-blocked", numIterations = 10000)
+    @JmcExpectExecutions(2)
+    public void waitKeepsTheOtherMonitor() {
+        Object m = new Object();
+        Object n = new Object();
+        JmtLitmus.run(
+                () -> {
+                    synchronized (n) {
+                        synchronized (m) {
+                            await(m);
+                        }
+                    }
+                },
+                () -> {
+                    synchronized (n) {
+                        synchronized (m) {
+                            m.notify();
+                        }
+                    }
+                });
+    }
+
+    /**
      * A wait in a loop on a condition that is written inside the block: no thread waits
      * without end. Either the notifying thread comes first and the other does not wait, or the
      * other waits, is notified and reads the condition again.
