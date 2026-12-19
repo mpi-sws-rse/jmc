@@ -509,6 +509,35 @@ class MpStaleGenerationTest {
     }
 
     /**
+     * Point 3, a process object's identifier: as above, but the later check's main asks the pending process for its
+     * {@code tid()} instead of starting it. Derived: the call is refused as of an earlier execution (the id is a task
+     * id of the failed replay, not one of this run). Mutant: the pending process's check tests the epoch only; no
+     * other check guards {@code tid()}, so the call returns an id and the run passes.
+     */
+    @Test
+    void point3_pendingTidFromFailedReplay_refusedInTheNextCheck() throws Exception {
+        AtomicReference<MpProcess.Pending> pending = new AtomicReference<>();
+        Recorder s = new Recorder(7L, REPORT_PATH + "/replay-pending-tid");
+        Future<?> replay = POOL.submit(() -> {
+            new JmcModelChecker(new JmcCheckerConfiguration.Builder().strategyConstructor(c -> s).numIterations(1)
+                    .reportPath(REPORT_PATH + "/replay-pending-tid").build())
+                    .replay(new JmcFunctionalTestTarget("stale-generation-replay-pending-tid", () -> {
+                        pending.set(MpProcess.create("late"));
+                        MpProcess.spawn("failer", () -> {
+                            throw new IllegalStateException(FAILURE);
+                        }).await();
+                    }));
+            return null;
+        });
+        replay.get(60, TimeUnit.SECONDS);
+        Recorder next = new Recorder(11L, REPORT_PATH + "/after-replay-tid");
+        String o = outcome(start("stale-generation-after-replay-tid", 1, next, () -> pending.get().tid()));
+        System.out.println("STALE-GEN point3-pending-tid pending made: " + (pending.get() != null) + " next run: " + o);
+        assertTrue(pending.get() != null, "the replay made the pending process");
+        assertTrue(o.contains("belongs to an earlier execution"), "the id must be refused: " + o);
+    }
+
+    /**
      * Point 3, the public start: as above, with a process object made by {@code new MpThread(body, role)} in the
      * failed replay and started by the next check's main through {@code MpThread.start()}. Derived: the start is
      * refused as of an earlier execution. Mutant: {@code start()} does not check the process object itself (the
