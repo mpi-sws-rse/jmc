@@ -66,8 +66,9 @@ test:
   script:
     - |
       set -eu
-      # The tests of the strategy jmt need another agent option: the job jmt-test runs them.
-      TEST_FILES=$(find integration-test/src/test/java -name "*Test.java" -not -path "*/jmt/*" \
+      # The tests of the strategy jmt and of shared memory under must (package mpmem) need another agent option:
+      # the job jmt-test runs them.
+      TEST_FILES=$(find integration-test/src/test/java -name "*Test.java" -not -path "*/jmt/*" -not -path "*/mpmem/*" \
         -exec grep -l -E "^[[:space:]]*@JmcCheck|^[[:space:]]*@Test" {} + \
         | sort)
       if [ -z "$TEST_FILES" ]; then
@@ -207,8 +208,9 @@ launcher-test:
     - if: $CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/
 
 jmt-test:
-  # The tests of the strategy jmt (integration-test, package jmt). They need the agent option readValues, which
-  # the task testReadValues sets; the sweep above leaves them out. One invocation runs them all.
+  # The tests of the strategy jmt (integration-test, package jmt) and of shared memory under must (package mpmem).
+  # They need the agent option readValues, which the task testReadValues sets; the sweep above leaves them out. One
+  # invocation runs them all.
   stage: test
   script:
     - timeout -k 30s 1800s ./gradlew --no-daemon :integration-test:testReadValues
