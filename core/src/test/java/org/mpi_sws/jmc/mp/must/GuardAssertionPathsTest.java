@@ -141,7 +141,7 @@ class GuardAssertionPathsTest {
                     .seed(1L)
                     .reportPath(path)
                     .build();
-            new JmcModelChecker(config).check(new JmcFunctionalTestTarget(label, body));
+            new JmcModelChecker(config).check(new JmcFunctionalTestTarget(label, body::run));
         } catch (Throwable t) {
             thrown = t;
         }
