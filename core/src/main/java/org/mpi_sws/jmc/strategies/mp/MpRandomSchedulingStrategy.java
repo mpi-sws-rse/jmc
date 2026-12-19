@@ -422,17 +422,20 @@ public class MpRandomSchedulingStrategy extends RandomSchedulingStrategy
 
     /** {@link Delivery#deliverable} under the re-entrancy watch described in the class doc. */
     private List<Pending> evaluateGuard(long task, CommunicationModel model, Predicate<MpMessage> guard) {
-        resolving = true;
-        try {
-            return Delivery.deliverable(buffers, model, Tid.of(task), guard);
-        } catch (Throwable t) {
-            if (assertionsAsErr) {
+        Predicate<MpMessage> evaluated = guard == null || !assertionsAsErr ? guard : m -> {
+            try {
+                return guard.test(m);
+            } catch (Throwable t) {
                 // The receiver's guard fault, recorded here: the thread it propagates on (the receiver's or a
                 // sender's) may catch it, and a failed check in the guard raises no event (evaluatingGuard).
                 latch("the receive guard of process " + task + " threw " + describe(t)
                         + "; a guard must not throw or call the JMC API", MpFailureKind.PROCESS);
+                throw t;
             }
-            throw t;
+        };
+        resolving = true;
+        try {
+            return Delivery.deliverable(buffers, model, Tid.of(task), evaluated);
         } finally {
             resolving = false;
         }

@@ -74,7 +74,8 @@ class GuardAssertionPathsTest {
             try {
                 Channel.recv(M, m -> guardFails(((Value) m).n(), 2, "guard a"));
             } catch (AssertionError e) {
-                // the program swallows its guard's error
+                // The program swallows its guard's error.
+                LOG.add(new Rec("caught", null, null, Thread.currentThread().getName(), null, null, null));
             }
         });
         MpProcess.Handle s = MpProcess.spawn("s", () -> {
@@ -237,6 +238,7 @@ class GuardAssertionPathsTest {
     void must_caughtByTheReceiver_stillAGuardFault() {
         Outcome o = must("must-a-caught", GuardAssertionPathsTest::pathACaught);
         assertEquals(2L, o.taskOn(o.guardThread()), "evaluated on r's thread" + o);
+        assertTrue(o.log().stream().anyMatch(r -> r.kind().equals("caught")), "r caught the guard's error" + o);
         assertGuardFault(o);
         assertTrue(String.valueOf(o.thrown()).contains("the receive guard of process"), o.toString());
     }
@@ -284,14 +286,16 @@ class GuardAssertionPathsTest {
             RandomRecorder s = new RandomRecorder(seed, "build/test-results/guard-assertion-paths/random-caught");
             s.setAssertionsAsErr(true);
             Outcome o = run("random-a-caught-" + seed, GuardAssertionPathsTest::pathACaught, s, 5);
-            if (o.log().stream().noneMatch(r -> r.kind().equals("guard"))) {
+            if (o.log().stream().noneMatch(r -> r.kind().equals("caught"))) {
+                // The guard ran on a sender's thread (or not at all): the receiver caught nothing.
                 continue;
             }
+            assertEquals(2L, o.taskOn(o.guardThread()), "caught by r, so evaluated on r's thread" + o);
             evaluated++;
             assertTrue(o.events(JmcRuntimeEvent.Type.MP_ASSERT_FAILED_EVENT).isEmpty(), o.toString());
             assertTrue(String.valueOf(o.thrown()).contains("the receive guard of process"), o.toString());
             assertEquals(MpFailureKind.PROCESS, s.failureKind(), o.toString());
         }
-        assertTrue(evaluated > 0, "the guard was evaluated");
+        assertTrue(evaluated > 0, "in some seed, r caught its guard's error");
     }
 }
