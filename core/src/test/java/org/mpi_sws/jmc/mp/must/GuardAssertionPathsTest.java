@@ -28,6 +28,7 @@ import org.mpi_sws.jmc.strategies.must.MustStrategy;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 
 /**
  * A receive guard that fails a {@code JmcAssert.check}, with failed assertions summarised, is the guard's fault on
@@ -110,8 +111,9 @@ class GuardAssertionPathsTest {
     }
 
     static Rec record(JmcRuntimeEvent e) {
-        return new Rec("event", e.getType(), e.getTaskId(), Thread.currentThread().getName(),
-                e.getParams().get("assertion"), e.getParams().get("caughtAssertion"), e.getParams().get("failure"));
+        Map<String, Object> p = e.getParams() == null ? Map.of() : e.getParams();
+        return new Rec("event", e.getType(), e.getTaskId(), Thread.currentThread().getName(), p.get("assertion"),
+                p.get("caughtAssertion"), p.get("failure"));
     }
 
     static final class MustRecorder extends MustStrategy {
