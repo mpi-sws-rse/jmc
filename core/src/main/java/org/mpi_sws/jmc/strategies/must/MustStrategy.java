@@ -2298,7 +2298,9 @@ public class MustStrategy extends TrackActiveTasksStrategy
      * least selection over the sends that give a consistent graph), or {@code null} if none does. If an event of
      * {@code previous} other than {@code e} reads from, or is spawned or joined after, an event outside
      * {@code previous} (a read whose write was inserted later), that graph is not well formed and no option
-     * qualifies. Graphs without memory keep the least option unfiltered ({@link #revisitCondition}), so that runs
+     * qualifies; this is tested first so that {@link Graph#restrictTo} is only given a set that keeps every porf
+     * ancestor of its events, as its contract requires (the consistency check would also refuse the read without a
+     * source). Graphs without memory keep the least option unfiltered ({@link #revisitCondition}), so that runs
      * without memory events explore as before.
      *
      * @param g the graph
