@@ -27,6 +27,7 @@ import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
 import org.mpi_sws.jmc.runtime.scheduling.MpDeliveryValue;
 import org.mpi_sws.jmc.runtime.scheduling.MpFaultValue;
 import org.mpi_sws.jmc.runtime.scheduling.PrimitiveValue;
+import org.mpi_sws.jmc.runtime.scheduling.ReadValue;
 import org.mpi_sws.jmc.runtime.scheduling.SchedulingChoice;
 import org.mpi_sws.jmc.runtime.scheduling.SchedulingChoiceValue;
 import org.mpi_sws.jmc.strategies.tracker.TrackActiveTasksStrategy;
@@ -95,7 +96,15 @@ import java.util.function.Predicate;
  * blocked complete graph.
  *
  * <p><b>Scheduling.</b> Lowest-id runnable, unparked task first (FIFO). The explored set does not
- * depend on it; the seed is accepted for the factory's signature and unused.
+ * depend on it; the seed is accepted for the factory's signature and unused. With shared memory (see
+ * {@code memory}), a free event is held until every process stands at its next event, and then the first usable one
+ * in id order is processed (a parked receive with a message counts): the proved search's first usable event in
+ * thread order after the graph. Guide events are processed when raised.
+ *
+ * <p><b>Shared memory</b> (stage 1: sequential consistency, asyn messages). A read gets the latest write of its
+ * location in coherence order (or the initial value) and pushes its other sources; a write goes last in coherence,
+ * pushes its other positions and revisits the reads of its location not porf-before it, as a send revisits
+ * receives (one revisit per position of the write in the kept graph). Memory reads-from is in porf.
  *
  * <p><b>At the end of an iteration</b> without a recorded error, the graph's {@code GraphCanon} is
  * counted (complete and blocked separately; under a split control it is only handed to the control, which
@@ -185,7 +194,7 @@ public class MustStrategy extends TrackActiveTasksStrategy
     private static final Logger LOGGER = LogManager.getLogger(MustStrategy.class);
 
     /** A stack item: a snapshot and the change to apply on pop. */
-    private sealed interface Item permits Forward, Nondet, Backward {}
+    private sealed interface Item permits Forward, Nondet, Backward, ForwardRead, ForwardWrite {}
 
     /**
      * Line 7: re-issue the receive of {@code task} on {@code g} (the snapshot before it) reading
@@ -203,6 +212,20 @@ public class MustStrategy extends TrackActiveTasksStrategy
 
     /** Line 13: the restricted graph with the revisit applied. */
     private record Backward(Graph g) implements Item {}
+
+    /**
+     * A read's alternative source: re-issue the read of {@code task} on {@code g} (the snapshot before it) reading
+     * {@code write} ({@code null} = the initial value of its location).
+     */
+    private record ForwardRead(Graph g, long task, MpLabel.Read label, EventKey write, Set<EventKey> hbIn)
+            implements Item {}
+
+    /**
+     * A write's alternative coherence position: re-issue the write of {@code task} on {@code g} (the snapshot before
+     * it) after {@code position} writes of its location (0 = immediately after the initial value).
+     */
+    private record ForwardWrite(Graph g, long task, MpLabel.Write label, int position, Set<EventKey> hbIn)
+            implements Item {}
 
     /**
      * A parked receive (or a request parked like one). {@code waitingFor} names the send it reads
@@ -337,6 +360,52 @@ public class MustStrategy extends TrackActiveTasksStrategy
      * sees nothing.
      */
     private final boolean ownership = Boolean.getBoolean("jmc.must.ownership");
+
+    /**
+     * Field reads and writes of program objects are events of the search: only with the agent's {@code readValues}
+     * option, under which an instrumented read takes the value the strategy hands it (without it the read keeps the
+     * value in memory, which may not be the value of the write the graph says it reads).
+     */
+    private final boolean agentMemory = Boolean.getBoolean("jmc.agent.readValues");
+
+    /**
+     * Shared memory ({@link #agentMemory}, or {@code -Djmc.must.memory=true} for the test-only shared-location API,
+     * whose reads always take the handed value): reads and writes are events of the search, and every read takes the
+     * value of the write it reads (or the initial value of its location). Without it, reads and writes are not events
+     * (the ownership check, if on, still refuses objects reached by two processes). Static fields, fields of JMC's
+     * API classes (atomics), program fields without {@link #agentMemory}, and locks stay under the ownership check,
+     * which is always on for them in this mode; messages may only use {@code asyn} together with shared memory.
+     */
+    private final boolean memory = Boolean.getBoolean("jmc.must.memory") || agentMemory;
+
+    /**
+     * Test seam: when not {@code null}, every backward revisit whose guards pass is recorded here as the revisited
+     * event, the revisiting event, then the deleted events in key order.
+     */
+    List<List<EventKey>> revisitLog;
+
+    /** Shared memory: the value of each write raised in this iteration (as the program wrote it). */
+    private final Map<EventKey, Object> writeValue = new HashMap<>();
+
+    /**
+     * Shared memory: the free events raised and not yet processed, by process (stable id). A free event is processed
+     * only when every process stands at its next event (none can run), the lowest id first: the proved search's
+     * scheduler, which picks the first usable next event in thread order after the whole graph. Guide events are
+     * processed when raised.
+     */
+    private final TreeMap<Long, JmcRuntimeEvent> deferred = new TreeMap<>();
+
+    /** Shared memory: a held free event is being processed (it is not held again). */
+    private boolean processingDeferred;
+
+    /** Shared memory: the tasks (stable ids) parked at a read that waits for its write to be raised. */
+    private final Set<Long> parkedReads = new HashSet<>();
+
+    /** Shared memory: each object's name in this iteration (by identity), from the first process that names it. */
+    private final Map<Object, String> objectNames = new IdentityHashMap<>();
+
+    /** Shared memory: the declaring class of a field reference, by the accessed object's class and the reference. */
+    private final Map<String, String> declaringClass = new HashMap<>();
 
     /** The ownership check: the process that accessed each object first in this iteration (by identity). */
     private final Map<Object, Long> ownerOfObject = new IdentityHashMap<>();
@@ -625,6 +694,22 @@ public class MustStrategy extends TrackActiveTasksStrategy
             }
             return g;
         }
+        if (item instanceof ForwardRead fr) {
+            Graph g = fr.g().copy();
+            Graph.Node r = g.append(fr.task(), fr.label(), null, fr.hbIn());
+            if (fr.write() == null) {
+                g.setInit(r.key);
+            } else {
+                g.setMrf(r.key, fr.write());
+            }
+            return g;
+        }
+        if (item instanceof ForwardWrite fw) {
+            Graph g = fw.g().copy();
+            Graph.Node w = g.append(fw.task(), fw.label(), null, fw.hbIn());
+            g.placeCo(w.key, fw.position());
+            return g;
+        }
         Nondet n = (Nondet) item;
         Graph g = n.g().copy();
         g.append(n.task(), new MpLabel.Nondet(n.optionCount(), n.chosen()), null, n.hbIn());
@@ -659,13 +744,20 @@ public class MustStrategy extends TrackActiveTasksStrategy
             if (!errorRecorded && problem == null) {
                 if (!parked.isEmpty()) {
                     problem = "iteration ended with parked tasks " + parked.keySet();
+                } else if (!deferred.isEmpty()) {
+                    problem = "iteration ended with held events of processes " + deferred.keySet()
+                            + " (a process had raised an event that never ran: main returned without awaiting it)";
                 } else if (unconsumedGuide() != null) {
                     problem = "replay drift: " + unconsumedGuide();
                 } else {
                     ExecutionGraph finished = graph.toExecutionGraph();
                     GraphCanon canon = finished.canon();
                     boolean blockedGraph = countsAsBlocked();
-                    if (rolesInSpawnOrder != null) {
+                    if (rolesInSpawnOrder != null && graph.hasMemory()) {
+                        // The summary format has no counts through memory reads-from yet.
+                        problem = "summaries of executions with shared memory are not supported yet (export and"
+                                + " the online check count over porf without memory reads-from)";
+                    } else if (rolesInSpawnOrder != null) {
                         // When summarising, a graph whose summary is refused counts in no measurement: the
                         // summary comes first, the graph's outcome only after it succeeded.
                         try {
@@ -874,6 +966,11 @@ public class MustStrategy extends TrackActiveTasksStrategy
         roleOfStable.clear();
         ownerOfObject.clear();
         ownerOfClass.clear();
+        writeValue.clear();
+        parkedReads.clear();
+        deferred.clear();
+        processingDeferred = false;
+        objectNames.clear();
         inserted.clear();
         daemons.clear();
         awaitBlockedTasks.clear();
@@ -940,12 +1037,13 @@ public class MustStrategy extends TrackActiveTasksStrategy
             return;
         }
         long task = stable;
-        if (ownership && (event.getType() == JmcRuntimeEvent.Type.READ_EVENT
-                || event.getType() == JmcRuntimeEvent.Type.WRITE_EVENT)) {
+        boolean access = event.getType() == JmcRuntimeEvent.Type.READ_EVENT
+                || event.getType() == JmcRuntimeEvent.Type.WRITE_EVENT;
+        if (access && (memory ? !isProgramLocation(event) : ownership)) {
             checkOwnership(event, task);
             return;
         }
-        if (ownership && LOCK_EVENTS.contains(event.getType())) {
+        if ((ownership || memory) && LOCK_EVENTS.contains(event.getType())) {
             checkLockOwnership(event, task);
             return;
         }
@@ -955,7 +1053,7 @@ public class MustStrategy extends TrackActiveTasksStrategy
             throw halt("process " + nameOfId.get(task) + " (task " + runtimeTask + ") raised " + event.getType()
                     + " after its failed assertion; a process must raise no event after a failed JmcAssert.check");
         }
-        if (firstBlocked != null && createsItems(event)) {
+        if (firstBlocked != null && (createsItems(event) || memory && access)) {
             // A modeled operation after a Block: refused before it can snapshot a graph holding the Block
             // (a stack item replaying it would drift).
             throw halt(afterBlock(task, event.getType()));
@@ -988,6 +1086,11 @@ public class MustStrategy extends TrackActiveTasksStrategy
         }
         if (event.getType() == JmcRuntimeEvent.Type.START_EVENT && runtimeTask != 1L) {
             inheritSpawnFrontier(task, event.getParam("startedBy"));
+        }
+        if (memory && !processingDeferred && !replaying(task) && (createsItems(event) || access)) {
+            // A free event waits until every process stands at its next event (firstUsable).
+            deferred.put(task, event);
+            return;
         }
         switch (event.getType()) {
             case START_EVENT ->
@@ -1037,6 +1140,18 @@ public class MustStrategy extends TrackActiveTasksStrategy
             case MP_SEND_EVENT -> onSend(task, event);
             case MP_RECV_REQUEST_EVENT -> onRecv(task, event);
             case ND_EVENT -> onNondet(task, event);
+            case READ_EVENT ->
+            {
+                if (memory) {
+                    onRead(task, event);
+                }
+            }
+            case WRITE_EVENT ->
+            {
+                if (memory) {
+                    onWrite(task, event);
+                }
+            }
             case FINISH_EVENT ->
             {
                 if (task == 1L && !daemons.isEmpty() && !drainRaised) {
@@ -1385,6 +1500,372 @@ public class MustStrategy extends TrackActiveTasksStrategy
         }
     }
 
+    /**
+     * Shared memory is supported with {@code asyn} messages only (p2p and cd with memory are a later stage): a p2p
+     * or cd send or receive in a graph with a read or a write is refused.
+     */
+    private void refuseOrderedWithMemory(long task, CommunicationModel model) throws HaltExecutionException {
+        if (memory && model != CommunicationModel.ASYN && graph.hasMemory()) {
+            throw halt("process " + processName(task) + " uses model " + model + " in an execution with shared"
+                    + " memory; must supports shared memory with asyn messages only");
+        }
+    }
+
+    /** Whether the graph holds a p2p or cd send or receive. */
+    private boolean hasOrderedMessages() {
+        for (Graph.Node n : graph.nodesByStamp()) {
+            CommunicationModel m = n.label instanceof MpLabel.Send sl ? sl.model()
+                    : n.label instanceof MpLabel.Recv rl ? rl.model() : null;
+            if (m != null && m != CommunicationModel.ASYN) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // ---------------------------------------------------------------- shared memory
+
+    /**
+     * Whether a read or write event names a location of the search: a field of an object of a program class, or a
+     * location of the test-only shared-location API (an event with a {@code location} parameter). Static fields and
+     * fields of JMC's API classes ({@code org.mpi_sws.jmc.api}: atomics, locks, futures, which raise their own events
+     * and are not modelled yet) are not: they stay under the ownership check.
+     */
+    private boolean isProgramLocation(JmcRuntimeEvent event) {
+        if (optParam(event, "location") instanceof String) {
+            return true;
+        }
+        Object owner = optParam(event, "owner");
+        return agentMemory && optParam(event, "instance") != null && owner instanceof String o
+                && !o.startsWith("org/mpi_sws/jmc/api/");
+    }
+
+    /**
+     * The location an access names: the test API's name, or the accessed object's name, a colon, the field's
+     * declaring class (resolved from the field reference, which may name a subclass) and the field's name.
+     *
+     * <p>Object names. A replayed access takes the object's name from its guide node, so an object keeps the name the
+     * graph gave it however the replay orders the processes; a free access to an object without a name gives it a
+     * fresh one: its class, the accessing process's creation path and a count above every count of that class and
+     * process already in the graph or in this iteration. An object first met by a replayed access whose guide names
+     * a different location, or one already named differently, is detected as drift (the labels differ).
+     *
+     * @param guide the task's guide node if it is replaying, else {@code null}
+     */
+    private String locationOf(JmcRuntimeEvent event, long task, Graph.Node guide) {
+        if (optParam(event, "location") instanceof String l) {
+            return l;
+        }
+        Object o = optParam(event, "instance");
+        String name = String.valueOf(optParam(event, "name"));
+        String field = declaringClassOf(o, String.valueOf(optParam(event, "owner")), name,
+                String.valueOf(optParam(event, "descriptor"))) + "." + name;
+        String n = objectNames.get(o);
+        if (n == null) {
+            String g = guide == null ? null : guide.location();
+            int colon = g == null ? -1 : g.indexOf(':');
+            String guided = colon > 0 && g.substring(colon + 1).equals(field) ? g.substring(0, colon) : null;
+            if (guided != null && !objectNames.containsValue(guided)) {
+                n = guided;
+            } else {
+                n = freshObjectName(o.getClass().getName() + "#" + nameOfId.get(task) + ".");
+            }
+            objectNames.put(o, n);
+        }
+        return n + ":" + field;
+    }
+
+    /** {@code prefix} and a count above every count of names with that prefix in the graph and this iteration. */
+    private String freshObjectName(String prefix) {
+        int max = 0;
+        List<String> used = new ArrayList<>(objectNames.values());
+        for (Graph.Node x : graph.nodesByStamp()) {
+            String l = x.location();
+            if (l != null && l.indexOf(':') > 0) {
+                used.add(l.substring(0, l.indexOf(':')));
+            }
+        }
+        for (String u : used) {
+            if (u.startsWith(prefix)) {
+                try {
+                    max = Math.max(max, Integer.parseInt(u.substring(prefix.length())));
+                } catch (NumberFormatException e) {
+                    // another class whose name extends the prefix
+                }
+            }
+        }
+        return prefix + (max + 1);
+    }
+
+    /**
+     * The class declaring the instance field a reference names: from the object's class, the class the reference
+     * names ({@code owner}, which may be a subclass of the declaring class), then its superclasses, the first with a
+     * field of that name and type descriptor. The reference's own class if none is found.
+     */
+    private String declaringClassOf(Object o, String owner, String name, String descriptor) {
+        String key = o.getClass().getName() + " " + owner + " " + name + " " + descriptor;
+        String d = declaringClass.get(key);
+        if (d != null) {
+            return d;
+        }
+        d = owner.replace('/', '.');
+        Class<?> c = o.getClass();
+        while (c != null && !c.getName().replace('.', '/').equals(owner)) {
+            c = c.getSuperclass();
+        }
+        for (; c != null; c = c.getSuperclass()) {
+            try {
+                java.lang.reflect.Field f = c.getDeclaredField(name);
+                if (descriptorOf(f.getType()).equals(descriptor)) {
+                    d = c.getName();
+                    break;
+                }
+            } catch (NoSuchFieldException e) {
+                // look in the superclass
+            }
+        }
+        declaringClass.put(key, d);
+        return d;
+    }
+
+    /** The JVM type descriptor of a class. */
+    private static String descriptorOf(Class<?> t) {
+        if (t.isArray()) {
+            return "[" + descriptorOf(t.getComponentType());
+        }
+        if (t.isPrimitive()) {
+            return switch (t.getName()) {
+                case "boolean" -> "Z";
+                case "byte" -> "B";
+                case "char" -> "C";
+                case "short" -> "S";
+                case "int" -> "I";
+                case "long" -> "J";
+                case "float" -> "F";
+                case "double" -> "D";
+                default -> "V";
+            };
+        }
+        return "L" + t.getName().replace('.', '/') + ";";
+    }
+
+    /**
+     * The initial value of a location: the test API's {@code initial} parameter, else the default value of the
+     * field's type (an instance field holds it before its constructor's writes, which are events).
+     */
+    private static Object initialValue(JmcRuntimeEvent event) {
+        Map<String, Object> ps = event.getParams();
+        if (ps != null && ps.containsKey("initial")) {
+            return ps.get("initial");
+        }
+        String d = String.valueOf(optParam(event, "descriptor"));
+        return switch (d) {
+            case "Z" -> Boolean.FALSE;
+            case "B" -> (byte) 0;
+            case "C" -> (char) 0;
+            case "S" -> (short) 0;
+            case "I" -> 0;
+            case "J" -> 0L;
+            case "F" -> 0f;
+            case "D" -> 0d;
+            default -> null;
+        };
+    }
+
+    /** Whether the graph is consistent ({@link MpConsistency#check}). */
+    private static boolean consistent(Graph g) {
+        return MpConsistency.check(g.toExecutionGraph()).isEmpty();
+    }
+
+    /**
+     * A read. While replaying it must match the guide node and takes the value of the guide's source: the initial
+     * value at once, a write once that write has been raised in this iteration (until then the task is parked). A
+     * free read is appended reading the latest write of its location in coherence order (the initial value if
+     * none), which keeps a consistent graph consistent; a {@link ForwardRead} is pushed for each other source,
+     * dropped on pop if inconsistent.
+     */
+    private void onRead(long task, JmcRuntimeEvent event) throws HaltExecutionException {
+        String x = locationOf(event, task, replaying(task) ? guideNode(task) : null);
+        Object init = initialValue(event);
+        if (hasOrderedMessages()) {
+            throw halt("process " + processName(task) + " reads " + x + " in an execution with p2p or cd messages;"
+                    + " must supports shared memory with asyn messages only");
+        }
+        if (replaying(task)) {
+            Graph.Node n = guideNode(task);
+            if (!(n.label instanceof MpLabel.Read r) || !r.location().equals(x)) {
+                throw drift(task, n, "read(" + x + ")");
+            }
+            checkPending(task, n);
+            if (n.bottom) {
+                answers.put(task, new ReadValue(init));
+                advance(task);
+            } else if (writeValue.containsKey(n.rf)) {
+                answers.put(task, new ReadValue(writeValue.get(n.rf)));
+                advance(task);
+            } else {
+                parkRead(task, n.rf, true);
+            }
+            return;
+        }
+        MpLabel.Read label = new MpLabel.Read(x);
+        Graph before = graph.copy();
+        Set<EventKey> hbIn = takePending(task);
+        List<EventKey> sources = new ArrayList<>(graph.co(x));
+        Collections.reverse(sources);
+        sources.add(null);
+        Graph.Node r = graph.append(task, label, null, hbIn);
+        EventKey chosen = sources.get(0);
+        if (chosen == null) {
+            graph.setInit(r.key);
+        } else {
+            graph.setMrf(r.key, chosen);
+        }
+        if (Graph.CHECK && !consistent(graph)) {
+            throw new IllegalStateException("a read of the latest write made the graph inconsistent: " + graph);
+        }
+        advance(task);
+        for (int i = sources.size() - 1; i >= 1; i--) {
+            stack.push(new ForwardRead(before, task, label, sources.get(i), hbIn));
+        }
+        if (chosen == null) {
+            answers.put(task, new ReadValue(init));
+        } else if (writeValue.containsKey(chosen)) {
+            answers.put(task, new ReadValue(writeValue.get(chosen)));
+        } else {
+            // The write is in the graph (from the guide) but its task has not raised it again in this iteration.
+            parkRead(task, chosen, false);
+        }
+    }
+
+    /** Parks a read until the write it reads is raised; {@code guided}: answering advances the task. */
+    private void parkRead(long task, EventKey write, boolean guided) {
+        parked.put(task, new Parked(null, null, true, write, guided, Annotation.DEFAULT));
+        parkedReads.add(task);
+    }
+
+    /**
+     * A write. While replaying it must match the guide node (location and rendered value); it wakes the reads
+     * waiting for it. A free write is appended last in the coherence order of its location (which keeps a
+     * consistent graph consistent), a {@link ForwardWrite} is pushed for each other position, and its backward
+     * revisits of reads are computed ({@link #writeRevisits}).
+     */
+    private void onWrite(long task, JmcRuntimeEvent event) throws HaltExecutionException {
+        String x = locationOf(event, task, replaying(task) ? guideNode(task) : null);
+        Map<String, Object> ps = event.getParams();
+        Object value = ps == null ? null : ps.containsKey("value") ? ps.get("value") : ps.get("newValue");
+        MpLabel.Write label = new MpLabel.Write(x, MpLabel.Write.render(value));
+        if (hasOrderedMessages()) {
+            throw halt("process " + processName(task) + " writes " + x + " in an execution with p2p or cd messages;"
+                    + " must supports shared memory with asyn messages only");
+        }
+        if (replaying(task)) {
+            Graph.Node n = guideNode(task);
+            if (!n.label.equals(label)) {
+                throw drift(task, n, "write(" + x + ", " + label.value() + ")");
+            }
+            checkPending(task, n);
+            writeValue.put(n.key, value);
+            advance(task);
+            retryParkedReads(n.key);
+            return;
+        }
+        Graph before = graph.copy();
+        Set<EventKey> hbIn = takePending(task);
+        int writes = graph.co(x).size();
+        Graph.Node w = graph.append(task, label, null, hbIn);
+        graph.placeCo(w.key, writes);
+        if (Graph.CHECK && !consistent(graph)) {
+            throw new IllegalStateException("a write placed last in coherence made the graph inconsistent: " + graph);
+        }
+        writeValue.put(w.key, value);
+        advance(task);
+        for (int i = writes - 1; i >= 0; i--) {
+            stack.push(new ForwardWrite(before, task, label, i, hbIn));
+        }
+        writeRevisits(w);
+    }
+
+    /** A write was raised: answer the reads that were waiting for it. */
+    private void retryParkedReads(EventKey write) {
+        List<Long> ready = new ArrayList<>();
+        parked.forEach((t, p) -> {
+            if (parkedReads.contains(t) && write.equals(p.waitingFor())) {
+                ready.add(t);
+            }
+        });
+        for (long t : ready) {
+            Parked p = parked.remove(t);
+            parkedReads.remove(t);
+            answers.put(t, new ReadValue(writeValue.get(write)));
+            if (p.guided()) {
+                advance(t);
+            }
+        }
+    }
+
+    /**
+     * The backward revisits of a freshly added write {@code w}, placed last in coherence: every read {@code r} of
+     * its location that is not porf-before {@code w} is a candidate. The events inserted after {@code r} that are not
+     * porf-before {@code w} (other than {@code w}) are deleted; if {@code r} and every deleted event satisfy the
+     * revisit condition, then for each position of {@code w} in the coherence order of the kept graph, the kept graph
+     * with {@code w} there and {@code r} reading {@code w} is pushed as a {@link Backward} item (dropped on pop if
+     * inconsistent).
+     */
+    private void writeRevisits(Graph.Node w) {
+        String x = w.location();
+        List<Graph.Node> candidates = new ArrayList<>();
+        for (Graph.Node r : graph.nodesByStamp()) {
+            if (r.isRead() && x.equals(r.location()) && !w.inPrefix(r.key)) {
+                candidates.add(r);
+            }
+        }
+        for (Graph.Node r : candidates) {
+            Set<EventKey> deleted = new HashSet<>();
+            for (Graph.Node e : graph.nodesByStamp()) {
+                if (e.stamp > r.stamp && e != w && !w.inPrefix(e.key)) {
+                    deleted.add(e.key);
+                }
+            }
+            boolean ok = revisitCondition(r, w);
+            for (Graph.Node e : graph.nodesByStamp()) {
+                if (!ok) {
+                    break;
+                }
+                if (deleted.contains(e.key)) {
+                    ok = revisitCondition(e, w);
+                }
+            }
+            if (!ok) {
+                continue;
+            }
+            Set<EventKey> keep = new HashSet<>();
+            for (Graph.Node e : graph.nodesByStamp()) {
+                if (!deleted.contains(e.key)) {
+                    keep.add(e.key);
+                }
+            }
+            logRevisit(r.key, w.key, deleted);
+            Graph kept = graph.restrictTo(keep);
+            int positions = kept.co(x).size() - 1;
+            for (int pos = positions; pos >= 0; pos--) {
+                Graph g = kept.copy();
+                g.placeCo(w.key, pos);
+                g.setMrf(r.key, w.key);
+                stack.push(new Backward(g));
+            }
+            LOGGER.debug("must: write revisit {} <- {}", r.key, w.key);
+        }
+    }
+
+    private void logRevisit(EventKey r, EventKey e, Set<EventKey> deleted) {
+        if (revisitLog != null) {
+            List<EventKey> l = new ArrayList<>(List.of(r, e));
+            l.addAll(new TreeSet<>(deleted));
+            revisitLog.add(l);
+        }
+    }
+
     /** Whether the task still has guide events to replay. */
     private boolean replaying(long task) {
         return pos.getOrDefault(task, 0) < guideLen.getOrDefault(task, 0);
@@ -1415,6 +1896,7 @@ public class MustStrategy extends TrackActiveTasksStrategy
         }
         checkAnnotation(task, annotation);
         refuseUnsupported(task, model);
+        refuseOrderedWithMemory(task, model);
         Tid dstStable = stableTid(dst);
         MpMessage stored = (MpMessage) normalize(value);
         if (replaying(task)) {
@@ -1498,6 +1980,10 @@ public class MustStrategy extends TrackActiveTasksStrategy
         }
         checkAnnotation(task, annotation);
         refuseUnsupported(task, model);
+        if (!assumeTasks.contains(task)) {
+            // A failed assume is not a message event (its receive accepts nothing); any other receive is.
+            refuseOrderedWithMemory(task, model);
+        }
         if (replaying(task)) {
             Graph.Node n = guideNode(task);
             if (!(n.label instanceof MpLabel.Recv r) || r.model() != model || r.blocking() != blocking) {
@@ -1533,7 +2019,8 @@ public class MustStrategy extends TrackActiveTasksStrategy
      */
     private void issueReceive(long task, CommunicationModel model, Predicate<MpMessage> guard, boolean blocking,
             Annotation annotation) {
-        issueReceive(task, model, guard, guard, blocking, annotation);
+        // On the scheduler thread (a held receive), a throwing guard is tagged, as for a re-issued one.
+        issueReceive(task, model, guard, processingDeferred ? tagged(guard) : guard, blocking, annotation);
     }
 
     /**
@@ -1735,7 +2222,7 @@ public class MustStrategy extends TrackActiveTasksStrategy
             if (!(r.label instanceof MpLabel.Recv rl) || r.key.tid() != sl.dst().raw() || rl.model() != sl.model()) {
                 continue;
             }
-            if (r == s || !r.guard.test(sl.value()) || s.inPrefix(r.key)) {
+            if (r == s || !guardOf(r).test(sl.value()) || s.inPrefix(r.key)) {
                 continue;
             }
             candidates.add(r);
@@ -1768,6 +2255,7 @@ public class MustStrategy extends TrackActiveTasksStrategy
             Graph restricted = graph.restrictTo(keep);
             restricted.setRf(r.key, s.key);
             stack.push(new Backward(restricted));
+            logRevisit(r.key, s.key, deleted);
             LOGGER.debug("must: backward revisit {} <- {}", r.key, s.key);
         }
     }
@@ -1793,6 +2281,31 @@ public class MustStrategy extends TrackActiveTasksStrategy
                 previous.add(x.key);
             }
         }
+        if (e.isRead()) {
+            // The read reads the latest write of its location among Previous without itself (or the initial value).
+            EventKey latest = null;
+            for (EventKey y : graph.co(e.location())) {
+                if (previous.contains(y) && !y.equals(e.key)) {
+                    latest = y;
+                }
+            }
+            return latest == null ? e.bottom : latest.equals(e.rf);
+        }
+        if (e.isWrite()) {
+            // No read of Previous reads it, and it is the latest of the writes of Previous in coherence.
+            for (Graph.Node q : graph.nodesByStamp()) {
+                if (q.isRead() && e.key.equals(q.rf) && previous.contains(q.key)) {
+                    return false;
+                }
+            }
+            List<EventKey> c = graph.co(e.location());
+            for (int i = c.indexOf(e.key) + 1; i < c.size(); i++) {
+                if (previous.contains(c.get(i))) {
+                    return false;
+                }
+            }
+            return true;
+        }
         if (!e.isRecv()) {
             if (!e.isSend()) {
                 return true;
@@ -1801,7 +2314,7 @@ public class MustStrategy extends TrackActiveTasksStrategy
             return reader == null || !previous.contains(reader);
         }
         MpLabel.Recv r = (MpLabel.Recv) e.label;
-        List<EventKey> options = deliverable(graph, e.key.tid(), r.model(), e.guard, previous, e.key);
+        List<EventKey> options = deliverable(graph, e.key.tid(), r.model(), guardOf(e), previous, e.key);
         return !options.isEmpty() && options.get(0).equals(e.rf);
     }
 
@@ -1820,7 +2333,7 @@ public class MustStrategy extends TrackActiveTasksStrategy
         Long least = null;
         for (Long rt : getActiveTasks()) {
             Long st = stableOfRuntime.get(rt);
-            if (st != null && !parked.containsKey(st) && (least == null || st < least)) {
+            if (st != null && !parked.containsKey(st) && !deferred.containsKey(st) && (least == null || st < least)) {
                 least = st;
             }
         }
@@ -1829,6 +2342,14 @@ public class MustStrategy extends TrackActiveTasksStrategy
             SchedulingChoiceValue a = answers.remove(t);
             long rt = runtimeOfStable.get(t);
             return a != null ? SchedulingChoice.task(rt, a) : SchedulingChoice.task(rt);
+        }
+        if (memory) {
+            // Every process stands at its next event (or has ended): the first usable one in id order goes, as in the
+            // proved search. A held free event is processed now; a parked free receive is re-tested.
+            SchedulingChoice<?> c = firstUsable();
+            if (c != null) {
+                return c;
+            }
         }
         if (parked.isEmpty()) {
             return null;
@@ -1853,37 +2374,12 @@ public class MustStrategy extends TrackActiveTasksStrategy
                 if (p.waitingFor() != null) {
                     continue;
                 }
-                // This loop runs on the scheduler thread, where a throwing guard would end the
-                // scheduler and hang the check: the guard is evaluated through a wrapper that tags
-                // its own throw, which is reported on the receiver's thread instead.
-                Predicate<MpMessage> evaluated = tagged(p.guard());
-                List<EventKey> options;
-                try {
-                    options = deliverable(graph, t, p.model(), evaluated, null);
-                } catch (GuardThrew g) {
-                    parked.remove(t);
-                    return guardFault(t, g.getCause());
+                int before = parked.size();
+                SchedulingChoice<?> c = reissue(t, p);
+                if (c != null) {
+                    return c;
                 }
-                if (!options.isEmpty()) {
-                    parked.remove(t);
-                    if (firstBlocked != null) {
-                        // A parked receive that gained options after a Block (an impure guard): refused before
-                        // issueReceive could snapshot the graph; delivered on the receiver's thread, as replay
-                        // drift below is (an exception here would end the scheduler loop).
-                        fail(afterBlock(t, JmcRuntimeEvent.Type.MP_RECV_REQUEST_EVENT));
-                        return SchedulingChoice.task(runtimeOfStable.get(t), new MpFaultValue("must: " + fault));
-                    }
-                    try {
-                        issueReceive(t, p.model(), p.guard(), evaluated, true, p.annotation());
-                    } catch (GuardThrew g) {
-                        return guardFault(t, g.getCause());
-                    }
-                    SchedulingChoiceValue a = answers.remove(t);
-                    if (a != null) {
-                        return SchedulingChoice.task(runtimeOfStable.get(t), a);
-                    }
-                    progress = true;
-                }
+                progress |= parked.size() != before || !parked.containsKey(t) || parked.get(t) != p;
             }
         }
         // Otherwise block: a receive still waiting for a send that nobody can raise any more is
@@ -1914,6 +2410,139 @@ public class MustStrategy extends TrackActiveTasksStrategy
             }
         }
         return SchedulingChoice.blockTask(runtimeOfStable.get(t));
+    }
+
+    /**
+     * Shared memory: every process stands at its next event or has ended. Takes the processes in id order that have a
+     * held free event or are parked at a free receive, and returns the choice resuming the first usable one: a held
+     * event is processed (a blocking receive with no message, or a read waiting for its write, parks its process and
+     * the next one is tried); a parked receive is re-issued if it has a message now. {@code null} if none is usable.
+     */
+    private SchedulingChoice<?> firstUsable() {
+        boolean progress = true;
+        while (progress) {
+            progress = false;
+            TreeSet<Long> ids = new TreeSet<>(deferred.keySet());
+            parked.forEach((t, p) -> {
+                if (reissuable(t, p)) {
+                    ids.add(t);
+                }
+            });
+            for (long t : ids) {
+                if (deferred.containsKey(t)) {
+                    SchedulingChoice<?> c = processDeferred(t);
+                    if (c != null) {
+                        return c;
+                    }
+                    progress = true;
+                    break;
+                }
+                Parked p = parked.get(t);
+                SchedulingChoice<?> c = reissue(t, p);
+                if (c != null) {
+                    return c;
+                }
+                if (parked.get(t) != p) {
+                    progress = true;
+                    break;
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Processes a held free event on the scheduler thread. Receive guards are evaluated tagged ({@link #tagged},
+     * {@link #guardOf}); any fault (a refusal, a guard's throw, naming the receiver, any other throw, an {@code Error}
+     * too) is recorded and stops the
+     * execution, so that no process runs on past an event whose fault it would not see; the iteration then fails.
+     *
+     * @return the choice resuming the process, or {@code null} if processing parked it
+     */
+    private SchedulingChoice<?> processDeferred(long t) {
+        JmcRuntimeEvent ev = deferred.remove(t);
+        long rt = runtimeOfStable.get(t);
+        processingDeferred = true;
+        try {
+            switch (ev.getType()) {
+                case MP_SEND_EVENT -> onSend(t, ev);
+                case ND_EVENT -> onNondet(t, ev);
+                case MP_RECV_REQUEST_EVENT -> onRecv(t, ev);
+                case READ_EVENT -> onRead(t, ev);
+                case WRITE_EVENT -> onWrite(t, ev);
+                default -> throw new IllegalStateException("held event " + ev.getType());
+            }
+        } catch (HaltExecutionException e) {
+            // The fault is recorded; the execution stops here, since the held event's caller (a send, a read, a write)
+            // would not unwrap a delivered fault and would run on.
+            return SchedulingChoice.blockExecution();
+        } catch (GuardThrew g) {
+            long receiver = g.receiver >= 0 ? g.receiver : t;
+            fail("the receive guard of process " + nameOfId.get(receiver) + " (task " + runtimeOfStable.get(receiver)
+                    + ") threw " + describe(g.getCause()) + "; a guard must not throw or call the JMC API",
+                    MpFailureKind.PROCESS);
+            return SchedulingChoice.blockExecution();
+        } catch (Throwable e) {
+            // Anything else, an Error too (a payload nested deeply enough to overflow the scheduler's stack): the
+            // scheduler thread must not die with the processes suspended.
+            fail("processing a held event of process " + nameOfId.get(t) + " failed: " + describe(e));
+            return SchedulingChoice.blockExecution();
+        } finally {
+            processingDeferred = false;
+        }
+        if (parked.containsKey(t)) {
+            return null;
+        }
+        SchedulingChoiceValue a = answers.remove(t);
+        return a != null ? SchedulingChoice.task(rt, a) : SchedulingChoice.task(rt);
+    }
+
+    /**
+     * Whether a parked task is a free receive that the step-by-step re-test may re-issue before lower-priority
+     * tasks run: not a receive waiting for a re-raised send or a read waiting for its write, not an await of a
+     * blocked process, not a failed assume, and not main's final request. These others keep their place at the end
+     * of {@link #nextTask}.
+     */
+    private boolean reissuable(long t, Parked p) {
+        return p.waitingFor() == null && !parkedReads.contains(t) && !awaitBlockedTasks.contains(t)
+                && !assumeTasks.contains(t) && !(t == 1L && (mainDraining || mainBlockedOnAssume));
+    }
+
+    /**
+     * Re-issues a parked free receive if it has a message now. Returns the choice that resumes it (its answer, a
+     * guard fault, or a refusal after a Block), or {@code null} if it has no option, or if it was re-issued reading
+     * a send its task has not raised again yet (it is then parked again, waiting for that send).
+     */
+    private SchedulingChoice<?> reissue(long t, Parked p) {
+        // This runs on the scheduler thread, where a throwing guard would end the scheduler and hang the check: the
+        // guard is evaluated through a wrapper that tags its own throw, which is reported on the receiver's thread
+        // instead.
+        Predicate<MpMessage> evaluated = tagged(p.guard());
+        List<EventKey> options;
+        try {
+            options = deliverable(graph, t, p.model(), evaluated, null);
+        } catch (GuardThrew g) {
+            parked.remove(t);
+            return guardFault(t, g.getCause());
+        }
+        if (options.isEmpty()) {
+            return null;
+        }
+        parked.remove(t);
+        if (firstBlocked != null) {
+            // A parked receive that gained options after a Block (an impure guard): refused before issueReceive could
+            // snapshot the graph; delivered on the receiver's thread, as replay drift is (an exception here would end
+            // the scheduler loop).
+            fail(afterBlock(t, JmcRuntimeEvent.Type.MP_RECV_REQUEST_EVENT));
+            return SchedulingChoice.task(runtimeOfStable.get(t), new MpFaultValue("must: " + fault));
+        }
+        try {
+            issueReceive(t, p.model(), p.guard(), evaluated, true, p.annotation());
+        } catch (GuardThrew g) {
+            return guardFault(t, g.getCause());
+        }
+        SchedulingChoiceValue a = answers.remove(t);
+        return a != null ? SchedulingChoice.task(runtimeOfStable.get(t), a) : null;
     }
 
     // ---------------------------------------------------------------- faults and export
@@ -2005,7 +2634,7 @@ public class MustStrategy extends TrackActiveTasksStrategy
                 return guard.test(m);
             } catch (Throwable t) {
                 fail("the receive guard of process " + nameOfId.get(receiver) + " (task "
-                        + runtimeOfStable.get(receiver) + ") threw " + t
+                        + runtimeOfStable.get(receiver) + ") threw " + describe(t)
                         + "; a guard must not throw or call the JMC API", MpFailureKind.PROCESS);
                 throw t;
             } finally {
@@ -2016,9 +2645,48 @@ public class MustStrategy extends TrackActiveTasksStrategy
 
     /** A throw of a receive guard, tagged by {@link #tagged} to tell it from the strategy's own throws. */
     private static final class GuardThrew extends RuntimeException {
+        /** The receiving process (stable id) whose guard threw, or -1 if the caller knows it. */
+        final long receiver;
+
         GuardThrew(Throwable cause) {
-            super(cause);
+            this(cause, -1);
         }
+
+        GuardThrew(Throwable cause, long receiver) {
+            // Not super(cause): that would call the cause's toString(), which the program may override to throw.
+            super(null, cause, false, false);
+            this.receiver = receiver;
+        }
+    }
+
+    /** A throwable's text for a diagnostic: its {@code toString()}, or its class name if that throws. */
+    private static String describe(Throwable t) {
+        try {
+            return String.valueOf(t);
+        } catch (Throwable x) {
+            return t.getClass().getName() + " (whose toString() threw)";
+        }
+    }
+
+    /**
+     * The guard of a receive node, as evaluated by a revisit: on the scheduler thread (a held event being processed)
+     * any throw is wrapped in {@link GuardThrew} naming the receiver.
+     */
+    private Predicate<MpMessage> guardOf(Graph.Node r) {
+        if (!processingDeferred) {
+            return r.guard;
+        }
+        Predicate<MpMessage> g = r.guard;
+        long receiver = r.key.tid();
+        return m -> {
+            try {
+                return g.test(m);
+            } catch (GuardThrew t) {
+                throw t;
+            } catch (Throwable t) {
+                throw new GuardThrew(t, receiver);
+            }
+        };
     }
 
     /** {@code guard}, with any throw of its evaluation (an {@code Error} too) wrapped in {@link GuardThrew}. */
@@ -2038,7 +2706,8 @@ public class MustStrategy extends TrackActiveTasksStrategy
      */
     private SchedulingChoice<?> guardFault(long task, Throwable thrown) {
         fail("the receive guard of process " + nameOfId.get(task) + " (task " + runtimeOfStable.get(task)
-                + ") threw " + thrown + "; a guard must not throw or call the JMC API", MpFailureKind.PROCESS);
+                + ") threw " + describe(thrown) + "; a guard must not throw or call the JMC API",
+                MpFailureKind.PROCESS);
         return SchedulingChoice.task(runtimeOfStable.get(task), new MpFaultValue("must: " + fault));
     }
 
@@ -2971,14 +3640,15 @@ public class MustStrategy extends TrackActiveTasksStrategy
 
         /**
          * The kinds of its entries, bottom first, one letter each: {@code F} (a re-issued receive), {@code N} (a
-         * nondet), {@code B} (a revisited graph).
+         * nondet), {@code R} (a re-issued read), {@code W} (a re-issued write), {@code B} (a revisited graph).
          *
          * @return the kinds
          */
         public String variants() {
             StringBuilder b = new StringBuilder();
             for (Item e : entries) {
-                b.append(e instanceof Forward ? 'F' : e instanceof Nondet ? 'N' : 'B');
+                b.append(e instanceof Forward ? 'F' : e instanceof Nondet ? 'N' : e instanceof ForwardRead ? 'R'
+                        : e instanceof ForwardWrite ? 'W' : 'B');
             }
             return b.toString();
         }
@@ -3046,7 +3716,10 @@ public class MustStrategy extends TrackActiveTasksStrategy
      * One exploration-stack entry, field by field as the strategy defines it. {@code variant} is
      * {@code "Forward"} (re-issue the receive of {@code task} on {@code g} reading {@code send},
      * {@code null} for {@code ⊥}), {@code "Nondet"} (the nondet of {@code task} on {@code g} taking
-     * {@code chosen} of {@code optionCount}) or {@code "Backward"} (the restricted graph {@code g});
+     * {@code chosen} of {@code optionCount}), {@code "ForwardRead"} (re-issue the read {@code label} of
+     * {@code task} on {@code g} reading the write {@code send}, {@code null} for the initial value),
+     * {@code "ForwardWrite"} (re-issue the write {@code label} of {@code task} on {@code g} after {@code chosen}
+     * writes of its location in coherence order) or {@code "Backward"} (the restricted graph {@code g});
      * fields a variant does not have are {@code null} or -1. The receive guard is not part of it.
      *
      * @param variant the entry's kind
@@ -3066,8 +3739,20 @@ public class MustStrategy extends TrackActiveTasksStrategy
      *
      * @param nodesByStamp the nodes in stamp order
      * @param nextStamp the stamp the next added event would get
+     * @param co per location, its writes in coherence order (empty without shared memory)
      */
-    public record GraphView(List<NodeView> nodesByStamp, int nextStamp) {}
+    public record GraphView(List<NodeView> nodesByStamp, int nextStamp, SortedMap<String, List<EventKey>> co) {
+
+        /**
+         * A graph without shared memory.
+         *
+         * @param nodesByStamp the nodes in stamp order
+         * @param nextStamp the stamp the next added event would get
+         */
+        public GraphView(List<NodeView> nodesByStamp, int nextStamp) {
+            this(nodesByStamp, nextStamp, Collections.emptySortedMap());
+        }
+    }
 
     /**
      * One event of a graph.
@@ -3075,8 +3760,8 @@ public class MustStrategy extends TrackActiveTasksStrategy
      * @param key the event
      * @param label its label
      * @param stamp its insertion stamp
-     * @param rf the send it reads, or {@code null}
-     * @param bottom whether it reads {@code ⊥}
+     * @param rf the send it reads (a receive) or the write it reads (a read), or {@code null}
+     * @param bottom whether it reads {@code ⊥} (a receive) or the initial value (a read)
      * @param hbIn its spawn/join predecessors, sorted
      * @param prefix its {@code porf}-prefix, sorted
      */
@@ -3098,6 +3783,12 @@ public class MustStrategy extends TrackActiveTasksStrategy
             } else if (item instanceof Nondet n) {
                 entries.add(new EntryView("Nondet", graphView(n.g()), n.task(), null, null, n.optionCount(),
                         n.chosen(), new TreeSet<>(n.hbIn())));
+            } else if (item instanceof ForwardRead fr) {
+                entries.add(new EntryView("ForwardRead", graphView(fr.g()), fr.task(), fr.label(), fr.write(), -1,
+                        -1, new TreeSet<>(fr.hbIn())));
+            } else if (item instanceof ForwardWrite fw) {
+                entries.add(new EntryView("ForwardWrite", graphView(fw.g()), fw.task(), fw.label(), null, -1,
+                        fw.position(), new TreeSet<>(fw.hbIn())));
             } else {
                 entries.add(new EntryView("Backward", graphView(((Backward) item).g()), -1, null, null, -1, -1,
                         new TreeSet<>()));
@@ -3128,7 +3819,7 @@ public class MustStrategy extends TrackActiveTasksStrategy
             nodes.add(new NodeView(n.key, n.label, n.stamp, n.rf, n.bottom, new TreeSet<>(n.hbIn),
                     new TreeSet<>(n.prefix())));
         }
-        return new GraphView(Collections.unmodifiableList(nodes), g.nextStamp());
+        return new GraphView(Collections.unmodifiableList(nodes), g.nextStamp(), g.coLists());
     }
 
     /** The visibility a send or receive event carries; {@link Annotation#DEFAULT} for one built without it. */

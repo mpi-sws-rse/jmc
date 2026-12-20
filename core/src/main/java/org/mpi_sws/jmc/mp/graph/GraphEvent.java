@@ -109,6 +109,14 @@ public final class GraphEvent {
      *
      * @return {@code true} iff the label is a send
      */
+    public boolean isRead() {
+        return label instanceof MpLabel.Read;
+    }
+
+    public boolean isWrite() {
+        return label instanceof MpLabel.Write;
+    }
+
     public boolean isSend() {
         return label instanceof MpLabel.Send;
     }

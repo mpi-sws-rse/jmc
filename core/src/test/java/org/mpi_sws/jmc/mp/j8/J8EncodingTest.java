@@ -92,8 +92,9 @@ class J8EncodingTest {
     static final String WRAP_INNER = "1:R1:241:org.mpi_sws.jmc.mp.j8.J8EncodingTest$Wrap71:1:O1:162:1:R1:242:"
             + "org.mpi_sws.jmc.mp.j8.J8EncodingTest$Inner9:1:I1:11:3";
     static final String WRAP_NONE = "1:R1:241:org.mpi_sws.jmc.mp.j8.J8EncodingTest$Wrap6:1:O1:0";
-    static final String NULL_WHY = "split mode refuses a null payload value: null is allowed only as ⊥ (use Optional"
-            + " for an absent value)";
+    static final String NULL = "1:N1:0";
+    static final String DOUBLE_WHY = "split mode refuses a payload value of java.lang.Double (supported: Integer, Long,"
+            + " Boolean, String, enum, record, Optional, List, Tid)";
     static final String PKG = "org.mpi_sws.jmc.mp.j8.J8EncodingTest$";
 
     // ---- fixture types
@@ -107,6 +108,8 @@ class J8EncodingTest {
     @Tag("Ls") record Ls(List<Integer> l) implements MpMessage {}
     @Tag("Who") record Who(Tid t) implements MpMessage {}
     record Holder(Object x) implements MpMessage {}
+
+    record NoFields() {}
     static final class Plain implements MpMessage {}
     // P2 round 01 fixtures: ewd998's Idle, Memcached's Res(Got(int, Optional<Integer>)), an optional record
     @Tag("Idle") record Idle(int node, Optional<Integer> sent, int got) implements MpMessage {}
@@ -215,12 +218,10 @@ class J8EncodingTest {
         refused.add(new Holder(Optional.of(Map.of(1, 2))));
         refused.add(new Holder(Set.of(1)));
         refused.add(new Holder(new int[] {1}));
-        refused.add(new Holder(null));
         refused.add(List.of(new Holder(1.5)));
         for (Object o : refused) {
             assertThrows(IllegalArgumentException.class, () -> v(o), "refused: " + o);
         }
-        assertThrows(IllegalArgumentException.class, () -> v(null), "refused: null");
         // a Tid whose id has no creation-path name
         assertThrows(IllegalArgumentException.class, () -> v(Tid.of(99)), "refused: unnamed Tid");
         // P2 round 01 (moved out of the list above): Optional.of(1) is the O composite with one field, I(1)
@@ -270,15 +271,49 @@ class J8EncodingTest {
     }
 
     @Test
-    void value_null_refusedNamingClassAndField() {
-        assertEquals(NULL_WHY + " (the payload)", splitRefusal(null));
-        assertEquals(NULL_WHY + " (field sent of message " + PKG + "Idle)", splitRefusal(new Idle(0, null, 2)));
-        assertEquals(NULL_WHY + " (field res.cas of message " + PKG + "Msg$Res)",
-                splitRefusal(new Msg.Res(new Got(5, null))));
-        assertEquals(NULL_WHY + " (field o.get().b of message " + PKG + "Wrap)",
-                splitRefusal(new Wrap(Optional.of(new Pair(1, null)))));
-        assertEquals(NULL_WHY + " (field l[1] of message " + PKG + "Ls)",
-                splitRefusal(new Ls(java.util.Arrays.asList(1, null))));
+    void value_null_encodesAsN_anywhereInThePayload() {
+        assertEquals(NULL, v(null));
+        String holder = PKG + "Holder";
+        assertEquals("1:R1:2" + holder.length() + ":" + holder + NULL.length() + ":" + NULL, v(new Holder(null)));
+        // a null field, an element and a field inside an Optional, a list element: each encodes, as N at its place
+        assertTrue(v(new Idle(0, null, 2)).contains(NULL), v(new Idle(0, null, 2)));
+        assertTrue(v(new Msg.Res(new Got(5, null))).contains(NULL));
+        assertTrue(v(new Wrap(Optional.of(new Pair(1, null)))).contains(NULL));
+        assertTrue(v(new Ls(java.util.Arrays.asList(1, null))).contains(NULL));
+    }
+
+    @Test
+    void value_null_differsFromEveryOtherValueAtTheSamePlace() {
+        // null against an absent Optional, a present one, and 0
+        Set<String> idle = new java.util.HashSet<>(List.of(v(new Idle(0, null, 2)), v(new Idle(0, Optional.empty(), 2)),
+                v(new Idle(0, Optional.of(0), 2))));
+        assertEquals(3, idle.size(), idle.toString());
+        // which component is null
+        assertNotEquals(v(new Pair(null, 1)), v(new Pair(1, null)));
+        assertNotEquals(v(new Pair(null, null)), v(new Pair(null, 1)));
+        // a null element against no element, an empty string, and a null list
+        Set<String> ls = new java.util.HashSet<>(List.of(v(new Ls(java.util.Arrays.asList(1, null))), v(new Ls(List.of(1))),
+                v(new Ls(java.util.Arrays.asList(null, 1))), v(new Ls(null))));
+        assertEquals(4, ls.size(), ls.toString());
+        assertNotEquals(v(new Holder(null)), v(new Holder("")));
+        assertNotEquals(v(new Holder(null)), v(new Holder(Optional.empty())));
+        assertNotEquals(v(new Holder(null)), v(new Holder(List.of())));
+        assertNotEquals(v(new Holder(null)), v(new Holder(0)));
+        assertNotEquals(v(new Holder(null)), v(new Holder(new NoFields())));
+        assertNotEquals(v(null), v(0));
+        assertNotEquals(v(null), v(new NoFields()));
+    }
+
+    @Test
+    void label_sendsDifferingOnlyInANullPayloadPart_encodeDifferently() {
+        // the same send label but for the payload: what an outcome digest sees when two graphs differ only there
+        MpMessage[] payloads = {new Holder(null), new Holder(Optional.empty()), new Holder(0), new Holder(new NoFields()),
+                new Holder(List.of())};
+        Set<String> labels = new java.util.HashSet<>();
+        for (MpMessage p : payloads) {
+            labels.add(l(new MpLabel.Send(CommunicationModel.P2P, Tid.of(2), p)));
+        }
+        assertEquals(payloads.length, labels.size(), labels.toString());
     }
 
     @Test
@@ -341,17 +376,17 @@ class J8EncodingTest {
 
     @Test
     void value_recordInsideTopLevelOptionalOrList_isMessageRootAtItsPlace() {
-        assertEquals(NULL_WHY + " (field b of message " + PKG + "Pair at get() of the payload)",
-                splitRefusal(Optional.of(new Pair(1, null))));
-        assertEquals(NULL_WHY + " (field b of message " + PKG + "Pair at [0] of the payload)",
-                splitRefusal(List.of(new Pair(1, null))));
-        assertEquals(NULL_WHY + " (field a of message " + PKG + "Pair at [1].get() of the payload)",
-                splitRefusal(List.of(Optional.empty(), Optional.of(new Pair(null, 2)))));
-        assertEquals(NULL_WHY + " (field o.get().b of message " + PKG + "Wrap at get() of the payload)",
-                splitRefusal(Optional.of(new Wrap(Optional.of(new Pair(1, null))))));
+        assertEquals(DOUBLE_WHY + " (field x of message " + PKG + "Holder at get() of the payload)",
+                splitRefusal(Optional.of(new Holder(1.5))));
+        assertEquals(DOUBLE_WHY + " (field x of message " + PKG + "Holder at [0] of the payload)",
+                splitRefusal(List.of(new Holder(1.5))));
+        assertEquals(DOUBLE_WHY + " (field x of message " + PKG + "Holder at [1].get() of the payload)",
+                splitRefusal(List.of(Optional.empty(), Optional.of(new Holder(1.5)))));
+        assertEquals(DOUBLE_WHY + " (field o.get().x of message " + PKG + "Wrap at get() of the payload)",
+                splitRefusal(Optional.of(new Wrap(Optional.of(new Holder(1.5))))));
         // a non-record value inside a top-level Optional: path "get()", no leading dot
-        assertEquals(NULL_WHY + " (element get()[0] of the payload)",
-                splitRefusal(Optional.of(java.util.Arrays.asList((Object) null))));
+        assertEquals(DOUBLE_WHY + " (element get()[0] of the payload)",
+                splitRefusal(Optional.of(List.of((Object) 1.5))));
     }
 
     @Test

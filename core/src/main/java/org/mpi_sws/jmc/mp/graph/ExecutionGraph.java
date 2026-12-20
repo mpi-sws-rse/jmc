@@ -16,6 +16,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.SortedMap;
+import java.util.SortedSet;
 import java.util.TreeMap;
 import java.util.TreeSet;
 
@@ -85,6 +86,15 @@ public final class ExecutionGraph {
     /** The receives that read {@code ⊥}. */
     private final Set<EventKey> bottoms;
 
+    /** Memory reads-from: each read reading a write, the write (reads of the initial value are in {@link #initReads}). */
+    private final SortedMap<EventKey, EventKey> mrf;
+
+    /** The reads that read the initial value of their location. */
+    private final SortedSet<EventKey> initReads;
+
+    /** Coherence: per location, its writes in coherence order (the initial value implicitly first). */
+    private final SortedMap<String, List<EventKey>> co;
+
     /** The spawn and join edges. */
     private final TreeSet<Edge> hb;
 
@@ -133,6 +143,11 @@ public final class ExecutionGraph {
         this.insertionOrder = List.copyOf(b.insertionOrder);
         this.rf = Collections.unmodifiableSortedMap(new TreeMap<>(b.rf));
         this.bottoms = Collections.unmodifiableSortedSet(new TreeSet<>(b.bottoms));
+        this.mrf = Collections.unmodifiableSortedMap(new TreeMap<>(b.mrf));
+        this.initReads = Collections.unmodifiableSortedSet(new TreeSet<>(b.initReads));
+        TreeMap<String, List<EventKey>> c = new TreeMap<>();
+        b.co.forEach((x, l) -> c.put(x, List.copyOf(l)));
+        this.co = Collections.unmodifiableSortedMap(c);
         this.hb = new TreeSet<>(b.hb);
         this.readerOf = new TreeMap<>();
         // Uniqueness of a send's reader is a well-formedness question (Definition 3.3), not ours;
@@ -297,6 +312,62 @@ public final class ExecutionGraph {
      * @param recv the receive
      * @return {@code true} iff recorded as reading {@code ⊥}
      */
+    /**
+     * The write a read reads, if it reads one (empty for a read of the initial value and for an event that is not a
+     * read with a source).
+     *
+     * @param read the read
+     * @return its source write
+     */
+    public Optional<EventKey> mrf(EventKey read) {
+        return Optional.ofNullable(mrf.get(read));
+    }
+
+    /**
+     * Whether a read reads the initial value of its location.
+     *
+     * @param read the read
+     * @return {@code true} if it does
+     */
+    public boolean readsInit(EventKey read) {
+        return initReads.contains(read);
+    }
+
+    /**
+     * The writes to a location in coherence order (the initial value implicitly first).
+     *
+     * @param location the location
+     * @return its writes, empty if it has none
+     */
+    public List<EventKey> co(String location) {
+        return co.getOrDefault(location, List.of());
+    }
+
+    /**
+     * The coherence lists, by location.
+     *
+     * @return the lists
+     */
+    public SortedMap<String, List<EventKey>> co() {
+        return co;
+    }
+
+    /**
+     * Whether the graph has a memory event (a read or a write).
+     *
+     * @return {@code true} if it has one
+     */
+    public boolean hasMemory() {
+        for (List<GraphEvent> l : threads.values()) {
+            for (GraphEvent e : l) {
+                if (e.isRead() || e.isWrite()) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     public boolean readsBottom(EventKey recv) {
         return bottoms.contains(recv);
     }
@@ -415,7 +486,10 @@ public final class ExecutionGraph {
                 Collections.unmodifiableSortedMap(labels),
                 Collections.unmodifiableSortedMap(new TreeMap<>(rf)),
                 Collections.unmodifiableSortedSet(new TreeSet<>(bottoms)),
-                Collections.unmodifiableSortedSet(hb));
+                Collections.unmodifiableSortedSet(hb),
+                mrf,
+                initReads,
+                co);
     }
 
     // ---- porf ----
@@ -444,6 +518,9 @@ public final class ExecutionGraph {
             }
         }
         for (Map.Entry<EventKey, EventKey> e : rf.entrySet()) {
+            edge(succ, succLen, indegree, insertionIndex.get(e.getValue()), insertionIndex.get(e.getKey()));
+        }
+        for (Map.Entry<EventKey, EventKey> e : mrf.entrySet()) {
             edge(succ, succLen, indegree, insertionIndex.get(e.getValue()), insertionIndex.get(e.getKey()));
         }
         for (Edge e : hb) {
@@ -611,6 +688,7 @@ public final class ExecutionGraph {
             }
         }
         rf.forEach((r, s) -> succ.computeIfAbsent(s, k -> new ArrayList<>()).add(r));
+        mrf.forEach((r, w) -> succ.computeIfAbsent(w, k -> new ArrayList<>()).add(r));
         for (Edge e : hb) {
             succ.computeIfAbsent(e.from(), k -> new ArrayList<>()).add(e.to());
         }
@@ -650,6 +728,9 @@ public final class ExecutionGraph {
         private final List<EventKey> insertionOrder = new ArrayList<>();
         private final Map<EventKey, EventKey> rf = new HashMap<>();
         private final Set<EventKey> bottoms = new HashSet<>();
+        private final Map<EventKey, EventKey> mrf = new HashMap<>();
+        private final Set<EventKey> initReads = new HashSet<>();
+        private final Map<String, List<EventKey>> co = new HashMap<>();
         private final Set<Edge> hb = new HashSet<>();
 
         /** Creates an empty builder. */
@@ -666,6 +747,9 @@ public final class ExecutionGraph {
             insertionOrder.addAll(g.insertionOrder);
             rf.putAll(g.rf);
             bottoms.addAll(g.bottoms);
+            mrf.putAll(g.mrf);
+            initReads.addAll(g.initReads);
+            g.co.forEach((x, l) -> co.put(x, new ArrayList<>(l)));
             hb.addAll(g.hb);
         }
 
@@ -714,6 +798,53 @@ public final class ExecutionGraph {
             requireLabel(recv, MpLabel.Recv.class, "receive");
             rf.remove(recv);
             bottoms.add(recv);
+            return this;
+        }
+
+        /**
+         * Records that a read reads a write.
+         *
+         * @param read the read (must be present and a read)
+         * @param write the write (must be present and a write)
+         * @return this
+         */
+        public Builder readsFromWrite(EventKey read, EventKey write) {
+            requireLabel(read, MpLabel.Read.class, "read");
+            requireLabel(write, MpLabel.Write.class, "write");
+            initReads.remove(read);
+            mrf.put(read, write);
+            return this;
+        }
+
+        /**
+         * Records that a read reads the initial value of its location.
+         *
+         * @param read the read (must be present and a read)
+         * @return this
+         */
+        public Builder readsInit(EventKey read) {
+            requireLabel(read, MpLabel.Read.class, "read");
+            mrf.remove(read);
+            initReads.add(read);
+            return this;
+        }
+
+        /**
+         * Sets the coherence order of a location's writes (the initial value implicitly first).
+         *
+         * @param location the location
+         * @param writes its writes, in coherence order (each present and a write)
+         * @return this
+         */
+        public Builder co(String location, List<EventKey> writes) {
+            for (EventKey w : writes) {
+                requireLabel(w, MpLabel.Write.class, "write");
+            }
+            if (writes.isEmpty()) {
+                co.remove(location);
+            } else {
+                co.put(location, new ArrayList<>(writes));
+            }
             return this;
         }
 
