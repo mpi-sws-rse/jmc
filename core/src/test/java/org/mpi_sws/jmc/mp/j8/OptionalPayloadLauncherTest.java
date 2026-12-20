@@ -168,7 +168,7 @@ class OptionalPayloadLauncherTest {
     }
 
     @Test
-    void export_visibleNullComponent_refusedNamingFieldAndMessage_sequentialAndSplit() throws Exception {
+    void export_visibleNullComponent_refusedNamingFieldAndMessage_sequentialAndSplit_countingAccepted() throws Exception {
         // control: counting mode encodes no summary, so the program itself runs (one graph)
         J8Step1Test.complete(J8Launch.launch(OP + "null", false), "1 distinct complete, 0 distinct blocked; stack exhausted");
 
@@ -189,10 +189,21 @@ class OptionalPayloadLauncherTest {
         J8Step1Test.aborted(split, NULL_AT);
         assertFalse(split.text().contains("cannot read component"), split.text());
 
+        // counting mode encodes no summary: split mode runs the program as sequential mode does
         J8Launch.Out counting = J8Launch.launch(OP + "null", false, "--split", "2", "--k", "1");
-        System.out.println("P2 optional null split counting: " + counting.field("FAILED"));
-        J8Step1Test.aborted(counting, "split mode refuses a null payload value: null is allowed only as ");
-        assertTrue(counting.field("FAILED").contains(NULL_AT), counting.field("FAILED"));
+        System.out.println("P2 optional null split counting: " + counting.field("graphs"));
+        J8Step1Test.complete(counting, "1 distinct complete, 0 distinct blocked; stack exhausted");
+    }
+
+    @Test
+    void counting_nullFieldsAndElements_splitEqualsSequential() throws Exception {
+        String graphs = "18 distinct complete, 0 distinct blocked; stack exhausted";
+        J8Step1Test.complete(J8Launch.launch(OP + "nulls", false), graphs);
+        for (String[] a : new String[][] {{"--split", "2", "--k", "1"}, {"--split", "4", "--k", "2"}}) {
+            J8Launch.Out split = J8Launch.launch(OP + "nulls", false, a);
+            System.out.println("P2 optional nulls split " + String.join(" ", a) + ": " + split.field("split"));
+            J8Step1Test.complete(split, graphs);
+        }
     }
 
     // ---------------------------------------------------------------- online check (--spec)

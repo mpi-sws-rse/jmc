@@ -58,10 +58,12 @@ tasks.test {
 
     // These tests need the agent option readValues; they run in testReadValues.
     exclude("**/jmt/**")
+    exclude("**/mpmem/**")
 }
 
 // Test task with the agent option readValues: an instrumented field read takes its value from
-// the scheduling strategy. Runs the tests of the strategy jmt, which supplies these values.
+// the scheduling strategy. Runs the tests of the strategy jmt, which supplies these values, and the
+// shared-memory tests of the strategy must.
 tasks.register<Test>("testReadValues") {
     useJUnitPlatform()
     dependsOn(":agent:agentJar")
@@ -74,6 +76,7 @@ tasks.register<Test>("testReadValues") {
     jvmArgs(agentArg)
 
     include("**/jmt/**")
+    include("**/mpmem/**")
 
     testLogging {
         events("passed", "failed", "skipped")

@@ -114,12 +114,18 @@ class J8Step0Test {
 
     /** Runs the probe in a fresh JVM and parses its output. */
     static Run probe(String... args) throws Exception {
+        return probeWith(List.of(), args);
+    }
+
+    /** {@link #probe} with extra JVM options for the probe's JVM. */
+    static Run probeWith(List<String> jvm, String... args) throws Exception {
         Files.createDirectories(DIR);
         Path out = Files.createTempFile(DIR, "probe-" + SEQ.incrementAndGet() + "-", ".txt");
         List<String> cmd = new ArrayList<>();
         cmd.add(System.getProperty("java.home") + File.separator + "bin" + File.separator + "java");
         cmd.add("-Xss4m");
         cmd.add("-Xmx512m");
+        cmd.addAll(jvm);
         cmd.add("-cp");
         cmd.add(System.getProperty("java.class.path"));
         cmd.add(PROBE);

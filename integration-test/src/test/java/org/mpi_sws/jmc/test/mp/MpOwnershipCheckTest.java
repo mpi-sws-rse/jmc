@@ -229,4 +229,33 @@ public class MpOwnershipCheckTest {
         JmcModelCheckerReport r = assertDoesNotThrow(() -> run("true", "own-locks", MpOwnershipCheckTest::ownLocks));
         assertEquals(1, r.getTotalIterations());
     }
+    /**
+     * {@code -Djmc.must.memory=true} without the agent's {@code readValues} option: a field read would keep the value
+     * in memory, so program fields are not memory events; they stay under the ownership check, refused by name even
+     * without {@code -Djmc.must.ownership}.
+     */
+    @Test
+    public void memoryWithoutReadValues_fieldsStayUnderTheOwnershipCheck() throws Exception {
+        String before = System.getProperty("jmc.must.memory");
+        System.setProperty("jmc.must.memory", "true");
+        Throwable thrown = null;
+        try {
+            run("false", "memory-without-readValues", () -> sharedFlag(new int[1]));
+        } catch (Throwable t) {
+            thrown = t;
+        } finally {
+            if (before == null) {
+                System.clearProperty("jmc.must.memory");
+            } else {
+                System.setProperty("jmc.must.memory", before);
+            }
+        }
+        org.junit.jupiter.api.Assertions.assertNotNull(thrown, "refused");
+        StringBuilder all = new StringBuilder();
+        for (Throwable t = thrown; t != null; t = t.getCause()) {
+            all.append(" | ").append(t.getMessage());
+        }
+        org.junit.jupiter.api.Assertions.assertTrue(all.toString().contains("ownership")
+                && all.toString().contains("StopFlag.running"), all.toString());
+    }
 }

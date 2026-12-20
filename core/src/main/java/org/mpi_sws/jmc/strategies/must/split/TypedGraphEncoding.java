@@ -37,16 +37,19 @@ import java.util.function.LongFunction;
  *       encoded recursively;</li>
  *   <li>{@code L} a {@link List} of any implementation class: its size, then its elements;</li>
  *   <li>{@code O} an {@link Optional}: no field when empty, its value when present;</li>
- *   <li>{@code T} a {@link Tid}: the task's creation-path name.</li>
+ *   <li>{@code T} a {@link Tid}: the task's creation-path name;</li>
+ *   <li>{@code N} {@code null}, anywhere in the payload (a record component, a list element or the
+ *       payload itself): no field. The tag differs from every other one, so a null field and an
+ *       absent {@code Optional} ({@code O} with no field) encode differently.</li>
  * </ul>
  *
- * <p>Anything else ({@code null}, other numeric wrappers, arrays, sets, non-record classes) is
+ * <p>Anything else (other numeric wrappers, arrays, sets, non-record classes) is
  * refused with an {@link IllegalArgumentException} that names the outermost record (the message
  * class) and the field path to the refused value, as {@code MpValueEncoder} does. Labels: {@code send(model, dst
  * name, value)}, {@code recv(model, blocking)} (each with a last
  * field, the annotation's constant name, when it is not {@code DEFAULT}: a program without annotations encodes as
  * before), {@code nondet(optionCount, chosen)}, {@code
- * block()}; an {@code Error} label is refused. An event is {@code K(name, index)}.
+ * block()}, {@code read(location)}, {@code write(location, rendered value)}; an {@code Error} label is refused. An event is {@code K(name, index)}.
  *
  * <p>For example, the label {@code send(P2P, m/0, Deposit(m/1, 100))} of a record {@code
  * x.Deposit(Tid from, int amount)} encodes as {@code 4:send1:33:P2P3:m/0} followed by the frame
@@ -54,7 +57,9 @@ import java.util.function.LongFunction;
  *
  * <p>The outcome encoding ({@link #outcome}) encodes exactly what {@link GraphCanon} compares —
  * per thread the labels in program order, the reads-from pairs, the receives reading {@code ⊥}, the
- * spawn/join edges — with threads named by creation path and sorted by that name, and every other
+ * spawn/join edges, and, for a graph with shared memory only, three more components: the memory reads-from
+ * pairs, the reads of initial values, and per location its writes in coherence order — with threads named by
+ * creation path and sorted by that name, and every other
  * collection in the order of its encoded bytes, so two graphs of one program have equal encodings
  * exactly when their canonical forms are equal.
  */
@@ -128,8 +133,7 @@ public final class TypedGraphEncoding {
      */
     private static String value(Object v, LongFunction<String> names, String message, String path) {
         if (v == null) {
-            throw refused("split mode refuses a null payload value: null is allowed only as ⊥ (use Optional for"
-                    + " an absent value)", message, path);
+            return composite("N");
         }
         if (v instanceof Integer i) {
             return composite("I", Integer.toString(i));
@@ -226,6 +230,15 @@ public final class TypedGraphEncoding {
         if (label instanceof MpLabel.Block) {
             return composite("block");
         }
+        if (label instanceof MpLabel.Read r) {
+            requireWellFormed(r.location());
+            return composite("read", r.location());
+        }
+        if (label instanceof MpLabel.Write w) {
+            requireWellFormed(w.location());
+            requireWellFormed(w.value());
+            return composite("write", w.location(), w.value());
+        }
         throw new IllegalArgumentException("split mode refuses the label " + label);
     }
 
@@ -245,7 +258,8 @@ public final class TypedGraphEncoding {
      *
      * @param canon the canonical form
      * @param names stable task id to creation-path name
-     * @return the encoding {@code graph(threads(…), rf(…), bot(…), hb(…))}
+     * @return the encoding {@code graph(threads(…), rf(…), bot(…), hb(…))}, followed by {@code mrf(…), init(…),
+     *     co(…)} for a graph with shared memory
      * @throws IllegalArgumentException if a label or value is refused
      */
     public static String outcome(GraphCanon canon, LongFunction<String> names) {
@@ -273,8 +287,32 @@ public final class TypedGraphEncoding {
         for (ExecutionGraph.Edge e : canon.hb()) {
             hb.add(composite("edge", key(e.from(), names), key(e.to(), names)));
         }
+        if (canon.mrf().isEmpty() && canon.initReads().isEmpty() && canon.co().isEmpty()) {
+            // A graph without shared memory encodes as before memory events existed.
+            return composite("graph", composite("threads", threads), composite("rf", sorted(rf)),
+                    composite("bot", sorted(bot)), composite("hb", sorted(hb)));
+        }
+        List<String> mrf = new ArrayList<>();
+        for (Map.Entry<EventKey, EventKey> e : canon.mrf().entrySet()) {
+            mrf.add(composite("pair", key(e.getKey(), names), key(e.getValue(), names)));
+        }
+        List<String> init = new ArrayList<>();
+        for (EventKey k : canon.initReads()) {
+            init.add(key(k, names));
+        }
+        List<String> co = new ArrayList<>();
+        for (Map.Entry<String, List<EventKey>> e : canon.co().entrySet()) {
+            requireWellFormed(e.getKey());
+            List<String> fields = new ArrayList<>();
+            fields.add(e.getKey());
+            for (EventKey w : e.getValue()) {
+                fields.add(key(w, names));
+            }
+            co.add(composite("loc", fields));
+        }
         return composite("graph", composite("threads", threads), composite("rf", sorted(rf)),
-                composite("bot", sorted(bot)), composite("hb", sorted(hb)));
+                composite("bot", sorted(bot)), composite("hb", sorted(hb)), composite("mrf", sorted(mrf)),
+                composite("init", sorted(init)), composite("co", sorted(co)));
     }
 
     /**
