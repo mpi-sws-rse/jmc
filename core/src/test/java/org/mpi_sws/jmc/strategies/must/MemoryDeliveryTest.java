@@ -1,7 +1,9 @@
 package org.mpi_sws.jmc.strategies.must;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
 import org.mpi_sws.jmc.mp.events.CommunicationModel;
@@ -10,6 +12,7 @@ import org.mpi_sws.jmc.mp.events.MpLabel;
 import org.mpi_sws.jmc.mp.events.MpMessage;
 import org.mpi_sws.jmc.mp.events.Tid;
 
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.HashSet;
 import java.util.List;
@@ -86,6 +89,39 @@ class MemoryDeliveryTest {
                 deliverable(pw5r(CommunicationModel.P2P, true), 4, CommunicationModel.P2P, within));
     }
 
+    /** The missing-write example below: the graph, and the revisiting second send last. */
+    private static Graph missingWrite(boolean revisited) {
+        Graph g = new Graph();
+        Graph.Node rd = g.append(2, new MpLabel.Read("x"), null);
+        Graph.Node s0 = g.append(4, new MpLabel.Send(CommunicationModel.ASYN, Tid.of(3), new V(1)), null);
+        Graph.Node rc = g.append(3, new MpLabel.Recv(CommunicationModel.ASYN, true), ANY);
+        g.setRf(rc.key, s0.key);
+        Graph.Node w = g.append(3, new MpLabel.Write("x", MpLabel.Write.render(1)), null);
+        g.placeCo(w.key, 0);
+        if (revisited) {
+            g.setMrf(rd.key, w.key);
+        } else {
+            g.setInit(rd.key);
+        }
+        g.append(4, new MpLabel.Send(CommunicationModel.ASYN, Tid.of(3), new V(2)), null);
+        return g;
+    }
+
+    private static Set<EventKey> previous(Graph g, Graph.Node e, Graph.Node s) {
+        Set<EventKey> previous = new HashSet<>();
+        for (Graph.Node x : g.nodesByStamp()) {
+            if (x.stamp <= e.stamp || s.inPrefix(x.key)) {
+                previous.add(x.key);
+            }
+        }
+        return previous;
+    }
+
+    private static final EventKey RD = new EventKey(2, 0);
+    private static final EventKey RC = new EventKey(3, 0);
+    private static final EventKey FIRST = new EventKey(4, 0);
+    private static final EventKey SECOND = new EventKey(4, 1);
+
     /**
      * The revisit tie when the previous events hold a read whose write was inserted later: {@code T0: read x ‖ T1:
      * recv; x := 1 ‖ T2: send(T1, 1); send(T1, 2)}, inserted as read, first send, receive (reading it), write (which
@@ -97,31 +133,73 @@ class MemoryDeliveryTest {
     @Test
     void revisitTie_noTieWhenAPreviousReadsSourceIsOutside() {
         for (boolean revisited : new boolean[] {true, false}) {
-            Graph g = new Graph();
-            Graph.Node rd = g.append(2, new MpLabel.Read("x"), null);
-            Graph.Node s0 = g.append(4, new MpLabel.Send(CommunicationModel.ASYN, Tid.of(3), new V(1)), null);
-            Graph.Node rc = g.append(3, new MpLabel.Recv(CommunicationModel.ASYN, true), ANY);
-            g.setRf(rc.key, s0.key);
-            Graph.Node w = g.append(3, new MpLabel.Write("x", MpLabel.Write.render(1)), null);
-            g.placeCo(w.key, 0);
-            if (revisited) {
-                g.setMrf(rd.key, w.key);
-            } else {
-                g.setInit(rd.key);
-            }
-            Graph.Node s1 = g.append(4, new MpLabel.Send(CommunicationModel.ASYN, Tid.of(3), new V(2)), null);
-            Set<EventKey> previous = new HashSet<>();
-            for (Graph.Node x : g.nodesByStamp()) {
-                if (x.stamp <= rc.stamp || s1.inPrefix(x.key)) {
-                    previous.add(x.key);
-                }
-            }
-            EventKey tie = MustStrategy.consistentTie(g, g.node(rc.key), previous, List.of(s0.key));
+            Graph g = missingWrite(revisited);
+            Graph.Node rc = g.node(RC);
+            EventKey tie = MustStrategy.consistentTie(g, rc, previous(g, rc, g.node(SECOND)), List.of(FIRST));
             if (revisited) {
                 assertNull(tie, "a previous read's write is outside the previous events");
             } else {
-                assertEquals(s0.key, tie);
+                assertEquals(FIRST, tie);
             }
         }
+    }
+
+    /**
+     * The revisit condition itself (not only the tie) on the same graphs, under shared memory: with the read's write
+     * outside the previous events the receive does not meet it (no tie), in the closed variant it does (it reads the
+     * tie, the first send).
+     */
+    @Test
+    void revisitCondition_followsTheConsistentTie() throws Exception {
+        String old = System.getProperty("jmc.must.memory");
+        System.setProperty("jmc.must.memory", "true");
+        try {
+            for (boolean revisited : new boolean[] {true, false}) {
+                MustStrategy m = new MustStrategy(1L, "build/test-results/memory-delivery");
+                Graph g = missingWrite(revisited);
+                Field f = MustStrategy.class.getDeclaredField("graph");
+                f.setAccessible(true);
+                f.set(m, g);
+                Method rc = MustStrategy.class.getDeclaredMethod("revisitCondition", Graph.Node.class,
+                        Graph.Node.class);
+                rc.setAccessible(true);
+                boolean holds = (Boolean) rc.invoke(m, g.node(RC), g.node(SECOND));
+                if (revisited) {
+                    assertFalse(holds, "no tie among the previous events");
+                } else {
+                    assertTrue(holds, "the receive reads the tie");
+                }
+            }
+        } finally {
+            if (old == null) {
+                System.clearProperty("jmc.must.memory");
+            } else {
+                System.setProperty("jmc.must.memory", old);
+            }
+        }
+    }
+
+    /**
+     * The tie when the receive's own source was moved by an earlier revisit and has a later stamp: {@code T0: read x;
+     * recv ‖ A ‖ B ‖ C}, each of A, B, C sending to T0. The receive first read A, then B revisited it (the receive
+     * keeps its stamp, B's is later). When C considers the receive, the previous events are the read, A and the
+     * receive; B is not among them, so the receive's source is no option and there is no tie, and the restriction is
+     * not attempted (its contract, checked under {@code -Djmc.must.checkPrefixes=true}, would refuse a receive whose
+     * prefix runs through B).
+     */
+    @Test
+    void revisitTie_noTieWhenTheReceivesSourceIsOutside() {
+        Graph g = new Graph();
+        Graph.Node rd = g.append(2, new MpLabel.Read("x"), null);
+        g.setInit(rd.key);
+        Graph.Node a = g.append(3, new MpLabel.Send(CommunicationModel.ASYN, Tid.of(2), new V(1)), null);
+        Graph.Node rc = g.append(2, new MpLabel.Recv(CommunicationModel.ASYN, true), ANY);
+        g.setRf(rc.key, a.key);
+        Graph.Node b = g.append(4, new MpLabel.Send(CommunicationModel.ASYN, Tid.of(2), new V(2)), null);
+        g.setRf(rc.key, b.key);
+        Graph.Node c = g.append(5, new MpLabel.Send(CommunicationModel.ASYN, Tid.of(2), new V(3)), null);
+        Set<EventKey> previous = previous(g, g.node(rc.key), c);
+        assertEquals(Set.of(rd.key, a.key, rc.key), previous);
+        assertNull(MustStrategy.consistentTie(g, g.node(rc.key), previous, List.of(a.key)));
     }
 }

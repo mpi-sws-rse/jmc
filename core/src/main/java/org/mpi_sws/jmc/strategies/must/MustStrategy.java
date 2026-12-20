@@ -2307,9 +2307,15 @@ public class MustStrategy extends TrackActiveTasksStrategy
      * @param e the blocking receive
      * @param previous the events inserted no later than {@code e} or porf-before the revisiting event
      * @param options the deliverable sends of {@code e} within {@code previous}, in order
-     * @return the tie, or {@code null}
+     * @return the tie, or {@code null} (also when {@code e}'s current source is outside {@code previous}: then it is
+     *     no option, and {@code e}'s prefix runs through an event the restriction drops)
      */
     static EventKey consistentTie(Graph g, Graph.Node e, Set<EventKey> previous, List<EventKey> options) {
+        if (e.rf == null || !previous.contains(e.rf)) {
+            // Its source (moved by an earlier revisit, with a later stamp) is not among the options, so it is not the
+            // tie; the restriction would also keep e's prefix through that source.
+            return null;
+        }
         for (Graph.Node x : g.nodesByStamp()) {
             if (!previous.contains(x.key) || x.key.equals(e.key)) {
                 continue;
