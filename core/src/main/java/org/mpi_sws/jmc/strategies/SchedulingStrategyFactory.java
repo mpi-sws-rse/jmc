@@ -37,6 +37,7 @@ public class SchedulingStrategyFactory {
         validStrategies.add("testor");
         validStrategies.add("jmt");
         validStrategies.add("jmt-well-behaved");
+        validStrategies.add("jmt-blocked");
     }
 
     /**
@@ -81,6 +82,9 @@ public class SchedulingStrategyFactory {
             return new JmtStrategy(false);
         } else if (name.equals("jmt-well-behaved")) {
             return new JmtStrategy(true);
+        } else if (name.equals("jmt-blocked")) {
+            // As jmt; a valid execution in which tasks wait without end is counted, not an error.
+            return new JmtStrategy(false, false);
         } else if (name.equals("pestor")) {
             return new DagEstimationStrategy(config.getSeed());
         } else if (name.equals("abs-dag-estimation")) {
