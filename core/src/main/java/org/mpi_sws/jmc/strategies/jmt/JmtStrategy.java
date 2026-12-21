@@ -80,7 +80,15 @@ import java.util.function.UnaryOperator;
  * one action, an update; a compare-and-set that does not see the expected value is a read.
  * {@code tryLock} without a timeout locks the monitor if no other task holds it and fails
  * otherwise; a failed attempt is an event that adds no happens-before edge.
- * {@code tryLock} with a timeout, wait and notify, futures, executors and message passing are
+ * {@code wait} unlocks the monitor as often as its task has locked it and, after a
+ * notification, locks it again as often; the first of these locks is ordered like every lock
+ * of a monitor. {@code notify} and {@code notifyAll} are events that add no happens-before
+ * edge and are not ordered. Which notification ends which wait is not part of an execution:
+ * a task can lock the monitor again after a wait if the notifications of the run can have
+ * ended its wait and the waits that ended before. A wait ends only by a notification; a wait
+ * with a timeout is treated like one without. A task that is not notified, or whose monitor
+ * is never unlocked, waits without end.
+ * {@code tryLock} with a timeout, futures, executors and message passing are
  * rejected with {@link JmcUnsupportedEventException}. An element of an array is a
  * non-volatile location, for accesses in instrumented code; an array that was written in an
  * earlier run keeps those values. Every started thread has to be joined before the test method
@@ -183,6 +191,31 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
     /** For each monitor that is held: how often its holder has locked it again. */
     private final Map<Object, Integer> depth = new IdentityHashMap<>();
 
+    /**
+     * For a task that has called {@code wait} and does not hold the monitor again: how often it
+     * has to lock the monitor again after its first lock.
+     */
+    private final Map<Long, Integer> relocking = new HashMap<>();
+
+    /** For a task that has called {@code wait} and does not hold the monitor again: its wait. */
+    private final Map<Long, Integer> waitOf = new HashMap<>();
+
+    /**
+     * For each monitor, in the order of this run: the waits that have unlocked it, the
+     * notifications, and the waits that have locked it again. An entry is a kind ({@link
+     * #WAITED}, {@link #NOTIFIED}, {@link #NOTIFIED_ALL}, {@link #LOCKED_AGAIN}) and, for a
+     * wait, its number.
+     */
+    private final Map<Object, List<int[]>> waitLog = new IdentityHashMap<>();
+
+    private static final int WAITED = 0;
+    private static final int NOTIFIED = 1;
+    private static final int NOTIFIED_ALL = 2;
+    private static final int LOCKED_AGAIN = 3;
+
+    /** The number of waits of the current run. */
+    private int waits;
+
     /** The number of runs with pinned reads dropped because tasks waited for monitors. */
     private int blockedRuns;
 
@@ -195,7 +228,9 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
     /** The error of a valid execution in which tasks wait without end. */
     static final class Deadlock extends RuntimeException {
         Deadlock() {
-            super("Deadlock: every task that has not finished waits for a monitor or at a join");
+            super(
+                    "Deadlock: every task that has not finished waits for a monitor, for a"
+                            + " notification or at a join");
         }
     }
 
@@ -279,6 +314,10 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
         pendingLock.clear();
         holder.clear();
         depth.clear();
+        relocking.clear();
+        waitOf.clear();
+        waitLog.clear();
+        waits = 0;
         lastAction.clear();
         startedByAnother.clear();
         staticsWrittenBefore.addAll(staticsWritten);
@@ -470,6 +509,19 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
             case LOCK_RELEASE_EVENT:
                 unlock(task, event.getParam("instance"));
                 break;
+            case WAIT_EVENT:
+                waitCalled(task, event.getParam("object"));
+                break;
+            case WAKEUP_EVENT:
+                // The task has locked the monitor again; the lock was the scheduled step.
+                break;
+            case NOTIFY_EVENT:
+            case NOTIFY_ALL_EVENT:
+                notified(
+                        task,
+                        event.getParam("object"),
+                        event.getType() == JmcRuntimeEvent.Type.NOTIFY_ALL_EVENT);
+                break;
             case READ_EVENT:
             case WRITE_EVENT:
                 try {
@@ -560,6 +612,85 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
             holder.remove(monitor);
             execution.unlock(task, execution.monitorName(monitor));
         }
+    }
+
+    /**
+     * A call of {@code wait}: the task unlocks the monitor as often as it has locked it. It
+     * then stands before the lock of the monitor, a scheduled step that is possible when no
+     * task holds the monitor and the task has been notified (see {@link #canLockAgain}). A wait
+     * ends only by a notification: there is no wake-up without one, no timeout and no
+     * interrupt.
+     */
+    private void waitCalled(Long task, Object monitor) {
+        if (!task.equals(holder.get(monitor))) {
+            failure = "the strategy jmt: a task waits on a monitor it does not hold";
+            abandoned = true;
+            return;
+        }
+        int again = depth.getOrDefault(monitor, 0);
+        for (int i = 0; i <= again; i++) {
+            execution.unlock(task, execution.monitorName(monitor));
+        }
+        holder.remove(monitor);
+        depth.remove(monitor);
+        relocking.put(task, again);
+        waitOf.put(task, waits);
+        waitLog.computeIfAbsent(monitor, m -> new ArrayList<>()).add(new int[] {WAITED, waits});
+        waits++;
+    }
+
+    /** A call of {@code notify} or {@code notifyAll} by the task that holds the monitor. */
+    private void notified(Long task, Object monitor, boolean all) {
+        if (!task.equals(holder.get(monitor))) {
+            failure = "the strategy jmt: a task notifies on a monitor it does not hold";
+            abandoned = true;
+            return;
+        }
+        execution.notification(task, execution.monitorName(monitor), all);
+        waitLog.computeIfAbsent(monitor, m -> new ArrayList<>())
+                .add(new int[] {all ? NOTIFIED_ALL : NOTIFIED, -1});
+    }
+
+    /**
+     * Whether a task that has called {@code wait} can have been notified: whether the
+     * notifications of this run can have removed from the wait set of the monitor, each in
+     * time, all waits that have locked the monitor again and the wait of this task. Which
+     * notification removes which wait is not recorded and not chosen; the test is made again
+     * at every lock after a wait. A notification of one task removes, of the waits in question
+     * that are in the wait set, the one that locks the monitor again first; if all can be
+     * removed in time, this rule removes them in time.
+     */
+    private boolean canLockAgain(Long task) {
+        List<int[]> log = waitLog.get(pendingLock.get(task));
+        int own = waitOf.get(task);
+        Map<Integer, Integer> lockedAgainAt = new HashMap<>();
+        for (int i = 0; i < log.size(); i++) {
+            if (log.get(i)[0] == LOCKED_AGAIN) {
+                lockedAgainAt.put(log.get(i)[1], i);
+            }
+        }
+        lockedAgainAt.put(own, Integer.MAX_VALUE);
+        Set<Integer> waiting = new HashSet<>();
+        for (int[] entry : log) {
+            if (entry[0] == WAITED) {
+                if (lockedAgainAt.containsKey(entry[1])) {
+                    waiting.add(entry[1]);
+                }
+            } else if (entry[0] == NOTIFIED_ALL) {
+                waiting.clear();
+            } else if (entry[0] == NOTIFIED) {
+                Integer first = null;
+                for (Integer wait : waiting) {
+                    if (first == null || lockedAgainAt.get(wait) < lockedAgainAt.get(first)) {
+                        first = wait;
+                    }
+                }
+                waiting.remove(first);
+            } else if (waiting.contains(entry[1])) {
+                return false;
+            }
+        }
+        return !waiting.contains(own);
     }
 
     private void join(Long task, Long joined) {
@@ -769,7 +900,9 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
                     if (canLock(task) || !periodsAround(task).isEmpty()) {
                         atAccess.add(task);
                     }
-                } else if (holder.containsKey(pendingLock.get(task))) {
+                } else if (holder.containsKey(pendingLock.get(task))
+                        || (relocking.containsKey(task) && !canLockAgain(task))) {
+                    // The task waits for a monitor that is held, or for a notification.
                     atHeldMonitor = true;
                 } else {
                     waiting = true;
@@ -793,13 +926,16 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
                 return SchedulingChoice.blockExecution();
             }
             if (atHeldMonitor && !wellBehavedOnly) {
-                // Every task that has not finished waits for a monitor or at a join.
+                // Every task that has not finished waits for a monitor, for a notification
+                // or at a join.
                 blocked = true;
                 return SchedulingChoice.blockExecution();
             }
             if (atHeldMonitor) {
                 if (request.base == null && request.pins.isEmpty()) {
-                    failure = "Deadlock: every task that has not finished waits for a monitor";
+                    failure =
+                            "Deadlock: every task that has not finished waits for a monitor"
+                                    + " or for a notification";
                     LOGGER.error(failure);
                 } else {
                     blockedRuns++;
@@ -823,6 +959,18 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
                 if (choice < locks) {
                     execution.lock(task, execution.monitorName(monitor));
                     holder.put(monitor, task);
+                    Integer again = relocking.remove(task);
+                    if (again != null) {
+                        // The lock after a wait: the task locks the monitor as often as it
+                        // had locked it before the wait.
+                        for (int i = 0; i < again; i++) {
+                            execution.lockAgain(task, execution.monitorName(monitor));
+                        }
+                        if (again > 0) {
+                            depth.put(monitor, again);
+                        }
+                        waitLog.get(monitor).add(new int[] {LOCKED_AGAIN, waitOf.remove(task)});
+                    }
                     if (attempt) {
                         pendingAttempt.put(task, true);
                     }

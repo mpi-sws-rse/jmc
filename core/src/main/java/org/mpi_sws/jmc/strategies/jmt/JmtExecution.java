@@ -363,6 +363,14 @@ final class JmtExecution {
         }
     }
 
+    /**
+     * Adds a notification of the tasks that wait on a monitor, by the task that holds it. It
+     * adds no happens-before edge and has no place in the synchronization order.
+     */
+    void notification(Long task, String monitor, boolean all) {
+        add(task, all ? ActionKey.Kind.NOTIFY_ALL : ActionKey.Kind.NOTIFY, monitor, null);
+    }
+
     /** Adds the unlock of a monitor. It has no place in the synchronization order. */
     void unlock(Long task, String monitor) {
         int event = add(task, ActionKey.Kind.UNLOCK, monitor, null);
