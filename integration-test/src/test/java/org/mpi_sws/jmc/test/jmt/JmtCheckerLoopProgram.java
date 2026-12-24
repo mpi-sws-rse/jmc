@@ -35,6 +35,11 @@ public class JmtCheckerLoopProgram {
         }
     }
 
+    /** Fails with an assertion failure whose cause is an assertion failure. */
+    public void failsWithCause() {
+        throw new AssertionError("outer", new AssertionError("inner"));
+    }
+
     private static void join(Thread t) {
         try {
             t.join();

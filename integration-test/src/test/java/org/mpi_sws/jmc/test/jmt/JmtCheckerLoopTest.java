@@ -1,7 +1,10 @@
 package org.mpi_sws.jmc.test.jmt;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.Duration;
 import java.util.function.Consumer;
@@ -11,10 +14,12 @@ import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
 import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
 import org.mpi_sws.jmc.checker.JmcModelChecker;
 import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
+import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 
 /**
- * Tests of the strategy {@code jmt} on a path of the checker's loop: a check with a timeout and
- * no iteration budget.
+ * Tests of the strategy {@code jmt} on two paths of the checker's loop: a check with a timeout
+ * and no iteration budget, and a failure of the program that the strategy reports when the next
+ * iteration starts.
  *
  * <p>Run with the task {@code testReadValues}.
  */
@@ -53,5 +58,29 @@ public class JmtCheckerLoopTest {
                         JmtCheckerLoopProgram::raceThenJoinWaiter);
         assertEquals(2, withBudget.getTotalIterations());
         assertEquals(2, withTimeout.getTotalIterations());
+    }
+
+    /**
+     * The failure of the program has a cause that is an assertion failure itself. The strategy
+     * reports the failure when the next iteration starts, and the checker must end with it, with
+     * a budget that ends there and with a larger one.
+     */
+    @Test
+    public void failureWithAnAssertionFailureAsCauseIsReported() throws Exception {
+        for (int iterations : new int[] {2, 10000}) {
+            JmcCheckerConfiguration.Builder config =
+                    new JmcCheckerConfiguration.Builder()
+                            .strategyType("jmt")
+                            .numIterations(iterations);
+            JmcCheckerException thrown =
+                    assertThrows(
+                            JmcCheckerException.class,
+                            () -> check(config, JmtCheckerLoopProgram::failsWithCause),
+                            iterations + " iterations");
+            String message = String.valueOf(thrown.getMessage());
+            assertTrue(message.contains("outer"), iterations + " iterations: " + thrown);
+            // As the strategy reports it, not as a failure of the iteration that did not start.
+            assertFalse(message.contains("in iteration"), iterations + " iterations: " + thrown);
+        }
     }
 }

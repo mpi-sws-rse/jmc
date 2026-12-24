@@ -149,7 +149,13 @@ public class JmcModelChecker {
                         throw e;
                     }
                 } catch (Throwable e) {
-                    if (ExceptionUtil.isAssertionError(e) && deferredToStrategy(e)) {
+                    // A halt of the checker is not a failure of the iteration, also if an
+                    // assertion failure is its cause: a strategy ends the checking that way
+                    // with a failure it has decided to report. It is passed on as it is.
+                    boolean assertionError =
+                            !(e instanceof HaltCheckerException)
+                                    && ExceptionUtil.isAssertionError(e);
+                    if (assertionError && deferredToStrategy(e)) {
                         // The strategy reports the failure later, if the execution of this
                         // iteration is an execution of the program under its model.
                         LOGGER.debug("Assertion error in iteration {} left to the strategy", iteration);
@@ -162,7 +168,7 @@ public class JmcModelChecker {
                     // HaltCheckerException.ok() on the last iteration and report the failed run
                     // as completed.
                     report.setErrorIteration(iteration);
-                    if (ExceptionUtil.isAssertionError(e)) {
+                    if (assertionError) {
                         report.setErrorMessage(
                                 String.format(
                                         "Halting execution: %d due to assertion error: %s",
