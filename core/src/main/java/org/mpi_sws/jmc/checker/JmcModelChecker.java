@@ -54,6 +54,20 @@ public class JmcModelChecker {
     }
 
     /**
+     * Lets the strategy report what it holds for the iteration that has just been reset. Called
+     * where the checker ends the checking after an iteration that did not fail: no iteration
+     * follows from which the strategy could report it.
+     *
+     * @throws HaltCheckerException an error, if the strategy holds a failure (see {@link
+     *     ExecutionReportingStrategy#reportLastIteration})
+     */
+    private static void reportLastIteration() throws HaltCheckerException {
+        if (JmcRuntime.strategy() instanceof ExecutionReportingStrategy) {
+            ((ExecutionReportingStrategy) JmcRuntime.strategy()).reportLastIteration();
+        }
+    }
+
+    /**
      * Runs the full model-checking exploration for a test target and returns its report.
      *
      * <p>Derives a {@link JmcRuntimeConfiguration} from {@link #config} (instantiating the scheduling
@@ -63,7 +77,9 @@ public class JmcModelChecker {
      * a {@link HaltExecutionException} requesting re-execution is retried without being counted, while
      * other flavors are recorded as errors; a plain assertion error triggers {@link
      * JmcRuntime#recordTrace()} and ends the run as a bug. Iteration count and timeout are checked each
-     * pass, raising {@link HaltCheckerException#ok()} / {@link HaltCheckerException#timeout()} to stop.
+     * pass, raising {@link HaltCheckerException#ok()} / {@link HaltCheckerException#timeout()} to stop;
+     * a failure that the strategy holds for the last iteration takes their place (see {@link
+     * ExecutionReportingStrategy#reportLastIteration}).
      * On normal completion or timeout the report is finalized; other failures are rethrown as {@link
      * JmcCheckerException}. The runtime is always torn down. (This method does not itself perform
      * bytecode instrumentation — that is done by the agent at class load.)
@@ -113,8 +129,12 @@ public class JmcModelChecker {
                             e.getMessage());
                 } catch (HaltExecutionException e) {
                     if (e.isReexecutionNeeded()) {
-                        // Since we are going to re-execute, do not count this iteration
-                        numIterations++;
+                        // Since we are going to re-execute, do not count this iteration.
+                        // Without an iteration budget (0) there is nothing to raise: raising
+                        // it would set a budget of one iteration and end the checking here.
+                        if (numIterations > 0) {
+                            numIterations++;
+                        }
                     } else {
                         // Not a successful iteration: without this, the finally block below
                         // would throw HaltCheckerException.ok() on the last iteration and
@@ -129,7 +149,13 @@ public class JmcModelChecker {
                         throw e;
                     }
                 } catch (Throwable e) {
-                    if (ExceptionUtil.isAssertionError(e) && deferredToStrategy(e)) {
+                    // A halt of the checker is not a failure of the iteration, also if an
+                    // assertion failure is its cause: a strategy ends the checking that way
+                    // with a failure it has decided to report. It is passed on as it is.
+                    boolean assertionError =
+                            !(e instanceof HaltCheckerException)
+                                    && ExceptionUtil.isAssertionError(e);
+                    if (assertionError && deferredToStrategy(e)) {
                         // The strategy reports the failure later, if the execution of this
                         // iteration is an execution of the program under its model.
                         LOGGER.debug("Assertion error in iteration {} left to the strategy", iteration);
@@ -142,7 +168,7 @@ public class JmcModelChecker {
                     // HaltCheckerException.ok() on the last iteration and report the failed run
                     // as completed.
                     report.setErrorIteration(iteration);
-                    if (ExceptionUtil.isAssertionError(e)) {
+                    if (assertionError) {
                         report.setErrorMessage(
                                 String.format(
                                         "Halting execution: %d due to assertion error: %s",
@@ -181,10 +207,15 @@ public class JmcModelChecker {
                         completedIterations++;
                     }
                     if (numIterations != 0 && iteration >= numIterations && successfulIteration) {
+                        // A failure the strategy holds for this iteration ends the checking
+                        // in place of the budget.
+                        reportLastIteration();
                         throw HaltCheckerException.ok();
                     }
                     long curTime = System.currentTimeMillis();
                     if (timeoutMarker != 0L && curTime > timeoutMarker && successfulIteration) {
+                        // Likewise in place of the timeout.
+                        reportLastIteration();
                         report.setErrorIteration(iteration);
                         String errorMessage =
                                 String.format("Halting execution: %d due to timeout", iteration);

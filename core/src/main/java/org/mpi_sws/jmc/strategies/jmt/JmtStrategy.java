@@ -246,11 +246,32 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
     /** Whether the current run cannot satisfy its request any more. */
     private boolean abandoned;
 
+    /**
+     * Whether the strategy has ended the current run. A task that is stopped can still pass
+     * through code of the program on its way out: the exit of a synchronized block, a {@code
+     * finally} block. That code is not code of the execution, so its events and its assertion
+     * failures are not events and failures of the execution. They are ignored, and a task that
+     * asks to go on is stopped again. One effect is kept: a write of a static field has
+     * happened in memory, and later runs must know that the field has been written.
+     */
+    private boolean over;
+
     /** The assertion failure of the current run, if the strategy has taken it over. */
     private Throwable deferred;
 
-    /** A failure of the strategy itself, reported when the iteration is over. */
+    /** A failure of the strategy itself, reported when the next iteration starts. */
     private String failure;
+
+    /**
+     * The first failure of an execution that is valid for certain: an execution from a run of
+     * the request without pins and without a base, whose executions have no unjustified reads
+     * and are all reported. The explorer looks at the failures of a request only when it has
+     * all its runs, so the checking can end before it reports this one.
+     */
+    private Throwable certainFailure;
+
+    /** The number of other runs that ended with a failure; some may be of the same execution. */
+    private int failedRuns;
 
     /** The number of runs abandoned because a pin needed an object of another run. */
     private int unsupportedPins;
@@ -325,6 +346,7 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
         chosenPins = 0;
         abandoned = false;
         blocked = false;
+        over = false;
         deferred = null;
         result = null;
         running = true;
@@ -376,22 +398,11 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
             explorer.explore();
             end = new Message(null, null, null, null);
         } catch (JmtExplorer.FailureReported e) {
-            // The failure may be wrapped by the reflective call of the test method.
-            Throwable assertion = e.getCause();
-            while (!(assertion instanceof AssertionError) && assertion.getCause() != null) {
-                assertion = assertion.getCause();
-            }
-            end =
-                    assertion instanceof Deadlock
-                            ? new Message(null, null, assertion.getMessage(), null)
-                            : new Message(
-                                    null,
-                                    null,
-                                    "Assertion error: " + assertion.getMessage(),
-                                    e.getCause());
+            end = endWith(e.getCause());
         } catch (InterruptedException e) {
             return;
-        } catch (RuntimeException e) {
+        } catch (Throwable e) {
+            // Also an error: the checker waits for the message.
             end = new Message(null, null, "the strategy jmt failed: " + e, e);
         }
         try {
@@ -399,6 +410,18 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
+    }
+
+    /** The message that ends the exploration with the failure of a valid execution. */
+    private static Message endWith(Throwable failure) {
+        // The failure may be wrapped by the reflective call of the test method.
+        Throwable assertion = failure;
+        while (!(assertion instanceof AssertionError) && assertion.getCause() != null) {
+            assertion = assertion.getCause();
+        }
+        return assertion instanceof Deadlock
+                ? new Message(null, null, assertion.getMessage(), null)
+                : new Message(null, null, "Assertion error: " + assertion.getMessage(), failure);
     }
 
     /** Called by the explorer thread: performs one run in the next iteration. */
@@ -441,11 +464,55 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
                 e.setFailure(
                         deferred != null || !blocked || !deadlockIsError ? deferred : new Deadlock());
                 result = e;
+                if (e.failure() != null && !wellBehavedOnly) {
+                    boolean certain =
+                            request.base == null
+                                    && request.pins.isEmpty()
+                                    && e.unjustified.isEmpty();
+                    if (!certain) {
+                        failedRuns++;
+                    } else if (certainFailure == null) {
+                        certainFailure = e.failure();
+                    }
+                }
                 wellBehavedExecutions++;
             }
         }
         resultOwed = true;
         super.resetIteration(iteration);
+    }
+
+    @Override
+    public synchronized void reportLastIteration() throws HaltCheckerException {
+        if (failure != null) {
+            throw HaltCheckerException.error(failure);
+        }
+        if (certainFailure != null) {
+            // What the explorer would say to the last execution cannot change this.
+            Message end = endWith(certainFailure);
+            throw HaltCheckerException.error(end.error, end.cause);
+        }
+        if (wellBehavedOnly || !resultOwed) {
+            return;
+        }
+        try {
+            // The explorer gets the last execution, and reports a failure if it can decide now.
+            nextRequest();
+        } catch (HaltCheckerException e) {
+            if (!e.isOkay()) {
+                throw e;
+            }
+            return;
+        }
+        // The explorer asks for another run, which is not performed.
+        if (failedRuns > 0) {
+            LOGGER.warn(
+                    "The checking ended before the exploration of the strategy jmt was complete;"
+                            + " {} runs ended with a failure (an assertion failure or a deadlock)"
+                            + " that was not reported: their executions were not decided yet, or"
+                            + " are not executions of the program",
+                    failedRuns);
+        }
     }
 
     @Override
@@ -458,6 +525,15 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
 
     @Override
     public synchronized boolean deferFailure(Throwable failure) {
+        if (over) {
+            // The strategy ended the run, and the stopped main task passed through code of the
+            // program on its way out (a finally block, for example). A failure from there is
+            // not a failure of the execution: it is dropped. What the strategy has to report
+            // for this run (a deadlock, an error of its own) it reports when the next
+            // iteration starts, or when the checker ends after this one.
+            LOGGER.debug("Failure after the end of the run dropped: {}", failure.toString());
+            return true;
+        }
         if (wellBehavedOnly) {
             return false;
         }
@@ -479,6 +555,17 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
     @Override
     public synchronized void updateEvent(JmcRuntimeEvent event)
             throws HaltTaskException, HaltExecutionException {
+        if (over) {
+            // Not an event of the execution; see the field.
+            if (event.getType() == JmcRuntimeEvent.Type.WRITE_EVENT) {
+                FieldLocation location = location(event);
+                if (location.isStatic()) {
+                    // The event of a write of a static field follows the write.
+                    staticsWritten.add(location.toString());
+                }
+            }
+            return;
+        }
         super.updateEvent(event);
         Long task = event.getTaskId();
         switch (event.getType()) {
@@ -871,8 +958,8 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
 
     @Override
     public synchronized SchedulingChoice<?> nextTask() {
-        if (abandoned) {
-            return SchedulingChoice.blockExecution();
+        if (over || abandoned) {
+            return endRun();
         }
         Set<Long> active = getActiveTasks();
         List<Long> atAccess = new ArrayList<>();
@@ -917,19 +1004,19 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
                 // A pinned read waits for an object that no task can write any more.
                 unsupportedPins++;
                 abandoned = true;
-                return SchedulingChoice.blockExecution();
+                return endRun();
             }
             if (waiting) {
                 // Every access that could be next has to follow a committed access of the
                 // base that this run cannot perform: the run is not an extension.
                 abandoned = true;
-                return SchedulingChoice.blockExecution();
+                return endRun();
             }
             if (atHeldMonitor && !wellBehavedOnly) {
                 // Every task that has not finished waits for a monitor, for a notification
                 // or at a join.
                 blocked = true;
-                return SchedulingChoice.blockExecution();
+                return endRun();
             }
             if (atHeldMonitor) {
                 if (request.base == null && request.pins.isEmpty()) {
@@ -941,7 +1028,7 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
                     blockedRuns++;
                 }
                 abandoned = true;
-                return SchedulingChoice.blockExecution();
+                return endRun();
             }
             return null;
         }
@@ -1002,7 +1089,7 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
             // An exception would end the scheduler thread; stop the execution instead.
             LOGGER.error("The strategy jmt stops the execution: {}", e.getMessage());
             failure = e.getMessage();
-            return SchedulingChoice.blockExecution();
+            return endRun();
         }
     }
 
@@ -1059,5 +1146,14 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
         }
         ReadValue value = pendingValue.remove(task);
         return value == null ? SchedulingChoice.task(task) : SchedulingChoice.task(task, value);
+    }
+
+    /**
+     * Ends the run: all tasks are stopped. From here on the events of the run are fixed; see
+     * {@link #over}.
+     */
+    private SchedulingChoice<?> endRun() {
+        over = true;
+        return SchedulingChoice.blockExecution();
     }
 }
