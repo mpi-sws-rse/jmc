@@ -20,8 +20,9 @@ public interface ExecutionReportingStrategy extends SchedulingStrategy {
      * @return {@code true} if the strategy takes over the failure: the checker continues with
      *     the next iteration, and the strategy ends the checking with this failure from {@link
      *     #initIteration} or {@link #reportLastIteration} if the execution of the iteration
-     *     turns out to be an execution of the program; {@code false} if the checker should
-     *     report the failure now
+     *     turns out to be an execution of the program, or the failure is not one of the
+     *     execution and the strategy drops it; {@code false} if the checker should report the
+     *     failure now
      */
     boolean deferFailure(Throwable failure);
 
