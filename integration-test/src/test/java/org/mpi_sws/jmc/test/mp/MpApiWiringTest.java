@@ -40,11 +40,9 @@ import java.util.Optional;
  * <h2>Two facts about JMC that shape every program below</h2>
  *
  * <p><b>(a) A failure in a spawned task cannot fail the test.</b> {@code JmcThread.run} catches
- * everything {@code run1()} throws and only {@code LOGGER.error}s it (rose-state.md §S0, "a third
- * defect") — and an {@code AssertionError}, being an {@code Error} and not an {@code Exception},
- * does not even reach that catch: it escapes to the uncaught-exception handler, which reports a
- * {@code HALT_EVENT} for a task whose {@code finally} has already reported {@code FINISH_EVENT}
- * (S3 review round 1, n1). An {@code assertEquals} inside a spawned body is therefore invisible to
+ * every {@code Exception} that {@code run1()} throws and only {@code LOGGER.error}s it, and for an
+ * {@code AssertionError}, an {@code Error}, it only reports a {@code HALT_EVENT} before the thread
+ * ends. An {@code assertEquals} inside a spawned body is therefore invisible to
  * the checker whichever way it fails. So every spawned process here <em>records</em> into an array
  * captured from the enclosing method and the <em>main</em> task asserts, after awaiting it. An
  * assertion in the main task propagates out of {@code JmcModelChecker.check} and fails the test,

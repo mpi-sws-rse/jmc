@@ -3,7 +3,6 @@ package org.mpi_sws.jmc.mp.fixtures.seq;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.mpi_sws.jmc.api.mp.Channel;
@@ -28,17 +27,17 @@ import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * Two defects of {@code JmcThread}'s lifecycle, which {@code MpThread} does not share.
+ * Two cases of {@code JmcThread}'s lifecycle in which an event must not come too late.
  *
  * <p>A stale thread: a {@code JmcThread} parked when its iteration fails is woken by the runtime's
- * reset with {@code null}; nothing tells it that its iteration is over, so its {@code finally} in
- * {@code run()} reports a {@code FINISH_EVENT} and joins under its old task id into whatever run is
- * current by then. The holder's own {@code finally} waits until the next run's main releases it, so
- * the late report lands in the next run deterministically.
+ * reset with {@code null}. If nothing told it that its iteration is over, its {@code finally} in
+ * {@code run()} would report a {@code FINISH_EVENT} and join under its old task id into whatever run
+ * is current by then. The holder's own {@code finally} waits until the next run's main releases it, so
+ * a late report would land in the next run deterministically.
  *
  * <p>A failing thread: an {@code Error} thrown by the body leaves {@code run()} after the {@code
- * FINISH_EVENT} and the join, and the uncaught-exception handler then reports a {@code HALT_EVENT}
- * for the finished task from the dying thread, while another task is running.
+ * FINISH_EVENT} and the join. If only the uncaught-exception handler reported the {@code HALT_EVENT},
+ * it would come from the dying thread for a finished task, while another task is running.
  */
 class JmcThreadLifecycleTest {
 
@@ -140,10 +139,8 @@ class JmcThreadLifecycleTest {
                 List.of("events of the stale holder in the next run: " + fromHolder, "next run: " + o2));
     }
 
-    @Disabled("Fails today: an Error thrown by a JmcThread body leaves run() after FINISH, and the uncaught-"
-            + "exception handler then reports HALT from the dying thread. Enabled once HALT is reported before"
-            + " FINISH.")
     @Test
+    @Timeout(180)
     void failingJmcThread_noEventAfterItsFinish() throws Exception {
         EventSequenceTest.Result jt = EventSequenceTest.run(new SeqJtFail(), 1, SEED);
         List<String> log = jt.log();

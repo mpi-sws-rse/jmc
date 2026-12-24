@@ -44,6 +44,11 @@ public class JmcThread extends Thread implements GenerationCarrier {
      * a thread that is not a JmcThread.
      */
     private final long generation;
+    /**
+     * Whether this thread has reported its own halt, so that {@link #handleInterrupt} does not report
+     * it again. Read and written by this thread only: the JVM calls the handler on the dying thread.
+     */
+    private boolean haltReported;
 
     // TODO: extend to all constructors of Thread and handle ThreadGroups, also all join methods
     //      Should be a drop in replacement for all possible ways to use Threads
@@ -169,7 +174,9 @@ public class JmcThread extends Thread implements GenerationCarrier {
      * <p>Reports a {@code START_EVENT} (with the starting task as {@code startedBy}), yields under this
      * thread's task id so the runtime schedules it deterministically, runs the user body {@link
      * #run1()}, and finally — in a {@code finally} — reports a {@code FINISH_EVENT} and joins the
-     * task. Re-execution and blocked-task signals are logged rather than propagated. This method is
+     * task. Re-execution and blocked-task signals are logged rather than propagated. An error of the
+     * body is rethrown; its {@code HALT_EVENT} is reported before the {@code FINISH_EVENT}, while this
+     * task still has control, because the join lets another task run. This method is
      * the entry point the JVM invokes when {@link #start()} launches the thread; user code lives in
      * {@code run1}.
      *
@@ -204,6 +211,13 @@ public class JmcThread extends Thread implements GenerationCarrier {
                 } else {
                     LOGGER.error("Exception running the thread: {}", e.getMessage());
                 }
+            } catch (Throwable e) {
+                // When another thread calls this method inline, the error goes to that caller and
+                // this task is not halted.
+                if (Thread.currentThread() == this && !(e instanceof LeftoverThreadExit)) {
+                    reportHalt();
+                }
+                throw e;
             } finally {
                 event =
                         new JmcRuntimeEvent.Builder()
@@ -305,13 +319,26 @@ public class JmcThread extends Thread implements GenerationCarrier {
     }
 
     /**
-     * Uncaught-exception handler installed on this thread: reports a {@code HALT_EVENT} for the task
-     * so the runtime records that it was interrupted, then logs the exception.
+     * Uncaught-exception handler installed on this thread: reports a {@code HALT_EVENT} for the task,
+     * unless {@link #run()} has already reported it, then logs the exception.
      *
      * @param t the thread that threw
      * @param e the uncaught throwable
      */
     private void handleInterrupt(Thread t, Throwable e) {
+        if (!haltReported) {
+            reportHalt();
+        }
+        LOGGER.info("thread {} interrupted with exception: {}", t.getName(), e.getMessage());
+    }
+
+    /**
+     * Reports a {@code HALT_EVENT} for this task, so the runtime records that it was interrupted. If
+     * the strategy refuses the event with an exception, that is logged and not thrown: it must not
+     * replace the error that ends the thread. A {@link LeftoverThreadExit} is not caught here.
+     */
+    private void reportHalt() {
+        haltReported = true;
         JmcRuntimeEvent event =
                 new JmcRuntimeEvent.Builder()
                         .type(JmcRuntimeEvent.Type.HALT_EVENT)
@@ -319,10 +346,9 @@ public class JmcThread extends Thread implements GenerationCarrier {
                         .build();
         try {
             JmcRuntime.updateEvent(event);
-        } catch (HaltTaskException ex) {
+        } catch (HaltTaskException | HaltExecutionException ex) {
             LOGGER.error("Failed to halt task on interrupt : {}", ex.getMessage());
         }
-        LOGGER.info("thread {} interrupted with exception: {}", t.getName(), e.getMessage());
     }
 
     /**

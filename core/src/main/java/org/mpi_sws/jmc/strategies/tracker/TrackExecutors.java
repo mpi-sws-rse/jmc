@@ -6,7 +6,11 @@ import org.mpi_sws.jmc.api.util.concurrent.JmcExecutorService;
 import org.mpi_sws.jmc.api.util.concurrent.JmcScheduledExecutorService;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
 
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
+import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
@@ -27,7 +31,8 @@ public class TrackExecutors implements Tracker {
     private static final Logger LOGGER = LogManager.getLogger(TrackExecutors.class);
 
     /**
-     * Set of registered executors that need tracking.
+     * Set of registered executors that need tracking. By identity: an executor can be of a class of
+     * the program, whose {@code hashCode()} must not run inside an update.
      */
     private final Set<ExecutorService> registeredExecutors;
 
@@ -40,7 +45,7 @@ public class TrackExecutors implements Tracker {
 
     /** Constructs a new executor tracker with empty state. */
     public TrackExecutors() {
-        this.registeredExecutors = ConcurrentHashMap.newKeySet();
+        this.registeredExecutors = Collections.synchronizedSet(Collections.newSetFromMap(new IdentityHashMap<>()));
         this.activeTasks = ConcurrentHashMap.newKeySet();
     }
 
@@ -85,7 +90,7 @@ public class TrackExecutors implements Tracker {
 
         if ("register".equals(action)) {
             registeredExecutors.add(executor);
-            LOGGER.debug("Registered executor: {}", executor);
+            LOGGER.debug("Registered executor of {}", executor.getClass());
         }
     }
 
@@ -94,7 +99,11 @@ public class TrackExecutors implements Tracker {
      * This should be called at the end of each iteration.
      */
     public void shutdownExecutors() {
-        for (ExecutorService executor : registeredExecutors) {
+        List<ExecutorService> executors;
+        synchronized (registeredExecutors) {
+            executors = new ArrayList<>(registeredExecutors);
+        }
+        for (ExecutorService executor : executors) {
             if (executor instanceof JmcExecutorService jmcExecutor) {
                 if (!jmcExecutor.isShutdown()) {
                     LOGGER.debug("Executor not shutdown, forcing shutdown: {}", executor);

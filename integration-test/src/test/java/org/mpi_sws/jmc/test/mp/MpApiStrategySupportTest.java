@@ -38,10 +38,9 @@ import org.mpi_sws.jmc.test.mp.MpTestMessages.Val;
  * <h2>Why every event here is raised from the main task</h2>
  *
  * <p>An exception raised in a spawned process cannot fail a test. {@code JmcThread.run} catches
- * everything {@code run1()} throws and only logs it (rose-state.md §S0), and an
- * {@code AssertionError} — being an {@code Error} rather than an {@code Exception} — escapes even
- * that catch, to the uncaught-exception handler, which only reports a {@code HALT_EVENT} for a task
- * that has already finished (S3 review round 1, n1). Either way the failure is invisible to the
+ * every {@code Exception} that {@code run1()} throws and only logs it, and for an {@code
+ * AssertionError}, an {@code Error}, it only reports a {@code HALT_EVENT} before the thread ends.
+ * Either way the failure is invisible to the
  * checker, and a test that asserted a throw from a spawned body would pass whether or not the throw
  * happened. Each program below is a single statement executed by the <em>main</em> task, from which
  * the failure propagates out of {@code JmcModelChecker.check} as a {@code JmcCheckerException}.
