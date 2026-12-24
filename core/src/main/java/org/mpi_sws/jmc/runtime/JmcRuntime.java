@@ -71,6 +71,7 @@ public class JmcRuntime {
      */
     public static void setup(JmcRuntimeConfiguration config) {
         LOGGER.debug("Setting up!");
+        Generation.takeExpiredWaits();
         JmcRuntime.config = config;
         scheduler =
                 new Scheduler(
@@ -93,6 +94,7 @@ public class JmcRuntime {
      */
     public static void setupReplay(JmcRuntimeConfiguration config) throws JmcCheckerException {
         LOGGER.debug("Setting up for replay!");
+        Generation.takeExpiredWaits();
         JmcRuntime.config = config;
         SchedulingStrategy strategy = config.getStrategy();
         if (!(strategy instanceof ReplayableSchedulingStrategy)) {
@@ -122,6 +124,18 @@ public class JmcRuntime {
         Generation.advance();
         LOGGER.debug("Tearing down!");
         taskManager.reset();
+        Generation.awaitDeliveries();
+        long expired = Generation.takeExpiredWaits();
+        if (expired > 0) {
+            LOGGER.warn(
+                    "{} time(s) in this run the end of an iteration or of the run did not wait"
+                            + " out an event delivery in progress (limit {} ms, system property"
+                            + " {}): the strategy may have received an event of an iteration"
+                            + " after that iteration's reset",
+                    expired,
+                    Generation.deliveryWaitMillis(),
+                    Generation.DELIVERY_WAIT_PROPERTY);
+        }
         scheduler.shutdown(report);
     }
 
@@ -196,7 +210,8 @@ public class JmcRuntime {
      * Resets the runtime at the end of an iteration.
      *
      * <p>Moves the {@link Generation} on first, so that every thread still running or parked for this
-     * iteration is left over before any of them is released. Then resets the strategy, clears the
+     * iteration is left over before any of them is released. Then waits, for a bounded time,
+     * for the deliveries of events that are in progress, resets the strategy, clears the
      * task manager, and clears the synchronized-method/-block lock store so the next iteration starts
      * from a clean state.
      *
@@ -204,6 +219,7 @@ public class JmcRuntime {
      */
     public static void resetIteration(int iteration) {
         Generation.advance();
+        Generation.awaitDeliveries();
         scheduler.resetIteration(iteration);
         taskManager.reset();
         JmcRuntimeUtils.clearSyncLocks();
@@ -349,10 +365,29 @@ public class JmcRuntime {
     /**
      * Adds a new event to the scheduler which is passed to the strategy.
      *
+     * <p>The leftover check and the call of the strategy are one delivery (see {@link
+     * Generation#beginDelivery()}): the iteration reset and the tear-down wait for it before they
+     * reset or tear down the strategy, for a bounded time ({@link Generation#awaitDeliveries()}).
+     * Unless that wait runs out, or the reset is called from inside a delivery, the strategy
+     * gets no event of a thread that carries an iteration's generation during or after its reset
+     * for that iteration.
+     *
      * @param event to be added
      */
     public static void updateEvent(JmcRuntimeEvent event) throws HaltTaskException {
-        Generation.exitIfLeftover();
+        Generation.beginDelivery();
+        try {
+            deliver(event);
+        } finally {
+            Generation.endDelivery();
+        }
+    }
+
+    /**
+     * Hands the event to the scheduler and so to the strategy. The caller has begun a delivery
+     * ({@link Generation#beginDelivery()}) and ends it when this method returns or throws.
+     */
+    private static void deliver(JmcRuntimeEvent event) throws HaltTaskException {
         LOGGER.debug("Updating event: {}", event);
         try {
             scheduler.updateEvent(event);
