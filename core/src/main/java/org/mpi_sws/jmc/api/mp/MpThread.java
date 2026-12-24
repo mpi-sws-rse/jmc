@@ -4,10 +4,12 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.mpi_sws.jmc.mp.events.CommunicationModel;
 import org.mpi_sws.jmc.mp.events.MpMessage;
+import org.mpi_sws.jmc.runtime.Generation;
 import org.mpi_sws.jmc.runtime.HaltExecutionException;
 import org.mpi_sws.jmc.runtime.HaltTaskException;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
+import org.mpi_sws.jmc.runtime.ThreadExit;
 import org.mpi_sws.jmc.runtime.scheduling.MpFaultValue;
 import org.mpi_sws.jmc.strategies.mp.AssertionSummariser;
 
@@ -85,6 +87,12 @@ public final class MpThread extends Thread {
     private Long startedBy;
     /** The iteration this process belongs to: {@link #EPOCH} when it was created. */
     private final long epoch;
+    /**
+     * The runtime's {@link Generation} when this process was created. Its thread carries it while the process runs
+     * ({@link #run()}), so that the runtime's own checks end the thread once the iteration is over, as they end a
+     * leftover {@code JmcThread}.
+     */
+    private final long generation;
     /** The body; set at construction, or once before {@link #start()} for a process made by {@code MpProcess.create}. */
     private volatile Runnable body;
 
@@ -278,7 +286,11 @@ public final class MpThread extends Thread {
         this.role = Objects.requireNonNull(role, "role");
         exitIfStale();
         this.epoch = EPOCH.get();
+        this.generation = Generation.current();
         awaitOlderThreads(epoch);
+        // Counted before the runtime calls below: if the generation moves on between the check above and them,
+        // they end the thread after the count (a creation that never happened is counted, in an iteration that is
+        // over; runMain resets the count before the next body).
         if (daemon) {
             DAEMONS_CREATED.incrementAndGet();
         }
@@ -319,15 +331,6 @@ public final class MpThread extends Thread {
         return createdBy;
     }
 
-    /** The iteration this process belongs to. */
-    long epoch() {
-        return epoch;
-    }
-
-    /** The current iteration counter ({@link #EPOCH}). */
-    static long currentEpoch() {
-        return EPOCH.get();
-    }
 
     /**
      * The JMC task id of this process.
@@ -345,6 +348,11 @@ public final class MpThread extends Thread {
     @Override
     public void start() {
         exitIfStale();
+        if (outlived()) {
+            // A process object of an earlier iteration or check: its harness would end at once, without the start
+            // event that lets the starter go on, so the starter would wait for ever.
+            throw new IllegalStateException("process " + taskId + " belongs to an earlier execution");
+        }
         Long current = JmcRuntime.currentTask();
         if (VIRTUAL == null ? getState() == State.NEW : carrier == null) {
             // The started process inherits the starter's causal past, which need not be the
@@ -433,13 +441,24 @@ public final class MpThread extends Thread {
     public void run() {
         MpThread outer = CURRENT.get();
         CURRENT.set(this);
+        // The thread carries this process's generation while it runs it (any thread: a platform or a virtual one,
+        // or the thread of a direct run() call), and what it carried before once it returns.
+        long outerGeneration = Generation.carry(generation);
         try {
             harness();
+        } catch (Throwable e) {
+            // The harness's own runtime calls (the start and end events, the join) lie outside the body's handler; an
+            // exit raised there ends the thread as silently as one from the body.
+            if (!(e instanceof ThreadExit)) {
+                throw e;
+            }
+            LOGGER.debug("Process {} ended by the exit of an iteration that is over", taskId);
         } finally {
             Runnable hook = afterHarnessForTesting;
             if (hook != null) {
                 hook.run();
             }
+            Generation.restore(outerGeneration);
             if (outer == null) {
                 CURRENT.remove();
             } else {
@@ -453,7 +472,7 @@ public final class MpThread extends Thread {
     }
 
     private void harness() {
-        if (epoch != EPOCH.get()) {
+        if (outlived()) {
             LOGGER.debug("Process {} started after its iteration ended; ending without events", taskId);
             return;
         }
@@ -473,10 +492,11 @@ public final class MpThread extends Thread {
             JmcRuntime.yield(taskId);
             exitIfStale();
             body.run();
-        } catch (Stale e) {
-            stale = true;
         } catch (Throwable e) {
-            if (e instanceof HaltExecutionException h && h.isReexecutionNeeded()) {
+            if (e instanceof ThreadExit) {
+                // Stale or the runtime's LeftoverThreadExit: the thread of an iteration that is over ends here.
+                stale = true;
+            } else if (e instanceof HaltExecutionException h && h.isReexecutionNeeded()) {
                 LOGGER.debug("Re-execution needed, throwing HaltExecutionException");
             } else if (e instanceof HaltTaskException h && h.isBlocked()) {
                 LOGGER.debug("Blocked task execution, throwing HaltTaskException");
@@ -486,7 +506,9 @@ public final class MpThread extends Thread {
                 failure = e;
             }
         }
-        if (stale || epoch != EPOCH.get()) {
+        // outlived() also covers a body that caught the exit and returned, including in the window in which the
+        // runtime's generation has moved on and the strategy's epoch not yet.
+        if (stale || outlived()) {
             // The iteration this process belonged to is over: report nothing to the next one.
             LOGGER.debug("Process {} outlived its iteration; ending without events", taskId);
             return;
@@ -619,7 +641,10 @@ public final class MpThread extends Thread {
      * Waits until no process thread of an iteration before {@code current} is alive (class field
      * {@link #EPOCH}): its cleanup may still remove a task future by an id this iteration is about
      * to reuse. Normally returns at once; after an iteration that ended with a paused process it
-     * waits for that thread's silent exit.
+     * waits for that thread's silent exit. It compares epochs only: a thread left over only by the
+     * runtime's generation (a replay whose run failed moves the generation at its tear-down, not the
+     * epoch) is not waited for; the task manager removes a future only if it is still the same
+     * object, and the generation checks end that thread at its next runtime entry.
      *
      * @throws IllegalStateException if a thread of an earlier iteration is still alive after
      *     {@link #staleWaitMillis}: a body's {@code finally} code blocked or looped
@@ -696,23 +721,34 @@ public final class MpThread extends Thread {
 
     /**
      * Ends the calling thread, by throwing {@link Stale}, if it is a process thread whose iteration
-     * is over; does nothing on main or on a current process. Called after every runtime call of
-     * this package that can wake a thread, and before every call that raises an event or changes
-     * this package's shared state.
+     * is over (by either counter, {@link #outlived()}); does nothing on main or on a current process.
+     * Called after every runtime call of this package that can wake a thread, and before every call
+     * that raises an event or changes this package's shared state.
      */
     static void exitIfStale() {
         MpThread t = CURRENT.get();
-        if (t != null && t.epoch != EPOCH.get()) {
+        if (t != null && t.outlived()) {
             throw new Stale(t.taskId);
         }
     }
 
     /**
+     * Whether the iteration of this process is over: either counter has moved on since it was created, the strategy's
+     * epoch ({@link #EPOCH}) or the runtime's {@link Generation} (which also moves at the tear-down of a check, and
+     * under a strategy that does not move the epoch).
+     *
+     * @return {@code true} if the process belongs to an iteration or check that is over
+     */
+    boolean outlived() {
+        return epoch != EPOCH.get() || generation != Generation.current();
+    }
+
+    /**
      * Unwinds a process thread that outlived its iteration. An {@code Error}, so that a body
      * catching {@code Exception} does not swallow it; {@link #run()} catches it and ends without
-     * events.
+     * events. A {@link ThreadExit}, as the runtime's own exit is.
      */
-    static final class Stale extends Error {
+    static final class Stale extends Error implements ThreadExit {
         private static final long serialVersionUID = 1L;
 
         Stale(Long taskId) {

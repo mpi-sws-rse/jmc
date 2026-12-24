@@ -238,7 +238,8 @@ public final class MpProcess {
         }
 
         private void requireCurrent() {
-            if (thread.epoch() != MpThread.currentEpoch()) {
+            // Either counter: a process object of an earlier iteration or check would end at once when started.
+            if (thread.outlived()) {
                 throw new IllegalStateException("process " + label() + " belongs to an earlier execution");
             }
         }

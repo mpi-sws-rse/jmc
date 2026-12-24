@@ -7,8 +7,9 @@ package org.mpi_sws.jmc.runtime;
  * <p>The carrier reports the {@link Generation} its current work belongs to. {@link Generation}
  * compares it with the current generation at every runtime entry: a carrier whose work belongs to an
  * earlier generation is a leftover thread and is ended by a {@link LeftoverThreadExit}. A thread that
- * is not a carrier (the thread running the model checker, a message-passing process thread, any other
- * thread) always counts as current.
+ * is not a carrier counts as current unless it carries a generation for the work it runs now ({@link
+ * Generation#carry}), as a message-passing process thread does while it runs a process; the thread
+ * running the model checker and any other thread count as current.
  *
  * <p>Implementers declare {@link #carriedGeneration()} {@code final}: it runs at every runtime entry,
  * also inside the runtime's locks, and program code must not be able to override it.

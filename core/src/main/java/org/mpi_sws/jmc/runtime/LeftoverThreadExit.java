@@ -12,11 +12,13 @@ package org.mpi_sws.jmc.runtime;
  * raised inside the runtime's locks. An exit that is not caught by a harness end (for example one that
  * program code catches and rethrows on a thread without a harness end) therefore shows no frames.
  *
+ * <p>It is a {@link ThreadExit}, like the message-passing harness's own exit.
+ *
  * <p>Making the exit can itself fail with {@link OutOfMemoryError}. That error is thrown in its place
  * and is not caught by the harness ends; as for any allocation on these paths, no runtime state is
  * changed by it.
  */
-public final class LeftoverThreadExit extends Error {
+public final class LeftoverThreadExit extends Error implements ThreadExit {
 
     private static final long serialVersionUID = 1L;
 
