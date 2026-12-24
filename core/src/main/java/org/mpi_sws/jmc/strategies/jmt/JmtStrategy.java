@@ -531,9 +531,6 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
         if (explorerThread != null) {
             explorerThread.interrupt();
         }
-        // The checker has counted the runs if the checking ended at the timeout; what this
-        // strategy has explored are executions, however the checking ended.
-        report.setTotalIterations(exploredExecutions());
         super.teardown(report);
     }
 
