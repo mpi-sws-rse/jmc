@@ -22,4 +22,17 @@ public interface AssertionSummariser {
      * @return {@code true} if its failed assertion is summarised
      */
     boolean assertionSummarised(long runtimeTask);
+
+    /**
+     * Whether a receive guard is being evaluated. A guard may run on any process's thread (the receiver's, or a
+     * sender's whose message re-tests it); a failed {@code JmcAssert.check} inside it is the guard's fault, not that
+     * process's failed assertion, so it is not reported as one. The answer is the strategy's own state, not the
+     * calling thread's: it is meant for the thread evaluating the guard, the only one the scheduler lets run then.
+     * A strategy that summarises assertions answers {@code true} during every guard evaluation.
+     *
+     * @return {@code true} while a receive guard is being evaluated
+     */
+    default boolean evaluatingGuard() {
+        return false;
+    }
 }

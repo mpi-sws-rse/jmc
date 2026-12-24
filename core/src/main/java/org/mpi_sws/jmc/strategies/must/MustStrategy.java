@@ -176,6 +176,11 @@ public class MustStrategy extends TrackActiveTasksStrategy
     }
 
     @Override
+    public boolean evaluatingGuard() {
+        return inGuard;
+    }
+
+    @Override
     public boolean assertionSummarised(long runtimeTask) {
         Long stable = stableOfRuntime.get(runtimeTask);
         return assertionsAsErr && stable != null && asserted.containsKey(stable);
