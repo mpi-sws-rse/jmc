@@ -74,6 +74,22 @@ public class JmtIncompleteRunTest {
         assertTrue(String.valueOf(thrown.getMessage()).contains("read y = 1"), thrown.toString());
     }
 
+    /**
+     * After the failure of the main thread the other threads wait at joins of each other. The
+     * run is an execution like every run in which no thread can go on, and the check ends with
+     * the failure of the program, not with an error of the strategy.
+     */
+    @Test
+    public void failureIsReportedIfTheOtherThreadsWaitAtJoinsAfterIt() {
+        JmcCheckerException thrown =
+                assertThrows(
+                        JmcCheckerException.class,
+                        () -> check(JmtIncompleteRunProgram::failsThenOthersJoinEachOther));
+        String message = String.valueOf(thrown.getMessage());
+        assertTrue(message.contains("read y = 1 before the joins"), thrown.toString());
+        assertTrue(message.contains("Assertion error"), thrown.toString());
+    }
+
     /** A failure of a run in which no read takes a chosen value is reported as before. */
     @Test
     public void failureWithoutAChosenValueIsReportedThoughAThreadHasNotFinished() {

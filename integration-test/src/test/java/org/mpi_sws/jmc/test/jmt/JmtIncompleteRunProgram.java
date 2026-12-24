@@ -7,6 +7,9 @@ public class JmtIncompleteRunProgram {
     volatile int v;
     volatile int w;
     volatile int u;
+    volatile int z;
+    Thread first;
+    Thread second;
 
     /**
      * The main thread fails if it reads 1 from {@code y} and 2 from {@code w}. No execution has
@@ -37,16 +40,17 @@ public class JmtIncompleteRunProgram {
 
     /**
      * The main thread fails if it reads 1 from {@code y} and 0 from {@code u}, before it joins
-     * the thread that writes both; that thread then stands before its write of {@code u} and has
-     * not finished. The read of {@code y} can read the write, which is not ordered with it: the
-     * failure is one of an execution.
+     * the thread that writes both; that thread then stands before its write of {@code u}, has
+     * not finished and has not written {@code y} yet. The read of {@code y} can read the write,
+     * which is not ordered with it: the failure is one of an execution. The run shows that only
+     * if the other thread goes on after the failure and writes {@code y}.
      */
     public void failsInAnExecution() {
         Thread t =
                 new Thread(
                         () -> {
-                            y = 1;
                             u = 1;
+                            y = 1;
                         });
         t.start();
         int r = y;
@@ -56,6 +60,33 @@ public class JmtIncompleteRunProgram {
             throw new AssertionError("read y = 1");
         }
         join(t);
+    }
+
+    /**
+     * The main thread fails if it reads 1 from {@code y}, after it has written {@code z}. If the
+     * first thread then reads 1 from {@code z}, it joins the second thread, which joins the
+     * first: neither can go on. The failure is one of an execution with these threads waiting,
+     * and of the executions in which the first thread reads 0 from {@code z}.
+     */
+    public void failsThenOthersJoinEachOther() {
+        first =
+                new Thread(
+                        () -> {
+                            y = 1;
+                            if (z == 1) {
+                                join(second);
+                            }
+                        });
+        second = new Thread(() -> join(first));
+        first.start();
+        second.start();
+        int r = y;
+        if (r == 1) {
+            z = 1;
+            throw new AssertionError("read y = 1 before the joins");
+        }
+        join(first);
+        join(second);
     }
 
     /** The main thread fails before it joins a thread that stands before a write. */
