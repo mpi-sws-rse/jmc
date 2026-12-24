@@ -1,5 +1,6 @@
 package org.mpi_sws.jmc.test.jmt;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -13,6 +14,7 @@ import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
 import org.mpi_sws.jmc.checker.JmcModelChecker;
 import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
 import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
+import org.mpi_sws.jmc.strategies.jmt.JmtStrategy;
 
 /**
  * Tests of the strategy {@code jmt} on runs in which the main thread fails an assertion while a
@@ -88,6 +90,34 @@ public class JmtIncompleteRunTest {
         String message = String.valueOf(thrown.getMessage());
         assertTrue(message.contains("read y = 1 before the joins"), thrown.toString());
         assertTrue(message.contains("Assertion error"), thrown.toString());
+    }
+
+    /**
+     * After the failure of the main thread the other thread does not terminate. The strategy
+     * stops the run at its bound of events, and the check ends with an error that names the
+     * failure and does not report it as a failure of the program.
+     */
+    @Test
+    public void runThatDoesNotEndAfterAFailureEndsTheCheckWithAnError() {
+        System.setProperty(JmtStrategy.EVENTS_AFTER_FAILURE_PROPERTY, "200");
+        try {
+            JmcCheckerException thrown =
+                    assertThrows(
+                            JmcCheckerException.class,
+                            () ->
+                                    check(
+                                            JmtIncompleteRunProgram
+                                                    ::failsThenOtherThreadDoesNotTerminate));
+            String message = String.valueOf(thrown.getMessage());
+            assertTrue(message.contains("stopped a run that did not end"), thrown.toString());
+            assertTrue(message.contains("read y = 1 before the loop"), thrown.toString());
+            assertTrue(message.contains("200 further events"), thrown.toString());
+            assertTrue(message.contains("not reported as a failure of the program"), message);
+            assertFalse(message.contains("Assertion error"), thrown.toString());
+            assertTrue(thrown.getCause() instanceof AssertionError, String.valueOf(thrown));
+        } finally {
+            System.clearProperty(JmtStrategy.EVENTS_AFTER_FAILURE_PROPERTY);
+        }
     }
 
     /** A failure of a run in which no read takes a chosen value is reported as before. */

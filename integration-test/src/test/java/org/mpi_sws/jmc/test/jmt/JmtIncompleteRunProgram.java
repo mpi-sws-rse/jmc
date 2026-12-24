@@ -8,6 +8,7 @@ public class JmtIncompleteRunProgram {
     volatile int w;
     volatile int u;
     volatile int z;
+    volatile int flag;
     Thread first;
     Thread second;
 
@@ -87,6 +88,31 @@ public class JmtIncompleteRunProgram {
         }
         join(first);
         join(second);
+    }
+
+    /**
+     * The main thread fails if it reads 1 from {@code y}, after it has written {@code z}. If the
+     * other thread then reads 1 from {@code z}, it loops until {@code flag} is written, which no
+     * thread does: it does not terminate.
+     */
+    public void failsThenOtherThreadDoesNotTerminate() {
+        Thread t =
+                new Thread(
+                        () -> {
+                            y = 1;
+                            if (z == 1) {
+                                while (flag == 0) {
+                                    Thread.onSpinWait();
+                                }
+                            }
+                        });
+        t.start();
+        int r = y;
+        if (r == 1) {
+            z = 1;
+            throw new AssertionError("read y = 1 before the loop");
+        }
+        join(t);
     }
 
     /** The main thread fails before it joins a thread that stands before a write. */

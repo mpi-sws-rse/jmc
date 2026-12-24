@@ -98,6 +98,13 @@ import java.util.function.UnaryOperator;
  * returns. A pinned read of a field of reference type can only take the object written in
  * the current run: its task waits until the write has been executed. If the write cannot be
  * executed while the task waits, the run is abandoned and counted ({@link #unsupportedPins}).
+ *
+ * <p>A run has to end. One case is bounded: after an assertion failure of the main task that the
+ * strategy has taken over, the other tasks go on, and if they raise more events than the bound
+ * of {@link #EVENTS_AFTER_FAILURE_PROPERTY} without finishing, the check ends with an error that
+ * names the failure. Not covered: a task that loops without an event (no access to a field, no
+ * lock), and a run that does not end while the main task has not failed, for example a join of
+ * a thread that does not terminate. Such a run does not end, and the check with it.
  */
 public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionReportingStrategy {
 
@@ -108,6 +115,17 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
      * take their values from the strategy.
      */
     public static final String READ_VALUES_PROPERTY = "jmc.agent.readValues";
+
+    /**
+     * The system property with the number of events the other tasks may raise after an assertion
+     * failure of the main task that the strategy has taken over. With more, the run is taken as
+     * one that does not end, and the check ends with an error. The default is {@link
+     * #DEFAULT_EVENTS_AFTER_FAILURE}; 0 switches the bound off.
+     */
+    public static final String EVENTS_AFTER_FAILURE_PROPERTY = "jmc.jmt.eventsAfterFailure";
+
+    /** The default of {@link #EVENTS_AFTER_FAILURE_PROPERTY}. */
+    public static final int DEFAULT_EVENTS_AFTER_FAILURE = 100_000;
 
     private enum Status {
         /** May run; the strategy has no choice to make for it. */
@@ -273,6 +291,18 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
      */
     private String failure;
 
+    /** The cause to report with {@link #failure}, if it has one. */
+    private Throwable failureCause;
+
+    /** The main task, while it waits after a failure the strategy has taken over. */
+    private Long failedMain;
+
+    /** The number of events the other tasks have raised since the main task failed. */
+    private int eventsAfterFailure;
+
+    /** The bound of {@link #EVENTS_AFTER_FAILURE_PROPERTY} for the current run. */
+    private int eventsAfterFailureBound;
+
     /**
      * The first failure of an execution that is valid for certain: an execution from a run of
      * the request without pins and without a base, whose executions have no unjustified reads
@@ -326,7 +356,7 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
                     "the strategy jmt needs the agent option readValues=true");
         }
         if (failure != null) {
-            throw HaltCheckerException.error(failure);
+            throw ownFailure();
         }
         if (wellBehavedOnly) {
             if (iteration > 0 && !trail.advance()) {
@@ -355,6 +385,10 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
         staticsWrittenBefore.addAll(staticsWritten);
         staticsWritten.clear();
         chosenPins = 0;
+        failedMain = null;
+        eventsAfterFailure = 0;
+        eventsAfterFailureBound =
+                Integer.getInteger(EVENTS_AFTER_FAILURE_PROPERTY, DEFAULT_EVENTS_AFTER_FAILURE);
         abandoned = false;
         blocked = false;
         over = false;
@@ -423,13 +457,25 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
         }
     }
 
-    /** The message that ends the exploration with the failure of a valid execution. */
-    private static Message endWith(Throwable failure) {
-        // The failure may be wrapped by the reflective call of the test method.
+    /** The error that ends the checking with a failure of the strategy itself. */
+    private HaltCheckerException ownFailure() {
+        return failureCause == null
+                ? HaltCheckerException.error(failure)
+                : HaltCheckerException.error(failure, failureCause);
+    }
+
+    /** The assertion failure in a failure that the reflective call of the test method wraps. */
+    private static Throwable assertionIn(Throwable failure) {
         Throwable assertion = failure;
         while (!(assertion instanceof AssertionError) && assertion.getCause() != null) {
             assertion = assertion.getCause();
         }
+        return assertion;
+    }
+
+    /** The message that ends the exploration with the failure of a valid execution. */
+    private static Message endWith(Throwable failure) {
+        Throwable assertion = assertionIn(failure);
         return assertion instanceof Deadlock
                 ? new Message(null, null, assertion.getMessage(), null)
                 : new Message(null, null, "Assertion error: " + assertion.getMessage(), failure);
@@ -496,7 +542,7 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
     @Override
     public synchronized void reportLastIteration() throws HaltCheckerException {
         if (failure != null) {
-            throw HaltCheckerException.error(failure);
+            throw ownFailure();
         }
         if (certainFailure != null) {
             // What the explorer would say to the last execution cannot change this.
@@ -593,7 +639,8 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
             return false;
         }
         deferred = failure;
-        status.put(JmcRuntime.currentTask(), Status.FAILED);
+        failedMain = JmcRuntime.currentTask();
+        status.put(failedMain, Status.FAILED);
         return null;
     }
 
@@ -628,6 +675,28 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
         }
         super.updateEvent(event);
         Long task = event.getTaskId();
+        if (failedMain != null
+                && !failedMain.equals(task)
+                && eventsAfterFailureBound > 0
+                && ++eventsAfterFailure > eventsAfterFailureBound) {
+            // Taken as a run that does not end. It is stopped when its task asks to go on.
+            if (failure == null) {
+                failure =
+                        "the strategy jmt stopped a run that did not end: after the main thread"
+                                + " failed with "
+                                + assertionIn(deferred)
+                                + ", the other threads performed "
+                                + eventsAfterFailureBound
+                                + " further events without finishing. It was not decided"
+                                + " whether this run is an execution of the program; the failure"
+                                + " of the main thread is therefore not reported as a failure of"
+                                + " the program.";
+                failureCause = deferred;
+                LOGGER.error(failure);
+            }
+            abandoned = true;
+            return;
+        }
         switch (event.getType()) {
             case START_EVENT:
                 Long startedBy = event.getParam("startedBy");
