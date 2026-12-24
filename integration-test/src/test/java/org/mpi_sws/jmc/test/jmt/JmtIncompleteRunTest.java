@@ -23,8 +23,12 @@ import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 @JmcIgnoreInstrumentation
 public class JmtIncompleteRunTest {
 
-    private static JmcModelCheckerReport check(Consumer<JmtIncompleteRunProgram> program)
+    /** The number of runs of the last check that ended with an assertion failure. */
+    private int failedRuns;
+
+    private JmcModelCheckerReport check(Consumer<JmtIncompleteRunProgram> program)
             throws Exception {
+        failedRuns = 0;
         JmcCheckerConfiguration config =
                 new JmcCheckerConfiguration.Builder()
                         .strategyType("jmt")
@@ -34,7 +38,15 @@ public class JmtIncompleteRunTest {
         // The program is created inside the run, as its instrumented code needs it.
         JmcFunctionalTestTarget target =
                 new JmcFunctionalTestTarget(
-                        "incomplete-run", () -> program.accept(new JmtIncompleteRunProgram()));
+                        "incomplete-run",
+                        () -> {
+                            try {
+                                program.accept(new JmtIncompleteRunProgram());
+                            } catch (AssertionError e) {
+                                failedRuns++;
+                                throw e;
+                            }
+                        });
         return assertTimeoutPreemptively(
                 Duration.ofSeconds(60), () -> new JmcModelChecker(config).check(target));
     }
@@ -48,6 +60,8 @@ public class JmtIncompleteRunTest {
     public void failureOfARunThatIsNoExecutionIsNotReported() throws Exception {
         JmcModelCheckerReport report = check(JmtIncompleteRunProgram::failsInNoExecution);
         assertTrue(report.getTotalIterations() > 0, "executions: " + report.getTotalIterations());
+        // Without such a run the test would show nothing.
+        assertTrue(failedRuns > 0, "no run failed the assertion");
     }
 
     /** The same shape of run, where the failure is one of an execution: it is reported. */

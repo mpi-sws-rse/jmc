@@ -548,9 +548,15 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
         // Not under the lock of the strategy, which the scheduler needs to go on.
         try {
             JmcRuntime.yield();
-        } catch (HaltExecutionException | HaltTaskException e) {
-            // The strategy has ended the run.
-            LOGGER.debug("The run ended while its failed main task waited: {}", e.getMessage());
+        } catch (HaltExecutionException e) {
+            if (e.isReexecutionNeeded()) {
+                // The strategy has ended the run.
+                LOGGER.debug("The run ended while its failed main task waited");
+            } else {
+                LOGGER.error("The failed main task could not wait: {}", e.getMessage());
+            }
+        } catch (HaltTaskException e) {
+            LOGGER.error("The failed main task could not wait: {}", e.getMessage());
         }
         return true;
     }
@@ -1090,12 +1096,9 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
             for (Long task : active) {
                 if (status.get(task) == Status.FAILED) {
                     if (!othersFinished()) {
-                        // What is left waits at a join that cannot end.
-                        failure =
-                                "the strategy jmt does not support a thread that waits for a"
-                                        + " thread that has failed an assertion";
-                        LOGGER.error(failure);
-                        abandoned = true;
+                        // What is left waits at joins that cannot end: no task can go on, and
+                        // the events of the run are an execution, for the explorer to decide.
+                        blocked = true;
                         return endRun();
                     }
                     // The run is complete: the main task goes on, out of the test method.

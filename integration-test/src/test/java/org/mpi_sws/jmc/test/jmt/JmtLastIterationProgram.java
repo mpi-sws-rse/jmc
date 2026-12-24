@@ -48,6 +48,22 @@ public class JmtLastIterationProgram {
     }
 
     /**
+     * Three writes without order, six executions.
+     *
+     * @return the value of the last write
+     */
+    public int lastOfThree() {
+        Thread t = new Thread(() -> v = 1);
+        Thread u = new Thread(() -> v = 3);
+        t.start();
+        u.start();
+        v = 2;
+        join(t);
+        join(u);
+        return v;
+    }
+
+    /**
      * Fails in one of two executions, which differ in the order of the write and the read.
      *
      * @param failing the value read in the execution that fails

@@ -6,6 +6,8 @@ import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.function.Consumer;
 import org.junit.jupiter.api.Test;
 import org.mpi_sws.jmc.annotations.JmcIgnoreInstrumentation;
@@ -100,17 +102,30 @@ public class JmtLastIterationTest {
         // The failure of an earlier run than the last one.
         assertTrue(fails(budget(2), JmtLastIterationProgram::failsAfterRaceOfThree));
         assertEquals(2, runs);
-        // The failure of the first run is kept over a second run that does not fail.
-        int kept = 0;
-        for (int failing : new int[] {0, 1}) {
-            if (fails(budget(1), p -> p.failsInOneOrder(failing))) {
-                assertTrue(fails(budget(2), p -> p.failsInOneOrder(failing)));
-                assertEquals(2, runs, "runs with the budget 2");
-                assertEquals(1, failedRun, "the run that failed");
-                kept++;
-            }
-        }
-        assertEquals(1, kept, "programs whose first run fails");
+    }
+
+    /**
+     * The failure of the first run of a request is kept over a second run that does not fail,
+     * when the budget ends before the further runs of the request: the explorer does not have
+     * the request then and cannot report the failure itself.
+     */
+    @Test
+    public void failureOfAnEarlierRunIsKeptOverARunThatPasses() throws Exception {
+        List<Integer> last = new ArrayList<>();
+        check(budget(10000), p -> last.add(p.lastOfThree()));
+        // All runs are of one request: the program has no read that is not volatile.
+        assertEquals(6, last.size(), "runs: " + last);
+        int first = last.get(0);
+        assertTrue(first != last.get(1), "the first two runs end alike: " + last);
+        Consumer<JmtLastIterationProgram> failsInFirstRun =
+                p -> {
+                    if (p.lastOfThree() == first) {
+                        throw new AssertionError("last write " + first);
+                    }
+                };
+        assertTrue(fails(budget(2), failsInFirstRun));
+        assertEquals(2, runs, "runs with the budget 2");
+        assertEquals(1, failedRun, "the run that failed");
     }
 
     /**

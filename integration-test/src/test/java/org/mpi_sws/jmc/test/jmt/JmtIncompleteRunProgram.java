@@ -36,9 +36,10 @@ public class JmtIncompleteRunProgram {
     }
 
     /**
-     * The main thread fails if it reads 1 from {@code y}, before it joins the thread that writes
-     * {@code y}; that thread then still stands before its write of {@code u}. The read can read
-     * the write, which is not ordered with it: the failure is one of an execution.
+     * The main thread fails if it reads 1 from {@code y} and 0 from {@code u}, before it joins
+     * the thread that writes both; that thread then stands before its write of {@code u} and has
+     * not finished. The read of {@code y} can read the write, which is not ordered with it: the
+     * failure is one of an execution.
      */
     public void failsInAnExecution() {
         Thread t =
@@ -50,7 +51,8 @@ public class JmtIncompleteRunProgram {
         t.start();
         int r = y;
         v = 1;
-        if (r == 1) {
+        int c = u;
+        if (r == 1 && c == 0) {
             throw new AssertionError("read y = 1");
         }
         join(t);

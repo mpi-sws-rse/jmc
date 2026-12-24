@@ -35,7 +35,7 @@ public class JmtCheckerLoopTest {
                 new JmcFunctionalTestTarget(
                         "checker-loop", () -> program.accept(new JmtCheckerLoopProgram()));
         JmcModelChecker checker = new JmcModelChecker(config.seed(1L).build());
-        return assertTimeoutPreemptively(Duration.ofSeconds(30), () -> checker.check(target));
+        return assertTimeoutPreemptively(Duration.ofSeconds(60), () -> checker.check(target));
     }
 
     /**
@@ -65,7 +65,8 @@ public class JmtCheckerLoopTest {
      * The strategy runs the program more often than it has executions. A check that ends at the
      * timeout must report the number of explored executions, as a check that ends at its budget
      * does, not the number of runs. Here the timeout is passed in the last run of the
-     * exploration, so both checks have explored the same executions.
+     * exploration, so both checks have explored the same executions. The timeout leaves 15 s for
+     * the runs before the last one, which take well under a second.
      */
     @Test
     public void timeoutReportsExecutionsNotRuns() throws Exception {
@@ -88,10 +89,10 @@ public class JmtCheckerLoopTest {
                 check(
                         new JmcCheckerConfiguration.Builder()
                                 .strategyType("jmt")
-                                .timeout(8000L),
+                                .timeout(15_000L),
                         program -> {
                             if (runs.incrementAndGet() == lastRun) {
-                                sleep(9000L);
+                                sleep(16_000L);
                             }
                             program.race();
                         });
