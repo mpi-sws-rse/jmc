@@ -1,5 +1,9 @@
 package org.mpi_sws.jmc.runtime;
 
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.locks.ReentrantReadWriteLock;
+
 /**
  * The generation of the runtime: a JVM-wide counter that moves on at the end of every iteration and
  * at the tear-down of every check, and is never reset.
@@ -47,27 +51,200 @@ public final class Generation {
      */
     private static final ThreadLocal<Long> CARRIED = new ThreadLocal<>();
 
+    /**
+     * Lets the end of an iteration wait for the deliveries of events that are in progress: a
+     * delivery holds the read side from its leftover check until the strategy has returned, {@link
+     * #awaitDeliveries()} takes the write side once, for at most {@link #deliveryWaitMillis}. A
+     * waiting {@link #awaitDeliveries()} keeps new deliveries from starting.
+     */
+    private static final ReentrantReadWriteLock DELIVERY = new ReentrantReadWriteLock();
+
+    /** The system property that sets {@link #deliveryWaitMillis}, in milliseconds. */
+    static final String DELIVERY_WAIT_PROPERTY = "jmc.reset.deliveryWaitMillis";
+
+    /** The default of {@link #deliveryWaitMillis}: 1 s. */
+    static final long DEFAULT_DELIVERY_WAIT_MILLIS = 1000;
+
+    /** The largest {@link #deliveryWaitMillis}: 1 h. A larger setting counts as this value. */
+    static final long MAX_DELIVERY_WAIT_MILLIS = 3_600_000;
+
+    /**
+     * How long the end of an iteration waits for deliveries in progress before it goes on without
+     * them. Read from {@link #DELIVERY_WAIT_PROPERTY} when this class is loaded; 0 or less means
+     * no wait, more than {@link #MAX_DELIVERY_WAIT_MILLIS} means that value.
+     */
+    private static volatile long deliveryWaitMillis =
+            clampWait(Long.getLong(DELIVERY_WAIT_PROPERTY, DEFAULT_DELIVERY_WAIT_MILLIS));
+
+    /** Brings a wait into the range from 0 to {@link #MAX_DELIVERY_WAIT_MILLIS}. */
+    private static long clampWait(long millis) {
+        return Math.max(0, Math.min(millis, MAX_DELIVERY_WAIT_MILLIS));
+    }
+
+    /** The waits of this run that ran out; see {@link #takeExpiredWaits()}. */
+    private static final AtomicLong EXPIRED_WAITS = new AtomicLong();
+
     private Generation() {}
 
     /**
-     * Loads and initialises what the exit path uses, so that a check made inside a runtime lock never
-     * loads or initialises a class. (The first check on a carrier may still resolve references to
-     * these loaded classes; no Java code runs for that.) Called from the static initialisers of {@link
-     * TaskManager} and {@link JmcRuntime}, before any of their locks exists.
+     * Uses the leftover check, the exit and the delivery lock once ahead of time, so that these
+     * steps need not load or initialise a class when they later run inside a runtime lock. This is
+     * a precaution, not a guarantee of the Java platform: which classes a lock uses is up to the
+     * JDK, and a test observes on the JDK it runs on that none is loaded or initialised there. It
+     * concerns these steps only, not what the strategy or the error handling of a delivery does.
+     * (The first check on a thread that carries a generation may still resolve references to
+     * these loaded classes; no Java code runs for that.)
+     * Called from the static initialisers of {@link TaskManager} and {@link JmcRuntime}, before any
+     * of their locks exists.
      */
     static void init() {
         new LeftoverThreadExit();
         isLeftover();
         // The branch for threads that are no carrier, whatever thread runs this.
         CARRIED.get();
+        DELIVERY.readLock().lock();
+        DELIVERY.readLock().unlock();
+        if (DELIVERY.writeLock().tryLock()) {
+            DELIVERY.writeLock().unlock();
+        }
+        for (String name : LOCK_CLASSES) {
+            try {
+                Class.forName(name);
+            } catch (ClassNotFoundException otherJdk) {
+                // another JDK names its lock classes differently; nothing to load then
+            }
+        }
     }
 
     /**
+     * What the read and write sides of the lock load when threads share it or wait for it, by the
+     * names OpenJDK 17 and 21 use. Loading them ahead is a precaution for those JDKs, not a
+     * guarantee for others.
+     */
+    private static final String[] LOCK_CLASSES = {
+        "java.util.concurrent.locks.ReentrantReadWriteLock$Sync$HoldCounter",
+        "java.util.concurrent.locks.ReentrantReadWriteLock$Sync$ThreadLocalHoldCounter",
+        "java.util.concurrent.locks.AbstractQueuedSynchronizer$SharedNode",
+        "java.util.concurrent.locks.AbstractQueuedSynchronizer$ExclusiveNode"
+    };
+
+    /**
      * Moves the generation on. Called as the first statement of the iteration reset and of the
-     * tear-down, by the thread that runs the model checker.
+     * tear-down, by the thread that runs the model checker. Does not wait: a delivery that passed
+     * its leftover check before the move may still be in the strategy; {@link #awaitDeliveries()}
+     * waits for it, for a bounded time.
      */
     static void advance() {
         current = current + 1;
+    }
+
+    /**
+     * Waits until every delivery that is in progress has returned from the strategy, for at most
+     * {@link #deliveryWaitMillis}. Called by the iteration reset and the tear-down after the
+     * generation has moved and before the strategy is reset or torn down. If the wait did not run
+     * out and the caller is not itself inside a delivery, then together with the leftover check
+     * of {@link #beginDelivery()}: no event of a thread that carries an earlier generation is in
+     * the strategy, and none reaches it later.
+     *
+     * <p>The wait is bounded because a delivery may be unable to end before the reset: a strategy
+     * may call program code (a {@code hashCode}, a {@code toString}) that enters the runtime and
+     * parks, and parked tasks are released only later in the reset. When the wait runs out the
+     * method counts it and returns {@code false}; the reset then goes on while that delivery is
+     * still in the strategy. An interrupt of the calling thread neither shortens nor extends the
+     * wait; the thread's interrupt flag is set when the method returns.
+     *
+     * <p>If the calling thread is itself inside a delivery (a strategy that ends the iteration
+     * from its own callback), the method returns {@code true} at once, since the thread cannot
+     * wait for itself; its own delivery, and deliveries of other threads, may then still be in
+     * progress. The model checker does not end an iteration this way. A thread that carries no
+     * generation at all (neither as a {@link GenerationCarrier} nor through {@link #carry}) is
+     * never left over: the wait covers a delivery of it that is in progress, and says nothing
+     * about events it posts later.
+     *
+     * @return {@code false} if the wait ran out; {@code true} if no delivery was in progress
+     *     when the method returned, or if the caller is itself inside a delivery
+     */
+    static boolean awaitDeliveries() {
+        if (DELIVERY.getReadHoldCount() > 0) {
+            return true;
+        }
+        boolean interrupted = Thread.interrupted();
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(deliveryWaitMillis);
+        try {
+            while (true) {
+                long left = deadline - System.nanoTime();
+                boolean locked;
+                if (left <= 0) {
+                    // the last attempt cannot be interrupted, so the loop ends here
+                    locked = DELIVERY.writeLock().tryLock();
+                } else {
+                    try {
+                        locked = DELIVERY.writeLock().tryLock(left, TimeUnit.NANOSECONDS);
+                    } catch (InterruptedException e) {
+                        interrupted = true;
+                        continue;
+                    }
+                }
+                if (locked) {
+                    DELIVERY.writeLock().unlock();
+                    return true;
+                }
+                EXPIRED_WAITS.incrementAndGet();
+                return false;
+            }
+        } finally {
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    /**
+     * Returns how many waits for deliveries ran out since the last call, and sets the count to
+     * zero. The set-up of a run calls it to start the run at zero, the tear-down to report the
+     * count for the run.
+     */
+    static long takeExpiredWaits() {
+        return EXPIRED_WAITS.getAndSet(0);
+    }
+
+    /** The current limit of {@link #awaitDeliveries()}, in milliseconds. */
+    static long deliveryWaitMillis() {
+        return deliveryWaitMillis;
+    }
+
+    /**
+     * Sets the limit of {@link #awaitDeliveries()}.
+     *
+     * @param millis the new limit in milliseconds, not negative; more than {@link
+     *     #MAX_DELIVERY_WAIT_MILLIS} counts as that value
+     */
+    static void setDeliveryWaitMillis(long millis) {
+        if (millis < 0) {
+            throw new IllegalArgumentException("negative wait: " + millis);
+        }
+        deliveryWaitMillis = clampWait(millis);
+    }
+
+    /**
+     * Begins the delivery of an event by the calling thread: from the return of this method until
+     * {@link #endDelivery()}, {@link #awaitDeliveries()} does not return {@code true} on a thread
+     * that is not itself inside a delivery. Every call that returns normally must be followed by
+     * one call of {@link #endDelivery()}.
+     *
+     * @throws LeftoverThreadExit if the calling thread is left over; no delivery has begun then
+     */
+    static void beginDelivery() {
+        DELIVERY.readLock().lock();
+        if (isLeftover()) {
+            DELIVERY.readLock().unlock();
+            throw new LeftoverThreadExit();
+        }
+    }
+
+    /** Ends the delivery begun by the calling thread's last {@link #beginDelivery()}. */
+    static void endDelivery() {
+        DELIVERY.readLock().unlock();
     }
 
     /**
