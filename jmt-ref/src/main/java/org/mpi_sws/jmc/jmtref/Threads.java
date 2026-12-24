@@ -49,6 +49,10 @@ final class Threads {
       } else if (s instanceof Stmt.Sync y) {
         count = Math.max(count, y.monitor() + 1);
         count = Math.max(count, monitors(y.body(), held | (1L << y.monitor())));
+      } else if (s instanceof Stmt.Try y) {
+        count = Math.max(count, y.monitor() + 1);
+        count = Math.max(count, monitors(y.body(), held | (1L << y.monitor())));
+        count = Math.max(count, monitors(y.otherwise(), held));
       }
     }
     return count;
@@ -61,6 +65,9 @@ final class Threads {
         collect(f.elseBranch(), t, parent, starts);
       } else if (s instanceof Stmt.Sync y) {
         collect(y.body(), t, parent, starts);
+      } else if (s instanceof Stmt.Try y) {
+        collect(y.body(), t, parent, starts);
+        collect(y.otherwise(), t, parent, starts);
       } else if (starts && s instanceof Stmt.Start st) {
         int u = st.thread();
         if (u <= t || u >= parent.length || parent[u] >= 0 && parent[u] != t) {

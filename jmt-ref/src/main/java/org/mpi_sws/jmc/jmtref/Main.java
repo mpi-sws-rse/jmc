@@ -39,10 +39,20 @@ public final class Main {
    * @param count decide validity of every execution and fill the counts (otherwise -1)
    */
   public static Result check(Program program, int omega, boolean single, boolean count) {
+    return check(program, omega, single, count, false);
+  }
+
+  /**
+   * As {@link #check(Program, int, boolean, boolean)}. With {@code blocked} the executions in
+   * which threads end before a block or a join they cannot execute count as executions, as
+   * targets and in justifications.
+   */
+  public static Result check(
+      Program program, int omega, boolean single, boolean count, boolean blocked) {
     if (program.universal()) {
       throw new UnsupportedOperationException("forall condition");
     }
-    List<Exec> all = Executions.enumerate(program, omega);
+    List<Exec> all = Executions.enumerate(program, omega, blocked);
     Justifier justifier = new Justifier(all);
     List<Exec> matching = new ArrayList<>();
     int wellBehaved = 0;
