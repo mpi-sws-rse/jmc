@@ -92,7 +92,8 @@ public class JmtAfterEndProgram {
     /**
      * The main thread holds a monitor and joins a thread that waits for the monitor: neither
      * can go on, and the other thread has not finished. The {@code finally} block fails an
-     * assertion.
+     * assertion. It is outside the synchronized block: the stopped main thread is stopped again
+     * at the exit of that block, and the assertion failure is what leaves the method.
      */
     public void joinWaiterForOwnMonitorThenFailInFinally() {
         Object m = new Object();
@@ -103,15 +104,17 @@ public class JmtAfterEndProgram {
                                 v = 1;
                             }
                         });
-        synchronized (m) {
-            t.start();
-            try {
-                t.join();
-            } catch (InterruptedException e) {
-                throw new IllegalStateException(e);
-            } finally {
-                throw new AssertionError("reported from finally");
+        try {
+            synchronized (m) {
+                t.start();
+                try {
+                    t.join();
+                } catch (InterruptedException e) {
+                    throw new IllegalStateException(e);
+                }
             }
+        } finally {
+            throw new AssertionError("reported from finally");
         }
     }
 }

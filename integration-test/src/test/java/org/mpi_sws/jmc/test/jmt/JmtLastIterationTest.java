@@ -100,6 +100,17 @@ public class JmtLastIterationTest {
         // The failure of an earlier run than the last one.
         assertTrue(fails(budget(2), JmtLastIterationProgram::failsAfterRaceOfThree));
         assertEquals(2, runs);
+        // The failure of the first run is kept over a second run that does not fail.
+        int kept = 0;
+        for (int failing : new int[] {0, 1}) {
+            if (fails(budget(1), p -> p.failsInOneOrder(failing))) {
+                assertTrue(fails(budget(2), p -> p.failsInOneOrder(failing)));
+                assertEquals(2, runs, "runs with the budget 2");
+                assertEquals(1, failedRun, "the run that failed");
+                kept++;
+            }
+        }
+        assertEquals(1, kept, "programs whose first run fails");
     }
 
     /**

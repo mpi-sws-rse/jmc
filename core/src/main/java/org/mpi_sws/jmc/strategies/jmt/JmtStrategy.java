@@ -48,8 +48,10 @@ import java.util.function.UnaryOperator;
  *       Each iteration is one such execution and none is explored twice.
  *   <li><b>All valid executions.</b> A {@link JmtExplorer} decides which executions are valid
  *       and asks the strategy for runs of the program; an iteration is one such run. The
- *       explored executions are the ones the explorer reports, each once; an assertion failure
- *       ends the checking only when its execution is reported.
+ *       explored executions are the ones the explorer reports, each once. An assertion failure
+ *       ends the checking only if its execution is one of the program: when the explorer
+ *       reports the execution, or before that if the run is one whose executions are all
+ *       well-behaved.
  * </ul>
  *
  * <p>A run is determined by the order of the accesses to volatile fields (the synchronization
@@ -265,7 +267,10 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
     /** The assertion failure of the current run, if the strategy has taken it over. */
     private Throwable deferred;
 
-    /** A failure of the strategy itself, reported when the next iteration starts. */
+    /**
+     * A failure of the strategy itself, reported when the next iteration starts or when the
+     * checker ends after this one.
+     */
     private String failure;
 
     /**
