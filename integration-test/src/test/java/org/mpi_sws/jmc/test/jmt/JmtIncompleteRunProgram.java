@@ -1,0 +1,77 @@
+package org.mpi_sws.jmc.test.jmt;
+
+/** Programs of {@link JmtIncompleteRunTest}. */
+public class JmtIncompleteRunProgram {
+
+    int y;
+    volatile int v;
+    volatile int w;
+    volatile int u;
+
+    /**
+     * The main thread fails if it reads 1 from {@code y} and 2 from {@code w}. No execution has
+     * both: the other thread writes {@code y} only if it reads 0 from {@code v}, and then it
+     * writes 1 to {@code w}. The main thread tests the values before it joins the other thread,
+     * which then still stands before its write of {@code u}.
+     */
+    public void failsInNoExecution() {
+        Thread t =
+                new Thread(
+                        () -> {
+                            int a = v;
+                            if (a == 0) {
+                                y = 1;
+                            }
+                            w = a + 1;
+                            u = 1;
+                        });
+        t.start();
+        int r = y;
+        v = 1;
+        int b = w;
+        if (r == 1 && b == 2) {
+            throw new AssertionError("read y = 1 and w = 2");
+        }
+        join(t);
+    }
+
+    /**
+     * The main thread fails if it reads 1 from {@code y}, before it joins the thread that writes
+     * {@code y}; that thread then still stands before its write of {@code u}. The read can read
+     * the write, which is not ordered with it: the failure is one of an execution.
+     */
+    public void failsInAnExecution() {
+        Thread t =
+                new Thread(
+                        () -> {
+                            y = 1;
+                            u = 1;
+                        });
+        t.start();
+        int r = y;
+        v = 1;
+        if (r == 1) {
+            throw new AssertionError("read y = 1");
+        }
+        join(t);
+    }
+
+    /** The main thread fails before it joins a thread that stands before a write. */
+    public void failsBeforeTheJoin() {
+        Thread t = new Thread(() -> u = 1);
+        t.start();
+        v = 1;
+        if (v == 1) {
+            throw new AssertionError("before the join");
+        }
+        join(t);
+    }
+
+    private static void join(Thread t) {
+        try {
+            t.join();
+        } catch (InterruptedException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+}

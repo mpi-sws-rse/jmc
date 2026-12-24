@@ -6,6 +6,7 @@ import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
 import org.mpi_sws.jmc.runtime.HaltCheckerException;
 import org.mpi_sws.jmc.runtime.HaltExecutionException;
 import org.mpi_sws.jmc.runtime.HaltTaskException;
+import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
 import org.mpi_sws.jmc.runtime.JmcUnsupportedEventException;
 import org.mpi_sws.jmc.runtime.scheduling.PrimitiveValue;
@@ -117,6 +118,11 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
         AT_JOIN,
         /** Waits at a pinned read for the write that produces the object to read. */
         AT_PINNED_READ,
+        /**
+         * The main task after an assertion failure the strategy has taken over: it has no further
+         * action and waits until no other task can go on.
+         */
+        FAILED,
         FINISHED
     }
 
@@ -524,7 +530,38 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
     }
 
     @Override
-    public synchronized boolean deferFailure(Throwable failure) {
+    public boolean deferFailure(Throwable failure) {
+        synchronized (this) {
+            Boolean decided = failureOfCompleteRun(failure);
+            if (decided != null) {
+                return decided;
+            }
+        }
+        // Not under the lock of the strategy, which the scheduler needs to go on.
+        try {
+            JmcRuntime.yield();
+        } catch (HaltExecutionException | HaltTaskException e) {
+            // The strategy has ended the run.
+            LOGGER.debug("The run ended while its failed main task waited: {}", e.getMessage());
+        }
+        return true;
+    }
+
+    /**
+     * Decides what happens to an assertion failure of the main task, if that can be decided now.
+     *
+     * <p>If a task that another task has started has not finished, the events of the run are not
+     * an execution yet. A run of a request without pins and without a base has well-behaved
+     * executions only, and the failure has occurred in all of them that begin like this run: the
+     * checker reports it. In every other run a read may have taken a value that no write of an
+     * execution gives it, which only the end of the run and the explorer can tell. The strategy
+     * then takes the failure over and the main task waits ({@link Status#FAILED}) while the
+     * other tasks go on: the failed main thread of a program does not stop its other threads.
+     *
+     * @return whether the strategy takes the failure over, or {@code null} if it does and the
+     *     main task has to wait for the other tasks first
+     */
+    private Boolean failureOfCompleteRun(Throwable failure) {
         if (over) {
             // The strategy ended the run, and the stopped main task passed through code of the
             // program on its way out (a finally block, for example). A failure from there is
@@ -537,13 +574,25 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
         if (wellBehavedOnly) {
             return false;
         }
+        if (othersFinished()) {
+            deferred = failure;
+            return true;
+        }
+        if (request.base == null && request.pins.isEmpty()) {
+            return false;
+        }
+        deferred = failure;
+        status.put(JmcRuntime.currentTask(), Status.FAILED);
+        return null;
+    }
+
+    /** Whether every task that another task has started has finished. */
+    private boolean othersFinished() {
         for (Map.Entry<Long, Status> task : status.entrySet()) {
             if (startedByAnother.contains(task.getKey()) && task.getValue() != Status.FINISHED) {
-                // The execution is not complete; it cannot be compared with others.
                 return false;
             }
         }
-        deferred = failure;
         return true;
     }
 
@@ -1029,6 +1078,21 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
                 }
                 abandoned = true;
                 return endRun();
+            }
+            for (Long task : active) {
+                if (status.get(task) == Status.FAILED) {
+                    if (!othersFinished()) {
+                        // What is left waits at a join that cannot end.
+                        failure =
+                                "the strategy jmt does not support a thread that waits for a"
+                                        + " thread that has failed an assertion";
+                        LOGGER.error(failure);
+                        abandoned = true;
+                        return endRun();
+                    }
+                    // The run is complete: the main task goes on, out of the test method.
+                    return SchedulingChoice.task(task);
+                }
             }
             return null;
         }
