@@ -1,5 +1,7 @@
 package org.mpi_sws.jmc.strategies;
 
+import org.mpi_sws.jmc.runtime.HaltCheckerException;
+
 /**
  * A scheduling strategy for which an iteration is not the same as an explored execution.
  *
@@ -17,10 +19,26 @@ public interface ExecutionReportingStrategy extends SchedulingStrategy {
      * @param failure the assertion failure
      * @return {@code true} if the strategy takes over the failure: the checker continues with
      *     the next iteration, and the strategy ends the checking with this failure from {@link
-     *     #initIteration} if the execution of the iteration turns out to be an execution of
-     *     the program; {@code false} if the checker should report the failure now
+     *     #initIteration} or {@link #reportLastIteration} if the execution of the iteration
+     *     turns out to be an execution of the program; {@code false} if the checker should
+     *     report the failure now
      */
     boolean deferFailure(Throwable failure);
+
+    /**
+     * Called when the checker is about to end the checking after an iteration, because the
+     * iteration budget or the timeout is reached. No iteration follows, so what the strategy
+     * holds for the iteration that has just been reset, and would report from the next {@link
+     * #initIteration}, has to be reported here. A strategy that holds nothing returns. The
+     * strategy may need time to decide what it holds, as it may at the start of an iteration.
+     *
+     * <p>The checker calls this at most once, after {@link #resetIteration} of an iteration that
+     * did not fail, and calls {@link #initIteration} no more afterwards.
+     *
+     * @throws HaltCheckerException an error, if what the strategy holds for the last iteration
+     *     is a failure; it ends the checking in place of the budget or the timeout
+     */
+    default void reportLastIteration() throws HaltCheckerException {}
 
     /**
      * The number of executions explored so far.

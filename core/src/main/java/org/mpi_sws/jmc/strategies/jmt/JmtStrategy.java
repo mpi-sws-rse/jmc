@@ -252,6 +252,17 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
     /** A failure of the strategy itself, reported when the iteration is over. */
     private String failure;
 
+    /**
+     * The first failure of an execution that is valid for certain: an execution from a run of
+     * the request without pins and without a base, whose executions have no unjustified reads
+     * and are all reported. The explorer looks at the failures of a request only when it has
+     * all its runs, so the checking can end before it reports this one.
+     */
+    private Throwable certainFailure;
+
+    /** The number of other runs that ended with a failure; some may be of the same execution. */
+    private int failedRuns;
+
     /** The number of runs abandoned because a pin needed an object of another run. */
     private int unsupportedPins;
 
@@ -376,22 +387,11 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
             explorer.explore();
             end = new Message(null, null, null, null);
         } catch (JmtExplorer.FailureReported e) {
-            // The failure may be wrapped by the reflective call of the test method.
-            Throwable assertion = e.getCause();
-            while (!(assertion instanceof AssertionError) && assertion.getCause() != null) {
-                assertion = assertion.getCause();
-            }
-            end =
-                    assertion instanceof Deadlock
-                            ? new Message(null, null, assertion.getMessage(), null)
-                            : new Message(
-                                    null,
-                                    null,
-                                    "Assertion error: " + assertion.getMessage(),
-                                    e.getCause());
+            end = endWith(e.getCause());
         } catch (InterruptedException e) {
             return;
-        } catch (RuntimeException e) {
+        } catch (Throwable e) {
+            // Also an error: the checker waits for the message.
             end = new Message(null, null, "the strategy jmt failed: " + e, e);
         }
         try {
@@ -399,6 +399,18 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
+    }
+
+    /** The message that ends the exploration with the failure of a valid execution. */
+    private static Message endWith(Throwable failure) {
+        // The failure may be wrapped by the reflective call of the test method.
+        Throwable assertion = failure;
+        while (!(assertion instanceof AssertionError) && assertion.getCause() != null) {
+            assertion = assertion.getCause();
+        }
+        return assertion instanceof Deadlock
+                ? new Message(null, null, assertion.getMessage(), null)
+                : new Message(null, null, "Assertion error: " + assertion.getMessage(), failure);
     }
 
     /** Called by the explorer thread: performs one run in the next iteration. */
@@ -441,11 +453,55 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
                 e.setFailure(
                         deferred != null || !blocked || !deadlockIsError ? deferred : new Deadlock());
                 result = e;
+                if (e.failure() != null && !wellBehavedOnly) {
+                    boolean certain =
+                            request.base == null
+                                    && request.pins.isEmpty()
+                                    && e.unjustified.isEmpty();
+                    if (!certain) {
+                        failedRuns++;
+                    } else if (certainFailure == null) {
+                        certainFailure = e.failure();
+                    }
+                }
                 wellBehavedExecutions++;
             }
         }
         resultOwed = true;
         super.resetIteration(iteration);
+    }
+
+    @Override
+    public synchronized void reportLastIteration() throws HaltCheckerException {
+        if (failure != null) {
+            throw HaltCheckerException.error(failure);
+        }
+        if (certainFailure != null) {
+            // What the explorer would say to the last execution cannot change this.
+            Message end = endWith(certainFailure);
+            throw HaltCheckerException.error(end.error, end.cause);
+        }
+        if (wellBehavedOnly || !resultOwed) {
+            return;
+        }
+        try {
+            // The explorer gets the last execution, and reports a failure if it can decide now.
+            nextRequest();
+        } catch (HaltCheckerException e) {
+            if (!e.isOkay()) {
+                throw e;
+            }
+            return;
+        }
+        // The explorer asks for another run, which is not performed.
+        if (failedRuns > 0) {
+            LOGGER.warn(
+                    "The checking ended before the exploration of the strategy jmt was complete;"
+                            + " {} runs ended with a failure (an assertion failure or a deadlock)"
+                            + " that was not reported: their executions were not decided yet, or"
+                            + " are not executions of the program",
+                    failedRuns);
+        }
     }
 
     @Override
