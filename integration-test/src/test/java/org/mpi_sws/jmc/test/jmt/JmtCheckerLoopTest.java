@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.Duration;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import org.junit.jupiter.api.Test;
 import org.mpi_sws.jmc.annotations.JmcIgnoreInstrumentation;
@@ -17,9 +18,9 @@ import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
 import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 
 /**
- * Tests of the strategy {@code jmt} on two paths of the checker's loop: a check with a timeout
- * and no iteration budget, and a failure of the program that the strategy reports when the next
- * iteration starts.
+ * Tests of the strategy {@code jmt} on paths of the checker's loop: a check with a timeout and no
+ * iteration budget, a check that ends at its timeout, and a failure of the program that the
+ * strategy reports when the next iteration starts.
  *
  * <p>Run with the task {@code testReadValues}.
  */
@@ -58,6 +59,55 @@ public class JmtCheckerLoopTest {
                         JmtCheckerLoopProgram::raceThenJoinWaiter);
         assertEquals(2, withBudget.getTotalIterations());
         assertEquals(2, withTimeout.getTotalIterations());
+    }
+
+    /**
+     * The strategy runs the program more often than it has executions. A check that ends at the
+     * timeout must report the number of explored executions, as a check that ends at its budget
+     * does, not the number of runs. Here the timeout is passed in the last run of the
+     * exploration, so both checks have explored the same executions.
+     */
+    @Test
+    public void timeoutReportsExecutionsNotRuns() throws Exception {
+        AtomicInteger runs = new AtomicInteger();
+        JmcModelCheckerReport withBudget =
+                check(
+                        new JmcCheckerConfiguration.Builder()
+                                .strategyType("jmt")
+                                .numIterations(10000),
+                        program -> {
+                            runs.incrementAndGet();
+                            program.race();
+                        });
+        int lastRun = runs.get();
+        int executions = withBudget.getTotalIterations();
+        assertEquals(2, executions);
+        assertTrue(lastRun > executions, lastRun + " runs");
+        runs.set(0);
+        JmcModelCheckerReport withTimeout =
+                check(
+                        new JmcCheckerConfiguration.Builder()
+                                .strategyType("jmt")
+                                .timeout(8000L),
+                        program -> {
+                            if (runs.incrementAndGet() == lastRun) {
+                                sleep(9000L);
+                            }
+                            program.race();
+                        });
+        assertEquals(lastRun, runs.get());
+        assertTrue(
+                String.valueOf(withTimeout.getErrorMessage()).contains("timeout"),
+                String.valueOf(withTimeout.getErrorMessage()));
+        assertEquals(executions, withTimeout.getTotalIterations());
+    }
+
+    private static void sleep(long millis) {
+        try {
+            Thread.sleep(millis);
+        } catch (InterruptedException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     /**

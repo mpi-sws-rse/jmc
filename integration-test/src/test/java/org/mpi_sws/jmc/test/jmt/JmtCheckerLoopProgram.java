@@ -35,6 +35,20 @@ public class JmtCheckerLoopProgram {
         }
     }
 
+    /**
+     * The main thread reads a field that another thread writes, without order: one execution for
+     * each value read.
+     */
+    public void race() {
+        Thread writer = new Thread(() -> x = 1);
+        writer.start();
+        int read = x;
+        join(writer);
+        if (read != 0 && read != 1) {
+            throw new AssertionError("read " + read);
+        }
+    }
+
     /** Fails with an assertion failure whose cause is an assertion failure. */
     public void failsWithCause() {
         throw new AssertionError("outer", new AssertionError("inner"));
