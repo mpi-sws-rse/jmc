@@ -1,5 +1,6 @@
 package org.mpi_sws.jmc.strategies.must;
 
+import org.mpi_sws.jmc.strategies.ExecutionReportingStrategy;
 import org.mpi_sws.jmc.strategies.mp.MpFailureKind;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -58,6 +59,7 @@ import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.function.LongFunction;
 import java.util.function.Predicate;
+import java.util.function.UnaryOperator;
 
 /**
  * The Must strategy ({@code "must"}): Algorithm 1 of the Must paper (optimal DPOR for
@@ -107,6 +109,14 @@ import java.util.function.Predicate;
  * receives (one revisit per position of the write in the kept graph). Memory reads-from is in porf, so it orders cd
  * delivery as message reads-from does; p2p order is the sender's program order, which memory does not change.
  *
+ * <p><b>Atomic operations</b> ({@code JmcAtomic*} with the agent's {@code readValues} option). An operation that may
+ * write is an exclusive read and, if it writes for the value read, an exclusive write directly after it in its
+ * thread, which must be the next write in coherence after the source of the read ({@link MpConsistency#memory}). The
+ * exclusive write is an event of its own, so another event may come between the two in the exploration (after a
+ * revisit of the read), but the scheduler adds a pending exclusive write before any other free event. Two operations
+ * reading one source collide: the second write has no place, and the iteration ends without an outcome
+ * ({@link #collisions()}).
+ *
  * <p><b>At the end of an iteration</b> without a recorded error, the graph's {@code GraphCanon} is
  * counted (complete and blocked separately; under a split control it is only handed to the control, which
  * counts by outcome digest), and — when roles were given — summarised with
@@ -139,7 +149,7 @@ import java.util.function.Predicate;
  * lines and first miss ({@link Online}).
  */
 public class MustStrategy extends TrackActiveTasksStrategy
-        implements org.mpi_sws.jmc.strategies.mp.AssertionSummariser {
+        implements org.mpi_sws.jmc.strategies.mp.AssertionSummariser, ExecutionReportingStrategy {
 
     /** Whether a process's failed {@code JmcAssert.check} is summarised as its {@code err} status (off by default). */
     private boolean assertionsAsErr;
@@ -158,6 +168,8 @@ public class MustStrategy extends TrackActiveTasksStrategy
 
     /** {@link #assertionIterations} at the start of the current segment. */
     private int segmentStartAssertions;
+    /** {@link #collisions} when the current segment began. */
+    private int segmentStartCollisions;
 
     /**
      * Turns summarising of failed assertions on or off. Off (the default), a failed {@code JmcAssert.check} in any
@@ -173,7 +185,7 @@ public class MustStrategy extends TrackActiveTasksStrategy
 
     @Override
     public boolean summarisesAssertions() {
-        return assertionsAsErr;
+        return collided || assertionsAsErr;
     }
 
     @Override
@@ -184,7 +196,24 @@ public class MustStrategy extends TrackActiveTasksStrategy
     @Override
     public boolean assertionSummarised(long runtimeTask) {
         Long stable = stableOfRuntime.get(runtimeTask);
-        return assertionsAsErr && stable != null && asserted.containsKey(stable);
+        // After a collision a check may fail because its process was cut off: that is no failure of the program.
+        return collided || assertionsAsErr && stable != null && asserted.containsKey(stable);
+    }
+
+    /**
+     * Takes over an assertion failure of main in an iteration that ended at a collision, and drops it. Main was cut off
+     * there, so a check in its {@code finally} code may fail although it holds in every execution. The iteration is no
+     * execution of the program; a check that fails in an execution is reported in the iteration of that execution.
+     */
+    @Override
+    public boolean deferFailure(Throwable failure) {
+        return collided;
+    }
+
+    /** The iterations that ran, those that ended at a collision included ({@link #iterations()}). */
+    @Override
+    public int exploredExecutions() {
+        return iterations;
     }
 
     /**
@@ -320,7 +349,7 @@ public class MustStrategy extends TrackActiveTasksStrategy
     private MpFailureKind failureKind;
     /** The checker's report, given at {@link #initIteration}. */
     private JmcModelCheckerReport report;
-    /** Iterations that ended with a blocked graph. */
+    /** Iterations that ended with a blocked graph, or at a collision ({@link #collisions}). */
     private int blockedIterations;
 
     /**
@@ -378,8 +407,9 @@ public class MustStrategy extends TrackActiveTasksStrategy
      * Shared memory ({@link #agentMemory}, or {@code -Djmc.must.memory=true} for the test-only shared-location API,
      * whose reads always take the handed value): reads and writes are events of the search, and every read takes the
      * value of the write it reads (or the initial value of its location). Without it, reads and writes are not events
-     * (the ownership check, if on, still refuses objects reached by two processes). Static fields, fields of JMC's
-     * API classes (atomics), program fields without {@link #agentMemory}, and locks stay under the ownership check,
+     * (the ownership check, if on, still refuses objects reached by two processes). With {@link #agentMemory} the
+     * value of an atomic object is a location too ({@link #ATOMIC_CLASSES}). Static fields, other fields of JMC's API
+     * classes, program fields and atomics without {@link #agentMemory}, and locks stay under the ownership check,
      * which is always on for them in this mode. Messages of every supported model (asyn, p2p, cd) may be used
      * together with shared memory; cd delivery orders sends by porf, which includes memory reads-from.
      */
@@ -401,6 +431,38 @@ public class MustStrategy extends TrackActiveTasksStrategy
      * processed when raised.
      */
     private final TreeMap<Long, JmcRuntimeEvent> deferred = new TreeMap<>();
+
+    /**
+     * What an atomic operation does after its read: whether it writes for the value read, and the value it writes.
+     * Carried by the operation's one read event (its {@code updateWrites} and {@code updateValue} parameters).
+     */
+    private record Update(Predicate<Object> writes, UnaryOperator<Object> newValue) {}
+
+    /** The write that an atomic operation has yet to add, after its read took the value {@code read}. */
+    private record PendingWrite(String location, Object value, Object read) {}
+
+    /** Shared memory: the tasks (stable ids) whose atomic operation's read has no value yet, with the operation. */
+    private final Map<Long, Update> updates = new HashMap<>();
+
+    /**
+     * Shared memory: the exclusive writes pending after their exclusive read, by process (stable id). The scheduler
+     * adds the one of the lowest id before any other free event ({@link #firstUsable}), so whenever one is pending,
+     * one goes next: atomic operations are explored completely only by a scheduler with this rule.
+     */
+    private final TreeMap<Long, PendingWrite> pendingWrites = new TreeMap<>();
+
+    /**
+     * Shared memory: the iteration ended at a collision, an exclusive write with no consistent place because
+     * another atomic operation already took the source of its read. The graph is no execution of the program. The
+     * processes are then blocked one by one ({@link #endCollided}), and what they still raise is ignored.
+     */
+    private boolean collided;
+
+    /** After a collision: the tasks (runtime ids) that stand at an event, each to be blocked there. */
+    private final Set<Long> halting = new HashSet<>();
+
+    /** The number of iterations that ended at a collision (they are counted as blocked iterations too). */
+    private int collisions;
 
     /** Shared memory: a held free event is being processed (it is not held again). */
     private boolean processingDeferred;
@@ -740,7 +802,7 @@ public class MustStrategy extends TrackActiveTasksStrategy
         String problem = fault;
         try {
             super.resetIteration(iteration);
-            if (problem == null && !pendingNotStarted.isEmpty()) {
+            if (problem == null && !collided && !pendingNotStarted.isEmpty()) {
                 long t = pendingNotStarted.iterator().next();
                 String role = roleOfStable.getOrDefault(t, "");
                 Long rt = runtimeOfStable.get(t);
@@ -748,11 +810,22 @@ public class MustStrategy extends TrackActiveTasksStrategy
                         + ") was created by create() but never started";
                 fail(problem);
             }
-            if (!errorRecorded && problem == null) {
+            if (!errorRecorded && problem == null && collided) {
+                // No execution: neither an outcome nor a summary.
+                collisions++;
+                if (!iterationBlocked) {
+                    blockedIterations++;
+                    if (report != null) {
+                        report.setBlockedIterations(blockedIterations);
+                    }
+                }
+            } else if (!errorRecorded && problem == null) {
                 if (!parked.isEmpty()) {
                     problem = "iteration ended with parked tasks " + parked.keySet();
-                } else if (!deferred.isEmpty()) {
-                    problem = "iteration ended with held events of processes " + deferred.keySet()
+                } else if (!deferred.isEmpty() || !pendingWrites.isEmpty()) {
+                    Set<Long> held = new TreeSet<>(deferred.keySet());
+                    held.addAll(pendingWrites.keySet());
+                    problem = "iteration ended with held events of processes " + held
                             + " (a process had raised an event that never ran: main returned without awaiting it)";
                 } else if (unconsumedGuide() != null) {
                     problem = "replay drift: " + unconsumedGuide();
@@ -789,7 +862,7 @@ public class MustStrategy extends TrackActiveTasksStrategy
                     }
                 }
             }
-            if (!errorRecorded && problem == null && !asserted.isEmpty()) {
+            if (!errorRecorded && problem == null && !collided && !asserted.isEmpty()) {
                 assertionIterations++;
             }
             if (errorRecorded || problem != null) {
@@ -939,7 +1012,8 @@ public class MustStrategy extends TrackActiveTasksStrategy
         Segment s = new Segment(index, iterations - segmentStartIterations, blockedIterations - segmentStartBlocked,
                 exportedIterations - segmentStartExported, rolesInSpawnOrder == null ? null : summaries,
                 Collections.unmodifiableSortedSet(segmentNames), online, address,
-                assertionIterations - segmentStartAssertions);
+                assertionIterations - segmentStartAssertions, collisions - segmentStartCollisions);
+        segmentStartCollisions = collisions;
         segmentStartAssertions = assertionIterations;
         segmentUncoveredLines = new LinkedHashSet<>();
         segmentFirstLocal = 0;
@@ -974,6 +1048,10 @@ public class MustStrategy extends TrackActiveTasksStrategy
         ownerOfObject.clear();
         ownerOfClass.clear();
         writeValue.clear();
+        updates.clear();
+        pendingWrites.clear();
+        collided = false;
+        halting.clear();
         parkedReads.clear();
         deferred.clear();
         processingDeferred = false;
@@ -1017,7 +1095,9 @@ public class MustStrategy extends TrackActiveTasksStrategy
     @Override
     public void updateEvent(JmcRuntimeEvent event) throws HaltTaskException, HaltExecutionException {
         if (event.getType() == JmcRuntimeEvent.Type.MP_ASSERT_FAILED_EVENT) {
-            onAssertFailed(event);
+            if (!collided) {
+                onAssertFailed(event);
+            }
             return;
         }
         if (failureToMain && event.getTaskId() == 1L) {
@@ -1046,6 +1126,13 @@ public class MustStrategy extends TrackActiveTasksStrategy
         long task = stable;
         boolean access = event.getType() == JmcRuntimeEvent.Type.READ_EVENT
                 || event.getType() == JmcRuntimeEvent.Type.WRITE_EVENT;
+        if (collided && event.getType() != JmcRuntimeEvent.Type.TASK_CREATED_EVENT) {
+            switch (event.getType()) {
+                case START_EVENT, FINISH_EVENT, JOIN_REQUEST_EVENT, JOIN_COMPLETE_EVENT -> { }
+                default -> halting.add(runtimeTask);
+            }
+            return;
+        }
         if (access && (memory ? !isProgramLocation(event) : ownership)) {
             checkOwnership(event, task);
             return;
@@ -1511,9 +1598,10 @@ public class MustStrategy extends TrackActiveTasksStrategy
 
     /**
      * Whether a read or write event names a location of the search: a field of an object of a program class, or a
-     * location of the test-only shared-location API (an event with a {@code location} parameter). Static fields and
-     * fields of JMC's API classes ({@code org.mpi_sws.jmc.api}: atomics, locks, futures, which raise their own events
-     * and are not modelled yet) are not: they stay under the ownership check.
+     * location of the test-only shared-location API (an event with a {@code location} parameter), or the value of an
+     * atomic object ({@link #ATOMIC_CLASSES}). Static fields and the other fields of JMC's API classes
+     * ({@code org.mpi_sws.jmc.api}: locks, futures, which raise their own events and are not modelled yet) are not:
+     * they stay under the ownership check.
      */
     private boolean isProgramLocation(JmcRuntimeEvent event) {
         if (optParam(event, "location") instanceof String) {
@@ -1521,7 +1609,28 @@ public class MustStrategy extends TrackActiveTasksStrategy
         }
         Object owner = optParam(event, "owner");
         return agentMemory && optParam(event, "instance") != null && owner instanceof String o
-                && !o.startsWith("org/mpi_sws/jmc/api/");
+                && (!o.startsWith("org/mpi_sws/jmc/api/")
+                        || ATOMIC_CLASSES.contains(o) && "value".equals(optParam(event, "name")));
+    }
+
+    /**
+     * The atomic classes whose {@code value} field is a location of the search: with the agent's {@code readValues}
+     * option they report a read-modify-write operation as one read event that carries the operation ({@link Update})
+     * and take the value read from the strategy. Operations then do not take the internal lock; its creation in the
+     * constructor still raises events, which stay under the ownership check.
+     */
+    private static final Set<String> ATOMIC_CLASSES = Set.of(
+            "org/mpi_sws/jmc/api/util/concurrent/JmcAtomicInteger",
+            "org/mpi_sws/jmc/api/util/concurrent/JmcAtomicLong",
+            "org/mpi_sws/jmc/api/util/concurrent/JmcAtomicBoolean",
+            "org/mpi_sws/jmc/api/util/concurrent/JmcAtomicReference");
+
+    /** The atomic operation a read event carries, or {@code null} for a plain read. */
+    @SuppressWarnings("unchecked")
+    private static Update updateOf(JmcRuntimeEvent event) {
+        return optParam(event, "updateWrites") instanceof Predicate<?> w
+                && optParam(event, "updateValue") instanceof UnaryOperator<?> v
+                ? new Update((Predicate<Object>) w, (UnaryOperator<Object>) v) : null;
     }
 
     /**
@@ -1666,29 +1775,37 @@ public class MustStrategy extends TrackActiveTasksStrategy
      * value at once, a write once that write has been raised in this iteration (until then the task is parked). A
      * free read is appended reading the latest write of its location in coherence order (the initial value if
      * none), which keeps a consistent graph consistent; a {@link ForwardRead} is pushed for each other source,
-     * dropped on pop if inconsistent.
+     * dropped on pop if inconsistent. The read of an atomic operation is an exclusive read, explored like a plain
+     * one; once it has its value the operation goes on in {@link #answerRead}.
      */
     private void onRead(long task, JmcRuntimeEvent event) throws HaltExecutionException {
         String x = locationOf(event, task, replaying(task) ? guideNode(task) : null);
         Object init = initialValue(event);
+        Update update = updateOf(event);
+        MpLabel.Read label = new MpLabel.Read(x, update != null);
         if (replaying(task)) {
             Graph.Node n = guideNode(task);
-            if (!(n.label instanceof MpLabel.Read r) || !r.location().equals(x)) {
-                throw drift(task, n, "read(" + x + ")");
+            if (!n.label.equals(label)) {
+                throw drift(task, n, (update != null ? "exclusive read(" : "read(") + x + ")");
             }
             checkPending(task, n);
+            if (update != null) {
+                updates.put(task, update);
+            }
             if (n.bottom) {
-                answers.put(task, new ReadValue(init));
                 advance(task);
+                answerRead(task, x, init);
             } else if (writeValue.containsKey(n.rf)) {
-                answers.put(task, new ReadValue(writeValue.get(n.rf)));
                 advance(task);
+                answerRead(task, x, writeValue.get(n.rf));
             } else {
                 parkRead(task, n.rf, true);
             }
             return;
         }
-        MpLabel.Read label = new MpLabel.Read(x);
+        if (update != null) {
+            updates.put(task, update);
+        }
         Graph before = graph.copy();
         Set<EventKey> hbIn = takePending(task);
         List<EventKey> sources = new ArrayList<>(graph.co(x));
@@ -1709,13 +1826,32 @@ public class MustStrategy extends TrackActiveTasksStrategy
             stack.push(new ForwardRead(before, task, label, sources.get(i), hbIn));
         }
         if (chosen == null) {
-            answers.put(task, new ReadValue(init));
+            answerRead(task, x, init);
         } else if (writeValue.containsKey(chosen)) {
-            answers.put(task, new ReadValue(writeValue.get(chosen)));
+            answerRead(task, x, writeValue.get(chosen));
         } else {
             // The write is in the graph (from the guide) but its task has not raised it again in this iteration.
             parkRead(task, chosen, false);
         }
+    }
+
+    /**
+     * A read has its value (the task is past the read). A plain read, or an atomic operation that does not write for
+     * this value, returns it to the task. Otherwise the operation's exclusive write comes next: replayed at once if
+     * the guide has it, else left pending for the scheduler ({@link #pendingWrites}); the task gets the value read
+     * only after the write.
+     */
+    private void answerRead(long task, String x, Object value) throws HaltExecutionException {
+        Update update = updates.remove(task);
+        if (update != null && update.writes().test(value)) {
+            Object written = update.newValue().apply(value);
+            if (!replaying(task)) {
+                pendingWrites.put(task, new PendingWrite(x, written, value));
+                return;
+            }
+            write(task, x, written, true);
+        }
+        answers.put(task, new ReadValue(value));
     }
 
     /** Parks a read until the write it reads is raised; {@code guided}: answering advances the task. */
@@ -1734,11 +1870,22 @@ public class MustStrategy extends TrackActiveTasksStrategy
         String x = locationOf(event, task, replaying(task) ? guideNode(task) : null);
         Map<String, Object> ps = event.getParams();
         Object value = ps == null ? null : ps.containsKey("value") ? ps.get("value") : ps.get("newValue");
-        MpLabel.Write label = new MpLabel.Write(x, MpLabel.Write.render(value));
+        write(task, x, value, false);
+    }
+
+    /**
+     * A write of {@code value} to {@code x}: see {@link #onWrite}. An exclusive write, which follows its operation's
+     * read, has one position only, directly after the source of that read. Its revisits are computed first, with the
+     * write last in coherence as for any write (that graph need not be consistent; each revisited graph is checked on
+     * pop). If its position is inconsistent, because another operation's write already follows that source, the
+     * iteration ends at a collision ({@link #collided}).
+     */
+    private void write(long task, String x, Object value, boolean exclusive) throws HaltExecutionException {
+        MpLabel.Write label = new MpLabel.Write(x, MpLabel.Write.render(value), exclusive);
         if (replaying(task)) {
             Graph.Node n = guideNode(task);
             if (!n.label.equals(label)) {
-                throw drift(task, n, "write(" + x + ", " + label.value() + ")");
+                throw drift(task, n, (exclusive ? "exclusive write(" : "write(") + x + ", " + label.value() + ")");
             }
             checkPending(task, n);
             writeValue.put(n.key, value);
@@ -1746,11 +1893,20 @@ public class MustStrategy extends TrackActiveTasksStrategy
             retryParkedReads(n.key);
             return;
         }
-        Graph before = graph.copy();
+        Graph before = exclusive ? null : graph.copy();
         Set<EventKey> hbIn = takePending(task);
         int writes = graph.co(x).size();
         Graph.Node w = graph.append(task, label, null, hbIn);
         graph.placeCo(w.key, writes);
+        if (exclusive) {
+            writeValue.put(w.key, value);
+            advance(task);
+            writeRevisits(w);
+            EventKey source = graph.node(new EventKey(task, w.key.idx() - 1)).rf;
+            graph.placeCo(w.key, source == null ? 0 : graph.co(x).indexOf(source) + 1);
+            collided = !consistent(graph);
+            return;
+        }
         if (Graph.CHECK && !consistent(graph)) {
             throw new IllegalStateException("a write placed last in coherence made the graph inconsistent: " + graph);
         }
@@ -1763,7 +1919,7 @@ public class MustStrategy extends TrackActiveTasksStrategy
     }
 
     /** A write was raised: answer the reads that were waiting for it. */
-    private void retryParkedReads(EventKey write) {
+    private void retryParkedReads(EventKey write) throws HaltExecutionException {
         List<Long> ready = new ArrayList<>();
         parked.forEach((t, p) -> {
             if (parkedReads.contains(t) && write.equals(p.waitingFor())) {
@@ -1773,15 +1929,16 @@ public class MustStrategy extends TrackActiveTasksStrategy
         for (long t : ready) {
             Parked p = parked.remove(t);
             parkedReads.remove(t);
-            answers.put(t, new ReadValue(writeValue.get(write)));
             if (p.guided()) {
                 advance(t);
             }
+            answerRead(t, graph.node(write).location(), writeValue.get(write));
         }
     }
 
     /**
-     * The backward revisits of a freshly added write {@code w}, placed last in coherence: every read {@code r} of
+     * The backward revisits of a freshly added write {@code w}, placed last in coherence (the graph may then be
+     * inconsistent if {@code w} is exclusive): every read {@code r} of
      * its location that is not porf-before {@code w} is a candidate. The events inserted after {@code r} that are not
      * porf-before {@code w} (other than {@code w}) are deleted; if {@code r} and every deleted event satisfy the
      * revisit condition, then for each position of {@code w} in the coherence order of the kept graph, the kept graph
@@ -2350,12 +2507,16 @@ public class MustStrategy extends TrackActiveTasksStrategy
      */
     @Override
     public SchedulingChoice<?> nextTask() {
+        if (collided) {
+            return endCollided();
+        }
         // The least stable id among the runnable, unparked tasks (a scan; it was the first of a
         // TreeSet built per call).
         Long least = null;
         for (Long rt : getActiveTasks()) {
             Long st = stableOfRuntime.get(rt);
-            if (st != null && !parked.containsKey(st) && !deferred.containsKey(st) && (least == null || st < least)) {
+            if (st != null && !parked.containsKey(st) && !deferred.containsKey(st) && !pendingWrites.containsKey(st)
+                    && (least == null || st < least)) {
                 least = st;
             }
         }
@@ -2435,15 +2596,20 @@ public class MustStrategy extends TrackActiveTasksStrategy
     }
 
     /**
-     * Shared memory: every process stands at its next event or has ended. Takes the processes in id order that have a
-     * held free event or are parked at a free receive, and returns the choice resuming the first usable one: a held
-     * event is processed (a blocking receive with no message, or a read waiting for its write, parks its process and
+     * Shared memory: every process stands at its next event or has ended. If an exclusive write is pending, the one of
+     * the lowest process id is added. (No atomic operation waits for its read's value here: the write a read takes its
+     * value from belongs to a process that has replayed it by then.) Otherwise takes the processes in id order that
+     * have a held free event or are parked at a free receive, and returns the choice resuming the first usable one: a
+     * held event is processed (a blocking receive with no message, or a read waiting for its write, parks its process and
      * the next one is tried); a parked receive is re-issued if it has a message now. {@code null} if none is usable.
      */
     private SchedulingChoice<?> firstUsable() {
         boolean progress = true;
         while (progress) {
             progress = false;
+            if (!pendingWrites.isEmpty()) {
+                return processPendingWrite(pendingWrites.firstKey());
+            }
             TreeSet<Long> ids = new TreeSet<>(deferred.keySet());
             parked.forEach((t, p) -> {
                 if (reissuable(t, p)) {
@@ -2479,7 +2645,7 @@ public class MustStrategy extends TrackActiveTasksStrategy
      * too) is recorded and stops the
      * execution, so that no process runs on past an event whose fault it would not see; the iteration then fails.
      *
-     * @return the choice resuming the process, or {@code null} if processing parked it
+     * @return the choice resuming the process, or {@code null} if processing parked it or left it an exclusive write
      */
     private SchedulingChoice<?> processDeferred(long t) {
         JmcRuntimeEvent ev = deferred.remove(t);
@@ -2512,11 +2678,53 @@ public class MustStrategy extends TrackActiveTasksStrategy
         } finally {
             processingDeferred = false;
         }
-        if (parked.containsKey(t)) {
+        if (parked.containsKey(t) || pendingWrites.containsKey(t)) {
             return null;
         }
         SchedulingChoiceValue a = answers.remove(t);
         return a != null ? SchedulingChoice.task(rt, a) : SchedulingChoice.task(rt);
+    }
+
+    /**
+     * Adds the pending exclusive write of process {@code t} and resumes the process with the value its operation read.
+     * At a collision the processes are blocked instead ({@link #endCollided}); if the write fails, the execution stops,
+     * as in {@link #processDeferred}.
+     */
+    private SchedulingChoice<?> processPendingWrite(long t) {
+        PendingWrite p = pendingWrites.remove(t);
+        try {
+            write(t, p.location(), p.value(), true);
+        } catch (HaltExecutionException e) {
+            return SchedulingChoice.blockExecution();
+        } catch (Throwable e) {
+            fail("processing the exclusive write of process " + nameOfId.get(t) + " failed: " + describe(e));
+            return SchedulingChoice.blockExecution();
+        }
+        if (collided) {
+            // Every task that is not waiting for another one stands at its next event.
+            halting.addAll(getActiveTasks());
+            return endCollided();
+        }
+        return SchedulingChoice.task(runtimeOfStable.get(t), new ReadValue(p.read()));
+    }
+
+    /**
+     * After a collision: ends the iteration as a blocked one ends, its processes blocked one by one, main last. A task
+     * that stands at an event other than its start or an await is blocked there; any other runs on to its next event.
+     * The execution is not stopped with {@link SchedulingChoice#blockExecution()}, since the exploration goes on after
+     * this iteration.
+     */
+    private SchedulingChoice<?> endCollided() {
+        Long last = null;
+        for (Long rt : getActiveTasks()) {
+            if (last == null || rt > last) {
+                last = rt;
+            }
+        }
+        if (last == null) {
+            return null;
+        }
+        return halting.remove(last) ? SchedulingChoice.blockTask(last) : SchedulingChoice.task(last);
     }
 
     /**
@@ -3392,6 +3600,17 @@ public class MustStrategy extends TrackActiveTasksStrategy
     }
 
     /**
+     * The iterations so far that ended at a collision of two atomic operations: both read one source, so the write
+     * of the second has no place. Such a graph is no execution of the program: it is in no graph count, outcome or
+     * export; the iteration counts as a blocked one (it did not complete).
+     *
+     * @return the count
+     */
+    public int collisions() {
+        return collisions;
+    }
+
+    /**
      * Distinct blocked graphs so far.
      *
      * @return the count
@@ -3691,7 +3910,7 @@ public class MustStrategy extends TrackActiveTasksStrategy
      *
      * @param index the item index, -1 for the root
      * @param iterations iterations that ran in the segment
-     * @param blockedIterations of those, iterations whose graph is blocked
+     * @param blockedIterations of those, iterations whose graph is blocked, or that ended at a collision
      * @param exportedIterations of those, iterations summarised
      * @param summaries the segment's summaries with multiplicities, in first-occurrence order;
      *     {@code null} without export
@@ -3700,10 +3919,12 @@ public class MustStrategy extends TrackActiveTasksStrategy
      * @param address the segment's address: empty for the root, {@code [index]} for an item, longer for a re-split
      *     item's child; a re-split item's own segment is its prefix
      * @param assertionIterations of those, iterations in which a failed assertion was summarised
+     * @param collisions of those, iterations that ended at a collision, which have no outcome ({@link
+     *     MustStrategy#collisions()})
      */
     public record Segment(int index, int iterations, int blockedIterations, int exportedIterations,
                           Map<Summary, Integer> summaries, SortedSet<String> names, Online online,
-                          List<Integer> address, int assertionIterations) {}
+                          List<Integer> address, int assertionIterations, int collisions) {}
 
     /**
      * One segment's online check (full mode). Without a miss: {@code uncovered} 0, {@code lines} empty,

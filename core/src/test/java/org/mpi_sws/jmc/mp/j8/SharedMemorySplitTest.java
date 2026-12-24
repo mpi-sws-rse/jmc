@@ -14,7 +14,7 @@ import java.util.List;
  * to its workers), sequentially and split (W = 2, K = 1; W = 4, K = 2; and re-split, D = 3, tau = 0). Each split run
  * must equal the sequential run: the graphs line, the iterations ran, the blocked iterations and the exit code. The
  * sequential graphs line of each witness with a known set must give that set's size (the witness test checks the
- * sets themselves); SB3 has no expected set. Items replay the root's prefix, so every split run also replays
+ * sets themselves); SB3 and XSB have no expected set. Items replay the root's prefix, so every split run also replays
  * memory choices; at least one run must re-split.
  */
 class SharedMemorySplitTest {
@@ -47,6 +47,16 @@ class SharedMemorySplitTest {
         {"PW11", "4 distinct complete, 0 distinct blocked; stack exhausted"},
         {"PW13", "4 distinct complete, 0 distinct blocked; stack exhausted"},
         {"OW1", "2 distinct complete, 0 distinct blocked; stack exhausted"},
+        {"XW1", "2 distinct complete, 0 distinct blocked; stack exhausted"},
+        {"XW2", "6 distinct complete, 0 distinct blocked; stack exhausted"},
+        {"XW3", "6 distinct complete, 0 distinct blocked; stack exhausted"},
+        {"XW4", "6 distinct complete, 0 distinct blocked; stack exhausted"},
+        {"XW5", "2 distinct complete, 0 distinct blocked; stack exhausted"},
+        {"XW6", "0 distinct complete, 2 distinct blocked; stack exhausted"},
+        {"XW7", "2 distinct complete, 0 distinct blocked; stack exhausted"},
+        {"XW10", "2 distinct complete, 0 distinct blocked; stack exhausted"},
+        {"XW11", "1 distinct complete, 0 distinct blocked; stack exhausted"},
+        {"XSB", null},
         {"SB3", null},
     };
 

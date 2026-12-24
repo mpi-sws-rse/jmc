@@ -181,6 +181,10 @@ public final class MpConsistency {
      * the coherence successor of each write and the first write after each read's source, which have the same
      * transitive closure.
      *
+     * <p>Atomicity: an exclusive write directly follows an exclusive read of its location in its thread, and is the
+     * immediate coherence successor of that read's source (the first write if the read reads the initial value). An
+     * exclusive read without its write, pending or of an operation that did not write, is not constrained.
+     *
      * @param g the graph (message well-formedness already checked)
      * @return the first violation, or empty
      */
@@ -223,6 +227,10 @@ public final class MpConsistency {
             if (w.isPresent() && !(g.event(w.get()).label() instanceof MpLabel.Write wl && wl.location().equals(x))) {
                 return Optional.of(new Violation("SC (mrf location)", r.key() + " of " + x + " reads " + w.get()));
             }
+        }
+        Optional<Violation> atomic = atomicity(g);
+        if (atomic.isPresent()) {
+            return atomic;
         }
         // hb, by its generating edges.
         Map<EventKey, List<EventKey>> succ = new HashMap<>();
@@ -275,6 +283,32 @@ public final class MpConsistency {
         }
         if (done < indegree.size()) {
             return Optional.of(new Violation("SC (hb acyclic)", "po ∪ rf ∪ mrf ∪ co ∪ fr has a cycle"));
+        }
+        return Optional.empty();
+    }
+
+    /** The atomicity clause of {@link #memory}, on a graph whose reads have sources and whose coherence is complete. */
+    private static Optional<Violation> atomicity(ExecutionGraph g) {
+        for (List<GraphEvent> l : g.threads().values()) {
+            for (int i = 0; i < l.size(); i++) {
+                if (!(l.get(i).label() instanceof MpLabel.Write w) || !w.exclusive()) {
+                    continue;
+                }
+                EventKey key = l.get(i).key();
+                if (i == 0 || !(l.get(i - 1).label() instanceof MpLabel.Read r) || !r.exclusive()
+                        || !r.location().equals(w.location())) {
+                    return Optional.of(new Violation("SC (an exclusive write follows its exclusive read)",
+                            key + " of " + w.location()));
+                }
+                List<EventKey> c = g.co(w.location());
+                Optional<EventKey> source = g.mrf(l.get(i - 1).key());
+                int after = source.isPresent() ? c.indexOf(source.get()) + 1 : 0;
+                if (c.indexOf(key) != after) {
+                    return Optional.of(new Violation("SC (atomicity)", key + " is not the next write of "
+                            + w.location() + " after " + source.map(EventKey::toString).orElse("the initial value")
+                            + ", which its read " + l.get(i - 1).key() + " reads"));
+                }
+            }
         }
         return Optional.empty();
     }

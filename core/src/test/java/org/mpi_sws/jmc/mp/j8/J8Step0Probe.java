@@ -81,9 +81,10 @@ public final class J8Step0Probe {
             } catch (ReflectiveOperationException e) {
                 throw new IllegalStateException(e);
             }
-            int before = iterations();
+            int before = iterations() - collisions();
             super.resetIteration(iteration);
-            if (iterations() > before && canon != null) {
+            // An iteration that ended at a collision has no outcome.
+            if (iterations() - collisions() > before && canon != null) {
                 @SuppressWarnings("unchecked")
                 Map<Long, String> names;
                 try {

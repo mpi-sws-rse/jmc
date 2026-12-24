@@ -121,7 +121,7 @@ public final class SplitCoordinator {
     }
 
     /**
-     * An item's outcome file in the run directory: one line per counted iteration, in the order they ran, each
+     * An item's outcome file in the run directory: one line per iteration that did not end at a collision, in order, each
      * {@code {"blocked":<b>,"digest":"<hex>"}}; streamed by the worker while the item runs and renamed into place
      * before its result, so that neither side holds an item's outcomes in one piece.
      *
@@ -1077,6 +1077,22 @@ public final class SplitCoordinator {
         return null;
     }
 
+    /** A result's count of iterations that ended at a collision and so have no outcome; absent when 0. */
+    static final String COLLISIONS = "collisions";
+
+    /**
+     * Checks a result's count of collisions: absent (0), or an integer from 0 to the result's blocked iterations.
+     *
+     * @return {@code null} if valid, else the reason
+     */
+    private static String validateCollisions(JsonObject env) {
+        if (env.has(COLLISIONS) && (!integral(env.get(COLLISIONS), 0) || !integral(env.get("blockedIterations"), 0)
+                || env.get(COLLISIONS).getAsLong() > env.get("blockedIterations").getAsLong())) {
+            return "the result's collision count is not an integer from 0 to its blocked iterations";
+        }
+        return null;
+    }
+
     /**
      * Validates a result's {@code online} object: sentinels without a miss; the ranges,
      * the witness, the timestamp and the counters with one; every line re-queried against this JVM's copy
@@ -1549,6 +1565,9 @@ public final class SplitCoordinator {
         if (bad == null) {
             bad = validateAssertions(env, checks.assertionsAsErr());
         }
+        if (bad == null) {
+            bad = validateCollisions(env);
+        }
         if (bad == null && depth > 1) {
             bad = validateRecursive(env, dir, s, tau, depth);
         }
@@ -1755,9 +1774,11 @@ public final class SplitCoordinator {
             return "the split at R " + r + ", N " + n + ", depth " + s.address.size() + " breaks the rule (tau "
                     + tau + ", D " + depth + ") or differs from the iterations " + env.get("iterations");
         }
-        if (env.get("outcomes_count").getAsLong() != r) {
-            // The prefix's transcript has R entries, one per iteration of the prefix.
-            return "the split's transcript has " + env.get("outcomes_count") + " outcomes, not R " + r;
+        long collisions = env.has(COLLISIONS) ? env.get(COLLISIONS).getAsLong() : 0;
+        if (env.get("outcomes_count").getAsLong() + collisions != r) {
+            // The prefix's transcript has one entry per iteration of the prefix that did not end at a collision.
+            return "the split's transcript has " + env.get("outcomes_count") + " outcomes, not R " + r
+                    + (collisions == 0 ? "" : " less " + collisions + " collisions");
         }
         if (str(sp, "node") == null || !DIGEST.matcher(str(sp, "node")).matches()) {
             return "the split's fingerprint is missing or malformed";

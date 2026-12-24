@@ -1,0 +1,93 @@
+import Mazurkiewicz.Mixed.Proof.MixWitness
+import Mazurkiewicz.Mixed.Proof.MixOracle
+import Mazurkiewicz.Mixed.Proof.MixExec
+
+/-! `GenSigsExcl witnesses`: for each lock-free witness of `ExclLock.lean` (XW1-XW7, XW10, XW11), the verified explorer
+with exclusive accesses `exploreMixEC` (the least tie): one line `W <name> <exhausted> <reports>` and one line
+`S <name> <signature>` per reported graph (`MixOracle.sigOf`).
+
+`GenSigsExcl <set> k m`: for the programs of the set (lists of calls per thread, `sets` below) whose generation index
+is `k` mod `m`, the same explorer: one line `X <index> <exhausted> <program>` and one line `Y <index> <signature>` per
+reported graph. A program is `T0: call; call ‖ T1: ...` with the calls `rd x`, `wr x v`, `faa x`, `cas x a b`,
+`send<k> t v`, `recvB<k>`, `recvNB<k>`, `k` = `a`, `p`, `c` for `asyn`, `p2p`, `cd`, and `-` for no call. -/
+
+open Mixed.Pf Mixed.Pf.ExclWitness Mixed.Pf.MixWitness
+
+abbrev Op := XOp Must.VPred
+
+def kindC : Comm → String
+  | .asyn => "a" | .p2p => "p" | .cd => "c" | .mbox => "m"
+
+def opStr : Op → String
+  | .rd x => s!"rd {x}"
+  | .wr x v => s!"wr {x} {v}"
+  | .faa x => s!"faa {x}"
+  | .cas x a b => s!"cas {x} {a} {b}"
+  | .msg (.send m t v) => s!"send{kindC m} {t} {v}"
+  | .msg (.recv a _) => (if a.blocking then "recvB" else "recvNB") ++ kindC a.model
+  | _ => "?"
+
+def progStr (P : List (List Op)) : String :=
+  " ‖ ".intercalate ((List.range P.length).map fun t =>
+    let c := P.getD t []
+    s!"T{t}: " ++ (if c.isEmpty then "-" else "; ".intercalate (c.map opStr)))
+
+/-- Accesses of location 0: a read, two writes, a fetch-and-add, compare-and-swaps in both directions. -/
+def memA : List Op := [.rd 0, .wr 0 1, .wr 0 2, .faa 0, .cas 0 0 1, .cas 0 1 2, .cas 0 1 0]
+
+def memB : List Op := [.rd 0, .wr 0 1, .faa 0, .cas 0 1 0]
+
+/-- Accesses of two locations and messages of the model `m` to the other threads. -/
+def msgA (m : Comm) (t : Nat) : List Op :=
+  [.rd 0, .wr 0 1, .faa 0, .cas 0 0 1, .rd 1, .faa 1] ++
+    ((List.range 3).filter (· != t)).map (fun d => sendM m d 0) ++ [recvM m true, recvM m false]
+
+/-- The lists over `A` of length at most `n`, shorter first. -/
+def listsUpTo (A : List Op) : Nat → List (List Op)
+  | 0 => [[]]
+  | n + 1 =>
+    let l := listsUpTo A n
+    l ++ (l.filter (·.length == n)).flatMap fun p => A.map fun o => p ++ [o]
+
+/-- The programs of `T` threads, at most `cap` calls each and `N` in all. -/
+partial def forOps (T cap N : Nat) (A : Nat → List Op) (f : List (List Op) → IO Unit) : IO Unit :=
+  let tab := (List.range T).map fun t => listsUpTo (A t) cap
+  let rec go (t budget : Nat) (pre : List (List Op)) : IO Unit := do
+    if t == T then f pre
+    else
+      for c in tab.getD t [] do
+        if c.length ≤ budget then go (t + 1) (budget - c.length) (pre ++ [c])
+  go 0 N []
+
+/-- The sets: threads, calls per thread, calls in all, calls of a thread. -/
+def sets : List (String × Nat × Nat × Nat × (Nat → List Op)) :=
+  [("mem4", 3, 2, 4, fun _ => memA), ("mem5", 2, 3, 5, fun _ => memA), ("mem6", 3, 2, 6, fun _ => memB),
+   ("msga", 3, 2, 4, msgA .asyn), ("msgp", 3, 2, 4, msgA .p2p), ("msgc", 3, 2, 4, msgA .cd)]
+
+def xw : List (String × XProg Must.VPred) :=
+  [("XW1", XW1), ("XW2", XW2), ("XW3", XW3), ("XW4", XW4), ("XW5", XW5), ("XW6", XW6), ("XW7", XW7),
+   ("XW10", XW10), ("XW11", XW11)]
+
+def main (args : List String) : IO UInt32 := do
+  match args with
+  | ["witnesses"] =>
+    for (n, P) in xw do
+      let R := exploreMixEC .least P 100000
+      IO.println s!"W\t{n}\t{R.exhausted}\t{R.reported.length}"
+      for c in R.reported do
+        IO.println s!"S\t{n}\t{MixOracle.sigOf c}"
+    return 0
+  | [b, ks, ms] =>
+    match sets.find? (·.1 == b), ks.toNat?, ms.toNat? with
+    | some (_, T, cap, N, A), some k, some m => do
+      let idx ← IO.mkRef 0
+      forOps T cap N A fun P => do
+        let n ← idx.modifyGet fun n => (n, n + 1)
+        if n % m == k then
+          let R := exploreMixEC .least (prog3 P) 100000
+          IO.println s!"X\t{n}\t{R.exhausted}\t{progStr P}"
+          for c in R.reported do
+            IO.println s!"Y\t{n}\t{MixOracle.sigOf c}"
+      return 0
+    | _, _, _ => return 3
+  | _ => return 3
