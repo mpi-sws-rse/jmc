@@ -84,6 +84,11 @@ test:
             if (in_block) {
               if (line ~ /\*\//) { sub(/^.*\*\//, "", line); in_block=0 } else { next }
             }
+            # A comment that ends on the line where it starts, such as a one-line Javadoc comment, is cut
+            # out; only a comment left open starts a block.
+            while ((s = index(line, "/*")) > 0 && (e = index(substr(line, s + 2), "*/")) > 0) {
+              line = substr(line, 1, s - 1) substr(line, s + e + 3)
+            }
             if (line ~ /\/\*/) { in_block=1; sub(/\/\*.*$/, "", line) }
             sub(/^[[:space:]]+/, "", line)
             if (line ~ /^\/\// || line == "") { next }
