@@ -1,6 +1,11 @@
 package org.mpi_sws.jmc.agent.visitors;
 
 import org.objectweb.asm.*;
+import org.objectweb.asm.tree.AbstractInsnNode;
+import org.objectweb.asm.tree.LabelNode;
+import org.objectweb.asm.tree.MethodNode;
+import org.objectweb.asm.tree.TryCatchBlockNode;
+import org.objectweb.asm.tree.VarInsnNode;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -69,7 +74,9 @@ public class JmcSyncMethodVisitor extends ClassVisitor {
      *       name$unsynchronized}, wrapped in a {@link JmcRecordMethodVisitor} to capture its parameters
      *       and annotations; the public lock/unlock wrapper is generated later in {@link #visitEnd}.
      *   <li>If the class has synchronized blocks, the method body is additionally wrapped in a {@link
-     *       JmcSyncBlockMethodVisitor} to rewrite {@code MONITORENTER}/{@code MONITOREXIT}.
+     *       JmcSyncBlockMethodVisitor} to rewrite {@code MONITORENTER}/{@code MONITOREXIT}, with an
+     *       {@link ExitRangeSplitter} in front of it that takes each block's exits out of the range
+     *       of the block's own release handler.
      * </ul>
      *
      * @param access the method access flags
@@ -116,7 +123,7 @@ public class JmcSyncMethodVisitor extends ClassVisitor {
 
         if (jmcSyncScanData.hasSyncBlocks()) {
             // If there are sync blocks, we still need to instrument monitorenter/monitorexit
-            mv = new JmcSyncBlockMethodVisitor(mv);
+            mv = syncBlockVisitor(access, name, desc, signature, exceptions, mv);
         }
         return mv;
     }
@@ -391,6 +398,175 @@ public class JmcSyncMethodVisitor extends ClassVisitor {
                 }
             }
             super.visitInsn(opcode);
+        }
+    }
+
+    /**
+     * The visitor chain for a method that may contain synchronized blocks: {@link
+     * ExitRangeSplitter} (exception table) in front of {@link JmcSyncBlockMethodVisitor}
+     * (monitor instructions).
+     */
+    private static MethodVisitor syncBlockVisitor(
+            int access,
+            String name,
+            String desc,
+            String signature,
+            String[] exceptions,
+            MethodVisitor mv) {
+        return new ExitRangeSplitter(
+                access, name, desc, signature, exceptions, new JmcSyncBlockMethodVisitor(mv));
+    }
+
+    /**
+     * Takes every monitor exit out of the exception ranges of its own block's release handler.
+     *
+     * <p>javac protects a {@code synchronized} block with a catch-any handler that releases the
+     * monitor and rethrows ({@code ASTORE t; ALOAD k; MONITOREXIT; ALOAD t; ATHROW}), and lets that
+     * handler cover the block's exits as well, its own exit included ("H H+n H any"). A JVM
+     * {@code MONITOREXIT} practically never throws there. Once {@link JmcSyncBlockMethodVisitor}
+     * has replaced it by {@code syncBlockUnLock}, which reports to the scheduler and can throw (when
+     * the task is stopped there), a throw from an exit re-enters the handler, which runs the exit
+     * again: an endless loop as long as the exit keeps throwing, and one more release of the
+     * monitor on every round.
+     *
+     * <p>This visitor buffers the method and, for each catch-any entry whose handler has javac's
+     * release shape on local {@code k}, removes from the entry's range every {@code MONITOREXIT}
+     * preceded by {@code ALOAD k}. An exception from the body still reaches the handler, which
+     * releases the monitor once and rethrows it; an exception from an exit leaves the block
+     * without a second release. Entries of other handlers (an enclosing block's, a {@code
+     * try/catch/finally} of the program) are kept as they are, so an exception from an inner exit
+     * still reaches them. A method without an entry of that shape is replayed unchanged.
+     *
+     * <p>Limit: only javac's handler shape is recognised. A self-covering release handler of another
+     * shape (another compiler may emit one, for example a handler {@code ALOAD k; MONITOREXIT;
+     * ATHROW} that leaves the exception on the stack) is left as it is, with the old behaviour: an
+     * exit that keeps throwing there still repeats.
+     *
+     * <p>Cost: every method of a class with synchronized blocks is buffered as a tree before it is
+     * written, also when it has no block.
+     */
+    private static class ExitRangeSplitter extends MethodNode {
+
+        /** The visitor that receives the method after the table is adjusted. */
+        private final MethodVisitor next;
+
+        /**
+         * @param access the method access flags
+         * @param name the method name
+         * @param desc the method descriptor
+         * @param signature the generic signature, or {@code null}
+         * @param exceptions the declared exceptions, or {@code null}
+         * @param next the downstream {@link MethodVisitor}
+         */
+        ExitRangeSplitter(
+                int access,
+                String name,
+                String desc,
+                String signature,
+                String[] exceptions,
+                MethodVisitor next) {
+            super(Opcodes.ASM9, access, name, desc, signature, exceptions);
+            this.next = next;
+        }
+
+        /** The first instruction at or after {@code insn} that is not a label, line or frame. */
+        private static AbstractInsnNode real(AbstractInsnNode insn) {
+            while (insn != null && insn.getOpcode() < 0) {
+                insn = insn.getNext();
+            }
+            return insn;
+        }
+
+        /** The local {@code k} of an {@code ALOAD k} right before {@code exit}, or -1. */
+        private static int exitLocal(AbstractInsnNode exit) {
+            AbstractInsnNode p = exit.getPrevious();
+            while (p != null && p.getOpcode() < 0) {
+                p = p.getPrevious();
+            }
+            return p != null && p.getOpcode() == Opcodes.ALOAD ? ((VarInsnNode) p).var : -1;
+        }
+
+        /**
+         * The monitor local released by a handler of javac's shape ({@code ASTORE t; ALOAD k;
+         * MONITOREXIT; ALOAD t; ATHROW}), or -1 for any other handler.
+         */
+        private static int releasedLocal(LabelNode handler) {
+            AbstractInsnNode store = real(handler);
+            if (store == null || store.getOpcode() != Opcodes.ASTORE) {
+                return -1;
+            }
+            AbstractInsnNode load = real(store.getNext());
+            if (load == null || load.getOpcode() != Opcodes.ALOAD) {
+                return -1;
+            }
+            AbstractInsnNode exit = real(load.getNext());
+            if (exit == null || exit.getOpcode() != Opcodes.MONITOREXIT) {
+                return -1;
+            }
+            AbstractInsnNode reload = real(exit.getNext());
+            if (reload == null
+                    || reload.getOpcode() != Opcodes.ALOAD
+                    || ((VarInsnNode) reload).var != ((VarInsnNode) store).var) {
+                return -1;
+            }
+            AbstractInsnNode rethrow = real(reload.getNext());
+            if (rethrow == null || rethrow.getOpcode() != Opcodes.ATHROW) {
+                return -1;
+            }
+            return ((VarInsnNode) load).var;
+        }
+
+        /** Whether an instruction lies between {@code from} (inclusive) and {@code to}. */
+        private static boolean coversInstruction(AbstractInsnNode from, AbstractInsnNode to) {
+            for (AbstractInsnNode i = from; i != null && i != to; i = i.getNext()) {
+                if (i.getOpcode() >= 0) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        @Override
+        public void visitEnd() {
+            List<TryCatchBlockNode> adjusted = new ArrayList<>();
+            boolean changed = false;
+            for (TryCatchBlockNode entry : tryCatchBlocks) {
+                int k = entry.type == null ? releasedLocal(entry.handler) : -1;
+                if (k < 0) {
+                    adjusted.add(entry);
+                    continue;
+                }
+                if (instructions.indexOf(entry.start) >= instructions.indexOf(entry.end)) {
+                    // not a valid range: left as it is
+                    adjusted.add(entry);
+                    continue;
+                }
+                LabelNode start = entry.start;
+                for (AbstractInsnNode i = entry.start; i != null && i != entry.end; i = i.getNext()) {
+                    if (i.getOpcode() != Opcodes.MONITOREXIT || exitLocal(i) != k) {
+                        continue;
+                    }
+                    LabelNode before = new LabelNode();
+                    LabelNode after = new LabelNode();
+                    instructions.insertBefore(i, before);
+                    instructions.insert(i, after);
+                    if (coversInstruction(start, before)) {
+                        adjusted.add(new TryCatchBlockNode(start, before, entry.handler, null));
+                    }
+                    start = after;
+                    i = after;
+                    changed = true;
+                }
+                if (start == entry.start) {
+                    adjusted.add(entry);
+                } else if (coversInstruction(start, entry.end)) {
+                    adjusted.add(new TryCatchBlockNode(start, entry.end, entry.handler, null));
+                }
+            }
+            if (changed) {
+                tryCatchBlocks = adjusted;
+            }
+            accept(next);
         }
     }
 

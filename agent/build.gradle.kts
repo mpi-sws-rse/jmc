@@ -53,6 +53,7 @@ tasks.withType<Javadoc> {
 dependencies {
     implementation("org.ow2.asm:asm:9.8")
     implementation("org.ow2.asm:asm-util:9.8")
+    implementation("org.ow2.asm:asm-tree:9.8")
     implementation(project(":core"))
     implementation("org.apache.logging.log4j:log4j-api:2.25.5")
     implementation("org.apache.logging.log4j:log4j-api-kotlin:1.5.0")
