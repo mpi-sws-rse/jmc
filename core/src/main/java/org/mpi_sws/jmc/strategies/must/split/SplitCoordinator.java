@@ -1260,7 +1260,7 @@ public final class SplitCoordinator {
     private static Root runRoot(Config config, String fingerprintProgram) {
         Root root = new Root(config, fingerprintProgram);
         MustStrategy strategy = config.roles() == null
-                ? new MustStrategy(1L, "build/test-results/jmc-report")
+                ? MustStrategy.create(1L, "build/test-results/jmc-report")
                 : new MustStrategy(1L, "build/test-results/jmc-report", config.roles(), config.visibleRoles(),
                         config.payloadRoles());
         if (config.spec() != null) {

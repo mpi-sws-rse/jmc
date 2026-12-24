@@ -1,6 +1,5 @@
 package org.mpi_sws.jmc.strategies.must;
 
-import org.mpi_sws.jmc.strategies.ExecutionReportingStrategy;
 import org.mpi_sws.jmc.strategies.mp.MpFailureKind;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -149,7 +148,7 @@ import java.util.function.UnaryOperator;
  * lines and first miss ({@link Online}).
  */
 public class MustStrategy extends TrackActiveTasksStrategy
-        implements org.mpi_sws.jmc.strategies.mp.AssertionSummariser, ExecutionReportingStrategy {
+        implements org.mpi_sws.jmc.strategies.mp.AssertionSummariser {
 
     /** Whether a process's failed {@code JmcAssert.check} is summarised as its {@code err} status (off by default). */
     private boolean assertionsAsErr;
@@ -200,20 +199,9 @@ public class MustStrategy extends TrackActiveTasksStrategy
         return collided || assertionsAsErr && stable != null && asserted.containsKey(stable);
     }
 
-    /**
-     * Takes over an assertion failure of main in an iteration that ended at a collision, and drops it. Main was cut off
-     * there, so a check in its {@code finally} code may fail although it holds in every execution. The iteration is no
-     * execution of the program; a check that fails in an execution is reported in the iteration of that execution.
-     */
-    @Override
-    public boolean deferFailure(Throwable failure) {
+    /** Whether the current iteration ended at a collision. */
+    boolean endedAtCollision() {
         return collided;
-    }
-
-    /** The iterations that ran, those that ended at a collision included ({@link #iterations()}). */
-    @Override
-    public int exploredExecutions() {
-        return iterations;
     }
 
     /**
@@ -413,7 +401,7 @@ public class MustStrategy extends TrackActiveTasksStrategy
      * which is always on for them in this mode. Messages of every supported model (asyn, p2p, cd) may be used
      * together with shared memory; cd delivery orders sends by porf, which includes memory reads-from.
      */
-    private final boolean memory = Boolean.getBoolean("jmc.must.memory") || agentMemory;
+    private final boolean memory = memoryEnabled();
 
     /**
      * Test seam: when not {@code null}, every backward revisit whose guards pass is recorded here as the revisited
@@ -608,8 +596,25 @@ public class MustStrategy extends TrackActiveTasksStrategy
     private long segmentStartNotFound;
     private long segmentStartNoSig;
 
+    /** Whether a strategy built now searches with shared memory ({@link #memory}). */
+    private static boolean memoryEnabled() {
+        return Boolean.getBoolean("jmc.must.memory") || Boolean.getBoolean("jmc.agent.readValues");
+    }
+
     /**
-     * The factory's constructor: explores and counts, exports nothing.
+     * The strategy that explores and counts and exports nothing: with shared memory a {@link MemoryMustStrategy},
+     * which the checker asks about an assertion failure of main, without it a plain {@code MustStrategy}.
+     *
+     * @param seed unused (FIFO scheduling)
+     * @param reportPath unused
+     * @return the strategy
+     */
+    public static MustStrategy create(Long seed, String reportPath) {
+        return memoryEnabled() ? new MemoryMustStrategy(seed, reportPath) : new MustStrategy(seed, reportPath);
+    }
+
+    /**
+     * The plain constructor: explores and counts, exports nothing. A run of the checker takes {@link #create}.
      *
      * @param seed unused (FIFO scheduling); accepted for the factory's signature
      * @param reportPath unused; accepted for the factory's signature

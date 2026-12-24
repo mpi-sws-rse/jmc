@@ -168,7 +168,7 @@ public final class ItemDriver {
     public static Result run(Config config) {
         Control control = new Control(config);
         MustStrategy strategy = config.roles() == null
-                ? new MustStrategy(1L, "build/test-results/jmc-report")
+                ? MustStrategy.create(1L, "build/test-results/jmc-report")
                 : new MustStrategy(1L, "build/test-results/jmc-report", config.roles(), config.visibleRoles());
         strategy.setSplitControl(control);
         String failure = null;

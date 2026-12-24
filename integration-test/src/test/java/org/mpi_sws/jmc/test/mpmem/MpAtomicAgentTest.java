@@ -56,7 +56,7 @@ public class MpAtomicAgentTest {
     /** Runs a program, checks its number of graphs and that each was reported once. */
     private static MustStrategy graphs(int expected, String name, Runnable body) throws Exception {
         assertEquals("true", System.getProperty("jmc.agent.readValues"), "this class needs the agent's readValues");
-        MustStrategy s = new MustStrategy(1L, REPORT_PATH);
+        MustStrategy s = MustStrategy.create(1L, REPORT_PATH);
         new JmcModelChecker(new JmcCheckerConfiguration.Builder().strategyType("must").strategyConstructor(c -> s)
                 .numIterations(0).timeout(Duration.ofSeconds(120)).seed(1L).reportPath(REPORT_PATH).build())
                 .check(new JmcFunctionalTestTarget(name, () -> MpProcess.runMain(body)));

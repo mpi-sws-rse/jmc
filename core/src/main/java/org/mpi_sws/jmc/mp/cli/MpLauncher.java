@@ -531,7 +531,7 @@ public final class MpLauncher {
             }
         } else if (must) {
             // Counting mode: any Runnable, no roles, no shape rules; prints the graph counts.
-            mustStrategy = new MustStrategy(seed, reportPath);
+            mustStrategy = MustStrategy.create(seed, reportPath);
         } else if (namedCommand != null && strategy.equals("mp-random")) {
             // The factory's strategy, built here so that the named form can read its failure kind.
             sampler = new MpRandomSchedulingStrategy(seed, reportPath);
