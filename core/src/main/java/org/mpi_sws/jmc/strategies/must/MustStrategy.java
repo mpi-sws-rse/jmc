@@ -1,5 +1,6 @@
 package org.mpi_sws.jmc.strategies.must;
 
+import org.mpi_sws.jmc.strategies.ExecutionReportingStrategy;
 import org.mpi_sws.jmc.strategies.mp.MpFailureKind;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -199,8 +200,12 @@ public class MustStrategy extends TrackActiveTasksStrategy
         return collided || assertionsAsErr && stable != null && asserted.containsKey(stable);
     }
 
-    /** Whether the current iteration ended at a collision. */
-    boolean endedAtCollision() {
+    /**
+     * Whether the current iteration ended at a collision of two atomic operations: it is no execution of the program.
+     *
+     * @return whether it did
+     */
+    public boolean endedAtCollision() {
         return collided;
     }
 
@@ -614,7 +619,9 @@ public class MustStrategy extends TrackActiveTasksStrategy
     }
 
     /**
-     * The plain constructor: explores and counts, exports nothing. A run of the checker takes {@link #create}.
+     * The plain constructor: explores and counts, exports nothing. A run of the checker takes {@link #create}; with
+     * shared memory a strategy built here refuses atomic operations, unless its class is an
+     * {@link ExecutionReportingStrategy}.
      *
      * @param seed unused (FIFO scheduling); accepted for the factory's signature
      * @param reportPath unused; accepted for the factory's signature
@@ -1787,6 +1794,10 @@ public class MustStrategy extends TrackActiveTasksStrategy
         String x = locationOf(event, task, replaying(task) ? guideNode(task) : null);
         Object init = initialValue(event);
         Update update = updateOf(event);
+        if (update != null && rolesInSpawnOrder == null && !(this instanceof ExecutionReportingStrategy)) {
+            // After a collision the checker must ask the strategy about a failed check of main.
+            throw halt("an atomic operation needs the strategy built by MustStrategy.create");
+        }
         MpLabel.Read label = new MpLabel.Read(x, update != null);
         if (replaying(task)) {
             Graph.Node n = guideNode(task);

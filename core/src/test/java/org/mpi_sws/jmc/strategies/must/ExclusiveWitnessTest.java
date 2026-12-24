@@ -1,12 +1,14 @@
 package org.mpi_sws.jmc.strategies.must;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mpi_sws.jmc.api.mp.MpProcess;
+import org.mpi_sws.jmc.api.util.statements.JmcAssert;
 import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
 import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
 import org.mpi_sws.jmc.checker.JmcModelChecker;
@@ -69,15 +71,15 @@ class ExclusiveWitnessTest {
 
     /** Runs a witness and checks its graphs; returns the recorder. */
     private static SharedMemoryWitnessTest.Recorder holds(String name, int count) throws Exception {
+        return holds(name, count, SharedMemoryWitnessTest.PROGRAMS.get(name));
+    }
+
+    private static SharedMemoryWitnessTest.Recorder holds(String name, int count, Runnable body) throws Exception {
         List<String> lean = lean().get(name);
         assertEquals(count, lean.size(), name + ": the explorer's number of graphs");
         SharedMemoryWitnessTest.Recorder s = new SharedMemoryWitnessTest.Recorder();
         s.recordLean = true;
-        Runnable body = SharedMemoryWitnessTest.PROGRAMS.get(name);
-        new JmcModelChecker(new JmcCheckerConfiguration.Builder().strategyType("must").strategyConstructor(c -> s)
-                .numIterations(0).timeout(Duration.ofSeconds(120)).seed(1L)
-                .reportPath("build/test-results/exclusive-witness").build())
-                .check(new JmcFunctionalTestTarget(name, () -> MpProcess.runMain(body)));
+        check(s, name, body);
         System.out.println("EXCLWITNESS " + name + " graphs=" + s.leanSignatures.size() + " iterations="
                 + s.iterations() + " collisions=" + s.collisions() + " exhausted=" + s.exhausted());
         assertEquals(new TreeSet<>(lean), new TreeSet<>(s.leanSignatures), name);
@@ -88,6 +90,37 @@ class ExclusiveWitnessTest {
         assertTrue(s.exhausted(), name + ": not exhausted");
         assertEquals(List.of(), s.problems, name);
         return s;
+    }
+
+    private static void check(MustStrategy s, String name, Runnable body) throws Exception {
+        new JmcModelChecker(new JmcCheckerConfiguration.Builder().strategyType("must").strategyConstructor(c -> s)
+                .numIterations(0).timeout(Duration.ofSeconds(120)).seed(1L)
+                .reportPath("build/test-results/exclusive-witness").build())
+                .check(new JmcFunctionalTestTarget(name, () -> MpProcess.runMain(body)));
+    }
+
+    /** Main's check in {@code finally} fails only where a collision cut main off: that is no failure. */
+    @Test
+    void checkOfMainThatFailsOnlyAtACollision_isNoFailure() throws Exception {
+        Runnable xw1 = SharedMemoryWitnessTest.PROGRAMS.get("XW1");
+        SharedMemoryWitnessTest.Recorder s = holds("XW1", 2, () -> {
+            boolean done = false;
+            try {
+                xw1.run();
+                done = true;
+            } finally {
+                JmcAssert.check(done, "main did not complete");
+            }
+        });
+        assertTrue(s.collisions() > 0, "no iteration ended at a collision");
+    }
+
+    /** The checker cannot ask a strategy from the plain constructor about main's failed check, so it refuses. */
+    @Test
+    void atomicOperationOnAPlainStrategy_isRefused() {
+        Exception e = assertThrows(Exception.class, () -> check(new MustStrategy(1L, "build/test-results/exclusive-witness"),
+                "plain", SharedMemoryWitnessTest.PROGRAMS.get("XW1")));
+        assertTrue(e.getMessage().contains("MustStrategy.create"), e.getMessage());
     }
 
     @Test

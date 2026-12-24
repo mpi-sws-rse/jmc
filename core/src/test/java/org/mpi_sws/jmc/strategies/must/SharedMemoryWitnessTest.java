@@ -444,7 +444,7 @@ class SharedMemoryWitnessTest {
     // ---------------------------------------------------------------- the checked run
 
     /** A must strategy that records each finished graph's signature and checks it. */
-    static final class Recorder extends MustStrategy {
+    static final class Recorder extends MemoryMustStrategy {
         final List<String> signatures = new ArrayList<>();
         /**
          * Per finished graph, its signature in the Lean oracle's notation ({@link #leanSignature}), if

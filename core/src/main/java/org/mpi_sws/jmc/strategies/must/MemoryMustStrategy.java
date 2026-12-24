@@ -7,7 +7,7 @@ import org.mpi_sws.jmc.strategies.ExecutionReportingStrategy;
  * at a collision of two exclusive operations, and such an iteration is no execution of the program. The checker logs
  * one line more for a strategy of this kind, so a search without shared memory is a plain {@link MustStrategy}.
  */
-final class MemoryMustStrategy extends MustStrategy implements ExecutionReportingStrategy {
+class MemoryMustStrategy extends MustStrategy implements ExecutionReportingStrategy {
 
     MemoryMustStrategy(Long seed, String reportPath) {
         super(seed, reportPath);
