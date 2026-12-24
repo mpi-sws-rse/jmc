@@ -129,8 +129,12 @@ public class JmcModelChecker {
                             e.getMessage());
                 } catch (HaltExecutionException e) {
                     if (e.isReexecutionNeeded()) {
-                        // Since we are going to re-execute, do not count this iteration
-                        numIterations++;
+                        // Since we are going to re-execute, do not count this iteration.
+                        // Without an iteration budget (0) there is nothing to raise: raising
+                        // it would set a budget of one iteration and end the checking here.
+                        if (numIterations > 0) {
+                            numIterations++;
+                        }
                     } else {
                         // Not a successful iteration: without this, the finally block below
                         // would throw HaltCheckerException.ok() on the last iteration and
