@@ -101,10 +101,11 @@ import java.util.function.Predicate;
  * in id order is processed (a parked receive with a message counts): the proved search's first usable event in
  * thread order after the graph. Guide events are processed when raised.
  *
- * <p><b>Shared memory</b> (stage 1: sequential consistency, asyn messages). A read gets the latest write of its
- * location in coherence order (or the initial value) and pushes its other sources; a write goes last in coherence,
- * pushes its other positions and revisits the reads of its location not porf-before it, as a send revisits
- * receives (one revisit per position of the write in the kept graph). Memory reads-from is in porf.
+ * <p><b>Shared memory</b> (sequential consistency, with asyn, p2p and cd messages). A read gets the latest write of
+ * its location in coherence order (or the initial value) and pushes its other sources; a write goes last in
+ * coherence, pushes its other positions and revisits the reads of its location not porf-before it, as a send revisits
+ * receives (one revisit per position of the write in the kept graph). Memory reads-from is in porf, so it orders cd
+ * delivery as message reads-from does; p2p order is the sender's program order, which memory does not change.
  *
  * <p><b>At the end of an iteration</b> without a recorded error, the graph's {@code GraphCanon} is
  * counted (complete and blocked separately; under a split control it is only handed to the control, which
@@ -379,7 +380,8 @@ public class MustStrategy extends TrackActiveTasksStrategy
      * value of the write it reads (or the initial value of its location). Without it, reads and writes are not events
      * (the ownership check, if on, still refuses objects reached by two processes). Static fields, fields of JMC's
      * API classes (atomics), program fields without {@link #agentMemory}, and locks stay under the ownership check,
-     * which is always on for them in this mode; messages may only use {@code asyn} together with shared memory.
+     * which is always on for them in this mode. Messages of every supported model (asyn, p2p, cd) may be used
+     * together with shared memory; cd delivery orders sends by porf, which includes memory reads-from.
      */
     private final boolean memory = Boolean.getBoolean("jmc.must.memory") || agentMemory;
 
@@ -1505,29 +1507,6 @@ public class MustStrategy extends TrackActiveTasksStrategy
         }
     }
 
-    /**
-     * Shared memory is supported with {@code asyn} messages only (p2p and cd with memory are a later stage): a p2p
-     * or cd send or receive in a graph with a read or a write is refused.
-     */
-    private void refuseOrderedWithMemory(long task, CommunicationModel model) throws HaltExecutionException {
-        if (memory && model != CommunicationModel.ASYN && graph.hasMemory()) {
-            throw halt("process " + processName(task) + " uses model " + model + " in an execution with shared"
-                    + " memory; must supports shared memory with asyn messages only");
-        }
-    }
-
-    /** Whether the graph holds a p2p or cd send or receive. */
-    private boolean hasOrderedMessages() {
-        for (Graph.Node n : graph.nodesByStamp()) {
-            CommunicationModel m = n.label instanceof MpLabel.Send sl ? sl.model()
-                    : n.label instanceof MpLabel.Recv rl ? rl.model() : null;
-            if (m != null && m != CommunicationModel.ASYN) {
-                return true;
-            }
-        }
-        return false;
-    }
-
     // ---------------------------------------------------------------- shared memory
 
     /**
@@ -1692,10 +1671,6 @@ public class MustStrategy extends TrackActiveTasksStrategy
     private void onRead(long task, JmcRuntimeEvent event) throws HaltExecutionException {
         String x = locationOf(event, task, replaying(task) ? guideNode(task) : null);
         Object init = initialValue(event);
-        if (hasOrderedMessages()) {
-            throw halt("process " + processName(task) + " reads " + x + " in an execution with p2p or cd messages;"
-                    + " must supports shared memory with asyn messages only");
-        }
         if (replaying(task)) {
             Graph.Node n = guideNode(task);
             if (!(n.label instanceof MpLabel.Read r) || !r.location().equals(x)) {
@@ -1760,10 +1735,6 @@ public class MustStrategy extends TrackActiveTasksStrategy
         Map<String, Object> ps = event.getParams();
         Object value = ps == null ? null : ps.containsKey("value") ? ps.get("value") : ps.get("newValue");
         MpLabel.Write label = new MpLabel.Write(x, MpLabel.Write.render(value));
-        if (hasOrderedMessages()) {
-            throw halt("process " + processName(task) + " writes " + x + " in an execution with p2p or cd messages;"
-                    + " must supports shared memory with asyn messages only");
-        }
         if (replaying(task)) {
             Graph.Node n = guideNode(task);
             if (!n.label.equals(label)) {
@@ -1901,7 +1872,6 @@ public class MustStrategy extends TrackActiveTasksStrategy
         }
         checkAnnotation(task, annotation);
         refuseUnsupported(task, model);
-        refuseOrderedWithMemory(task, model);
         Tid dstStable = stableTid(dst);
         MpMessage stored = (MpMessage) normalize(value);
         if (replaying(task)) {
@@ -1985,10 +1955,6 @@ public class MustStrategy extends TrackActiveTasksStrategy
         }
         checkAnnotation(task, annotation);
         refuseUnsupported(task, model);
-        if (!assumeTasks.contains(task)) {
-            // A failed assume is not a message event (its receive accepts nothing); any other receive is.
-            refuseOrderedWithMemory(task, model);
-        }
         if (replaying(task)) {
             Graph.Node n = guideNode(task);
             if (!(n.label instanceof MpLabel.Recv r) || r.model() != model || r.blocking() != blocking) {
@@ -2320,7 +2286,58 @@ public class MustStrategy extends TrackActiveTasksStrategy
         }
         MpLabel.Recv r = (MpLabel.Recv) e.label;
         List<EventKey> options = deliverable(graph, e.key.tid(), r.model(), guardOf(e), previous, e.key);
+        if (memory && graph.hasMemory()) {
+            return e.rf != null && e.rf.equals(consistentTie(graph, e, previous, options));
+        }
         return !options.isEmpty() && options.get(0).equals(e.rf);
+    }
+
+    /**
+     * The tie of a blocking receive {@code e} among the {@code previous} events with shared memory: the least of
+     * {@code options} whose reading by {@code e} gives a consistent graph of {@code previous} (the proved search's tie,
+     * least selection over the sends that give a consistent graph), or {@code null} if none does. If an event of
+     * {@code previous} other than {@code e} reads from, or is spawned or joined after, an event outside
+     * {@code previous} (a read whose write was inserted later), that graph is not well formed and no option
+     * qualifies; this is tested first so that {@link Graph#restrictTo} is only given a set that keeps every porf
+     * ancestor of its events, as its contract requires (the consistency check would also refuse the read without a
+     * source). Graphs without memory keep the least option unfiltered ({@link #revisitCondition}), so that runs
+     * without memory events explore as before.
+     *
+     * @param g the graph
+     * @param e the blocking receive
+     * @param previous the events inserted no later than {@code e} or porf-before the revisiting event
+     * @param options the deliverable sends of {@code e} within {@code previous}, in order
+     * @return the tie, or {@code null} (also when {@code e}'s current source is outside {@code previous}: then it is
+     *     no option, and {@code e}'s prefix runs through an event the restriction drops)
+     */
+    static EventKey consistentTie(Graph g, Graph.Node e, Set<EventKey> previous, List<EventKey> options) {
+        if (e.rf == null || !previous.contains(e.rf)) {
+            // Its source (moved by an earlier revisit, with a later stamp) is not among the options, so it is not the
+            // tie; the restriction would also keep e's prefix through that source.
+            return null;
+        }
+        for (Graph.Node x : g.nodesByStamp()) {
+            if (!previous.contains(x.key) || x.key.equals(e.key)) {
+                continue;
+            }
+            if (x.rf != null && !previous.contains(x.rf)) {
+                return null;
+            }
+            for (EventKey h : x.hbIn) {
+                if (!previous.contains(h)) {
+                    return null;
+                }
+            }
+        }
+        Graph ctx = g.restrictTo(previous);
+        for (EventKey o : options) {
+            Graph c = ctx.copy();
+            c.setRf(e.key, o);
+            if (consistent(c)) {
+                return o;
+            }
+        }
+        return null;
     }
 
     // ---------------------------------------------------------------- scheduling
