@@ -372,5 +372,12 @@ public class JmcRuntimeEvent {
          * other ignores the event.
          */
         MP_ASSERT_FAILED_EVENT,
+        /**
+         * A process declared its state ({@code MpProcess.checkpoint}). Parameter: {@code state}, the declared state
+         * in a {@code org.mpi_sws.jmc.strategies.mp.DeclaredState}, so that formatting the event does not call the
+         * state's {@code toString}. Reported without a yield, and only to a strategy that implements
+         * {@code org.mpi_sws.jmc.strategies.mp.CheckpointAware} and uses checkpoints; the strategy returns no answer.
+         */
+        MP_CHECKPOINT_EVENT,
     }
 }

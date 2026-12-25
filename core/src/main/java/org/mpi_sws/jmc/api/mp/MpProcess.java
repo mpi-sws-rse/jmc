@@ -7,6 +7,8 @@ import org.mpi_sws.jmc.runtime.HaltExecutionException;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
 import org.mpi_sws.jmc.runtime.scheduling.MpFaultValue;
+import org.mpi_sws.jmc.strategies.mp.CheckpointAware;
+import org.mpi_sws.jmc.strategies.mp.DeclaredState;
 
 import java.util.Objects;
 import java.util.function.Predicate;
@@ -158,6 +160,50 @@ public final class MpProcess {
             throw HaltExecutionException.error(f.message());
         }
         throw new IllegalStateException("an assume(false) was answered");
+    }
+
+    /**
+     * Declares the state of the calling process. From this call on, the events, the later declarations and the end of
+     * the process are a function of its identity, of {@code state} and of its future answers (messages received,
+     * choices). The same holds for the behaviour of every process it starts later.
+     * The declaration is not checked; a wrong one can hide errors. Two values that JMC identifies must be
+     * indistinguishable to the program. {@code state} must be immutable, finite and acyclic; {@code null} is allowed.
+     * Its {@code equals} and {@code hashCode} must terminate and must not call the JMC API.
+     * It must not be called inside a receive guard.
+     *
+     * <p>{@code state} must have value equality. JMC compares {@code null}, records, collections, maps, optionals and
+     * arrays by their structure, and any other object, also one inside these, by its own {@code equals}; so the class
+     * of such an object must be an enum or define {@code equals} and {@code hashCode} by value, as {@code String} and
+     * the primitive wrappers do. An object that inherits them from {@link Object} is compared by identity: if it is
+     * changed and declared again, the two different states are taken as equal, which can hide errors without any
+     * report; if a new object is made for each declaration, equal states are taken as different.
+     *
+     * <p>Not an event of the execution. No effect under a strategy that does not use checkpoints, or when no run is
+     * active. If a strategy that uses checkpoints cannot make a key of the state, the call returns normally and the run
+     * does not end with a success verdict.
+     *
+     * @param state the declared state
+     * @throws HaltExecutionException if such a strategy finds that it is called inside a receive guard or while a key
+     *     is computed
+     */
+    public static void checkpoint(Object state) {
+        if (!(JmcRuntime.strategy() instanceof CheckpointAware c) || !c.usesCheckpoints()) {
+            return;
+        }
+        // Before any task lookup: a guard may run on the scheduler thread, where there is no current task.
+        if (c.refuseCallInEvaluation()) {
+            throw HaltExecutionException.error("checkpoint inside a guard");
+        }
+        MpThread.exitIfStale();
+        JmcRuntimeEvent event =
+                new JmcRuntimeEvent.Builder()
+                        .type(JmcRuntimeEvent.Type.MP_CHECKPOINT_EVENT)
+                        .taskId(JmcRuntime.currentTask())
+                        .param("state", new DeclaredState(state))
+                        .build();
+        // No yield: a declaration is not a scheduling point.
+        JmcRuntime.updateEvent(event);
+        MpThread.exitIfStale();
     }
 
     /**
