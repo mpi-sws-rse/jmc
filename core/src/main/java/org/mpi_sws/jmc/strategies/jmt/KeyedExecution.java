@@ -1,5 +1,7 @@
 package org.mpi_sws.jmc.strategies.jmt;
 
+import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -168,21 +170,47 @@ final class KeyedExecution {
         return out;
     }
 
-    /** Whether two values written or read in one run are the same value. */
+    /**
+     * Whether two values written or read in one run are the same value. Only two plain values
+     * are compared by their content: {@code equals} of any other object can be code of the
+     * program.
+     */
     static boolean sameValue(Object a, Object b) {
-        return isPlainValue(a) || isPlainValue(b) ? Objects.equals(a, b) : a == b;
+        return isPlainValue(a) && isPlainValue(b) ? Objects.equals(a, b) : a == b;
     }
 
     /**
-     * Whether a value is {@code null}, a boxed primitive or a string: a value that means the
-     * same in every run. Other objects belong to the run that created them.
+     * Whether a value is {@code null}, a boxed primitive, a string, a {@code BigInteger} or a
+     * {@code BigDecimal}: an immutable value of the JDK, which the strategy compares with
+     * {@code equals} and names by its class and text, the same in every run. Every other object
+     * is named by the run that mentions it.
+     *
+     * <p>The class of the value is exactly one of the classes named here, not a class that
+     * extends {@code Number}, {@code BigInteger} or {@code BigDecimal}: for a class of the
+     * program, {@code equals} and the text are code of the program, which can read fields and
+     * take locks and must not run inside the strategy. A number of such a class is an object
+     * like any other.
+     *
+     * <p>A program that tells two equal plain values apart with {@code ==} is not followed in
+     * that: a read whose value the strategy chooses can be given an equal object of another
+     * run.
      */
     static boolean isPlainValue(Object value) {
-        return value == null
-                || value instanceof Number
-                || value instanceof Boolean
-                || value instanceof Character
-                || value instanceof String;
+        if (value == null) {
+            return true;
+        }
+        Class<?> type = value.getClass();
+        return type == Integer.class
+                || type == Long.class
+                || type == Boolean.class
+                || type == String.class
+                || type == Character.class
+                || type == Short.class
+                || type == Byte.class
+                || type == Double.class
+                || type == Float.class
+                || type == BigInteger.class
+                || type == BigDecimal.class;
     }
 
     Throwable failure() {
