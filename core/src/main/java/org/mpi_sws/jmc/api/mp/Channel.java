@@ -33,14 +33,24 @@ import java.util.function.Predicate;
  * <p><b>The predicate is evaluated by the strategy, not here.</b> Filtering candidates in this
  * class would collapse the choice to a single candidate, but which send a receive reads is the
  * strategy's choice. The predicate must be pure and deterministic: the strategy may evaluate it
- * many times, against many candidates, and again in a re-execution. It is evaluated
+ * many times, against many candidates, and again in a re-execution. So it must terminate, and no later action of a
+ * process may depend on whether, when, how often, in which order or on which thread it was evaluated. It is evaluated
  * <em>inside the strategy</em>, on the thread of the requester or of a later sender, so it must
- * read only its argument and captured locals or final fields: a guard that touches instrumented
+ * read only its argument and captured values that do not change any more: a guard that touches instrumented
  * shared state or calls any JMC API re-enters the runtime from inside the strategy, which may
  * detect it and fail the run. The safe idioms are record accessors on the message and constants
  * captured at the receive site.
  *
- * <p><b>A guard depends only on the message and its captured values, and never calls the
+ * <p><b>The guard of a receive is a function of the message alone</b>, for fixed captured values. Guards may be
+ * retained and reevaluated after their receive returns and across reexecution. Their captured inputs must remain
+ * unchanged. Without this premise, executions may be missed even when no diagnostic is reported. A failure may also be
+ * reported that no execution of the program has, so either verdict of a check can be wrong. For example, a guard
+ * {@code m -> !seen.contains(id(m))} over a set {@code seen} that the process adds to later breaks the premise.
+ * Capture a copy instead: {@code Set<Integer> before = Set.copyOf(seen)}. Not every Java predicate is a legal guard,
+ * and a strategy that evaluates guards again detects some violations only: passing its checks does not establish
+ * purity or stable captures.
+ *
+ * <p><b>A guard depends only on the message and its captured, unchanging values, and never calls the
  * runtime</b> (not even {@link MpProcess#self()}; capture the id at the receive site instead).
  * Under the {@code must} strategy a guard may run on the scheduler's own thread, where there is no
  * current task: a runtime call there throws. Must reports a guard that throws there, for whatever

@@ -9,6 +9,7 @@ import org.mpi_sws.jmc.mp.state.ValueKey;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -32,10 +33,15 @@ import java.util.Objects;
  * sends, receives and choices of one model, asyn or p2p, have a key; every event of the set is checked for this, also
  * those before an anchor.
  *
- * <p><b>Not for a verdict yet.</b> The labels of the graphs that {@link MustStrategy} builds hold normalised messages,
- * whose {@code Tid}s have lost their roles. Two messages that the program can tell apart by a role then have one key,
- * and {@link #isCutoff} can be wrongly true. Until the strategy stores the program's own messages, no verdict may rest
- * on these keys.
+ * <p><b>Not for a verdict yet.</b> With the cutoff mode off, the labels of the graphs that {@link MustStrategy} builds
+ * hold normalised messages, whose {@code Tid}s have lost their roles. Two messages that the program can tell apart by a
+ * role then have one key, and {@link #isCutoff} can be wrongly true. In the cutoff mode the labels hold the program's
+ * own messages, but a key is computed in debug checks only.
+ *
+ * <p><b>Computing and installing are separate</b> (DESIGN-A 4.8 (9)), since a computation runs {@code equals} and
+ * {@code hashCode} of the program and may only return a value. The order for an event {@code e} is: {@link #validate},
+ * which runs no program code; {@link #messageKeys}, then {@link #install}; {@link #test}, then {@link
+ * CutoffTest#install}. The other methods do all of it at once, for use outside a cutoff run.
  */
 final class PrefixKey {
 
@@ -110,13 +116,44 @@ final class PrefixKey {
      * @param mode which declarations count
      * @return the key, or {@link #UNKNOWN} if a declaration it needs is unknown
      * @throws IllegalArgumentException if the set names an event the graph does not have, or holds, before or after an
-     *     anchor, an event without a key (another kind, another or a second model, a receive without an answer); this
-     *     goes before {@link #UNKNOWN}
+     *     anchor, an event without a key (another kind, another or a second model, a receive without an answer,
+     *     a blocking receive that reads ⊥); this goes before {@link #UNKNOWN}
      */
     static PrefixKey of(Graph g, int[] cut, KeyMode mode) {
         if (Graph.CHECK) {
             g.checkClosed(cut);
         }
+        checkEvents(g, cut);
+        install(messageKeys(g, cut));
+        return compute(g, cut, mode);
+    }
+
+    /**
+     * The key of {@code [e]}, the event and its porf prefix. A known key is kept at the event
+     * ({@link Graph.Node#prefixKey}); an unknown one is not.
+     *
+     * @param g the graph
+     * @param e an event of {@code g}
+     * @param mode which declarations count
+     * @return the key, or {@link #UNKNOWN}
+     * @throws IllegalArgumentException as {@link #of(Graph, int[], KeyMode)}
+     */
+    static PrefixKey of(Graph g, Graph.Node e, KeyMode mode) {
+        PrefixKey k = kept(g, e, mode);
+        if (k == null) {
+            k = of(g, Graph.cutOf(e), mode);
+            if (!k.isUnknown()) {
+                e.prefixKey = k;
+            }
+        }
+        return k;
+    }
+
+    /**
+     * The key of the empty set or of the set of an event, as {@link #of(Graph, int[], KeyMode)}, but changes nothing:
+     * the keys of the set's messages must be installed ({@link #install}).
+     */
+    static PrefixKey compute(Graph g, int[] cut, KeyMode mode) {
         CommunicationModel model = checkEvents(g, cut);
         Map<Long, LocalKey> locals = new HashMap<>();
         Map<Long, LocalKey> events = new HashMap<>();
@@ -151,27 +188,68 @@ final class PrefixKey {
         return new PrefixKey(mode, locals, events, pending(g, cut, model));
     }
 
+    /** The key kept at an event, if it is one of this mode for this graph; else {@code null}. */
+    private static PrefixKey kept(Graph g, Graph.Node e, KeyMode mode) {
+        PrefixKey k = e.prefixKey;
+        // A DECLARED key names every process, so one made before a process was added does not count.
+        return k != null && k.mode == mode && (mode == KeyMode.RAW || k.locals.keySet().equals(g.processes()))
+                ? k : null;
+    }
+
     /**
-     * The key of {@code [e]}, the event and its porf prefix. A known key is kept at the event
-     * ({@link Graph.Node#prefixKey}); an unknown one is not.
+     * Checks that {@code [e]} can have a key (DESIGN-A 4.8 (9)): every event has a kind, a model and an answer that a
+     * key can have, and no blocking receive reads ⊥; sources, readers and clocks are right, so that {@code [e]} and
+     * the prefixes of its events are porf-closed ({@link Graph#defect}); the declaration of every initial
+     * segment, also of a process without events, and of every segment after an event of the set is known. Looks at the
+     * strategy's own data only and calls no program code, so it belongs outside an evaluation. After it, the
+     * computation of the key of {@code [e]} and of its witnesses, which are prefixes of {@code [e]}, cannot fail for
+     * one of these reasons.
      *
      * @param g the graph
      * @param e an event of {@code g}
-     * @param mode which declarations count
-     * @return the key, or {@link #UNKNOWN}
-     * @throws IllegalArgumentException as {@link #of(Graph, int[], KeyMode)}
+     * @throws IllegalArgumentException as {@link #of(Graph, int[], KeyMode)}, or if the structure of the set is wrong
+     * @throws UnknownKeyException if a declaration is unknown
      */
-    static PrefixKey of(Graph g, Graph.Node e, KeyMode mode) {
-        PrefixKey k = e.prefixKey;
-        // A DECLARED key names every process, so one made before a process was added does not count.
-        if (k != null && k.mode == mode && (mode == KeyMode.RAW || k.locals.keySet().equals(g.processes()))) {
-            return k;
+    static void validate(Graph g, Graph.Node e) {
+        int[] cut = Graph.cutOf(e);
+        checkEvents(g, cut);
+        String defect = g.defect(cut);
+        if (defect != null) {
+            throw new IllegalArgumentException("no key for " + e.key + ": " + defect);
         }
-        k = of(g, Graph.cutOf(e), mode);
-        if (!k.isUnknown()) {
-            e.prefixKey = k;
+        for (long p : g.processes()) {
+            if (g.initial(p) == Declaration.UNKNOWN) {
+                throw new UnknownKeyException("the initial declaration of task " + p + " is unknown");
+            }
+            for (Graph.Node n : g.task(p).subList(0, g.eventsIn(cut, p))) {
+                if (n.after == Declaration.UNKNOWN) {
+                    throw new UnknownKeyException("the declaration after " + n.key + " is unknown");
+                }
+            }
         }
-        return k;
+    }
+
+    /**
+     * Computes the keys of the messages of the set that have none yet; changes nothing (DESIGN-A 4.8 (9), helper 2).
+     * A porf-closed set has the sources of its receives, and all events of the witnesses.
+     *
+     * @return the keys by send, for {@link #install}
+     */
+    static Map<Graph.Node, ValueKey> messageKeys(Graph g, int[] cut) {
+        Map<Graph.Node, ValueKey> keys = new IdentityHashMap<>();
+        for (long p : g.processes()) {
+            for (Graph.Node n : g.task(p).subList(0, g.eventsIn(cut, p))) {
+                if (n.label instanceof MpLabel.Send s && n.messageKey() == null) {
+                    keys.put(n, ValueKey.of(s.value()));
+                }
+            }
+        }
+        return keys;
+    }
+
+    /** Stores computed message keys at their sends; calls no program code. */
+    static void install(Map<Graph.Node, ValueKey> messageKeys) {
+        messageKeys.forEach(Graph.Node::installMessageKey);
     }
 
     /**
@@ -201,18 +279,91 @@ final class PrefixKey {
      * @throws IllegalArgumentException as {@link #of(Graph, int[], KeyMode)}
      */
     static boolean isCutoff(Graph g, Graph.Node e, KeyMode mode) {
-        PrefixKey k = known(of(g, e, mode), e);
+        int[] cut = Graph.cutOf(e);
+        if (Graph.CHECK) {
+            g.checkClosed(cut);
+        }
+        checkEvents(g, cut);
+        install(messageKeys(g, cut));
+        CutoffTest t = test(g, e, mode);
+        t.install();
+        if (t.inconsistent() != null) {
+            throw t.inconsistent();
+        }
+        return t.cutoff();
+    }
+
+    /**
+     * The result of a cutoff test that has changed nothing.
+     *
+     * @param cutoff whether the event is a cutoff; {@code false} if {@code inconsistent} is given
+     * @param inconsistent the evidence of a wrong declaration, returned as a value since it is neither a failure of
+     *     the program's {@code equals} nor a defect of the strategy; {@code null} for none
+     * @param keys the keys computed, by event
+     */
+    record CutoffTest(boolean cutoff, InconsistentDeclarationException inconsistent,
+                      Map<Graph.Node, PrefixKey> keys) {
+
+        /** Stores the keys at their events; calls no program code. */
+        void install() {
+            keys.forEach((n, k) -> n.prefixKey = k);
+        }
+    }
+
+    /**
+     * {@link #isCutoff} as a computation that changes nothing (DESIGN-A 4.8 (9), helper 1): the keys it makes, also
+     * those of the witnesses, are returned. The keys of the messages of {@code [e]} must be installed.
+     *
+     * @throws UnknownKeyException as {@link #isCutoff}; not after {@link #validate}
+     * @throws IllegalArgumentException as {@link #isCutoff}; not after {@link #validate}
+     */
+    static CutoffTest test(Graph g, Graph.Node e, KeyMode mode) {
+        Map<Graph.Node, PrefixKey> made = new IdentityHashMap<>();
+        try {
+            return new CutoffTest(matchesAWitness(g, e, mode, made), null, made);
+        } catch (InconsistentDeclarationException x) {
+            return new CutoffTest(false, x, made);
+        }
+    }
+
+    private static boolean matchesAWitness(Graph g, Graph.Node e, KeyMode mode, Map<Graph.Node, PrefixKey> made) {
+        PrefixKey k = known(keyOf(g, e, mode, made), e);
         // Every witness is looked at, also after a match, so that an unknown or inconsistent one is always reported.
-        boolean cutoff = k.matches(known(initial(g, mode), e), e);
+        boolean cutoff = k.matches(known(compute(g, EMPTY_CUT, mode), e), e);
         for (int s = 0; s < e.clock.length; s++) {
             if (e.clock[s] < 0) {
                 continue;
             }
             for (Graph.Node w : g.task(e.slots.tid(s)).subList(0, e.clock[s] + 1)) {
-                cutoff |= k.matches(known(of(g, w, mode), e), e);
+                cutoff |= k.matches(known(keyOf(g, w, mode, made), e), e);
             }
         }
         return cutoff;
+    }
+
+    /** The key of an event's prefix, kept or made now; a new one goes to {@code made} and not to the event. */
+    private static PrefixKey keyOf(Graph g, Graph.Node e, KeyMode mode, Map<Graph.Node, PrefixKey> made) {
+        PrefixKey k = kept(g, e, mode);
+        if (k == null) {
+            k = compute(g, Graph.cutOf(e), mode);
+            if (!k.isUnknown()) {
+                made.put(e, k);
+            }
+        }
+        return k;
+    }
+
+    /**
+     * Whether the key kept at an event, if there is one, is the key computed anew (O8 of DESIGN-A 7, debug checks).
+     * Changes nothing; the keys of the messages of {@code [e]} must be installed.
+     */
+    static boolean keptIsRight(Graph g, Graph.Node e) {
+        PrefixKey k = e.prefixKey;
+        if (k == null || kept(g, e, k.mode) == null) {
+            return true;
+        }
+        PrefixKey anew = compute(g, Graph.cutOf(e), k.mode);
+        return k.equals(anew) && k.sameActions(anew);
     }
 
     private static PrefixKey known(PrefixKey k, Graph.Node e) {
@@ -249,7 +400,16 @@ final class PrefixKey {
         if (n.label instanceof MpLabel.Nondet nd) {
             return nd.chosen();
         }
-        return n.isRecv() && n.rf != null ? g.node(n.rf).messageKey() : BOTTOM;
+        return n.isRecv() && n.rf != null ? messageKey(g.node(n.rf)) : BOTTOM;
+    }
+
+    /** The installed key of a send's message. */
+    private static ValueKey messageKey(Graph.Node send) {
+        ValueKey k = send.messageKey();
+        if (k == null) {
+            throw new IllegalStateException("the message of " + send.key + " has no key yet");
+        }
+        return k;
     }
 
     /**
@@ -258,14 +418,14 @@ final class PrefixKey {
      */
     private static TraceEvent event(Graph g, Graph.Node n) {
         if (n.label instanceof MpLabel.Send s) {
-            return TraceEvent.send(s.model(), s.dst().raw(), n.messageKey(), n.key.idx());
+            return TraceEvent.send(s.model(), s.dst().raw(), messageKey(n), n.key.idx());
         }
         if (n.label instanceof MpLabel.Nondet nd) {
             return TraceEvent.chose(nd.optionCount(), nd.chosen());
         }
         if (n.label instanceof MpLabel.Recv r) {
             if (n.rf != null) {
-                return TraceEvent.recv(r.model(), r.blocking(), g.node(n.rf).messageKey(), n.rf.tid(), n.rf.idx());
+                return TraceEvent.recv(r.model(), r.blocking(), messageKey(g.node(n.rf)), n.rf.tid(), n.rf.idx());
             }
             if (n.bottom) {
                 return TraceEvent.recvBottom(r.model());
@@ -300,6 +460,9 @@ final class PrefixKey {
                     if (n.rf == null && !n.bottom) {
                         throw new IllegalArgumentException("no key for " + n.key + ": a receive without an answer");
                     }
+                    if (n.bottom && r.blocking()) {
+                        throw new IllegalArgumentException("no key for " + n.key + ": a blocking receive reads ⊥");
+                    }
                 } else {
                     throw new IllegalArgumentException("no key for " + n.key + ": not a send, receive or choice");
                 }
@@ -320,7 +483,7 @@ final class PrefixKey {
         for (long p : g.processes()) {
             for (Graph.Node n : g.task(p).subList(0, g.eventsIn(cut, p))) {
                 if (n.label instanceof MpLabel.Send s && !g.readIn(cut, n.key)) {
-                    Message msg = new Message(s.dst().raw(), n.messageKey());
+                    Message msg = new Message(s.dst().raw(), messageKey(n));
                     if (model == CommunicationModel.P2P) {
                         sequences.computeIfAbsent(p, t -> new ArrayList<>()).add(msg);
                     } else {

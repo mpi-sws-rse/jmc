@@ -52,6 +52,13 @@ public record Verdict(Kind kind, Reason reason, long process, String failureClas
         REFUSED,
         /** Program code that the strategy evaluates threw or called JMC. */
         EVALUATION,
+        /**
+         * A process did not do in a re-execution what it did before, or a guard rejects a message it accepted before:
+         * the process is not a function of its answers, or the guard not one of the message.
+         */
+        DRIFT,
+        /** Two states of the program that a cutoff test must take for equal have different next actions. */
+        DECLARATION,
         /** The strategy or the checker did something unexpected. */
         ENGINE,
         /** The check ended, but not every condition of {@link CutoffRun.Certificate} holds. */

@@ -59,6 +59,25 @@ final class SegmentDeclarations {
         return g.setAfter(last, d);
     }
 
+    /**
+     * Records a declaration whose key was computed before; calls no program code. In the cutoff mode this and {@link
+     * #running}, {@link #end} stand for {@link #declare} and {@link #complete}, so that the test of the verdict comes
+     * between a computation or comparison and the change (DESIGN-A 4.8 (9), helper 3).
+     */
+    void declared(long task, Declaration d) {
+        current.put(task, d);
+    }
+
+    /** The result that the running segment of a process has if it ends now; it is not removed. */
+    Declaration running(long task) {
+        return current.getOrDefault(task, Declaration.NONE);
+    }
+
+    /** Ends the running segment of a process, whose result was taken by {@link #running}. */
+    void end(long task) {
+        current.remove(task);
+    }
+
     /** Ends the running segment of a process by a failure: its result stays unknown. */
     void fail(long task) {
         current.remove(task);

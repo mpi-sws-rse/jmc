@@ -183,7 +183,8 @@ public final class MpProcess {
      * choices). The same holds for the behaviour of every process it starts later.
      * The declaration is not checked; a wrong one can hide errors. Two values that JMC identifies must be
      * indistinguishable to the program. {@code state} must be immutable, finite and acyclic; {@code null} is allowed.
-     * Its {@code equals} and {@code hashCode} must terminate and must not call the JMC API.
+     * All methods that JMC calls on it ({@code equals}, {@code hashCode}, traversal of a container) must terminate,
+     * must have no effect that the program can observe, must be deterministic, and must not call the JMC API.
      * It must not be called inside a receive guard.
      *
      * <p>{@code state} must have value equality. JMC compares {@code null}, records, collections, maps, optionals and

@@ -28,12 +28,14 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.LockSupport;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 
 /**
  * The strategy that the runtime sees in a {@link CutoffRun}. It holds the lifecycle of the run (the verdict, the
  * phases, the gate, the processes and their threads, the answers given to them) and asks an <em>engine</em>, another
- * strategy, which process goes on with which answer. Prototype: there is no engine for {@code must} yet.
+ * strategy, which process goes on with which answer. The engine for {@code must} is {@link MustStrategy}, made by its
+ * constructor for this mode; the contract between the two is DESIGN-A 4.8.
  *
  * <p><b>What an engine must do.</b> It is entered only through an open gate and if nothing was latched just before.
  * The caller of the run can latch at any time (a time limit), so also while the engine is inside, or between its choice
@@ -44,7 +46,9 @@ import java.util.function.UnaryOperator;
  *       #itemTaken} as soon as it is off the worklist; {@link #itemDropped} if it needs no iteration; if there is
  *       none, {@code throw control.exhausted()}. The first iteration is the root item, noted here.
  *   <li>{@code updateEvent}: it gets main's start, creations, starts, requests, checkpoints and the ends of processes.
- *       The program's guards are to be tested by {@link #holds}.
+ *       The program's guards are to be tested by {@link #holds}, and all other code of the program is to be run by
+ *       {@link #evaluate}; after each, {@link #latched} is to be tested before the value is used.
+ *   <li>{@code confirmFailure}, for a {@link CutoffEngine}: asked before a failure of the program becomes the verdict.
  *   <li>{@code nextTask}: asked only after the initialiser has returned. It returns a process with an open request, or
  *       one at its start, with the answer; or {@code SchedulingChoice.blockTask(1L)} to end the iteration, only if
  *       every process stands at a request or has ended. It never resumes task 1 and never returns {@code null}.
@@ -260,6 +264,44 @@ final class RunControl implements SchedulingStrategy, TrustedFailures {
     /** Makes the run inconclusive because of something in the program that is not supported. The caller returns. */
     void refuse(String what) {
         latch(Verdict.Reason.REFUSED, what);
+    }
+
+    /**
+     * Makes the run inconclusive because a cutoff test found equal keys with different actions: a declared state does
+     * not determine the behaviour (DESIGN-A 3.1, 4.8 (9)). The caller returns.
+     */
+    void inconsistentDeclaration(long process) {
+        latch(Verdict.unknown(Verdict.Reason.DECLARATION, process, null,
+                "declaration inconsistent: equal states and answers, different actions"));
+    }
+
+    /** Makes the run inconclusive because a process did not repeat what it did before. The caller returns. */
+    void drift(long process, String what) {
+        latch(Verdict.unknown(Verdict.Reason.DRIFT, process, null, what));
+    }
+
+    /**
+     * Runs a computation that calls code of the program other than a guard, such as {@code equals} or {@code hashCode}
+     * of a message (DESIGN-A 4.8 (9)). Whatever it throws, or a call of JMC in it, makes the run inconclusive.
+     *
+     * <p>The computation may only compute and return a value; it must not change the engine's state. If {@link
+     * #latched} is true afterwards, the value returned is no result.
+     *
+     * @param computation the computation
+     * @param onFailure the value to return if it throws
+     */
+    <T> T evaluate(Supplier<T> computation, T onFailure) {
+        int[] depth = evaluating.get();
+        depth[0]++;
+        try {
+            return computation.get();
+        } catch (Throwable t) {
+            latch(Verdict.unknown(Verdict.Reason.EVALUATION, 0, t.getClass().getName(),
+                    "code of the program that JMC evaluates threw"));
+            return onFailure;
+        } finally {
+            depth[0]--;
+        }
     }
 
     /**
@@ -518,12 +560,16 @@ final class RunControl implements SchedulingStrategy, TrustedFailures {
             if (latched() || !gate.isOpen()) {
                 return;
             }
-            if (running && endedIteration != iteration) {
+            if (!running) {
+                // The checker resets also when initIteration has ended the check: no iteration has run.
+                return;
+            }
+            if (endedIteration != iteration) {
                 latch(Verdict.Reason.ENGINE, "main ended before the end of the iteration was decided");
                 return;
             }
             engine.resetIteration(number);
-            if (running && !latched()) {
+            if (!latched()) {
                 boolean all;
                 synchronized (processes) {
                     all = processes.values().stream().allMatch(p -> p.status == Status.ENDED);
@@ -718,6 +764,10 @@ final class RunControl implements SchedulingStrategy, TrustedFailures {
      * The decision on the end of a process (R5). What it threw is only tested by {@code instanceof} and {@code
      * Class.isInstance}, and named by {@code getClass().getName()}.
      *
+     * <p>A failure of a declared kind becomes the verdict only if the engine confirms that the process stands where the
+     * graph says ({@link CutoffEngine#confirmFailure}, DESIGN-A 4.8 (8)); it is asked before the latch, outside the
+     * lock. What the engine throws reaches {@link #updateEvent}, which latches ENGINE.
+     *
      * <p>A {@code LinkageError} may concern a class of JMC, so it is never a failure of the program, also if a declared
      * kind such as {@code Error} includes it.
      */
@@ -734,15 +784,33 @@ final class RunControl implements SchedulingStrategy, TrustedFailures {
         String name = thrown == null ? null : thrown.getClass().getName();
         if (end == BodyEnd.THREW && thrown instanceof LinkageError) {
             latch(Verdict.unknown(Verdict.Reason.LINKAGE, process, name, ""));
+        } else if (end == BodyEnd.THREW && !declared(thrown)) {
+            latch(Verdict.unknown(Verdict.Reason.UNDECLARED_FAILURE, process, name, ""));
         } else if (end == BodyEnd.THREW) {
-            latch(declared(thrown) ? Verdict.unsafe(process, name)
-                    : Verdict.unknown(Verdict.Reason.UNDECLARED_FAILURE, process, name, ""));
+            if (latched()) {
+                return;
+            }
+            if (confirmed(process)) {
+                latch(Verdict.unsafe(process, name));
+            } else {
+                latch(Verdict.unknown(Verdict.Reason.DRIFT, process, name,
+                        "a process failed where the graph does not have it"));
+            }
         } else if (end == BodyEnd.CONTROL) {
             latch(Verdict.unknown(Verdict.Reason.CONTROL, process, name, ""));
         } else {
             // TOOL was latched before; without an end the event was not raised by the harness.
             latch(Verdict.unknown(Verdict.Reason.CALLER, process, name, "an end event from inside the body"));
         }
+    }
+
+    /**
+     * Whether the engine confirms a failure. An engine that is no {@link CutoffEngine} is not asked and its failures
+     * are UNSAFE unconfirmed. This is for the test doubles of the lifecycle tests only, which have no graph; see
+     * {@link CutoffRun.EngineFactory}.
+     */
+    private boolean confirmed(long process) {
+        return !(engine instanceof CutoffEngine e) || e.confirmFailure(process);
     }
 
     private boolean declared(Throwable thrown) {

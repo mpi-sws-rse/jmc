@@ -6,6 +6,7 @@ import org.mpi_sws.jmc.strategies.mp.DeclaredState;
 import org.mpi_sws.jmc.strategies.mp.MpFailureKind;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.mpi_sws.jmc.annotations.JmcIgnoreInstrumentation;
 import org.mpi_sws.jmc.api.mp.MpThread;
 import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
 import org.mpi_sws.jmc.mp.consistency.MpConsistency;
@@ -18,6 +19,7 @@ import org.mpi_sws.jmc.mp.events.Tid;
 import org.mpi_sws.jmc.mp.graph.ExecutionGraph;
 import org.mpi_sws.jmc.mp.graph.GraphCanon;
 import org.mpi_sws.jmc.mp.graph.GraphEvent;
+import org.mpi_sws.jmc.mp.state.ValueKey;
 import org.mpi_sws.jmc.mp.summary.MpValueEncoder;
 import org.mpi_sws.jmc.mp.summary.SetIndex;
 import org.mpi_sws.jmc.mp.summary.WitnessWriter;
@@ -37,10 +39,13 @@ import org.mpi_sws.jmc.strategies.tracker.TrackActiveTasksStrategy;
 import org.mpi_sws.jmc.strategies.tracker.TrackTasks;
 
 import java.lang.reflect.Constructor;
+import java.lang.reflect.Field;
 import java.lang.reflect.RecordComponent;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.Deque;
@@ -59,8 +64,10 @@ import java.util.SortedMap;
 import java.util.SortedSet;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.function.Consumer;
 import java.util.function.LongFunction;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 
 /**
@@ -149,12 +156,23 @@ import java.util.function.UnaryOperator;
  * after the freeze, and a payload whose {@code Tid}s cannot be normalised, are faults. The online check
  * combines with split mode in full mode only; each segment then reports its own uncovered graphs,
  * lines and first miss ({@link Online}).
+ *
+ * <p><b>Cutoff mode</b>: a strategy made by the package-private constructor is the engine of a {@link CutoffRun},
+ * behind its {@link RunControl}. Every entry point then goes to {@link CutoffMode}; the options above are refused.
  */
 public class MustStrategy extends TrackActiveTasksStrategy
-        implements org.mpi_sws.jmc.strategies.mp.AssertionSummariser {
+        implements org.mpi_sws.jmc.strategies.mp.AssertionSummariser, CutoffEngine {
 
     /** Whether a process's failed {@code JmcAssert.check} is summarised as its {@code err} status (off by default). */
     private boolean assertionsAsErr;
+
+    /** The cutoff mode; {@code null} when it is off. */
+    private final CutoffMode cutoff;
+
+    /**
+     * The debug checks of the cutoff mode ({@code -Djmc.must.checkCutoff=true}): on in tests, off in measurements.
+     */
+    private static final boolean CHECK_CUTOFF = Boolean.getBoolean("jmc.must.checkCutoff");
 
     /**
      * The processes (stable ids) whose {@code JmcAssert.check} failed in this iteration, with the messages, in the
@@ -182,6 +200,7 @@ public class MustStrategy extends TrackActiveTasksStrategy
      * @param on whether to summarise failed assertions
      */
     public void setAssertionsAsErr(boolean on) {
+        refuseInCutoffMode("failed assertions as a status");
         assertionsAsErr = on;
     }
 
@@ -682,6 +701,23 @@ public class MustStrategy extends TrackActiveTasksStrategy
         } else if (this.payloadRoles != null) {
             throw new IllegalArgumentException("payload-nameable roles without declared roles");
         }
+        cutoff = null;
+    }
+
+    /**
+     * The engine of a cutoff run (DESIGN-A 4.8), for {@link CutoffRun.EngineFactory}. Exports nothing.
+     *
+     * @param control the control of the run
+     * @throws IllegalStateException if the search of shared memory is switched on
+     */
+    MustStrategy(RunControl control) {
+        super(List.of(new TrackTasks()));
+        refuseSharedMemory();
+        rolesInSpawnOrder = null;
+        visibleRoles = null;
+        payloadRoles = null;
+        segments = new SegmentDeclarations();
+        cutoff = new CutoffMode(control);
     }
 
     /**
@@ -690,13 +726,13 @@ public class MustStrategy extends TrackActiveTasksStrategy
      * process that declares another state than before is replay drift. To be called before the first iteration.
      *
      * <p>Not with shared memory: a read or a write is an event of the graph but does not end a segment here, so a
-     * declaration would be stored at the wrong event. The entry point of the cutoff mode, still to come, is to refuse
-     * the combination too, when the mode is enabled.
+     * declaration would be stored at the wrong event. The cutoff mode refuses the combination too.
      *
      * @throws IllegalStateException if this strategy searches shared memory ({@code jmc.must.memory} or
      *     {@code jmc.agent.readValues})
      */
     void recordDeclarations() {
+        refuseInCutoffMode("recordDeclarations, which it always does");
         if (memory) {
             throw new IllegalStateException("declared states cannot be recorded with shared memory"
                     + " (jmc.must.memory, jmc.agent.readValues)");
@@ -708,6 +744,10 @@ public class MustStrategy extends TrackActiveTasksStrategy
 
     @Override
     public void initIteration(int iteration, JmcModelCheckerReport report) throws HaltCheckerException {
+        if (cutoff != null) {
+            cutoff.initIteration();
+            return;
+        }
         super.initIteration(iteration, report);
         this.report = report;
         clearIteration();
@@ -790,6 +830,11 @@ public class MustStrategy extends TrackActiveTasksStrategy
         return item;
     }
 
+    /**
+     * The graph of a popped item. O6.3b of DESIGN-A 7: a {@link Forward} or {@link Nondet} item adds its one event,
+     * with the other source or index, to a copy of the graph before that event; a {@link Backward} item has its graph
+     * complete, and adds nothing.
+     */
     private Graph apply(Item item) {
         if (item instanceof Backward b) {
             return b.g();
@@ -828,6 +873,11 @@ public class MustStrategy extends TrackActiveTasksStrategy
 
     @Override
     public void resetIteration(int iteration) {
+        if (cutoff != null) {
+            // The epoch was advanced by RunControl, which also counts how iterations end.
+            cutoff.resetIteration();
+            return;
+        }
         // First thing, before the runtime wakes the tasks still paused: process threads left over
         // from this iteration must not report into the next one (see MpThread.newEpoch).
         MpThread.newEpoch();
@@ -1130,7 +1180,8 @@ public class MustStrategy extends TrackActiveTasksStrategy
     @Override
     public void teardown(JmcModelCheckerReport report) {
         super.teardown(report);
-        if (report != null) {
+        // In the cutoff mode only the (empty) tracker is cleared: the engine may have been left in any state.
+        if (report != null && cutoff == null) {
             report.setBlockedIterations(blockedIterations);
         }
     }
@@ -1139,6 +1190,10 @@ public class MustStrategy extends TrackActiveTasksStrategy
 
     @Override
     public void updateEvent(JmcRuntimeEvent event) throws HaltTaskException, HaltExecutionException {
+        if (cutoff != null) {
+            cutoff.updateEvent(event);
+            return;
+        }
         if (event.getType() == JmcRuntimeEvent.Type.MP_ASSERT_FAILED_EVENT) {
             if (!collided) {
                 onAssertFailed(event);
@@ -2465,6 +2520,23 @@ public class MustStrategy extends TrackActiveTasksStrategy
      * {@code r} reading {@code s}, is pushed as a {@link Backward} item.
      */
     private void backwardRevisits(Graph.Node s) {
+        backwardRevisits(s, stack::push);
+    }
+
+    /**
+     * As {@link #backwardRevisits(Graph.Node)}, where each item goes to {@code found}, the last one to be explored
+     * first.
+     *
+     * <p>O6.3a of DESIGN-A 7: the kept events are those not later than {@code r}, {@code s}, and the porf prefix of
+     * {@code s}. The set is porf-closed, with {@code s} as the source of {@code r}: the prefix of {@code s} is closed;
+     * the predecessor in program order of an event not later than {@code r} is earlier; and if such an event reads a
+     * send later than {@code r} that is not in the prefix of {@code s}, that send would be deleted, but a deleted send
+     * that an earlier event reads fails the revisit condition, so nothing is queued. {@code r} is the last event of its
+     * process in the set, since later ones have a later stamp and none is porf-before {@code s}. {@code restrictTo}
+     * copies the nodes; {@code setRf} replaces the source of {@code r} and makes its declaration and key unknown, and
+     * those of no other event.
+     */
+    private void backwardRevisits(Graph.Node s, Consumer<? super Backward> found) {
         MpLabel.Send sl = (MpLabel.Send) s.label;
         List<Graph.Node> candidates = new ArrayList<>();
         for (Graph.Node r : graph.nodesByStamp()) {
@@ -2503,7 +2575,7 @@ public class MustStrategy extends TrackActiveTasksStrategy
             }
             Graph restricted = graph.restrictTo(keep);
             restricted.setRf(r.key, s.key);
-            stack.push(new Backward(restricted));
+            found.accept(new Backward(restricted));
             logRevisit(r.key, s.key, deleted);
             LOGGER.debug("must: backward revisit {} <- {}", r.key, s.key);
         }
@@ -2628,6 +2700,9 @@ public class MustStrategy extends TrackActiveTasksStrategy
      */
     @Override
     public SchedulingChoice<?> nextTask() {
+        if (cutoff != null) {
+            return cutoff.nextTask();
+        }
         if (collided) {
             return endCollided();
         }
@@ -3061,9 +3136,13 @@ public class MustStrategy extends TrackActiveTasksStrategy
 
     /**
      * The guard of a receive node, as evaluated by a revisit: on the scheduler thread (a held event being processed)
-     * any throw is wrapped in {@link GuardThrew} naming the receiver.
+     * any throw is wrapped in {@link GuardThrew} naming the receiver. In the cutoff mode it is evaluated by {@link
+     * RunControl#holds}, and ends the callback once a verdict is seen.
      */
     private Predicate<MpMessage> guardOf(Graph.Node r) {
+        if (cutoff != null) {
+            return m -> cutoff.accepts(r.guard, m);
+        }
         if (!processingDeferred) {
             return r.guard;
         }
@@ -3479,6 +3558,9 @@ public class MustStrategy extends TrackActiveTasksStrategy
      * @return whether the enumeration is complete
      */
     public boolean exhausted() {
+        if (cutoff != null) {
+            return exhausted;
+        }
         if (split != null) {
             // A split run empties the stack at the boundary and hands its entries to items, so an
             // empty stack says nothing there; the flag is set when the last item is done.
@@ -3507,6 +3589,7 @@ public class MustStrategy extends TrackActiveTasksStrategy
      * @throws IllegalStateException if the strategy was built without roles
      */
     public void checkAgainst(SetIndex spec, boolean stopAtFirst) {
+        refuseInCutoffMode("the online check");
         if (rolesInSpawnOrder == null) {
             throw new IllegalStateException("the online check needs the exporting constructor (roles)");
         }
@@ -3585,6 +3668,7 @@ public class MustStrategy extends TrackActiveTasksStrategy
      * @throws IllegalStateException if this strategy does not summarise
      */
     public void writeGraphs(GraphSink sink) {
+        refuseInCutoffMode("the graph store");
         if (rolesInSpawnOrder == null) {
             throw new IllegalStateException("graphs need an exporting strategy (declared roles)");
         }
@@ -3609,6 +3693,7 @@ public class MustStrategy extends TrackActiveTasksStrategy
      * @throws IllegalStateException if the online check is not enabled
      */
     public void writeWitnesses(WitnessSink sink) {
+        refuseInCutoffMode("witnesses of the online check");
         if (spec == null) {
             throw new IllegalStateException("witnesses need the online check (checkAgainst)");
         }
@@ -3757,6 +3842,9 @@ public class MustStrategy extends TrackActiveTasksStrategy
      */
     public int distinctCompleteGraphs() {
         requireNoSplit();
+        if (cutoff != null) {
+            return cutoff.ends(false).size();
+        }
         return completeGraphs.size();
     }
 
@@ -3779,6 +3867,9 @@ public class MustStrategy extends TrackActiveTasksStrategy
      */
     public int distinctBlockedGraphs() {
         requireNoSplit();
+        if (cutoff != null) {
+            return cutoff.ends(true).size();
+        }
         return blockedGraphs.size();
     }
 
@@ -3887,6 +3978,7 @@ public class MustStrategy extends TrackActiveTasksStrategy
      * @throws IllegalStateException if the online check runs in bug-finder mode
      */
     public void setSplitControl(SplitControl control) {
+        refuseInCutoffMode("a split run");
         if (spec != null && stopAtFirst) {
             throw new IllegalStateException("split mode runs the online check in full mode only, not --stop-at-first");
         }
@@ -4252,5 +4344,874 @@ public class MustStrategy extends TrackActiveTasksStrategy
     private static Object optParam(JmcRuntimeEvent event, String key) {
         Map<String, Object> ps = event.getParams();
         return ps == null ? null : ps.get(key);
+    }
+
+    // ---------------------------------------------------------------- cutoff mode
+
+    /**
+     * The engine of a cutoff run (DESIGN-A 4.8): the search of {@code must} under the contract of {@link RunControl},
+     * without cutoffs yet. It uses the graph, the worklist, the replay positions and the revisits of the enclosing
+     * strategy, and none of its fault, export, naming or scheduling paths.
+     *
+     * <p><b>Differences to the other modes.</b> Task ids are used as they are: only the initialiser creates processes,
+     * so an id is the same in every iteration (checked by {@link RunControl}). Labels, guards and deliveries hold the
+     * program's own objects (section 5). A free request is held until every process is held or has ended (4.1). Main,
+     * task 1, is no process and is left out everywhere. All code of the program runs in {@link #accepts} or {@link
+     * #evaluated}, which end the callback by {@link Stopped} once a verdict is seen, so nothing is changed after that.
+     *
+     * <p><b>Premise on guards</b> (P). A guard is a pure function of the message: it reads no state that the process
+     * changes after the receive. Guards are kept in the graph and in the worklist and evaluated again at later sends,
+     * revisits and pops, also in later iterations; "its guard accepts the message" below means one answer for all these
+     * times. Without the premise either verdict can be wrong. SAFE: a revisit can be missed and an execution lost.
+     * UNSAFE: under p2p, a stored guard can reject an earlier message of the same sender that the guard raised in the
+     * re-execution accepts; the order axiom is then not applied to that message, and the process gets a later one, and
+     * fails, in an execution that the program does not have. O2 and O11 below hold under the premise only. {@link
+     * #checkGuards} finds some violations only: passing it does not establish purity or stable captures.
+     *
+     * <p><b>O2: the status of a process is a function of the graph.</b> By induction on the steps of the engine, for a
+     * fixed inventory. At a settled state each process has raised exactly the events the graph has of it, with the
+     * answers in the graph: replayed events were compared with it ({@link #replay}), free ones were appended when they
+     * were processed. A process is a function of its answers (A-det), so its next request, or its end, is a function
+     * of its events in the graph. Whether a request is enabled is computed from the graph alone, by the
+     * premise on guards ({@link #receive}).
+     * The selection takes the least id and reads neither positions nor answers nor the order of raising.
+     *
+     * <p><b>O11: every published graph is an execution of the program up to the identity of messages</b>, with raw
+     * answers of this iteration for its events up to the replay positions. By induction on the steps of the engine:
+     * <ul>
+     *   <li><em>Root.</em> The empty graph.
+     *   <li><em>Free extension.</em> The event is the held request of its process, so its next action (O2). A send and
+     *       a choice need no source, and the index is below the bound. A receive reads an unread send to it, of its
+     *       model, whose raw message its guard accepts, the first such one of its sender under p2p ({@code
+     *       deliverable}); ⊥ is given to a non-blocking receive only.
+     *   <li><em>Alternative that is pushed.</em> The same event on a copy of the graph before it, with another index or
+     *       another source of the same list.
+     *   <li><em>Restriction and revisit.</em> The kept set is porf-closed, so each kept event is still the next action
+     *       of its process after the kept ones before it. The revisited receive is the last event of its process there,
+     *       and its guard accepted the raw message of the new send. That the order of the model holds is not known, and
+     *       is asked at the pop.
+     *   <li><em>Popped graph.</em> It becomes the live graph only if {@code MpConsistency.check} finds no violation;
+     *       that covers sources, guards, readers and the order of the model.
+     *   <li><em>Reconstruction, also partial.</em> A replayed event counts in {@code pos} only after its label was
+     *       compared, its source was raised in this iteration, its guard accepted the raw message, and its answer was
+     *       prepared from the graph. So at every moment the first {@code pos(q)} events of each {@code q} are those it
+     *       raised, and their set is porf-closed.
+     * </ul>
+     * What was compared, evaluated and answered is recorded as {@link Evidence}, which {@link #confirmFailure} reads.
+     */
+    @JmcIgnoreInstrumentation
+    private final class CutoffMode {
+
+        /** Where a process stands. A process without an entry was not created in this iteration. */
+        private enum Standing { CREATED, WAITING, RUNNING, HELD, ENDED }
+
+        /** An answer that is ready for a held process; {@code value} is {@code null} for a send. */
+        private record Answer(SchedulingChoiceValue value) {}
+
+        /**
+         * What was established when an event was produced or matched in this iteration: its label was compared or is
+         * the request itself; the guard of a receive with a source accepted the raw message; and the answer prepared.
+         *
+         * @param iteration the iteration, so that nothing counts from an earlier one
+         * @param node the event as stored in the live graph, by identity
+         * @param source the send read; {@code null} for none
+         * @param message for a send, the raw message of this iteration; else {@code null}
+         * @param answer the answer object; {@code null} for a send
+         */
+        private record Evidence(int iteration, Graph.Node node, EventKey source, MpMessage message,
+                                SchedulingChoiceValue answer) {}
+
+        private final RunControl control;
+        /**
+         * Held by every callback. The process threads, the scheduler and the check thread take turns anyway; the lock
+         * makes that independent of the runtime, as at the start of the processes.
+         */
+        private final Object lock = new Object();
+        /** The number of iterations begun. */
+        private int number;
+        private final TreeMap<Long, Standing> standing = new TreeMap<>();
+        /** The free requests raised and not processed, by process; a failed assume stays here. */
+        private final TreeMap<Long, JmcRuntimeEvent> requests = new TreeMap<>();
+        /** The processes at a guided receive whose source was not raised yet, with the guard they raised. */
+        private final Map<Long, Predicate<MpMessage>> waiting = new TreeMap<>();
+        private final Map<Long, Answer> ready = new HashMap<>();
+        /** The guards raised in this iteration by replayed receives with a source; the graph has the earlier ones. */
+        private final Map<EventKey, Predicate<MpMessage>> raised = new HashMap<>();
+        private final Map<EventKey, Evidence> evidence = new HashMap<>();
+        /** The end of this iteration was asked for. */
+        private boolean over;
+        /** An iteration has begun and was not reset yet. */
+        private boolean begun;
+        /** The distinct end graphs, by hash code, so that storing one runs no code of the program. */
+        private final Map<Integer, List<GraphCanon>> completeEnds = new HashMap<>();
+        private final Map<Integer, List<GraphCanon>> blockedEnds = new HashMap<>();
+        /** Debug check of O6.2: the contents of each queued graph at its push. */
+        private final Map<Item, List<Object>> pushed = new IdentityHashMap<>();
+
+        CutoffMode(RunControl control) {
+            this.control = Objects.requireNonNull(control, "control");
+        }
+
+        // ------------------------------------------------------------ program code (4.8 (9))
+
+        /** Whether a guard accepts a raw message. */
+        private boolean accepts(Predicate<MpMessage> guard, MpMessage message) {
+            boolean accepted = control.holds(guard, message);
+            stopIfLatched();
+            return accepted;
+        }
+
+        /** The value of a computation that runs code of the program and changes nothing. */
+        private <T> T evaluated(Supplier<T> computation) {
+            T value = control.evaluate(computation, null);
+            stopIfLatched();
+            return value;
+        }
+
+        private void stopIfLatched() {
+            if (control.latched()) {
+                throw new Stopped();
+            }
+        }
+
+        /** Latches a drift; the caller throws the result. */
+        private Stopped drift(long process, String what) {
+            control.drift(process, what);
+            return new Stopped();
+        }
+
+        /** Latches a refusal; the caller throws the result. */
+        private Stopped refusal(String what) {
+            control.refuse(what);
+            return new Stopped();
+        }
+
+        // ------------------------------------------------------------ iterations
+
+        /**
+         * Takes the next graph to explore (4.8 (5)). Open work is the stack and the item in progress, which {@link
+         * RunControl} holds from {@code itemTaken}, called right after the pop and before anything is done with the
+         * item, until the iteration is counted or the item is dropped (O6.5).
+         *
+         * <p>An item is dropped only for a violation that {@code MpConsistency.check} returned with nothing latched.
+         * The check states the axioms of the model, which also hold of every prefix, so no execution extends the graph
+         * (O6.4). An exception in the check, or a verdict seen after it, ends the callback instead. That a guard
+         * rejects the source of its receive is no reason to drop: it accepted it before, so {@link #checkGuards}
+         * reports it.
+         */
+        void initIteration() {
+            synchronized (lock) {
+                try {
+                    clear();
+                    number++;
+                    if (number == 1) {
+                        graph = new Graph();
+                        begun = true;
+                        return;
+                    }
+                    graph = nextGraph();
+                    begun = true;
+                    graph.tasks().forEach((t, nodes) -> guideLen.put(t, nodes.size()));
+                } catch (Stopped s) {
+                    // RunControl sees the verdict.
+                }
+            }
+        }
+
+        private Graph nextGraph() {
+            while (true) {
+                Item item = stack.pollFirst();
+                if (item == null) {
+                    HaltCheckerException end = control.exhausted();
+                    exhausted = true;
+                    throw end;
+                }
+                control.itemTaken(item);
+                stopIfLatched();
+                List<Object> contents = pushed.remove(item);
+                if (contents != null && !contents.equals(graphOf(item).fingerprint())) {
+                    throw new IllegalStateException("a queued graph was changed");
+                }
+                Graph g = apply(item);
+                checkGuards(g);
+                if (violation(g).isPresent()) {
+                    control.itemDropped();
+                    continue;
+                }
+                if (item instanceof Backward && lateStampedReads(g) >= 2) {
+                    nestedRevisitsApplied++;
+                }
+                return g;
+            }
+        }
+
+        private static Graph graphOf(Item item) {
+            return item instanceof Forward f ? f.g() : item instanceof Nondet n ? n.g() : ((Backward) item).g();
+        }
+
+        /**
+         * Tests every guard of a graph again on the message its receive reads. The guard accepted this message when
+         * the source was chosen, so a rejection shows that it is no fixed function of the message: DRIFT, as the
+         * process breaks A-det or (P).
+         *
+         * <p>Made in every run, before an iteration ends and before a popped graph is checked. It finds only guards
+         * that changed their answer on their own source. A guard that now rejects another message, or accepts one it
+         * rejected, or whose receive read ⊥, is not found; so (P) stays an assumption.
+         */
+        private void checkGuards(Graph g) {
+            for (Graph.Node n : g.nodesByStamp()) {
+                if (n.isRecv() && n.rf != null
+                        && !accepts(n.guard, ((MpLabel.Send) g.node(n.rf).label).value())) {
+                    throw changedGuard(n);
+                }
+            }
+        }
+
+        private Stopped changedGuard(Graph.Node receive) {
+            return drift(receive.key.tid(), "a guard rejects the message that its receive read: its answer has"
+                    + " changed");
+        }
+
+        /** {@link #checkGuards} for the live graph and for the guards that the replayed receives raised now. */
+        private void checkLiveGuards() {
+            checkGuards(graph);
+            raised.forEach((e, guard) -> {
+                Graph.Node n = graph.node(e);
+                if (!accepts(guard, currentValue.get(n.rf))) {
+                    throw changedGuard(n);
+                }
+            });
+        }
+
+        /** The axiom that a graph violates; its guards are tested by {@link #accepts}. */
+        private Optional<MpConsistency.Violation> violation(Graph g) {
+            ExecutionGraph eg = g.toExecutionGraph(guard -> m -> accepts(guard, m));
+            return evaluated(() -> MpConsistency.check(eg));
+        }
+
+        /**
+         * Queues an alternative. O6.2: its graph is not changed until it is popped. A {@code Backward} has a graph of
+         * its own, made by {@code restrictTo}, which copies the nodes and the map of initial declarations. The {@code
+         * Forward} and {@code Nondet} items of one step share the copy made before the step, which nothing changes:
+         * {@code apply} copies it again. What copies share (labels, guards, clocks, declarations, keys) is immutable
+         * or never written.
+         */
+        private void push(Item item) {
+            stack.push(item);
+            if (CHECK_CUTOFF) {
+                pushed.put(item, graphOf(item).fingerprint());
+            }
+        }
+
+        /**
+         * Hands the graph of an iteration that ended normally to the set of end graphs, and clears the iteration. The
+         * checker resets also after {@code initIteration} has declared exhaustion; no iteration has run then, and
+         * nothing is done: no code of the program runs once the work is declared finished (4.8 (5), (9)).
+         */
+        void resetIteration() {
+            synchronized (lock) {
+                if (!begun) {
+                    return;
+                }
+                try {
+                    Map<Integer, List<GraphCanon>> ends = graph.hasBlock() ? blockedEnds : completeEnds;
+                    GraphCanon canon = graph.toExecutionGraph().canon();
+                    int hash = evaluated(canon::hashCode);
+                    List<GraphCanon> candidates = ends.getOrDefault(hash, List.of());
+                    boolean known = evaluated(() -> candidates.contains(canon));
+                    if (!known) {
+                        ends.computeIfAbsent(hash, h -> new ArrayList<>()).add(canon);
+                    }
+                    iterations++;
+                    clear();
+                } catch (Stopped s) {
+                    // RunControl sees the verdict and does not count the iteration.
+                }
+            }
+        }
+
+        /** Clears the data of the iteration, not the worklist. */
+        private void clear() {
+            clearIteration();
+            standing.clear();
+            requests.clear();
+            waiting.clear();
+            ready.clear();
+            raised.clear();
+            evidence.clear();
+            over = false;
+            begun = false;
+        }
+
+        List<GraphCanon> ends(boolean blocked) {
+            synchronized (lock) {
+                List<GraphCanon> out = new ArrayList<>();
+                (blocked ? blockedEnds : completeEnds).values().forEach(out::addAll);
+                return out;
+            }
+        }
+
+        // ------------------------------------------------------------ events
+
+        /** Handles an event; {@link RunControl} has made its tests before, and calls this with nothing latched. */
+        void updateEvent(JmcRuntimeEvent event) {
+            synchronized (lock) {
+                try {
+                    handle(event);
+                } catch (Stopped s) {
+                    // RunControl sees the verdict at the next choice.
+                }
+            }
+        }
+
+        private void handle(JmcRuntimeEvent event) {
+            if (event.getType() == JmcRuntimeEvent.Type.TASK_CREATED_EVENT) {
+                Long created = event.getParam("createdTask");
+                standing.put(created, Standing.CREATED);
+                graph.addProcess(created);
+                return;
+            }
+            long task = event.getTaskId();
+            if (task == 1L) {
+                return;
+            }
+            switch (event.getType()) {
+                case START_EVENT -> moved(task, Standing.CREATED, Standing.WAITING);
+                case MP_CHECKPOINT_EVENT -> {
+                    DeclaredState declared = event.getParam("state");
+                    ValueKey key = evaluated(() -> ValueKey.of(declared.state()));
+                    segments.declared(task, Declaration.of(key));
+                }
+                case MP_SEND_EVENT, MP_RECV_REQUEST_EVENT, ND_EVENT -> request(task, event);
+                case FINISH_EVENT -> finish(task);
+                default -> {
+                    // Reaches the engine in isolation runs only, which give no conclusive verdict.
+                }
+            }
+        }
+
+        private void moved(long task, Standing from, Standing to) {
+            if (standing.get(task) != from) {
+                throw new IllegalStateException("process " + task + " is " + standing.get(task) + ", not " + from);
+            }
+            standing.put(task, to);
+        }
+
+        /** A request ends the running segment, once; it is then answered from the guide, or held (4.1). */
+        private void request(long task, JmcRuntimeEvent event) {
+            moved(task, Standing.RUNNING, Standing.HELD);
+            if (event.getType() == JmcRuntimeEvent.Type.MP_SEND_EVENT) {
+                checkNames(event);
+            }
+            completeSegment(task);
+            if (replaying(task)) {
+                replay(task, event);
+            } else {
+                requests.put(task, event);
+            }
+        }
+
+        /** The normal end of a process: it must have used up its guide (4.8 (8)); its last segment is complete. */
+        private void finish(long task) {
+            moved(task, Standing.RUNNING, Standing.ENDED);
+            if (pos.getOrDefault(task, 0) != graph.task(task).size()) {
+                throw drift(task, "a process ended where it raised an event before");
+            }
+            completeSegment(task);
+        }
+
+        /**
+         * Completes the running segment of a process: compares its result with the one the graph knows, or stores it
+         * if the graph knows none. A known result is never overwritten (O7.1, O8).
+         */
+        private void completeSegment(long task) {
+            int produced = pos.getOrDefault(task, 0);
+            EventKey last = produced == 0 ? null : new EventKey(task, produced - 1);
+            Declaration result = segments.running(task);
+            Declaration known = graph.declaration(task, last);
+            if (known == Declaration.UNKNOWN) {
+                segments.end(task);
+                graph.installDeclaration(task, last, result);
+                return;
+            }
+            boolean same = evaluated(() -> known.equals(result));
+            if (!same) {
+                throw drift(task, "a process declared another state than before");
+            }
+            segments.end(task);
+        }
+
+        /**
+         * Refuses a send that names a task which is no process of this run: as the destination, or by a {@code Tid}
+         * inside the message, where main may be named too. So a {@code Tid} that stands for "nobody" is refused.
+         *
+         * <p><em>Boundary of the search.</em> It goes into what {@link ValueKey} takes apart: record components,
+         * collections, maps and their entries, optionals and arrays. A {@code Tid} in a field of any other class is not
+         * found. This loses no soundness: such an object stays the program's own, {@code ValueKey} compares it by its
+         * {@code equals} (O-val), and a {@code Tid} matters to the search only as the destination of a send, where it
+         * is tested.
+         */
+        private void checkNames(JmcRuntimeEvent send) {
+            Tid dst = send.getParam("dst");
+            MpMessage value = send.getParam("value");
+            if (!standing.containsKey(dst.raw())) {
+                throw refusal("a send to a task that is no process");
+            }
+            boolean named = evaluated(() -> namesProcesses(value));
+            if (!named) {
+                throw refusal("a message names a task that does not exist");
+            }
+        }
+
+        /** Whether every {@code Tid} found in a value names main or a process; runs code of the program. */
+        private boolean namesProcesses(Object v) {
+            if (v instanceof Tid t) {
+                return t.raw() == 1L || standing.containsKey(t.raw());
+            }
+            if (v instanceof Record r) {
+                for (RecordComponent c : r.getClass().getRecordComponents()) {
+                    try {
+                        Field field = r.getClass().getDeclaredField(c.getName());
+                        field.setAccessible(true);
+                        if (!namesProcesses(field.get(r))) {
+                            return false;
+                        }
+                    } catch (ReflectiveOperationException e) {
+                        throw new IllegalArgumentException("cannot read a component of " + r.getClass().getName(), e);
+                    }
+                }
+                return true;
+            }
+            if (v instanceof Collection<?> c) {
+                for (Object x : c) {
+                    if (!namesProcesses(x)) {
+                        return false;
+                    }
+                }
+                return true;
+            }
+            if (v instanceof Map<?, ?> m) {
+                return namesProcesses(m.entrySet());
+            }
+            if (v instanceof Map.Entry<?, ?> e) {
+                return namesProcesses(e.getKey()) && namesProcesses(e.getValue());
+            }
+            if (v instanceof Optional<?> o) {
+                return o.isEmpty() || namesProcesses(o.get());
+            }
+            if (v instanceof Object[] a) {
+                return namesProcesses(Arrays.asList(a));
+            }
+            return true;
+        }
+
+        // ------------------------------------------------------------ replay
+
+        /**
+         * Matches a request with the next event of its process in the guide.
+         *
+         * <p>O7.1, by induction on the guide in an order that extends porf: a request is matched only if it has the
+         * label of the guide's event; its answer is made from the source that the graph has, once that send was raised
+         * in this iteration; and the segment before it was compared or completed ({@link #completeSegment}). So a
+         * settled state after the guide has the events, order, answers and sources of the popped graph, which replay
+         * does not change apart from completing unknown declarations. O7.2: every other way out is a drift here, in
+         * {@link #finish}, {@link #checkSettled}, {@link #checkGuards} or {@link #confirmFailure}, a refusal, a
+         * failure, or a limit.
+         *
+         * <p><em>Limit of O7.2.</em> A change is found inside the guide: an event left out, or replaced, or one added
+         * before a guided one. After its guide a process is free: the graph is a prefix and does not say that a process
+         * had ended there, so an event added then is a free extension and no drift. Such a program breaks A-det, on
+         * which both verdicts rest.
+         */
+        private void replay(long task, JmcRuntimeEvent event) {
+            Graph.Node n = guideNode(task);
+            if (Boolean.TRUE.equals(optParam(event, "assume"))) {
+                throw drift(task, "a failed assume in place of an earlier event");
+            }
+            switch (event.getType()) {
+                case MP_SEND_EVENT -> replaySend(task, n, event);
+                case ND_EVENT -> {
+                    int options = event.<Integer>getParam("optionCount");
+                    if (!(n.label instanceof MpLabel.Nondet nd) || nd.optionCount() != options) {
+                        throw drift(task, "a choice in place of another event");
+                    }
+                    answer(task, n, null, new PrimitiveValue(nd.chosen()));
+                }
+                default -> {
+                    boolean blocking = Boolean.TRUE.equals(optParam(event, "blocking"));
+                    if (!(n.label instanceof MpLabel.Recv r) || r.model() != event.getParam("model")
+                            || r.blocking() != blocking || r.annotation() != annotationOf(event)) {
+                        throw drift(task, "a receive in place of another event");
+                    }
+                    if (n.rf != null) {
+                        waiting.put(task, event.getParam("guard"));
+                        if (currentValue.containsKey(n.rf)) {
+                            deliver(task);
+                        }
+                    } else if (n.bottom && !blocking) {
+                        answer(task, n, null, MpDeliveryValue.bottom());
+                    } else {
+                        throw new IllegalStateException("the guide has no possible answer for " + n.key);
+                    }
+                }
+            }
+        }
+
+        /** Messages are compared by {@link ValueKey}, which also sees roles; the graph keeps the message it has. */
+        private void replaySend(long task, Graph.Node n, JmcRuntimeEvent event) {
+            Tid dst = event.getParam("dst");
+            MpMessage value = event.getParam("value");
+            if (!(n.label instanceof MpLabel.Send s) || s.model() != event.getParam("model")
+                    || s.dst().raw() != dst.raw() || s.annotation() != annotationOf(event)) {
+                throw drift(task, "a send in place of another event");
+            }
+            ValueKey before = Objects.requireNonNull(n.messageKey(), "message key");
+            boolean same = evaluated(() -> before.equals(ValueKey.of(value)));
+            if (!same) {
+                throw drift(task, "a send of another message than before");
+            }
+            answer(task, n, value, null);
+            EventKey reader = graph.readerOf(n.key);
+            if (reader != null && waiting.containsKey(reader.tid()) && guideNode(reader.tid()).key.equals(reader)) {
+                deliver(reader.tid());
+            }
+        }
+
+        /** Answers a waiting guided receive, whose source was raised; the guard raised now is tested. */
+        private void deliver(long task) {
+            Graph.Node n = guideNode(task);
+            if (!accepts(waiting.get(task), currentValue.get(n.rf))) {
+                throw drift(task, "a receive whose guard rejects the message it accepted before");
+            }
+            raised.put(n.key, waiting.remove(task));
+            answer(task, n, null, delivery(n.rf));
+        }
+
+        /** Counts a matched event of the guide as produced and prepares its answer. */
+        private void answer(long task, Graph.Node n, MpMessage message, SchedulingChoiceValue value) {
+            produced(task, n, message, value);
+            ready.put(task, new Answer(value));
+        }
+
+        /** Records an event as produced in this iteration, with what is known of it (O11). */
+        private void produced(long task, Graph.Node n, MpMessage message, SchedulingChoiceValue value) {
+            if (message != null) {
+                currentValue.put(n.key, message);
+            }
+            evidence.put(n.key, new Evidence(number, n, n.rf, message, value));
+            advance(task);
+        }
+
+        /** The answer that delivers a send's raw message of this iteration; ids need no translation. */
+        private MpDeliveryValue delivery(EventKey send) {
+            return MpDeliveryValue.of(Tid.of(send.tid()), graph.sendIndexOf(send), currentValue.get(send));
+        }
+
+        // ------------------------------------------------------------ choices
+
+        /** The next choice (4.8 (2)): never {@code null}, a fault, or a choice that resumes main. */
+        SchedulingChoice<?> nextTask() {
+            synchronized (lock) {
+                try {
+                    return choose();
+                } catch (Stopped s) {
+                    return SchedulingChoice.blockTask(1L);
+                }
+            }
+        }
+
+        /**
+         * First resumes, least id first, the processes that wait at their start or have a guided answer. If there is
+         * none, every process must be settled, and the least one whose request is enabled in the graph extends it
+         * (4.1). A process at a failed assume is never resumed, one at a receive without a message only later, if a
+         * send enables it. If nothing is enabled the iteration ends.
+         */
+        private SchedulingChoice<?> choose() {
+            if (over) {
+                return SchedulingChoice.blockTask(1L);
+            }
+            for (Map.Entry<Long, Standing> e : standing.entrySet()) {
+                // A running process yields without a request in isolation runs only.
+                if (e.getValue() == Standing.WAITING || e.getValue() == Standing.RUNNING) {
+                    return resume(e.getKey(), new Answer(null));
+                }
+                Answer a = ready.remove(e.getKey());
+                if (a != null) {
+                    return resume(e.getKey(), a);
+                }
+            }
+            checkSettled();
+            if (CHECK_CUTOFF) {
+                checkState();
+            }
+            for (long task : List.copyOf(requests.keySet())) {
+                JmcRuntimeEvent event = requests.get(task);
+                Answer a = switch (event.getType()) {
+                    case MP_SEND_EVENT -> send(task, event);
+                    case ND_EVENT -> choice(task, event);
+                    default -> Boolean.TRUE.equals(optParam(event, "assume")) ? null : receive(task, event);
+                };
+                if (a != null) {
+                    return resume(task, a);
+                }
+            }
+            checkLiveGuards();
+            // For the reports only, as the other modes do; no process is unwound.
+            for (long task : requests.descendingKeySet()) {
+                graph.append(task, new MpLabel.Block(), null);
+            }
+            over = true;
+            return SchedulingChoice.blockTask(1L);
+        }
+
+        private SchedulingChoice<?> resume(long task, Answer a) {
+            standing.put(task, Standing.RUNNING);
+            return a.value() != null ? SchedulingChoice.task(task, a.value()) : SchedulingChoice.task(task);
+        }
+
+        /**
+         * Checks that the state is settled (4.1, step 1): every guide is used up, every process has ended or is held at
+         * a free request, and the segments that ended last, or the initial ones, have a result.
+         */
+        private void checkSettled() {
+            for (Map.Entry<Long, Standing> e : standing.entrySet()) {
+                long task = e.getKey();
+                if (waiting.containsKey(task)) {
+                    throw drift(task, "a receive waits for a message that was not sent again");
+                }
+                if (replaying(task)) {
+                    throw drift(task, "a process did not raise all its earlier events");
+                }
+                if (e.getValue() != Standing.ENDED
+                        && !(e.getValue() == Standing.HELD && requests.containsKey(task))) {
+                    throw new IllegalStateException("process " + task + " is not settled: " + e.getValue());
+                }
+                List<Graph.Node> events = graph.task(task);
+                if (graph.initial(task) == Declaration.UNKNOWN
+                        || !events.isEmpty() && events.get(events.size() - 1).after == Declaration.UNKNOWN) {
+                    throw new IllegalStateException("a segment of process " + task + " has no result");
+                }
+            }
+        }
+
+        /**
+         * Appends a held send, and queues the revisits it allows. O6.1: a send has no alternative of its own; its
+         * revisits are those of lines 10 to 13, computed by the method the other modes use, over all receives of the
+         * graph. They are collected first, since the guards tested on the way may latch.
+         */
+        private Answer send(long task, JmcRuntimeEvent event) {
+            MpMessage value = event.getParam("value");
+            ValueKey key = evaluated(() -> ValueKey.of(value));
+            requests.remove(task);
+            Graph.Node s = graph.append(task,
+                    new MpLabel.Send(event.getParam("model"), event.getParam("dst"), value, annotationOf(event)), null);
+            s.installMessageKey(key);
+            produced(task, s, value, null);
+            List<Backward> revisits = new ArrayList<>();
+            backwardRevisits(s, revisits::add);
+            revisits.forEach(this::push);
+            return new Answer(null);
+        }
+
+        /** Appends a held choice with index 0. O6.1: every other index below the bound is queued. */
+        private Answer choice(long task, JmcRuntimeEvent event) {
+            int options = event.<Integer>getParam("optionCount");
+            requests.remove(task);
+            Graph before = graph.copy();
+            Graph.Node n = graph.append(task, new MpLabel.Nondet(options, 0), null);
+            PrimitiveValue value = new PrimitiveValue(0);
+            produced(task, n, null, value);
+            for (int v = options - 1; v >= 1; v--) {
+                push(new Nondet(before, task, options, v, Set.of()));
+            }
+            return new Answer(value);
+        }
+
+        /**
+         * Appends a held receive if it is enabled: a non-blocking one always, a blocking one iff a message can be
+         * delivered now. O6.1: {@code deliverable} gives all sends it may read. A non-blocking receive takes ⊥ and all
+         * of them are queued; a blocking one takes the least and the others are queued.
+         *
+         * @return the answer, or {@code null} if the receive is not enabled; then nothing has changed
+         */
+        private Answer receive(long task, JmcRuntimeEvent event) {
+            CommunicationModel model = event.getParam("model");
+            Predicate<MpMessage> guard = event.getParam("guard");
+            boolean blocking = Boolean.TRUE.equals(optParam(event, "blocking"));
+            List<EventKey> sources = deliverable(graph, task, model, m -> accepts(guard, m), null);
+            if (blocking && sources.isEmpty()) {
+                return null;
+            }
+            requests.remove(task);
+            MpLabel.Recv label = new MpLabel.Recv(model, blocking, annotationOf(event));
+            Graph before = graph.copy();
+            Graph.Node r = graph.append(task, label, guard);
+            MpDeliveryValue value;
+            if (blocking) {
+                graph.setRf(r.key, sources.get(0));
+                value = delivery(sources.get(0));
+            } else {
+                graph.setBottom(r.key);
+                value = MpDeliveryValue.bottom();
+            }
+            produced(task, r, null, value);
+            for (int i = sources.size() - 1; i >= (blocking ? 1 : 0); i--) {
+                push(new Forward(before, task, label, guard, sources.get(i), Set.of()));
+            }
+            return new Answer(value);
+        }
+
+        // ------------------------------------------------------------ failures (4.8 (8))
+
+        /**
+         * Tests that a failed process has raised exactly its events of the graph, with no answer or request left (H),
+         * and that every event of its causal prefix was raised in this iteration and has valid evidence. A process
+         * without events has the empty prefix. Runs no code of the program, also not with the debug checks on.
+         */
+        boolean confirmFailure(long process) {
+            synchronized (lock) {
+                List<Graph.Node> own = graph.task(process);
+                int produced = pos.getOrDefault(process, 0);
+                if (replaying(process) || produced != own.size() || ready.containsKey(process)
+                        || waiting.containsKey(process) || requests.containsKey(process)) {
+                    return false;
+                }
+                if (produced > 0) {
+                    int[] cut = Graph.cutOf(own.get(produced - 1));
+                    for (Map.Entry<Long, List<Graph.Node>> t : graph.tasks().entrySet()) {
+                        int events = graph.eventsIn(cut, t.getKey());
+                        if (events > pos.getOrDefault(t.getKey(), 0)) {
+                            return false;
+                        }
+                        for (Graph.Node n : t.getValue().subList(0, events)) {
+                            if (!isEvident(n)) {
+                                return false;
+                            }
+                        }
+                    }
+                }
+                segments.fail(process);
+                standing.put(process, Standing.ENDED);
+                return true;
+            }
+        }
+
+        /** Whether the evidence of an event is of this iteration and fits the event, its source and its answer. */
+        private boolean isEvident(Graph.Node n) {
+            Evidence v = evidence.get(n.key);
+            if (v == null || v.iteration() != number || v.node() != n || !Objects.equals(v.source(), n.rf)) {
+                return false;
+            }
+            if (n.label instanceof MpLabel.Send) {
+                return v.message() != null && v.message() == currentValue.get(n.key);
+            }
+            if (n.label instanceof MpLabel.Nondet nd) {
+                return v.answer() instanceof PrimitiveValue p && p.asInteger() == nd.chosen()
+                        && nd.chosen() < nd.optionCount();
+            }
+            if (!(n.label instanceof MpLabel.Recv r) || !(v.answer() instanceof MpDeliveryValue d)) {
+                return false;
+            }
+            if (n.rf == null) {
+                return n.bottom && !r.blocking() && d.isBottom();
+            }
+            return !n.bottom && !d.isBottom() && d.src().raw() == n.rf.tid()
+                    && d.sendIndex() == graph.sendIndexOf(n.rf) && d.value() == currentValue.get(n.rf);
+        }
+
+        // ------------------------------------------------------------ debug checks
+
+        /**
+         * The debug checks of DESIGN-A 7 at a settled state (O7.1, O8, O11): every event was produced in this
+         * iteration and has valid evidence; guards accept the raw messages again; the graph is consistent; the stored
+         * prefix keys are those computed anew. The cutoff test is made for the last events, by the steps of 4.8 (9).
+         * Whether an event is a cutoff is ignored, since keys decide nothing yet; an inconsistent declaration is
+         * reported, and then no key is stored.
+         */
+        private void checkState() {
+            for (Graph.Node n : graph.nodesByStamp()) {
+                if (n.key.idx() >= pos.getOrDefault(n.key.tid(), 0) || !isEvident(n)) {
+                    throw new IllegalStateException("no evidence for " + n.key);
+                }
+            }
+            checkLiveGuards();
+            if (violation(graph).isPresent()) {
+                throw new IllegalStateException("the graph is inconsistent");
+            }
+            for (Graph.Node n : graph.nodesByStamp()) {
+                PrefixKey.validate(graph, n);
+                PrefixKey.install(evaluated(() -> PrefixKey.messageKeys(graph, Graph.cutOf(n))));
+                boolean right = evaluated(() -> PrefixKey.keptIsRight(graph, n));
+                if (!right) {
+                    throw new IllegalStateException("the key kept at " + n.key + " is not its key");
+                }
+            }
+            // An event keeps the key of one mode, the last one asked for. The order alternates between the iterations,
+            // so that kept keys of both modes are met by the check above.
+            List<KeyMode> modes = number % 2 == 0 ? List.of(KeyMode.RAW, KeyMode.DECLARED)
+                    : List.of(KeyMode.DECLARED, KeyMode.RAW);
+            for (KeyMode mode : modes) {
+                for (List<Graph.Node> events : graph.tasks().values()) {
+                    Graph.Node last = events.get(events.size() - 1);
+                    PrefixKey.CutoffTest test = evaluated(() -> PrefixKey.test(graph, last, mode));
+                    if (test.inconsistent() != null) {
+                        control.inconsistentDeclaration(last.key.tid());
+                        throw new Stopped();
+                    }
+                    test.install();
+                }
+            }
+        }
+    }
+
+    /** Ends a callback of the cutoff mode after a verdict was seen; never leaves the engine. */
+    private static final class Stopped extends RuntimeException {
+        private static final long serialVersionUID = 1L;
+
+        Stopped() {
+            super(null, null, false, false);
+        }
+    }
+
+    @Override
+    public boolean confirmFailure(long process) {
+        if (cutoff == null) {
+            throw new IllegalStateException("not in the cutoff mode");
+        }
+        return cutoff.confirmFailure(process);
+    }
+
+    /**
+     * The canonical forms of the distinct end graphs of a cutoff run, for tests. They compare messages by the program's
+     * {@code equals}, as in the other modes, not by {@link ValueKey}: graphs that differ in the role of a {@code Tid}
+     * only count once here, so there can be fewer than iterations. No verdict uses them, and {@link RunControl} counts
+     * iterations.
+     *
+     * @param blocked whether to give the blocked ones, with their {@code Block} events, or the complete ones
+     */
+    List<GraphCanon> endGraphs(boolean blocked) {
+        if (cutoff == null) {
+            throw new IllegalStateException("not in the cutoff mode");
+        }
+        return cutoff.ends(blocked);
+    }
+
+    /**
+     * Refuses the search of shared memory, which the cutoff mode does not support (DESIGN-A 6).
+     *
+     * @throws IllegalStateException if {@code jmc.must.memory} or {@code jmc.agent.readValues} is set
+     */
+    static void refuseSharedMemory() {
+        if (Boolean.getBoolean("jmc.must.memory") || Boolean.getBoolean("jmc.agent.readValues")) {
+            throw new IllegalStateException("a cutoff run does not support shared memory"
+                    + " (jmc.must.memory, jmc.agent.readValues)");
+        }
+    }
+
+    /** Refuses an option that the cutoff mode does not have (DESIGN-A 6). */
+    private void refuseInCutoffMode(String option) {
+        if (cutoff != null) {
+            throw new IllegalStateException("not in the cutoff mode: " + option);
+        }
     }
 }

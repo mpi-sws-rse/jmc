@@ -61,8 +61,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * One supervised run of a message-passing program, given by an <em>initialiser</em> that creates and starts all
  * processes and does nothing else in JMC. The tool waits for the processes; the initialiser awaits none.
  *
- * <p><b>Prototype.</b> It runs only an engine given by {@link EngineFactory}, inside this package. There is no engine
- * for {@code must} yet, and nothing here is a verdict on a program explored by {@code must}.
+ * <p><b>Prototype.</b> It can be started inside this package only. {@link #run(Runnable, Options)} explores the program
+ * with {@code must} ({@link MustStrategy}), without cutoffs yet; an engine of its own can be given by an {@link
+ * EngineFactory}.
  *
  * <p><b>One run per JVM.</b> The runtime is static and cannot be shown to be clean afterwards, so a second call is
  * refused. Precondition: no other JMC check ran, runs, or will run in this JVM. A check that reached the set-up of the
@@ -82,11 +83,20 @@ public final class CutoffRun {
     /** What a conclusive verdict rests on; printed with every verdict. */
     public static final String ASSUMPTIONS = "Assumptions: declared states determine the behaviour (O-D) and are"
             + " compared by value (O-val); processes share no Java state (O-iso) and are functions of their answers"
-            + " (A-det); local code ends (S); guards are pure; the program uses JMC only through the public operations"
+            + " (A-det); local code ends (S); a segment that ends in a failure or a failed assume declares nothing (E);"
+            + " guards, equals and hashCode of messages and declared states, and the traversal of containers terminate,"
+            + " are deterministic and have no effect that the program can observe (P); the guard of a receive is a"
+            + " function of the message alone, for fixed captured values (P). Guards may be retained and reevaluated"
+            + " after their receive returns and across reexecution. Their captured inputs must remain unchanged."
+            + " Without this premise, executions may be missed even when no diagnostic is reported. SAFE and UNSAFE can"
+            + " both be wrong then. Guard reevaluation detects some violations only: passing the checks does not"
+            + " establish purity or stable captures. Further assumptions:"
+            + " messages and declared states are immutable; the program uses JMC only through the public operations"
             + " of api.mp, without MpThread and MpHarnessAccess, and JmcAssert.check(boolean) (B); no"
             + " VirtualMachineError, asynchronous exception, or LinkageError that concerns a class of JMC is"
             + " swallowed or replaced by the program (R); a LinkageError that ends a process makes the"
-            + " run UNKNOWN; the engine explores every execution (A-enum, T0', T3).";
+            + " run UNKNOWN; the search reaches every terminal graph of the truncated programs, for the"
+            + " program's communication model (A-enum, part C); the engine meets its obligations (DESIGN-A 7).";
 
     private static final long POLL_MILLIS = 50;
     /** Never cleared. */
@@ -196,9 +206,30 @@ public final class CutoffRun {
      */
     public record Result(Verdict verdict, Certificate certificate, long complete, long blocked) {}
 
-    /** Makes the engine of a run, on the check thread, within the limit of the set-up. */
+    /**
+     * Makes the engine of a run, on the check thread, within the limit of the set-up. An engine that explores programs,
+     * also one that wraps {@link MustStrategy}, must implement {@link CutoffEngine}: without it a failure of a process
+     * becomes UNSAFE without a confirmation, which only a test double without a graph may rely on.
+     */
     interface EngineFactory {
         SchedulingStrategy create(RunControl control);
+    }
+
+    /**
+     * Runs a program with the {@code must} engine, once and for all in this JVM, as {@link #run(Runnable, Options,
+     * EngineFactory)}.
+     *
+     * @param init the initialiser
+     * @param options the options
+     * @return the result
+     * @throws IllegalStateException as there; also if the search of shared memory is switched on ({@code
+     *     jmc.must.memory}, {@code jmc.agent.readValues}): then the one call of this JVM is not used up
+     */
+    static Result run(Runnable init, Options options) {
+        Objects.requireNonNull(init, "init");
+        Objects.requireNonNull(options, "options");
+        MustStrategy.refuseSharedMemory();
+        return run(init, options, MustStrategy::new);
     }
 
     /**
