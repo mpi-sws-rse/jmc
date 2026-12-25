@@ -55,8 +55,8 @@ public class JmtHeldMonitorTextTest {
                         }
                         stage = "check ended";
                     });
-        } catch (AssertionError timeout) {
-            stage = "check not ended in 60 s";
+        } catch (AssertionError notEnded) {
+            stage = "check not ended: " + notEnded.getClass().getName();
         }
     }
 
@@ -73,6 +73,12 @@ public class JmtHeldMonitorTextTest {
      * The main thread fails with a failure whose text takes a monitor that another thread
      * holds and does not give back. The check ends with that failure of the program, named by
      * its class, not with another error in its place.
+     *
+     * <p>The program also has failing executions in which the monitor is given back and the
+     * text returns. In a run of such an execution the other threads have finished when the
+     * main thread fails, and {@code jmt} keeps the failure until it has performed all runs
+     * without pinned reads. One of these is a run in which the monitor stays taken, and it
+     * ends the check.
      */
     @Test
     public void failureWhoseTextWaitsForAMonitorIsReported() {

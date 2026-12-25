@@ -56,10 +56,15 @@ public class JmcModelChecker {
     /**
      * The text of an assertion failure of the current iteration, asked for once. The text is a
      * method that the class of the failure can override: code of the program, which runs here
-     * while the run is live. If it waits for something no thread gives back, such as a monitor
-     * that another thread holds for good, the runtime halts it; the halt must not leave the
-     * handling of the failure and be reported in its place. The failure is then named by its
-     * class.
+     * while the run is live, and a strategy can halt it. The strategy {@code jmt} does so if
+     * the text waits for a monitor that another thread holds for good. The halt must not leave
+     * the handling of the failure and be reported in its place: the failure is then named by
+     * its class.
+     *
+     * <p>A text that returns another string each time it is asked is reported with the first
+     * one. Not covered: a text that waits and is not halted (the check does not end), and a
+     * text that throws anything but a halt (that exception takes the place of the failure, as
+     * before).
      *
      * @param failure the assertion failure
      * @return its text, or the name of its class if the text was halted
@@ -68,6 +73,11 @@ public class JmcModelChecker {
         try {
             return failure.getMessage();
         } catch (HaltExecutionException | HaltTaskException halted) {
+            // Only the names of the classes: the halt can be of a class of the program too.
+            LOGGER.debug(
+                    "The text of the failure {} was halted by {}",
+                    failure.getClass().getName(),
+                    halted.getClass().getName());
             return failure.getClass().getName();
         }
     }

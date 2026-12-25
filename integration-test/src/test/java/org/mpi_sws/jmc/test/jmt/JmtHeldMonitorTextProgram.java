@@ -1,6 +1,6 @@
 package org.mpi_sws.jmc.test.jmt;
 
-/** Programs whose main thread fails while another thread holds a monitor for good. */
+/** Programs whose main thread fails while another thread can hold a monitor for good. */
 public class JmtHeldMonitorTextProgram {
     volatile int z;
     volatile int held;
@@ -27,8 +27,10 @@ public class JmtHeldMonitorTextProgram {
     /**
      * The first thread takes the monitor and, if it reads 1 from {@code z} inside it, joins the
      * second there, which joins the first: then neither goes on, and the monitor stays taken.
-     * The main thread fails if it reads that the monitor was taken, after it has written
-     * {@code z}, with a failure whose text takes the monitor.
+     * The main thread fails if it reads that the monitor was taken: it then writes 1 to
+     * {@code z} and throws a failure whose text takes the monitor. In the executions in which
+     * the first thread has read 0 from {@code z}, the monitor is given back and the text
+     * returns.
      */
     public void failsWithATextThatTakesAHeldMonitor() {
         failsWhileAMonitorIsHeld(new LockingFailure(this));

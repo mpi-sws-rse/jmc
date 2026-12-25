@@ -11,12 +11,12 @@ import org.mpi_sws.jmc.runtime.HaltTaskException;
 
 /**
  * Tests of {@link JmcModelChecker#check} on an assertion failure whose text is code of the
- * program. The checker asks for the text while the run is live; if the text waits for something
- * that no thread gives back, the runtime halts it. The check then still ends with the failure
- * of the program.
+ * program. The checker asks for the text while the run is live, and a strategy can halt the
+ * text, for example if it waits for a monitor that no thread gives back. The check then still
+ * ends with the failure of the program.
  *
- * <p>The tests run a target without concurrency with the strategy {@code random}, and the
- * failure throws the halt itself where the runtime would; no agent is needed.
+ * <p>The tests run a target without concurrency with the strategy {@code random}. Nothing
+ * halts the text there: the failure throws the halt itself. No agent is needed.
  */
 class JmcModelCheckerFailureTextTest {
 
@@ -37,6 +37,26 @@ class JmcModelCheckerFailureTextTest {
                 throw halt;
             }
             return "text after the check";
+        }
+    }
+
+    /** An assertion failure whose text returns: another string each time, or always null. */
+    private static final class CountedText extends AssertionError {
+        private final transient boolean empty;
+        transient volatile boolean live = true;
+        transient volatile int asked;
+
+        CountedText(boolean empty) {
+            this.empty = empty;
+        }
+
+        @Override
+        public String getMessage() {
+            if (!live) {
+                return "text after the check";
+            }
+            asked++;
+            return empty ? null : "text " + asked;
         }
     }
 
@@ -64,6 +84,9 @@ class JmcModelCheckerFailureTextTest {
         } finally {
             if (failure instanceof HaltedText) {
                 ((HaltedText) failure).live = false;
+            }
+            if (failure instanceof CountedText) {
+                ((CountedText) failure).live = false;
             }
         }
     }
@@ -102,5 +125,29 @@ class JmcModelCheckerFailureTextTest {
         assertTrue(thrown != null, "the check reported no failure");
         assertSame(failure, thrown.getCause());
         assertEquals("Assertion error in iteration 0: plain text", thrown.getMessage());
+    }
+
+    /**
+     * A text that returns is asked for once, and the check reports what that call returned. If
+     * the text were asked for again, the messages of one failure could differ from each other.
+     */
+    @Test
+    void textThatReturnsIsAskedForOnce() throws Exception {
+        CountedText failure = new CountedText(false);
+        JmcCheckerException thrown = checkOf(failure);
+        assertTrue(thrown != null, "the check reported no failure");
+        assertSame(failure, thrown.getCause());
+        assertEquals("Assertion error in iteration 0: text 1", thrown.getMessage());
+        assertEquals(1, failure.asked, "times the text was asked for");
+    }
+
+    /** A failure without a text is reported as before, not by its class. */
+    @Test
+    void failureWithoutATextIsReportedWithoutOne() throws Exception {
+        CountedText failure = new CountedText(true);
+        JmcCheckerException thrown = checkOf(failure);
+        assertTrue(thrown != null, "the check reported no failure");
+        assertSame(failure, thrown.getCause());
+        assertEquals("Assertion error in iteration 0: null", thrown.getMessage());
     }
 }
