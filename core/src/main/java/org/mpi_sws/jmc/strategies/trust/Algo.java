@@ -8,6 +8,9 @@ import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 import org.mpi_sws.jmc.runtime.HaltCheckerException;
 import org.mpi_sws.jmc.runtime.HaltExecutionException;
 import org.mpi_sws.jmc.runtime.HaltTaskException;
+import org.mpi_sws.jmc.runtime.RegionProfiler;
+import org.mpi_sws.jmc.runtime.RegionProfiler.Counter;
+import org.mpi_sws.jmc.runtime.RegionProfiler.Region;
 import org.mpi_sws.jmc.runtime.scheduling.ObjectValue;
 import org.mpi_sws.jmc.runtime.scheduling.PrimitiveValue;
 import org.mpi_sws.jmc.runtime.scheduling.SchedulingChoice;
@@ -368,9 +371,11 @@ public class Algo {
     public void updateEvent(Event event) throws HaltTaskException, HaltExecutionException {
         LOGGER.debug("Received event: {}", event);
         if (areWeGuiding()) {
+            RegionProfiler.countKind(Counter.EV_GUIDED, event.getType().ordinal());
             handleGuidedEvent(event);
             return;
         }
+        RegionProfiler.countKind(Counter.EV_FRESH, event.getType().ordinal());
 
         // Need to assign the right location value to the event. Check aliases and update the event
         // location accordingly.
@@ -382,6 +387,27 @@ public class Algo {
             }
         }
 
+        ExecutionGraph graphBefore = RegionProfiler.ON ? executionGraph : null;
+        int sizeBefore = RegionProfiler.ON ? executionGraph.size() : 0;
+        RegionProfiler.enter(Region.CAND);
+        try {
+            dispatchFresh(event);
+        } finally {
+            RegionProfiler.exit(Region.CAND);
+            if (RegionProfiler.ON && graphBefore == executionGraph) {
+                RegionProfiler.add(Counter.EV_FRESH_ADDED, executionGraph.size() - sizeBefore);
+            }
+        }
+        LOGGER.debug("Handled event: {}", event);
+    }
+
+    /**
+     * Dispatches a fresh (not guided) event to its handler.
+     *
+     * @param event the event, its location already resolved.
+     */
+    @SuppressWarnings({"checkstyle:MissingSwitchDefault", "checkstyle:LeftCurly"})
+    private void dispatchFresh(Event event) {
         switch (event.getType()) {
             case END:
                 handleBot(event);
@@ -422,7 +448,6 @@ public class Algo {
             case ASSUME:
                 handleAssume(event);
         }
-        LOGGER.debug("Handled event: {}", event);
     }
 
     /**
@@ -508,6 +533,23 @@ public class Algo {
      * @param report The model-checker report (unused here; kept for interface symmetry).
      */
     public void initIteration(int iteration, JmcModelCheckerReport report) {
+        RegionProfiler.enter(Region.POP);
+        try {
+            initIteration0(iteration);
+            if (RegionProfiler.ON) {
+                RegionProfiler.iterationRetained(executionGraph.size());
+            }
+        } finally {
+            RegionProfiler.exit(Region.POP);
+        }
+    }
+
+    /**
+     * The body of {@link #initIteration(int, JmcModelCheckerReport)}.
+     *
+     * @param iteration The iteration number.
+     */
+    private void initIteration0(int iteration) {
         // Check if we are guiding the execution and construct the task schedule accordingly!
         if (iteration == 0) {
             LOGGER.debug("Initializing iteration");
@@ -611,6 +653,9 @@ public class Algo {
                 default -> throw new RuntimeException(
                         "The exploration stack item has an invalid type. This must be a bug in the exploration stack.");
             }
+            RegionProfiler.countKind(
+                    nextGraphSchedule.isEmpty() ? Counter.POPPED_INVALID : Counter.POPPED_VALID,
+                    item.getType().ordinal());
 
             if (nextGraphSchedule.isEmpty()) {
                 if (EventUtils.isLockAcquireRead(item.getEvent1().getEvent())) {
@@ -635,7 +680,14 @@ public class Algo {
 
         // The SC graph is found. We need to set the guiding task schedule.
         // TODO : To increase efficiency, we can use the topological sort which
-        guidingTaskSchedule = new ArrayDeque<>(ExecutionGraph.getTaskSchedule(nextGraphSchedule));
+        RegionProfiler.enter(Region.GUIDE);
+        try {
+            RegionProfiler.count(Counter.GUIDES);
+            guidingTaskSchedule =
+                    new ArrayDeque<>(ExecutionGraph.getTaskSchedule(nextGraphSchedule));
+        } finally {
+            RegionProfiler.exit(Region.GUIDE);
+        }
         printGuidingTaskSchedule();
     }
 
@@ -672,15 +724,20 @@ public class Algo {
             LOGGER.debug("Graph schedule is empty");
             return;
         }
-        StringBuilder sb = new StringBuilder();
-        sb.append("Graph schedule: ");
-        for (ExecutionGraphNode node : graphSchedule) {
-            sb.append(node.getEvent().key().toString())
-                    .append(" - ")
-                    .append(node.getEvent().toVerboseString())
-                    .append("\n");
+        RegionProfiler.enter(Region.DIAG);
+        try {
+            StringBuilder sb = new StringBuilder();
+            sb.append("Graph schedule: ");
+            for (ExecutionGraphNode node : graphSchedule) {
+                sb.append(node.getEvent().key().toString())
+                        .append(" - ")
+                        .append(node.getEvent().toVerboseString())
+                        .append("\n");
+            }
+            LOGGER.debug(sb.toString());
+        } finally {
+            RegionProfiler.exit(Region.DIAG);
         }
-        LOGGER.debug(sb.toString());
 
         // Check if the graph schedule is consistent
         Set<Long> completedTasks = new HashSet<>();
@@ -761,12 +818,17 @@ public class Algo {
             LOGGER.debug("Guiding task schedule is null");
             return;
         }
-        StringBuilder sb = new StringBuilder();
-        sb.append("Guiding task schedule:");
-        for (SchedulingChoiceWrapper choice : guidingTaskSchedule) {
-            sb.append(choice.choice().getTaskId()).append(" - ");
+        RegionProfiler.enter(Region.DIAG);
+        try {
+            StringBuilder sb = new StringBuilder();
+            sb.append("Guiding task schedule:");
+            for (SchedulingChoiceWrapper choice : guidingTaskSchedule) {
+                sb.append(choice.choice().getTaskId()).append(" - ");
+            }
+            LOGGER.debug(sb.toString());
+        } finally {
+            RegionProfiler.exit(Region.DIAG);
         }
-        LOGGER.debug(sb.toString());
     }
 
     /**
@@ -1126,6 +1188,7 @@ public class Algo {
         }
         ExecutionGraphNode read = executionGraph.addEvent(event);
         ExecutionGraphNode coMaxWrite = executionGraph.getCoMax(event.getLocation());
+        RegionProfiler.count(Counter.RF_READS);
 
         // TODO: If coMaxWrite is init (reading from a possibly uninitialized location). Write
         //      warning if flag is set
@@ -1138,6 +1201,9 @@ public class Algo {
         // label after the read to block the thread.
 
         if (coMaxWrite.happensBefore(read)) {
+            RegionProfiler.count(Counter.RF_SHORTCUT);
+            RegionProfiler.count(Counter.RF_CANDS);
+            RegionProfiler.count(Counter.RF_CHOICE_FREE);
             // TODO :: For debugging
             LOGGER.debug("Read is before the coMaxWrite");
             LOGGER.debug("The coMaxWrite is " + coMaxWrite.getEvent());
@@ -1149,6 +1215,10 @@ public class Algo {
             return;
         }
         List<ExecutionGraphNode> alternativeWrites = executionGraph.getAlternativeWrites(read);
+        RegionProfiler.add(Counter.RF_CANDS, 1L + alternativeWrites.size());
+        if (alternativeWrites.isEmpty()) {
+            RegionProfiler.count(Counter.RF_CHOICE_FREE);
+        }
 
         // Set the reads-from relation
         executionGraph.setReadsFrom(read, coMaxWrite);
@@ -1190,6 +1260,8 @@ public class Algo {
 
         /* Check for (w->w) coherent forward revisits */
         List<ExecutionGraphNode> concurrentWrites = executionGraph.getCoherentPlacings(write);
+        RegionProfiler.count(Counter.CO_WRITES);
+        RegionProfiler.add(Counter.CO_CANDS, concurrentWrites.size());
 
         boolean hasForwardRevisits = false;
 
@@ -1215,6 +1287,10 @@ public class Algo {
         // Find potential reads that need to be revisited
         // TODO :: I'm not sure the way `getPotentialReads` method is ordering the reads is correct.
         List<ExecutionGraphNode> potentialReads = executionGraph.getPotentialReads(write);
+        RegionProfiler.add(Counter.BWD_CANDS, potentialReads.size());
+        if (potentialReads.isEmpty() && concurrentWrites.isEmpty()) {
+            RegionProfiler.count(Counter.WRITE_CHOICE_FREE);
+        }
         if (potentialReads.isEmpty()) {
             LOGGER.debug("No potential reads to revisit");
             // After batching the forward revisits, since there is no backward revisit, we need to
@@ -1332,7 +1408,9 @@ public class Algo {
         }
 
         ExecutionGraphNode coMaxWrite = executionGraph.getCoMax(event.getLocation());
+        RegionProfiler.count(Counter.LOCK_READS);
         if (EventUtils.isLockAcquireWrite(coMaxWrite.getEvent())) {
+            RegionProfiler.count(Counter.LOCK_BLOCKED);
             // Then we block the task and delay the acquiring of the lock
             executionGraph.blockTaskForLock(event);
             return;
@@ -1347,6 +1425,7 @@ public class Algo {
 
         // Find alternative lock reads to revisit
         List<ExecutionGraphNode> alternativeWrites = executionGraph.getAlternativeLockWrites(read);
+        RegionProfiler.add(Counter.LOCK_RF_CANDS, alternativeWrites.size());
         executionGraph.setReadsFrom(read, coMaxWrite);
         if (alternativeWrites.isEmpty()) {
             LOGGER.debug("No alternative lock acquires to revisit");
@@ -1396,6 +1475,7 @@ public class Algo {
         executionGraph.acquireLock(event.getLocation(), event.getTaskId());
 
         List<ExecutionGraphNode> alternateLockReads = executionGraph.getAlternativeLockReads(write);
+        RegionProfiler.add(Counter.LOCK_BWD_CANDS, alternateLockReads.size());
         if (!alternateLockReads.isEmpty()) {
             List<BackwardRevisitView> revisitViews =
                     alternateLockReads.stream()
@@ -1428,6 +1508,8 @@ public class Algo {
                     }
                     explorationStack.push(item);
                     logLastChild(item);
+                } else {
+                    RegionProfiler.count(Counter.LOCK_RDX_REJECTED);
                 }
             }
         }

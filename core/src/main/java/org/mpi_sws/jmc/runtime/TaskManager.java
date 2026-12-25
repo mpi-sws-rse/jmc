@@ -160,7 +160,9 @@ public class TaskManager {
         synchronized (tasksLock) {
             taskStates.clear();
             for (CompletableFuture<?> future : taskFutures.values()) {
-                future.complete(null);
+                boolean own = RegionProfiler.releasing(future, RegionProfiler.CAUSE_RESET);
+                boolean done = future.complete(null);
+                RegionProfiler.released(future, RegionProfiler.CAUSE_RESET, own, done);
             }
             taskFutures.clear();
         }
@@ -217,7 +219,9 @@ public class TaskManager {
                 // The task is not paused or has been completed.
                 throw new TaskNotExists(taskId);
             }
-            future.complete(null);
+            boolean own = RegionProfiler.releasing(future, RegionProfiler.CAUSE_DECISION);
+            boolean done = future.complete(null);
+            RegionProfiler.released(future, RegionProfiler.CAUSE_DECISION, own, done);
             //taskFutures.remove(taskId); nstead, we let the future be removed when the waiting thread is
             // resumed and reaches the line after future.get() in wait()
             taskStates.put(taskId, TaskState.RUNNING);
@@ -252,7 +256,9 @@ public class TaskManager {
         }
         try {
             CompletableFuture<T> castedFuture = (CompletableFuture<T>) future;
-            castedFuture.complete(value);
+            boolean own = RegionProfiler.releasing(castedFuture, RegionProfiler.CAUSE_DECISION);
+            boolean done = castedFuture.complete(value);
+            RegionProfiler.released(castedFuture, RegionProfiler.CAUSE_DECISION, own, done);
             LOGGER.debug("Task {} is resumed with value {} on future {}", taskId, value, future);
         } catch (ClassCastException e) {
             LOGGER.error("Failed to cast future for task: {}", taskId);
@@ -276,7 +282,9 @@ public class TaskManager {
             if (future == null) {
                 return;
             }
-            future.completeExceptionally(e);
+            boolean own = RegionProfiler.releasing(future, RegionProfiler.CAUSE_DECISION);
+            boolean done = future.completeExceptionally(e);
+            RegionProfiler.released(future, RegionProfiler.CAUSE_DECISION, own, done);
             //taskFutures.remove(taskId); nstead, we let the future be removed when the waiting thread is
             // resumed and reaches the line after future.get() in wait()
         }
@@ -296,7 +304,9 @@ public class TaskManager {
             if (future == null) {
                 return;
             }
-            future.complete(null);
+            boolean own = RegionProfiler.releasing(future, RegionProfiler.CAUSE_TERMINATE);
+            boolean done = future.complete(null);
+            RegionProfiler.released(future, RegionProfiler.CAUSE_TERMINATE, own, done);
             //taskFutures.remove(taskId); instead, we let the future be removed when the waiting thread is
             // resumed and reaches the line after future.get() in wait()
         }
@@ -412,13 +422,20 @@ public class TaskManager {
             future = taskFutures.get(taskId);
         }
         if (future == null) {
+            RegionProfiler.waitWithoutFuture();
             LOGGER.debug("Task {} has no pending future to wait on", taskId);
             return null;
         }
         try {
             CompletableFuture<T> castedFuture = (CompletableFuture<T>) future;
             LOGGER.debug("Task {} is waiting on future {}", taskId, future);
-            T result = castedFuture.get();
+            T result;
+            RegionProfiler.parkBegin(castedFuture);
+            try {
+                result = castedFuture.get();
+            } finally {
+                RegionProfiler.resumed(castedFuture);
+            }
             wakeHook(taskId);
             // A thread will reach this line only if the scheduler has completed it's corresponding future object.
             // Remove it only if the map still holds this same future: after a reset the id may
@@ -507,7 +524,9 @@ public class TaskManager {
         synchronized (tasksLock) {
             CompletableFuture<?> future = taskFutures.get(taskId);
             if (future != null) {
-                future.completeExceptionally(HaltExecutionException.reexecutionNeeded());
+                boolean own = RegionProfiler.releasing(future, RegionProfiler.CAUSE_DECISION);
+                boolean done = future.completeExceptionally(HaltExecutionException.reexecutionNeeded());
+                RegionProfiler.released(future, RegionProfiler.CAUSE_DECISION, own, done);
             }
         }
     }

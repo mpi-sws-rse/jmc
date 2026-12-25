@@ -192,30 +192,42 @@ public class JmcRuntime {
      * @param report the model checker report, forwarded to the strategy via the scheduler
      */
     public static void initIteration(int iteration, JmcModelCheckerReport report) {
-        if (config.getDebug()) {
-            updateLoggerFile(iteration);
-        }
-        LOGGER.debug("Initializing iteration");
-        scheduler.initIteration(iteration, report);
-        Long mainThreadId = taskManager.addNextTask();
-        taskManager.markStatus(mainThreadId, TaskManager.TaskState.BLOCKED);
-
-        scheduler.init(taskManager, mainThreadId);
+        RegionProfiler.iterationBegin();
+        RegionProfiler.enter(RegionProfiler.Region.RESET_INIT);
         try {
-            scheduler.updateEvent(
-                    new JmcRuntimeEvent.Builder()
-                            .type(JmcRuntimeEvent.Type.START_EVENT)
-                            .taskId(mainThreadId)
-                            .param("startedBy", 1L)
-                            .build());
-        } catch (HaltTaskException ignored) {
-            LOGGER.error("Failed to start main thread.");
-        }
-        JmcRuntime.yield();
-        if (iteration != 0) {
-            JmcRuntimeUtils.invokeStaticInitializedClasses(iteration);
-        }
+            if (config.getDebug()) {
+                updateLoggerFile(iteration);
+            }
+            LOGGER.debug("Initializing iteration");
+            scheduler.initIteration(iteration, report);
+            Long mainThreadId = taskManager.addNextTask();
+            RegionProfiler.count(RegionProfiler.Counter.TASKS);
+            taskManager.markStatus(mainThreadId, TaskManager.TaskState.BLOCKED);
 
+            scheduler.init(taskManager, mainThreadId);
+            try {
+                scheduler.updateEvent(
+                        new JmcRuntimeEvent.Builder()
+                                .type(JmcRuntimeEvent.Type.START_EVENT)
+                                .taskId(mainThreadId)
+                                .param("startedBy", 1L)
+                                .build());
+            } catch (HaltTaskException ignored) {
+                LOGGER.error("Failed to start main thread.");
+            }
+            JmcRuntime.yield();
+            if (iteration != 0) {
+                RegionProfiler.enter(RegionProfiler.Region.RESET_STATICS);
+                try {
+                    JmcRuntimeUtils.invokeStaticInitializedClasses(iteration);
+                } finally {
+                    RegionProfiler.exit(RegionProfiler.Region.RESET_STATICS);
+                }
+            }
+        } finally {
+            RegionProfiler.exit(RegionProfiler.Region.RESET_INIT);
+        }
+        RegionProfiler.firstStartOpen();
     }
 
     /**
@@ -230,12 +242,33 @@ public class JmcRuntime {
      * @param iteration the iteration number being reset
      */
     public static void resetIteration(int iteration) {
-        Generation.advance();
-        Generation.awaitDeliveries();
-        scheduler.awaitStep(Generation.deliveryWaitMillis());
-        scheduler.resetIteration(iteration);
-        taskManager.reset();
-        JmcRuntimeUtils.clearSyncLocks();
+        RegionProfiler.enter(RegionProfiler.Region.RESET_ADVANCE);
+        try {
+            Generation.advance();
+            Generation.awaitDeliveries();
+            scheduler.awaitStep(Generation.deliveryWaitMillis());
+        } finally {
+            RegionProfiler.exit(RegionProfiler.Region.RESET_ADVANCE);
+        }
+        RegionProfiler.enter(RegionProfiler.Region.RESET_STRATEGY);
+        try {
+            scheduler.resetIteration(iteration);
+        } finally {
+            RegionProfiler.exit(RegionProfiler.Region.RESET_STRATEGY);
+        }
+        RegionProfiler.enter(RegionProfiler.Region.RESET_TASKS);
+        try {
+            RegionProfiler.startsAtReset();
+            taskManager.reset();
+        } finally {
+            RegionProfiler.exit(RegionProfiler.Region.RESET_TASKS);
+        }
+        RegionProfiler.enter(RegionProfiler.Region.RESET_SYNC);
+        try {
+            JmcRuntimeUtils.clearSyncLocks();
+        } finally {
+            RegionProfiler.exit(RegionProfiler.Region.RESET_SYNC);
+        }
     }
 
     /**
@@ -278,6 +311,7 @@ public class JmcRuntime {
      * @param taskId the ID of the task to be paused
      */
     public static void yield(Long taskId) throws HaltTaskException, HaltExecutionException {
+        RegionProfiler.threadStart();
         try {
             LOGGER.debug("Yielding task explicitly {}", taskId);
             scheduler.yield(taskId);
@@ -294,6 +328,7 @@ public class JmcRuntime {
      * @param taskId the ID of the task to be paused
      */
     public static void pause(Long taskId) {
+        RegionProfiler.startupUntilResume();
         try {
             taskManager.pause(taskId);
         } catch (TaskAlreadyPaused e) {
@@ -344,6 +379,7 @@ public class JmcRuntime {
         taskManager.terminate(taskId);
         //scheduler.yield();
         scheduler.yieldWithoutPausing();
+        RegionProfiler.threadDone();
         /*} catch (TaskAlreadyPaused e) {
             LOGGER.error("Joining an already paused task.");
             throw HaltExecutionException.error("Joining an already paused task.");
@@ -388,6 +424,7 @@ public class JmcRuntime {
      * @param event to be added
      */
     public static void updateEvent(JmcRuntimeEvent event) throws HaltTaskException {
+        RegionProfiler.runtimeEntry();
         Generation.beginDelivery();
         try {
             deliver(event);
@@ -436,7 +473,12 @@ public class JmcRuntime {
      */
     public static <T> T updateEventAndYield(JmcRuntimeEvent event) throws HaltTaskException {
         updateEvent(event);
-        return JmcRuntime.yield();
+        T value = JmcRuntime.yield();
+        if (RegionProfiler.ON && event.getType() == JmcRuntimeEvent.Type.JOIN_REQUEST_EVENT) {
+            // The caller now waits for the joined thread's OS thread to end.
+            RegionProfiler.teardownUntilEntry();
+        }
+        return value;
     }
 
     /**
@@ -446,6 +488,8 @@ public class JmcRuntime {
      */
     public static Long addNewTask() {
         Long newTaskId = taskManager.addNextTask();
+        RegionProfiler.count(RegionProfiler.Counter.TASKS);
+        RegionProfiler.firstStartClose();
         LOGGER.debug("Adding new task {}", newTaskId);
         return newTaskId;
     }

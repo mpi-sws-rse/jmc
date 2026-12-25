@@ -105,7 +105,12 @@ public class Scheduler {
             throws HaltCheckerException {
         // Ask the tastManager if the all thread are finished. If not block it
         // clear the threads state
-        strategy.initIteration(iteration, report);
+        RegionProfiler.enter(RegionProfiler.Region.STRAT_INIT);
+        try {
+            strategy.initIteration(iteration, report);
+        } finally {
+            RegionProfiler.exit(RegionProfiler.Region.STRAT_INIT);
+        }
     }
 
     /**
@@ -194,6 +199,7 @@ public class Scheduler {
             throw HaltExecutionException.error("Task ID is null, cannot stop the task.");
         }
         LOGGER.debug("The next task to be stopped: {}", taskId);
+        RegionProfiler.decidedStop(taskId);
         setCurrentTask(taskId);
         // We must reset the stopAllMode flag before trying to stop the main (last remaining active) thread
         if (taskId == 1L) {
@@ -217,7 +223,13 @@ public class Scheduler {
             LOGGER.debug("Event {} received while in stop all mode, ignoring.", event);
             return;
         }
-        strategy.updateEvent(event);
+        RegionProfiler.count(RegionProfiler.Counter.RT_EVENTS);
+        RegionProfiler.enter(RegionProfiler.Region.STRAT_EVENT);
+        try {
+            strategy.updateEvent(event);
+        } finally {
+            RegionProfiler.exit(RegionProfiler.Region.STRAT_EVENT);
+        }
     }
 
     /**
@@ -233,12 +245,15 @@ public class Scheduler {
             CompletableFuture<?> future;
             // Read before the leftover check that pausing makes; see SchedulerThread.enable.
             long generation = Generation.current();
+            Long yielding;
             synchronized (currentTaskLock) {
+                yielding = currentTask;
                 future = taskManager.pause(currentTask);
                 currentTask = null;
             }
             // Release the scheduler thread
             LOGGER.debug("Enabling scheduler thread.");
+            RegionProfiler.handoffPause(yielding);
             schedulerThread.enable(generation);
             return future;
         }
@@ -257,11 +272,14 @@ public class Scheduler {
         // Read before the leftover check; see SchedulerThread.enable.
         long generation = Generation.current();
         Generation.exitIfLeftover();
+        Long yielding;
         synchronized (currentTaskLock) {
+            yielding = currentTask;
             currentTask = null;
         }
         // Release the scheduler thread
         LOGGER.debug("Enabling scheduler thread.");
+        RegionProfiler.handoffEnd(yielding);
         schedulerThread.enable(generation);
     }
 
@@ -284,6 +302,7 @@ public class Scheduler {
             }
             // Release the scheduler thread
             LOGGER.debug("Enabling scheduler thread.");
+            RegionProfiler.handoffFirst(taskId);
             schedulerThread.enable(generation);
             return future;
         }
@@ -361,7 +380,12 @@ public class Scheduler {
      * @param iteration the iteration number being reset
      */
     public void resetIteration(int iteration) {
-        strategy.resetIteration(iteration);
+        RegionProfiler.enter(RegionProfiler.Region.STRAT_RESET);
+        try {
+            strategy.resetIteration(iteration);
+        } finally {
+            RegionProfiler.exit(RegionProfiler.Region.STRAT_RESET);
+        }
     }
 
     /**
@@ -503,11 +527,13 @@ public class Scheduler {
             while (true) {
                 // Wait for the scheduler to be enabled
                 try {
+                    boolean emptyBefore = RegionProfiler.ON && enablingQueue.isEmpty();
                     Long generation = enablingQueue.take();
                     if (generation.equals(SHUTDOWN)) {
                         LOGGER.info("Shutting down scheduler thread.");
                         break;
                     }
+                    RegionProfiler.schedulerWoke(emptyBefore);
                     LOGGER.debug("Scheduler thread enabled.");
                     scheduler.stepLock.lock();
                     try {
@@ -515,6 +541,7 @@ public class Scheduler {
                         // and then waits for the lock.
                         if (generation != Generation.current()) {
                             LOGGER.debug("Skipping a scheduling step of an ended iteration.");
+                            RegionProfiler.schedulerIdle();
                             continue;
                         }
                         step(generation);
@@ -522,6 +549,7 @@ public class Scheduler {
                         scheduler.stepLock.unlock();
                     }
                 } catch (Exception e) {
+                    RegionProfiler.schedulerLoopExit();
                     LOGGER.error("Scheduler thread threw an exception: {}", e.getMessage());
                     break;
                 }
@@ -544,29 +572,49 @@ public class Scheduler {
 
             if (scheduler.isInStopAllMode()) {
                 scheduler.doNextStop();
+                RegionProfiler.decisionDone();
                 return;
             }
 
             SchedulingChoice<?> nextTask = null;
             for (int i = 0; i < schedulerTries; i++) {
-                nextTask = strategy.nextTask();
+                RegionProfiler.enter(RegionProfiler.Region.STRAT_NEXT);
+                try {
+                    nextTask = strategy.nextTask();
+                } finally {
+                    RegionProfiler.exit(RegionProfiler.Region.STRAT_NEXT);
+                }
                 if (nextTask != null) {
                     break;
                 }
                 if (schedulerTrySleepTimeNanos > 0) {
-                    Thread.sleep(schedulerTrySleepTimeNanos);
+                    RegionProfiler.enter(RegionProfiler.Region.SCHED_SLEEP);
+                    try {
+                        Thread.sleep(schedulerTrySleepTimeNanos);
+                    } finally {
+                        RegionProfiler.exit(RegionProfiler.Region.SCHED_SLEEP);
+                    }
                 }
                 if (generation != Generation.current()) {
                     break;
                 }
             }
             if (generation != Generation.current()) {
+                RegionProfiler.schedulerIdle();
                 LOGGER.debug("The iteration of this scheduling step has ended.");
                 return;
             }
             if (nextTask != null) {
+                if (nextTask.isBlockExecution()) {
+                    // A block-execution choice is decided in doNextStop.
+                    RegionProfiler.blockChoice();
+                } else {
+                    RegionProfiler.decided(nextTask.getTaskId());
+                }
                 scheduler.scheduleTask(nextTask);
+                RegionProfiler.decisionDone();
             } else {
+                RegionProfiler.schedulerIdle();
                 LOGGER.error("No task to schedule.");
             }
         }

@@ -8,6 +8,9 @@ import org.mpi_sws.jmc.runtime.HaltCheckerException;
 import org.mpi_sws.jmc.runtime.HaltExecutionException;
 import org.mpi_sws.jmc.runtime.HaltTaskException;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
+import org.mpi_sws.jmc.runtime.RegionProfiler;
+import org.mpi_sws.jmc.runtime.RegionProfiler.Counter;
+import org.mpi_sws.jmc.runtime.RegionProfiler.Region;
 import org.mpi_sws.jmc.runtime.scheduling.SchedulingChoice;
 import org.mpi_sws.jmc.strategies.ReplayableSchedulingStrategy;
 import org.mpi_sws.jmc.strategies.tracker.TrackActiveTasksStrategy;
@@ -29,6 +32,26 @@ public class TrustStrategy extends TrackActiveTasksStrategy
         implements ReplayableSchedulingStrategy {
 
     private final Logger LOGGER = LogManager.getLogger(TrustStrategy.class);
+
+    static {
+        if (RegionProfiler.ON) {
+            String[] eventKinds = new String[Event.Type.values().length];
+            for (Event.Type t : Event.Type.values()) {
+                eventKinds[t.ordinal()] = t.name();
+            }
+            RegionProfiler.kindNames(Counter.EV_GUIDED, eventKinds);
+            RegionProfiler.kindNames(Counter.EV_FRESH, eventKinds);
+            RegionProfiler.kindNames(Counter.GRAPH_ADD, eventKinds);
+            String[] itemKinds = new String[ExplorationStack.ItemType.values().length];
+            for (ExplorationStack.ItemType t : ExplorationStack.ItemType.values()) {
+                itemKinds[t.ordinal()] = t.name();
+            }
+            RegionProfiler.kindNames(Counter.PUSHED, itemKinds);
+            RegionProfiler.kindNames(Counter.POPPED, itemKinds);
+            RegionProfiler.kindNames(Counter.POPPED_VALID, itemKinds);
+            RegionProfiler.kindNames(Counter.POPPED_INVALID, itemKinds);
+        }
+    }
 
     /** The TruSt algorithm driver this strategy adapts to the scheduler contract. */
     protected final Algo algoInstance;
@@ -225,21 +248,34 @@ public class TrustStrategy extends TrackActiveTasksStrategy
     @Override
     public void updateEvent(JmcRuntimeEvent event)
             throws HaltTaskException, HaltExecutionException {
-        super.updateEvent(event);
+        // The active-task bookkeeping serves the scheduling decision.
+        RegionProfiler.enter(Region.SCHED);
+        try {
+            super.updateEvent(event);
+        } finally {
+            RegionProfiler.exit(Region.SCHED);
+        }
         if (recordedTrace != null && !recordedTrace.isEmpty()) {
             // If we are replaying a recorded trace, we do not update the algorithm with new events
             LOGGER.debug("Skipping event update during trace replay: {}", event);
             return;
         }
-        List<Event> trustEvents = EventFactory.fromRuntimeEvent(event);
-        for (Event e : trustEvents) {
-            LOGGER.debug("Received event: {}", e);
-            try {
-                algoInstance.updateEvent(e);
-            } catch (Exception ex) {
-                LOGGER.error("Failed to update event: {}", e, ex);
-                throw new RuntimeException(ex);
+        Region region =
+                RegionProfiler.ON && algoInstance.areWeGuiding() ? Region.REPLAY : Region.EVENT;
+        RegionProfiler.enter(region);
+        try {
+            List<Event> trustEvents = EventFactory.fromRuntimeEvent(event);
+            for (Event e : trustEvents) {
+                LOGGER.debug("Received event: {}", e);
+                try {
+                    algoInstance.updateEvent(e);
+                } catch (Exception ex) {
+                    LOGGER.error("Failed to update event: {}", e, ex);
+                    throw new RuntimeException(ex);
+                }
             }
+        } finally {
+            RegionProfiler.exit(region);
         }
     }
 
@@ -261,6 +297,10 @@ public class TrustStrategy extends TrackActiveTasksStrategy
      */
     protected void resetIteration(int iteration, boolean checkConsistency) {
         LOGGER.debug("Resetting iteration {} with clearGraph={}", iteration, checkConsistency);
+        if (RegionProfiler.ON) {
+            ExecutionGraph g = algoInstance.getExecutionGraph();
+            RegionProfiler.iterationEnded(g.size(), g.isBlocked());
+        }
         super.resetIteration(iteration);
         if (debug) {
             algoInstance.logStackState();
