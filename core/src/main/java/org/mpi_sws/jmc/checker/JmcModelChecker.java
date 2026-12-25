@@ -54,6 +54,25 @@ public class JmcModelChecker {
     }
 
     /**
+     * The text of an assertion failure of the current iteration, asked for once. The text is a
+     * method that the class of the failure can override: code of the program, which runs here
+     * while the run is live. If it waits for something no thread gives back, such as a monitor
+     * that another thread holds for good, the runtime halts it; the halt must not leave the
+     * handling of the failure and be reported in its place. The failure is then named by its
+     * class.
+     *
+     * @param failure the assertion failure
+     * @return its text, or the name of its class if the text was halted
+     */
+    private static String textOf(Throwable failure) {
+        try {
+            return failure.getMessage();
+        } catch (HaltExecutionException | HaltTaskException halted) {
+            return failure.getClass().getName();
+        }
+    }
+
+    /**
      * Lets the strategy report what it holds for the iteration that has just been reset. Called
      * where the checker ends the checking after an iteration that did not fail: no iteration
      * follows from which the strategy could report it.
@@ -169,16 +188,15 @@ public class JmcModelChecker {
                     // as completed.
                     report.setErrorIteration(iteration);
                     if (assertionError) {
+                        String text = textOf(e);
                         report.setErrorMessage(
                                 String.format(
                                         "Halting execution: %d due to assertion error: %s",
-                                        iteration, e.getMessage()));
-                        LOGGER.error(
-                                "Assertion error in iteration {}: {}", iteration, e.getMessage());
+                                        iteration, text));
+                        LOGGER.error("Assertion error in iteration {}: {}", iteration, text);
                         JmcRuntime.recordTrace();
                         throw HaltCheckerException.error(
-                                "Assertion error in iteration " + iteration + ": " + e.getMessage(),
-                                e);
+                                "Assertion error in iteration " + iteration + ": " + text, e);
                     } else {
                         throw e;
                     }
