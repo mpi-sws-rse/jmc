@@ -10,6 +10,7 @@ import java.util.Set;
  */
 public final class StateStore {
 
+    /** The keys added so far. It only grows: a visited state is never forgotten. */
     private final Set<StateKey> visited = new HashSet<>();
 
     /**
@@ -17,6 +18,7 @@ public final class StateStore {
      *
      * @param key the state's key
      * @return {@code true} if the state was not visited before
+     * @throws NullPointerException if {@code key} is {@code null}
      */
     public boolean add(StateKey key) {
         return visited.add(Objects.requireNonNull(key, "key"));

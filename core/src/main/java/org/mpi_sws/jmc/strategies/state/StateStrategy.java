@@ -51,16 +51,23 @@ import java.util.TreeSet;
 import java.util.function.Predicate;
 
 /**
- * The explicit-state strategy for message-passing programs, registered as {@code "mp-state"}: an
- * exhaustive depth-first search over the program's states that visits each state once.
+ * The explicit-state strategy for message-passing programs, registered as {@code "mp-state"}: a depth-first
+ * search over the program's states. With a set of visited states (the default) each state is expanded at
+ * most once, and an execution that comes to a visited state is cut; a state on the current path is passed
+ * again whenever that path is executed again.
  *
- * <p><b>What a state is.</b> The processes of a program are threads whose state cannot be read. The
- * strategy sees every event a task raises and gives every answer, so it keeps, per task, the trace of
- * its events and answers; a task is deterministic, so its trace (with the context it was started in)
- * determines its state. A global state is the traces of all tasks and the pending messages
- * ({@link StateKey}). The search itself, the set of visited states and the keys are in
- * {@code org.mpi_sws.jmc.mp.state}; this class turns runtime events into traces and the search's
- * decisions into scheduling choices.
+ * <p><b>What a state is.</b> The processes of a program are threads whose state cannot be read. The strategy
+ * sees every event a task raises and gives every answer, so it keeps, per task, the trace of its events and
+ * answers; a task is deterministic, so its trace (with the context it was started in) determines its state.
+ * A global state is the traces of all tasks, the pending messages and, if the program uses {@code cd}, the
+ * task clocks ({@link StateKey}). The search itself, the set of visited states and the keys are in {@code
+ * org.mpi_sws.jmc.mp.state}; this class turns runtime events into traces and the search's decisions into
+ * scheduling choices.
+ *
+ * <p><b>The communication models</b> are written {@code asyn}, {@code p2p}, {@code mbox} and {@code cd}
+ * below, for {@link CommunicationModel#ASYN}, {@link CommunicationModel#P2P}, {@link
+ * CommunicationModel#MBOX} and {@link CommunicationModel#CD} (causal delivery). {@link Delivery} holds the
+ * rule of each.
  *
  * <p><b>Stable configurations and decisions</b> ({@link Granularity#BIG_STEP}, the default). A task
  * waits when it has raised a receive or a nondeterministic choice that is not answered, an
@@ -77,31 +84,39 @@ import java.util.function.Predicate;
  * big steps are checked against. Its paths are all the interleavings of the tasks' steps, so it is
  * meant for small programs with {@link Store#FINE}, which visits each concrete configuration once.
  *
- * <p><b>One iteration.</b> The runtime executes the program from its start in every iteration. The
- * iteration first repeats the decisions recorded on the search's stack, then goes on into states not
- * visited before. It ends when it reaches a visited state (a <em>cut</em>), a state without decisions
- * (a <em>terminal</em> state: complete, or blocked if some task waits for what cannot come), a budget,
- * or an error. A program that behaves differently when repeated is reported as a drift, an error.
- * The run ends ({@link HaltCheckerException#ok()} from {@link #initIteration}) when the search has no
- * decision left; {@link #status()} says how.
+ * <p><b>One iteration.</b> The runtime executes the program from its start in every iteration. The iteration
+ * first repeats the decisions recorded on the search's stack, then goes on into states not visited before.
+ * It ends when it reaches a visited state (a <em>cut</em>), a state without decisions (a <em>terminal</em>
+ * state: complete, or blocked if some task waits for what cannot come), a budget, or an error. A program
+ * that behaves differently while the recorded path is repeated ends the run with the status {@code DRIFT}.
+ * If the events, the decisions or the state differ, the iteration fails with an error that says so. If main
+ * or a process fails there, that failure is the error reported, without a path. Limitation: if the budget of
+ * eager steps runs out there, the drift itself records no error (a failure met while the iteration is then
+ * ended is still reported); without such a failure the check ends without an error, and only {@link
+ * #status()} and {@link Search#driftMessage()} show the drift. The run ends ({@link
+ * HaltCheckerException#ok()} from {@link #initIteration}) when the search has no decision left; {@link
+ * #status()} says how.
  *
- * <p><b>Ending an iteration early.</b> One task per scheduling step, every process before main:
- * a process that can run is resumed, lowest id first; when none can, the process with the greatest
- * id among those paused on a request or a deferred send is blocked. A resumed task is dealt with at
- * its next event: a request is blocked in its turn; a start, a finish, an await request and the
- * completion of an await pass; any other event stops the task, which then counts as ended blocked.
- * A task inside an await is never blocked itself: it resumes when its target has ended, and if the
- * target ended blocked it raises a request of its own, which is blocked in its turn. So no task
- * returns from an await whose target did not finish, and what a task executes while the iteration is
- * being ended is what it would execute anyway between two events. An error that comes up then (a
- * failure of a process or of main, an await that closes a cycle) is therefore an error of the
- * program and is reported, with the decisions of the iteration as its path. Main is last, whether it
- * can run or is paused: once main has ended the scheduler is not asked again, and a process still
- * paused then is left to the runtime's reset, which ends it. That is also what happens when main
- * itself fails: the check ends with that iteration. An error of the iteration reaches main at its
- * next event, or as the answer to its request. Main may fail by itself before that event: the
- * checker then reports main's failure, {@link #errorMessage()} the iteration's first error; both
- * are errors of the program, on the same path.
+ * <p><b>Ending an iteration early.</b> One task per scheduling step, every process before main: a process
+ * that can run is resumed, lowest id first; when none can, the process with the greatest id among those
+ * paused on a request or a deferred send is blocked. A resumed task is dealt with at its next event: a
+ * request is blocked in its turn; a start, a finish, an await request and the completion of an await pass;
+ * any other event stops the task, which then counts as ended blocked. A task inside an await is never
+ * blocked itself: it resumes when its target has ended, and if the target ended blocked it raises a request
+ * of its own, which is blocked in its turn. So no task returns from an await whose target did not finish,
+ * and what a task executes while the iteration is being ended is what it would execute anyway between two
+ * events. An error that comes up then (a failure of a process or of main, an await that closes a cycle) is
+ * therefore an error of the program and is reported, with the decisions of the iteration as its path
+ * (without a path if the search has ended in a drift). Main is last, whether it can run or is paused: once
+ * main has ended the scheduler is not asked again, and a process still paused then is left to the runtime's
+ * reset, which ends it. That is also what happens when main itself fails: the check ends with that
+ * iteration. An error of the iteration reaches main at its next event or, if main is paused, as the answer
+ * to its request. A receive, an await of a blocked process, a failed assume and the final request throw it.
+ * Limitation: the two other requests do not. A choice throws an exception of its own, so the checker's text
+ * differs from {@link #errorMessage()}; a deferred send ignores the answer, and the error is raised by
+ * {@link #resetIteration}. Main may fail by itself before that event: the checker then reports main's
+ * failure, {@link #errorMessage()} the iteration's first error; both are errors of the program, on the same
+ * path.
  *
  * <p><b>Lifecycle rules.</b> When main finishes, every process that is not a daemon must have been
  * awaited, by main or by a process main awaited (and so on); a process that merely happens to have
@@ -112,8 +127,10 @@ import java.util.function.Predicate;
  *
  * <p><b>Restrictions.</b> The program uses only the message-passing API (any other event is refused).
  * A task must get the same id in every iteration, which holds when only main creates tasks; the run
- * fails otherwise. Clocks are kept only if the program uses {@code cd}: the first {@code cd} event of
- * a run without clocks restarts the search with clocks.
+ * fails otherwise. Clocks are kept only if the program uses {@code cd}: the first {@code cd} send or
+ * receive of a run without clocks turns them on and asks for a fresh search with clocks. An event raised
+ * while an iteration is being ended does not ask for it, and an error found while that iteration is ended
+ * is reported instead of the restart.
  *
  * <p><b>Guards</b> are evaluated here, on the scheduler's thread, each time the decisions of a stable
  * configuration are computed. A guard that throws is an error of the iteration. A guard must not call
@@ -122,11 +139,18 @@ import java.util.function.Predicate;
  */
 public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareStrategy {
 
+    /**
+     * The logger. It gets the errors recorded by {@link #latch}, failures while scheduling, and the restart
+     * with clocks.
+     */
     private static final Logger LOGGER = LogManager.getLogger(StateStrategy.class);
 
     /** How much of the execution is one decision. */
     public enum Granularity {
-        /** A task runs to its next decision point; only receives, choices and mbox sends are decisions. */
+        /**
+         * A task runs to its next decision point; the decisions are the answers to receives and choices, the
+         * emission of mbox sends, and the answer to main's final request.
+         */
         BIG_STEP,
         /** Every step of every task is a decision. */
         EVENT
@@ -135,8 +159,8 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
     /** Which states the search remembers, and how it compares them. */
     public enum Store {
         /**
-         * No state is remembered: every path is executed to its end. Keys are of the identity the options
-         * name ({@link Identity#FINE} unless stated).
+         * No state is remembered, so no execution is cut: each one goes on until it ends, fails or exhausts
+         * a budget. Keys are of the identity the options name ({@link Identity#FINE} unless stated).
          */
         OFF,
         /** States are remembered and compared with {@link Identity#FINE}. */
@@ -154,14 +178,21 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
      * @param recordGraphs whether the execution graph of every terminal execution is kept
      * @param maxDepth the greatest number of decisions on a path
      * @param maxStates the greatest number of states recorded
-     * @param maxEagerSteps the greatest number of task steps between two stable configurations
+     * @param maxEagerSteps the greatest number of task resumptions between two stable configurations,
+     *     without the one that carries out a decision; it applies to {@link Granularity#BIG_STEP} only, and
+     *     not while main's final request is being answered or an iteration is being ended
      * @param maxMillis the wall time after which no new iteration starts; 0 for none
      */
     public record Options(
             Granularity granularity, Store store, Identity identity, boolean recordGraphs, int maxDepth,
             long maxStates, int maxEagerSteps, long maxMillis) {
 
-        /** Checks that the store, if any, merges by the identity the keys are built with. */
+        /**
+         * Checks that the store, if any, merges by the identity the keys are built with.
+         *
+         * @throws NullPointerException if the granularity, the store or the identity is {@code null}
+         * @throws IllegalArgumentException if the store and the identity do not agree
+         */
         public Options {
             Objects.requireNonNull(granularity, "granularity");
             Objects.requireNonNull(store, "store");
@@ -181,7 +212,8 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
          * @param recordGraphs whether to keep the graphs of terminal executions
          * @param maxDepth the greatest number of decisions on a path
          * @param maxStates the greatest number of states
-         * @param maxEagerSteps the greatest number of task resumptions between two stable configurations
+         * @param maxEagerSteps the greatest number of task resumptions between two stable configurations, as
+         *     in the component of this name
          * @param maxMillis the time limit in milliseconds, or 0 for none
          */
         public Options(
@@ -208,8 +240,10 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
         }
 
         /**
-         * These options without a store and with keys of the given identity. The terminal keys of such a
-         * run are the images, under that identity, of every terminal configuration of the program.
+         * These options without a store and with keys of the given identity. If a search with them ends
+         * {@code COMPLETE}, its terminal keys are the images, under that identity, of every terminal
+         * configuration of the program. This does not hold for the replay of a path, which takes only the
+         * decisions of the path.
          *
          * @param id the identity of the keys
          * @return the new options
@@ -232,17 +266,48 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
 
     /** What a waiting task waits on. */
     private enum WaitKind {
-        RECV, CHOICE, DEFERRED_SEND, AWAIT_OF_BLOCKED, ASSUME, DRAIN, ENDING
+        /** A receive that is not answered. */
+        RECV,
+        /** A nondeterministic choice that is not answered. */
+        CHOICE,
+        /** An {@code mbox} send that is not emitted yet ({@link Granularity#BIG_STEP} only). */
+        DEFERRED_SEND,
+        /** An await of a process that ended blocked; never answered. */
+        AWAIT_OF_BLOCKED,
+        /** A failed assume; never answered. */
+        ASSUME,
+        /** Main's final request, answered when nothing else can be decided. */
+        DRAIN,
+        /** A request raised while the iteration is being ended; it is parked only to be blocked in its turn. */
+        ENDING
     }
 
     /**
      * A waiting task's request. The annotation is the visibility the call gave a send or a receive; it is
      * written on the event of a recorded graph and is no part of a state.
+     *
+     * @param kind what the task waits on
+     * @param model the model of a receive or of a deferred send; otherwise {@code null}
+     * @param guard the guard of a receive; otherwise {@code null}
+     * @param blocking whether a receive is blocking; {@code true} for every other kind
+     * @param optionCount the number of options of a choice; otherwise 0
+     * @param envelope the message of a deferred send; otherwise {@code null}
+     * @param annotation the visibility of a receive or a deferred send; otherwise {@link Annotation#DEFAULT}
      */
     private record Waiting(
             WaitKind kind, CommunicationModel model, Predicate<MpMessage> guard, boolean blocking, int optionCount,
             Envelope envelope, Annotation annotation) {
 
+        /**
+         * Creates a request without an annotation of its own.
+         *
+         * @param kind what the task waits on
+         * @param model the model, or {@code null}
+         * @param guard the guard, or {@code null}
+         * @param blocking whether it is blocking
+         * @param optionCount the number of options, or 0
+         * @param envelope the message, or {@code null}
+         */
         Waiting(
                 WaitKind kind, CommunicationModel model, Predicate<MpMessage> guard, boolean blocking,
                 int optionCount, Envelope envelope) {
@@ -250,65 +315,229 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
         }
     }
 
+    /** The id of the main task: the runtime numbers the tasks of an execution from 1, main first. */
     private static final long MAIN = 1L;
     /** The message of a failure of main whose text the checker did not report. */
     private static final String MAIN_FAILED = "the program's main failed";
 
+    /** The options of the run. */
     private final Options options;
+
+    /** The identity the keys are built with; {@link Options#identity()}. */
     private final Identity identity;
 
     // ---- across iterations
+    /** The search; replaced by a new one when the run is restarted with clocks. */
     private Search search;
+
+    /**
+     * Whether clocks are kept. {@code true} from the first {@code cd} send or receive that {@link
+     * #needsClocks} sees until the end of the run. An event raised while an iteration is being ended is not
+     * looked at.
+     */
     private boolean clocksOn;
+
+    /**
+     * The id every creation path (see {@link #pathOf}) had when it was first seen in the run. Later
+     * iterations are checked against it: the keys name tasks by id, so a task whose id changed would make two
+     * states wrongly equal or different.
+     */
     private final Map<String, Long> idOfPath = new HashMap<>();
+
+    /**
+     * The graphs of the complete terminal executions, by canonical form; the first execution of each form is
+     * kept.
+     */
     private final Map<GraphCanon, ExecutionGraph> completeGraphs = new HashMap<>();
+
+    /** The graphs of the blocked terminal executions, as {@link #completeGraphs}. */
     private final Map<GraphCanon, ExecutionGraph> blockedGraphs = new HashMap<>();
+
+    /** The key of every terminal state met, with whether it is blocked. */
     private final Map<StateKey, Boolean> terminalBlockedByKey = new HashMap<>();
+
+    /**
+     * The key of the last configuration reported to the search; set by {@link #stable}, read right after it.
+     */
     private StateKey lastKey;
+
+    /**
+     * The checker's report, given at the start of each iteration. It tells the reset whether the checker has
+     * recorded an error, and takes the number of blocked iterations.
+     */
     private JmcModelCheckerReport report;
+
+    /** The number of iterations that ended in a blocked terminal state. */
     private int blockedIterations;
+
+    /** The time of the start of iteration 0; the time limit counts from it. */
     private long startMillis;
+
+    /**
+     * The message of the first error found, or {@code null}. Never reset. May be {@link #MAIN_FAILED} until
+     * the teardown, and after it if the checker reports no text.
+     */
     private String errorMessage;
     /** Whether {@link #errorMessage} waits for the checker's text of a failure of main, read at the teardown. */
     private boolean mainMessagePending;
 
     // ---- one iteration
+    /** The pending messages. The value is immutable and is replaced at every emission and delivery. */
     private Buffers buffers;
+
+    /**
+     * The clock of every task; stays empty while {@link #clocksOn} is {@code false}. Immutable and replaced.
+     */
     private TaskClocks clocks = TaskClocks.EMPTY;
+
+    /**
+     * The number of sends of each task that were given an index in this iteration, which is the index of its
+     * next send. A deferred send counts from its request; a send that is refused or that starts the restart
+     * with clocks does not count.
+     */
     private final Map<Long, Long> sendCount = new HashMap<>();
+
+    /** The trace of every task created so far, main included, by task id. */
     private final Map<Long, TaskTrace> traces = new TreeMap<>();
+
+    /**
+     * The requests of the tasks paused on one, by task id. A task is removed when its request is answered or
+     * when it is blocked. Sorted, because decisions are listed by ascending id and tasks are blocked by
+     * descending id.
+     */
     private final TreeMap<Long, Waiting> waiting = new TreeMap<>();
+
+    /**
+     * Answers that are decided and not handed over yet. {@link #resume} takes a task's answer when it resumes
+     * the task; when every step is a decision, other tasks can move in between.
+     */
     private final Map<Long, SchedulingChoiceValue> answers = new HashMap<>();
+
+    /**
+     * The message behind each delivery among the decisions computed last. Rebuilt by {@link #decisions}, read
+     * by {@link #apply}.
+     */
     private final Map<Decision, Pending> candidates = new HashMap<>();
+
+    /**
+     * What the tasks did since the last stable configuration, in order, always in terms of {@link
+     * Identity#FINE}. The search compares it when the path is repeated. The list is handed over at each
+     * stable configuration and a new one is started.
+     */
     private List<Object> transcript = new ArrayList<>();
+
+    /**
+     * The creation path of every task: {@code "main"} for main, and for any other task its creator's path, a
+     * slash and its position among its creator's children. Unlike the id, it says which task of the program
+     * this is.
+     */
     private final Map<Long, String> pathOf = new HashMap<>();
+
+    /** The number of tasks created so far by the task with a given creation path. */
     private final Map<String, Integer> childCount = new HashMap<>();
+
+    /** The ids of the tasks that exist in this iteration, main included, started or not. */
     private final Set<Long> created = new TreeSet<>();
+
+    /** The tasks that are created and not started. */
     private final Set<Long> notStarted = new TreeSet<>();
+
+    /** The daemons: processes that nobody awaits and that main need not wait for. */
     private final Set<Long> daemons = new TreeSet<>();
+
+    /** Per task, the tasks whose await it has completed; the base of the rule that every process is awaited. */
     private final Map<Long, Set<Long>> awaited = new HashMap<>();
+
+    /**
+     * Per task inside an await, the task it awaits. Set at the request, removed at the completion; the cycle
+     * check follows these entries.
+     */
     private final Map<Long, Long> awaiting = new HashMap<>();
+
+    /** The tasks that raised their finish event, including processes that ended blocked or failed. */
     private final Set<Long> finished = new TreeSet<>();
+
+    /** The path to replay, or {@code null} for a search. Fixed for the life of the strategy. */
     private final List<Decision> replay;
+
+    /** The number of decisions of {@link #replay} used so far in this iteration. */
     private int replayAt;
+
+    /**
+     * Whether the path to replay was used up at a configuration that still has decisions. The iteration is
+     * then ended, and the reset reports an error unless ending it brought one up.
+     */
     private boolean replayEnded;
+
+    /**
+     * The decisions taken in this iteration, in order; the path of an error the search cannot take any more.
+     */
     private final List<Decision> fired = new ArrayList<>();
+
+    /**
+     * Whether the strategy itself keeps the error, because it came up when the search could no longer take
+     * it (usually after the search had closed the iteration). The search then holds no counterexample, and
+     * the strategy reports {@link Search.Status#ERROR} and {@link #latePath} itself. Never reset.
+     */
     private boolean lateError;
+
+    /** The decisions that lead to the error, if {@link #lateError}; otherwise empty. */
     private List<Decision> latePath = List.of();
+
+    /** Builds the graph of this iteration; {@code null} if the options do not ask for graphs. */
     private GraphRecorder recorder;
+
+    /**
+     * The number of times {@link #next} has picked a runnable task since the last stable configuration,
+     * checked against {@link Options#maxEagerSteps()}: a task that never waits would otherwise keep the
+     * iteration alive. The pick that exceeds the limit is counted and not carried out. Not counted are the
+     * resumption that carries out a decision, the steps of {@link #drainStep} and {@link #endStep}, and all
+     * steps under {@link Granularity#EVENT}.
+     */
     private int eagerSteps;
     /** The iteration is being ended: tasks are unwound, nothing is traced. */
     private boolean ending;
     /** The iteration reached a terminal state whose graph is to be kept when it has unwound. */
     private boolean terminalReached;
+
+    /**
+     * Whether the execution is blocked rather than complete. Set when a terminal state is reached, or
+     * earlier, when answering main's final request blocks a task that may not end so ({@link #drainStep}).
+     */
     private boolean terminalBlocked;
     /** Main's final request is being answered: the other waiting tasks are blocked first. */
     private boolean draining;
+
+    /** Whether main's final request has been answered. A program with daemons may end only after that. */
     private boolean drained;
+
+    /**
+     * Whether an iteration was begun and not reset. The reset looks at the outcome only then; it is also
+     * called after an iteration that {@link #initIteration} refused to start.
+     */
     private boolean iterationOpen;
+
+    /**
+     * Whether the search needs no further report about this iteration: it has been told how the iteration
+     * ended, has answered that it ends (a cut or a budget), or is about to be replaced by the restart. The
+     * search cannot take an error found from then on ({@link #closeSearchOnError}).
+     */
     private boolean searchClosed;
+
+    /**
+     * Whether the search must start again with clocks. Set by {@link #needsClocks}, carried out by the reset,
+     * and withdrawn if an error comes up while the iteration is being ended.
+     */
     private boolean restart;
+
+    /** The first error of this iteration, or {@code null}. Set by {@link #latch}, cleared by the reset. */
     private HaltExecutionException fault;
+
+    /**
+     * Whether main has been given {@link #fault}, by an exception or as the answer to its request. Main is
+     * told once, even if the request does not turn the answer into the error; {@link #resetIteration} raises
+     * the error if the checker has recorded none for the iteration.
+     */
     private boolean delivered;
 
     /**
@@ -331,13 +560,17 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
     }
 
     /**
-     * Creates the strategy for the replay of one path: a single execution that takes, at each stable
-     * configuration, the next decision of {@code path}. The run ends with the error the path leads to, if
-     * any (decisions of the path after the error are not examined); with {@code COMPLETE} if the path
-     * ends in a terminal configuration; and with an error whose message starts with
-     * {@code "mp-state replay:"} if a decision of the path is not enabled, if the execution ends with
-     * decisions of the path left over, or if the path ends with decisions enabled and ending the
-     * iteration there brings up no error.
+     * Creates the strategy for the replay of one path: an execution that takes, at each stable
+     * configuration, the next decision of {@code path}. The first {@code cd} send or receive met before
+     * the execution is being ended turns the clocks on and asks for another execution, with clocks; an
+     * event raised while the execution is ended does not ask for it, and an error found while it is ended
+     * is reported instead. The run ends with the error the path leads to, if any (decisions of
+     * the path after the error are not examined); with {@code COMPLETE} if the path ends in a terminal
+     * configuration, which says nothing about the decisions the path does not take; with {@code BOUNDED} if
+     * a budget of the options stops it first; and with an error whose message starts with {@code "mp-state
+     * replay:"} if a decision of the path is not enabled, if the execution ends with decisions of the path
+     * left over, or if the path ends with decisions enabled and ending the iteration there brings up no
+     * error.
      *
      * @param options the options of the run that produced the path
      * @param path the decisions to take, in order (for example a {@link #counterexample()}), or
@@ -350,6 +583,12 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
         this.search = newSearch();
     }
 
+    /**
+     * Creates a search with the budgets of the options, and with an empty set of visited states unless the
+     * store is {@link Store#OFF}.
+     *
+     * @return the search
+     */
     private Search newSearch() {
         return new Search(options.store() == Store.OFF ? null : new StateStore(), options.maxDepth(),
                 options.maxStates());
@@ -357,6 +596,16 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
 
     // ------------------------------------------------------------------ iteration boundaries
 
+    /**
+     * Starts the next iteration, or ends the run if the search is over.
+     *
+     * @param iteration the number of the iteration; 0 starts the clock of the time limit
+     * @param report the checker's report
+     * @throws HaltCheckerException always {@link HaltCheckerException#ok()}, when the search is over or the
+     *     time limit has passed. {@link #status()} says how the search ended, not which budget stopped
+     *     it: it is {@code BOUNDED} after the time limit and after another budget alike, and {@code DRIFT}
+     *     if the budget of eager steps ran out while the recorded path was repeated
+     */
     @Override
     public void initIteration(int iteration, JmcModelCheckerReport report) throws HaltCheckerException {
         super.initIteration(iteration, report);
@@ -364,9 +613,13 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
         if (iteration == 0) {
             startMillis = System.currentTimeMillis();
         }
+        // The time limit is looked at only between iterations, so it never interrupts an iteration.
         if (options.maxMillis() > 0 && System.currentTimeMillis() - startMillis > options.maxMillis()) {
             search.stop();
         }
+        // The search is over: no decision is left, or a budget or the time limit ended it. It is also over
+        // after a drift that raised no error (see next()). No iteration is begun, and the checker ends the
+        // run normally.
         if (search.status() != Search.Status.RUNNING) {
             throw HaltCheckerException.ok();
         }
@@ -376,6 +629,12 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
         searchClosed = false;
     }
 
+    /**
+     * Prepares the fields of one iteration, all but {@link #iterationOpen} and {@link #searchClosed}, which
+     * {@link #initIteration} sets once the search has begun the iteration. The path to replay and a late
+     * error are kept. Done before the search begins the iteration, and with {@link #clocksOn} as the
+     * previous iteration left it: after a restart the buffers expect stamped messages.
+     */
     private void clearIteration() {
         buffers = Buffers.empty(clocksOn);
         clocks = TaskClocks.EMPTY;
@@ -388,6 +647,7 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
         pathOf.clear();
         childCount.clear();
         created.clear();
+        // Main exists from the start: no creation event announces it.
         created.add(MAIN);
         notStarted.clear();
         daemons.clear();
@@ -410,17 +670,29 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
         pathOf.put(MAIN, "main");
     }
 
+    /**
+     * Settles the outcome of the iteration that just ended: an error, a restart with clocks, or a state for
+     * the search to go on from.
+     *
+     * @param iteration the number of the iteration
+     * @throws HaltExecutionException the iteration's error, if the checker has not recorded one for this
+     *     iteration
+     */
     @Override
     public void resetIteration(int iteration) {
         // Before the runtime wakes the tasks still paused: their late events must be ignored.
         MpThread.newEpoch();
         super.resetIteration(iteration);
+        // The checker sees the exceptions of main only. If one has ended this iteration, the report names the
+        // iteration.
         boolean recorded = report != null && report.getErrorIteration() != null
                 && report.getErrorIteration() == iteration;
         HaltExecutionException f = fault;
         if (iterationOpen) {
             iterationOpen = false;
             if (f == null && !recorded && replayEnded) {
+                // The path stopped short of an error or an end. Known only now, because ending the iteration
+                // could still have brought up the error the path leads to.
                 f = HaltExecutionException.error("mp-state replay: the path ended after " + replayAt
                         + " decisions with decisions still enabled and no error");
                 errorMessage = f.getMessage();
@@ -442,6 +714,8 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
                     }
                 }
             } else if (restart) {
+                // Everything found so far was found without clocks and is dropped: a new search starts from
+                // the first path. The ids by creation path are kept: they do not depend on clocks.
                 search = newSearch();
                 completeGraphs.clear();
                 blockedGraphs.clear();
@@ -454,6 +728,8 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
                     closeSearchOnError();
                     errorMessage = f.getMessage();
                 } else {
+                    // Built now and not when the terminal state was reached: the block events of the waiting
+                    // tasks are added while the iteration is being ended.
                     if (terminalReached && recorder != null) {
                         ExecutionGraph g = recorder.build();
                         (terminalBlocked ? blockedGraphs : completeGraphs).putIfAbsent(g.canon(), g);
@@ -464,6 +740,7 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
                             report.setBlockedIterations(blockedIterations);
                         }
                     }
+                    // Backtracks: the next iteration takes the next open decision.
                     search.endIteration();
                 }
             }
@@ -475,12 +752,20 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
         }
     }
 
+    /**
+     * Ends the run: writes the number of blocked iterations into the report and completes the message of a
+     * failure of main.
+     *
+     * @param report the checker's report
+     */
     @Override
     public void teardown(JmcModelCheckerReport report) {
         super.teardown(report);
         report.setBlockedIterations(blockedIterations);
         if (mainMessagePending) {
             mainMessagePending = false;
+            // By now the checker has written the text, behind a prefix of its own. If there is none, main
+            // failed with an Error, which the checker passes on without a text, and the placeholder stays.
             if (report.getErrorMessage() != null) {
                 errorMessage = report.getErrorMessage().replaceFirst("^Model checking failed with ", "");
             }
@@ -489,25 +774,40 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
 
     // ------------------------------------------------------------------ events
 
+    /**
+     * Takes in one event of the program, on the thread of the task that raises it. Only one task runs at a
+     * time, and the scheduler runs only while all tasks are paused, so the state of the strategy needs no
+     * lock.
+     *
+     * @param event the event
+     * @throws HaltTaskException if the iteration is being ended and the event is one that stops its task
+     * @throws HaltExecutionException if the event is an error of the program, or if main raises it and an
+     *     earlier error waits to be delivered
+     */
     @Override
     public void updateEvent(JmcRuntimeEvent event) throws HaltTaskException, HaltExecutionException {
         long task = event.getTaskId();
+        // An error found on another thread does not reach the checker by itself, which hears of main's
+        // exceptions only. Main gets it here, at its first event after the error, before that event has any
+        // effect.
         if (fault != null && !delivered && task == MAIN) {
             delivered = true;
             throw fault;
         }
         JmcRuntimeEvent.Type type = event.getType();
         if (type == JmcRuntimeEvent.Type.JOIN_REQUEST_EVENT) {
-            // Refused before the task tracker sees the request: a refused awaiter registered as waiting
-            // would be listed as active again when its target ends, and a later await of it would wait
-            // for a task that has finished. Checked while an iteration is being ended too: the awaiter
-            // would enter a JVM join that never returns.
+            // Refused before the task tracker sees the request: a refused awaiter registered as waiting would
+            // be listed as active again when its target ends, and a later await of it would wait for a task
+            // that has finished. Checked while an iteration is being ended too: the tasks of the cycle would
+            // wait for each other for ever, and the iteration could not be ended.
             refuseAwaitCycle(task, event);
         }
         super.updateEvent(event);
         if (type == JmcRuntimeEvent.Type.FINISH_EVENT) {
             finished.add(task);
         }
+        // The outcome of the iteration is settled. Events are followed only to bring the tasks to their end,
+        // and to find errors of the program on the way.
         if (ending) {
             switch (type) {
                 // The awaits are followed, for the cycle check.
@@ -524,6 +824,8 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
                 // Unwinding: a request must still be parked so that it is blocked in its turn.
                 case MP_RECV_REQUEST_EVENT, ND_EVENT ->
                         waiting.put(task, new Waiting(WaitKind.ENDING, null, null, true, 0, null));
+                // A process that was just being started still starts; its later events are treated by the
+                // rules of this switch.
                 case START_EVENT ->
                 {
                 }
@@ -551,6 +853,15 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
         }
     }
 
+    /**
+     * A task was created. It gets its path and a trace, so that a message to it can be pending before it
+     * starts.
+     *
+     * @param task the creator
+     * @param event the event; it names the new task and says whether it is a daemon
+     * @throws HaltExecutionException if the event names no task, or the task has another id than in an
+     *     earlier iteration
+     */
     private void onCreated(long task, JmcRuntimeEvent event) {
         Long child = param(event, "createdTask") instanceof Long c ? c : null;
         if (child == null) {
@@ -560,6 +871,7 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
         String parentPath = pathOf.get(task);
         int index = childCount.merge(parentPath, 1, Integer::sum) - 1;
         String path = parentPath + "/" + index;
+        // The first iteration that creates this task fixes its id; every later one must agree.
         Long known = idOfPath.putIfAbsent(path, child);
         if (known != null && !known.equals(child)) {
             fail("the task created as " + path + " has id " + child + " in this execution and had id " + known
@@ -576,6 +888,14 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
         record(task, TraceEvent.create(child));
     }
 
+    /**
+     * A task started. For main this is the first event of the iteration.
+     *
+     * @param task the started task
+     * @param event the event; it names the task that started it
+     * @throws HaltExecutionException if a process has no trace because its creation was not reported, or if
+     *     the event names no starter that has a trace
+     */
     private void onStart(long task, JmcRuntimeEvent event) {
         if (task == MAIN) {
             traces.put(MAIN, TaskTrace.ofMain(identity));
@@ -588,9 +908,12 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
             return;
         }
         notStarted.remove(task);
+        // The start is recorded in the starter's trace first and the context taken after it: the context then
+        // names the started task, and fixes the values its body captured.
         record(starter, TraceEvent.start(task));
         own.start(traces.get(starter).key());
         if (clocksOn) {
+            // What the starter knows at this point is in the causal past of everything the started task does.
             clocks = clocks.spawn(starter, task);
         }
         if (recorder != null) {
@@ -598,11 +921,22 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
         }
     }
 
+    /**
+     * A task finished. A failure of a process is the iteration's error. When main finishes, the lifecycle
+     * rules are checked and the final state is reported to the search.
+     *
+     * @param task the finished task
+     * @param event the event; for a process it says whether the body failed, and with what
+     * @throws HaltExecutionException if main finished against a lifecycle rule or a replayed path has
+     *     decisions left, or if the program is not deterministic
+     */
     private void onFinish(long task, JmcRuntimeEvent event) {
         boolean failed = Boolean.TRUE.equals(param(event, "failed"));
         record(task, TraceEvent.finish(failed));
         if (task != MAIN) {
             if (failed) {
+                // Only recorded: main gets the error at its next event. Throwing here would end the process's
+                // thread before it hands control back to the scheduler.
                 latch("process " + task + " failed: " + param(event, "failure"));
             }
             return;
@@ -614,6 +948,8 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
         if (!daemons.isEmpty() && !drained) {
             fail("daemons were spawned but main did not end through MpProcess.runMain", true);
         }
+        // The processes awaited by main, by a process main awaited, and so on. That a process merely finished
+        // does not count: another schedule may finish it later.
         Set<Long> joined = new TreeSet<>();
         List<Long> todo = new ArrayList<>(awaited.getOrDefault(MAIN, Set.of()));
         while (!todo.isEmpty()) {
@@ -633,18 +969,29 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
         if (replay != null && replayAt < replay.size()) {
             fail(replayLeftOver(), true);
         }
+        // Every process has ended here, awaited or, for a daemon, by the answer to main's final request. So
+        // nothing is enabled, and the configuration is a terminal state unless it was visited before.
         Search.Step step = stable(List.of());
         if (step.kind() == Search.Step.Kind.TERMINAL) {
+            // Main can finish in a blocked execution: answering its final request may have had to block a
+            // process.
             terminalReached = true;
             terminalBlockedByKey.put(lastKey, terminalBlocked);
             search.terminal(terminalBlocked);
         } else if (step.kind() == Search.Step.Kind.DRIFT) {
             fail("mp-state: the program is not deterministic: " + step.message(), true);
         }
+        // A cut or a budget needs no action: the execution is over anyway.
         searchClosed = true;
         ending = true;
     }
 
+    /**
+     * A task asks to await another. This is no decision; the task runs on when the other has ended.
+     *
+     * @param task the awaiting task
+     * @param event the event; it names the awaited task
+     */
     private void onAwaitRequest(long task, JmcRuntimeEvent event) {
         Long target = event.getParam("waitingTask");
         awaiting.put(task, target);
@@ -655,9 +1002,18 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
         transcript.add(List.of(task, request.key(Identity.FINE)));
     }
 
-    /** Fails the iteration if this await request closes a cycle of awaits (a chain of length 0 included). */
+    /**
+     * Fails the iteration if this await request closes a cycle of awaits (a chain of length 0 included).
+     *
+     * @param task the task that asks
+     * @param event its request; it names the task to await
+     * @throws HaltExecutionException if the awaited task is the asking one, or awaits it through a chain of
+     *     awaits
+     */
     private void refuseAwaitCycle(long task, JmcRuntimeEvent event) {
         Long target = event.getParam("waitingTask");
+        // Each task awaits at most one other, so there is one chain to follow. It ends, because every request
+        // that would have closed a cycle was refused.
         Long t = target;
         while (t != null && t != task) {
             t = awaiting.get(t);
@@ -668,6 +1024,12 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
         }
     }
 
+    /**
+     * An await completed: the awaited task finished, and its past is now in the past of the awaiter.
+     *
+     * @param task the awaiting task
+     * @param event the event; it names the awaited task
+     */
     private void onAwaitComplete(long task, JmcRuntimeEvent event) {
         Long target = event.getParam("joinedTask");
         awaiting.remove(task);
@@ -681,6 +1043,14 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
         }
     }
 
+    /**
+     * A task sends a message. The message is emitted at once, or, under {@code mbox} with big steps, when the
+     * search decides so.
+     *
+     * @param task the sender
+     * @param event the event; it holds the model, the destination, the message and the visibility
+     * @throws HaltExecutionException if the destination does not exist
+     */
     private void onSend(long task, JmcRuntimeEvent event) {
         CommunicationModel model = event.getParam("model");
         Tid dst = event.getParam("dst");
@@ -689,10 +1059,16 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
             fail("a send names task " + dst.raw() + ", which no process of this execution has", task == MAIN);
         }
         if (needsClocks(model)) {
+            // The iteration is being ended for the restart, so the send is dropped. The new search emits it
+            // when an execution comes to it.
             return;
         }
+        // Counted when the send is requested, also if it is emitted later: the index says which send of the
+        // task it is.
         long index = sendCount.merge(task, 1L, Long::sum) - 1;
         Envelope envelope = new Envelope(Tid.of(task), index, Tid.of(dst.raw()), model, value);
+        // Which of two mbox sends to one destination is emitted first can be observed, so the emission is a
+        // decision. When every step is a decision, the step that brought the task here already was one.
         if (model == CommunicationModel.MBOX && options.granularity() == Granularity.BIG_STEP) {
             park(task, new Waiting(WaitKind.DEFERRED_SEND, model, null, true, 0, envelope, annotationOf(event)),
                     TraceEvent.deferredSend(model, dst.raw(), ValueKey.of(value), index));
@@ -701,14 +1077,28 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
         }
     }
 
-    /** The visibility an event's call gave it; {@code DEFAULT} for an event without the parameter. */
+    /**
+     * The visibility an event's call gave it.
+     *
+     * @param event the event
+     * @return the annotation; {@link Annotation#DEFAULT} for an event without the parameter
+     */
     private static Annotation annotationOf(JmcRuntimeEvent event) {
         return param(event, "annotation") instanceof Annotation a ? a : Annotation.DEFAULT;
     }
 
+    /**
+     * Emits a message: from here on it is pending and can be delivered.
+     *
+     * @param task the sender
+     * @param e the message with its destination, model and send index
+     * @param annotation the visibility of the send, for the recorded graph
+     */
     private void emit(long task, Envelope e, Annotation annotation) {
         VectorClock stamp = null;
         if (clocksOn) {
+            // The sender's clock advances at the emission, not at the request, so that the stamps follow the
+            // order in which messages become pending.
             TaskClocks.Emission emission = clocks.emit(task);
             clocks = emission.clocks();
             stamp = emission.stamp();
@@ -720,11 +1110,21 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
         }
     }
 
+    /**
+     * A task raised a receive request. Besides receives, the message-passing API uses this event for three
+     * requests that no message answers: the await of a process that ended blocked, a failed assume, and
+     * main's final request.
+     *
+     * @param task the task
+     * @param event the event; a parameter of its own marks each of the three
+     */
     private void onRequest(long task, JmcRuntimeEvent event) {
         CommunicationModel model = event.getParam("model");
         Predicate<MpMessage> guard = event.getParam("guard");
         boolean blocking = Boolean.TRUE.equals(event.getParam("blocking"));
         Object target = param(event, "awaitOfBlocked");
+        // The three marked requests come first: they carry a model and a guard like a receive, and would be
+        // taken for one.
         if (target != null) {
             park(task, new Waiting(WaitKind.AWAIT_OF_BLOCKED, null, null, true, 0, null),
                     TraceEvent.awaitOfBlocked(target instanceof Long l ? l : -1L));
@@ -741,7 +1141,15 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
         }
     }
 
-    /** Whether this event needs clocks the run does not keep; if so the search is restarted with them. */
+    /**
+     * Whether this event needs clocks the run does not keep; if so the search is restarted with them. The
+     * states recorded so far have no clocks in their keys, so they cannot be used together with states that
+     * do.
+     *
+     * @param model the model of the event
+     * @return {@code true} if the iteration is now being ended for the restart and the event must not be
+     *     handled as usual
+     */
     private boolean needsClocks(CommunicationModel model) {
         if (model != CommunicationModel.CD || clocksOn) {
             return false;
@@ -749,28 +1157,52 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
         LOGGER.info("mp-state: the program uses cd; restarting the search with clocks");
         clocksOn = true;
         restart = true;
+        // The search is not told: it is thrown away at the reset.
         searchClosed = true;
         ending = true;
         return true;
     }
 
+    /**
+     * Holds a task until its request is answered. The request becomes part of the task's key and of the
+     * transcript.
+     *
+     * @param task the task
+     * @param w the request, for computing its decisions and its answer
+     * @param request the request as the task's trace shows it
+     */
     private void park(long task, Waiting w, TraceEvent request) {
         waiting.put(task, w);
         traces.get(task).request(request);
         transcript.add(List.of(task, request.key(Identity.FINE)));
     }
 
+    /**
+     * Adds an event to a task's trace, if the task has one, and to the transcript.
+     *
+     * @param task the task
+     * @param event the event
+     */
     private void record(long task, TraceEvent event) {
         TaskTrace t = traces.get(task);
         if (t != null) {
             t.append(event);
         }
+        // The finer identity, whatever the keys use: a repeated path must repeat the very sends, not only
+        // equal values.
         transcript.add(List.of(task, event.key(Identity.FINE)));
     }
 
     // ------------------------------------------------------------------ faults
 
-    /** Records the iteration's error and throws it on the calling thread. */
+    /**
+     * Records the iteration's error and throws it on the calling thread.
+     *
+     * @param message what went wrong
+     * @param onMain whether the calling thread is main's; the exception then counts as delivered, because the
+     *     checker gets it from main
+     * @throws HaltExecutionException always: the iteration's error, which is an earlier one if there was one
+     */
     private void fail(String message, boolean onMain) {
         latch(message);
         if (onMain) {
@@ -780,9 +1212,11 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
     }
 
     /**
-     * Tells the search that the open iteration failed. If the search has already closed the iteration
-     * (the error came up while the iteration was being ended), the search cannot take it: the strategy
-     * then keeps the error and the decisions of the iteration itself, and stops the search.
+     * Tells the search that the open iteration failed. If the search has already closed the iteration (the
+     * error came up while the iteration was being ended), the search cannot take it: the strategy then keeps
+     * the error and the decisions of the iteration itself, and stops the search. If the search is in a
+     * drift, or the error makes it one because the path was still being repeated, the status stays {@code
+     * DRIFT} and no path is kept.
      */
     private void closeSearchOnError() {
         if (!searchClosed) {
@@ -790,9 +1224,14 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
             try {
                 search.error();
             } catch (IllegalStateException e) {
+                // The search takes an error only while it waits for the next configuration. If it does not,
+                // for instance because it has just found a drift itself, it is stopped; that changes nothing
+                // if it is no longer running.
                 search.stop();
             }
         }
+        // Without a counterexample or a drift in the search, the error is a late one. A restart that is due
+        // is given up: the error is one of the program, with or without clocks.
         if (search.status() != Search.Status.ERROR && search.status() != Search.Status.DRIFT) {
             search.stop();
             restart = false;
@@ -803,9 +1242,13 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
 
     /**
      * Records the iteration's error (the first one only); main receives it on its next event, or as the
-     * answer to its request when the other tasks have been ended.
+     * answer to its request when the other tasks have been ended (see the class documentation for the
+     * requests that do not pass it on).
+     *
+     * @param message what went wrong
      */
     private void latch(String message) {
+        // Later errors may be consequences of the first one, or of unwinding the tasks after it.
         if (fault != null) {
             return;
         }
@@ -819,6 +1262,12 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
 
     // ------------------------------------------------------------------ scheduling
 
+    /**
+     * Chooses the task that runs next, on the scheduler's thread, while all tasks are paused.
+     *
+     * @return the task to resume or to block, or {@code null} if no task is paused under the strategy's
+     *     control
+     */
     @Override
     public SchedulingChoice<?> nextTask() {
         try {
@@ -826,6 +1275,8 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
         } catch (RuntimeException e) {
             // An exception here would end the scheduler's loop and hang the run.
             LOGGER.error("mp-state: failure while scheduling", e);
+            // The two steps after latch repeat what it does itself, because it does nothing if an error is
+            // recorded already.
             latch("mp-state: " + e);
             closeSearchOnError();
             ending = true;
@@ -833,6 +1284,13 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
         }
     }
 
+    /**
+     * Runs the iteration up to the next task to resume. It loops because some steps resume no task: a budget
+     * stop, an error, the end of the iteration, the decision to answer main's final request, or any decision
+     * but {@link Decision.Kind#RUN} when every step is a decision.
+     *
+     * @return the choice, or {@code null} if no task is paused under the strategy's control
+     */
     private SchedulingChoice<?> next() {
         while (true) {
             if (ending) {
@@ -844,19 +1302,30 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
                 if (c != null) {
                     return c;
                 }
+                // Not reached: drainStep always returns a choice.
                 continue;
             }
+            // Big steps: as long as some task can run, the configuration is not stable and the search is not
+            // asked.
             if (options.granularity() == Granularity.BIG_STEP && !runnable.isEmpty()) {
                 if (++eagerSteps > options.maxEagerSteps()) {
+                    // A task that never comes to wait would run for ever; the iteration ends here and the run
+                    // is no longer complete. Limitation: if the recorded path is still being repeated, the
+                    // search takes this for a drift and stops, but the drift records no error. Unless a
+                    // failure comes up while the iteration is ended, the check then ends without an error,
+                    // with the status DRIFT.
                     search.bound();
                     searchClosed = true;
                     ending = true;
                     continue;
                 }
+                // Always the lowest id: a repeated path must run the tasks in the same order, since the
+                // transcripts are compared.
                 long t = runnable.iterator().next();
                 return resume(t);
             }
             List<Decision> decisions = decisions(runnable);
+            // A guard failed while the decisions were computed.
             if (ending) {
                 continue;
             }
@@ -864,11 +1333,14 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
                 // Nothing is paused under this strategy's control (a task is inside the runtime).
                 return null;
             }
+            // A terminal state. The rule on processes that never start is checked here too, since main may be
+            // blocked and never finish.
             if (decisions.isEmpty() && !notStarted.isEmpty()) {
                 latch("process(es) " + notStarted + " were created and never started");
                 continue;
             }
             decisions = narrowToReplay(decisions);
+            // The path does not replay, or has ended; the iteration is being ended.
             if (decisions == null) {
                 continue;
             }
@@ -883,6 +1355,8 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
                 }
                 case TERMINAL ->
                 {
+                    // Classified now: ending the iteration removes the waiting requests the classification
+                    // reads.
                     terminalReached = true;
                     terminalBlocked = blockedNow();
                     terminalBlockedByKey.put(lastKey, terminalBlocked);
@@ -897,6 +1371,8 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
                 }
                 default ->
                 {
+                    // A drift. The search has stopped itself, so it is marked closed before the error is
+                    // recorded.
                     searchClosed = true;
                     latch("mp-state: the program is not deterministic: " + step.message());
                 }
@@ -905,8 +1381,11 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
     }
 
     /**
-     * The tasks that can run now. A finished task is excluded explicitly: a task that failed at its own
-     * await request is still registered as a waiter, and would be listed again when its target ends.
+     * The tasks that can run now: started, not finished, not inside an await and not paused on a request. A
+     * finished task is excluded explicitly, as a safeguard: the task tracker removes it at its finish event,
+     * and a refused await is never registered with the tracker (see {@link #updateEvent}).
+     *
+     * @return a new set, lowest id first
      */
     private Set<Long> runnable() {
         Set<Long> out = new TreeSet<>(getActiveTasks());
@@ -916,9 +1395,13 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
     }
 
     /**
-     * In a replay, keeps of the enabled decisions only the next one of the given path.
+     * In a replay, keeps of the enabled decisions only the next one of the given path. The search then sees
+     * one decision per configuration and has nothing to backtrack to, so one iteration ends it, or two if
+     * the first one ended in the restart with clocks.
      *
-     * @return the decisions to report, or {@code null} after recording that the path does not replay
+     * @param decisions the decisions enabled now
+     * @return the decisions to report, or {@code null} if the iteration is being ended: the path does not
+     *     replay, or it is used up while decisions are enabled
      */
     private List<Decision> narrowToReplay(List<Decision> decisions) {
         if (replay == null) {
@@ -950,12 +1433,23 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
         return List.of(d);
     }
 
+    /**
+     * The message for an execution that ended before the path to replay did.
+     *
+     * @return the message
+     */
     private String replayLeftOver() {
         return "mp-state replay: the execution ended after " + replayAt + " of the path's " + replay.size()
                 + " decisions";
     }
 
-    /** Reports the current configuration to the search. */
+    /**
+     * Reports the current configuration to the search, with the transcript since the last one, and starts a
+     * new transcript.
+     *
+     * @param decisions the decisions enabled now
+     * @return the search's answer
+     */
     private Search.Step stable(List<Decision> decisions) {
         Map<Long, LocalKey> locals = new TreeMap<>();
         for (Map.Entry<Long, TaskTrace> e : traces.entrySet()) {
@@ -963,13 +1457,21 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
         }
         StateKey key = StateKey.of(locals, buffers, clocksOn ? clocks : null, identity);
         lastKey = key;
+        // Handed over for good: the search keeps the list and compares it in later iterations. Clearing and
+        // refilling the same list would change what it has recorded.
         List<Object> seen = Collections.unmodifiableList(transcript);
         transcript = new ArrayList<>();
         eagerSteps = 0;
         return search.onStable(key, decisions, seen);
     }
 
-    /** The decisions enabled now; the messages behind the deliveries are kept in {@link #candidates}. */
+    /**
+     * The decisions enabled now; the messages behind the deliveries are kept in {@link #candidates}. If a
+     * guard throws, the iteration's error is recorded and the result is empty.
+     *
+     * @param runnable the tasks that can run; they give decisions only when every step is one
+     * @return a new list, empty if nothing can be decided
+     */
     private List<Decision> decisions(Set<Long> runnable) {
         List<Decision> out = new ArrayList<>();
         candidates.clear();
@@ -984,6 +1486,8 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
                     try {
                         ps = Delivery.deliverable(buffers, w.model(), Tid.of(task), w.guard());
                     } catch (RuntimeException | Error ex) {
+                        // A guard is code of the program, so whatever it throws, an Error too, is an error of
+                        // the program.
                         latch("the guard of a receive of task " + task + " failed: " + ex + "; a guard reads only"
                                 + " its argument and captured values and never calls the runtime");
                         return List.of();
@@ -993,6 +1497,7 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
                         out.add(d);
                         candidates.put(d, p);
                     }
+                    // A non-blocking receive may read nothing even when a message could be read.
                     if (!w.blocking()) {
                         out.add(Decision.bottom(task));
                     }
@@ -1007,6 +1512,7 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
                 case DRAIN -> drain = true;
                 default ->
                 {
+                    // An await of a blocked process, a failed assume: nothing answers them.
                 }
             }
         }
@@ -1015,13 +1521,21 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
                 out.add(Decision.run(t));
             }
         }
+        // Main's final request waits until nothing else can happen: until then the daemons run on, and their
+        // steps are part of the program.
         if (drain && out.isEmpty()) {
             out.add(Decision.drain(MAIN));
         }
         return out;
     }
 
-    /** Whether the terminal configuration reached now is blocked. */
+    /**
+     * Whether the terminal configuration reached now is blocked: some task waits for what cannot come. A
+     * daemon waiting for a message is the normal end of a daemon and does not count.
+     *
+     * @return {@code true} if it is blocked, also if answering main's final request had to block a task that
+     *     may not end so
+     */
     private boolean blockedNow() {
         for (Map.Entry<Long, Waiting> e : waiting.entrySet()) {
             WaitKind k = e.getValue().kind();
@@ -1035,8 +1549,17 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
         return terminalBlocked;
     }
 
-    /** Takes a decision; {@code null} if no task is to be resumed yet (every step is a decision). */
+    /**
+     * Takes a decision: updates the pending messages, the clocks, the trace and the graph, and prepares the
+     * task's answer.
+     *
+     * @param d the decision; one of those computed last
+     * @return the choice that resumes the task, or {@code null} if no task is to be resumed yet: when every
+     *     step is a decision, resuming the task is one of its own, and main's final request is answered only
+     *     after the other tasks have been ended
+     */
     private SchedulingChoice<?> apply(Decision d) {
+        // Kept here too, for an error that comes up when the search has closed the iteration.
         fired.add(d);
         long task = d.task();
         boolean stepwise = options.granularity() == Granularity.EVENT;
@@ -1052,6 +1575,7 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
                 Envelope e = p.envelope();
                 buffers = buffers.remove(e);
                 if (clocksOn) {
+                    // The receiver now knows what the sender knew at the emission.
                     clocks = clocks.deliver(task, p.clock());
                 }
                 record(task, TraceEvent.recv(w.model(), w.blocking(), ValueKey.of(e.value()), e.src().raw(),
@@ -1083,10 +1607,12 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
             case EMIT ->
             {
                 Waiting w = waiting.remove(task);
+                // The task gets no answer: it only waited for the emission.
                 emit(task, w.envelope(), w.annotation());
             }
             default ->
             {
+                // Main's final request: the other tasks are ended first, one per scheduling step.
                 draining = true;
                 return null;
             }
@@ -1094,6 +1620,12 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
         return stepwise ? null : resume(task);
     }
 
+    /**
+     * Resumes a task, with its answer if one is waiting for it.
+     *
+     * @param task the task
+     * @return the choice
+     */
     private SchedulingChoice<?> resume(long task) {
         SchedulingChoiceValue answer = answers.remove(task);
         return answer != null ? SchedulingChoice.task(task, answer) : SchedulingChoice.task(task);
@@ -1101,7 +1633,11 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
 
     /**
      * Answers main's final request: every other waiting task is blocked first (greatest id first), tasks
-     * they release run on, and main is resumed last.
+     * they release run on, and main is resumed last. Limitation: no budget bounds these steps, so a task
+     * that never stops after being released would keep the iteration alive.
+     *
+     * @param runnable the tasks that can run
+     * @return the choice
      */
     private SchedulingChoice<?> drainStep(Set<Long> runnable) {
         if (!runnable.isEmpty()) {
@@ -1110,23 +1646,32 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
         long t = waiting.lastKey();
         if (t != MAIN) {
             Waiting w = waiting.remove(t);
+            // A daemon may end waiting for a message. Any other task blocked here, or a daemon blocked
+            // otherwise, makes the execution a blocked one.
             if (w.kind() != WaitKind.RECV || !daemons.contains(t)) {
                 terminalBlocked = true;
             }
             if (recorder != null) {
                 recorder.block(t);
             }
+            // No event of the task says that it was blocked, so the transcript is told here.
             transcript.add(List.of(t, "blocked"));
             return SchedulingChoice.blockTask(t);
         }
+        // Main is the lowest id, so it comes up only when no other task waits.
         waiting.remove(MAIN);
         draining = false;
         drained = true;
         record(MAIN, TraceEvent.drain());
+        // The value means nothing; main only needs to be resumed.
         return SchedulingChoice.task(MAIN, new PrimitiveValue(0));
     }
 
-    /** One step of ending the iteration (see the class documentation). */
+    /**
+     * One step of ending the iteration (see the class documentation).
+     *
+     * @return the choice, or {@code null} if main is neither able to run nor paused on a request
+     */
     private SchedulingChoice<?> endStep() {
         // Main last, in every form: once main has ended the scheduler is not asked again, and a process
         // still paused then would outlive the iteration.
@@ -1136,6 +1681,7 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
             // A task that was answered and not yet resumed still gets its answer.
             return resume(runnable.iterator().next());
         }
+        // Taken out for a moment, so that the lookup below sees the processes only.
         Waiting mainWaiting = waiting.remove(MAIN);
         if (!waiting.isEmpty()) {
             long t = waiting.lastKey();
@@ -1143,6 +1689,8 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
             if (mainWaiting != null) {
                 waiting.put(MAIN, mainWaiting);
             }
+            // Only a terminal state gives a graph. Its waiting tasks end with a block event; an iteration
+            // that was cut has no graph to complete.
             if (terminalReached && recorder != null) {
                 recorder.block(t);
             }
@@ -1154,6 +1702,9 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
         if (mainWaiting == null) {
             return null;
         }
+        // Main waits for an answer and will raise no event at which it could be given the error, so the error
+        // is handed over as the answer. Limitation: a deferred send ignores the answer, and the reset raises
+        // the error; a choice refuses it with an exception of its own.
         if (fault != null && !delivered) {
             delivered = true;
             return SchedulingChoice.task(MAIN, new MpFaultValue(fault.getMessage()));
@@ -1164,6 +1715,13 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
         return SchedulingChoice.blockTask(MAIN);
     }
 
+    /**
+     * A parameter of an event that may be absent.
+     *
+     * @param event the event
+     * @param key the name of the parameter
+     * @return its value, or {@code null} if the event has no parameters or not this one
+     */
     private static Object param(JmcRuntimeEvent event, String key) {
         Map<String, Object> ps = event.getParams();
         return ps == null ? null : ps.get(key);
@@ -1172,10 +1730,11 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
     // ------------------------------------------------------------------ results
 
     /**
-     * How the search stands: {@code COMPLETE} when every reachable state was visited, {@code BOUNDED}
-     * when a budget ended it, {@code ERROR} when an execution failed (see {@link #errorMessage()} and
-     * {@link #counterexample()}), {@code DRIFT} when the program did not repeat itself, {@code RUNNING}
-     * while decisions remain.
+     * How the search stands: {@code COMPLETE} when every reachable state was visited (for a replay: when the
+     * path ended in a terminal configuration), {@code BOUNDED} when a budget left some state out or the time
+     * limit stopped the search, {@code ERROR} when an execution failed (see {@link #errorMessage()} and
+     * {@link #counterexample()}), {@code DRIFT} when the program did not repeat itself (also if the
+     * difference was a failure, or a budget that ran out), {@code RUNNING} while decisions remain.
      *
      * @return the status
      */
@@ -1198,7 +1757,8 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
     /**
      * The decisions that lead to the error found.
      *
-     * @return the path, or {@code null} if no error was found
+     * @return the path, or {@code null} if the status is not {@code ERROR}: no error was found, or the run
+     *     ended in a drift, for which there can still be an {@link #errorMessage()}
      */
     public List<Decision> counterexample() {
         if (lateError) {

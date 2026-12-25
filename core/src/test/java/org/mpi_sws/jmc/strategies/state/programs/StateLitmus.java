@@ -10,16 +10,17 @@ import org.mpi_sws.jmc.mp.events.Tid;
 import java.util.function.BiFunction;
 
 /**
- * Thread-style litmus programs over the message-passing API, for the explicit-state strategy's tests.
- * In every program main creates all processes first (so that each body can address the others),
- * then starts them in creation order, then awaits them in creation order; no process creates or
- * awaits another. With main as task 1, the process created {@code i}-th (from 0) is task
- * {@code i + 2} in every execution.
+ * Thread-style litmus programs over the message-passing API, for the explicit-state strategy's tests. In
+ * every program main creates all processes first (so that each body can address the others), then starts
+ * them in creation order, then awaits them in creation order, all but the daemon of {@link #daemonReader()},
+ * which is never awaited; no process creates or awaits another. With main as task 1, the process created
+ * {@code i}-th (from 0) is task {@code i + 2} in every execution.
  *
- * <p>Every method returns main's body; run it with {@code MpProcess.runMain}.
+ * <p>The methods that return a {@code Runnable} return main's body; run it with {@code MpProcess.runMain}.
  */
 public final class StateLitmus {
 
+    /** Not instantiated: the class only holds programs. */
     private StateLitmus() {}
 
     /**
@@ -58,6 +59,12 @@ public final class StateLitmus {
         }
     }
 
+    /**
+     * The given role names as an array.
+     *
+     * @param r the roles, in creation order
+     * @return the array
+     */
     private static String[] roles(String... r) {
         return r;
     }
@@ -179,7 +186,7 @@ public final class StateLitmus {
     }
 
     /**
-     * The example of Must §1.3 under one model: {@code T1: send(T3,1); send(T2,2)},
+     * A three-process relay under one model: {@code T1: send(T3,1); send(T2,2)},
      * {@code T2: recv(); send(T3,3)}, {@code T3: recv(); recv()}; T1, T2, T3 are processes 0, 1, 2.
      *
      * @param m the model of every event
@@ -214,9 +221,10 @@ public final class StateLitmus {
     }
 
     /**
-     * Must Example 2.12: {@code T1: send_not^p2p(T3, 1, Tm); send^p2p(T2, 1)},
-     * {@code T2: recv^p2p(); send_not^p2p(T3, 2, Tm)}, {@code T3: recv^p2p()}, the monitor {@code Tm}
-     * receiving twice under cd; T1, T2, T3, Tm are processes 0 to 3.
+     * A three-process relay whose sends to T3 are monitored: {@code T1: sendNotified(T3, 1); send(T2, 1)},
+     * {@code T2: recv(); sendNotified(T3, 2)}, {@code T3: recv()}, all under p2p. {@code sendNotified} is
+     * {@link Monitors#sendNotified}, which notifies the monitor Tm under cd before it sends. Tm receives
+     * twice under cd; T1, T2, T3, Tm are processes 0 to 3.
      *
      * @return main's body
      */

@@ -47,7 +47,7 @@ import java.util.function.Supplier;
  */
 class StateReviewTest {
 
-    /** The four modes of every program here. */
+    /** The four modes used by the tests that run a program in every mode. */
     static final List<Options> MODES = List.of(
             options(Granularity.BIG_STEP, Store.OFF),
             options(Granularity.BIG_STEP, Store.VALUE),
@@ -60,18 +60,44 @@ class StateReviewTest {
     /** A program: its name, a supplier of fresh copies of main's body. */
     record Prog(String name, Supplier<Runnable> body) {}
 
+    /**
+     * Big steps with the given store and budget of eager steps.
+     *
+     * @param s the store
+     * @param budget the greatest number of eager steps
+     * @return the options
+     */
     static Options eager(Store s, int budget) {
         return new Options(Granularity.BIG_STEP, s, false, 100_000, Long.MAX_VALUE, budget, MAX_MILLIS);
     }
 
+    /**
+     * Every step a decision, with the given store and depth budget.
+     *
+     * @param s the store
+     * @param d the greatest number of decisions on a path
+     * @return the options
+     */
     static Options depth(Store s, int d) {
         return new Options(Granularity.EVENT, s, false, d, Long.MAX_VALUE, 1_000_000, MAX_MILLIS);
     }
 
+    /**
+     * Every step a decision, with the given store and state budget.
+     *
+     * @param s the store
+     * @param n the greatest number of states
+     * @return the options
+     */
     static Options states(Store s, long n) {
         return new Options(Granularity.EVENT, s, false, 100_000, n, 1_000_000, MAX_MILLIS);
     }
 
+    /**
+     * Prints the failures collected and fails the test if there are any.
+     *
+     * @param f the failures
+     */
     static void report(List<String> f) {
         f.forEach(x -> System.out.println("  FAILURE " + x));
         if (!f.isEmpty()) {
@@ -80,8 +106,8 @@ class StateReviewTest {
     }
 
     /**
-     * Runs {@code p} once under {@code o} and checks it: no unreachable assertion (a blocker, printed
-     * as such); the status is one of {@code allowed} ("bounded", "error", "complete:" followed by the
+     * Runs {@code p} once under {@code o} and checks it: no unreachable assertion (printed with the prefix
+     * BLOCKER); the status is one of {@code allowed} ("bounded", "error", "complete:" followed by the
      * terminal classes); an error mentions {@code errorText} and is consistent and replays; no body left
      * over and no scheduler-death line.
      */
@@ -131,10 +157,12 @@ class StateReviewTest {
         }
     }
 
+    /** Allows only a complete search whose terminal states are all blocked. */
     static final Set<String> BLOCKED = Set.of("complete:[blocked]");
+    /** Allows what {@link #BLOCKED} allows, and a search ended by a budget. */
     static final Set<String> BLOCKED_OR_BOUNDED = Set.of("complete:[blocked]", "bounded");
 
-    // ------------------------------------------------------------------ the reviewers' programs
+    // ------------------------------------------------------------------ programs with code after an await
 
     /**
      * A receives (nothing answers); B awaits A; main awaits B and then throws. In every execution A
@@ -227,7 +255,7 @@ class StateReviewTest {
 
     /**
      * Derived: every execution fails, so every mode reports ERROR with the failure's message; the error
-     * comes up while the iteration started by the cd event is ended; its path replays to it.
+     * comes up while the iteration that met the first cd event is being ended; its path replays to it.
      */
     @Test
     @Timeout(value = 300, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
@@ -335,6 +363,11 @@ class StateReviewTest {
         });
     }
 
+    /**
+     * Both programs under eager budgets 1 to 12 and both stores: an error keeps its message and the path
+     * {@code [choose(1, 0)]}, which replays to it, also when it comes up while the iteration is being ended;
+     * that must happen for some budget.
+     */
     @Test
     @Timeout(value = 300, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
     void errorMetWhileEnding_isReportedAndReplays() throws Exception {
@@ -375,11 +408,11 @@ class StateReviewTest {
     enum Target {
         /** W itself. */
         SELF,
-        /** V, which awaits W. */
+        /** T, which awaits W after it has received main's signal. */
         CYCLE,
         /** T, at a receive nothing answers. */
         RECEIVER,
-        /** T, finished before W starts. */
+        /** T, which main awaits before it sends W the signal to go on. */
         FINISHED
     }
 
@@ -463,6 +496,12 @@ class StateReviewTest {
         return s;
     }
 
+    /**
+     * Every awaiter program: each target, awaited by main and by a process.
+     *
+     * @param cd whether W sends under cd
+     * @return the programs
+     */
     static List<Prog> awaiters(boolean cd) {
         List<Prog> out = new ArrayList<>();
         for (Target t : Target.values()) {
@@ -473,6 +512,13 @@ class StateReviewTest {
         return out;
     }
 
+    /**
+     * The target of a program made by {@link #awaiter}, read from its name.
+     *
+     * @param p the program
+     * @return the target
+     * @throws IllegalArgumentException if the name is not one that {@link #awaiter} gives
+     */
     static Target targetOf(Prog p) {
         for (Target t : Target.values()) {
             if (p.name().startsWith("awaiter of " + t + ",")) {
@@ -482,10 +528,27 @@ class StateReviewTest {
         throw new IllegalArgumentException(p.name());
     }
 
+    /** A check to run on every awaiter program. */
     interface Sweep {
+        /**
+         * Checks one program.
+         *
+         * @param p the program
+         * @param t its target
+         * @param f the list to add failures to
+         * @throws Exception if a run cannot be carried out
+         */
         void run(Prog p, Target t, List<String> f) throws Exception;
     }
 
+    /**
+     * Runs a check on every awaiter program and reports the failures. The wait for left-over process threads
+     * is short meanwhile, so that a body that does not end shows up quickly.
+     *
+     * @param cd whether W sends under cd
+     * @param s the check
+     * @throws Exception if a run cannot be carried out
+     */
     static void sweep(boolean cd, Sweep s) throws Exception {
         List<String> f = new ArrayList<>();
         MpThread.setStaleWaitMillis(200);
@@ -573,8 +636,9 @@ class StateReviewTest {
     }
 
     /**
-     * The end of a replayed path: every prefix of a path of the program (its counterexample, or its first
-     * terminal path), under every step a decision. The iteration is ended where the prefix ends.
+     * The end of a replayed path: every proper prefix, the empty one included, of a path of the program (its
+     * counterexample, or its first terminal path), under every step a decision. The iteration is ended where
+     * the prefix ends.
      */
     @Test
     @Timeout(value = 900, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
@@ -649,7 +713,15 @@ class StateReviewTest {
 
     // ------------------------------------------------------------------ messages of failures that are not assertions
 
-    /** A throwable other than an assertion, made fresh for each run. */
+    /**
+     * A throwable other than an assertion, made fresh for each run.
+     *
+     * @param name its name in the output
+     * @param make makes the throwable
+     * @param mainMessage the strategy's message when main throws it
+     * @param processText its text in the strategy's message when a process throws it
+     * @param thrownByMain the type {@code check()} throws when main throws it
+     */
     record Failure(String name, Supplier<Throwable> make, String mainMessage, String processText,
             Class<?> thrownByMain) {}
 
@@ -681,16 +753,40 @@ class StateReviewTest {
                         "java.lang.Error: main error", Error.class));
     }
 
+    /**
+     * Throws the given throwable as it is, checked or not, from code that declares no exception: wrapping it
+     * would change the type and the message under test. It never returns; the return type lets a caller write
+     * {@code throw sneaky(t)}, so that the compiler sees the end of the path.
+     *
+     * @param t the throwable
+     * @return nothing
+     */
     static RuntimeException sneaky(Throwable t) {
         StateReviewTest.<RuntimeException>throwIt(t);
         return null;
     }
 
+    /**
+     * Throws the given throwable under the type the caller names. The cast is unchecked and erased, so it
+     * does nothing at run time; it only keeps the compiler from asking for a declaration of the real type.
+     *
+     * @param t the throwable
+     * @param <T> the type to declare
+     * @throws T always; in truth {@code t}, whatever its type
+     */
     @SuppressWarnings("unchecked")
     static <T extends Throwable> void throwIt(Throwable t) throws T {
         throw (T) t;
     }
 
+    /**
+     * Checks what {@code check()} threw.
+     *
+     * @param label the name of the run
+     * @param r the run
+     * @param expected the type it must have thrown
+     * @param f the list to add a failure to
+     */
     static void thrownBy(String label, StateRun r, Class<?> expected, List<String> f) {
         System.out.println("MESSAGE " + label + ": check() threw " + (r.thrown() == null ? "nothing"
                 : r.thrown().getClass().getName() + ": " + r.thrown().getMessage()));
@@ -734,7 +830,7 @@ class StateReviewTest {
     }
 
     /**
-     * The reviewer's program: main chooses, spawns F (empty), awaits it and throws an
+     * Main fails after an await that completed: main chooses, spawns F (empty), awaits it and throws an
      * {@code IllegalStateException}. Big steps, eager budgets 1 to 12 under both stores. Derived: with
      * budget 2 the bound falls after F has finished and before main has completed its await, so the
      * failure is met while ending; for every budget that reaches the throw: ERROR with
