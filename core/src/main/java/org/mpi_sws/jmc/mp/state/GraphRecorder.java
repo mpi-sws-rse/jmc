@@ -33,16 +33,48 @@ import java.util.function.Predicate;
  */
 public final class GraphRecorder {
 
+    /** The graph under construction; events are added in the order they happen. */
     private final ExecutionGraph.Builder builder = new ExecutionGraph.Builder();
+
+    /**
+     * The number of events recorded so far per task, which is also the index of the task's next event. A task
+     * without an entry has no event.
+     */
     private final Map<Long, Long> length = new HashMap<>();
+
+    /**
+     * Per task, the events of other tasks that its next event must follow. The entry is removed when that
+     * event is added ({@link #attach}); a task without an entry has none waiting to be attached. What a
+     * receive reads is recorded in the graph directly and not here.
+     */
     private final Map<Long, Set<EventKey>> pending = new HashMap<>();
+
+    /**
+     * The graph key of every send recorded, by the pair (sender, send index). A receive names the message it
+     * read by that pair, and the graph needs the key.
+     */
     private final Map<List<Long>, EventKey> sends = new HashMap<>();
 
+    /**
+     * Allocates the key of the task's next event. Every call takes one index, so the caller must add an event
+     * with the returned key.
+     *
+     * @param task the task
+     * @return the key
+     */
     private EventKey next(long task) {
         long at = length.merge(task, 1L, Long::sum) - 1;
         return new EventKey(task, at);
     }
 
+    /**
+     * Makes the event just added follow the task's pending predecessors, and clears them. Later events of the
+     * task follow them through program order.
+     *
+     * @param task the task
+     * @param key the key of the event; it must be in the graph already, because an edge joins two present
+     *     events
+     */
     private void attach(long task, EventKey key) {
         Set<EventKey> before = pending.remove(task);
         if (before != null) {
@@ -52,6 +84,12 @@ public final class GraphRecorder {
         }
     }
 
+    /**
+     * The last event recorded of a task.
+     *
+     * @param task the task
+     * @return its key, or {@code null} if the task has no event
+     */
     private EventKey last(long task) {
         long n = length.getOrDefault(task, 0L);
         return n > 0 ? new EventKey(task, n - 1) : null;
@@ -70,6 +108,8 @@ public final class GraphRecorder {
     public void send(
             long task, long sendIndex, CommunicationModel model, Tid dst, MpMessage value, Annotation annotation) {
         EventKey key = next(task);
+        // The destination is written without its role. A role is no part of a task's identity, but it would
+        // be visible in the recorded label.
         builder.add(GraphEvent.of(key, new MpLabel.Send(model, Tid.of(dst.raw()), value, annotation)));
         attach(task, key);
         sends.put(List.of(task, sendIndex), key);
@@ -90,6 +130,7 @@ public final class GraphRecorder {
     public void recv(
             long task, CommunicationModel model, boolean blocking, Predicate<MpMessage> guard, long src,
             long sendIndex, Annotation annotation) {
+        // Looked up before a key is allocated: if the send is unknown, nothing has been changed.
         EventKey send = sends.get(List.of(src, sendIndex));
         if (send == null) {
             throw new IllegalStateException("task " + task + " reads send " + sendIndex + " of task " + src
@@ -148,6 +189,8 @@ public final class GraphRecorder {
      * @param starter the task that started it
      */
     public void started(long task, long starter) {
+        // A copy, not the starter's own set: the starter keeps its pending predecessors for its own next
+        // event, and the two sets change independently from here on.
         Set<EventKey> frontier = new HashSet<>(pending.getOrDefault(starter, Set.of()));
         EventKey l = last(starter);
         if (l != null) {
@@ -168,6 +211,8 @@ public final class GraphRecorder {
         if (l != null) {
             into.add(l);
         }
+        // If the awaited task still has pending predecessors, it raised no event after them, so its last
+        // event does not cover them. They are read and not removed: another task may await the same task.
         into.addAll(pending.getOrDefault(joined, Set.of()));
     }
 

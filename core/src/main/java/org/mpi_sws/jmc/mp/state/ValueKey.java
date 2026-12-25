@@ -49,24 +49,57 @@ public final class ValueKey {
 
     /** The key of {@code null}. */
     private static final Object NULL = new Object() {
+        /**
+         * The text of the key of {@code null}.
+         *
+         * @return {@code "null"}
+         */
         @Override
         public String toString() {
             return "null";
         }
     };
 
-    /** A task id with its role. */
+    /**
+     * A task id with its role. {@link Tid} itself cannot stand in a key, since its {@code equals} ignores the
+     * role.
+     *
+     * @param raw the id
+     * @param role the role; the empty string for none
+     */
     private record TidPart(long raw, String role) {}
 
-    /** A structured value: its class and the keys of its parts, in order. */
+    /**
+     * A structured value: its class and the keys of its parts, in order.
+     *
+     * @param type the runtime class of the value
+     * @param parts the keys of its parts: components, elements, or alternating keys and values of a map
+     */
     private record Node(Class<?> type, List<Object> parts) {}
 
-    /** A value compared by its own {@code equals}. */
+    /**
+     * A value compared by its own {@code equals}. The class is kept beside it, so that values of two classes
+     * are never equal, whatever their {@code equals} says.
+     *
+     * @param type the runtime class of the value
+     * @param value the value itself
+     */
     private record Leaf(Class<?> type, Object value) {}
 
+    /**
+     * The comparable form of the value: {@link #NULL}, a {@link TidPart}, a {@link Node} or a {@link Leaf};
+     * never {@code null}.
+     */
     private final Object repr;
+
+    /** The hash code of {@link #repr}, computed once at construction. */
     private final int hash;
 
+    /**
+     * Creates a key.
+     *
+     * @param repr the comparable form of the value
+     */
     private ValueKey(Object repr) {
         this.repr = repr;
         this.hash = repr.hashCode();
@@ -84,6 +117,14 @@ public final class ValueKey {
         return new ValueKey(repr(value));
     }
 
+    /**
+     * Computes the comparable form of a value, by recursion over its structure. It does not end for a value
+     * that contains itself.
+     *
+     * @param v the value; may be {@code null}
+     * @return its comparable form; never {@code null}
+     * @throws IllegalArgumentException if a record's component field cannot be read
+     */
     private static Object repr(Object v) {
         if (v == null) {
             return NULL;
@@ -92,6 +133,8 @@ public final class ValueKey {
             return new TidPart(t.raw(), t.role());
         }
         Class<?> type = v.getClass();
+        // Records are tested before the collections: a record that also implements Collection or Map is keyed
+        // by the fields it holds, not by what its iterator returns.
         if (type.isRecord()) {
             RecordComponent[] components = type.getRecordComponents();
             List<Object> parts = new ArrayList<>(components.length);
@@ -102,12 +145,14 @@ public final class ValueKey {
         }
         if (v instanceof Collection<?> c) {
             List<Object> parts = new ArrayList<>(c.size());
+            // Iteration order, for a set too: the program can observe it.
             for (Object e : c) {
                 parts.add(repr(e));
             }
             return new Node(type, parts);
         }
         if (v instanceof Map<?, ?> m) {
+            // Keys and values alternate in one list, so each key stands right before its value.
             List<Object> parts = new ArrayList<>(2 * m.size());
             for (Map.Entry<?, ?> e : m.entrySet()) {
                 parts.add(repr(e.getKey()));
@@ -122,6 +167,7 @@ public final class ValueKey {
             return new Node(type, o.isPresent() ? List.of(repr(o.get())) : List.of());
         }
         if (type.isArray()) {
+            // Read by reflection, which works for arrays of primitives too: their elements arrive boxed.
             int n = Array.getLength(v);
             List<Object> parts = new ArrayList<>(n);
             for (int i = 0; i < n; i++) {
@@ -129,30 +175,58 @@ public final class ValueKey {
             }
             return new Node(type, parts);
         }
+        // No known structure: the value's own equals decides.
         return new Leaf(type, v);
     }
 
+    /**
+     * Reads the field behind a record component. The accessor is not used, because a record may override it
+     * to return something else than it holds.
+     *
+     * @param record the record
+     * @param c the component
+     * @return the value of the field; may be {@code null}
+     * @throws IllegalArgumentException if the field cannot be read
+     */
     private static Object component(Object record, RecordComponent c) {
         try {
             Field field = record.getClass().getDeclaredField(c.getName());
             field.setAccessible(true);
             return field.get(record);
         } catch (ReflectiveOperationException | RuntimeException e) {
+            // Failing is the safe answer: a key without this component could make two different values equal.
+            // The runtime exceptions include the refusal of a module that does not open the record's package.
             throw new IllegalArgumentException(
                     "cannot read component " + c.getName() + " of " + record.getClass().getName(), e);
         }
     }
 
+    /**
+     * Whether the argument is the key of a value with the same structure and the same parts.
+     *
+     * @param o the object to compare with
+     * @return {@code true} iff {@code o} is an equal key
+     */
     @Override
     public boolean equals(Object o) {
         return o instanceof ValueKey k && k.hash == hash && k.repr.equals(repr);
     }
 
+    /**
+     * The hash code computed at construction.
+     *
+     * @return the hash code
+     */
     @Override
     public int hashCode() {
         return hash;
     }
 
+    /**
+     * The comparable form of the value as text.
+     *
+     * @return the text
+     */
     @Override
     public String toString() {
         return repr.toString();

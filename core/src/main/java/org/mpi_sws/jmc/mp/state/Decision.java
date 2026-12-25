@@ -1,7 +1,7 @@
 package org.mpi_sws.jmc.mp.state;
 
 /**
- * One choice the search makes at a stable configuration: which waiting task moves, and how.
+ * One choice the search makes at a stable configuration: which task moves, and how.
  *
  * <p>Decisions are totally ordered (by task, then kind, then the two numbers), and the search tries
  * the decisions of a configuration in that order. The order is part of what makes a re-execution
@@ -17,7 +17,10 @@ public record Decision(long task, Kind kind, long a, long b) implements Comparab
 
     /** The kinds of decision. */
     public enum Kind {
-        /** The task runs to its next event (used only when every event is a decision). */
+        /**
+         * The task runs until it next hands control back to the scheduler (used only when every step is a
+         * decision).
+         */
         RUN,
         /** A waiting receive reads the message {@code (a, b)}. */
         DELIVER,
@@ -32,7 +35,7 @@ public record Decision(long task, Kind kind, long a, long b) implements Comparab
     }
 
     /**
-     * The task runs to its next event.
+     * The task runs until it next hands control back to the scheduler.
      *
      * @param task the task
      * @return the decision
@@ -94,6 +97,17 @@ public record Decision(long task, Kind kind, long a, long b) implements Comparab
         return new Decision(task, Kind.DRAIN, 0, 0);
     }
 
+    /**
+     * Orders decisions by task, then by the declaration order of {@link Kind}, then by {@code a}, then by
+     * {@code b}.
+     *
+     * <p>All four components take part, so the order is consistent with {@code equals}: the result is 0 only
+     * for equal decisions.
+     *
+     * @param o the decision to compare with
+     * @return a negative number, zero or a positive number if this decision comes before, equals or comes
+     *     after {@code o}
+     */
     @Override
     public int compareTo(Decision o) {
         int c = Long.compare(task, o.task);

@@ -33,7 +33,11 @@ public final class TraceEvent {
         AWAIT,
         /** The end of the task. */
         FINISH,
-        /** A declared state. */
+        /**
+         * A declared state: the task states that its behaviour from here on depends only on the given value.
+         * Limitation: only the state layer supports it. The strategy {@code mp-state} offers programs no call
+         * for it, so its traces contain none.
+         */
         CHECKPOINT,
         /** A receive waiting for its answer. */
         RECV_REQUEST,
@@ -47,17 +51,39 @@ public final class TraceEvent {
         AWAIT_OF_BLOCKED,
         /** A failed assume; never answered. */
         ASSUME,
-        /** Main's final request. */
+        /** Main's final request; also recorded as an event when it is answered. */
         DRAIN
     }
 
+    /**
+     * Stands in the key for the message of a receive that read nothing. A message is held as a {@link
+     * ValueKey}, never as a string, so the two cannot be equal.
+     */
     private static final String BOTTOM = "⊥";
 
+    /** What the event is; part of every key. */
     private final Kind kind;
+
+    /** The parts that both identities compare, in the order the factory method lists them; unmodifiable. */
     private final List<Object> value;
+
+    /**
+     * The parts that only {@link Identity#FINE} compares, which say which send a message is; empty for an
+     * event that involves no message.
+     */
     private final List<Object> fine;
+
+    /** The declared value of a {@link Kind#CHECKPOINT}; {@code null} for every other kind. */
     private final ValueKey declared;
 
+    /**
+     * Creates an event from its parts.
+     *
+     * @param kind the kind
+     * @param value the parts both identities compare; unmodifiable
+     * @param fine the parts only {@link Identity#FINE} compares; unmodifiable
+     * @param declared the declared value, or {@code null}
+     */
     private TraceEvent(Kind kind, List<Object> value, List<Object> fine, ValueKey declared) {
         this.kind = kind;
         this.value = value;
@@ -65,10 +91,23 @@ public final class TraceEvent {
         this.declared = declared;
     }
 
+    /**
+     * Creates an event that is the same under both identities and declares no state.
+     *
+     * @param kind the kind
+     * @param value its parts
+     * @return the event
+     */
     private static TraceEvent of(Kind kind, Object... value) {
         return new TraceEvent(kind, list(value), List.of(), null);
     }
 
+    /**
+     * The given parts as an unmodifiable list.
+     *
+     * @param parts the parts
+     * @return the list
+     */
     private static List<Object> list(Object... parts) {
         return Collections.unmodifiableList(new ArrayList<>(Arrays.asList(parts)));
     }
@@ -236,9 +275,9 @@ public final class TraceEvent {
     }
 
     /**
-     * Main's final request.
+     * Main's final request; the same event is recorded again when the request is answered.
      *
-     * @return the request
+     * @return the event of the request or of its answer
      */
     public static TraceEvent drain() {
         return of(Kind.DRAIN);
@@ -269,9 +308,16 @@ public final class TraceEvent {
      * @return an immutable value with value equality
      */
     public Object key(Identity identity) {
+        // The kind comes first: events of two kinds can have the same parts, as the creation and the start of
+        // one task do.
         return identity == Identity.FINE ? List.of(kind, value, fine) : List.of(kind, value);
     }
 
+    /**
+     * The kind and the parts, those that say which send a message is last; for messages to the user.
+     *
+     * @return the text
+     */
     @Override
     public String toString() {
         return kind + value.toString() + (fine.isEmpty() ? "" : fine.toString());
