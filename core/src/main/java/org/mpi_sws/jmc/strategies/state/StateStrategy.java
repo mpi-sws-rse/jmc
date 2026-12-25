@@ -40,6 +40,7 @@ import org.mpi_sws.jmc.strategies.tracker.TrackActiveTasksStrategy;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -125,9 +126,21 @@ import java.util.function.Predicate;
  * cycle of awaits is refused when it is requested. A failure of a process is the iteration's error.
  * Daemons are never awaited; a program with daemons ends through main's final request.
  *
- * <p><b>Restrictions.</b> The program uses only the message-passing API (any other event is refused).
- * A task must get the same id in every iteration, which holds when only main creates tasks; the run
- * fails otherwise. Clocks are kept only if the program uses {@code cd}: the first {@code cd} send or
+ * <p><b>Restrictions.</b> The processes communicate only through the message-passing API. A read or a
+ * write of a field, which instrumented code reports as an event, is passed over: it is no part of a trace,
+ * of a state or of a recorded graph, and the task that raised it goes on at once, without a decision. The
+ * start and the end of a class's static initialiser are passed over in the same way; a static initialiser
+ * must itself raise no event of the message-passing API (it first runs in whichever task first uses the
+ * class, and the runtime runs its body again on main at the start of each later iteration, so its events
+ * would not be the same in every execution). Memory that two
+ * processes share is therefore not seen: if a process changes what another one reads, states that differ
+ * can have equal keys, and with a store the search may then miss behaviour. Keeping every mutable object
+ * inside one process is the program's obligation and is not checked. No budget counts these events, so a
+ * task that loops over memory without ever raising an event of the message-passing API (waiting for a
+ * shared flag, say) is not stopped and the run does not end. Any other event that is not of the
+ * message-passing API (a lock, a wait, a thread of another kind) is refused with an error. A task must
+ * get the same id in every iteration, which holds when only main creates tasks; the run fails otherwise.
+ * Clocks are kept only if the program uses {@code cd}: the first {@code cd} send or
  * receive of a run without clocks turns them on and asks for a fresh search with clocks. An event raised
  * while an iteration is being ended does not ask for it, and an error found while that iteration is ended
  * is reported instead of the restart.
@@ -315,6 +328,16 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
         }
     }
 
+    /**
+     * The events the strategy follows: the life cycle of tasks and the message-passing API. Every other
+     * event is either passed over (an access to memory, a static initialiser) or refused.
+     */
+    private static final Set<JmcRuntimeEvent.Type> FOLLOWED = Collections.unmodifiableSet(EnumSet.of(
+            JmcRuntimeEvent.Type.TASK_CREATED_EVENT, JmcRuntimeEvent.Type.START_EVENT,
+            JmcRuntimeEvent.Type.FINISH_EVENT, JmcRuntimeEvent.Type.JOIN_REQUEST_EVENT,
+            JmcRuntimeEvent.Type.JOIN_COMPLETE_EVENT, JmcRuntimeEvent.Type.MP_SEND_EVENT,
+            JmcRuntimeEvent.Type.MP_RECV_REQUEST_EVENT, JmcRuntimeEvent.Type.ND_EVENT));
+
     /** The id of the main task: the runtime numbers the tasks of an execution from 1, main first. */
     private static final long MAIN = 1L;
     /** The message of a failure of main whose text the checker did not report. */
@@ -495,6 +518,16 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
      * steps under {@link Granularity#EVENT}.
      */
     private int eagerSteps;
+
+    /**
+     * The task that raised a read or a write of memory and has not been resumed since, or {@code null}.
+     * Such an event is passed over, but the runtime pauses its task after it like after any event; {@link
+     * #next} resumes this task before anything else, so that the pause is not a scheduling point. Set by
+     * {@link #updateEvent}; cleared by {@link #next}, by the next event that is not such an access (the task
+     * was not paused then: the access itself threw), and at the start of an iteration. Not used while an
+     * iteration is being ended, where a paused task that can run is resumed in its turn anyway.
+     */
+    private Long passingTask;
     /** The iteration is being ended: tasks are unwound, nothing is traced. */
     private boolean ending;
     /** The iteration reached a terminal state whose graph is to be kept when it has unwound. */
@@ -659,6 +692,7 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
         replayEnded = false;
         recorder = options.recordGraphs() ? new GraphRecorder() : null;
         eagerSteps = 0;
+        passingTask = null;
         ending = false;
         terminalReached = false;
         terminalBlocked = false;
@@ -753,8 +787,8 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
     }
 
     /**
-     * Ends the run: writes the number of blocked iterations into the report and completes the message of a
-     * failure of main.
+     * Ends the run: writes the number of blocked iterations into the report, completes the message of a
+     * failure of main, and writes how the search ended to the log.
      *
      * @param report the checker's report
      */
@@ -762,6 +796,7 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
     public void teardown(JmcModelCheckerReport report) {
         super.teardown(report);
         report.setBlockedIterations(blockedIterations);
+        logOutcome();
         if (mainMessagePending) {
             mainMessagePending = false;
             // By now the checker has written the text, behind a prefix of its own. If there is none, main
@@ -795,6 +830,40 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
             throw fault;
         }
         JmcRuntimeEvent.Type type = event.getType();
+        if (type == JmcRuntimeEvent.Type.READ_EVENT || type == JmcRuntimeEvent.Type.WRITE_EVENT) {
+            // An access to memory, reported by instrumented code (a read of a static field such as a
+            // constant, a field of an object of the process). It is no event of the program's communication:
+            // nothing is traced, and neither the task tracker nor the search hears of it. The runtime pauses
+            // the task after the event all the same, so it is noted for next() to resume it at once; while
+            // an iteration is being ended the task is resumed in its turn like any task that can run.
+            if (!ending) {
+                passingTask = task;
+            }
+            return;
+        }
+        // Any other event shows that the task noted above, if any, was not paused after its access: the
+        // access itself threw (a field of a null reference, say) and the task went on, or ended. The note
+        // must not outlive that, or next() would resume a task that waits for an answer, without one.
+        passingTask = null;
+        if (type == JmcRuntimeEvent.Type.START_STATIC_INIT_EVENT
+                || type == JmcRuntimeEvent.Type.END_STATIC_INIT_EVENT) {
+            // The static initialiser of a class that is first used during the check. The runtime does not
+            // pause the task for these two events, and they are no part of the program's communication.
+            return;
+        }
+        if (!FOLLOWED.contains(type)) {
+            // An event of another kind (a lock, a wait, a thread that is no process) is refused here, before
+            // the task tracker hears of it. The tracker would act on some of them (a wait takes its task out
+            // of the active tasks), and a task it no longer lists could not be resumed to end the
+            // iteration: main, awaiting that task, would never get the error.
+            if (ending) {
+                // Stopped like any event that ends a task while the iteration is being ended.
+                throw HaltTaskException.blocked(task);
+            }
+            fail("task " + task + " raised " + type + ", which is not an event of the message-passing"
+                    + " API; mp-state runs programs whose processes communicate only through that API",
+                    task == MAIN);
+        }
         if (type == JmcRuntimeEvent.Type.JOIN_REQUEST_EVENT) {
             // Refused before the task tracker sees the request: a refused awaiter registered as waiting would
             // be listed as active again when its target ends, and a later await of it would wait for a task
@@ -848,8 +917,8 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
                 int n = event.getParam("optionCount");
                 park(task, new Waiting(WaitKind.CHOICE, null, null, true, n, null), TraceEvent.chooseRequest(n));
             }
-            default -> fail("task " + task + " raised " + type + ", which is not an event of the message-passing"
-                    + " API; mp-state runs programs that use only that API", task == MAIN);
+            // Not reached: an event that is not followed was refused above.
+            default -> throw new IllegalStateException("event " + type + " is not followed");
         }
     }
 
@@ -1196,6 +1265,33 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
     // ------------------------------------------------------------------ faults
 
     /**
+     * Writes how the search ended to the log, once per check: a test that selects the strategy by its name
+     * has no other way to tell an exhausted search from one that stopped early, because the checker ends
+     * both without an error.
+     */
+    private void logOutcome() {
+        String counts = search.states() + " states, " + search.transitions() + " transitions, "
+                + search.iterations() + " iterations";
+        if (replay != null) {
+            // A replay takes the decisions of one path only; its status says nothing about other states.
+            LOGGER.info("mp-state: replay of a path ended with status {}: {}", status(), counts);
+            return;
+        }
+        switch (status()) {
+            case COMPLETE -> LOGGER.info("mp-state: search complete, every reachable state was visited: {}",
+                    counts);
+            case ERROR -> LOGGER.info("mp-state: search ended at an error after {}; decisions that lead to it: {}",
+                    counts, counterexample());
+            case BOUNDED -> LOGGER.warn("mp-state: search NOT complete, a bound of the search or its time limit"
+                    + " was reached: {}", counts);
+            case DRIFT -> LOGGER.warn("mp-state: search NOT complete, the program behaved differently when an"
+                    + " execution was repeated: {}", counts);
+            default -> LOGGER.warn("mp-state: search NOT complete, the check ended (iterations or time ran out)"
+                    + " while states were left to visit: {}", counts);
+        }
+    }
+
+    /**
      * Records the iteration's error and throws it on the calling thread.
      *
      * @param message what went wrong
@@ -1295,6 +1391,15 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
         while (true) {
             if (ending) {
                 return endStep();
+            }
+            if (passingTask != null) {
+                // The task paused after a read or a write of memory, which is no scheduling point: it goes
+                // on before anything else is considered, in every mode. It is not a decision, it reaches no
+                // new configuration, and it is not counted as an eager step (a loop over memory is bounded
+                // by the program, like any computation between two events).
+                long t = passingTask;
+                passingTask = null;
+                return SchedulingChoice.task(t);
             }
             Set<Long> runnable = runnable();
             if (draining) {

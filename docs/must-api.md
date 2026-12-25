@@ -3,7 +3,7 @@
 JMC model checks message-passing programs written against a small API in `org.mpi_sws.jmc.api.mp`. A program is a
 set of processes that exchange immutable messages over channels with a declared delivery model, and that may make
 nondeterministic choices. The `must` strategy explores every distinct execution (one per execution graph); the
-`mp-random` strategy samples executions.
+`mp-state` strategy explores every reachable state once; the `mp-random` strategy samples executions.
 
 Runnable example: [`examples/pingpong/PingPong.java`](examples/pingpong/PingPong.java); how to run it is in the
 [README](../README.md#conformance-checking).
@@ -45,7 +45,7 @@ Optional<MpMessage> r = Channel.tryRecv(M);           // non-blocking
   supports **P2P, ASYN and CD**: under `CD` a receive may read only a send that no other matching, unread send to it
   causally precedes, so a monitor fed by several processes sees causally ordered notes in that order. A send or
   receive under `MBOX` fails the run with `must: task N uses model MBOX, which must does not support (p2p, asyn and cd
-  only)`. `mp-random` supports all four. Both support monitors.
+  only)`. `mp-state` and `mp-random` support all four. All three support monitors.
 - **`tryRecv`** returns `Optional.empty()` for "nothing received", and the strategy may choose that outcome *even when
   a message is pending*: an empty `tryRecv` is a behaviour, not a failure. Must explores the empty outcome first.
   An empty `tryRecv` is not an observation: it is not in the exported word (it stays in witnesses).
@@ -57,7 +57,8 @@ Optional<MpMessage> r = Channel.tryRecv(M);           // non-blocking
   check) and observes the same as the plain call. Visibility changes nothing
   in the exploration, is fixed by the call before a receive reads, and must be the same when an event is replayed
   (a change is reported as nondeterminism). Graph files mark a hidden event with `"hidden":true`.
-- **Guards** must be pure and deterministic, read only their argument and captured locals or final fields, never call
+- **Guards** must be pure and deterministic, read only their argument and captured locals or final fields (under
+  `mp-state` captured locals only, see [its restrictions](#the-mp-state-strategy)), never call
   the JMC API (not even `MpProcess.self()`; capture the id before the receive) and never throw. A guard that throws
   fails the receiver.
 - **Control flow.** The API's exceptions are JMC control flow. Never catch them: catch nothing broader than your own
@@ -65,12 +66,72 @@ Optional<MpMessage> r = Channel.tryRecv(M);           // non-blocking
 
 ## Which strategy supports what
 
-| | `must` | `mp-random` | every other strategy |
-|---|---|---|---|
-| `P2P`, `ASYN`, `CD` | yes, exhaustive | yes, sampled | no: a message-passing event fails the run |
-| `MBOX` | no: the run fails with the message above | yes | no |
-| `Monitors` (send/receive notifications, which use `CD`) | yes, exhaustive | yes | no |
-| export, online check, graph store | yes | export only | no |
+| | `must` | `mp-state` | `mp-random` | every other strategy |
+|---|---|---|---|---|
+| `P2P`, `ASYN`, `CD` | yes, exhaustive | yes, exhaustive | yes, sampled | no: a message-passing event fails the run |
+| `MBOX` | no: the run fails with the message above | yes, exhaustive | yes | no |
+| `Monitors` (send/receive notifications, which use `CD`) | yes, exhaustive | yes, exhaustive | yes | no |
+| the objects of `api.mp.sync` (daemons) | yes | yes | yes | no |
+| export, online check, graph store | yes | no | export only | no |
+
+### The `mp-state` strategy
+
+`mp-state` (`strategy = "mp-state"`) is an explicit-state search: a depth-first search over the states of the
+program that remembers the states it has visited and does not explore a state twice. If the search completes
+without an error, every reachable state has been visited, and the program has no reachable assertion failure or
+uncaught exception under the restrictions below. It is the better choice when many executions pass through few
+states.
+
+- **State.** A process is a thread whose memory the checker cannot read. The strategy sees every event a process
+  raises and gives every answer, so it identifies a process's state by the sequence of its events and answers, and a
+  global state by these sequences together with the pending messages (and, under `CD`, the causal clocks). By
+  default a received message counts by its *value*: which process sent it, and as which of its sends, is left out
+  of the receiver's sequence. Everything else must agree for two states to be the same.
+- **Decisions.** Each process runs until it waits at a receive, a choice or an `MBOX` send. The search then decides
+  one step: a receive reads one deliverable message (or nothing, if it is non-blocking), a choice takes an option, or
+  an `MBOX` send is emitted. Other sends, spawns, starts and awaits are executed at once.
+- **Errors.** A failed assertion or an uncaught exception in main or in a process ends the search at that first
+  error; the log line `mp-state: search ended at an error` lists the decisions that lead to it. (A failure that
+  comes up only because the program behaved differently when an execution was repeated is reported without that
+  list.) A blocked execution is not an error.
+- **Lifecycle rules, checked on every execution.** When main returns, every process that is not a daemon has been
+  awaited, by main or by a process that main awaited; every created process has been started; no awaits form a cycle;
+  a program with daemons (for example one that uses `api.mp.sync`) runs its main through `MpProcess.runMain`.
+- **Restrictions.**
+  - *Memory.* Processes communicate only through this API. `mp-state` does not see memory: a process may read and
+    write its own objects, but an object that one process changes and another reads is not part of a state, so with
+    such sharing the search can miss behaviour, and nothing reports it. This includes the atomics of
+    `java.util.concurrent`; between processes use the objects of `api.mp.sync` instead.
+  - *Loops.* A process that loops over memory without ever calling this API (waiting for a shared flag, say) is
+    stopped by no bound, and the run does not end.
+  - *Other concurrency.* Java locks, `synchronized` blocks, `wait`/`notify` and threads that are not processes of
+    this API fail the run.
+  - *Static initialisers.* A static initialiser may compute and fill fields but must not call this API. The checker
+    runs it again at the start of every later execution, so it must assign every static field it uses, not only
+    add to it.
+  - *Guards.* A guard runs on the checker's own thread. Under the agent it may read its argument through record
+    accessors and use captured local values. A field access that the agent reports as an event (a non-final
+    field, a static field that is not a compile-time constant, an enum constant) fails the run when it happens
+    inside a guard, so copy such a value into a local variable before the receive.
+  - *Process ids.* Every process must get the same id in every execution. This holds when only main creates
+    processes and objects of `api.mp.sync`; the run fails with a message that says so otherwise.
+  - *Scope.* The visited states are kept in memory. `mp-state` has no export, no online check and no graph store;
+    use `must` for conformance checking.
+- **Running it.** `@JmcCheckConfiguration(strategy = "mp-state", numIterations = N)`. One iteration is one execution
+  of the program, and the search ends by itself when no state is left. A test in which no error is found passes
+  whether or not the search was finished; one line of the log says which:
+  - `mp-state: search complete, every reachable state was visited`: the result is exhaustive;
+  - `mp-state: search NOT complete, the check ended (iterations or time ran out)`: `N` iterations or the timeout
+    (which the checker also logs as an error) were used up first; raise them;
+  - `mp-state: search NOT complete, a bound of the search or its time limit was reached`: a path was longer than
+    100,000 decisions, or the processes ran 1,000,000 steps between two decisions;
+  - `mp-state: search NOT complete, the program behaved differently when an execution was repeated`: the bound of
+    1,000,000 steps was reached while an earlier execution was being repeated.
+
+  A program that is not deterministic (it sends, receives or chooses differently when an execution is repeated)
+  does not pass: the test fails with a message that says the program is not deterministic. The timeout is looked
+  at between two executions; it does not interrupt one. A program that uses an object of `api.mp.sync` runs its
+  body through `MpProcess.runMain` inside the test method.
 
 ## Choices: `Nondet`
 

@@ -15,8 +15,8 @@
  * mode, and in the other objects, the daemon takes every request when it comes.
  *
  * <p>An object is created inside the program, in the execution that uses it (its daemon's {@code Tid} is valid in
- * that execution only), and needs a strategy that supports daemons ({@code must}, {@code mp-random}). Its messages
- * carry {@code Sync…} tags; requests and replies of a visible process are in its exported word like any of its
- * messages.
+ * that execution only), and needs a strategy that supports daemons ({@code must}, {@code mp-state},
+ * {@code mp-random}). Its messages carry {@code Sync…} tags; requests and replies of a visible process are in its
+ * exported word like any of its messages.
  */
 package org.mpi_sws.jmc.api.mp.sync;
