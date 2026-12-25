@@ -88,12 +88,14 @@ class C5OracleTest {
     }
 
     /**
-     * Decision of Revision 8: in commit 5 no key decides anything, so repeated keys change nothing. To be revised with
-     * commit 6, which cuts here.
+     * Revised at commit 6: the programs of commit 5 whose keys repeat are cut now, as {@link C6Oracle} says. The states
+     * declared in the second one are wrong (O-D), so its failure may be missed.
      */
     @Test
-    void repeatedKeysCutNothing() throws Exception {
-        C5Jvm.expect(C5Cases.single("keys/"));
-        C5Jvm.expectOff(C5Cases.single("keys/"));
+    void repeatedKeysCut() throws Exception {
+        List<String> names = List.of("hidden/repeated/asyn", "hidden/repeated/p2p",
+                "hidden/failure-after-repetition/asyn", "hidden/failure-after-repetition/p2p");
+        C6Jvm.expect(names);
+        C6Jvm.expectOff(names);
     }
 }

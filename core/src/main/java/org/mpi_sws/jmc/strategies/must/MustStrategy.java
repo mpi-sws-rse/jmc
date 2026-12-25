@@ -711,13 +711,21 @@ public class MustStrategy extends TrackActiveTasksStrategy
      * @throws IllegalStateException if the search of shared memory is switched on
      */
     MustStrategy(RunControl control) {
+        this(control, KeyMode.DECLARED);
+    }
+
+    /**
+     * As {@link #MustStrategy(RunControl)}, with a key mode of the cutoff test; for comparisons in tests. Every run
+     * for a user has {@link KeyMode#DECLARED}.
+     */
+    MustStrategy(RunControl control, KeyMode mode) {
         super(List.of(new TrackTasks()));
         refuseSharedMemory();
         rolesInSpawnOrder = null;
         visibleRoles = null;
         payloadRoles = null;
         segments = new SegmentDeclarations();
-        cutoff = new CutoffMode(control);
+        cutoff = new CutoffMode(control, mode);
     }
 
     /**
@@ -3837,8 +3845,9 @@ public class MustStrategy extends TrackActiveTasksStrategy
      * Distinct complete (non-blocked) graphs so far, by {@code GraphCanon}.
      *
      * @return the count
-     * @throws IllegalStateException under a split control ({@link #setSplitControl}), from its installation on:
-     *     the graphs are not kept there, and the run's count is the coordinator's union of the outcome digests
+     * @throws IllegalStateException in the cutoff mode if they are not kept ({@link #setKeepGraphs}); under a split
+     *     control ({@link #setSplitControl}), from its installation on: the graphs are not kept there, and the run's
+     *     count is the coordinator's union of the outcome digests
      */
     public int distinctCompleteGraphs() {
         requireNoSplit();
@@ -4350,8 +4359,10 @@ public class MustStrategy extends TrackActiveTasksStrategy
 
     /**
      * The engine of a cutoff run (DESIGN-A 4.8): the search of {@code must} under the contract of {@link RunControl},
-     * without cutoffs yet. It uses the graph, the worklist, the replay positions and the revisits of the enclosing
-     * strategy, and none of its fault, export, naming or scheduling paths.
+     * with the causal cutoff: at a settled state a process whose last event is a cutoff ({@link PrefixKey}) is
+     * <em>cut</em>, that is, not resumed in this iteration; what it sent stays readable. It uses the graph, the
+     * worklist, the replay positions and the revisits of the enclosing strategy, and none of its fault, export, naming
+     * or scheduling paths.
      *
      * <p><b>Differences to the other modes.</b> Task ids are used as they are: only the initialiser creates processes,
      * so an id is the same in every iteration (checked by {@link RunControl}). Labels, guards and deliveries hold the
@@ -4374,7 +4385,16 @@ public class MustStrategy extends TrackActiveTasksStrategy
      * were processed. A process is a function of its answers (A-det), so its next request, or its end, is a function
      * of its events in the graph. Whether a request is enabled is computed from the graph alone, by the
      * premise on guards ({@link #receive}).
-     * The selection takes the least id and reads neither positions nor answers nor the order of raising.
+     * Whether a held process is cut is a function of the prefix {@code [e]} of its last event and the declarations in
+     * it, which are the graph's.
+     * The selection takes the least id not cut and reads neither positions nor answers nor the order of raising.
+     *
+     * <p><b>O7.3: no event of a guide has a cutoff as {@code po}-predecessor.</b> A free event is appended only after
+     * the test of all held processes, to one that is not cut, so the event before it is no cutoff in the graph
+     * then. A queued graph keeps, for each of its events with a {@code po}-successor, the prefix and the declarations:
+     * the kept set of a revisit is porf-closed, and the revisited receive, whose source changes, has no successor. The
+     * inventory is fixed. So the answer stays. The last event of a guide may be a cutoff; its process is then cut again
+     * after the replay, since the test is made anew in every iteration.
      *
      * <p><b>O11: every published graph is an execution of the program up to the identity of messages</b>, with raw
      * answers of this iteration for its events up to the replay positions. By induction on the steps of the engine:
@@ -4422,6 +4442,8 @@ public class MustStrategy extends TrackActiveTasksStrategy
                                 SchedulingChoiceValue answer) {}
 
         private final RunControl control;
+        /** The key of the cutoff test. */
+        private final KeyMode mode;
         /**
          * Held by every callback. The process threads, the scheduler and the check thread take turns anyway; the lock
          * makes that independent of the runtime, as at the start of the processes.
@@ -4438,18 +4460,37 @@ public class MustStrategy extends TrackActiveTasksStrategy
         /** The guards raised in this iteration by replayed receives with a source; the graph has the earlier ones. */
         private final Map<EventKey, Predicate<MpMessage>> raised = new HashMap<>();
         private final Map<EventKey, Evidence> evidence = new HashMap<>();
+        /** The processes cut in this iteration; they stay held. */
+        private final Set<Long> cut = new TreeSet<>();
+        /** The events for which the cutoff test was made in this iteration. */
+        private final Set<EventKey> tested = new HashSet<>();
         /** The end of this iteration was asked for. */
         private boolean over;
         /** An iteration has begun and was not reset yet. */
         private boolean begun;
+        /** Whether the end graphs are kept; only for tests, since their number is that of the executions. */
+        private boolean keepGraphs;
         /** The distinct end graphs, by hash code, so that storing one runs no code of the program. */
         private final Map<Integer, List<GraphCanon>> completeEnds = new HashMap<>();
         private final Map<Integer, List<GraphCanon>> blockedEnds = new HashMap<>();
+        private final Map<Integer, List<GraphCanon>> cutEnds = new HashMap<>();
         /** Debug check of O6.2: the contents of each queued graph at its push. */
         private final Map<Item, List<Object>> pushed = new IdentityHashMap<>();
+        /** Debug check of O6.6: the end graphs of all iterations so far, by hash code. */
+        private final Map<Integer, List<List<List<Object>>>> finished = new HashMap<>();
 
-        CutoffMode(RunControl control) {
+        CutoffMode(RunControl control, KeyMode mode) {
             this.control = Objects.requireNonNull(control, "control");
+            this.mode = Objects.requireNonNull(mode, "mode");
+        }
+
+        void keepGraphs(boolean keep) {
+            synchronized (lock) {
+                if (number > 0) {
+                    throw new IllegalStateException("the run has begun");
+                }
+                keepGraphs = keep;
+            }
         }
 
         // ------------------------------------------------------------ program code (4.8 (9))
@@ -4533,6 +4574,10 @@ public class MustStrategy extends TrackActiveTasksStrategy
                     throw new IllegalStateException("a queued graph was changed");
                 }
                 Graph g = apply(item);
+                if (g.size() > control.maxEvents()) {
+                    // An item adds one event only after the test of the budget, and a revisit adds none.
+                    throw new IllegalStateException("a queued graph is larger than the event budget");
+                }
                 checkGuards(g);
                 if (violation(g).isPresent()) {
                     control.itemDropped();
@@ -4604,9 +4649,10 @@ public class MustStrategy extends TrackActiveTasksStrategy
         }
 
         /**
-         * Hands the graph of an iteration that ended normally to the set of end graphs, and clears the iteration. The
-         * checker resets also after {@code initIteration} has declared exhaustion; no iteration has run then, and
-         * nothing is done: no code of the program runs once the work is declared finished (4.8 (5), (9)).
+         * Ends an iteration that ended normally, and clears it. Its graph is kept only if that was asked for ({@link
+         * #keepGraphs}); no count and no verdict depends on it. The checker resets also after {@code initIteration} has
+         * declared exhaustion; no iteration has run then, and nothing is done: no code of the program runs once the
+         * work is declared finished (4.8 (5), (9)).
          */
         void resetIteration() {
             synchronized (lock) {
@@ -4614,19 +4660,61 @@ public class MustStrategy extends TrackActiveTasksStrategy
                     return;
                 }
                 try {
-                    Map<Integer, List<GraphCanon>> ends = graph.hasBlock() ? blockedEnds : completeEnds;
-                    GraphCanon canon = graph.toExecutionGraph().canon();
-                    int hash = evaluated(canon::hashCode);
-                    List<GraphCanon> candidates = ends.getOrDefault(hash, List.of());
-                    boolean known = evaluated(() -> candidates.contains(canon));
-                    if (!known) {
-                        ends.computeIfAbsent(hash, h -> new ArrayList<>()).add(canon);
+                    if (CHECK_CUTOFF) {
+                        checkNotRepeated();
+                    }
+                    if (keepGraphs) {
+                        keepGraph();
                     }
                     iterations++;
                     clear();
                 } catch (Stopped s) {
                     // RunControl sees the verdict and does not count the iteration.
                 }
+            }
+        }
+
+        /**
+         * The debug check of O6.6: no two iterations, cut, blocked or complete, end with the same graph. Otherwise
+         * the counts are wrong, though not the verdict: ENGINE. Graphs are equal if each process has the same events,
+         * with the same messages by {@link ValueKey} (O-val, so also with the same roles), sources and choices. That is
+         * finer than the {@link GraphCanon} of {@link #keepGraph}. {@code Block} events are for the reports only and
+         * are left out.
+         */
+        private void checkNotRepeated() {
+            List<List<Object>> end = new ArrayList<>();
+            for (long task : graph.processes()) {
+                List<Object> events = new ArrayList<>();
+                for (Graph.Node n : graph.task(task)) {
+                    if (n.label instanceof MpLabel.Send s) {
+                        events.add(Arrays.asList(s.model(), s.dst().raw(), s.annotation(),
+                                Objects.requireNonNull(n.messageKey(), "message key")));
+                    } else if (n.label instanceof MpLabel.Recv) {
+                        events.add(Arrays.asList(n.label, n.rf, n.bottom));
+                    } else if (!(n.label instanceof MpLabel.Block)) {
+                        events.add(n.label);
+                    }
+                }
+                end.add(events);
+            }
+            int hash = evaluated(end::hashCode);
+            List<List<List<Object>>> before = finished.getOrDefault(hash, List.of());
+            boolean repeated = evaluated(() -> before.contains(end));
+            if (repeated) {
+                throw new IllegalStateException("two iterations ended with the same graph");
+            }
+            finished.computeIfAbsent(hash, h -> new ArrayList<>()).add(end);
+        }
+
+        private void keepGraph() {
+            Map<Integer, List<GraphCanon>> ends = !cut.isEmpty() ? cutEnds
+                    : graph.hasBlock() ? blockedEnds : completeEnds;
+            GraphCanon canon = graph.toExecutionGraph().canon();
+            int hash = evaluated(canon::hashCode);
+            List<GraphCanon> candidates = ends.getOrDefault(hash, List.of());
+            boolean known = evaluated(() -> candidates.contains(canon));
+            if (!known) {
+                ends.computeIfAbsent(hash, h -> new ArrayList<>()).add(canon);
             }
         }
 
@@ -4639,14 +4727,27 @@ public class MustStrategy extends TrackActiveTasksStrategy
             ready.clear();
             raised.clear();
             evidence.clear();
+            cut.clear();
+            tested.clear();
             over = false;
             begun = false;
         }
 
         List<GraphCanon> ends(boolean blocked) {
+            return kept(blocked ? blockedEnds : completeEnds);
+        }
+
+        List<GraphCanon> cutEnds() {
+            return kept(cutEnds);
+        }
+
+        private List<GraphCanon> kept(Map<Integer, List<GraphCanon>> ends) {
             synchronized (lock) {
+                if (!keepGraphs) {
+                    throw new IllegalStateException("the end graphs are not kept");
+                }
                 List<GraphCanon> out = new ArrayList<>();
-                (blocked ? blockedEnds : completeEnds).values().forEach(out::addAll);
+                ends.values().forEach(out::addAll);
                 return out;
             }
         }
@@ -4883,8 +4984,32 @@ public class MustStrategy extends TrackActiveTasksStrategy
             if (!accepts(waiting.get(task), currentValue.get(n.rf))) {
                 throw drift(task, "a receive whose guard rejects the message it accepted before");
             }
+            if (((MpLabel.Recv) n.label).model() == CommunicationModel.P2P) {
+                checkOvertaken(task, n);
+            }
             raised.put(n.key, waiting.remove(task));
             answer(task, n, null, delivery(n.rf));
+        }
+
+        /**
+         * Tests, under p2p, the guard that a guided receive raised now on each earlier message of the same sender to
+         * this process that no receive before it has read (DESIGN-A 10.3, commit 6, item 1). It must reject each: the
+         * popped graph was found consistent, so the stored guard did. The sends are {@code po}-before the source, so
+         * they were raised in this iteration.
+         */
+        private void checkOvertaken(long task, Graph.Node n) {
+            for (Graph.Node s : graph.task(n.rf.tid()).subList(0, (int) n.rf.idx())) {
+                if (!(s.label instanceof MpLabel.Send m) || m.dst().raw() != task) {
+                    continue;
+                }
+                EventKey reader = graph.readerOf(s.key);
+                if (reader != null && reader.tid() == task && reader.idx() < n.key.idx()) {
+                    continue;
+                }
+                if (accepts(waiting.get(task), currentValue.get(s.key))) {
+                    throw drift(task, "a guard accepts an earlier message of the sender that it rejected before");
+                }
+            }
         }
 
         /** Counts a matched event of the guide as produced and prepares its answer. */
@@ -4922,9 +5047,11 @@ public class MustStrategy extends TrackActiveTasksStrategy
 
         /**
          * First resumes, least id first, the processes that wait at their start or have a guided answer. If there is
-         * none, every process must be settled, and the least one whose request is enabled in the graph extends it
-         * (4.1). A process at a failed assume is never resumed, one at a receive without a message only later, if a
-         * send enables it. If nothing is enabled the iteration ends.
+         * none, every process must be settled; then the cutoff test is made ({@link #cutProcesses}), and the least
+         * process that is not cut and whose request is enabled in the graph extends it (4.1). A process at a failed
+         * assume is never resumed, one at a receive without a message only later, if a send enables it. If nothing is
+         * enabled the iteration ends. The processes cut are then named to {@link RunControl#cut}, and the graph gets no
+         * {@code Block} events if there are any (4.8 (12)).
          */
         private SchedulingChoice<?> choose() {
             if (over) {
@@ -4944,7 +5071,11 @@ public class MustStrategy extends TrackActiveTasksStrategy
             if (CHECK_CUTOFF) {
                 checkState();
             }
+            cutProcesses();
             for (long task : List.copyOf(requests.keySet())) {
+                if (cut.contains(task)) {
+                    continue;
+                }
                 JmcRuntimeEvent event = requests.get(task);
                 Answer a = switch (event.getType()) {
                     case MP_SEND_EVENT -> send(task, event);
@@ -4956,12 +5087,64 @@ public class MustStrategy extends TrackActiveTasksStrategy
                 }
             }
             checkLiveGuards();
-            // For the reports only, as the other modes do; no process is unwound.
-            for (long task : requests.descendingKeySet()) {
-                graph.append(task, new MpLabel.Block(), null);
+            control.cut(cut);
+            stopIfLatched();
+            if (cut.isEmpty()) {
+                // For the reports only, as the other modes do; no process is unwound.
+                for (long task : requests.descendingKeySet()) {
+                    graph.append(task, new MpLabel.Block(), null);
+                }
             }
             over = true;
             return SchedulingChoice.blockTask(1L);
+        }
+
+        /**
+         * The cutoff test (DESIGN-A 4.1, step 2; 4.8 (9)), in every run: made at a settled state, once per iteration
+         * for the last event of each held process, also after a replay. A process that ended or has no event is not
+         * tested. Keys are stored only after the test of the verdict; an inconsistent declaration ends the run, and
+         * then no key of that test is stored.
+         */
+        private void cutProcesses() {
+            for (long task : requests.keySet()) {
+                List<Graph.Node> events = graph.task(task);
+                if (events.isEmpty()) {
+                    continue;
+                }
+                Graph.Node last = events.get(events.size() - 1);
+                if (tested.contains(last.key)) {
+                    continue;
+                }
+                PrefixKey.validate(graph, last);
+                PrefixKey.install(evaluated(() -> PrefixKey.messageKeys(graph, Graph.cutOf(last))));
+                PrefixKey.CutoffTest test = cutoffTest(last);
+                test.install();
+                tested.add(last.key);
+                if (test.cutoff()) {
+                    cut.add(task);
+                }
+            }
+        }
+
+        /** The cutoff test of an event whose message keys are installed; stores nothing. */
+        private PrefixKey.CutoffTest cutoffTest(Graph.Node e) {
+            PrefixKey.CutoffTest test = evaluated(() -> PrefixKey.test(graph, e, mode));
+            if (test.inconsistent() != null) {
+                control.inconsistentDeclaration(e.key.tid());
+                throw new Stopped();
+            }
+            return test;
+        }
+
+        /**
+         * Tests the event budget before an enabled request of a process that is not cut adds an event (4.8 (13)). An
+         * execution that ends with exactly as many events as allowed is accepted.
+         */
+        private void checkBudget(long task) {
+            if (graph.size() >= control.maxEvents()) {
+                control.budgetPassed(task);
+                throw new Stopped();
+            }
         }
 
         private SchedulingChoice<?> resume(long task, Answer a) {
@@ -5000,6 +5183,7 @@ public class MustStrategy extends TrackActiveTasksStrategy
          * graph. They are collected first, since the guards tested on the way may latch.
          */
         private Answer send(long task, JmcRuntimeEvent event) {
+            checkBudget(task);
             MpMessage value = event.getParam("value");
             ValueKey key = evaluated(() -> ValueKey.of(value));
             requests.remove(task);
@@ -5015,6 +5199,7 @@ public class MustStrategy extends TrackActiveTasksStrategy
 
         /** Appends a held choice with index 0. O6.1: every other index below the bound is queued. */
         private Answer choice(long task, JmcRuntimeEvent event) {
+            checkBudget(task);
             int options = event.<Integer>getParam("optionCount");
             requests.remove(task);
             Graph before = graph.copy();
@@ -5042,6 +5227,7 @@ public class MustStrategy extends TrackActiveTasksStrategy
             if (blocking && sources.isEmpty()) {
                 return null;
             }
+            checkBudget(task);
             requests.remove(task);
             MpLabel.Recv label = new MpLabel.Recv(model, blocking, annotationOf(event));
             Graph before = graph.copy();
@@ -5066,7 +5252,8 @@ public class MustStrategy extends TrackActiveTasksStrategy
         /**
          * Tests that a failed process has raised exactly its events of the graph, with no answer or request left (H),
          * and that every event of its causal prefix was raised in this iteration and has valid evidence. A process
-         * without events has the empty prefix. Runs no code of the program, also not with the debug checks on.
+         * without events has the empty prefix. If all holds, the prefix is handed over for the failure record (e).
+         * Runs no code of the program, also not with the debug checks on.
          */
         boolean confirmFailure(long process) {
             synchronized (lock) {
@@ -5076,10 +5263,10 @@ public class MustStrategy extends TrackActiveTasksStrategy
                         || waiting.containsKey(process) || requests.containsKey(process)) {
                     return false;
                 }
+                int[] prefix = produced == 0 ? new int[0] : Graph.cutOf(own.get(produced - 1));
                 if (produced > 0) {
-                    int[] cut = Graph.cutOf(own.get(produced - 1));
                     for (Map.Entry<Long, List<Graph.Node>> t : graph.tasks().entrySet()) {
-                        int events = graph.eventsIn(cut, t.getKey());
+                        int events = graph.eventsIn(prefix, t.getKey());
                         if (events > pos.getOrDefault(t.getKey(), 0)) {
                             return false;
                         }
@@ -5090,10 +5277,43 @@ public class MustStrategy extends TrackActiveTasksStrategy
                         }
                     }
                 }
+                control.failurePrefix(failurePrefix(process, prefix));
                 segments.fail(process);
                 standing.put(process, Standing.ENDED);
                 return true;
             }
+        }
+
+        /**
+         * The engine's part of the failure record (4.5; 4.8 (8) (e)): for every process its events in the given
+         * prefix, which were all raised in this iteration.
+         */
+        private FailureRecord.Prefix failurePrefix(long process, int[] prefix) {
+            Map<Long, FailureRecord.Trace> traces = new TreeMap<>();
+            standing.forEach((task, stands) -> {
+                int events = graph.eventsIn(prefix, task);
+                List<FailureRecord.Event> recorded = new ArrayList<>();
+                for (Graph.Node n : graph.task(task).subList(0, events)) {
+                    recorded.add(new FailureRecord.Event(n.key, n.label, n.rf, n.bottom,
+                            segment(task, recorded.size() + 1, n.after)));
+                }
+                FailureRecord.Status status = task == process ? FailureRecord.Status.FAILING
+                        : stands == Standing.ENDED && events == graph.task(task).size() ? FailureRecord.Status.ENDED
+                        : FailureRecord.Status.OPEN;
+                traces.put(task, new FailureRecord.Trace(status, segment(task, 0, graph.initial(task)), recorded));
+            });
+            return new FailureRecord.Prefix(mode, graph.eventsIn(prefix, process), traces);
+        }
+
+        /**
+         * The result of the segment after the first {@code index} events of a process, if the segment was completed in
+         * this iteration. If not, it is unknown for the record, also if the guide has a result from before.
+         */
+        private FailureRecord.Segment segment(long task, int index, Declaration result) {
+            int produced = pos.getOrDefault(task, 0);
+            boolean completed = index < produced || index == produced && (standing.get(task) == Standing.ENDED
+                    || waiting.containsKey(task) || requests.containsKey(task));
+            return completed ? FailureRecord.Segment.of(result) : FailureRecord.Segment.UNKNOWN;
         }
 
         /** Whether the evidence of an event is of this iteration and fits the event, its source and its answer. */
@@ -5124,9 +5344,8 @@ public class MustStrategy extends TrackActiveTasksStrategy
         /**
          * The debug checks of DESIGN-A 7 at a settled state (O7.1, O8, O11): every event was produced in this
          * iteration and has valid evidence; guards accept the raw messages again; the graph is consistent; the stored
-         * prefix keys are those computed anew. The cutoff test is made for the last events, by the steps of 4.8 (9).
-         * Whether an event is a cutoff is ignored, since keys decide nothing yet; an inconsistent declaration is
-         * reported, and then no key is stored.
+         * prefix keys are those computed anew; and no event with a {@code po}-successor is a cutoff (O7.3). At the
+         * first settled state of an iteration this covers the guide. No key made for the last check is stored.
          */
         private void checkState() {
             for (Graph.Node n : graph.nodesByStamp()) {
@@ -5146,19 +5365,11 @@ public class MustStrategy extends TrackActiveTasksStrategy
                     throw new IllegalStateException("the key kept at " + n.key + " is not its key");
                 }
             }
-            // An event keeps the key of one mode, the last one asked for. The order alternates between the iterations,
-            // so that kept keys of both modes are met by the check above.
-            List<KeyMode> modes = number % 2 == 0 ? List.of(KeyMode.RAW, KeyMode.DECLARED)
-                    : List.of(KeyMode.DECLARED, KeyMode.RAW);
-            for (KeyMode mode : modes) {
-                for (List<Graph.Node> events : graph.tasks().values()) {
-                    Graph.Node last = events.get(events.size() - 1);
-                    PrefixKey.CutoffTest test = evaluated(() -> PrefixKey.test(graph, last, mode));
-                    if (test.inconsistent() != null) {
-                        control.inconsistentDeclaration(last.key.tid());
-                        throw new Stopped();
+            for (List<Graph.Node> events : graph.tasks().values()) {
+                for (Graph.Node n : events.subList(0, events.size() - 1)) {
+                    if (cutoffTest(n).cutoff()) {
+                        throw new IllegalStateException("the cutoff " + n.key + " has a successor");
                     }
-                    test.install();
                 }
             }
         }
@@ -5185,15 +5396,37 @@ public class MustStrategy extends TrackActiveTasksStrategy
      * The canonical forms of the distinct end graphs of a cutoff run, for tests. They compare messages by the program's
      * {@code equals}, as in the other modes, not by {@link ValueKey}: graphs that differ in the role of a {@code Tid}
      * only count once here, so there can be fewer than iterations. No verdict uses them, and {@link RunControl} counts
-     * iterations.
+     * iterations. An iteration with a process cut is in neither ({@link #cutEndGraphs}).
      *
      * @param blocked whether to give the blocked ones, with their {@code Block} events, or the complete ones
+     * @throws IllegalStateException if they are not kept ({@link #setKeepGraphs})
      */
     List<GraphCanon> endGraphs(boolean blocked) {
         if (cutoff == null) {
             throw new IllegalStateException("not in the cutoff mode");
         }
         return cutoff.ends(blocked);
+    }
+
+    /** As {@link #endGraphs}, for the iterations with a process cut; without {@code Block} events. */
+    List<GraphCanon> cutEndGraphs() {
+        if (cutoff == null) {
+            throw new IllegalStateException("not in the cutoff mode");
+        }
+        return cutoff.cutEnds();
+    }
+
+    /**
+     * Whether a cutoff run keeps its distinct end graphs (DESIGN-A 4.3). Off by default: their number grows with that
+     * of the executions, and no count and no verdict depends on them. For tests, before the first iteration.
+     *
+     * @throws IllegalStateException if this is no engine of a cutoff run, or the run has begun
+     */
+    void setKeepGraphs(boolean keep) {
+        if (cutoff == null) {
+            throw new IllegalStateException("not in the cutoff mode");
+        }
+        cutoff.keepGraphs(keep);
     }
 
     /**

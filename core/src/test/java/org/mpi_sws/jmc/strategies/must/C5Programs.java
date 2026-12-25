@@ -306,9 +306,19 @@ final class C5Programs {
         return program("pureGuard", receiver, seq(from(idB, 1)), seq(from(idC, 2))).apply(model);
     }
 
-    /** O-D is violated: equal states and answers, but one choice has 2 options and the other 3. */
+    /**
+     * O-D is violated: from the state d the first process receives once with a blocking and once with a non-blocking
+     * receive. Under p2p, with the key that counts the declaration after the last event ({@code (state answers)} per
+     * process and the pending messages): after the first receive {@code (d 1; b1; -)}; after the choice {@code (d; b1;
+     * -)}, which is new, since the sender began in b0; after the second receive of 1 again {@code (d 1; b1; -)}, with
+     * another action. No event is a cutoff. The last receive holds the process, so that this event is tested.
+     *
+     * <p>Revised at commit 6. The program of commit 5, a choice of 2 and then one of 3, is cut before the second choice
+     * and so shows nothing: {@code another-choice-behind-a-wrong-state} in {@link C6Programs}.
+     */
     static C5Program inconsistentDeclaration() {
-        return program("inconsistent", seq(in("d", choose(2)), in("d", choose(3)))).apply(CommunicationModel.ASYN);
+        return program("inconsistent", seq(in("d", r()), choose(2), in("d", t()), r()),
+                seq(in("b0", s(0, 1)), in("b1", s(0, 1)), in("b1", act(new End())))).apply(CommunicationModel.P2P);
     }
 
     // ---------------------------------------------------------------- items of the worklist, by hand
@@ -368,9 +378,18 @@ final class C5Programs {
     /**
      * A program whose every action is a pseudo-random function of the seed, the process and its answers.
      *
+     * <p>Revised at commit 6: a declared state names all answers before it, so O-D holds, no key is repeated in an
+     * execution, and nothing is cut. {@link C6Cases} has the programs with repeated states.
+     *
      * @param payloads whether guards may look at roles and container classes
      */
     static C5Program random(long seed, CommunicationModel model, boolean failures, boolean payloads) {
+        return random(seed, model, failures, payloads, false);
+    }
+
+    /** As above; with {@code repeats} one of two states is declared, whatever happened before. */
+    static C5Program random(long seed, CommunicationModel model, boolean failures, boolean payloads,
+                            boolean repeats) {
         Random r = new Random(seed);
         int n = 2 + r.nextInt(2);
         int depth = n == 2 ? 4 : 3;
@@ -381,7 +400,8 @@ final class C5Programs {
                 Random x = new Random(31 * (31 * seed + self) + text(got).hashCode());
                 x.nextInt();
                 Act a = got.size() >= depth ? new End() : randomAct(x, n, env, failures, payloads);
-                return x.nextInt(4) == 0 ? new Declare(state("s" + x.nextInt(2)), a) : a;
+                return x.nextInt(4) == 0 ? new Declare(state("s" + x.nextInt(2)
+                        + (repeats ? "" : " after " + text(got))), a) : a;
             });
         }
         return new C5Program("random" + seed, model, processes);

@@ -362,21 +362,6 @@ final class C5Cases {
             });
         }
 
-        // ------------------------------------------------------------ keys decide nothing in commit 5
-
-        // The declared state of each process is always the same, so the keys repeat from the second round on.
-        Behaviour ping = in("same", s(1, 1));
-        Behaviour pong = in("same", r());
-        for (String m : MODELS) {
-            // One order under p2p, 3! under asyn.
-            String all = "keys/repeated/" + m;
-            add(all, () -> C5Case.oracle(all, new C5Program(all, model(m), List.of(seq(ping, ping, ping),
-                    seq(pong, pong, pong)))).counts(m.equals("p2p") ? 1 : 6, 0));
-            String fails = "keys/failure-after-repetition/" + m;
-            add(fails, () -> C5Case.oracle(fails, new C5Program(fails, model(m), List.of(seq(ping, ping, ping),
-                    seq(pong, pong, pong, in("same", FAIL))))).failure(3, AssertionError.class));
-        }
-
         // ------------------------------------------------------------ a wrong contract of a message
 
         // equals is not reflexive here: on replay the raised message differs from the stored one. 4.8 (9), (10): the
@@ -502,8 +487,9 @@ final class C5Cases {
             }
         }));
         // The semantics has no failure: at its receive R accepts 1 and 2, and p2p gives 1 first. The stored guard later
-        // rejects 1, so that the graph in which R reads 2 looks consistent.
-        premise("p2p-order", () -> {
+        // rejects 1, so that the graph in which R reads 2 looks consistent. Revised at commit 6: when 2 is delivered on
+        // replay, the guard raised now is tested on 1 as well (10.3, Commit 6, item 1).
+        changedGuard("guard/p2p-order", () -> {
             MpProcess.Pending r = MpProcess.create("R");
             MpProcess.Pending a = MpProcess.create("A");
             MpProcess.Pending b = MpProcess.create("B");
@@ -523,10 +509,10 @@ final class C5Cases {
             });
         });
 
-        // To be revised at commit 6: a wrong declaration is found when a key is computed, in commit 5 only by the debug
-        // checks. Without them all executions are explored, and the verdict is right.
-        add("declaration/not-detected", () -> C5Case.oracle("declaration/not-detected",
-                C5Programs.inconsistentDeclaration()).counts(6, 0));
+        // Revised at commit 6: a wrong declaration that a cutoff test meets is found without the debug checks too.
+        add("declaration/detected", () -> new C5Case("declaration/detected",
+                C5Programs.inconsistentDeclaration().init(), C5Adapter.INCONSISTENT_DECLARATION)
+                .missing("itemInProgress", "exhausted"));
 
         // ------------------------------------------------------------ evidence: 4.8 (8)
 

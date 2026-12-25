@@ -23,6 +23,7 @@ import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BooleanSupplier;
 import java.util.function.Predicate;
+import java.util.function.UnaryOperator;
 
 /**
  * Stands between {@link RunControl} and the real engine, and builds the execution of each iteration from the events that
@@ -39,7 +40,10 @@ import java.util.function.Predicate;
  *   <li>O6.2: a queued item does not change; O6.5: an item in progress in every iteration;
  *   <li>O11: at each boundary the graph is an execution of the program (if the set of executions is given), equals what
  *       the processes were answered, and has no receive without an answer; 2.2, O7.1: the declarations in it are those
- *       made.
+ *       made;
+ *   <li>commit 6, if the statuses of the executions are given ({@link C6Oracle}): a cut process is never chosen, and the
+ *       iteration ends when no other one can go on; no {@code Block} event in a cut iteration (4.3); the budget is
+ *       tested before a free event and only then (4.8 (13)).
  * </ul>
  */
 final class C5Recorder implements CutoffEngine {
@@ -107,6 +111,10 @@ final class C5Recorder implements CutoffEngine {
     private final Hook hook;
     /** All executions of the program, or null. */
     private final Set<String> reachable;
+    /** For an execution the status of each process as in {@link C6Oracle}, or null: then no process is ever cut. */
+    private final UnaryOperator<String> statuses;
+    /** The largest number of events allowed. */
+    private final long budget;
 
     private final TreeMap<Long, Proc> procs = new TreeMap<>();
     /** The queued items with their fingerprints. */
@@ -146,12 +154,22 @@ final class C5Recorder implements CutoffEngine {
     /** Of the last failure: the process, its own events, the prefix of its last event. */
     volatile long failing;
     volatile String failurePrefix;
+    /** At the last failure: how many events each ended process had, and the segments of each process, in words. */
+    volatile Map<Long, Integer> endedAtFailure = Map.of();
+    volatile Map<Long, List<String>> segmentsAtFailure = Map.of();
     volatile boolean othersInGuide;
     volatile boolean readsFromPausedSender;
     /** {@link #state()} at the tear-down. */
     volatile String stateAtTeardown;
 
     C5Recorder(RunControl control, CutoffEngine real, Hook hook, Set<String> reachable) {
+        this(control, real, hook, reachable, null, Long.MAX_VALUE);
+    }
+
+    C5Recorder(RunControl control, CutoffEngine real, Hook hook, Set<String> reachable,
+               UnaryOperator<String> statuses, long budget) {
+        this.statuses = statuses;
+        this.budget = budget;
         this.control = control;
         this.real = real;
         this.hook = hook;
@@ -329,6 +347,7 @@ final class C5Recorder implements CutoffEngine {
             throw e;
         }
         leave();
+        checkBudget(settled, expected, before);
         if (control.latched() || c == null) {
             return c;
         }
@@ -340,6 +359,7 @@ final class C5Recorder implements CutoffEngine {
             }
             end = terminal();
             checkGraph("end");
+            checkBlocks();
             checkDeclarations();
             return c;
         }
@@ -378,6 +398,16 @@ final class C5Recorder implements CutoffEngine {
             C5Probe.bad("confirmFailure-not-for-the-running-process-on-its-thread");
         } else {
             failurePrefix = prefix((int) process - 2, p);
+            Map<Long, Integer> ended = new TreeMap<>();
+            Map<Long, List<String>> segments = new TreeMap<>();
+            procs.forEach((id, q) -> {
+                if (q.ended) {
+                    ended.put(id, q.events.size());
+                }
+                segments.put(id, q.segments.stream().map(d -> d == NONE ? "none" : "declared").toList());
+            });
+            endedAtFailure = ended;
+            segmentsAtFailure = segments;
             othersInGuide = procs.entrySet().stream()
                     .anyMatch(e -> e.getKey() != process && e.getValue().events.size() < inGraph(e.getKey()));
         }
@@ -483,13 +513,54 @@ final class C5Recorder implements CutoffEngine {
 
     /** The least process whose request is enabled at a settled state; 0 for none. */
     private long leastEnabled() {
+        String status = cuts();
         for (Map.Entry<Long, Proc> e : procs.entrySet()) {
             Proc p = e.getValue();
-            if (p.held && p.request != '~' && (p.request != 'R' || !sources(e.getKey(), p).isEmpty())) {
+            if (p.held && !isCut(status, e.getKey()) && p.request != '~'
+                    && (p.request != 'R' || !sources(e.getKey(), p).isEmpty())) {
                 return e.getKey();
             }
         }
         return 0;
+    }
+
+    /** The statuses of the present execution, or null. */
+    private String cuts() {
+        return statuses == null ? null : statuses.apply(eventsText());
+    }
+
+    private static boolean isCut(String status, long id) {
+        return status != null && status.charAt((int) id - 2) == '#';
+    }
+
+    /** 4.8 (13): with the largest number of events the run ends iff a process that is not cut could add another one. */
+    private void checkBudget(boolean settled, long expected, int before) {
+        boolean ended = control.latched() && C6Adapter.isBudget(control.verdict());
+        boolean due = settled && before >= budget && expected > 0;
+        if (due && !control.latched()) {
+            C5Probe.bad("the-budget-was-not-tested");
+        } else if (ended && !due) {
+            C5Probe.bad("the-budget-ended-the-run-with-" + before + "-events-" + (settled ? "settled" : "not-settled")
+                    + "-and-next-" + expected);
+        }
+        if (ended && size() != before) {
+            C5Probe.bad("an-event-was-added-over-the-budget");
+        }
+    }
+
+    /** 4.3: no {@code Block} event if a process is cut; else, if there are any, one for each stuck process. */
+    private void checkBlocks() {
+        String status = cuts();
+        if (statuses != null && status == null) {
+            C5Probe.bad("the-end-is-no-execution-of-the-oracle:" + eventsText());
+        }
+        boolean cut = status != null && status.indexOf('#') >= 0;
+        List<Long> blocked = procs.keySet().stream().filter(id -> graph().task(id).stream()
+                .anyMatch(n -> n.label instanceof MpLabel.Block)).toList();
+        List<Long> held = procs.entrySet().stream().filter(e -> e.getValue().held).map(Map.Entry::getKey).toList();
+        if (cut ? !blocked.isEmpty() : !blocked.isEmpty() && !blocked.equals(held)) {
+            C5Probe.bad("Block-events-of-" + blocked + "-at-the-end-" + end);
+        }
     }
 
     private void answer(long id, Proc p, Object value, boolean free) {
@@ -560,9 +631,10 @@ final class C5Recorder implements CutoffEngine {
     }
 
     private String terminal() {
+        String cuts = cuts();
         StringBuilder status = new StringBuilder();
-        procs.values().forEach(p -> status.append(p.ended ? '.' : !p.held ? 'x' : p.request == '~' ? '~'
-                : p.request == 'R' ? '?' : 'x'));
+        procs.forEach((id, p) -> status.append(p.ended ? '.' : !p.held ? 'x' : isCut(cuts, id) ? '#'
+                : p.request == '~' ? '~' : p.request == 'R' ? '?' : 'x'));
         return eventsText() + " " + status;
     }
 

@@ -49,9 +49,11 @@ import java.util.function.UnaryOperator;
  *       The program's guards are to be tested by {@link #holds}, and all other code of the program is to be run by
  *       {@link #evaluate}; after each, {@link #latched} is to be tested before the value is used.
  *   <li>{@code confirmFailure}, for a {@link CutoffEngine}: asked before a failure of the program becomes the verdict.
+ *       If it confirms, it hands over the causal prefix by {@link #failurePrefix} first.
  *   <li>{@code nextTask}: asked only after the initialiser has returned. It returns a process with an open request, or
  *       one at its start, with the answer; or {@code SchedulingChoice.blockTask(1L)} to end the iteration, only if
- *       every process stands at a request or has ended. It never resumes task 1 and never returns {@code null}.
+ *       every process stands at a request or has ended. If some are not continued because of a cutoff, it names them by
+ *       {@link #cut} just before. It never resumes task 1 and never returns {@code null}.
  * </ul>
  * Whatever an engine throws makes the run inconclusive.
  */
@@ -118,6 +120,10 @@ final class RunControl implements SchedulingStrategy, TrustedFailures {
     private CallMarks mainMarks = new CallMarks();
     private long complete;
     private long blocked;
+    /** Those of {@link #blocked} in which every process that has not ended is at a failed assume (DESIGN-A 4.3). */
+    private long assumeOnly;
+    /** Iterations that ended with a process cut (DESIGN-A 4.8 (12)). */
+    private long cutIterations;
 
     /**
      * Where a process stands. Created, then waiting (started, before its body), then running and at a request in turn,
@@ -137,6 +143,8 @@ final class RunControl implements SchedulingStrategy, TrustedFailures {
         boolean committed;
         long committedRequest;
         Object committedAnswer;
+        /** Whether the last request is a failed assume; it is never answered. */
+        boolean assume;
 
         Proc(String role) {
             this.role = role;
@@ -147,6 +155,12 @@ final class RunControl implements SchedulingStrategy, TrustedFailures {
     private final TreeMap<Long, Proc> processes = new TreeMap<>();
     /** The roles of the processes of the first iteration, in the order of creation; check thread only. */
     private List<String> inventory;
+    /** The processes that the engine named as cut in this iteration; guarded by {@link #processes}. */
+    private Set<Long> cut = Set.of();
+    /** The engine's part of the failure record. Set and used within one callback, on the thread of the process. */
+    private FailureRecord.Prefix prefix;
+    /** The record of the last confirmed failure; written before the verdict. It counts only if that is UNSAFE. */
+    private volatile FailureRecord failure;
     /** The one model of the program's messages; guarded by {@link #processes}. */
     private CommunicationModel model;
 
@@ -278,6 +292,42 @@ final class RunControl implements SchedulingStrategy, TrustedFailures {
     /** Makes the run inconclusive because a process did not repeat what it did before. The caller returns. */
     void drift(long process, String what) {
         latch(Verdict.unknown(Verdict.Reason.DRIFT, process, null, what));
+    }
+
+    /** The event budget of the options, for the engine's test before it adds an event (DESIGN-A 4.8 (13)). */
+    long maxEvents() {
+        return options.maxEvents();
+    }
+
+    /**
+     * Makes the run inconclusive because an enabled request would add an event beyond the budget (DESIGN-A 4.8 (13)).
+     * The work in progress stays open. The caller returns.
+     */
+    void budgetPassed(long process) {
+        latch(Verdict.unknown(Verdict.Reason.BUDGET, process, null,
+                "event budget of " + options.maxEvents() + " used up"));
+    }
+
+    /**
+     * Names the processes that are not continued in this iteration because their last event is a cutoff; called by the
+     * engine right before it ends the iteration (DESIGN-A 4.8 (12)). The set is copied, and kept until the iteration is
+     * counted. That each stands at a request is tested; that its last event is a cutoff is not, and cannot be here.
+     */
+    void cut(Set<Long> named) {
+        synchronized (processes) {
+            cut = Set.copyOf(named);
+            for (long task : cut) {
+                Proc p = processes.get(task);
+                if (p == null || p.status != Status.HELD) {
+                    latch(Verdict.unknown(Verdict.Reason.ENGINE, task, null, "a process was cut that is not held"));
+                }
+            }
+        }
+    }
+
+    /** Takes the engine's part of the failure record, from {@code confirmFailure} only (DESIGN-A 4.8 (8) (e)). */
+    void failurePrefix(FailureRecord.Prefix p) {
+        prefix = p;
     }
 
     /**
@@ -423,6 +473,7 @@ final class RunControl implements SchedulingStrategy, TrustedFailures {
             if (!latched() && gate.isOpen()) {
                 synchronized (processes) {
                     processes.clear();
+                    cut = Set.of();
                 }
                 initialised = false;
                 iteration = iteration + 1;
@@ -571,13 +622,25 @@ final class RunControl implements SchedulingStrategy, TrustedFailures {
             engine.resetIteration(number);
             if (!latched()) {
                 boolean all;
+                boolean anyCut;
+                boolean atReceive;
                 synchronized (processes) {
                     all = processes.values().stream().allMatch(p -> p.status == Status.ENDED);
+                    anyCut = !cut.isEmpty();
+                    // At the normal end a held process that is neither cut nor at a failed assume is at a receive.
+                    atReceive = processes.values().stream().anyMatch(p -> p.status != Status.ENDED && !p.assume);
+                    cut = Set.of();
                 }
-                if (all) {
+                // The order of DESIGN-A 4.3: some process cut, else some process stuck, else complete.
+                if (anyCut) {
+                    cutIterations++;
+                } else if (all) {
                     complete++;
                 } else {
                     blocked++;
+                    if (!atReceive) {
+                        assumeOnly++;
+                    }
                 }
                 running = false;
                 // Only now: the iteration of this item was counted.
@@ -746,6 +809,7 @@ final class RunControl implements SchedulingStrategy, TrustedFailures {
             Proc p = processes.get(task);
             p.requests++;
             p.status = Status.HELD;
+            p.assume = Boolean.TRUE.equals(assume);
             if (awaitOfBlocked != null || drainDaemons != null) {
                 latch(Verdict.Reason.ENGINE, "a request that only an await or a daemon raises");
             } else if (requestModel != null && assume == null) {
@@ -790,7 +854,10 @@ final class RunControl implements SchedulingStrategy, TrustedFailures {
             if (latched()) {
                 return;
             }
+            prefix = null;
             if (confirmed(process)) {
+                // Before the latch, so that who sees the verdict sees the record.
+                failure = prefix == null ? null : failureRecord(process, name, prefix);
                 latch(Verdict.unsafe(process, name));
             } else {
                 latch(Verdict.unknown(Verdict.Reason.DRIFT, process, name,
@@ -811,6 +878,27 @@ final class RunControl implements SchedulingStrategy, TrustedFailures {
      */
     private boolean confirmed(long process) {
         return !(engine instanceof CutoffEngine e) || e.confirmFailure(process);
+    }
+
+    /** The failure record (DESIGN-A 4.5): the engine's prefix with what is known here. Runs no code of the program. */
+    private FailureRecord failureRecord(long process, String failureClass, FailureRecord.Prefix p) {
+        List<FailureRecord.ProcessTrace> all = new ArrayList<>();
+        int started = 0;
+        synchronized (processes) {
+            // Task ids are given in the order of creation.
+            for (Map.Entry<Long, Proc> e : processes.entrySet()) {
+                FailureRecord.Trace trace = p.traces().get(e.getKey());
+                if (trace == null) {
+                    throw new IllegalStateException("no trace of process " + e.getKey());
+                }
+                all.add(new FailureRecord.ProcessTrace(e.getKey(), e.getValue().role, all.size(), trace));
+                started += e.getValue().status == Status.CREATED ? 0 : 1;
+            }
+        }
+        return new FailureRecord(FailureRecord.VERSION, process, failureClass, p.events(),
+                initialised ? FailureRecord.MainPhase.WAITING : FailureRecord.MainPhase.INIT, all.size(), started, all,
+                p.mode().name(), options,
+                new FailureRecord.Statistics(iteration, complete, blocked, cutIterations));
     }
 
     private boolean declared(Throwable thrown) {
@@ -903,7 +991,8 @@ final class RunControl implements SchedulingStrategy, TrustedFailures {
      * R4: writes the answer to the last request of a process, and the status, before the choice is returned.
      *
      * <p>The test of the verdict excludes a commit after a refused {@link #confirm}, which latches under the same lock.
-     * It excludes no commit after another latch: the caller of the run may latch right after the test.
+     * It excludes no commit after another latch: the caller of the run may latch right after the test. After the engine
+     * has named cut processes it must end the iteration, so no process is resumed any more.
      *
      * @return whether the answer was committed: the process stood at a request, or at its start and gets no answer
      */
@@ -912,7 +1001,8 @@ final class RunControl implements SchedulingStrategy, TrustedFailures {
         Object committed = hook == null ? answer : hook.apply(answer);
         synchronized (processes) {
             Proc p = processes.get(task);
-            if (latched() || p == null || !(p.status == Status.HELD || p.status == Status.WAITING && answer == null
+            if (latched() || !cut.isEmpty() || p == null || !(p.status == Status.HELD
+                    || p.status == Status.WAITING && answer == null
                     || isolation && p.status == Status.RUNNING)) {
                 return false;
             }
@@ -961,8 +1051,35 @@ final class RunControl implements SchedulingStrategy, TrustedFailures {
         return complete;
     }
 
-    /** Executions that ended with a process that cannot go on. To be read after the check has completed. */
+    /** Executions that ended with a process that cannot go on, and none cut. To be read as {@link #complete}. */
     long blocked() {
         return blocked;
+    }
+
+    /** Those of {@link #blocked} in which some process is stuck at a receive: the deadlocks of DESIGN-A 7. */
+    long receiveDeadlock() {
+        return blocked - assumeOnly;
+    }
+
+    /** Those of {@link #blocked} in which every process that has not ended is at a failed assume. */
+    long assumeOnly() {
+        return assumeOnly;
+    }
+
+    /** Executions that ended with a process cut. To be read as {@link #complete}. */
+    long cutCount() {
+        return cutIterations;
+    }
+
+    /** The processes named as cut in the current iteration, until it is counted; for tests. */
+    Set<Long> cutProcesses() {
+        synchronized (processes) {
+            return cut;
+        }
+    }
+
+    /** The record of the failure that is the verdict UNSAFE, or {@code null}; to be read after that verdict only. */
+    FailureRecord failure() {
+        return failure;
     }
 }

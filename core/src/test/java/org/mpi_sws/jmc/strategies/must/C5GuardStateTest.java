@@ -36,8 +36,9 @@ class C5GuardStateTest {
     }
 
     /**
-     * Violations of the premise that the engine does not promise to find: the answer changes for another message only, a
-     * receive read nothing, and a rejected earlier message of the same sender under p2p. No verdict is promised, so any
+     * Violations of the premise that the engine does not promise to find: the answer changes for another message only, or
+     * a receive read nothing. Under p2p a rejected earlier message of the same sender is found since commit 6: {@code
+     * guard/p2p-order}. No verdict is promised, so any
      * is accepted, and the one found is printed; it is no statement on soundness. Only the end of the run is tested.
      */
     @Test

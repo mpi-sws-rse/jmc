@@ -144,10 +144,13 @@ class C5EvaluationTest {
         C5Jvm.expect(names);
     }
 
-    /** The present behaviour of commit 5. Revise at commit 6. */
+    /** Revised at commit 6: the cutoff test of every run finds it (4.8 (9)); in commit 5 only the debug checks did. */
     @Test
-    void inconsistentDeclarationIsNotDetectedWithoutDebugChecks() throws Exception {
-        C5Jvm.expectOff(List.of("declaration/not-detected"));
+    void inconsistentDeclarationIsDetectedWithoutDebugChecks() throws Exception {
+        C5Jvm.expectOff(List.of("declaration/detected"));
+        List<String> names = numbers(C5Jvm.expect("inconsistent/0" + C5Cases.OFF)).stream()
+                .map(i -> "inconsistent/" + i).toList();
+        C5Jvm.expectOff(names);
     }
 
     /** A latch between the engine's last test and the commit: the first verdict stays. */

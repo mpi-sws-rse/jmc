@@ -112,6 +112,7 @@ public final class C5Child {
                 && (r.complete() != c.complete || r.blocked() != c.blocked)) {
             d.add("counts " + r.complete() + "," + r.blocked() + ", by hand " + c.complete + "," + c.blocked);
         }
+        d.addAll(C6Adapter.badNumbers(r));
         if (!r.certificate().missing().containsAll(c.missing)) {
             d.add("the certificate misses only " + r.certificate().missing() + ", expected " + c.missing);
         }
@@ -168,6 +169,10 @@ public final class C5Child {
             if (r.complete() != oracle.complete() || r.blocked() != oracle.blocked()) {
                 d.add("counts " + r.complete() + "," + r.blocked() + ", by the oracle " + oracle.complete() + ","
                         + oracle.blocked());
+            }
+            String stuck = C6Oracle.stuck(oracle.terminals());
+            if (!C6Adapter.stuck(r).equals(stuck)) {
+                d.add("blocked at receive/assume " + C6Adapter.stuck(r) + ", by the oracle " + stuck);
             }
             if (rec.iterations != oracle.terminals().size()) {
                 d.add(rec.iterations + " iterations for " + oracle.terminals().size() + " executions");

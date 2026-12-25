@@ -62,8 +62,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * processes and does nothing else in JMC. The tool waits for the processes; the initialiser awaits none.
  *
  * <p><b>Prototype.</b> It can be started inside this package only. {@link #run(Runnable, Options)} explores the program
- * with {@code must} ({@link MustStrategy}), without cutoffs yet; an engine of its own can be given by an {@link
- * EngineFactory}.
+ * with {@code must} ({@link MustStrategy}) up to the causal cutoffs of the key with declared states ({@link
+ * KeyMode#DECLARED}): a process whose last event is a cutoff is not resumed in that execution. An engine of its own can
+ * be given by an {@link EngineFactory}.
  *
  * <p><b>One run per JVM.</b> The runtime is static and cannot be shown to be clean afterwards, so a second call is
  * refused. Precondition: no other JMC check ran, runs, or will run in this JVM. A check that reached the set-up of the
@@ -80,23 +81,56 @@ import java.util.concurrent.atomic.AtomicBoolean;
 @JmcIgnoreInstrumentation
 public final class CutoffRun {
 
-    /** What a conclusive verdict rests on; printed with every verdict. */
-    public static final String ASSUMPTIONS = "Assumptions: declared states determine the behaviour (O-D) and are"
-            + " compared by value (O-val); processes share no Java state (O-iso) and are functions of their answers"
-            + " (A-det); local code ends (S); a segment that ends in a failure or a failed assume declares nothing (E);"
-            + " guards, equals and hashCode of messages and declared states, and the traversal of containers terminate,"
-            + " are deterministic and have no effect that the program can observe (P); the guard of a receive is a"
-            + " function of the message alone, for fixed captured values (P). Guards may be retained and reevaluated"
-            + " after their receive returns and across reexecution. Their captured inputs must remain unchanged."
-            + " Without this premise, executions may be missed even when no diagnostic is reported. SAFE and UNSAFE can"
-            + " both be wrong then. Guard reevaluation detects some violations only: passing the checks does not"
-            + " establish purity or stable captures. Further assumptions:"
-            + " messages and declared states are immutable; the program uses JMC only through the public operations"
-            + " of api.mp, without MpThread and MpHarnessAccess, and JmcAssert.check(boolean) (B); no"
-            + " VirtualMachineError, asynchronous exception, or LinkageError that concerns a class of JMC is"
-            + " swallowed or replaced by the program (R); a LinkageError that ends a process makes the"
-            + " run UNKNOWN; the search reaches every terminal graph of the truncated programs, for the"
-            + " program's communication model (A-enum, part C); the engine meets its obligations (DESIGN-A 7).";
+    /**
+     * What a conclusive verdict rests on; printed with every verdict (DESIGN-A 4.5, 7.1). Each premise has one line,
+     * which begins with its label; the last three lines say which of them SAFE, UNSAFE and the counts need.
+     */
+    public static final String ASSUMPTIONS = ""
+            + "Assumptions, not established by the tool:\n"
+            + "(A-det) A process is a function of the answers it gets.\n"
+            + "(O-iso) Processes share no Java state.\n"
+            + "(O-D) The state d of the last checkpoint of each completed segment of a process (the local code up"
+            + " to its next request or its end), with the identity of the process and its later answers,"
+            + " determines all it does after that segment: requests, messages, later declarations, failure and"
+            + " end. The search relies on this: a process is cut, that is, not explored further in that execution,"
+            + " once the declared states, the events since then and the pending messages repeat in its causal"
+            + " past. The diagnostics do not establish O-D. A violation can hide failures behind a cut and give"
+            + " SAFE.\n"
+            + "(O-val) Messages and declared states are immutable, and the program cannot tell apart two that JMC"
+            + " takes for equal.\n"
+            + "(S) Every local segment of a process ends: the code before its first request, between two"
+            + " requests, and after the last one.\n"
+            + "(E) No checkpoint comes after a failure, that is, a throwable that leaves the body of the process,"
+            + " or after a failed assume. A checkpoint before it is allowed, as in checkpoint(s); check(inv(s))."
+            + " Cleanup code that runs while JMC unwinds a process is not meant.\n"
+            + "(Effectiveness) On every possible message and answer, not only on those seen in this run, local"
+            + " code and the computations of (P) terminate, so that receive membership and equality of values are"
+            + " decidable (T0 4.4).\n"
+            + "(P) Every computation of the program that JMC invokes is pure, terminates, and is deterministic on"
+            + " immutable inputs: guards; equals and hashCode of messages and declared states and of everything"
+            + " inside them; the traversal of nested values and containers; record accessors; any formatting that"
+            + " is kept. Pure means that no later action of a process depends on whether, when, how often, in"
+            + " which order or on which thread it was called. The guard of a receive is a function of the message"
+            + " alone, for fixed captured values. Guards may be retained and reevaluated after their receive"
+            + " returns and across reexecution. Their captured inputs must remain unchanged. Without this premise,"
+            + " executions may be missed even when no diagnostic is reported. SAFE and UNSAFE can both be wrong"
+            + " then. Guard reevaluation detects some violations only: passing the checks does not establish"
+            + " purity or stable captures.\n"
+            + "(B) The program is in the supported fragment and uses JMC only through the public operations of"
+            + " api.mp, without MpThread and MpHarnessAccess, and JmcAssert.check(boolean[, String]).\n"
+            + "(R) The program does not swallow or replace a VirtualMachineError, an asynchronous exception, or a"
+            + " LinkageError that concerns a class of JMC. A LinkageError that ends a process makes the run"
+            + " UNKNOWN.\n"
+            + "(A-enum, part C) The search reaches every terminal graph of Q|B, for the program's communication"
+            + " model, every B >= 1 and the scheduler next0; Q is the error encoding of the program instrumented"
+            + " with its causal history, and Q|B stops each process after B events (DESIGN-A 7.1).\n"
+            + "(Engine) The implementation meets O1 to O5, O6.1 to O6.5 and O7 to O11 (DESIGN-A 7). The"
+            + " exhaustion certificate does not establish them.\n"
+            + "SAFE needs all of these. A finite number of keys is not assumed.\n"
+            + "UNSAFE needs only A-det, O-iso, O-val, (B), (R), (P) and the engine's part of Lemma U (DESIGN-A"
+            + " 4.5).\n"
+            + "That each execution is counted exactly once needs also A-enum (part N), O6.6 and (Q): the values"
+            + " of a choice are distinct modulo O-val, as indices are.";
 
     private static final long POLL_MILLIS = 50;
     /** Never cleared. */
@@ -114,14 +148,19 @@ public final class CutoffRun {
      * @param failures the classes of throwables that count as failures of the program, besides {@code AssertionError};
      *     {@code LinkageError} and its subclasses are refused, since one may concern a class of JMC
      * @param reportPath the checker's report directory; its files are deleted at the start
+     * @param maxEvents the largest number of sends, receives and choices of one execution, at least 0; an execution
+     *     that would go on beyond it makes the run inconclusive (DESIGN-A 4.5, <em>Event budget</em>)
      */
     public record Options(long setupMillis, long iterationMillis, long drainMillis, long totalMillis,
-                          List<Class<? extends Throwable>> failures, String reportPath) {
+                          List<Class<? extends Throwable>> failures, String reportPath, long maxEvents) {
 
         /** Checks the limits and copies the list. */
         public Options {
             if (setupMillis < 1 || iterationMillis < 1 || drainMillis < 1 || totalMillis < 0) {
                 throw new IllegalArgumentException("limits must be positive");
+            }
+            if (maxEvents < 0) {
+                throw new IllegalArgumentException("the event budget must not be negative");
             }
             failures = List.copyOf(failures);
             for (Class<? extends Throwable> kind : failures) {
@@ -132,29 +171,36 @@ public final class CutoffRun {
             Objects.requireNonNull(reportPath, "reportPath");
         }
 
-        /** The defaults: 30 s, 60 s, 10 s, no total limit, {@code AssertionError} only. */
+        /** The defaults: 30 s, 60 s, 10 s, no total limit, {@code AssertionError} only, 100,000 events. */
         public static Options defaults() {
-            return new Options(30_000, 60_000, 10_000, 0, List.of(), "build/test-results/jmc-report");
+            return new Options(30_000, 60_000, 10_000, 0, List.of(), "build/test-results/jmc-report",
+                    100_000);
         }
 
         /** These options with other limits of the phases. */
         public Options withLimits(long setup, long iterationLimit, long drain) {
-            return new Options(setup, iterationLimit, drain, totalMillis, failures, reportPath);
+            return new Options(setup, iterationLimit, drain, totalMillis, failures, reportPath, maxEvents);
         }
 
         /** These options with a limit of the whole run; 0 for none. */
         public Options withTotal(long millis) {
-            return new Options(setupMillis, iterationMillis, drainMillis, millis, failures, reportPath);
+            return new Options(setupMillis, iterationMillis, drainMillis, millis, failures, reportPath, maxEvents);
         }
 
         /** These options with other declared kinds of failure. */
         public Options withFailures(List<Class<? extends Throwable>> kinds) {
-            return new Options(setupMillis, iterationMillis, drainMillis, totalMillis, kinds, reportPath);
+            return new Options(setupMillis, iterationMillis, drainMillis, totalMillis, kinds, reportPath,
+                    maxEvents);
         }
 
         /** These options with another report directory. */
         public Options withReportPath(String path) {
-            return new Options(setupMillis, iterationMillis, drainMillis, totalMillis, failures, path);
+            return new Options(setupMillis, iterationMillis, drainMillis, totalMillis, failures, path, maxEvents);
+        }
+
+        /** These options with another event budget. */
+        public Options withMaxEvents(long events) {
+            return new Options(setupMillis, iterationMillis, drainMillis, totalMillis, failures, reportPath, events);
         }
     }
 
@@ -197,14 +243,24 @@ public final class CutoffRun {
     }
 
     /**
-     * The result of a run.
+     * The result of a run. Every iteration that ended normally is in exactly one of the three counts (DESIGN-A 4.3).
      *
      * @param verdict the verdict
      * @param certificate the conditions for SAFE as they were when the verdict was read
      * @param complete executions in which all processes ended; 0 if the check did not complete
-     * @param blocked executions that ended with a process that cannot go on; 0 if the check did not complete
+     * @param blocked executions that ended with a process that cannot go on, and with none cut; 0 if the check did not
+     *     complete
+     * @param cut executions that ended with a process that was not continued after a cutoff; 0 if the check did not
+     *     complete
+     * @param receiveDeadlock those of {@code blocked} with a process stuck at a receive, each a deadlock of the
+     *     program; others may be at a failed assume
+     * @param assumeOnly those of {@code blocked} in which every process that has not ended is at a failed assume;
+     *     {@code blocked} is the sum of the two
+     * @param failure for UNSAFE what was executed up to the failure; {@code null} for the other verdicts, and if the
+     *     engine gives no causal prefix, as only test doubles do
      */
-    public record Result(Verdict verdict, Certificate certificate, long complete, long blocked) {}
+    public record Result(Verdict verdict, Certificate certificate, long complete, long blocked, long cut,
+                         long receiveDeadlock, long assumeOnly, FailureRecord failure) {}
 
     /**
      * Makes the engine of a run, on the check thread, within the limit of the set-up. An engine that explores programs,
@@ -305,7 +361,7 @@ public final class CutoffRun {
                     ThreadExit.class, LeftoverThreadExit.class, DeclaredState.class, AssertionSummariser.class,
                     Mutex.class, Notify.class, AtomicInteger.class, AtomicReference.class,
                     org.mpi_sws.jmc.api.mp.sync.AtomicBoolean.class, CallMarks.class,
-                    TrustedFailures.class, RunControl.class, Verdict.class)) {
+                    TrustedFailures.class, RunControl.class, Verdict.class, FailureRecord.class)) {
                 initialise(c);
             }
         } catch (ClassNotFoundException | LinkageError e) {
@@ -391,8 +447,10 @@ public final class CutoffRun {
         if (interrupted) {
             Thread.currentThread().interrupt();
         }
-        return new Result(control.verdict(), certificate, done ? control.complete() : 0,
-                done ? control.blocked() : 0);
+        Verdict verdict = control.verdict();
+        return new Result(verdict, certificate, done ? control.complete() : 0, done ? control.blocked() : 0,
+                done ? control.cutCount() : 0, done ? control.receiveDeadlock() : 0,
+                done ? control.assumeOnly() : 0, verdict.kind() == Verdict.Kind.UNSAFE ? control.failure() : null);
     }
 
     /** The verdict of a run in which nothing was latched. SAFE is given here and nowhere else (R9). */
@@ -445,18 +503,23 @@ public final class CutoffRun {
         Verdict v = r.verdict();
         String text = "CUTOFF-RESULT verdict=" + v.kind() + " reason=" + (v.reason() == null ? "-" : v.reason())
                 + " process=" + v.process() + " class=" + (v.failureClass() == null ? "-" : v.failureClass())
-                + " complete=" + r.complete() + " blocked=" + r.blocked()
+                + " complete=" + r.complete() + " blocked=" + r.blocked() + " cut=" + r.cut()
+                + " receiveDeadlock=" + r.receiveDeadlock() + " assumeOnly=" + r.assumeOnly()
                 + " missing=" + String.join(",", r.certificate().missing()) + " detail=" + v.detail();
         return text.replace('\n', ' ').replace('\r', ' ');
     }
 
     /**
-     * Prints the assumptions and the result, flushes, and ends the process at once. Not by {@code System.exit}: that
-     * runs shutdown hooks, which may be code of the program and may hang.
+     * Prints the assumptions, the failure record without messages and states, and the result, flushes, and ends the
+     * process at once. Not by {@code System.exit}: that runs shutdown hooks, which may be code of the program and may
+     * hang.
      */
     static void reportAndHalt(Result r) {
         PrintStream out = System.out;
         out.println(ASSUMPTIONS);
+        if (r.failure() != null) {
+            r.failure().lines().forEach(out::println);
+        }
         out.println(resultLine(r));
         System.out.flush();
         System.err.flush();

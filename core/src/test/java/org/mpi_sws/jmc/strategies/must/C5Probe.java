@@ -90,7 +90,7 @@ final class C5Probe {
         ORIGINALS.add(m);
     }
 
-    private static synchronized boolean isOriginal(MpMessage m) {
+    static synchronized boolean isOriginal(MpMessage m) {
         return ORIGINALS.contains(m);
     }
 

@@ -33,7 +33,7 @@ class C5ModeOffTest {
         return s.distinctCompleteGraphs() + " " + s.distinctBlockedGraphs() + " " + s.iterations();
     }
 
-    private static void compare(List<C5Program> programs) throws Exception {
+    static void compare(List<C5Program> programs) throws Exception {
         List<String> wrong = new ArrayList<>();
         for (C5Program p : programs) {
             C5Oracle.Result o = C5Oracle.explore(p, 100_000);

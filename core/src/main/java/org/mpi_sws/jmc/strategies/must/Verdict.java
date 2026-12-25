@@ -18,6 +18,8 @@ public record Verdict(Kind kind, Reason reason, long process, String failureClas
     public enum Reason {
         /** A limit of the options passed. */
         TIME,
+        /** An execution needs more events than the options allow (DESIGN-A 4.5, 4.8 (13)). */
+        BUDGET,
         /** Threads of processes did not end after their iteration, or JMC's own did not end after the check. */
         CLEANUP,
         /** A callback was still inside the strategy at the reset of its iteration. */
