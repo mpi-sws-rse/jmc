@@ -123,6 +123,7 @@ public final class Generation {
      * guarantee for others.
      */
     private static final String[] LOCK_CLASSES = {
+        "java.util.concurrent.locks.LockSupport",
         "java.util.concurrent.locks.ReentrantReadWriteLock$Sync$HoldCounter",
         "java.util.concurrent.locks.ReentrantReadWriteLock$Sync$ThreadLocalHoldCounter",
         "java.util.concurrent.locks.AbstractQueuedSynchronizer$SharedNode",

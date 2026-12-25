@@ -303,7 +303,8 @@ def main():
              "MAX_CHECKS", "MAX_PASS", "MAX_NODES", "CLONES", "CLONES_VIEW", "CLONES_CONS",
              "CONS_CHECKS", "CONS_AT_POP", "CONS_AT_PUSH", "GUIDES", "TASKS", "THREAD_STARTS",
              "ENABLES", "SCHED_WAKEUPS", "DECISIONS", "DECISIONS_SAME", "DECISIONS_CHANGE",
-             "SCHED_IDLE", "PARKS", "MISMATCHES", "START_PAIRS", "START_OVERLAPS",
+             "SCHED_IDLE", "SITE_CALLS", "STEPS", "STEP_SKIPS", "STEPS_THREW", "STEPS_UNDECIDED",
+             "PARKS", "MISMATCHES", "START_PAIRS", "START_OVERLAPS",
              "START_OVERLAP_NS", "START_UNPAIRED", "CHILD_UNPAIRED", "ENTER_ON_STOPPED"]
     have = [t for t in TABLE if data[t]["blocks"]]
     print("| counter | " + " | ".join(have) + " |")

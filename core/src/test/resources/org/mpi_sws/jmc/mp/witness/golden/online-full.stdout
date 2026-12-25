@@ -50,8 +50,4 @@ mean_visible_events: 5.000
 max_summary_bytes: 181
 max_porf_count: 0
 
-== thread Thread-0: log4j lines, in order
-TS [Thread-0]  INFO o.m.j.r.s.Scheduler$SchedulerThread - Scheduler thread started.
-TS [Thread-0]  INFO o.m.j.r.s.Scheduler$SchedulerThread - Shutting down scheduler thread.
-TS [Thread-0]  INFO o.m.j.r.s.Scheduler$SchedulerThread - Scheduler thread finished.
 == end

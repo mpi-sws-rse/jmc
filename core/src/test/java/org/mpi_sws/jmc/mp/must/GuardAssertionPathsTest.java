@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.mpi_sws.jmc.api.mp.Channel;
 import org.mpi_sws.jmc.api.mp.MpProcess;
+import org.mpi_sws.jmc.api.mp.MpThread;
 import org.mpi_sws.jmc.api.util.statements.JmcAssert;
 import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
 import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
@@ -25,6 +26,7 @@ import org.mpi_sws.jmc.strategies.mp.MpFailureKind;
 import org.mpi_sws.jmc.strategies.mp.MpRandomSchedulingStrategy;
 import org.mpi_sws.jmc.strategies.must.MustStrategy;
 
+import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -34,8 +36,9 @@ import java.util.Map;
  * A receive guard that fails a {@code JmcAssert.check}, with failed assertions summarised, is the guard's fault on
  * every thread that evaluates it: no process raises a failed-assertion event for it, and no process's end reports it
  * as its own failed assertion. Under {@code must}, the guard is evaluated (a) on the receiver's own thread, at its
- * receive; (b) on a later sender's thread, when its send re-tests a receive already in the graph; (c) on the scheduler
- * thread, when a parked receive is re-tested. Under {@code mp-random}, on the receiver's or a sender's thread.
+ * receive; (b) on a later sender's thread, when its send re-tests a receive already in the graph; (c) on the thread
+ * of another process whose scheduling step re-tests a parked receive (here the sender's, at its end). Under {@code
+ * mp-random}, on the receiver's or a sender's thread.
  */
 class GuardAssertionPathsTest {
 
@@ -46,6 +49,9 @@ class GuardAssertionPathsTest {
             Object caughtAssertion, Object failure) {}
 
     static final List<Rec> LOG = Collections.synchronizedList(new ArrayList<>());
+
+    /** The thread of path (c)'s sender s, in the last iteration that ran it. */
+    static volatile Thread senderOfC;
 
     static boolean guardFails(int n, int failing, String message) {
         LOG.add(new Rec("guard", null, null, Thread.currentThread().getName(), null, null, null));
@@ -102,11 +108,14 @@ class GuardAssertionPathsTest {
         s2.await();
     }
 
-    /** (c): r parks (nothing to read); s sends; nothing runs, and the parked loop re-tests r's guard. */
+    /** (c): r parks (nothing to read); s sends and ends; the step of s's end re-tests r's guard. */
     static void pathC() {
         MpProcess.Handle r = MpProcess.spawn("r", () -> Channel.recv(M, m -> guardFails(((Value) m).n(), 1,
                 "guard c")));
-        MpProcess.Handle s = MpProcess.spawn("s", () -> Channel.send(M, r.tid(), new Value(1)));
+        MpProcess.Handle s = MpProcess.spawn("s", () -> {
+            senderOfC = Thread.currentThread();
+            Channel.send(M, r.tid(), new Value(1));
+        });
         r.await();
         s.await();
     }
@@ -227,11 +236,20 @@ class GuardAssertionPathsTest {
 
     @Test
     @Timeout(120)
-    void must_schedulerThread() {
+    void must_parkedReceiveRetestedInAnotherProcesssStep() throws Exception {
+        senderOfC = null;
         Outcome o = must("must-c", GuardAssertionPathsTest::pathC);
-        assertNull(o.taskOn(o.guardThread()), "evaluated on a thread of no process" + o);
+        assertEquals(3L, o.taskOn(o.guardThread()), "evaluated on s's thread" + o);
         assertGuardFault(o);
-        assertTrue(String.valueOf(o.thrown()).contains("the receive guard of process"), o.toString());
+        // s raises its end event before the step that re-tests r's guard, so that event's flags are fixed before
+        // the guard runs; what s would carry is its remembered assertion.
+        assertTrue(senderOfC instanceof MpThread, "s ran on a process thread" + o);
+        Field f = MpThread.class.getDeclaredField("reportedAssertion");
+        f.setAccessible(true);
+        assertNull(f.get(senderOfC), "s remembers no reported assertion" + o);
+        String thrown = String.valueOf(o.thrown());
+        assertTrue(thrown.contains("the receive guard of process") && thrown.contains("(task 2)"),
+                "Must's guard fault against the receiver r" + o);
     }
 
     @Test

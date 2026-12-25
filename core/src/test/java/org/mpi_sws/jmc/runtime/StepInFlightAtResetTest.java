@@ -1,6 +1,7 @@
 package org.mpi_sws.jmc.runtime;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mpi_sws.jmc.runtime.LeftoverSupport.await;
@@ -99,7 +100,7 @@ class StepInFlightAtResetTest {
         private final long generation = Generation.current();
         /** The task the thread ends. */
         private final long taskId;
-        /** Whether the step was asked for: the call returned, with no exit of a leftover thread. */
+        /** Whether the call returned, with no exit of a leftover thread. */
         volatile boolean asked;
 
         /** Creates a daemon thread that ends the given task. */
@@ -186,6 +187,22 @@ class StepInFlightAtResetTest {
         return checker;
     }
 
+    /** Waits until the thread is parked at the start of a scheduling step, within the bound. */
+    private static boolean awaitAtSchedulerLock(Thread t) {
+        long deadline = System.currentTimeMillis() + LeftoverSupport.BOUND_MS;
+        while (t.isAlive() && System.currentTimeMillis() < deadline) {
+            if (t.getState() == Thread.State.WAITING) {
+                for (StackTraceElement f : t.getStackTrace()) {
+                    if (f.getMethodName().equals("runBody")) {
+                        return true;
+                    }
+                }
+            }
+            Thread.onSpinWait();
+        }
+        return false;
+    }
+
     /** The strategy is reset only after the step in progress has left it. */
     @Test
     @Timeout(60)
@@ -202,22 +219,20 @@ class StepInFlightAtResetTest {
     }
 
     /**
-     * Two steps are asked for before the iteration ends; the first is in progress, the second has
-     * not begun. The second must not use the strategy after its reset.
+     * Two tasks ask for a step before the iteration ends; the step of the first is in progress, the
+     * second waits for the scheduler's lock. The second must not use the strategy after its reset.
      */
     @Test
     @Timeout(60)
     void stepThatHasNotBegunIsSkipped() {
         startHeldStep();
         Task second = start(new Task(2L));
-        assertTrue(joinBounded(second), "the second task did not end");
-        assertTrue(second.asked, "the second task did not ask for its step");
+        assertTrue(awaitAtSchedulerLock(second), "the second task did not wait for its step");
         Checker checker = startReset();
         strategy.hold.countDown();
         assertTrue(joinBounded(checker), "the reset did not return");
-        // The thread that runs the steps ends after every step asked for earlier.
-        tearDown();
-        assertTrue(joinBounded(strategy.stepThread), "the thread that runs the steps did not end");
+        assertTrue(joinBounded(second), "the second task did not end");
+        assertFalse(second.asked, "the second task has run its step");
         assertEquals(
                 List.of("step-in", "step-out", "reset-in", "reset-out"),
                 strategy.snapshot(),

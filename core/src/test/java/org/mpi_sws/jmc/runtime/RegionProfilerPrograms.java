@@ -23,13 +23,14 @@ import org.mpi_sws.jmc.strategies.must.MustStrategy;
  *
  * <p>All but the Must program run under {@link Script}, a strategy that answers each scheduling
  * request from a fixed list per iteration, so that every decision, and hence every count, is
- * derived by hand in {@link RegionProfilerOnTest}. The scripted strategy sleeps before each answer,
- * so that every task that enabled the scheduler thread is parked before its future is completed;
- * a wait that must find its future complete is made so by a longer sleep of the waiter.
+ * derived by hand in {@link RegionProfilerOnTest}. The step of a site call runs on the calling
+ * thread; the scripted strategy sleeps before each answer, so that a task whose future the step of
+ * another thread completes is parked by then; a wait that must find its future complete is made so
+ * by a longer sleep of the waiter (or by a decision that chooses the deciding thread's own task).
  *
  * <p>The order of events across threads is made by sleeps ({@link #ANSWER_SLEEP_MS}, {@link
  * #LATE_MS}), not by latches: the order that matters is between a thread parking inside the
- * runtime (or reaching its next runtime call) and the scheduler thread's next step, and neither
+ * runtime (or reaching its next runtime call) and another thread's next step, and neither
  * has a point a latch could wait on without becoming a runtime call itself. The sleeps are long
  * against a park or a decision on an idle machine; on a heavily loaded machine a count can differ,
  * and a test failure there may be a false alarm (rerun on an idle machine before reading it).
@@ -56,8 +57,11 @@ public final class RegionProfilerPrograms {
     /** Iterations run by {@link #leftovers()}. */
     static final AtomicInteger LEFTOVER_RUNS = new AtomicInteger();
 
-    /** Set when the scripted strategy threw (the scheduler thread's loop has ended). */
+    /** Set when the scripted strategy threw (the step that called it failed). */
     static final AtomicBoolean THREW = new AtomicBoolean();
+
+    /** Set when the scripted strategy gave the last answer of an iteration's script. */
+    static final AtomicBoolean ANSWERED_ALL = new AtomicBoolean();
 
     /** A strategy that answers from a script per iteration. */
     static final class Script implements SchedulingStrategy {
@@ -100,6 +104,9 @@ public final class RegionProfilerPrograms {
                 return null;
             }
             pos++;
+            if (pos == s.length) {
+                ANSWERED_ALL.set(true);
+            }
             if (a == THROW) {
                 THREW.set(true);
                 throw new IllegalStateException("scripted failure");
@@ -162,8 +169,10 @@ public final class RegionProfilerPrograms {
     }
 
     /**
-     * A scripted program whose scheduler thread's loop ends by an exception: the checker cannot
-     * finish, so the result block is written once the loop has ended and the JVM exits.
+     * A scripted program whose last step fails by an exception (the strategy's, or one inside the
+     * decision): the program's main task then waits for a future that nothing completes, so the
+     * checker cannot finish; the result block is written once the script has given its last answer
+     * (and the step has thrown), and the JVM exits.
      */
     private static void stuck(String name, String report, Script s) throws Exception {
         Thread t = new Thread(() -> {
@@ -175,12 +184,11 @@ public final class RegionProfilerPrograms {
         }, "checker");
         t.setDaemon(true);
         t.start();
-        // The loop ends at the second take; then the block is written from here.
+        // The second step fails; then the block is written from here.
         long deadline = System.nanoTime() + 60_000_000_000L;
         while (System.nanoTime() < deadline) {
             Thread.sleep(200);
-            if (THREW.get() || (t.getState() == Thread.State.WAITING && JmcRuntime.strategy() != null
-                    && schedulerDead())) {
+            if (THREW.get() || ANSWERED_ALL.get()) {
                 break;
             }
         }
@@ -188,16 +196,6 @@ public final class RegionProfilerPrograms {
         RegionProfiler.end(report);
         System.out.println("PROGRAM " + name + " done");
         System.exit(0);
-    }
-
-    /** Whether no live thread is the runtime's scheduler thread. */
-    private static boolean schedulerDead() {
-        for (Thread x : Thread.getAllStackTraces().keySet()) {
-            if (x.getClass().getName().endsWith("SchedulerThread") && x.isAlive()) {
-                return false;
-            }
-        }
-        return true;
     }
 
     /**
@@ -281,8 +279,8 @@ public final class RegionProfilerPrograms {
      * Two children started by hand under one pause of main. The first, once resumed, runs without
      * a pending future for a while (it sleeps); the second makes its first runtime call only after
      * a delay. A block-execution choice at the second's first yield stops the second; its end then
-     * wakes the scheduler thread in stop-all mode, whose next stop takes the first child, running
-     * and without a future: a stop that completes nothing. The first child's end then stops main.
+     * runs a step in stop-all mode, whose stop takes the first child, running and without a future:
+     * a stop that completes nothing. The first child's end then stops main.
      * A child stopped at its first yield ends without its finish event.
      */
     private static void stopRunning() {

@@ -12,6 +12,8 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import org.mpi_sws.jmc.annotations.JmcIgnoreInstrumentation;
+import org.mpi_sws.jmc.runtime.Generation;
+import org.mpi_sws.jmc.runtime.TaskManager;
 
 /**
  * Reach indicators of the stress programs: counters that show, per check, that a program took the
@@ -20,11 +22,17 @@ import org.mpi_sws.jmc.annotations.JmcIgnoreInstrumentation;
  * the JVM, which runs one check (two for the two-check program).
  *
  * <p>"Parked" is read from one {@link ThreadInfo} sample (state and stack together): the thread is
- * {@code WAITING} with a {@code TaskManager.wait} frame (a task waits for its turn only there).
+ * {@code WAITING} with a {@code TaskManager.wait} frame (a task waits for its turn only there) and no
+ * {@code Scheduler.runBody} frame (which excludes a thread queued on the scheduler lock, and a step
+ * that waits inside {@code nextTask}).
  *
  * <p>It also holds the mark of the programs whose thread outlives a check (set by a later check's
  * main, awaited outside instrumented code), the pools a program asks to have shut down after the last
  * check, and every registered program thread, so that the launcher can require them to end.
+ *
+ * <p>A worker parked at main's end is released by the tear-down and leaves inside the task
+ * manager's wait, at its check under the lock, without returning to program code; programs that
+ * count this install the task manager's wake hook ({@link #watchLeftoverWakes()}).
  */
 @JmcIgnoreInstrumentation
 public final class StressMarks {
@@ -105,6 +113,7 @@ public final class StressMarks {
             WORKERS.clear();
         }
         mainEnded = false;
+        iterationCheck = check;
         return ITERATIONS.getAndIncrement();
     }
 
@@ -140,23 +149,81 @@ public final class StressMarks {
         }
     }
 
-    /** Whether a released worker waits for the next check before it goes on. */
+    /** Whether a worker woken while left over waits for the next check before it goes on. */
     private static volatile boolean linger;
 
+    /** Whether {@link #watchLeftoverWakes()} has installed the wake hook. */
+    private static volatile boolean watchWakes;
+
+    /** The threads seen by the wake hook while left over. */
+    private static final List<Thread> WOKEN_LEFTOVER = new ArrayList<>();
+
+    /** The check whose main started the latest iteration (0 before the first). */
+    private static volatile int iterationCheck;
+
     /**
-     * Makes workers released after main's end wait (at most 3 s, outside instrumented code) until the
-     * next check of the JVM has started.
+     * Makes a worker that the wake hook sees left over wait there (at most 3 s, outside instrumented
+     * code, before the task manager's check under its lock) until a later check of the JVM has
+     * started an iteration. Installs the wake hook ({@link #watchLeftoverWakes()}).
      *
      * @param on whether to linger
      */
     public static void lingerIntoNextCheck(boolean on) {
         linger = on;
+        watchLeftoverWakes();
+    }
+
+    /**
+     * Installs, once per JVM, the task manager's wake hook ({@link
+     * TaskManager#setWakeHookForTesting}), which runs on a thread whose wait for its turn has just
+     * ended and before the task manager checks, under its lock, whether that thread is left over. A
+     * thread that is left over at the hook is left over at that check too (the generation only moves
+     * on), so it leaves there with a {@link org.mpi_sws.jmc.runtime.LeftoverThreadExit}. The hook
+     * counts such a thread in {@code leftoverWake}; with {@link #lingerIntoNextCheck(boolean)} it
+     * first waits for a later check and counts {@code leftoverWakeInLaterCheck} if that check's main
+     * is between its iteration start and its end mark when the wait ends.
+     */
+    public static void watchLeftoverWakes() {
+        synchronized (WORKERS) {
+            if (watchWakes) {
+                return;
+            }
+            watchWakes = true;
+        }
+        TaskManager.setWakeHookForTesting(StressMarks::woke);
+    }
+
+    /**
+     * The wake hook.
+     *
+     * @param taskId the id of the task whose wait ended
+     */
+    private static void woke(long taskId) {
+        if (!Generation.isLeftover()) {
+            return;
+        }
+        Thread t = Thread.currentThread();
+        // Counted before the thread is marked as seen, so that a snapshot that waited for the mark
+        // reads the count.
+        count("leftoverWake");
+        Integer c;
+        synchronized (WORKERS) {
+            c = CHECK_OF.get(t);
+            WOKEN_LEFTOVER.add(t);
+        }
+        if (linger && c != null) {
+            long end = System.nanoTime() + 3_000_000_000L;
+            while (iterationCheck <= c && System.nanoTime() < end) {
+                Thread.onSpinWait();
+            }
+            if (iterationCheck > c && !mainEnded) {
+                count("leftoverWakeInLaterCheck");
+            }
+        }
     }
 
     /**
      * A worker made one loop step: counted after main's end mark and after a later check began.
-     * With {@link #lingerIntoNextCheck(boolean)}, a step after main's end first waits for the next
-     * check.
      */
     public static void step() {
         Integer c;
@@ -165,12 +232,6 @@ public final class StressMarks {
         }
         if (mainEnded) {
             count("progressAfterEnd");
-            if (linger && c != null) {
-                long end = System.nanoTime() + 3_000_000_000L;
-                while (check <= c && System.nanoTime() < end) {
-                    Thread.onSpinWait();
-                }
-            }
         }
         if (c != null && c < check) {
             count("strayStepInLaterCheck");
@@ -234,13 +295,19 @@ public final class StressMarks {
         if (info == null || info.getThreadState() != Thread.State.WAITING) {
             return 0;
         }
+        boolean wait = false;
+        boolean body = false;
         for (StackTraceElement f : info.getStackTrace()) {
             if (f.getClassName().equals("org.mpi_sws.jmc.runtime.TaskManager")
                     && f.getMethodName().equals("wait")) {
-                return 1;
+                wait = true;
+            }
+            if (f.getClassName().equals("org.mpi_sws.jmc.runtime.scheduling.Scheduler")
+                    && f.getMethodName().equals("runBody")) {
+                body = true;
             }
         }
-        return 2;
+        return wait && !body ? 1 : 2;
     }
 
     /**
@@ -402,11 +469,46 @@ public final class StressMarks {
     }
 
     /**
+     * With the wake hook installed, waits (at most 2 s) until every registered program thread has
+     * finished its loop, ended, or been seen by the hook, so that a worker released by the check's
+     * tear-down is counted before the counters are read. Does nothing otherwise.
+     */
+    private static void settleWakes() {
+        if (!watchWakes) {
+            return;
+        }
+        long end = System.nanoTime() + 2_000_000_000L;
+        while (System.nanoTime() < end) {
+            boolean open = false;
+            synchronized (WORKERS) {
+                for (Thread t : ALL_THREADS) {
+                    boolean done = Boolean.TRUE.equals(WORKERS.get(t));
+                    if (t.isAlive() && !done && !WOKEN_LEFTOVER.contains(t)) {
+                        open = true;
+                        break;
+                    }
+                }
+            }
+            if (!open) {
+                return;
+            }
+            try {
+                Thread.sleep(5);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
+        count("settleTimeout");
+    }
+
+    /**
      * Returns a snapshot of every counter, "name=value" separated by spaces.
      *
      * @return the snapshot
      */
     public static String snapshot() {
+        settleWakes();
         StringBuilder b = new StringBuilder();
         synchronized (COUNTERS) {
             for (Map.Entry<String, AtomicLong> e : COUNTERS.entrySet()) {

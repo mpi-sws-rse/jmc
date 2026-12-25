@@ -12,6 +12,9 @@
 #       <side>: a name; the class path file is <out-dir>/cp.<side>
 # A check is refused (outcome "refused") unless the JVM arguments contain -javaagent: and -ea.
 # Required environment: JAVA_HOME (JDK 17), GRADLE_USER_HOME; TIMEOUT (seconds per check, default 60).
+# LINESET (default "leftover"): which JMC log lines are counted; "leftover" counts the lines of the
+# off-turn paths, "step" the lines of the scheduling step (its skips, failures and shut-down), "all"
+# the lines of both sets, each once (for signatures that need a line of each set).
 # Output: <out-dir>/runs/<side>/<setting>/<method>/<i>/ (working directory, out.txt, dump.txt on
 # expiry), <out-dir>/results.tsv: side setting class methods i exit wall outcome load cpus
 # RESULT-lines (with the reach counters), the counts of the JMC log lines named below, and the
@@ -26,9 +29,19 @@ export JAVA_HOME=${JAVA_HOME:?set JAVA_HOME to a JDK 17}
 export GRADLE_USER_HOME=${GRADLE_USER_HOME:?set GRADLE_USER_HOME}
 TIMEOUT=${TIMEOUT:-60}
 HERE=$(cd "$(dirname "$0")" && pwd)
-LINES=("No current task" "Yielding an already paused task" "Resuming a non existent task" \
-  "Task does not exist" "Exception running the thread" "Exception in thread" \
-  "Current thread is already paused" "Failed to wait for task")
+case "${LINESET:-leftover}" in
+  leftover)
+    LINES=("No current task" "Yielding an already paused task" "Resuming a non existent task" \
+      "Task does not exist" "Exception running the thread" "Exception in thread" \
+      "Current thread is already paused" "Failed to wait for task") ;;
+  step)
+    LINES=("No task to schedule." "Failed to wait for task" "Completed 0 iterations" \
+      "lock not acquired" "Re-entrant scheduler call skipped" "Scheduler thread threw an exception" \
+      "Scheduler threw an exception" "for a scheduling step") ;;
+  all)
+    LINES=("No current task" "Yielding an already paused task" "Resuming a non existent task"       "Task does not exist" "Exception running the thread" "Exception in thread"       "Current thread is already paused" "Failed to wait for task" "No task to schedule."       "Completed 0 iterations" "lock not acquired" "Re-entrant scheduler call skipped"       "Scheduler thread threw an exception" "Scheduler threw an exception" "for a scheduling step") ;;
+  *) echo "LINESET must be leftover, step or all" >&2; exit 2 ;;
+esac
 
 next_job() {
   local jobs=$1 out=$2 want=$3
@@ -119,5 +132,5 @@ case "${1:-}" in
     wait
     date -Is > "$out/done.$(basename "$jobs").flag"
     ;;
-  *) sed -n '2,23p' "$0" >&2; exit 2 ;;
+  *) sed -n '2,25p' "$0" >&2; exit 2 ;;
 esac
