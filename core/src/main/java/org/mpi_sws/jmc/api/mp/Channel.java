@@ -11,6 +11,7 @@ import org.mpi_sws.jmc.runtime.JmcUnsupportedEventException;
 import org.mpi_sws.jmc.runtime.scheduling.MpDeliveryValue;
 import org.mpi_sws.jmc.runtime.scheduling.MpDeliveryValueAdapter;
 import org.mpi_sws.jmc.runtime.scheduling.MpFaultValue;
+import org.mpi_sws.jmc.strategies.mp.CallMarks;
 
 import java.util.Objects;
 import java.util.Optional;
@@ -87,11 +88,12 @@ public final class Channel {
     }
 
     private static void send(CommunicationModel model, Annotation annotation, Tid dst, MpMessage value) {
+        CallMarks caller = ApiCall.enter("send");
         Objects.requireNonNull(model, "model");
         Objects.requireNonNull(dst, "dst");
         Objects.requireNonNull(value, "value");
         MpThread.exitIfStale();
-        JmcRuntime.updateEvent(
+        JmcRuntime.updateEvent(ApiCall.event(
                 new JmcRuntimeEvent.Builder()
                         .type(JmcRuntimeEvent.Type.MP_SEND_EVENT)
                         .taskId(JmcRuntime.currentTask())
@@ -99,9 +101,11 @@ public final class Channel {
                         .param("dst", dst)
                         .param("value", value)
                         .param("annotation", annotation)
-                        .build());
-        JmcRuntime.yield();
+                        .build()));
+        Object answer = JmcRuntime.yield();
         MpThread.exitIfStale();
+        MpThread.confirm(caller, answer);
+        MpThread.exitCall(caller);
     }
 
     /**
@@ -178,12 +182,15 @@ public final class Channel {
     }
 
     private static MpMessage recv(CommunicationModel model, Annotation annotation, Predicate<MpMessage> guard) {
-        MpDeliveryValue d = request(model, guard, true, annotation);
+        CallMarks caller = ApiCall.enter("recv");
+        MpDeliveryValue d = request(caller, model, guard, true, annotation);
         if (d.isBottom()) {
             throw new IllegalStateException(
                     "contract violation: the strategy answered ⊥ to a blocking receive");
         }
-        return d.value();
+        MpMessage value = d.value();
+        MpThread.exitCall(caller);
+        return value;
     }
 
     /**
@@ -292,8 +299,11 @@ public final class Channel {
 
     private static Optional<MpMessage> tryRecv(
             CommunicationModel model, Annotation annotation, Predicate<MpMessage> guard) {
-        MpDeliveryValue d = request(model, guard, false, annotation);
-        return d.isBottom() ? Optional.empty() : Optional.of(d.value());
+        CallMarks caller = ApiCall.enter("tryRecv");
+        MpDeliveryValue d = request(caller, model, guard, false, annotation);
+        Optional<MpMessage> value = d.isBottom() ? Optional.empty() : Optional.of(d.value());
+        MpThread.exitCall(caller);
+        return value;
     }
 
     private static Annotation annotation(Visibility visibility) {
@@ -331,6 +341,7 @@ public final class Channel {
      * Emits a receive request, yields, and unwraps the strategy's answer; an answer of an
      * unexpected kind fails loudly.
      *
+     * @param caller what {@link ApiCall#enter} returned: the marks of the calling task, whose call is open
      * @param model the communication model
      * @param guard the receive predicate
      * @param blocking whether the receive is blocking
@@ -340,7 +351,8 @@ public final class Channel {
      * @throws JmcUnsupportedEventException if the strategy does not answer with a delivery
      */
     private static MpDeliveryValue request(
-            CommunicationModel model, Predicate<MpMessage> guard, boolean blocking, Annotation annotation) {
+            CallMarks caller, CommunicationModel model, Predicate<MpMessage> guard, boolean blocking,
+            Annotation annotation) {
         Objects.requireNonNull(model, "model");
         Objects.requireNonNull(guard, "guard");
         MpThread.exitIfStale();
@@ -354,9 +366,10 @@ public final class Channel {
                         .param("annotation", annotation)
                         .build();
         MpThread.exitIfStale();
-        Object answer = JmcRuntime.updateEventAndYield(request);
+        Object answer = JmcRuntime.updateEventAndYield(ApiCall.event(request));
         // A process woken because its iteration was reset gets null here: end it silently .
         MpThread.exitIfStale();
+        MpThread.confirm(caller, answer);
         if (answer instanceof MpFaultValue f) {
             // The strategy detected a fault elsewhere and chose this task to report it.
             throw HaltExecutionException.error(f.message());

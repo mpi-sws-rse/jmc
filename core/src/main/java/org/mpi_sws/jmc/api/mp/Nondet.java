@@ -4,6 +4,7 @@ import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
 import org.mpi_sws.jmc.runtime.JmcUnsupportedEventException;
 import org.mpi_sws.jmc.runtime.scheduling.PrimitiveValue;
+import org.mpi_sws.jmc.strategies.mp.CallMarks;
 
 import java.util.List;
 import java.util.Objects;
@@ -65,6 +66,7 @@ public final class Nondet {
         if (bound == 1) {
             return 0;
         }
+        CallMarks caller = ApiCall.enter("choose");
         MpThread.exitIfStale();
         JmcRuntimeEvent event =
                 new JmcRuntimeEvent.Builder()
@@ -73,8 +75,9 @@ public final class Nondet {
                         .param("optionCount", bound)
                         .build();
         MpThread.exitIfStale();
-        Object answer = JmcRuntime.updateEventAndYield(event);
+        Object answer = JmcRuntime.updateEventAndYield(ApiCall.event(event));
         MpThread.exitIfStale();
+        MpThread.confirm(caller, answer);
         if (!(answer instanceof PrimitiveValue pv)) {
             throw new JmcUnsupportedEventException(
                     JmcRuntimeEvent.Type.ND_EVENT,
@@ -85,6 +88,7 @@ public final class Nondet {
             throw new IllegalStateException(
                     "contract violation: the strategy chose " + chosen + " of " + bound + " options");
         }
+        MpThread.exitCall(caller);
         return chosen;
     }
 }

@@ -1,0 +1,900 @@
+package org.mpi_sws.jmc.strategies.must;
+
+import org.mpi_sws.jmc.annotations.JmcIgnoreInstrumentation;
+import org.mpi_sws.jmc.api.mp.MpHarnessAccess;
+import org.mpi_sws.jmc.api.mp.MpHarnessAccess.BodyEnd;
+import org.mpi_sws.jmc.api.mp.MpThread;
+import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
+import org.mpi_sws.jmc.mp.events.CommunicationModel;
+import org.mpi_sws.jmc.mp.events.MpMessage;
+import org.mpi_sws.jmc.runtime.HaltCheckerException;
+import org.mpi_sws.jmc.runtime.HaltExecutionException;
+import org.mpi_sws.jmc.runtime.JmcRuntime;
+import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
+import org.mpi_sws.jmc.runtime.scheduling.SchedulingChoice;
+import org.mpi_sws.jmc.strategies.SchedulingStrategy;
+import org.mpi_sws.jmc.strategies.mp.CallMarks;
+import org.mpi_sws.jmc.strategies.mp.TrustedFailures;
+
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Queue;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.locks.LockSupport;
+import java.util.function.Predicate;
+import java.util.function.UnaryOperator;
+
+/**
+ * The strategy that the runtime sees in a {@link CutoffRun}. It holds the lifecycle of the run (the verdict, the
+ * phases, the gate, the processes and their threads, the answers given to them) and asks an <em>engine</em>, another
+ * strategy, which process goes on with which answer. Prototype: there is no engine for {@code must} yet.
+ *
+ * <p><b>What an engine must do.</b> It is entered only through an open gate and if nothing was latched just before.
+ * The caller of the run can latch at any time (a time limit), so also while the engine is inside, or between its choice
+ * and the commit of the answer; the engine must not rely on the absence of a later commit. That the first verdict is
+ * never replaced is what holds.
+ * <ul>
+ *   <li>{@code initIteration}: for each iteration but the first, take the next piece of work and call {@link
+ *       #itemTaken} as soon as it is off the worklist; {@link #itemDropped} if it needs no iteration; if there is
+ *       none, {@code throw control.exhausted()}. The first iteration is the root item, noted here.
+ *   <li>{@code updateEvent}: it gets main's start, creations, starts, requests, checkpoints and the ends of processes.
+ *       The program's guards are to be tested by {@link #holds}.
+ *   <li>{@code nextTask}: asked only after the initialiser has returned. It returns a process with an open request, or
+ *       one at its start, with the answer; or {@code SchedulingChoice.blockTask(1L)} to end the iteration, only if
+ *       every process stands at a request or has ended. It never resumes task 1 and never returns {@code null}.
+ * </ul>
+ * Whatever an engine throws makes the run inconclusive.
+ */
+@JmcIgnoreInstrumentation
+final class RunControl implements SchedulingStrategy, TrustedFailures {
+
+    private static final long MAIN = 1L;
+
+    // ---------------------------------------------------------------- phases
+
+    /** The parts of a check that have a limit each. After the check the caller waits under a deadline of its own. */
+    enum PhaseKind { SETUP, ITERATION, TEARDOWN }
+
+    /** A phase and when it began ({@code System.nanoTime}). */
+    private record Phase(PhaseKind kind, long since) {}
+
+    private volatile Phase phase;
+
+    // ---------------------------------------------------------------- the run
+
+    private final CutoffRun.Options options;
+    /** Whether a Java agent is present: then the run gives no conclusive verdict. */
+    private final boolean isolation;
+    /** The verdict; the first one wins and is never replaced (R7). */
+    private final AtomicReference<Verdict> verdict = new AtomicReference<>();
+    /** Admission of callbacks (R7). */
+    private final CallbackGate gate = new CallbackGate();
+    /** Set on the check thread when the checker makes its strategy. */
+    private volatile SchedulingStrategy engine;
+    private volatile Thread checkThread;
+    private volatile Thread schedulerThread;
+
+    /** How often the calling thread is inside an evaluation of program code. */
+    private final ThreadLocal<int[]> evaluating = ThreadLocal.withInitial(() -> new int[1]);
+
+    // ---------------------------------------------------------------- the certificate's fields
+
+    // Each is written by the check thread only, at one place: initialisedOnce in initialised(); itemInProgress in
+    // itemTaken/itemDropped (engine), at the first iteration, and after the count in resetIteration; exhausted in
+    // exhausted() (engine), cleared after a normal return of the engine's initIteration; allNoted in drainPrevious. The
+    // caller of the run adds the rest.
+    /** The item of the first iteration. */
+    private static final Object ROOT = new Object();
+    private volatile boolean initialisedOnce;
+    private volatile Object itemInProgress;
+    private volatile boolean exhausted;
+    /** Whether the engine's {@code initIteration} runs: the only time at which it may declare exhaustion. */
+    private volatile boolean askingForWork;
+    private volatile boolean allNoted;
+
+    // ---------------------------------------------------------------- the iteration
+
+    /** The current iteration, from 1; 0 before the first. */
+    private volatile long iteration;
+    /** The last iteration whose end was decided; written before {@code nextTask} returns that decision (R6). */
+    private volatile long endedIteration;
+    /** Whether the initialiser of this iteration has returned. From then on task 1 is never resumed (R10). */
+    private volatile boolean initialised;
+    /** Whether an iteration began and was not yet counted. Check thread only. */
+    private boolean running;
+    /** Whether the check is between a normal return of {@code initIteration} and the reset after it. */
+    private volatile boolean iterationOpen;
+    /** The marks of main in this iteration (R2); check thread only. */
+    private CallMarks mainMarks = new CallMarks();
+    private long complete;
+    private long blocked;
+
+    /**
+     * Where a process stands. Created, then waiting (started, before its body), then running and at a request in turn,
+     * then ended.
+     */
+    private enum Status { CREATED, WAITING, RUNNING, HELD, ENDED }
+
+    /** A process of the current iteration; guarded by {@link #processes}. */
+    private static final class Proc {
+        final String role;
+        Status status = Status.CREATED;
+        /** The thread that raised the start event; written once. */
+        Thread thread;
+        /** The requests raised so far; 0 stands for the wait before the body. */
+        long requests;
+        /** The answer given and not yet confirmed: whether there is one, to which request, and the object. */
+        boolean committed;
+        long committedRequest;
+        Object committedAnswer;
+
+        Proc(String role) {
+            this.role = role;
+        }
+    }
+
+    /** The processes of the current iteration by task id; its own lock. */
+    private final TreeMap<Long, Proc> processes = new TreeMap<>();
+    /** The roles of the processes of the first iteration, in the order of creation; check thread only. */
+    private List<String> inventory;
+    /** The one model of the program's messages; guarded by {@link #processes}. */
+    private CommunicationModel model;
+
+    /** A process thread that raised a start event. Compared by identity. */
+    private static final class Noted {
+        final long iteration;
+        final long process;
+        final Thread thread;
+
+        Noted(long iteration, long process, Thread thread) {
+            this.iteration = iteration;
+            this.process = process;
+            this.thread = thread;
+        }
+    }
+
+    /** The process threads not yet seen to have ended. */
+    private final Queue<Noted> noted = new ConcurrentLinkedQueue<>();
+
+    /** In place of an answer: no answer is committed. Returned by {@link #commitForTesting} only. */
+    static final Object NO_COMMIT = new Object();
+
+    /** Maps the committed answer, for tests of the confirmation (R13); {@code null} outside tests. */
+    static volatile UnaryOperator<Object> commitForTesting;
+
+    RunControl(CutoffRun.Options options, boolean isolation) {
+        this.options = options;
+        this.isolation = isolation;
+    }
+
+    /** Sets the engine; called once, on the check thread, by the checker's strategy constructor. */
+    void engine(SchedulingStrategy e) {
+        engine = e;
+    }
+
+    // ---------------------------------------------------------------- verdict and phases
+
+    /**
+     * Records a verdict if there is none yet. With an agent a failure is recorded as inconclusive: calls that the
+     * agent inserts are not marked, so it cannot be told from a failure of JMC.
+     *
+     * @return whether it was recorded
+     */
+    boolean latch(Verdict v) {
+        Verdict effective = v;
+        if (isolation && v.kind() != Verdict.Kind.UNKNOWN) {
+            effective = Verdict.unknown(Verdict.Reason.ISOLATION_RUN, v.process(), v.failureClass(),
+                    v.kind() == Verdict.Kind.UNSAFE ? "a process failed in a run with a Java agent"
+                            : "exhausted in a run with a Java agent; no isolation check is made yet");
+        }
+        return verdict.compareAndSet(null, effective);
+    }
+
+    private void latch(Verdict.Reason reason, String detail) {
+        latch(Verdict.unknown(reason, detail));
+    }
+
+    private void engineFault(String where, Throwable t) {
+        latch(Verdict.unknown(Verdict.Reason.ENGINE, 0, t.getClass().getName(), where));
+    }
+
+    Verdict verdict() {
+        return verdict.get();
+    }
+
+    boolean latched() {
+        return verdict.get() != null;
+    }
+
+    /** Begins a phase. The set-up is begun by the caller of the run, the others by the check thread. */
+    void phase(PhaseKind kind) {
+        phase = new Phase(kind, System.nanoTime());
+    }
+
+    /** The phase whose limit has passed, or {@code null} (R8). */
+    PhaseKind overdue() {
+        Phase p = phase;
+        long limit = switch (p.kind()) {
+            case SETUP -> options.setupMillis();
+            case ITERATION -> options.iterationMillis();
+            case TEARDOWN -> options.drainMillis();
+        };
+        return System.nanoTime() - p.since() >= TimeUnit.MILLISECONDS.toNanos(limit) ? p.kind() : null;
+    }
+
+    // ---------------------------------------------------------------- for the engine
+
+    /** An item was taken off the worklist: from now on it is open work, until its iteration was counted. */
+    void itemTaken(Object item) {
+        if (itemInProgress != null) {
+            latch(Verdict.Reason.ENGINE, "an item was taken while another was in progress");
+            return;
+        }
+        itemInProgress = item;
+    }
+
+    /** The item in progress needs no iteration. */
+    void itemDropped() {
+        itemInProgress = null;
+    }
+
+    /**
+     * The worklist is empty; to be thrown by the engine from {@code initIteration}, and only then. A declaration at any
+     * other time, e.g. in {@code teardown}, or without the throw makes the run inconclusive.
+     */
+    HaltCheckerException exhausted() {
+        if (askingForWork) {
+            exhausted = true;
+        } else {
+            latch(Verdict.Reason.ENGINE, "exhaustion declared outside initIteration");
+        }
+        return HaltCheckerException.ok();
+    }
+
+    /** Makes the run inconclusive because of something in the program that is not supported. The caller returns. */
+    void refuse(String what) {
+        latch(Verdict.Reason.REFUSED, what);
+    }
+
+    /**
+     * Tests a guard of the program. A guard that throws or calls JMC makes the run inconclusive; it is then taken as
+     * not satisfied.
+     */
+    boolean holds(Predicate<MpMessage> guard, MpMessage message) {
+        int[] depth = evaluating.get();
+        depth[0]++;
+        try {
+            return guard.test(message);
+        } catch (Throwable t) {
+            latch(Verdict.unknown(Verdict.Reason.EVALUATION, 0, t.getClass().getName(), "a guard threw"));
+            return false;
+        } finally {
+            depth[0]--;
+        }
+    }
+
+    // ---------------------------------------------------------------- TrustedFailures
+
+    @Override
+    public boolean active() {
+        return gate.isOpen();
+    }
+
+    @Override
+    public boolean usesCheckpoints() {
+        return gate.isOpen();
+    }
+
+    @Override
+    public boolean refuseCallInEvaluation() {
+        if (evaluating.get()[0] == 0) {
+            return false;
+        }
+        latch(Verdict.Reason.EVALUATION, "a guard, equals or hashCode called JMC");
+        return true;
+    }
+
+    @Override
+    public long iteration() {
+        return iteration;
+    }
+
+    @Override
+    public CallMarks mainMarks() {
+        return Thread.currentThread() == checkThread && iterationOpen && !initialised ? mainMarks : null;
+    }
+
+    /**
+     * R4: true iff the caller is the registered, running process, an answer was committed for its last request and not
+     * confirmed before, and {@code answer} is that very object. The commit was written under the same lock by the
+     * scheduler thread before it completed the future of the process.
+     *
+     * <p>A refusal is latched here, under that lock, and not only by the {@link #toolFault} that follows: so no {@link
+     * #commit} comes after a refused confirmation. Otherwise the scheduler could answer this process although the wait
+     * is over, and end because it cannot resume it. This holds for refusals only: other verdicts are latched without
+     * the lock, so a commit, and a confirmation of it, can still follow them; they change no verdict.
+     */
+    @Override
+    public boolean confirm(Object answer) {
+        MpHarnessAccess.Snapshot caller = MpHarnessAccess.current();
+        if (caller == null || !gate.isOpen()) {
+            return false;
+        }
+        synchronized (processes) {
+            Proc p = processes.get(caller.taskId());
+            if (p == null || caller.iteration() != iteration || p.thread != Thread.currentThread()
+                    || p.status != Status.RUNNING || !p.committed || p.committedRequest != p.requests
+                    || p.committedAnswer != answer) {
+                latch(Verdict.unknown(Verdict.Reason.DELIVERY, caller.taskId(), null, ""));
+                return false;
+            }
+            p.committed = false;
+            p.committedAnswer = null;
+            return true;
+        }
+    }
+
+    /** R6: the evidence for a silent exit. */
+    @Override
+    public boolean iterationEnded(long i) {
+        return i <= endedIteration || i < iteration;
+    }
+
+    @Override
+    public void toolFault(Fault fault) {
+        Verdict.Reason reason = switch (fault) {
+            case DELIVERY -> Verdict.Reason.DELIVERY;
+            case HARNESS -> Verdict.Reason.HARNESS;
+            case DIRECT_ENTRY -> Verdict.Reason.DIRECT_ENTRY;
+            case LEFTOVER -> Verdict.Reason.LEFTOVER;
+            case CALLER -> Verdict.Reason.CALLER;
+            case FAILED_CALL -> Verdict.Reason.TOOL;
+        };
+        MpHarnessAccess.Snapshot caller = MpHarnessAccess.current();
+        latch(Verdict.unknown(reason, caller == null ? 0 : caller.taskId(), null, ""));
+    }
+
+    // ---------------------------------------------------------------- iterations, on the check thread
+
+    @Override
+    public void initIteration(int number, JmcModelCheckerReport report) throws HaltCheckerException {
+        phase(PhaseKind.ITERATION);
+        try {
+            if (iteration == 0) {
+                checkThread = Thread.currentThread();
+                gate.open();
+                itemInProgress = ROOT;
+            } else {
+                // The threads of the iteration before must end first; also after the last one, since the engine
+                // finds out only below that there is no more work.
+                drainPrevious();
+            }
+            if (JmcRuntime.strategy() != this) {
+                latch(Verdict.Reason.FOREIGN_CHECK, "");
+            }
+            if (!latched() && gate.isOpen()) {
+                synchronized (processes) {
+                    processes.clear();
+                }
+                initialised = false;
+                iteration = iteration + 1;
+                mainMarks = new CallMarks();
+                askingForWork = true;
+                try {
+                    engine.initIteration(number, report);
+                } finally {
+                    askingForWork = false;
+                }
+                if (exhausted) {
+                    exhausted = false;
+                    latch(Verdict.Reason.ENGINE, "exhaustion declared, but an iteration begun");
+                }
+                if (itemInProgress == null) {
+                    latch(Verdict.Reason.ENGINE, "an iteration without an item");
+                }
+                if (!latched() && gate.isOpen()) {
+                    running = true;
+                    iterationOpen = true;
+                    return;
+                }
+            }
+        } catch (Throwable t) {
+            if (t instanceof HaltCheckerException h && h.isOkay() && !latched()) {
+                // The expected end. The certificate asks whether the engine declared exhaustion.
+                phase(PhaseKind.TEARDOWN);
+                throw h;
+            }
+            engineFault("initIteration", t);
+        }
+        phase(PhaseKind.TEARDOWN);
+        throw HaltCheckerException.error("the cutoff run has ended");
+    }
+
+    /** Waits for the process threads of earlier iterations, all under one deadline, and compares them (R9). */
+    private void drainPrevious() {
+        if (latched()) {
+            return;
+        }
+        List<Noted> threads = List.copyOf(noted);
+        Set<Long> started = new HashSet<>();
+        threads.forEach(n -> started.add(n.process));
+        synchronized (processes) {
+            allNoted = threads.size() == started.size() && started.equals(processes.keySet())
+                    && threads.stream().allMatch(n -> n.iteration == iteration
+                            && processes.get(n.process).thread == n.thread);
+        }
+        if (!allNoted) {
+            latch(Verdict.Reason.ENGINE, "the threads seen are not those of the processes created");
+        }
+        if (!drain(System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(options.drainMillis()))) {
+            latch(Verdict.Reason.CLEANUP, "a process did not end after its iteration");
+        }
+    }
+
+    /**
+     * Waits until every noted process thread has ended.
+     *
+     * @param deadline the common deadline ({@code System.nanoTime})
+     * @return whether all have ended
+     */
+    boolean drain(long deadline) {
+        for (Noted n : List.copyOf(noted)) {
+            if (!awaitEnd(n.thread, deadline)) {
+                return false;
+            }
+            noted.remove(n);
+        }
+        return true;
+    }
+
+    /**
+     * Waits for the end of a thread. Not by {@code Thread.join}, which needs the monitor of a platform thread: a
+     * program thread that holds its own monitor would make that wait unbounded (R8). That {@code isAlive} is false
+     * gives the same ordering of memory as a join.
+     */
+    static boolean awaitEnd(Thread t, long deadline) {
+        for (int tries = 0; t.isAlive(); tries++) {
+            long left = deadline - System.nanoTime();
+            if (left <= 0) {
+                return false;
+            }
+            if (tries < 200) {
+                Thread.yield();
+            } else {
+                LockSupport.parkNanos(Math.min(left, 100_000));
+            }
+        }
+        return true;
+    }
+
+    /**
+     * The initialiser has returned: no call of the API may have failed in it, also if it swallowed the exception, since
+     * it may then have done something else than the program; every process that was created must have been started, and
+     * they must be those of the first iteration. From here on task 1 is not resumed. No body has run yet.
+     */
+    void initialised() {
+        if (mainMarks.isOpen() || mainMarks.hasFailed()) {
+            latch(Verdict.unknown(Verdict.Reason.TOOL, MAIN, null, "a call of the API failed in the initialiser"));
+        }
+        synchronized (processes) {
+            List<String> roles = new ArrayList<>();
+            for (Map.Entry<Long, Proc> e : processes.entrySet()) {
+                roles.add(e.getValue().role);
+                if (e.getValue().status == Status.CREATED) {
+                    latch(Verdict.unknown(Verdict.Reason.REFUSED, e.getKey(), null, "created and not started"));
+                }
+            }
+            if (inventory == null) {
+                inventory = roles;
+            } else if (!inventory.equals(roles)) {
+                latch(Verdict.Reason.REFUSED, "the initialiser created other processes than in the first iteration");
+            }
+        }
+        initialised = true;
+        if (!latched()) {
+            initialisedOnce = true;
+        }
+    }
+
+    @Override
+    public void resetIteration(int number) {
+        // First and on every path: schedulerLost relies on it.
+        iterationOpen = false;
+        try {
+            // First, before the runtime wakes the tasks still paused; see MpThread.newEpoch.
+            MpThread.newEpoch();
+            if (gate.inside() != 0) {
+                // Something may still change the state, so nothing is counted, cleared or used again.
+                latch(Verdict.Reason.LATE_CALLBACK, "at the reset");
+                gate.close();
+                return;
+            }
+            if (latched() || !gate.isOpen()) {
+                return;
+            }
+            if (running && endedIteration != iteration) {
+                latch(Verdict.Reason.ENGINE, "main ended before the end of the iteration was decided");
+                return;
+            }
+            engine.resetIteration(number);
+            if (running && !latched()) {
+                boolean all;
+                synchronized (processes) {
+                    all = processes.values().stream().allMatch(p -> p.status == Status.ENDED);
+                }
+                if (all) {
+                    complete++;
+                } else {
+                    blocked++;
+                }
+                running = false;
+                // Only now: the iteration of this item was counted.
+                itemInProgress = null;
+            }
+        } catch (Throwable t) {
+            // The next initIteration sees the latch and ends the check.
+            engineFault("resetIteration", t);
+        }
+    }
+
+    /** What the engine throws here leaves the check, whose completion is then not normal. */
+    @Override
+    public void teardown(JmcModelCheckerReport report) {
+        if (gate.inside() != 0) {
+            latch(Verdict.Reason.LATE_CALLBACK, "at the tear-down");
+            return;
+        }
+        SchedulingStrategy e = engine;
+        if (e != null) {
+            e.teardown(report);
+        }
+    }
+
+    // ---------------------------------------------------------------- events
+
+    @Override
+    public void updateEvent(JmcRuntimeEvent event) {
+        MpHarnessAccess.Snapshot caller = MpHarnessAccess.current();
+        if (caller != null && event.getType() == JmcRuntimeEvent.Type.START_EVENT) {
+            // Before the gate, so that a thread refused there is waited for as well.
+            noted.add(new Noted(caller.iteration(), caller.taskId(), Thread.currentThread()));
+        }
+        if (!gate.enter()) {
+            throw HaltExecutionException.error("the cutoff run is over");
+        }
+        boolean mustThrow;
+        try {
+            mustThrow = receive(event, caller);
+        } catch (Throwable t) {
+            engineFault("updateEvent " + event.getType(), t);
+            mustThrow = false;
+        } finally {
+            gate.leave();
+        }
+        if (mustThrow) {
+            throw HaltExecutionException.error("refused by the cutoff run");
+        }
+    }
+
+    /**
+     * Handles an event. A refusal is recorded and the method returns normally: the process goes on to its yield, and
+     * {@link #nextTask} ends the iteration.
+     *
+     * @return whether the caller must get an exception: a call inside an evaluation, which may run on the scheduler
+     *     thread and must not go on to a yield; an await in the initialiser, where the later block of task 1 would be
+     *     caught by the join itself
+     */
+    private boolean receive(JmcRuntimeEvent event, MpHarnessAccess.Snapshot caller) {
+        if (refuseCallInEvaluation()) {
+            return true;
+        }
+        JmcRuntimeEvent.Type type = event.getType();
+        long task = event.getTaskId();
+        boolean onCheckThread = caller == null && Thread.currentThread() == checkThread;
+        if (type == JmcRuntimeEvent.Type.JOIN_REQUEST_EVENT) {
+            // Never given to the engine, so no waiter is registered anywhere.
+            refuse("await");
+            return onCheckThread;
+        }
+        if (caller != null && (caller.callFailed() || caller.end() == BodyEnd.TOOL)) {
+            latch(Verdict.unknown(Verdict.Reason.TOOL, caller.taskId(), null, "a call of the API failed before"));
+        }
+        if (onCheckThread && type == JmcRuntimeEvent.Type.FINISH_EVENT) {
+            latch(Verdict.Reason.ENGINE, "main ended");
+            return false;
+        }
+        boolean main = onCheckThread && task == MAIN && !initialised;
+        if (!main && !isRunning(caller, task, type)) {
+            latch(Verdict.unknown(Verdict.Reason.CALLER, caller == null ? 0 : caller.taskId(), null,
+                    type + " of task " + task));
+            return false;
+        }
+        switch (type) {
+            case START_EVENT -> {
+                if (!main) {
+                    started(event, task);
+                }
+            }
+            case FINISH_EVENT -> finished(caller);
+            case TASK_CREATED_EVENT -> created(event, main);
+            case MP_SEND_EVENT, MP_RECV_REQUEST_EVENT, ND_EVENT -> requested(event, task, main);
+            case MP_CHECKPOINT_EVENT -> { }
+            default -> {
+                if (!isolation) {
+                    latch(Verdict.Reason.FOREIGN_EVENT, type.name());
+                }
+            }
+        }
+        if (!latched()) {
+            engine.updateEvent(event);
+        }
+        return false;
+    }
+
+    /**
+     * R3, R4 (U1, U2): whether the event's task is the process claimed by the calling thread, of this iteration, and
+     * that process is running; for a start event, whether it was created and has no thread yet.
+     */
+    private boolean isRunning(MpHarnessAccess.Snapshot caller, long task, JmcRuntimeEvent.Type type) {
+        if (caller == null || caller.taskId() != task || caller.iteration() != iteration) {
+            return false;
+        }
+        synchronized (processes) {
+            Proc p = processes.get(task);
+            if (p == null) {
+                return false;
+            }
+            if (type == JmcRuntimeEvent.Type.START_EVENT) {
+                return p.status == Status.CREATED && p.thread == null;
+            }
+            return p.status == Status.RUNNING && p.thread == Thread.currentThread();
+        }
+    }
+
+    private void created(JmcRuntimeEvent event, boolean byMain) {
+        Long id = event.getParam("createdTask");
+        Object role = event.getParam("role");
+        Object daemon = event.getParam("daemon");
+        synchronized (processes) {
+            // Registered also if refused: its thread may still raise a start event.
+            if (processes.putIfAbsent(id, new Proc(String.valueOf(role))) != null || id != MAIN + processes.size()) {
+                latch(Verdict.Reason.REFUSED, "task ids are not given in the order of creation");
+            }
+        }
+        if (!byMain) {
+            refuse("creation of a process by a process");
+        } else if (Boolean.TRUE.equals(daemon)) {
+            refuse("daemon");
+        }
+    }
+
+    private void started(JmcRuntimeEvent event, long task) {
+        Object startedBy = event.getParam("startedBy");
+        synchronized (processes) {
+            Proc p = processes.get(task);
+            p.thread = Thread.currentThread();
+            p.status = Status.WAITING;
+        }
+        if (!Long.valueOf(MAIN).equals(startedBy)) {
+            refuse("start of a process by a process");
+        }
+    }
+
+    /** A send, receive or choice, including a failed assume. */
+    private void requested(JmcRuntimeEvent event, long task, boolean main) {
+        if (main) {
+            refuse("the initialiser does more than create and start processes");
+            return;
+        }
+        Object requestModel = event.getParam("model");
+        Object awaitOfBlocked = event.getParam("awaitOfBlocked");
+        Object drainDaemons = event.getParam("drainDaemons");
+        Object assume = event.getParam("assume");
+        synchronized (processes) {
+            Proc p = processes.get(task);
+            p.requests++;
+            p.status = Status.HELD;
+            if (awaitOfBlocked != null || drainDaemons != null) {
+                latch(Verdict.Reason.ENGINE, "a request that only an await or a daemon raises");
+            } else if (requestModel != null && assume == null) {
+                if (requestModel != CommunicationModel.ASYN && requestModel != CommunicationModel.P2P) {
+                    refuse("communication model " + requestModel);
+                } else if (model == null) {
+                    model = (CommunicationModel) requestModel;
+                } else if (model != requestModel) {
+                    refuse("two communication models");
+                }
+            }
+        }
+    }
+
+    /**
+     * The decision on the end of a process (R5). What it threw is only tested by {@code instanceof} and {@code
+     * Class.isInstance}, and named by {@code getClass().getName()}.
+     *
+     * <p>A {@code LinkageError} may concern a class of JMC, so it is never a failure of the program, also if a declared
+     * kind such as {@code Error} includes it.
+     */
+    private void finished(MpHarnessAccess.Snapshot caller) {
+        synchronized (processes) {
+            processes.get(caller.taskId()).status = Status.ENDED;
+        }
+        BodyEnd end = caller.end();
+        if (end == BodyEnd.RETURNED) {
+            return;
+        }
+        long process = caller.taskId();
+        Throwable thrown = caller.thrown();
+        String name = thrown == null ? null : thrown.getClass().getName();
+        if (end == BodyEnd.THREW && thrown instanceof LinkageError) {
+            latch(Verdict.unknown(Verdict.Reason.LINKAGE, process, name, ""));
+        } else if (end == BodyEnd.THREW) {
+            latch(declared(thrown) ? Verdict.unsafe(process, name)
+                    : Verdict.unknown(Verdict.Reason.UNDECLARED_FAILURE, process, name, ""));
+        } else if (end == BodyEnd.CONTROL) {
+            latch(Verdict.unknown(Verdict.Reason.CONTROL, process, name, ""));
+        } else {
+            // TOOL was latched before; without an end the event was not raised by the harness.
+            latch(Verdict.unknown(Verdict.Reason.CALLER, process, name, "an end event from inside the body"));
+        }
+    }
+
+    private boolean declared(Throwable thrown) {
+        if (thrown instanceof AssertionError) {
+            return true;
+        }
+        for (Class<? extends Throwable> kind : options.failures()) {
+            if (kind.isInstance(thrown)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // ---------------------------------------------------------------- choices, on the scheduler thread
+
+    /** Never throws and never returns {@code null}: the scheduler would stop, or ask again. */
+    @Override
+    public SchedulingChoice<?> nextTask() {
+        if (!gate.enter()) {
+            return SchedulingChoice.blockTask(MAIN);
+        }
+        try {
+            schedulerThread = Thread.currentThread();
+            return choose();
+        } catch (Throwable t) {
+            engineFault("nextTask", t);
+            return endIteration();
+        } finally {
+            gate.leave();
+        }
+    }
+
+    /**
+     * R10: while the initialiser runs, main is the only task resumed, so no body runs before it has returned; after
+     * that, main is never resumed, only blocked, which ends the iteration.
+     */
+    private SchedulingChoice<?> choose() {
+        if (latched()) {
+            return endIteration();
+        }
+        if (!initialised) {
+            return SchedulingChoice.task(MAIN);
+        }
+        if (!isolation && anyRunning()) {
+            latch(Verdict.Reason.CALLER, "a yield without a request");
+            return endIteration();
+        }
+        SchedulingChoice<?> choice = engine.nextTask();
+        if (latched()) {
+            return endIteration();
+        }
+        if (choice != null && choice.isBlockTask() && Long.valueOf(MAIN).equals(choice.getTaskId())) {
+            if (!isolation && !settled()) {
+                latch(Verdict.Reason.ENGINE, "the iteration was ended before every process was at a request or ended");
+            }
+            return endIteration();
+        }
+        if (choice == null || choice.isBlockTask() || choice.isBlockExecution() || choice.getTaskId() == null
+                || choice.getTaskId() == MAIN || !commit(choice.getTaskId(), choice.getValue())) {
+            latch(Verdict.Reason.ENGINE, "the engine made a choice that is not allowed");
+            return endIteration();
+        }
+        return choice;
+    }
+
+    /** R6: the flag is set before the choice is returned, so before main can wake and the generation can move. */
+    private SchedulingChoice<?> endIteration() {
+        endedIteration = iteration;
+        return SchedulingChoice.blockTask(MAIN);
+    }
+
+    /**
+     * Whether every process stands at a request or has ended: the state in which alone an iteration may end (DESIGN-A
+     * 4.1, step 1; a cut process stands at a request). Otherwise a process whose body never ran would count as blocked.
+     */
+    private boolean settled() {
+        synchronized (processes) {
+            return processes.values().stream().allMatch(p -> p.status == Status.HELD || p.status == Status.ENDED);
+        }
+    }
+
+    private boolean anyRunning() {
+        synchronized (processes) {
+            return processes.values().stream().anyMatch(p -> p.status == Status.RUNNING);
+        }
+    }
+
+    /**
+     * R4: writes the answer to the last request of a process, and the status, before the choice is returned.
+     *
+     * <p>The test of the verdict excludes a commit after a refused {@link #confirm}, which latches under the same lock.
+     * It excludes no commit after another latch: the caller of the run may latch right after the test.
+     *
+     * @return whether the answer was committed: the process stood at a request, or at its start and gets no answer
+     */
+    private boolean commit(long task, Object answer) {
+        UnaryOperator<Object> hook = commitForTesting;
+        Object committed = hook == null ? answer : hook.apply(answer);
+        synchronized (processes) {
+            Proc p = processes.get(task);
+            if (latched() || p == null || !(p.status == Status.HELD || p.status == Status.WAITING && answer == null
+                    || isolation && p.status == Status.RUNNING)) {
+                return false;
+            }
+            p.committed = committed != NO_COMMIT;
+            p.committedRequest = p.requests;
+            p.committedAnswer = committed;
+            p.status = Status.RUNNING;
+            return true;
+        }
+    }
+
+    // ---------------------------------------------------------------- for the caller of the run
+
+    void closeGate() {
+        gate.close();
+    }
+
+    /**
+     * Whether the runtime's scheduler thread has ended during an iteration. Then no process is chosen any more and
+     * nothing wakes main, whatever the cause.
+     *
+     * <p>The normal end of that thread is not taken for this. It ends normally only by {@code Scheduler.shutdown},
+     * which only {@code JmcRuntime.tearDown} calls. The checker does that after its loop, so after the reset of the
+     * last iteration, which cleared {@link #iterationOpen}; no iteration begins later. So who sees the thread ended
+     * normally, and reads the flag <em>after</em> that, reads false. The order of the two tests matters.
+     */
+    boolean schedulerLost() {
+        Thread scheduler = schedulerThread;
+        return scheduler != null && !scheduler.isAlive() && iterationOpen;
+    }
+
+    /** Waits for the end of the runtime's own threads. */
+    boolean ownThreadsEnded(Thread check, long deadline) {
+        Thread scheduler = schedulerThread;
+        return awaitEnd(check, deadline) && (scheduler == null || awaitEnd(scheduler, deadline));
+    }
+
+    /** The conditions for SAFE as they are now (R9); the two about the end of the check come from the caller. */
+    CutoffRun.Certificate certificate(boolean completedNormally, boolean threadsEnded) {
+        return new CutoffRun.Certificate(initialisedOnce, itemInProgress == null, exhausted, completedNormally,
+                gate.isClosedAndEmpty(), threadsEnded, allNoted, JmcRuntime.strategy() == this);
+    }
+
+    /** Executions in which every process ended. To be read after the check has completed. */
+    long complete() {
+        return complete;
+    }
+
+    /** Executions that ended with a process that cannot go on. To be read after the check has completed. */
+    long blocked() {
+        return blocked;
+    }
+}
