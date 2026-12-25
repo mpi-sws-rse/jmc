@@ -2,18 +2,32 @@ package org.mpi_sws.jmc.mp.witness;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
 import org.mpi_sws.jmc.mp.witness.WitnessSupport.Out;
 
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.core.appender.WriterAppender;
+import org.apache.logging.log4j.core.layout.PatternLayout;
+import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
+import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
+import org.mpi_sws.jmc.runtime.scheduling.Scheduler;
+import org.mpi_sws.jmc.runtime.scheduling.SchedulingChoice;
+import org.mpi_sws.jmc.strategies.SchedulingStrategy;
+
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.StringWriter;
+import java.lang.reflect.Constructor;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.LongSupplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -39,6 +53,10 @@ import java.util.regex.Pattern;
  * of the graph's witness), the five per-summary counters, printed empty in counting mode, and on stderr the warning
  * that a specification without {@code roles} was read without comparing them. Every summary line is unchanged.
  *
+ * <p>When the scheduler stopped running on a thread of its own, the goldens' {@code [Thread-0]} section (the
+ * scheduler thread's three INFO lines: started, shutting down, finished) was deleted by hand; no other line of the
+ * goldens changed.
+ *
  * <p>Masked values, and nothing else:
  * <ul>
  *   <li>wall time: the values of {@code rate:}, {@code elapsed:}, {@code wall_ms}, {@code explore_ms},
@@ -51,9 +69,15 @@ import java.util.regex.Pattern;
  *       asserted to be a positive integer, exactly one such line per must run).</li>
  * </ul>
  *
+ * <p>One removed line, and nothing else: the scheduler's INFO line {@code Scheduler shut-down waited N ms for a
+ * scheduling step.} (see {@link #SHUTDOWN_WAIT}). It is printed only when the checker's tear-down waits more than
+ * 100 ms for a scheduling step still in flight, which depends on the machine's load, not on the build. Only a log4j
+ * line whose whole text after the thread name is that INFO message is removed;
+ * {@link #onlyTheShutDownWaitLineIsRemoved} shows that a change in any other line still fails.
+ *
  * <p>One structural allowance, cross-thread interleaving only: stdout is written by the main thread (the
- * report lines and the {@code [main]} log4j lines) and by the checker's other threads (the scheduler's
- * {@code [Thread-0]} log4j lines), and lines of different threads interleave in no fixed order (observed
+ * report lines and the {@code [main]} log4j lines) and by the checker's other threads (their log4j lines, if
+ * any), and lines of different threads interleave in no fixed order (observed
  * between two runs of the same build). Each thread's lines are therefore compared as that thread's
  * sequence, in order: the main thread's report and log lines together in one sequence (their order is
  * the main thread's program order), and each other thread's log4j lines in their own section. Only the
@@ -63,6 +87,9 @@ class WitnessByteIdenticalTest {
 
     private static final Pattern LOG4J = Pattern.compile("^\\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d:\\d\\d,\\d{3} (\\[([^\\]]*)\\].*)$");
     private static final Pattern ISO = Pattern.compile("^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d+Z (.*)$");
+    /** The text after the thread name of the one log4j line that is removed (see the class comment). */
+    static final Pattern SHUTDOWN_WAIT = Pattern.compile(
+            "^ +INFO o\\.m\\.j\\.r\\.s\\.Scheduler - Scheduler shut-down waited \\d+ ms for a scheduling step\\.$");
     private static final Pattern RSS = Pattern.compile("(?m)^peak_rss_kb: (.*)$");
     private static final String[] TIME_KEYS = {"wall_ms", "explore_ms", "summarise_ms", "index_ms", "lookup_ms",
         "export_ms", "first_miss_wall_ms"};
@@ -85,6 +112,9 @@ class WitnessByteIdenticalTest {
         for (String line : raw.split("\n", -1)) {
             Matcher l = LOG4J.matcher(line);
             if (l.matches()) {
+                if (SHUTDOWN_WAIT.matcher(l.group(1).substring(l.group(2).length() + 2)).matches()) {
+                    continue;
+                }
                 if (l.group(2).equals("main")) {
                     report.add("TS " + l.group(1));
                 } else {
@@ -169,6 +199,160 @@ class WitnessByteIdenticalTest {
             actual(name + ".export", ex);
             assertEquals(resource(name + ".export"), ex, "export of " + name);
         }
+    }
+
+    /** The six goldens' names. */
+    private static final String[] GOLDENS = {"online-full", "bugfinder", "export-must", "counting", "split-export",
+        "split-online"};
+
+    private static final String SHUTDOWN_LINE =
+            "2026-01-01 00:00:00,000 [main]  INFO o.m.j.r.s.Scheduler - Scheduler shut-down waited 250 ms for a "
+                    + "scheduling step.";
+
+    /**
+     * The lines of a raw stdout that {@link #stdout} maps to {@code golden}: the golden's main-thread block with the
+     * masks undone (a log4j line gets a timestamp back, {@code peak_rss_kb} a positive value). Every other masked
+     * value is a fixed point of its mask. The goldens hold no other thread's section.
+     */
+    private static List<String> rawOf(String golden) {
+        String[] g = golden.split("\n", -1);
+        assertEquals("== thread main: report and log4j lines, in order", g[0]);
+        assertEquals("== end", g[g.length - 2]);
+        assertEquals("", g[g.length - 1]);
+        List<String> raw = new ArrayList<>();
+        for (int i = 1; i < g.length - 2; i++) {
+            assertFalse(g[i].startsWith("== "), "a golden with one section: " + g[i]);
+            raw.add(g[i].startsWith("TS ") ? "2026-01-01 00:00:00,000 " + g[i].substring(3)
+                    : g[i].replace("peak_rss_kb: RSS", "peak_rss_kb: 1234"));
+        }
+        return raw;
+    }
+
+    /** {@link #stdout} of the lines, or {@code null} if it rejects them (its own checks of peak_rss_kb fail). */
+    private static String normalised(List<String> lines) {
+        try {
+            return stdout(String.join("\n", lines));
+        } catch (AssertionError e) {
+            return null;
+        }
+    }
+
+    /**
+     * The one removed line: inserted anywhere into the raw stdout of every golden, the shut-down wait line leaves the
+     * normalised stdout equal to the golden; a change in any other line (an {@code x} put before it) makes it differ or
+     * makes {@link #stdout} reject it; so do the line's near variants (another level, another logger, other text,
+     * trailing text, the same text as a report line without a log4j prefix).
+     */
+    @Test
+    void onlyTheShutDownWaitLineIsRemoved() throws Exception {
+        for (String name : GOLDENS) {
+            String golden = resource(name + ".stdout");
+            List<String> raw = rawOf(golden);
+            assertEquals(golden, stdout(String.join("\n", raw)), "round trip of " + name);
+            for (int at : new int[] {0, raw.size() / 2, raw.size() - 1}) {
+                List<String> with = new ArrayList<>(raw);
+                with.add(at, SHUTDOWN_LINE);
+                assertEquals(golden, normalised(with), name + ": shut-down line at " + at);
+                with.set(at, SHUTDOWN_LINE.replace("[main]", "[Thread-3]"));
+                assertEquals(golden, normalised(with), name + ": other thread at " + at);
+                for (String variant : new String[] {
+                    SHUTDOWN_LINE.replace(" INFO", " WARN"),
+                    SHUTDOWN_LINE.replace("o.m.j.r.s.Scheduler", "o.m.j.r.s.Other"),
+                    SHUTDOWN_LINE.replace("250 ms", "250 s"),
+                    SHUTDOWN_LINE + " ",
+                    SHUTDOWN_LINE.substring("2026-01-01 00:00:00,000 ".length())}) {
+                    with.set(at, variant);
+                    assertNotEquals(golden, normalised(with), name + ": kept variant " + variant);
+                }
+            }
+            for (int i = 0; i < raw.size(); i++) {
+                List<String> changed = new ArrayList<>(raw);
+                changed.set(i, "x" + raw.get(i));
+                assertNotEquals(golden, normalised(changed), name + ": changed line " + i);
+            }
+        }
+    }
+
+    /**
+     * The filter is tied to the real line: {@code Scheduler.shutdown}, with a clock that makes it wait 250 ms, logs
+     * through the console pattern of the log4j configurations a launched checker reads; that line is a log4j line of
+     * {@link #stdout} whose text after the thread name matches {@link #SHUTDOWN_WAIT}, and {@link #stdout} removes it
+     * from every golden. A reworded message makes this test fail.
+     */
+    @Test
+    void shutDownWaitPattern_matchesTheSchedulersOwnLine() throws Exception {
+        String pattern = consolePattern("log4j2-test.xml");
+        assertEquals(pattern, consolePattern("log4j2.xml"), "both configurations print the same console pattern");
+        StringWriter captured = new StringWriter();
+        org.apache.logging.log4j.core.Logger logger =
+                (org.apache.logging.log4j.core.Logger) LogManager.getLogger(Scheduler.class);
+        WriterAppender appender = WriterAppender.newBuilder()
+                .setName("shut-down-wait-capture")
+                .setLayout(PatternLayout.newBuilder().withPattern(pattern).build())
+                .setTarget(captured)
+                .build();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            Class<?> sleeper = Class.forName(Scheduler.class.getName() + "$Sleeper");
+            Constructor<Scheduler> make = Scheduler.class.getDeclaredConstructor(
+                    SchedulingStrategy.class, int.class, long.class, sleeper, LongSupplier.class);
+            make.setAccessible(true);
+            AtomicLong clock = new AtomicLong();
+            Scheduler scheduler = make.newInstance(new SchedulingStrategy() {
+                @Override
+                public void initIteration(int iteration, JmcModelCheckerReport report) {}
+
+                @Override
+                public void updateEvent(JmcRuntimeEvent event) {}
+
+                @Override
+                public SchedulingChoice<?> nextTask() {
+                    return null;
+                }
+
+                @Override
+                public void resetIteration(int iteration) {}
+
+                @Override
+                public void teardown(JmcModelCheckerReport report) {}
+            }, 1, 1L, null, (LongSupplier) () -> clock.getAndAdd(250_000_000L));
+            scheduler.shutdown(null);
+        } finally {
+            logger.removeAppender(appender);
+            appender.stop();
+        }
+        List<String> lines = new ArrayList<>();
+        for (String line : captured.toString().split("\n")) {
+            if (line.contains("shut-down waited")) {
+                lines.add(line);
+            }
+        }
+        assertEquals(1, lines.size(), captured.toString());
+        String line = lines.get(0);
+        Matcher l = LOG4J.matcher(line);
+        assertTrue(l.matches(), line);
+        assertTrue(SHUTDOWN_WAIT.matcher(l.group(1).substring(l.group(2).length() + 2)).matches(), line);
+        for (String name : GOLDENS) {
+            String golden = resource(name + ".stdout");
+            List<String> with = rawOf(golden);
+            with.add(with.size() / 2, line);
+            assertEquals(golden, normalised(with), name + ": the scheduler's own line is removed");
+        }
+    }
+
+    /** The console {@code PatternLayout} pattern of a log4j configuration on the test class path. */
+    private static String consolePattern(String config) throws IOException {
+        String xml;
+        try (InputStream in = WitnessByteIdenticalTest.class.getClassLoader().getResourceAsStream(config)) {
+            if (in == null) {
+                throw new IOException("missing resource " + config);
+            }
+            xml = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+        }
+        Matcher m = Pattern.compile("<PatternLayout pattern=\"([^\"]*)\"/>").matcher(xml);
+        assertTrue(m.find(), config);
+        return m.group(1);
     }
 
     @Test

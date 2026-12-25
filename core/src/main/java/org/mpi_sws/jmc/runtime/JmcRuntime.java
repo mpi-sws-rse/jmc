@@ -48,7 +48,8 @@ public class JmcRuntime {
     private static final TaskManager taskManager = new TaskManager();
 
     /**
-     * The scheduler that owns the scheduler thread and the configured {@link SchedulingStrategy}.
+     * The scheduler that owns the configured {@link SchedulingStrategy} and runs its scheduling
+     * steps on the threads that call it.
      *
      * <p>Instantiated in {@link #setup(JmcRuntimeConfiguration)} or {@link
      * #setupReplay(JmcRuntimeConfiguration)} and shut down in {@link
@@ -116,9 +117,8 @@ public class JmcRuntime {
      *
      * <p>Called once after all iterations are complete. Moves the {@link Generation} on first, so that
      * every thread still running or parked for this check is left over before any of them is
-     * released. It waits for event deliveries in progress, as the iteration reset does, but not for
-     * a scheduling step: the reset of the last iteration has done that, and only a replay that fails
-     * comes here without a reset.
+     * released. It waits for event deliveries in progress, as the iteration reset does; the
+     * scheduler's shut-down waits for a scheduling step in progress, with a limit of its own.
      *
      * @param report the report passed to the strategy teardown via the scheduler
      */

@@ -3,6 +3,7 @@ package org.mpi_sws.jmc.runtime;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -180,16 +181,17 @@ public class RegionProfilerTest {
         RegionProfiler.count(Counter.CLONES);
         RegionProfiler.countKind(Counter.PUSHED, 1);
         RegionProfiler.add(Counter.RF_CANDS, 5);
-        RegionProfiler.handoffPause(1L);
-        RegionProfiler.handoffEnd(1L);
-        RegionProfiler.handoffFirst(2L);
-        RegionProfiler.schedulerWoke(true);
+        RegionProfiler.sitePause(1L);
+        RegionProfiler.siteEnd(1L);
+        RegionProfiler.siteFirst(2L);
+        RegionProfiler.stepSkipped(RegionProfiler.SKIP_REENTRY);
+        RegionProfiler.stepBegin();
         RegionProfiler.decided(1L);
         RegionProfiler.blockChoice();
         RegionProfiler.decidedStop(1L);
         RegionProfiler.decisionDone();
-        RegionProfiler.schedulerIdle();
-        RegionProfiler.schedulerLoopExit();
+        RegionProfiler.stepIdle();
+        RegionProfiler.stepThrew(false);
         java.util.concurrent.CompletableFuture<Object> f = new java.util.concurrent.CompletableFuture<>();
         assertFalse(RegionProfiler.releasing(f, RegionProfiler.CAUSE_DECISION));
         RegionProfiler.released(f, RegionProfiler.CAUSE_DECISION, false, true);
@@ -230,32 +232,38 @@ public class RegionProfilerTest {
         assertEquals(1, s.counts[Counter.ENTER_ON_STOPPED.ordinal()]);
     }
 
-    /** Each hand-off half is charged once, to the thread that ends it, and its stamp is cleared. */
+    /**
+     * The second hand-off half is charged once, to the thread whose wait the decision ends, and
+     * its stamp is cleared. The decision stops the clock of the thread that runs the step; nothing
+     * is charged to the first half.
+     */
     @Test
     public void handoffHalvesAreChargedOnceAndCleared() {
         RegionProfiler.Handoff h = new RegionProfiler.Handoff();
         RegionProfiler.ThreadState task = running(0);
-        RegionProfiler.ThreadState sched = new RegionProfiler.ThreadState();
-        h.enabled(task, 7L, RegionProfiler.Y_PAUSE, 100);
-        assertEquals(100, task.self[PROG]);
+        h.site(task, 7L, RegionProfiler.Y_PAUSE);
+        h.stepBegin(task);
+        assertEquals(0, task.last);
+        h.decided(task, 7L, RegionProfiler.PATH_CHOICE, 112);
+        assertEquals(112, task.self[PROG]);
         assertEquals(-1, task.last);
-        h.woke(sched, true, 105);
-        h.decided(sched, 7L, RegionProfiler.PATH_CHOICE, 112);
-        Long mark = sched.decisionCode;
+        Long mark = task.decisionCode;
         h.waitEnded(task, mark, true, false, 120);
-        assertEquals(5, sched.self[YIELD]);
-        assertEquals(7, sched.self[Region.SCHED.ordinal()]);
         assertEquals(8, task.self[SAME]);
         assertEquals(1, task.entries[SAME]);
-        // A second wake-up or resume without a new stamp charges nothing.
-        h.woke(sched, true, 130);
+        // A second resume without a new stamp charges nothing.
         h.waitEnded(task, mark, true, false, 140);
-        assertEquals(5, sched.self[YIELD]);
-        assertEquals(1, sched.entries[YIELD]);
         assertEquals(8, task.self[SAME]);
         assertEquals(1, task.entries[SAME]);
-        assertEquals(2, sched.counts[Counter.SCHED_WAKEUPS.ordinal()]);
-        assertEquals(1, task.counts[Counter.ENABLES.ordinal()]);
+        assertEquals(0, task.self[YIELD]);
+        assertEquals(0, task.entries[YIELD]);
+        assertEquals(1, task.counts[Counter.SITE_CALLS.ordinal()]);
+        assertEquals(1, task.counts[Counter.SITE_CALLS_PAUSE.ordinal()]);
+        assertEquals(1, task.counts[Counter.STEPS.ordinal()]);
+        assertEquals(2, task.counts[Counter.RESUMES.ordinal()]);
+        assertEquals(1, task.counts[Counter.WAITS_SAME.ordinal()]);
+        assertEquals(0, task.counts[Counter.SCHED_WAKEUPS.ordinal()]);
+        assertEquals(0, task.counts[Counter.ENABLES.ordinal()]);
     }
 
     /** A decision for the yielding task is "same", for another task "change". */
@@ -264,22 +272,62 @@ public class RegionProfilerTest {
         RegionProfiler.Handoff h = new RegionProfiler.Handoff();
         RegionProfiler.ThreadState a = running(0);
         RegionProfiler.ThreadState b = new RegionProfiler.ThreadState();
-        RegionProfiler.ThreadState sched = new RegionProfiler.ThreadState();
-        h.enabled(a, 1L, RegionProfiler.Y_PAUSE, 10);
-        h.woke(sched, true, 12);
-        h.decided(sched, 1L, RegionProfiler.PATH_CHOICE, 13);
-        h.waitEnded(a, sched.decisionCode, true, false, 16);
-        h.enabled(a, 1L, RegionProfiler.Y_PAUSE, 20);
-        h.woke(sched, true, 21);
-        h.decided(sched, 2L, RegionProfiler.PATH_CHOICE, 25);
-        h.waitEnded(b, sched.decisionCode, true, false, 35);
+        h.site(a, 1L, RegionProfiler.Y_PAUSE);
+        h.stepBegin(a);
+        h.decided(a, 1L, RegionProfiler.PATH_CHOICE, 13);
+        h.waitEnded(a, a.decisionCode, true, false, 16);
+        h.site(a, 1L, RegionProfiler.Y_PAUSE);
+        h.stepBegin(a);
+        h.decided(a, 2L, RegionProfiler.PATH_CHOICE, 25);
+        h.waitEnded(b, a.decisionCode, true, false, 35);
         assertEquals(3, a.self[SAME]);
         assertEquals(0, a.self[CHANGE]);
         assertEquals(10, b.self[CHANGE]);
         assertEquals(0, b.self[SAME]);
-        assertEquals(1, sched.counts[Counter.DECISIONS_SAME.ordinal()]);
-        assertEquals(1, sched.counts[Counter.DECISIONS_CHANGE.ordinal()]);
-        assertEquals(2, sched.counts[Counter.DECISIONS.ordinal()]);
+        assertEquals(1, a.counts[Counter.DECISIONS_SAME.ordinal()]);
+        assertEquals(1, a.counts[Counter.DECISIONS_CHANGE.ordinal()]);
+        assertEquals(2, a.counts[Counter.DECISIONS.ordinal()]);
+        assertEquals(1, a.counts[Counter.D_SAME.ordinal()]);
+        assertEquals(1, a.counts[Counter.D_CHANGE.ordinal()]);
+    }
+
+    /**
+     * A skipped step is counted by its reason and leaves no record: the next step of the same
+     * thread takes the next sequence number, and the skipped call's task is not the last yielder.
+     */
+    @Test
+    public void skippedStepLeavesNoRecord() {
+        RegionProfiler.Handoff h = new RegionProfiler.Handoff();
+        RegionProfiler.ThreadState a = running(0);
+        RegionProfiler.ThreadState b = running(0);
+        h.site(a, 1L, RegionProfiler.Y_PAUSE);
+        h.skipped(a, RegionProfiler.SKIP_LEFTOVER);
+        assertFalse(a.sitePending);
+        assertEquals(0, h.seq.get());
+        assertNull(h.yieldTask);
+        assertEquals(-1, a.waitSeq);
+        h.site(b, 2L, RegionProfiler.Y_FIRST);
+        h.stepBegin(b);
+        assertEquals(1, h.seq.get());
+        assertEquals(Long.valueOf(2L), h.yieldTask);
+        assertEquals(1, b.waitSeq);
+        assertEquals(RegionProfiler.Y_FIRST, b.waitType);
+        h.site(a, 1L, RegionProfiler.Y_END);
+        h.skipped(a, RegionProfiler.SKIP_FAILED);
+        assertEquals(2, a.counts[Counter.SITE_CALLS.ordinal()]);
+        assertEquals(1, a.counts[Counter.SITE_CALLS_PAUSE.ordinal()]);
+        assertEquals(1, a.counts[Counter.SITE_CALLS_END.ordinal()]);
+        assertEquals(2, a.counts[Counter.STEP_SKIPS.ordinal()]);
+        assertEquals(1, kind(a, Counter.STEP_SKIPS, RegionProfiler.SKIP_LEFTOVER));
+        assertEquals(1, kind(a, Counter.STEP_SKIPS, RegionProfiler.SKIP_FAILED));
+        assertEquals(0, a.counts[Counter.STEPS.ordinal()]);
+        assertEquals(1, b.counts[Counter.SITE_CALLS_FIRST.ordinal()]);
+        assertEquals(1, b.counts[Counter.STEPS.ordinal()]);
+        // site calls = steps + skips.
+        long sites = a.counts[Counter.SITE_CALLS.ordinal()] + b.counts[Counter.SITE_CALLS.ordinal()];
+        long steps = a.counts[Counter.STEPS.ordinal()] + b.counts[Counter.STEPS.ordinal()];
+        long skips = a.counts[Counter.STEP_SKIPS.ordinal()] + b.counts[Counter.STEP_SKIPS.ordinal()];
+        assertEquals(sites, steps + skips);
     }
 
     /** Parent parks before the child's first entry: the gap is the child's, nothing overlaps. */
@@ -439,26 +487,43 @@ public class RegionProfilerTest {
         return k.ordinal() * 8 + y * 2 + (self ? 1 : 0);
     }
 
-    /**
-     * One hand-built step: the enable at {@code t}, the take at {@code t + 1}, the decision at
-     * {@code t + 3}, and the chosen waiter's wait ended at {@code t + 3 + d}.
-     */
-    private static void step(Handoff h, RegionProfiler.ThreadState sched, RegionProfiler.ThreadState yielder,
-            Long task, int type, Long chosen, int path, RegionProfiler.ThreadState waiter, long t, long d) {
-        h.enabled(yielder, task, type, t);
-        h.woke(sched, true, t + 1);
-        h.decided(sched, chosen, path, t + 3);
-        h.waitEnded(waiter, sched.decisionCode, true, false, t + 3 + d);
+    private static long sum(Counter k, RegionProfiler.ThreadState... states) {
+        long n = 0;
+        for (RegionProfiler.ThreadState s : states) {
+            n += s.counts[k.ordinal()];
+        }
+        return n;
+    }
+
+    private static long kindSum(Counter k, int i, RegionProfiler.ThreadState... states) {
+        long n = 0;
+        for (RegionProfiler.ThreadState s : states) {
+            n += kind(s, k, i);
+        }
+        return n;
     }
 
     /**
-     * Each of the eight kinds once, with the second-half charge d = 1..8 of decision k:
+     * One hand-built step, run by the yielder's thread: the site call, the step's begin, the
+     * decision at {@code t + 3}, and the chosen waiter's wait ended at {@code t + 3 + d}.
+     */
+    private static void step(Handoff h, RegionProfiler.ThreadState yielder,
+            Long task, int type, Long chosen, int path, RegionProfiler.ThreadState waiter, long t, long d) {
+        h.site(yielder, task, type);
+        h.stepBegin(yielder);
+        h.decided(yielder, chosen, path, t + 3);
+        h.waitEnded(waiter, yielder.decisionCode, true, false, t + 3 + d);
+    }
+
+    /**
+     * Each of the eight kinds once, with the second-half charge d = 1..8 of decision k; each
+     * decision is taken by the thread of its site call:
      *
      * <pre>
-     *  k  enable (seq)   chosen  path    kind           waiter  old rule  waiter's seq test
+     *  k  site (seq)     chosen  path    kind           waiter  old rule  waiter's seq test
      *  1  pause a (1)    1       choice  D_ITER  self   a       same      1 = last: same
      *  2  pause a (2)    1       choice  D_SAME         a       same      same
-     *  3  pause a (3)    2       choice  D_CHANGE       b       change    b never enabled
+     *  3  pause a (3)    2       choice  D_CHANGE       b       change    b never paused
      *  4  end   b (4)    1       choice  D_END          a       change    a's 3 is not last
      *  5  first c (5)    3       choice  D_FIRST_SELF   c       same      first-self
      *  6  first c (6)    1       choice  D_FIRST_OTHER  a       change    a cleared at 4
@@ -469,49 +534,52 @@ public class RegionProfilerTest {
     @Test
     public void eightKindsByHand() {
         Handoff h = new Handoff();
-        RegionProfiler.ThreadState sched = new RegionProfiler.ThreadState();
         RegionProfiler.ThreadState a = running(0);
         RegionProfiler.ThreadState b = new RegionProfiler.ThreadState();
         RegionProfiler.ThreadState cc = new RegionProfiler.ThreadState();
+        RegionProfiler.ThreadState[] all = {a, b, cc};
         int pause = RegionProfiler.Y_PAUSE;
         int end = RegionProfiler.Y_END;
         int first = RegionProfiler.Y_FIRST;
         h.iterFirst = true;
-        step(h, sched, a, 1L, pause, 1L, RegionProfiler.PATH_CHOICE, a, 100, 1);
-        step(h, sched, a, 1L, pause, 1L, RegionProfiler.PATH_CHOICE, a, 200, 2);
-        step(h, sched, a, 1L, pause, 2L, RegionProfiler.PATH_CHOICE, b, 300, 3);
-        step(h, sched, b, 2L, end, 1L, RegionProfiler.PATH_CHOICE, a, 400, 4);
-        step(h, sched, cc, 3L, first, 3L, RegionProfiler.PATH_CHOICE, cc, 500, 5);
-        step(h, sched, cc, 3L, first, 1L, RegionProfiler.PATH_CHOICE, a, 600, 6);
-        step(h, sched, a, 1L, pause, 1L, RegionProfiler.PATH_STOP, a, 700, 7);
-        step(h, sched, a, 1L, pause, 2L, RegionProfiler.PATH_BLOCK, b, 800, 8);
+        step(h, a, 1L, pause, 1L, RegionProfiler.PATH_CHOICE, a, 100, 1);
+        step(h, a, 1L, pause, 1L, RegionProfiler.PATH_CHOICE, a, 200, 2);
+        step(h, a, 1L, pause, 2L, RegionProfiler.PATH_CHOICE, b, 300, 3);
+        step(h, b, 2L, end, 1L, RegionProfiler.PATH_CHOICE, a, 400, 4);
+        step(h, cc, 3L, first, 3L, RegionProfiler.PATH_CHOICE, cc, 500, 5);
+        step(h, cc, 3L, first, 1L, RegionProfiler.PATH_CHOICE, a, 600, 6);
+        step(h, a, 1L, pause, 1L, RegionProfiler.PATH_STOP, a, 700, 7);
+        step(h, a, 1L, pause, 2L, RegionProfiler.PATH_BLOCK, b, 800, 8);
         for (Counter k : new Counter[] {Counter.D_ITER, Counter.D_SAME, Counter.D_CHANGE, Counter.D_END,
                 Counter.D_FIRST_SELF, Counter.D_FIRST_OTHER, Counter.D_STOP, Counter.D_BLOCK}) {
-            assertEquals(1, c(sched, k), k.name());
+            assertEquals(1, sum(k, all), k.name());
         }
-        assertEquals(8, c(sched, Counter.DECISIONS));
-        assertEquals(1, kind(sched, Counter.DECISIONS, index(Kind.D_ITER, pause, true)));
-        assertEquals(1, kind(sched, Counter.DECISIONS, index(Kind.D_SAME, pause, true)));
-        assertEquals(1, kind(sched, Counter.DECISIONS, index(Kind.D_CHANGE, pause, false)));
-        assertEquals(1, kind(sched, Counter.DECISIONS, index(Kind.D_END, end, false)));
-        assertEquals(1, kind(sched, Counter.DECISIONS, index(Kind.D_FIRST_SELF, first, true)));
-        assertEquals(1, kind(sched, Counter.DECISIONS, index(Kind.D_FIRST_OTHER, first, false)));
-        assertEquals(1, kind(sched, Counter.DECISIONS, index(Kind.D_STOP, pause, true)));
-        assertEquals(1, kind(sched, Counter.DECISIONS, index(Kind.D_BLOCK, pause, false)));
-        assertEquals(1, c(sched, Counter.D_ITER_SELF));
-        assertEquals(1, c(sched, Counter.D_STOP_SELF));
-        assertEquals(0, c(sched, Counter.D_END_SELF));
-        assertEquals(0, c(sched, Counter.D_BLOCK_SELF));
+        // Decisions by the deciding thread: a 1, 2, 3, 7, 8; b 4; c 5, 6.
+        assertEquals(5, c(a, Counter.DECISIONS));
+        assertEquals(1, c(b, Counter.DECISIONS));
+        assertEquals(2, c(cc, Counter.DECISIONS));
+        assertEquals(1, kindSum(Counter.DECISIONS, index(Kind.D_ITER, pause, true), all));
+        assertEquals(1, kindSum(Counter.DECISIONS, index(Kind.D_SAME, pause, true), all));
+        assertEquals(1, kindSum(Counter.DECISIONS, index(Kind.D_CHANGE, pause, false), all));
+        assertEquals(1, kindSum(Counter.DECISIONS, index(Kind.D_END, end, false), all));
+        assertEquals(1, kindSum(Counter.DECISIONS, index(Kind.D_FIRST_SELF, first, true), all));
+        assertEquals(1, kindSum(Counter.DECISIONS, index(Kind.D_FIRST_OTHER, first, false), all));
+        assertEquals(1, kindSum(Counter.DECISIONS, index(Kind.D_STOP, pause, true), all));
+        assertEquals(1, kindSum(Counter.DECISIONS, index(Kind.D_BLOCK, pause, false), all));
+        assertEquals(1, sum(Counter.D_ITER_SELF, all));
+        assertEquals(1, sum(Counter.D_STOP_SELF, all));
+        assertEquals(0, sum(Counter.D_END_SELF, all));
+        assertEquals(0, sum(Counter.D_BLOCK_SELF, all));
         // Old rule: 1, 2, 5, 7 same.
-        assertEquals(4, c(sched, Counter.DECISIONS_SAME));
-        assertEquals(4, c(sched, Counter.DECISIONS_CHANGE));
-        assertEquals(1, kind(sched, Counter.DECISIONS_SAME, Kind.D_ITER.ordinal()));
-        assertEquals(1, kind(sched, Counter.DECISIONS_SAME, Kind.D_SAME.ordinal()));
-        assertEquals(1, kind(sched, Counter.DECISIONS_SAME, Kind.D_FIRST_SELF.ordinal()));
-        assertEquals(1, kind(sched, Counter.DECISIONS_SAME, Kind.D_STOP.ordinal()));
-        assertEquals(0, c(sched, Counter.SAME_RULE_OLD_ONLY) + c(sched, Counter.SAME_RULE_RECORD_ONLY));
-        assertEquals(0, c(sched, Counter.DECISIONS_INTERFERED));
-        assertEquals(0, c(sched, Counter.DECISION_STAMPS_OVERWRITTEN));
+        assertEquals(4, sum(Counter.DECISIONS_SAME, all));
+        assertEquals(4, sum(Counter.DECISIONS_CHANGE, all));
+        assertEquals(1, kindSum(Counter.DECISIONS_SAME, Kind.D_ITER.ordinal(), all));
+        assertEquals(1, kindSum(Counter.DECISIONS_SAME, Kind.D_SAME.ordinal(), all));
+        assertEquals(1, kindSum(Counter.DECISIONS_SAME, Kind.D_FIRST_SELF.ordinal(), all));
+        assertEquals(1, kindSum(Counter.DECISIONS_SAME, Kind.D_STOP.ordinal(), all));
+        assertEquals(0, sum(Counter.SAME_RULE_OLD_ONLY, all) + sum(Counter.SAME_RULE_RECORD_ONLY, all));
+        assertEquals(0, sum(Counter.DECISIONS_INTERFERED, all));
+        assertEquals(0, sum(Counter.DECISION_STAMPS_OVERWRITTEN, all));
         // Waiter side.
         assertEquals(3, c(a, Counter.WAITS_SAME));
         assertEquals(3, c(a, Counter.WAITS_MARK_SELF_PAUSE));
@@ -521,22 +589,24 @@ public class RegionProfilerTest {
         assertEquals(5, c(a, Counter.RESUMES));
         assertEquals(2, c(b, Counter.RESUMES));
         assertEquals(1, c(cc, Counter.RESUMES));
-        for (RegionProfiler.ThreadState s : new RegionProfiler.ThreadState[] {a, b, cc}) {
+        for (RegionProfiler.ThreadState s : all) {
             assertEquals(0, c(s, Counter.WAITS_SEQ_ONLY) + c(s, Counter.WAITS_RECORD_ONLY));
             assertEquals(0, c(s, Counter.BLOCKED_WAITS));
         }
-        // Enables and takes: enables by type and by take, no record pending.
-        assertEquals(5, c(a, Counter.ENABLES_PAUSE));
-        assertEquals(1, c(b, Counter.ENABLES_END));
-        assertEquals(2, c(cc, Counter.ENABLES_FIRST));
-        assertEquals(8, c(a, Counter.ENABLES) + c(b, Counter.ENABLES) + c(cc, Counter.ENABLES));
-        assertEquals(8, c(sched, Counter.SCHED_WAKEUPS));
-        assertEquals(8, c(sched, Counter.SCHED_BLOCKED_TAKES));
-        assertTrue(h.records.isEmpty());
-        // First halves: 1 each, on the scheduler thread; scheduling 2 each.
-        assertEquals(8, sched.self[YIELD]);
-        assertEquals(8, sched.entries[YIELD]);
-        assertEquals(16, sched.self[Region.SCHED.ordinal()]);
+        // Site calls by type, one step each, one record each; no enable, take or first half.
+        assertEquals(5, c(a, Counter.SITE_CALLS_PAUSE));
+        assertEquals(1, c(b, Counter.SITE_CALLS_END));
+        assertEquals(2, c(cc, Counter.SITE_CALLS_FIRST));
+        assertEquals(8, sum(Counter.SITE_CALLS, all));
+        assertEquals(8, sum(Counter.STEPS, all));
+        assertEquals(8, h.seq.get());
+        assertEquals(0, sum(Counter.ENABLES, all));
+        assertEquals(0, sum(Counter.SCHED_WAKEUPS, all));
+        assertEquals(0, sum(Counter.SCHED_BLOCKED_TAKES, all));
+        for (RegionProfiler.ThreadState s : all) {
+            assertEquals(0, s.self[YIELD]);
+            assertEquals(0, s.entries[YIELD]);
+        }
         // Second halves by kind, on the waiters.
         int other = Region.HANDOFF_OTHER.ordinal();
         assertEquals(1 + 7, a.self[other]);
@@ -558,10 +628,10 @@ public class RegionProfilerTest {
     /** The precedence of the kinds: block, stop, iteration (first, no record, no task), then type. */
     @Test
     public void kindPrecedence() {
-        Handoff.Record pause = new Handoff.Record(1L, RegionProfiler.Y_PAUSE, 0, 1);
-        Handoff.Record anon = new Handoff.Record(null, RegionProfiler.Y_PAUSE, 0, 1);
-        Handoff.Record end = new Handoff.Record(1L, RegionProfiler.Y_END, 0, 1);
-        Handoff.Record first = new Handoff.Record(1L, RegionProfiler.Y_FIRST, 0, 1);
+        Handoff.Record pause = new Handoff.Record(1L, RegionProfiler.Y_PAUSE, 1);
+        Handoff.Record anon = new Handoff.Record(null, RegionProfiler.Y_PAUSE, 1);
+        Handoff.Record end = new Handoff.Record(1L, RegionProfiler.Y_END, 1);
+        Handoff.Record first = new Handoff.Record(1L, RegionProfiler.Y_FIRST, 1);
         assertSame(Kind.D_BLOCK, Handoff.classify(pause, RegionProfiler.PATH_BLOCK, true, 1L));
         assertSame(Kind.D_STOP, Handoff.classify(pause, RegionProfiler.PATH_STOP, true, 1L));
         assertSame(Kind.D_ITER, Handoff.classify(pause, RegionProfiler.PATH_CHOICE, true, 1L));
@@ -575,15 +645,17 @@ public class RegionProfilerTest {
     }
 
     /**
-     * The correction counters and their bound I + N0 + Nn, each term reached once:
+     * The correction counters and their bound I + N0 + Nn, each term reached once. Under the
+     * scheduler lock no two steps overlap and every step has a record, so I = N0 = 0 in a run;
+     * here the terms are built by hand:
      *
      * <pre>
-     * (i)   pause a (1), pause b (2): the take of a's record decides a while b's enable is the last
+     * (i)   steps of a (seq 1) and b (seq 2) begun before a's decision, which decides a
      *       (interfered, I = 1); a's wait: flag set, seq test fails: record-only. The old rule names
-     *       b: record-only on the decision side. Then b's take decides b: both rules agree.
-     * (ii)  pause a (3); its take decides b (change). A take without a record (an off-path thread's
-     *       enable, N0 = 1) decides a: no flag, a's seq 3 is the last: seq-only. Old rule same,
-     *       record not: old-only.
+     *       b: record-only on the decision side. Then b's decision decides b: both rules agree.
+     * (ii)  a's step (seq 3) decides b (change). A step of b without a site call (no record,
+     *       N0 = 1) decides a: no flag, a's seq 3 is the last: seq-only. Old rule same, record
+     *       not: old-only.
      * (iii) a pausing record without a task (Nn = 1) decides a: D_ITER, no flag; a's seq 4 is the
      *       last: seq-only.
      * </pre>
@@ -591,72 +663,67 @@ public class RegionProfilerTest {
     @Test
     public void correctionCountersReachTheirBound() {
         Handoff h = new Handoff();
-        RegionProfiler.ThreadState sched = new RegionProfiler.ThreadState();
         RegionProfiler.ThreadState a = running(0);
         RegionProfiler.ThreadState b = running(0);
+        RegionProfiler.ThreadState[] all = {a, b};
         int pause = RegionProfiler.Y_PAUSE;
         int choice = RegionProfiler.PATH_CHOICE;
         // (i)
-        h.enabled(a, 1L, pause, 10);
-        h.enabled(b, 2L, pause, 11);
-        h.woke(sched, true, 12);
-        h.decided(sched, 1L, choice, 13);
-        h.waitEnded(a, sched.decisionCode, true, false, 14);
-        h.woke(sched, false, 15);
-        h.decided(sched, 2L, choice, 16);
-        h.waitEnded(b, sched.decisionCode, true, false, 17);
-        assertEquals(1, c(b, Counter.ENABLE_BACKLOG));
-        assertEquals(1, c(sched, Counter.DECISIONS_INTERFERED));
-        assertEquals(1, c(sched, Counter.SAME_RULE_RECORD_ONLY));
+        h.site(a, 1L, pause);
+        h.stepBegin(a);
+        h.site(b, 2L, pause);
+        h.stepBegin(b);
+        h.decided(a, 1L, choice, 13);
+        h.waitEnded(a, a.decisionCode, true, false, 14);
+        h.decided(b, 2L, choice, 16);
+        h.waitEnded(b, b.decisionCode, true, false, 17);
+        assertEquals(1, c(a, Counter.DECISIONS_INTERFERED));
+        assertEquals(0, c(b, Counter.DECISIONS_INTERFERED));
+        assertEquals(1, c(a, Counter.SAME_RULE_RECORD_ONLY));
         assertEquals(1, c(a, Counter.WAITS_RECORD_ONLY));
         assertEquals(1, kind(a, Counter.WAITS_RECORD_ONLY, pause));
         assertEquals(0, c(a, Counter.WAITS_SAME));
         assertEquals(1, c(b, Counter.WAITS_SAME));
-        assertEquals(2, c(sched, Counter.D_SAME));
+        assertEquals(2, sum(Counter.D_SAME, all));
         // (ii)
-        h.enabled(a, 1L, pause, 20);
-        h.woke(sched, true, 21);
-        h.decided(sched, 2L, choice, 22);
-        h.waitEnded(b, sched.decisionCode, true, false, 23);
-        h.woke(sched, true, 24);
-        h.decided(sched, 1L, choice, 25);
-        h.waitEnded(a, sched.decisionCode, true, false, 26);
-        assertEquals(1, c(sched, Counter.TAKES_WITHOUT_RECORD));
-        assertEquals(1, kind(sched, Counter.DECISIONS, index(Kind.D_ITER, RegionProfiler.Y_NONE, false)));
-        assertEquals(1, c(sched, Counter.SAME_RULE_OLD_ONLY));
+        h.site(a, 1L, pause);
+        h.stepBegin(a);
+        h.decided(a, 2L, choice, 22);
+        h.waitEnded(b, a.decisionCode, true, false, 23);
+        h.stepBegin(b);
+        h.decided(b, 1L, choice, 25);
+        h.waitEnded(a, b.decisionCode, true, false, 26);
+        long n0 = sum(Counter.STEPS, all) - sum(Counter.SITE_CALLS, all);
+        assertEquals(1, n0);
+        assertEquals(1, kind(b, Counter.DECISIONS, index(Kind.D_ITER, RegionProfiler.Y_NONE, false)));
+        assertEquals(1, c(b, Counter.SAME_RULE_OLD_ONLY));
         assertEquals(1, c(a, Counter.WAITS_SEQ_ONLY));
         assertEquals(1, c(a, Counter.WAITS_SAME));
         // (iii)
-        h.enabled(a, null, pause, 30);
-        h.woke(sched, true, 31);
-        h.decided(sched, 1L, choice, 32);
-        h.waitEnded(a, sched.decisionCode, true, false, 33);
-        assertEquals(1, c(sched, Counter.DECISIONS_NULL_RECORD));
-        assertEquals(2, c(sched, Counter.D_ITER));
+        h.site(a, null, pause);
+        h.stepBegin(a);
+        h.decided(a, 1L, choice, 32);
+        h.waitEnded(a, a.decisionCode, true, false, 33);
+        assertEquals(1, c(a, Counter.DECISIONS_NULL_RECORD));
+        assertEquals(2, sum(Counter.D_ITER, all));
         assertEquals(2, c(a, Counter.WAITS_SEQ_ONLY));
         assertEquals(2, kind(a, Counter.WAITS_SEQ_ONLY, pause));
         assertEquals(2, c(a, Counter.WAITS_SAME));
-        long i = c(sched, Counter.DECISIONS_INTERFERED);
-        long n0 = 1;
-        long nn = c(sched, Counter.DECISIONS_NULL_RECORD);
-        long q1 = c(a, Counter.WAITS_SEQ_ONLY) + c(a, Counter.WAITS_RECORD_ONLY)
-                + c(b, Counter.WAITS_SEQ_ONLY) + c(b, Counter.WAITS_RECORD_ONLY);
-        long q2 = c(sched, Counter.SAME_RULE_OLD_ONLY) + c(sched, Counter.SAME_RULE_RECORD_ONLY);
+        long i = sum(Counter.DECISIONS_INTERFERED, all);
+        long nn = sum(Counter.DECISIONS_NULL_RECORD, all);
+        long q1 = sum(Counter.WAITS_SEQ_ONLY, all) + sum(Counter.WAITS_RECORD_ONLY, all);
+        long q2 = sum(Counter.SAME_RULE_OLD_ONLY, all) + sum(Counter.SAME_RULE_RECORD_ONLY, all);
         // The waiter-side bound reached; the decision side within it (a record without a task
         // names no task on either side).
         assertEquals(i + n0 + nn, q1);
         assertEquals(2, q2);
         assertTrue(q2 <= i + n0 + nn);
         // same waits = flag - record-only + seq-only.
-        long same = c(a, Counter.WAITS_SAME) + c(b, Counter.WAITS_SAME);
-        long flag = c(a, Counter.WAITS_MARK_SELF_PAUSE) + c(b, Counter.WAITS_MARK_SELF_PAUSE);
+        long same = sum(Counter.WAITS_SAME, all);
+        long flag = sum(Counter.WAITS_MARK_SELF_PAUSE, all);
         assertEquals(3, same);
         assertEquals(2, flag);
         assertEquals(same, flag - kind(a, Counter.WAITS_RECORD_ONLY, pause) + kind(a, Counter.WAITS_SEQ_ONLY, pause));
-        // enables by take: 4 enables = 5 takes - 1 take without a record.
-        long enables = c(a, Counter.ENABLES) + c(b, Counter.ENABLES);
-        assertEquals(4, enables);
-        assertEquals(enables, c(sched, Counter.SCHED_WAKEUPS) - c(sched, Counter.TAKES_WITHOUT_RECORD));
     }
 
     /**
@@ -752,16 +819,17 @@ public class RegionProfilerTest {
             RegionProfiler.count(Counter.CLONES);
             RegionProfiler.countKind(Counter.PUSHED, 1);
             RegionProfiler.add(Counter.RF_CANDS, 5);
-            RegionProfiler.handoffPause(task);
-            RegionProfiler.handoffEnd(task);
-            RegionProfiler.handoffFirst(task);
-            RegionProfiler.schedulerWoke(true);
+            RegionProfiler.sitePause(task);
+            RegionProfiler.siteEnd(task);
+            RegionProfiler.siteFirst(task);
+            RegionProfiler.stepSkipped(RegionProfiler.SKIP_REENTRY);
+            RegionProfiler.stepBegin();
             RegionProfiler.decided(task);
             RegionProfiler.blockChoice();
             RegionProfiler.decidedStop(task);
             RegionProfiler.decisionDone();
-            RegionProfiler.schedulerIdle();
-            RegionProfiler.schedulerLoopExit();
+            RegionProfiler.stepIdle();
+            RegionProfiler.stepThrew(false);
             boolean own = RegionProfiler.releasing(f, RegionProfiler.CAUSE_DECISION);
             RegionProfiler.released(f, RegionProfiler.CAUSE_DECISION, own, true);
             RegionProfiler.parkBegin(f);

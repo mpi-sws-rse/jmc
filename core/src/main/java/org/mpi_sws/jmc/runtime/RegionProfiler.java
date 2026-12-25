@@ -32,13 +32,14 @@ import java.util.concurrent.atomic.LongAdder;
  * parent), or, outside every region, the thread's residual region (program code by default). A
  * thread's clock is stopped while it is parked waiting for its turn, so parked time is not charged
  * to any region. The latency of a transfer of control between threads is charged to the hand-off
- * regions: from the moment a task enables the scheduler thread to the moment that thread wakes up,
- * and from the scheduler's decision to the moment the chosen task returns from its wait, split by
- * whether the chosen task is the one that yielded.
+ * regions: from the scheduler's decision to the moment the chosen task returns from its wait, split
+ * by the kind of the decision. The scheduling step runs on the thread that calls a scheduler site,
+ * inside {@link Region#SCHED}; there is no scheduler thread, so the first hand-off half ({@link
+ * Region#HANDOFF_YIELD}, from an enable to a scheduler thread's wake-up) has no source and stays 0.
  *
- * <p><b>Clock rules.</b> A thread's clock runs from its first runtime entry (a new thread), from
- * {@link #begin()} (the checker thread) or from a wake-up (the scheduler thread); it stops when the
- * thread enables the scheduler thread or parks, and restarts when its wait returns. Entering a
+ * <p><b>Clock rules.</b> A thread's clock runs from its first runtime entry (a new thread) or from
+ * {@link #begin()} (the checker thread); it stops when the thread takes a scheduling decision or
+ * parks, and restarts when its wait returns. Entering a
  * region with a stopped clock restarts the clock and is counted ({@link Counter#ENTER_ON_STOPPED});
  * on the paths of the twin programs this does not happen.
  *
@@ -65,14 +66,15 @@ import java.util.concurrent.atomic.LongAdder;
  * <p>Callers close regions in {@code finally} blocks, because the checker's handlers leave by
  * exception. {@link #exit(Region)} names the region it closes; a mismatch is counted and repaired.
  *
- * <p><b>Decisions and waits.</b> Every enable of the scheduler thread leaves a record (the
- * yielding task, the kind of yield, the clock value, a sequence number) in a queue in the order of
- * the enables; each take of the scheduler thread consumes one record. A decision is classified by
- * the record of its take into exactly one {@link Kind}. Every completion of a task's future by a
- * decision, by the iteration reset or by a termination marks the future with its cause before it
- * completes it; the wait that returns from that future reads the mark and is counted under that
- * cause. A wait ended by the reset stops its thread's clock for good: the thread is off the
- * progress path, and only its later runtime entries are stamped (the off-path row).
+ * <p><b>Decisions and waits.</b> Every call of a scheduler site leaves a record (the yielding
+ * task, the kind of yield, a sequence number) when its scheduling step begins, under the scheduler
+ * lock; the step's decision is classified by that record into exactly one {@link Kind}. A step that
+ * the site skips leaves no record and is counted by the reason it was skipped. Counters of the
+ * scheduler thread (its takes and wake-ups, the enables of it) have no source and stay 0. Every
+ * completion of a task's future by a decision, by the iteration reset or by a termination marks the future with its
+ * cause before it completes it; the wait that returns from that future reads the mark and is counted under that cause.
+ * A wait ended by the reset stops its thread's clock for good: the thread is off the progress path, and only its later
+ * runtime entries are stamped (the off-path row).
  */
 public final class RegionProfiler {
 
@@ -121,7 +123,10 @@ public final class RegionProfiler {
         PROG("R-prog"),
         /** Rendering and logging that is built whatever the log level. */
         DIAG("R-diag"),
-        /** Hand-off: from a task enabling the scheduler thread to that thread running. */
+        /**
+         * Hand-off from an enable of a scheduler thread to that thread running. Stays 0: the scheduling step runs on
+         * the thread that calls a scheduler site, so there is no scheduler thread to enable and no such hand-off.
+         */
         HANDOFF_YIELD("R-handoff:yield"),
         /** Hand-off: from a {@link Kind#D_SAME} decision to the chosen task running. */
         HANDOFF_SAME("R-handoff:resume-same"),
@@ -139,11 +144,11 @@ public final class RegionProfiler {
         STRAT_INIT("R-strat:init"),
         /** The strategy's {@code updateEvent}, called by the scheduler. */
         STRAT_EVENT("R-strat:event"),
-        /** The strategy's {@code nextTask}, called by the scheduler thread. */
+        /** The strategy's {@code nextTask}, called by a scheduling step. */
         STRAT_NEXT("R-strat:next"),
         /** The strategy's {@code resetIteration}, called by the scheduler. */
         STRAT_RESET("R-strat:reset"),
-        /** The scheduler thread's sleep between two tries of {@code nextTask}. */
+        /** A scheduling step's sleep between two tries of {@code nextTask}. */
         SCHED_SLEEP("R-sched:sleep"),
         /** Reset: {@code Generation.advance}. */
         RESET_ADVANCE("R-reset:advance"),
@@ -273,17 +278,23 @@ public final class RegionProfiler {
         START_UNPAIRED,
         /** First runtime entries of new threads with no thread start pending. */
         CHILD_UNPAIRED,
-        /** Times a task enabled the scheduler thread. */
+        /**
+         * Enables of a scheduler thread. Reads 0: the scheduling step runs on the thread that calls a scheduler site,
+         * so there is no scheduler thread to enable (see {@link #SITE_CALLS}).
+         */
         ENABLES,
-        /** Takes of the scheduler thread other than the shut-down take. */
+        /**
+         * Wake-ups of a scheduler thread. Reads 0: the scheduling step runs on the thread that calls a scheduler site,
+         * so there is no scheduler thread to wake (see {@link #STEPS}).
+         */
         SCHED_WAKEUPS,
         /** Scheduling decisions (counted at the decision, not as the sum of the kinds). */
         DECISIONS,
-        /** Decisions that chose the task that last enabled the scheduler thread (the old rule). */
+        /** Decisions that chose the task of the last step's site call (the yielding task; the old rule). */
         DECISIONS_SAME,
-        /** Decisions that chose another task than the last enabler (the old rule). */
+        /** Decisions that chose another task than that of the last step's site call (the old rule). */
         DECISIONS_CHANGE,
-        /** Scheduler wake-ups that found no task. */
+        /** Scheduling steps that ended without a decision ({@code nextTask} gave no choice in all its tries). */
         SCHED_IDLE,
         /** Waits of a task on its future (every wait that found a future). */
         PARKS,
@@ -307,31 +318,55 @@ public final class RegionProfiler {
         D_STOP,
         /** Decisions of kind {@link Kind#D_BLOCK}. */
         D_BLOCK,
-        /** {@code D_ITER} decisions that chose the task of their take's record. */
+        /** {@code D_ITER} decisions that chose the task of their step's record. */
         D_ITER_SELF,
-        /** {@code D_END} decisions that chose the task of their take's record. */
+        /** {@code D_END} decisions that chose the task of their step's record. */
         D_END_SELF,
-        /** {@code D_STOP} decisions that chose the task of their take's record. */
+        /** {@code D_STOP} decisions that chose the task of their step's record. */
         D_STOP_SELF,
-        /** {@code D_BLOCK} decisions that chose the task of their take's record. */
+        /** {@code D_BLOCK} decisions that chose the task of their step's record. */
         D_BLOCK_SELF,
-        /** Enables by a pausing yield of the current task. */
+        /**
+         * Enables of a scheduler thread by a pausing yield. Reads 0: the scheduling step runs on the thread that calls
+         * a scheduler site, so there is no scheduler thread (see {@link #SITE_CALLS_PAUSE}).
+         */
         ENABLES_PAUSE,
-        /** Enables by a yield that does not pause (the yielder ends). */
+        /**
+         * Enables of a scheduler thread by a yield that does not pause. Reads 0: the scheduling step runs on the thread
+         * that calls a scheduler site, so there is no scheduler thread (see {@link #SITE_CALLS_END}).
+         */
         ENABLES_END,
-        /** Enables by a new task's first yield. */
+        /**
+         * Enables of a scheduler thread by a new task's first yield. Reads 0: the scheduling step runs on the thread
+         * that calls a scheduler site, so there is no scheduler thread (see {@link #SITE_CALLS_FIRST}).
+         */
         ENABLES_FIRST,
-        /** Enables made while an earlier enable's record was not yet taken. */
+        /**
+         * Enables made while an earlier enable's record was not yet taken. Reads 0: there is no queue of records; a
+         * step takes its own site call's record under the scheduler lock.
+         */
         ENABLE_BACKLOG,
-        /** Takes of the scheduler thread that found its queue empty (an upper bound of wakes). */
+        /**
+         * Takes of a scheduler thread that found its queue empty. Reads 0: the scheduling step runs on the thread that
+         * calls a scheduler site, so there is no scheduler thread and no queue.
+         */
         SCHED_BLOCKED_TAKES,
-        /** Takes of the scheduler thread that found an item already queued. */
+        /**
+         * Takes of a scheduler thread that found an item already queued. Reads 0: the scheduling step runs on the
+         * thread that calls a scheduler site, so there is no scheduler thread and no queue.
+         */
         SCHED_READY_TAKES,
-        /** Takes that found no record of an enable. */
+        /** Takes that found no record of an enable. Reads 0: a step always has its own site call's record. */
         TAKES_WITHOUT_RECORD,
-        /** Takes that ended by an exception before a decision or an idle end. */
+        /**
+         * Takes of a scheduler thread that ended by an exception. Reads 0: the scheduling step runs on the thread that
+         * calls a scheduler site, so there is no scheduler thread (see {@link #STEPS_UNDECIDED}).
+         */
         TAKES_UNDECIDED,
-        /** Exits of the scheduler thread's loop by an exception. */
+        /**
+         * Exits of a scheduler thread's loop by an exception. Reads 0: the scheduling step runs on the thread that
+         * calls a scheduler site, so there is no scheduler thread and no loop (see {@link #STEPS_THREW}).
+         */
         SCHED_LOOP_EXITS,
         /** Decisions after which the decision's own completion of a future returned true. */
         DECISION_RELEASES,
@@ -366,20 +401,20 @@ public final class RegionProfiler {
         /** Waits that found no future of their task (nothing to wait on). */
         WAITS_NO_FUTURE,
         /**
-         * Those of {@link #WAITS_NO_FUTURE} after an enable of the waiter not yet ended by a wait: the
-         * reset removed the future between the yield and the wait.
+         * Those of {@link #WAITS_NO_FUTURE} after a site call of the waiter not yet ended by a wait:
+         * the reset removed the future between the yield and the wait.
          */
         WAITS_NO_FUTURE_AFTER_ENABLE,
-        /** Decisions whose take's record is not the last enable before the decision. */
+        /** Decisions whose step's record is not the last record before the decision. */
         DECISIONS_INTERFERED,
-        /** Decisions whose take's record names no yielding task ({@code D_ITER} by precedence). */
+        /** Decisions whose step's record names no yielding task ({@code D_ITER} by precedence). */
         DECISIONS_NULL_RECORD,
         /**
-         * Decision-ended waits of a task whose pausing yield's enable was the last enable before
-         * the decision (the waiter's side of the same-task count).
+         * Decision-ended waits of a task whose pausing yield's site call was the last site call
+         * before the decision (the waiter's side of the same-task count).
          */
         WAITS_SAME,
-        /** Decision-ended waits of a new task whose first yield's enable was the last before the decision. */
+        /** Decision-ended waits of a new task whose first yield's site call was the last before the decision. */
         WAITS_FIRST_SELF,
         /** Decision-ended waits whose decision chose the task of a pausing record it took. */
         WAITS_MARK_SELF_PAUSE,
@@ -393,7 +428,7 @@ public final class RegionProfiler {
         RESUMES_EXCEPTIONAL,
         /** Decision-cause completions that returned true outside an open decision. */
         RELEASES_OUTSIDE_DECISION,
-        /** Decisions "same" by the old rule (last enabler) that did not choose their record's task. */
+        /** Decisions "same" by the old rule (last site call) that did not choose their record's task. */
         SAME_RULE_OLD_ONLY,
         /** Decisions that chose their record's task but were not "same" by the old rule. */
         SAME_RULE_RECORD_ONLY,
@@ -420,13 +455,29 @@ public final class RegionProfiler {
         /** Nanoseconds of the second hand-off half of decisions that were "change" by the old rule. */
         HANDOFF_OLD_CHANGE_NS,
         /** Second hand-off halves of decisions that were "change" by the old rule. */
-        HANDOFF_OLD_CHANGE_N
+        HANDOFF_OLD_CHANGE_N,
+        /** Calls of a scheduler site that reached the scheduling step's checks. */
+        SITE_CALLS,
+        /** Site calls by a pausing yield of the current task. */
+        SITE_CALLS_PAUSE,
+        /** Site calls by a yield that does not pause (the yielder ends). */
+        SITE_CALLS_END,
+        /** Site calls by a new task's first yield. */
+        SITE_CALLS_FIRST,
+        /** Scheduling steps begun (after the checks, under the scheduler lock). */
+        STEPS,
+        /** Site calls whose step was skipped (per reason in the kind table). */
+        STEP_SKIPS,
+        /** Steps that ended by an exception (kind table: failure, leftover exit). */
+        STEPS_THREW,
+        /** Of those, steps that ended before a decision or an idle end (per record type). */
+        STEPS_UNDECIDED
     }
 
     /**
      * The kind of a scheduling decision. A decision takes the first kind that applies, in the order
      * {@code D_BLOCK}, {@code D_STOP}, {@code D_ITER}, {@code D_FIRST_*}, {@code D_END}, then
-     * {@code D_SAME}/{@code D_CHANGE}, by the record of the enable its take consumed.
+     * {@code D_SAME}/{@code D_CHANGE}, by the record of its step.
      */
     public enum Kind {
         /** After a pausing yield of a task, the decision chooses that task. */
@@ -439,9 +490,9 @@ public final class RegionProfiler {
         D_FIRST_SELF(Counter.D_FIRST_SELF, Region.HANDOFF_FIRST_SELF),
         /** After a new task's first yield, the decision chooses another task. */
         D_FIRST_OTHER(Counter.D_FIRST_OTHER, Region.HANDOFF_FIRST_OTHER),
-        /** The first decision of an iteration, or a decision whose take found no record. */
+        /** The first decision of an iteration, or a decision whose step has no record. */
         D_ITER(Counter.D_ITER, Region.HANDOFF_OTHER),
-        /** A stop taken by the scheduler loop in stop-all mode. */
+        /** A stop taken by a scheduling step in stop-all mode. */
         D_STOP(Counter.D_STOP, Region.HANDOFF_OTHER),
         /** A block-execution choice, with the stop it takes at once. */
         D_BLOCK(Counter.D_BLOCK, Region.HANDOFF_OTHER);
@@ -470,10 +521,23 @@ public final class RegionProfiler {
 
     /** Decision path: a choice that is neither a stop nor a block-execution choice. */
     static final int PATH_CHOICE = 0;
-    /** Decision path: a stop taken by the loop in stop-all mode. */
+    /** Decision path: a stop taken by a scheduling step in stop-all mode. */
     static final int PATH_STOP = 1;
     /** Decision path: the stop of a block-execution choice. */
     static final int PATH_BLOCK = 2;
+
+    /** Skip reason: the calling thread already runs a step. */
+    public static final int SKIP_REENTRY = 0;
+    /** Skip reason: the calling thread had a pending interrupt. */
+    public static final int SKIP_INTERRUPT = 1;
+    /** Skip reason: the calling thread is left over from an earlier iteration or check. */
+    public static final int SKIP_LEFTOVER = 2;
+    /** Skip reason: the scheduler was shut down. */
+    public static final int SKIP_SHUTDOWN = 3;
+    /** Skip reason: an earlier step failed. */
+    public static final int SKIP_FAILED = 4;
+    /** Names of the skip reasons. */
+    private static final String[] SKIP_NAMES = {"reentry", "interrupt", "leftover", "shutdown", "failed"};
 
     /** Completion cause: a decision. */
     public static final int CAUSE_DECISION = 1;
@@ -485,7 +549,7 @@ public final class RegionProfiler {
     static final long MARK_SELF_PAUSE = 4;
     /** Mark flag: the decision chose the task of a first-yield record. */
     static final long MARK_SELF_FIRST = 8;
-    /** Mark: the bits below the enable sequence number at the decision. */
+    /** Mark: the bits below the site-call sequence number at the decision. */
     static final int MARK_SHIFT = 4;
 
     /** The kind tables: counters split by an enum ordinal of the strategy. */
@@ -524,7 +588,7 @@ public final class RegionProfiler {
     private static final LongAdder OFFPATH_NS = ON ? new LongAdder() : null;
     /** {@link #OFFPATH_NS} at the cut. */
     private static long offpathCut;
-    /** Enables of the scheduler thread by threads off the progress path (no record queued). */
+    /** Site calls by threads off the progress path (no record). */
     private static final LongAdder OFFPATH_ENABLES = ON ? new LongAdder() : null;
     /** Futures completed by threads off the progress path (their marks are kept, not counted). */
     private static final LongAdder OFFPATH_COMPLETIONS = ON ? new LongAdder() : null;
@@ -546,6 +610,9 @@ public final class RegionProfiler {
             KIND_NAMES[Counter.DECISION_NOT_RELEASED.ordinal()] = names;
             KIND_NAMES[Counter.DECISION_THREW.ordinal()] = names;
             KIND_NAMES[Counter.TAKES_UNDECIDED.ordinal()] = Y_NAMES;
+            KIND_NAMES[Counter.STEPS_UNDECIDED.ordinal()] = Y_NAMES;
+            KIND_NAMES[Counter.STEP_SKIPS.ordinal()] = SKIP_NAMES;
+            KIND_NAMES[Counter.STEPS_THREW.ordinal()] = new String[] {"failure", "leftover"};
             KIND_NAMES[Counter.SCHED_IDLE.ordinal()] = Y_NAMES;
             KIND_NAMES[Counter.WAITS_SEQ_ONLY.ordinal()] = Y_NAMES;
             KIND_NAMES[Counter.WAITS_RECORD_ONLY.ordinal()] = Y_NAMES;
@@ -603,25 +670,31 @@ public final class RegionProfiler {
         boolean fresh;
         /** Whether the thread has armed a thread start and not yet parked. */
         boolean startParent;
-        /** Scheduler thread: the record consumed by its current take, or {@code null}. */
+        /** Whether a site call of the thread waits for its step to begin or to be skipped. */
+        boolean sitePending;
+        /** The yielding task of that site call, or {@code null}. */
+        Long siteTask;
+        /** The record type of that site call. */
+        int siteType;
+        /** The record of the thread's current step, or {@code null}. */
         Handoff.Record taken;
-        /** Scheduler thread: whether a take is open (no decision and no idle end yet). */
+        /** Whether a step is open (no decision, idle end or exception yet). */
         boolean takeOpen;
-        /** Scheduler thread: whether the next stop is the stop of a block-execution choice. */
+        /** Whether the next stop is the stop of a block-execution choice. */
         boolean blockPath;
-        /** Scheduler thread: the mark of its last decision, 0 when no decision is open. */
+        /** The mark of the thread's last decision, 0 when no decision is open. */
         long decisionCode;
-        /** Scheduler thread: whether the open decision has completed a future. */
+        /** Whether the open decision has completed a future. */
         boolean decisionReleased;
-        /** Scheduler thread: the open decision's entry of the decision table. */
+        /** The open decision's entry of the decision table. */
         int decisionIndex;
         /** Whether the thread's current wait found its future not complete. */
         boolean waitBlocked;
         /** Whether the thread is inside a wait on its future. */
         boolean waitOpen;
-        /** Sequence number of the thread's last pausing or first-yield enable, or -1. */
+        /** Sequence number of the thread's last pausing or first-yield site call, or -1. */
         long waitSeq = -1;
-        /** Record type of that enable. */
+        /** Record type of that site call. */
         int waitType;
         /** Start of the open first-start window, or {@link #NONE}. */
         long winStart = NONE;
@@ -786,6 +859,9 @@ public final class RegionProfiler {
             mode = MODE_UNTIL_RESUME;
             fresh = true;
             startParent = false;
+            sitePending = false;
+            siteTask = null;
+            siteType = Y_NONE;
             taken = null;
             takeOpen = false;
             blockPath = false;
@@ -886,37 +962,32 @@ public final class RegionProfiler {
     }
 
     /**
-     * The hand-off stamps and the decision classifier. Every enable of the scheduler thread adds a
-     * record to {@link #records} before its item goes into the scheduler's queue, so the records
-     * are in the order of the queue's items; every take other than the shut-down take consumes one.
-     * The decision of a take is classified by that record. The decision's stamp is published
-     * through volatile fields and consumed by the wait that the decision ends.
+     * The hand-off stamps and the decision classifier. Every site call notes its yielding task and
+     * record type on the calling thread; when the call's scheduling step begins, under the
+     * scheduler lock, the step takes a record of it with the next sequence number, and the step's
+     * decision is classified by that record. The decision's stamp is published through volatile
+     * fields and consumed by the wait that the decision ends.
      */
     static final class Handoff {
-        /** One enable of the scheduler thread. */
+        /** One site call whose step began. */
         static final class Record {
             /** The yielding task, or {@code null}. */
             final Long task;
             /** The record type ({@link #Y_PAUSE}, {@link #Y_END} or {@link #Y_FIRST}). */
             final int type;
-            /** Clock value of the enable. */
-            final long stamp;
-            /** Sequence number of the enable. */
+            /** Sequence number of the step. */
             final long seq;
 
-            Record(Long task, int type, long stamp, long seq) {
+            Record(Long task, int type, long seq) {
                 this.task = task;
                 this.type = type;
-                this.stamp = stamp;
                 this.seq = seq;
             }
         }
 
-        /** Records of enables not yet taken, in the order of the enables. */
-        final ConcurrentLinkedQueue<Record> records = new ConcurrentLinkedQueue<>();
-        /** Number of enables so far. */
+        /** Number of records so far. */
         final AtomicLong seq = new AtomicLong();
-        /** Task that last enabled the scheduler thread, or {@code null} (the old "same" rule). */
+        /** Task of the last record, or {@code null} (the old "same" rule). */
         volatile Long yieldTask;
         /** Whether the next decision is the first of an iteration. */
         volatile boolean iterFirst;
@@ -927,78 +998,77 @@ public final class RegionProfiler {
         /** Whether that decision was "same" by the old rule. */
         volatile boolean decisionOldSame;
 
-        /** Forgets the stamps and the records. */
+        /** Forgets the stamps. */
         void reset() {
-            records.clear();
             yieldTask = null;
             iterFirst = false;
             decisionStamp = NONE;
         }
 
         /**
-         * A task enables the scheduler thread: its clock stops, the first half starts, and the
-         * enable's record is queued.
+         * A thread calls a scheduler site: the call is counted, and its yielding task and record
+         * type are noted for its step. The thread's clock keeps running.
          *
-         * @param s the task's state
+         * @param s the thread's state
          * @param task the yielding task, or {@code null}
          * @param type the record type
-         * @param now the clock value
          */
-        void enabled(ThreadState s, Long task, int type, long now) {
-            s.stop(now);
-            s.add(Counter.ENABLES.ordinal(), 1);
-            s.add(type == Y_PAUSE ? Counter.ENABLES_PAUSE.ordinal()
-                    : type == Y_END ? Counter.ENABLES_END.ordinal()
-                    : Counter.ENABLES_FIRST.ordinal(), 1);
-            if (!records.isEmpty()) {
-                s.add(Counter.ENABLE_BACKLOG.ordinal(), 1);
-            }
-            long e;
-            // One lock for the sequence number, the last enabler and the queue order, so that the
-            // record of the last enable is the last record and names the last enabler.
-            synchronized (this) {
-                e = seq.incrementAndGet();
-                yieldTask = task;
-                records.add(new Record(task, type, now, e));
-            }
-            if (type == Y_PAUSE || type == Y_FIRST) {
-                s.waitSeq = e;
-                s.waitType = type;
-            }
+        void site(ThreadState s, Long task, int type) {
+            s.add(Counter.SITE_CALLS.ordinal(), 1);
+            s.add(type == Y_PAUSE ? Counter.SITE_CALLS_PAUSE.ordinal()
+                    : type == Y_END ? Counter.SITE_CALLS_END.ordinal()
+                    : Counter.SITE_CALLS_FIRST.ordinal(), 1);
+            s.sitePending = true;
+            s.siteTask = task;
+            s.siteType = type;
         }
 
         /**
-         * The scheduler thread's take returned an enable: the take's record is consumed, the
-         * first half is charged to the scheduler thread, and its clock starts with the scheduling
-         * region as its residual.
+         * The step of the thread's site call is skipped: counted by its reason; no record.
          *
-         * @param s the scheduler thread's state
-         * @param emptyBefore whether the queue was empty before the take
-         * @param now the clock value
+         * @param s the thread's state
+         * @param reason the skip reason
          */
-        void woke(ThreadState s, boolean emptyBefore, long now) {
-            s.residual = Region.SCHED.ordinal();
-            s.mode = MODE_PROG;
-            s.fresh = false;
-            Record r = records.poll();
-            if (r != null) {
-                s.self[Region.HANDOFF_YIELD.ordinal()] += now - r.stamp;
-                s.entries[Region.HANDOFF_YIELD.ordinal()]++;
-            } else {
-                s.add(Counter.TAKES_WITHOUT_RECORD.ordinal(), 1);
+        void skipped(ThreadState s, int reason) {
+            s.add(Counter.STEP_SKIPS.ordinal(), 1);
+            s.addKind(Counter.STEP_SKIPS.ordinal(), reason, 1);
+            s.sitePending = false;
+            s.siteTask = null;
+        }
+
+        /**
+         * The step of the thread's site call begins, under the scheduler lock: the call's record
+         * is taken with the next sequence number, and a pausing or first-yield record is the
+         * thread's own for its next wait.
+         *
+         * @param s the thread's state
+         */
+        void stepBegin(ThreadState s) {
+            s.add(Counter.STEPS.ordinal(), 1);
+            Record r = null;
+            if (s.sitePending) {
+                long e;
+                // One lock for the sequence number and the last yielding task.
+                synchronized (this) {
+                    e = seq.incrementAndGet();
+                    yieldTask = s.siteTask;
+                }
+                r = new Record(s.siteTask, s.siteType, e);
+                if (s.siteType == Y_PAUSE || s.siteType == Y_FIRST) {
+                    s.waitSeq = e;
+                    s.waitType = s.siteType;
+                }
+                s.sitePending = false;
+                s.siteTask = null;
             }
             s.taken = r;
             s.takeOpen = true;
             s.blockPath = false;
             s.decisionCode = 0;
-            s.add(Counter.SCHED_WAKEUPS.ordinal(), 1);
-            s.add(emptyBefore ? Counter.SCHED_BLOCKED_TAKES.ordinal()
-                    : Counter.SCHED_READY_TAKES.ordinal(), 1);
-            s.start(now);
         }
 
         /**
-         * Classifies a decision by the record of its take and the precedence of the kinds.
+         * Classifies a decision by the record of its step and the precedence of the kinds.
          *
          * @param r the record, or {@code null}
          * @param path the decision path
@@ -1027,10 +1097,10 @@ public final class RegionProfiler {
         }
 
         /**
-         * The scheduler decides: its clock stops, the decision is counted and classified, and the
-         * second half starts.
+         * A step decides: the deciding thread's clock stops, the decision is counted and
+         * classified, and the second half starts.
          *
-         * @param s the scheduler thread's state
+         * @param s the deciding thread's state
          * @param task the chosen task
          * @param path the decision path
          * @param now the clock value
@@ -1471,48 +1541,47 @@ public final class RegionProfiler {
     }
 
     /**
-     * Marks an enable of the scheduler thread by a pausing yield of the current task: stops the
-     * task's clock, starts the first half of a hand-off and queues the enable's record. Call it
-     * just before the enable.
+     * Marks a call of a scheduler site by a pausing yield of the current task. Call it just before
+     * the site's step and its checks.
      *
      * @param task the yielding task, or {@code null} if none is known
      */
-    public static void handoffPause(Long task) {
-        handoff(task, Y_PAUSE);
+    public static void sitePause(Long task) {
+        site(task, Y_PAUSE);
     }
 
     /**
-     * Marks an enable of the scheduler thread by a yield that does not pause the caller.
+     * Marks a call of a scheduler site by a yield that does not pause the caller.
      *
      * @param task the yielding task, or {@code null} if none is known
      */
-    public static void handoffEnd(Long task) {
-        handoff(task, Y_END);
+    public static void siteEnd(Long task) {
+        site(task, Y_END);
     }
 
     /**
-     * Marks an enable of the scheduler thread by a new task's first yield.
+     * Marks a call of a scheduler site by a new task's first yield.
      *
      * @param task the new task
      */
-    public static void handoffFirst(Long task) {
-        handoff(task, Y_FIRST);
+    public static void siteFirst(Long task) {
+        site(task, Y_FIRST);
     }
 
     /**
-     * Marks an enable of the scheduler thread.
+     * Marks a call of a scheduler site.
      *
      * @param task the yielding task, or {@code null}
      * @param type the record type
      */
-    private static void handoff(Long task, int type) {
+    private static void site(Long task, int type) {
         if (!ON) {
             return;
         }
         try {
             ThreadState s = state();
             if (s != null) {
-                HANDOFF.enabled(s, task, type, System.nanoTime());
+                HANDOFF.site(s, task, type);
             } else {
                 OFFPATH_ENABLES.increment();
             }
@@ -1522,20 +1591,34 @@ public final class RegionProfiler {
     }
 
     /**
-     * Marks a take of the scheduler thread that returned an enable (not the shut-down take):
-     * consumes the take's record, charges the first half of the hand-off and starts the scheduler
-     * thread's clock with the scheduling region as its residual.
+     * Marks that the step of the current thread's site call is skipped.
      *
-     * @param emptyBefore whether the scheduler's queue was empty just before the take
+     * @param reason {@link #SKIP_REENTRY}, {@link #SKIP_INTERRUPT}, {@link #SKIP_LEFTOVER}, {@link
+     *     #SKIP_SHUTDOWN} or {@link #SKIP_FAILED}
      */
-    public static void schedulerWoke(boolean emptyBefore) {
+    public static void stepSkipped(int reason) {
         if (!ON) {
             return;
         }
         try {
             ThreadState s = state();
             if (s != null) {
-                HANDOFF.woke(s, emptyBefore, System.nanoTime());
+                HANDOFF.skipped(s, reason);
+            }
+        } catch (RuntimeException e) {
+            failed(e);
+        }
+    }
+
+    /** Marks the begin of the scheduling step of the current thread's site call, under the lock. */
+    public static void stepBegin() {
+        if (!ON) {
+            return;
+        }
+        try {
+            ThreadState s = state();
+            if (s != null) {
+                HANDOFF.stepBegin(s);
             }
         } catch (RuntimeException e) {
             failed(e);
@@ -1543,7 +1626,7 @@ public final class RegionProfiler {
     }
 
     /**
-     * Marks a scheduling decision on the scheduler thread that is not a stop: stops its clock,
+     * Marks a scheduling decision of a step that is not a stop: stops the deciding thread's clock,
      * classifies the decision and starts the second half of a hand-off.
      *
      * @param task the chosen task
@@ -1563,8 +1646,8 @@ public final class RegionProfiler {
     }
 
     /**
-     * Marks, on the scheduler thread, that the choice about to be applied is a block-execution
-     * choice: the stop it takes at once is part of that decision.
+     * Marks, in a step, that the choice about to be applied is a block-execution choice: the stop
+     * it takes at once is part of that decision.
      */
     public static void blockChoice() {
         if (!ON) {
@@ -1581,8 +1664,8 @@ public final class RegionProfiler {
     }
 
     /**
-     * Marks the decision of a stop on the scheduler thread: the stop of a block-execution choice
-     * if {@link #blockChoice()} was called in this take, else a stop of the loop in stop-all mode.
+     * Marks the decision of a stop in a step: the stop of a block-execution choice if {@link
+     * #blockChoice()} was called in this step, else a stop of the step's stop-all branch.
      *
      * @param task the task to be stopped
      */
@@ -1623,20 +1706,24 @@ public final class RegionProfiler {
     }
 
     /**
-     * Marks the exit of the scheduler thread's loop by an exception: an open take without a
-     * decision, and an open decision without a completion, are counted.
+     * Marks the end of a step by an exception: an open step without a decision, and an open
+     * decision without a completion, are counted. The thread's clock is not changed.
+     *
+     * @param leftover whether the exception is the exit of a thread left over from an earlier
+     *     iteration or check (not a failure of the scheduler)
      */
-    public static void schedulerLoopExit() {
+    public static void stepThrew(boolean leftover) {
         if (!ON) {
             return;
         }
         try {
             ThreadState s = state();
             if (s != null) {
-                s.add(Counter.SCHED_LOOP_EXITS.ordinal(), 1);
+                s.add(Counter.STEPS_THREW.ordinal(), 1);
+                s.addKind(Counter.STEPS_THREW.ordinal(), leftover ? 1 : 0, 1);
                 if (s.takeOpen) {
-                    s.add(Counter.TAKES_UNDECIDED.ordinal(), 1);
-                    s.addKind(Counter.TAKES_UNDECIDED.ordinal(),
+                    s.add(Counter.STEPS_UNDECIDED.ordinal(), 1);
+                    s.addKind(Counter.STEPS_UNDECIDED.ordinal(),
                             s.taken == null ? Y_NONE : s.taken.type, 1);
                     s.takeOpen = false;
                     s.taken = null;
@@ -1648,22 +1735,23 @@ public final class RegionProfiler {
                     }
                     s.decisionCode = 0;
                 }
-                s.stop(System.nanoTime());
             }
         } catch (RuntimeException e) {
             failed(e);
         }
     }
 
-    /** Marks a scheduler wake-up that ended without a decision: stops the scheduler's clock. */
-    public static void schedulerIdle() {
+    /**
+     * Marks a step that ended without a decision ({@code nextTask} gave no choice in all its
+     * tries). The thread's clock is not changed.
+     */
+    public static void stepIdle() {
         if (!ON) {
             return;
         }
         try {
             ThreadState s = state();
             if (s != null) {
-                s.stop(System.nanoTime());
                 s.add(Counter.SCHED_IDLE.ordinal(), 1);
                 s.addKind(Counter.SCHED_IDLE.ordinal(), s.taken == null ? Y_NONE : s.taken.type, 1);
                 s.takeOpen = false;
@@ -2241,13 +2329,6 @@ public final class RegionProfiler {
             lines.add(row("meta", "marks_left_reset", left[CAUSE_RESET], left[CAUSE_RESET]));
             lines.add(row("meta", "marks_left_terminate", left[CAUSE_TERMINATE],
                     left[CAUSE_TERMINATE]));
-            long[] pend = new long[4];
-            for (Handoff.Record rec : HANDOFF.records) {
-                pend[rec.type]++;
-            }
-            for (int y = 1; y < 4; y++) {
-                lines.add(row("meta", "records_pending_" + Y_NAMES[y], pend[y], pend[y]));
-            }
             long dp = HANDOFF.decisionStamp != NONE ? 1 : 0;
             lines.add(row("meta", "decision_stamp_pending", dp, dp));
             long oe = OFFPATH_ENABLES.sum();
@@ -2255,16 +2336,19 @@ public final class RegionProfiler {
             long oc = OFFPATH_COMPLETIONS.sum();
             lines.add(row("meta", "offpath_completions", oc, oc));
             long open = 0;
-            long takes = 0;
+            long steps = 0;
+            long sites = 0;
             long waits = 0;
             for (ThreadState st : POOL.all) {
                 open += st.decisionCode != 0 ? 1 : 0;
-                takes += st.takeOpen ? 1 : 0;
+                steps += st.takeOpen ? 1 : 0;
+                sites += st.sitePending ? 1 : 0;
                 waits += st.waitOpen ? 1 : 0;
             }
             lines.add(row("meta", "waits_open", waits, waits));
             lines.add(row("meta", "decisions_open", open, open));
-            lines.add(row("meta", "takes_open", takes, takes));
+            lines.add(row("meta", "steps_open", steps, steps));
+            lines.add(row("meta", "sites_open", sites, sites));
         });
         guarded(lines, () -> {
             long[] jvmEnd = jvmTotals();

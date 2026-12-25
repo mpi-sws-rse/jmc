@@ -28,7 +28,7 @@ public class JmcRuntimeConfiguration {
     private String reportPath;
 
     /**
-     * Number of times the scheduler thread retries {@code strategy.nextTask()} before giving up when
+     * Number of times a scheduling step retries {@code strategy.nextTask()} before giving up when
      * no task is runnable yet.
      */
     private int schedulerTries = 10;

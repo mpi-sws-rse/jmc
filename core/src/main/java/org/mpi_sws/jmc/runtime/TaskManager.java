@@ -13,7 +13,7 @@ import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.LongConsumer;
 
 /**
- * Owns all per-task state used by the runtime (except the scheduler thread itself).
+ * Owns all per-task state used by the runtime.
  *
  * <p>A <em>task</em> is any concurrent computation managed by JMC (a thread, a future, an executor
  * task, ...). For each task this class tracks its {@link TaskState} and, while the task is paused,

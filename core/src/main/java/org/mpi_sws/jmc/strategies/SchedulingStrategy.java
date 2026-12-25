@@ -17,8 +17,9 @@ import org.mpi_sws.jmc.runtime.scheduling.SchedulingChoice;
  *
  * <p>Because JMC serializes execution, a strategy is never entered concurrently: {@link
  * SchedulingStrategy#updateEvent} runs on the single currently-running task, while {@link
- * SchedulingStrategy#nextTask} runs on the scheduler thread while all program tasks are paused. The
- * two therefore alternate rather than overlap.
+ * SchedulingStrategy#nextTask} runs, under the scheduler's lock, on the program thread that calls a
+ * scheduler site, while every other program task is paused. The two therefore alternate rather than
+ * overlap.
  */
 public interface SchedulingStrategy {
     /**
@@ -44,7 +45,7 @@ public interface SchedulingStrategy {
     /**
      * Returns the next scheduling choice to apply.
      *
-     * <p>May return {@code null} if no task is runnable yet; the scheduler thread retries in that
+     * <p>May return {@code null} if no task is runnable yet; the scheduling step retries in that
      * case.
      *
      * @return the next {@link SchedulingChoice}, or {@code null} if none is available
