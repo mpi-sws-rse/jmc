@@ -10,6 +10,8 @@ import org.mpi_sws.jmc.strategies.SchedulingStrategy;
 
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.ReentrantLock;
 
 /**
  * The scheduler is responsible for managing the execution of threads.
@@ -48,6 +50,12 @@ public class Scheduler {
      * The scheduler thread instance.
      */
     private final SchedulerThread schedulerThread;
+
+    /** Held by the scheduler thread for the length of a scheduling step. */
+    private final ReentrantLock stepLock = new ReentrantLock();
+
+    /** How many calls of {@link #awaitStep(long)} ran out. One thread at a time ends an iteration. */
+    private long expiredStepWaits = 0;
 
     /** Whether the scheduler is currently unwinding all tasks to end the execution. */
     private boolean stopAllMode = false;
@@ -223,13 +231,15 @@ public class Scheduler {
     public CompletableFuture<?> yield() throws TaskAlreadyPaused {
         if (!isInStopAllMode()) {
             CompletableFuture<?> future;
+            // Read before the leftover check that pausing makes; see SchedulerThread.enable.
+            long generation = Generation.current();
             synchronized (currentTaskLock) {
                 future = taskManager.pause(currentTask);
                 currentTask = null;
             }
             // Release the scheduler thread
             LOGGER.debug("Enabling scheduler thread.");
-            schedulerThread.enable();
+            schedulerThread.enable(generation);
             return future;
         }
         return null;
@@ -240,14 +250,19 @@ public class Scheduler {
      *
      * <p>Clears the current task and enables the scheduler thread, but does not create a pausing
      * future for the caller. Used when the caller must not block (e.g. {@code JmcRuntime.join}).
+     *
+     * @throws LeftoverThreadExit if the calling thread is left over
      */
     public void yieldWithoutPausing() {
+        // Read before the leftover check; see SchedulerThread.enable.
+        long generation = Generation.current();
+        Generation.exitIfLeftover();
         synchronized (currentTaskLock) {
             currentTask = null;
         }
         // Release the scheduler thread
         LOGGER.debug("Enabling scheduler thread.");
-        schedulerThread.enable();
+        schedulerThread.enable(generation);
     }
 
     /**
@@ -261,16 +276,83 @@ public class Scheduler {
      */
     public CompletableFuture<?> yield(Long taskId) throws TaskAlreadyPaused {
         if (!isInStopAllMode()) {
+            // Read before the leftover check that pausing makes; see SchedulerThread.enable.
+            long generation = Generation.current();
             CompletableFuture<?> future = taskManager.pause(taskId);
             synchronized (currentTaskLock) {
                 currentTask = null;
             }
             // Release the scheduler thread
             LOGGER.debug("Enabling scheduler thread.");
-            schedulerThread.enable();
+            schedulerThread.enable(generation);
             return future;
         }
         return null;
+    }
+
+    /**
+     * Waits until the scheduling step in progress, if there is one, has ended, for at most the
+     * given time. Called at the end of an iteration, after the {@link Generation} has moved on and
+     * before the strategy is reset. A step that was asked for before the generation moved and has
+     * not begun is skipped, so if the wait does not run out, no step that a thread of the ended
+     * iteration asked for uses the strategy or the task manager from then on.
+     *
+     * <p>Two cases are not covered. A thread that carries no generation is never left over: a step
+     * it asks for after the generation has moved counts as a step of the new iteration. In a check
+     * the only such thread is the one that ends the iteration, and it asks for its next step after
+     * the reset. If the calling thread itself runs a step (a strategy that ends the iteration from
+     * {@code nextTask}), the method returns {@code true} at once, since the thread cannot wait for
+     * itself. No strategy of JMC does that.
+     *
+     * <p>The wait is bounded because a step may be unable to end: a strategy may call program code
+     * that parks. A step that outlasts the wait asks the strategy at most once more and schedules a
+     * task only if its last look at the generation came before the move. So with a limit of 0, or
+     * if the step is delayed for the whole limit after that look, it can still use the strategy or
+     * schedule a task during or after the reset. An interrupt of the calling thread neither
+     * shortens nor extends the wait; the thread's interrupt flag is set when the method returns.
+     *
+     * @param limitMillis the longest time to wait, in milliseconds; 0 means no wait
+     * @return {@code false} if the wait ran out
+     */
+    public boolean awaitStep(long limitMillis) {
+        boolean interrupted = Thread.interrupted();
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(limitMillis);
+        try {
+            while (true) {
+                long left = deadline - System.nanoTime();
+                boolean locked;
+                if (left <= 0) {
+                    // the last attempt cannot be interrupted, so the loop ends here
+                    locked = stepLock.tryLock();
+                } else {
+                    try {
+                        locked = stepLock.tryLock(left, TimeUnit.NANOSECONDS);
+                    } catch (InterruptedException e) {
+                        interrupted = true;
+                        continue;
+                    }
+                }
+                if (locked) {
+                    stepLock.unlock();
+                    return true;
+                }
+                expiredStepWaits++;
+                return false;
+            }
+        } finally {
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    /**
+     * Returns how many calls of {@link #awaitStep(long)} ran out.
+     *
+     * @return the number of calls that returned {@code false}
+     */
+    public long expiredStepWaits() {
+        return expiredStepWaits;
     }
 
     /**
@@ -340,10 +422,13 @@ public class Scheduler {
         private final SchedulingStrategy strategy;
 
         /**
-         * A queue used to enable the scheduler thread. Adding a boolean value to the queue enables
-         * the scheduler to run one iteration, while adding a true value shuts down the scheduler.
+         * A queue used to enable the scheduler thread. Adding a generation enables the scheduler to
+         * run one step for that generation, while adding {@link #SHUTDOWN} shuts down the scheduler.
          */
-        private final LinkedBlockingQueue<Boolean> enablingQueue;
+        private final LinkedBlockingQueue<Long> enablingQueue;
+
+        /** The value of {@link #enablingQueue} that ends the scheduler thread; no generation. */
+        private static final Long SHUTDOWN = Long.MIN_VALUE;
 
         /** Number of times {@link SchedulingStrategy#nextTask()} is retried per scheduling step. */
         private final int schedulerTries;
@@ -372,11 +457,19 @@ public class Scheduler {
         }
 
         /**
-         * Enables the scheduler.
+         * Enables the scheduler to run one step. The step is skipped if the generation has moved on
+         * when the step begins.
+         *
+         * <p>The caller reads the generation before it checks that its thread is not left over. If
+         * the check passes and the thread carries a generation, it is the one that was read. If the
+         * iteration ends after the check and before the step begins, the step is skipped; if it
+         * ends during the step, the reset waits for the step.
+         *
+         * @param generation the generation the step is for
          */
-        public void enable() {
+        public void enable(long generation) {
             try {
-                enablingQueue.put(false);
+                enablingQueue.put(generation);
             } catch (InterruptedException e) {
                 LOGGER.error("Enabling the scheduler thread was interrupted: {}", e.getMessage());
             }
@@ -387,7 +480,7 @@ public class Scheduler {
          */
         public void shutdown() {
             try {
-                enablingQueue.put(true);
+                enablingQueue.put(SHUTDOWN);
             } catch (InterruptedException e) {
                 LOGGER.error(
                         "Shutting down the scheduler thread was interrupted: {}", e.getMessage());
@@ -401,7 +494,8 @@ public class Scheduler {
          * down). On each step it either advances "stop all" mode, or asks the strategy for the next
          * task (retrying up to {@link #schedulerTries} times with a sleep of {@link
          * #schedulerTrySleepTimeNanos}) and applies the resulting choice via {@link
-         * Scheduler#scheduleTask(SchedulingChoice)}. Any exception ends the loop.
+         * Scheduler#scheduleTask(SchedulingChoice)}. Any exception ends the loop. A step holds the
+         * step lock of the scheduler; it is skipped if its generation has ended.
          */
         @Override
         public void run() {
@@ -409,36 +503,23 @@ public class Scheduler {
             while (true) {
                 // Wait for the scheduler to be enabled
                 try {
-                    Boolean shutdown = enablingQueue.take();
-                    if (shutdown) {
+                    Long generation = enablingQueue.take();
+                    if (generation.equals(SHUTDOWN)) {
                         LOGGER.info("Shutting down scheduler thread.");
                         break;
                     }
                     LOGGER.debug("Scheduler thread enabled.");
-                    // Repeat until the task is not null. Error out after trying x times.
-                    // It is possible that the scheduler is enabled but no task is available.
-                    // The solution is to just wait for something to become available. and throw an
-                    // error otherwise.
-
-                    if (scheduler.isInStopAllMode()) {
-                        scheduler.doNextStop();
-                        continue;
-                    }
-
-                    SchedulingChoice<?> nextTask = null;
-                    for (int i = 0; i < schedulerTries; i++) {
-                        nextTask = strategy.nextTask();
-                        if (nextTask != null) {
-                            break;
+                    scheduler.stepLock.lock();
+                    try {
+                        // Checked under the lock: the end of an iteration moves the generation on
+                        // and then waits for the lock.
+                        if (generation != Generation.current()) {
+                            LOGGER.debug("Skipping a scheduling step of an ended iteration.");
+                            continue;
                         }
-                        if (schedulerTrySleepTimeNanos > 0) {
-                            Thread.sleep(schedulerTrySleepTimeNanos);
-                        }
-                    }
-                    if (nextTask != null) {
-                        scheduler.scheduleTask(nextTask);
-                    } else {
-                        LOGGER.error("No task to schedule.");
+                        step(generation);
+                    } finally {
+                        scheduler.stepLock.unlock();
                     }
                 } catch (Exception e) {
                     LOGGER.error("Scheduler thread threw an exception: {}", e.getMessage());
@@ -446,6 +527,48 @@ public class Scheduler {
                 }
             }
             LOGGER.info("Scheduler thread finished.");
+        }
+
+        /**
+         * Runs one scheduling step. It ends early if the generation moves on while it waits for the
+         * strategy or sleeps between two tries.
+         *
+         * @param generation the generation the step is for
+         * @throws InterruptedException if the sleep between two tries is interrupted
+         */
+        private void step(long generation) throws InterruptedException {
+            // Repeat until the task is not null. Error out after trying x times.
+            // It is possible that the scheduler is enabled but no task is available.
+            // The solution is to just wait for something to become available. and throw an
+            // error otherwise.
+
+            if (scheduler.isInStopAllMode()) {
+                scheduler.doNextStop();
+                return;
+            }
+
+            SchedulingChoice<?> nextTask = null;
+            for (int i = 0; i < schedulerTries; i++) {
+                nextTask = strategy.nextTask();
+                if (nextTask != null) {
+                    break;
+                }
+                if (schedulerTrySleepTimeNanos > 0) {
+                    Thread.sleep(schedulerTrySleepTimeNanos);
+                }
+                if (generation != Generation.current()) {
+                    break;
+                }
+            }
+            if (generation != Generation.current()) {
+                LOGGER.debug("The iteration of this scheduling step has ended.");
+                return;
+            }
+            if (nextTask != null) {
+                scheduler.scheduleTask(nextTask);
+            } else {
+                LOGGER.error("No task to schedule.");
+            }
         }
     }
 

@@ -71,7 +71,8 @@ public final class Generation {
     /**
      * How long the end of an iteration waits for deliveries in progress before it goes on without
      * them. Read from {@link #DELIVERY_WAIT_PROPERTY} when this class is loaded; 0 or less means
-     * no wait, more than {@link #MAX_DELIVERY_WAIT_MILLIS} means that value.
+     * no wait, more than {@link #MAX_DELIVERY_WAIT_MILLIS} means that value. The iteration reset uses
+     * the same limit a second time, for a scheduling step in progress.
      */
     private static volatile long deliveryWaitMillis =
             clampWait(Long.getLong(DELIVERY_WAIT_PROPERTY, DEFAULT_DELIVERY_WAIT_MILLIS));
