@@ -43,7 +43,8 @@ final class JmtExplorer {
     /** Thrown to end the exploration when a reported execution has an assertion failure. */
     static final class FailureReported extends RuntimeException {
         FailureReported(Throwable failure) {
-            super(failure.getMessage(), failure);
+            // Not the text of the failure, which can be code of the program.
+            super("a valid execution has a failure", failure);
         }
     }
 
