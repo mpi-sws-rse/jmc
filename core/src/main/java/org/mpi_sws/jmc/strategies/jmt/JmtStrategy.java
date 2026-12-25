@@ -505,44 +505,56 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
                 new Exception("the failure of the main thread that was not decided", undecided));
     }
 
-    /** The assertion failure in a failure that the reflective call of the test method wraps. */
-    private static Throwable assertionIn(Throwable failure) {
-        Throwable assertion = failure;
-        while (!(assertion instanceof AssertionError) && assertion.getCause() != null) {
-            assertion = assertion.getCause();
-        }
-        return assertion;
-    }
-
     /**
-     * A text for a failure that runs no code of the program. The text and the cause of a
-     * failure are methods a class can override, and a failure that holds other failures asks
-     * them for their texts; such code can read fields and take locks, which must not happen
-     * inside the strategy. Causes are therefore followed only through classes of the JDK, and
-     * the text is used only for the two classes named here, whose text is a stored string. Any
-     * other failure is named by its class; the failure itself is passed on with the error that
-     * names it.
+     * The failure inside the wrappers of a reflective call of the test method. The cause of a
+     * failure is a method a class can override; causes are therefore followed only through
+     * classes named {@code java.*}, which return a stored cause.
      */
-    private static String describe(Throwable failure) {
+    private static Throwable inner(Throwable failure) {
         Throwable inner = failure;
         while (!(inner instanceof AssertionError)
                 && inner.getClass().getName().startsWith("java.")
                 && inner.getCause() != null) {
             inner = inner.getCause();
         }
-        String name = inner.getClass().getName();
-        return inner.getClass() == AssertionError.class
-                        || name.equals("org.opentest4j.AssertionFailedError")
-                ? inner.toString()
-                : name + " (its text is not shown)";
+        return inner;
+    }
+
+    /**
+     * Whether the text of a failure is a stored string. The text of a failure of any other
+     * class can be code of the program: a class of the program overrides it, and a failure
+     * that holds other failures asks them for theirs. Such code can read fields and take locks,
+     * which must not happen inside the strategy.
+     */
+    private static boolean hasStoredText(Throwable failure) {
+        return failure.getClass() == AssertionError.class
+                || failure.getClass() == Deadlock.class
+                || failure.getClass().getName().equals("org.opentest4j.AssertionFailedError");
+    }
+
+    /**
+     * The message of a failure, without running code of the program: the message itself if it
+     * is a stored string, and the class of the failure otherwise. The failure itself is passed
+     * on with the error that names it.
+     */
+    private static String messageOf(Throwable failure) {
+        return hasStoredText(failure)
+                ? failure.getMessage()
+                : failure.getClass().getName() + " (its text is not shown)";
+    }
+
+    /** As {@link #messageOf(Throwable)}, with the class of the failure in every case. */
+    private static String describe(Throwable failure) {
+        Throwable inner = inner(failure);
+        return hasStoredText(inner) ? inner.toString() : messageOf(inner);
     }
 
     /** The message that ends the exploration with the failure of a valid execution. */
     private static Message endWith(Throwable failure) {
-        Throwable assertion = assertionIn(failure);
+        Throwable assertion = inner(failure);
         return assertion instanceof Deadlock
                 ? new Message(null, null, assertion.getMessage(), null)
-                : new Message(null, null, "Assertion error: " + assertion.getMessage(), failure);
+                : new Message(null, null, "Assertion error: " + messageOf(assertion), failure);
     }
 
     /** Called by the explorer thread: performs one run in the next iteration. */
