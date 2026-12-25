@@ -96,7 +96,7 @@ public final class LifecycleJvm {
         List<String> wrong = new ArrayList<>();
         for (LifecycleCase c : cases) {
             long limit = c.maxMs + c.limits.setup() + 60_000;
-            Child child = start(List.of(), c.linkage ? LifecycleLinkageMain.class : LifecycleChildMain.class,
+            Child child = start(c.jvmArgs, c.linkage ? LifecycleLinkageMain.class : LifecycleChildMain.class,
                     List.of(c.name), limit);
             List<String> differences = compare(c, child);
             System.out.println("LIFECYCLE " + c.name + " " + child.results() + " exit " + child.exit()

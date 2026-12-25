@@ -212,6 +212,20 @@ final class VerdictCases {
             MpProcess.assume(false);
             obs(BAD + "after-assume");
         })));
+        // assume(false) sends and receives nothing, so it has no model that could differ from that of the program
+        l.add(safe("normal/assume-false-after-calls").stuck().observes("before").init(one(() -> {
+            goodCalls();
+            obs("before");
+            MpProcess.assume(false);
+            obs(BAD + "after-assume");
+        })));
+        l.add(safe("normal/assume-false-before-calls-of-another").stuck().observes("calls-done").init(() -> {
+            proc("assumes", () -> MpProcess.assume(false));
+            proc("calls", () -> {
+                goodCalls();
+                obs("calls-done");
+            });
+        }));
         // a failure that the program catches itself is not a failure
         l.add(ok("caught-own-assertion", () -> {
             try {
@@ -675,7 +689,8 @@ final class VerdictCases {
             LifecycleCase c = unknown("wait/interrupted-send/scheduler-lost", "SCHEDULER").observes("call-failed")
                     .init(wait(true, true, Then.LOOP, false));
             c.limits = SHORT_DRAIN;
-            c.maxMs = 1_500 + 50 + 2 * SHORT_DRAIN.drain() + LifecycleCase.SLACK_MS;
+            c.bound = 1_500 + 50 + 2 * SHORT_DRAIN.drain();
+            c.maxMs = c.bound + LifecycleCase.SLACK_MS;
             l.add(c);
         } else if (send) {
             LifecycleCase c = unknown("wait/completed-send/late-fails-anyway").iterations(2)
@@ -779,6 +794,12 @@ final class VerdictCases {
         refused(l, "mutex", h -> Mutex.create());
         refused(l, "monitor-cd", h -> Monitors.sendNotified(M, Tid.of(2), new Msg(1), Tid.of(3)));
         refused(l, "daemon-start", h -> MpProcess.createDaemon().start(() -> obs(BAD + "child-ran")));
+        l.add(unknown("refused/two-models", "REFUSED").observes("first-model").init(one(() -> {
+            goodCalls();
+            obs("first-model");
+            Channel.send(CommunicationModel.P2P, MpProcess.self(), new Msg(1));
+            obs(BAD + "second-model-accepted");
+        })));
         return l;
     }
 
@@ -837,6 +858,25 @@ final class VerdictCases {
             }
             LifecycleAccess.current().run();
         });
+        // no thread was started for q, so nobody may run it, and its body must not be claimed
+        for (boolean byMain : new boolean[] {false, true}) {
+            l.add(unknown("direct/run-not-started/" + (byMain ? "main" : "plain-thread"), r)
+                    .observes("refused-at-once").init(() -> {
+                        proc("p", () -> { });
+                        MpThread q = LifecycleAccess.threadOf(MpProcess.create("q"));
+                        if (byMain) {
+                            try {
+                                q.run();
+                            } catch (Throwable t) {
+                                obs("run-threw");
+                            }
+                        } else {
+                            raw(() -> onPlainThread(q::run));
+                        }
+                        obs(LifecycleBridge.latchedReason().equals("DIRECT_ENTRY") ? "refused-at-once"
+                                : BAD + "latched-" + LifecycleBridge.latchedReason());
+                    }));
+        }
         direct(l, r, "runMain", other -> MpProcess.runMain(() -> obs(BAD + "runMain-ran")));
         direct(l, r, "symbolic", other -> JmcAssert.check((JmcBooleanFormula) null));
         direct(l, r, "symbolic-message", other -> JmcAssert.check((JmcBooleanFormula) null, "m"));

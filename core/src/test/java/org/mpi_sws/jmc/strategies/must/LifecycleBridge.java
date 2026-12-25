@@ -26,10 +26,15 @@ public final class LifecycleBridge {
     /** When the last run returned; System.nanoTime. */
     private static volatile long returnedAt;
 
+    /** The report directory of the run of this JVM. */
+    public static String reportPath() {
+        return "build/test-results/cutoff-lifecycle/run-" + ProcessHandle.current().pid();
+    }
+
     private static CutoffRun.Result run0(Runnable init, Setting s) {
         return CutoffRun.run(init, CutoffRun.Options.defaults().withLimits(s.setup(), s.iteration(), s.drain())
                         .withFailures(s.failures())
-                        .withReportPath("build/test-results/cutoff-lifecycle/run-" + ProcessHandle.current().pid()),
+                        .withReportPath(reportPath()),
                 control -> new LifecycleEngine(control, s.iterations(), s.fault()));
     }
 

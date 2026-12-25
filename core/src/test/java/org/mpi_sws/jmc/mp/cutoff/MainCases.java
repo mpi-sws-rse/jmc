@@ -96,12 +96,28 @@ final class MainCases {
     /** G1 in the order that gives the wrong verdict without the marks: no other outcome depends on the time. */
     static List<LifecycleCase> interruptedMainOrdered() {
         List<LifecycleCase> l = new ArrayList<>();
+        // the control: a good run reaches every place at which the order of the two cases below is made
+        LifecycleCase control = safe("main/interrupted-spawn-order-control").observes("hook-process-2-yields",
+                "hook-process-2-paused", "hook-scheduler-after-init", "hook-scheduler-later");
+        l.add(control.driver(() -> {
+            LifecycleOrder order = LifecycleOrder.recording();
+            control.init(() -> {
+                proc("p1", () -> { });
+                order.initReturns();
+            });
+            LifecycleCase.Result r = LifecycleAdapter.run(control);
+            order.observeHooks();
+            return r;
+        }));
         for (boolean more : new boolean[] {false, true}) {
             LifecycleCase ordered = unknown(interruptedSpawnName(more) + "/ordered", MARKED)
-                    .observes("call-failed", "order-reached");
+                    .observes("call-failed", "order-reached", "text-yielding", "text-enabling", "text-enabled");
             l.add(ordered.driver(() -> {
-                ordered.init(interruptedSpawn(LifecycleOrder.install(), more));
-                return LifecycleAdapter.run(ordered);
+                LifecycleOrder order = LifecycleOrder.install();
+                ordered.init(interruptedSpawn(order, more));
+                LifecycleCase.Result r = LifecycleAdapter.run(ordered);
+                order.observeTexts();
+                return r;
             }));
         }
         return l;

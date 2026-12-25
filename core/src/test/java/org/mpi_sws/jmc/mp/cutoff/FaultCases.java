@@ -17,7 +17,14 @@ import org.mpi_sws.jmc.mp.events.MpMessage;
 import org.mpi_sws.jmc.mp.events.Tid;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.strategies.mp.TrustedFailures;
+import org.mpi_sws.jmc.strategies.must.LifecycleBridge;
+import org.mpi_sws.jmc.util.FileUtil;
 
+import java.io.IOException;
+import java.io.OutputStream;
+import java.io.PrintStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Predicate;
@@ -28,7 +35,8 @@ import java.util.function.Predicate;
  * {@link LifecycleCase#fault}; {@code strategies.must.LifecycleEngine} realises it.
  *
  * <pre>
- * STALL    the strategy's constructor (phase SETUP), a later initIteration, nextTask, resetIteration (ITERATION),
+ * STALL    the strategy's constructor, the set-up of the report directory, the last statement before the first
+ *          iteration (all phase SETUP), a later initIteration, nextTask, resetIteration (ITERATION),
  *          teardown (TEARDOWN) loop for ever: UNKNOWN(TIME), not before the limit of the phase, not after the bound.
  * THROW    a throw of the strategy at a request, swallowed by the body, which then fails an assertion: the call has
  *          failed, so UNKNOWN. At START or FINISH: UNKNOWN(HARNESS), and after a throw at START the body does not run.
@@ -78,6 +86,7 @@ final class FaultCases {
     static List<LifecycleCase> all() {
         List<LifecycleCase> l = new ArrayList<>();
         l.addAll(stalls());
+        l.addAll(setupStalls());
         l.addAll(throwing());
         l.addAll(deliveries());
         l.addAll(consumed());
@@ -102,6 +111,59 @@ final class FaultCases {
         l.add(unknown("fault/teardown-loops", "TIME").endsByLimit(DRAIN, DRAIN.drain())
                 .fault(Fault.TEARDOWN_LOOPS.name()).init(good));
         return l;
+    }
+
+    /** L7, the other two places of the phase SETUP: between the strategy's constructor and the first initIteration. */
+    static List<LifecycleCase> setupStalls() {
+        List<LifecycleCase> l = new ArrayList<>();
+        l.add(unknown("fault/report-path-stalls", "TIME").endsByLimit(SETUP, SETUP.setup())
+                .observes("stalled-in-the-report-path").driver(FaultCases::stallInReportPath));
+        LifecycleCase started = unknown("fault/stall-before-first-iteration", "TIME")
+                .endsByLimit(SETUP, SETUP.setup()).observes("stalled-before-the-first-iteration")
+                .init(() -> obs(BAD + "init-ran"));
+        l.add(started.driver(() -> {
+            // logged by the checker after the runtime's set-up, just before its loop
+            LogHold.install("JMC checker started", "stalled-before-the-first-iteration");
+            return LifecycleAdapter.run(started);
+        }));
+        return l;
+    }
+
+    /**
+     * Stalls the check thread inside {@code FileUtil.ensureReportPath}. The report directory has a subdirectory that is
+     * not empty, which JMC cannot delete; the method then prints the exception to {@code System.err}, and that stream,
+     * made here, does not return. The stalled thread keeps the monitor of the stream, so the old one is put back
+     * before anyone else uses {@code System.err}.
+     */
+    private static LifecycleCase.Result stallInReportPath() throws IOException {
+        Path report = Path.of(LifecycleBridge.reportPath());
+        Path kept = report.resolve("kept");
+        Files.createDirectories(kept);
+        Files.writeString(report.resolve(FileUtil.REPORT_MARKER), "");
+        Path file = Files.writeString(kept.resolve("file"), "");
+        PrintStream before = System.err;
+        System.setErr(new PrintStream(new OutputStream() {
+            @Override
+            public void write(int b) {
+                if (StackWalker.getInstance().walk(frames ->
+                        frames.anyMatch(f -> f.getMethodName().equals("ensureReportPath")))) {
+                    obs("stalled-in-the-report-path");
+                    LifecycleObs.loopForever();
+                }
+                before.write(b);
+            }
+        }, true));
+        try {
+            return LifecycleAdapter.run(unknown("inner").endsByLimit(SETUP, SETUP.setup())
+                    .init(() -> obs(BAD + "init-ran")));
+        } finally {
+            System.setErr(before);
+            if (JmcRuntime.strategy() != null) {
+                obs(BAD + "the-setup-was-reached");
+            }
+            Files.deleteIfExists(file);
+            Files.deleteIfExists(kept);
+        }
     }
 
     static List<LifecycleCase> throwing() {

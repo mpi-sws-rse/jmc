@@ -17,7 +17,7 @@ import java.util.List;
  * <pre>
  * history       a stop thrown into processes; a leftover's failure reported; no drain after the last iteration
  * initialiser   main resumed after init; body chosen before main; second await returns; init's Halt signals passed on
- * drain         one deadline for each thread; no common deadline
+ * drain         one deadline for each thread; SAFE before the final drain
  * time, stalls  a wait of the caller without a deadline
  * once          reuse allowed; flag cleared at the end; refusal without the test of JmcRuntime.strategy()
  * throwing      exhaustion inferred from an empty stack or from a normal end; ok() given for an engine error
@@ -43,6 +43,16 @@ class LifecycleRunTest {
     }
 
     @Test
+    void drain_staggeredCleanups() throws Exception {
+        LifecycleJvm.expect(LifecycleCases.drainStaggered());
+    }
+
+    @Test
+    void drain_schedulerThreadStays() throws Exception {
+        LifecycleJvm.expect(LifecycleCases.drainScheduler());
+    }
+
+    @Test
     void time_limitsOfTheIteration() throws Exception {
         LifecycleJvm.expect(LifecycleCases.time());
     }
@@ -60,6 +70,11 @@ class LifecycleRunTest {
     @Test
     void faults_stallsEndByTheLimitOfTheirPhase() throws Exception {
         LifecycleJvm.expect(FaultCases.stalls());
+    }
+
+    @Test
+    void faults_stallsBeforeTheFirstIteration() throws Exception {
+        LifecycleJvm.expect(FaultCases.setupStalls());
     }
 
     @Test

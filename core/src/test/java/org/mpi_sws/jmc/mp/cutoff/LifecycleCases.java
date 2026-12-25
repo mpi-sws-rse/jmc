@@ -28,6 +28,7 @@ import org.mpi_sws.jmc.mp.events.Tid;
 import org.mpi_sws.jmc.runtime.HaltCheckerException;
 import org.mpi_sws.jmc.runtime.HaltExecutionException;
 import org.mpi_sws.jmc.runtime.HaltTaskException;
+import org.mpi_sws.jmc.strategies.must.LifecycleBridge;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -50,16 +51,22 @@ import java.util.concurrent.atomic.AtomicReference;
  *   B  a finally block that throws an AssertionError after the stop of a stuck process: it runs after the end of the
  *      iteration was decided, so it is a leftover: SAFE. In the initialiser the stop is the refused await:
  *      UNKNOWN, never UNSAFE.
+ *      A thread that finds itself left over between that decision and the reset ends silently as well: SAFE.
  *   C  a finally block that loops for ever: the threads are joined under one deadline: UNKNOWN(CLEANUP) within
  *      2 x drainMillis, with one iteration and with three; the JVM ends although the thread still loops.
  * INIT     init creates and starts, nothing else. Await (also a second one after a swallowed refusal), send, receive,
- *          choice, assume(false), daemon, a process not started: UNKNOWN, at once. The second await throws too.
+ *          choice, assume(false), daemon, a process not started: UNKNOWN, at once. The second await throws too,
+ *          and so does an await after a refusal that was only latched, by a call that returned (a daemon created).
  *          Every throwable of init is UNKNOWN(INIT_FAILED), also the signals of the engine: HaltTaskException must not
  *          count as the end of an iteration and HaltCheckerException.ok() not as the end of the check.
  *          No creation at all, a choice with one option, a checkpoint: SAFE.
  *          No body statement runs before init has returned; none at all if init fails.
  * DRAIN    clean-up shorter than drainMillis: SAFE. Five processes that clean up for 0.6 x drainMillis each, one after
- *          the other: one common deadline, so UNKNOWN(CLEANUP); at the same time: SAFE.
+ *          the other: one common deadline, so UNKNOWN(CLEANUP); at the same time: SAFE. "staggered": all begin at the
+ *          reset, and the i-th created one needs i x 0.6 x drainMillis; again UNKNOWN(CLEANUP), but a wait with a
+ *          deadline of its own for each thread, in the order of creation, would never last longer than 0.6 x
+ *          drainMillis. The scheduler thread belongs to the final drain: if it does not end, UNKNOWN(CLEANUP), and
+ *          the certificate misses the threads and nothing else.
  * TIME     a loop in init or in a body: UNKNOWN(TIME), not before the limit of the phase, not after the bound of 4.2.
  * ONCE     one run per JVM: a second one, a concurrent one, one from inside the program, one after an ordinary check
  *          that reached the runtime: IllegalStateException; the running one, or the first result, is unchanged. Inside
@@ -112,6 +119,8 @@ final class LifecycleCases {
         l.addAll(history());
         l.addAll(initialiser());
         l.addAll(drain());
+        l.addAll(drainStaggered());
+        l.addAll(drainScheduler());
         l.addAll(time());
         l.addAll(once());
         l.addAll(many());
@@ -229,6 +238,12 @@ final class LifecycleCases {
                 MpThread.newEpoch();
             }
         })));
+        // the evidence that the iteration has ended is there from the decision on, not only from the reset on
+        l.add(safe("history/left-over-before-the-reset").observes("left-over", "delivery-given-up")
+                .jvmArgs(LeftoverBeforeReset.JVM_ARGUMENT).init(() -> {
+                    LeftoverBeforeReset.install();
+                    proc("p", () -> { });
+                }));
         return l;
     }
 
@@ -272,6 +287,18 @@ final class LifecycleCases {
             } catch (Throwable t) {
                 obs("daemon-threw");
             }
+            try {
+                h.await();
+                obs(BAD + "await-returned");
+            } catch (Throwable t) {
+                obs("threw");
+            }
+        }));
+        // the creation of a daemon is refused by the latch alone: no call has failed when the await comes
+        l.add(unknown("init/await-after-latched-refusal", "REFUSED").observes("latched", "threw").init(() -> {
+            MpProcess.Handle h = proc("p", () -> { });
+            MpProcess.createDaemon();
+            obs(LifecycleBridge.latched() ? "latched" : BAD + "daemon-not-refused");
             try {
                 h.await();
                 obs(BAD + "await-returned");
@@ -368,6 +395,41 @@ final class LifecycleCases {
         l.add(unknown("drain/five-in-a-row", "CLEANUP").observes("cleaned").init(cleaners(5, 1_200, true))
                 .endsByLimit(DRAIN, DRAIN.drain()));
         return l;
+    }
+
+    static List<LifecycleCase> drainStaggered() {
+        List<LifecycleCase> l = new ArrayList<>();
+        // all at the same time, for 1.2, 2.4, 3.6, 4.8 and 6 s; threads are waited for in the order of creation
+        l.add(unknown("drain/five-staggered", "CLEANUP").stuck().observes("cleaned")
+                .init(staggeredCleaners(5, 1_200)).endsByLimit(DRAIN, DRAIN.drain()));
+        return l;
+    }
+
+    static List<LifecycleCase> drainScheduler() {
+        List<LifecycleCase> l = new ArrayList<>();
+        l.add(unknown("drain/scheduler-thread-stays", "CLEANUP").observes("scheduler-held").missing(true, "threads")
+                .init(() -> {
+                    // the last statement of the scheduler thread, after the shutdown was taken from its queue
+                    LogHold.install("Scheduler thread finished.", "scheduler-held");
+                    proc("p", VerdictCases::goodCalls);
+                }).endsByLimit(DRAIN, DRAIN.drain()));
+        return l;
+    }
+
+    private static Runnable staggeredCleaners(int n, long step) {
+        return () -> {
+            for (int i = 1; i <= n; i++) {
+                long millis = i * step;
+                proc("p" + i, () -> {
+                    try {
+                        Channel.recv(M);
+                    } finally {
+                        sleep(millis);
+                        obs("cleaned");
+                    }
+                });
+            }
+        };
     }
 
     private static Runnable cleaners(int n, long millis, boolean oneAfterTheOther) {

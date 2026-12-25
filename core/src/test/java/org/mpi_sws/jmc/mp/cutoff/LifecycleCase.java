@@ -50,7 +50,7 @@ final class LifecycleCase {
     String failureClass;
     Limits limits = LONG;
     long minMs;
-    /** The bound of 4.2 without {@link #SLACK_MS}, if the case ends by a limit; else 0. The time is then printed. */
+    /** The bound of 4.2 without {@link #SLACK_MS}, if limits matter in the case, and its time is printed; else 0. */
     long bound;
     long maxMs = PROMPT_MS;
     int iterations = 1;
@@ -64,6 +64,8 @@ final class LifecycleCase {
     boolean missingExactly;
     /** The class loader makes the loading of JMC's classes fail where the program says so. */
     boolean linkage;
+    /** Further arguments of the child JVM; a property given here replaces that of {@link LifecycleJvm#start}. */
+    List<String> jvmArgs = List.of();
     Runnable init;
     /** Replaces the plain run of {@link #init} if set. */
     Callable<Result> driver;
@@ -166,6 +168,11 @@ final class LifecycleCase {
         return this;
     }
 
+    LifecycleCase jvmArgs(String... args) {
+        this.jvmArgs = List.of(args);
+        return this;
+    }
+
     LifecycleCase fault(String f) {
         this.fault = f;
         return this;
@@ -178,7 +185,7 @@ final class LifecycleCase {
     LifecycleCase endsByLimit(Limits l, long limit) {
         this.limits = l;
         this.minMs = limit;
-        this.bound = limit == 0 ? 0 : limit + 50 + 2 * l.drain();
+        this.bound = limit + 50 + 2 * l.drain();
         this.maxMs = limit + 50 + 2 * l.drain() + SLACK_MS;
         return this;
     }

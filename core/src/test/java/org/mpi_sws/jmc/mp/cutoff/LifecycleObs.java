@@ -15,6 +15,9 @@ final class LifecycleObs {
     /** Begins an observation that is allowed only in a run without a conclusive verdict. */
     static final String TOUCHED = "touched-";
 
+    /** The longest time of a {@link #hold}. */
+    static final long HOLD_MS = 8_000;
+
     private static final Queue<String> SEEN = new ConcurrentLinkedQueue<>();
     private static final Queue<Thread> THREADS = new ConcurrentLinkedQueue<>();
 
@@ -43,9 +46,9 @@ final class LifecycleObs {
         return THREADS.stream().filter(Thread::isAlive).count();
     }
 
-    /** Waits without JMC, at most 8 s, until the condition holds. */
+    /** Waits without JMC, at most {@link #HOLD_MS}, until the condition holds. */
     static void hold(String what, BooleanSupplier until) {
-        long deadline = System.nanoTime() + 8_000_000_000L;
+        long deadline = System.nanoTime() + HOLD_MS * 1_000_000;
         while (!until.getAsBoolean()) {
             if (System.nanoTime() > deadline) {
                 obs(BAD + "hold-expired-" + what);
