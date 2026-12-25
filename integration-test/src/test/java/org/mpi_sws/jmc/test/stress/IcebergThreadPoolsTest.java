@@ -1,6 +1,5 @@
 package org.mpi_sws.jmc.test.stress;
 
-import org.junit.jupiter.api.Disabled;
 import org.mpi_sws.jmc.annotations.JmcCheck;
 import org.mpi_sws.jmc.annotations.JmcCheckConfiguration;
 import org.mpi_sws.jmc.annotations.JmcExpectAssertionFailure;
@@ -209,7 +208,6 @@ public class IcebergThreadPoolsTest {
     @JmcCheck
     @JmcCheckConfiguration(numIterations = 10, debug = false)
     @JmcExpectAssertionFailure
-    @Disabled
     public void testScheduledFixedDelay() {
         ScheduledExecutorService pool = ThreadPools.newScheduledPool("test-scheduled", 2);
         AtomicInteger counter = new AtomicInteger(0);
@@ -572,7 +570,6 @@ public class IcebergThreadPoolsTest {
     @JmcCheck
     @JmcCheckConfiguration(numIterations = 10, debug = false, strategy = "pct", timeout = 10000L)
     @JmcExpectAssertionFailure
-    @Disabled
     public void testScheduledFixedDelayPct() {
         ScheduledExecutorService pool = ThreadPools.newScheduledPool("test-scheduled", 2);
         AtomicInteger counter = new AtomicInteger(0);
@@ -697,8 +694,6 @@ public class IcebergThreadPoolsTest {
 
     @JmcCheck
     @JmcCheckConfiguration(numIterations = 10, debug = false, strategy = "pct", timeout = 10000L)
-    @Disabled
-    // TODO :: Investigate this test
     public void testScheduledTaskCancellationPct() {
         ScheduledExecutorService pool = ThreadPools.newScheduledPool("test-cancel", 2);
         AtomicInteger counter = new AtomicInteger(0);

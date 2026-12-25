@@ -16,18 +16,19 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 
 /**
- * Tracks {@link ExecutorService} instances so they can be shut down between iterations, preventing
- * leaked threads.
+ * Tracks {@link ExecutorService} instances so that their worker threads are stopped between
+ * iterations, preventing leaked threads.
  *
  * <p>As a {@link Tracker} it does not restrict the runnable set during normal operation; its
  * {@link #updateEvent(JmcRuntimeEvent)} simply records executors reported via {@code
  * EXECUTOR_SHUTDOWN_EVENT} (action {@code "register"}) and otherwise returns all active tasks. Its
- * real work happens in {@link #reset()}, which force-shuts-down any registered executor that was not
- * already closed.
+ * real work happens in {@link #reset()}, which stops the workers of every registered executor. This
+ * does not shut the executor down: one that the program keeps for the next iteration registers again
+ * when it gets its next task.
  */
 public class TrackExecutors implements Tracker {
 
-    /** Logger used to trace executor registration and forced shutdown. */
+    /** Logger used to trace executor registration and the stop of their workers. */
     private static final Logger LOGGER = LogManager.getLogger(TrackExecutors.class);
 
     /**
@@ -53,8 +54,8 @@ public class TrackExecutors implements Tracker {
      * Records executor registrations and returns all active tasks.
      *
      * <p>This tracker does not block any task during normal operation; it only watches {@code
-     * EXECUTOR_SHUTDOWN_EVENT}s to register executors (its real work, force-shutting-down leaked
-     * executors, happens in {@link #reset()}).
+     * EXECUTOR_SHUTDOWN_EVENT}s to register executors (its real work, stopping their
+     * workers, happens in {@link #reset()}).
      *
      * @param event the event to process
      * @return the set of active tasks
@@ -95,28 +96,22 @@ public class TrackExecutors implements Tracker {
     }
 
     /**
-     * Checks all registered executors and shuts down any that are not already shutdown.
-     * This should be called at the end of each iteration.
+     * Stops the workers of all registered executors, also of those the program has shut down: a task
+     * of theirs may not have ended. This should be called at the end of each iteration.
      */
-    public void shutdownExecutors() {
+    public void stopExecutors() {
         List<ExecutorService> executors;
         synchronized (registeredExecutors) {
             executors = new ArrayList<>(registeredExecutors);
         }
         for (ExecutorService executor : executors) {
+            LOGGER.debug("Stopping the workers of an executor of {}", executor.getClass());
             if (executor instanceof JmcExecutorService jmcExecutor) {
-                if (!jmcExecutor.isShutdown()) {
-                    LOGGER.debug("Executor not shutdown, forcing shutdown: {}", executor);
-                    jmcExecutor.shutdown();
-                }
+                JmcExecutorService.stopWorkers(jmcExecutor);
             }
             if (executor instanceof JmcScheduledExecutorService jmcExecutor) {
-                if (!jmcExecutor.isShutdown()) {
-                    LOGGER.debug("Scheduled Executor not shutdown, forcing shutdown: {}", executor);
-                    jmcExecutor.shutdown();
-                }
+                JmcScheduledExecutorService.stopWorkers(jmcExecutor);
             }
-
         }
     }
 
@@ -130,13 +125,12 @@ public class TrackExecutors implements Tracker {
     }
 
     /**
-     * Resets the tracker, first forcing shutdown of any registered executors that were not properly
-     * shut down (to avoid leaking threads across iterations), then clearing all state.
+     * Resets the tracker, first stopping the workers of all registered executors (to avoid leaking
+     * threads across iterations), then clearing all state.
      */
     @Override
     public void reset() {
-        // Shutdown any executors that weren't properly shutdown
-        shutdownExecutors();
+        stopExecutors();
 
         activeTasks.clear();
         registeredExecutors.clear();

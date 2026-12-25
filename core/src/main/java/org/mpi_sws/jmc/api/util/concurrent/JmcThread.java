@@ -248,6 +248,15 @@ public class JmcThread extends Thread implements GenerationCarrier {
      * thread object of an earlier iteration or check ({@link IllegalStateException}).
      */
     public void runWithoutJoin() {
+        runWithoutJoin(true);
+    }
+
+    /**
+     * Same as {@link #runWithoutJoin()}, with or without the body of the thread.
+     *
+     * @param runBody whether to run the body; if not, the thread only reports its start and its end
+     */
+    final void runWithoutJoin(boolean runBody) {
         Generation.exitIfLeftover();
         requireCurrentGeneration();
         JmcRuntimeEvent event =
@@ -263,7 +272,9 @@ public class JmcThread extends Thread implements GenerationCarrier {
         }
         try {
             JmcRuntime.yield(jmcThreadId);
-            run1();
+            if (runBody) {
+                run1();
+            }
         } catch (HaltTaskException e) {
             event =
                     new JmcRuntimeEvent.Builder()

@@ -28,6 +28,10 @@ public class JmcScheduledFuture<T> implements RunnableScheduledFuture<T> {
     private final Long taskId;
     /** The JMC thread that runs the wrapped work and completes {@link #future}. */
     private final JmcThread thread;
+    /** Whether the executor has removed the task before it started; see {@link #remove()}. */
+    private boolean removed;
+    /** Whether the program has run the task itself after its removal. */
+    private boolean calledByProgram;
     /** Requested delay; stored for API compatibility but not used (JMC does not model timing). */
     private final long delay;  // Stored but not used in JMC
     /** Unit of {@link #delay}; stored but not used. */
@@ -215,6 +219,43 @@ public class JmcScheduledFuture<T> implements RunnableScheduledFuture<T> {
     }
 
     /**
+     * Removes the task from its executor, which shuts down before the task has started: the executor
+     * does not call its function any more.
+     *
+     * @return whether the task was not removed before
+     */
+    final boolean remove() {
+        boolean first = !removed;
+        removed = true;
+        return first;
+    }
+
+    /**
+     * Waits until the task has ended, without a read of its result.
+     *
+     * @throws InterruptedException if interrupted
+     */
+    final void awaitEnd() throws InterruptedException {
+        thread.join1(0L);
+    }
+
+    /**
+     * Waits until the result is there. For a task that was removed from its executor, this is when the
+     * program has run it.
+     *
+     * @param millis the timeout of the join (not modelled)
+     * @throws InterruptedException if interrupted
+     */
+    private void awaitResult(long millis) throws InterruptedException {
+        if (!calledByProgram) {
+            thread.join1(millis);
+        }
+        while (removed && !future.isDone()) {
+            JmcRuntime.yield();
+        }
+    }
+
+    /**
      * Returns the remaining delay. In JMC, always returns 0 since delays are not modeled.
      */
     @Override
@@ -307,7 +348,7 @@ public class JmcScheduledFuture<T> implements RunnableScheduledFuture<T> {
     @Override
     public T get() throws InterruptedException, ExecutionException {
         LOGGER.debug("Waiting on scheduled future: {}", thread.getTaskId());
-        thread.join1(0L);
+        awaitResult(0L);
         JmcRuntimeUtils.readEventWithoutYield(
                 this.future, "java/util/concurrent/CompletableFuture", "result", "Z");
         T result = future.get();
@@ -330,7 +371,7 @@ public class JmcScheduledFuture<T> implements RunnableScheduledFuture<T> {
     public T get(long timeout, TimeUnit unit)
             throws InterruptedException, ExecutionException, TimeoutException {
         long waitTime = unit.toMillis(timeout);
-        thread.join1(waitTime);
+        awaitResult(waitTime);
         LOGGER.debug("Waiting on scheduled future {} with timeout: {}ms", thread.getTaskId(), waitTime);
         // Currently we do not support timeouts, therefore the timeout here is ignored
         JmcRuntimeUtils.readEventWithoutYield(
@@ -350,15 +391,32 @@ public class JmcScheduledFuture<T> implements RunnableScheduledFuture<T> {
     }
 
     /**
-     * Run the underlying callable/runnable function in a new thread.
-     * This is called by the worker thread.
+     * Runs the underlying function as the task of this future, unless the future was cancelled. If the
+     * task was removed from its executor, the program calls this itself; then the function runs as
+     * part of the calling task, once.
      */
     @Override
     public void run() {
         if (cancelled) {
             return;
         }
+        if (removed) {
+            if (!calledByProgram) {
+                calledByProgram = true;
+                thread.run1();
+            }
+            return;
+        }
         LOGGER.debug("Starting scheduled future: {}", thread.getTaskId());
         thread.runWithoutJoin();
+    }
+
+    /**
+     * Called by the worker: as {@link #run()}, but a task that was cancelled or removed still starts
+     * and ends for the scheduler, without its function, because another task may wait for it.
+     */
+    final void runByWorker() {
+        LOGGER.debug("Starting scheduled future: {}", thread.getTaskId());
+        thread.runWithoutJoin(!cancelled && !removed);
     }
 }
