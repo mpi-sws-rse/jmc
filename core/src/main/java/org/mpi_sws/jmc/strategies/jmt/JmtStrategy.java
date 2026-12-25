@@ -102,18 +102,20 @@ import java.util.function.UnaryOperator;
  * <p>A run has to end. One case is bounded: after an assertion failure of the main task that the
  * strategy has taken over, the other tasks go on, and if they raise more events than the bound
  * of {@link #EVENTS_AFTER_FAILURE_PROPERTY} without finishing, the check ends with an error that
- * names the failure. The bound counts events and does not tell a run that would end later from
- * one that would not. The run is stopped at an access to a field or at a request for a lock,
- * where the stop reaches the task. Not covered:
+ * names the failure; if an earlier run has shown a failure of the program for certain, the check
+ * ends with that one. The bound counts the events of the runtime except the finish of a thread,
+ * and the locks and unlocks a wait adds for a monitor locked more than once; it does not tell a
+ * run that would end later from one that would not. The run is stopped at an access to a field
+ * or to an element of an array, or at a request for a lock, where the stop reaches the task. Not
+ * covered:
  *
  * <ul>
- *   <li>a task that loops without an access to a field and without a request for a lock;
+ *   <li>a task that loops without such an access and without a request for a lock;
  *   <li>a run that does not end while the main task has not failed, for example a join of a
  *       thread that does not terminate;
- *   <li>a task that does not end when it is stopped, because the exception that stops it is
- *       caught and the task goes on: in the program, for example by {@code catch
- *       (InterruptedException e)} around a {@code wait} in a loop, or by a catch of {@code
- *       RuntimeException};
+ *   <li>a task that does not end when it is stopped: the program catches the exception that
+ *       stops it, for example by a catch of {@code RuntimeException}, and goes on, or a
+ *       {@code finally} block on its way out waits or loops;
  *   <li>memory: the strategy keeps for every action of a run which actions precede it, and a
  *       long run can exhaust the heap before or below the bound.
  * </ul>
@@ -144,7 +146,8 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
      * of a run, which events precede it, so the memory and the time of a run grow faster than
      * its length. Measured: a thread that loops on a volatile field or on a synchronized block
      * reaches 10000 events in about a second, and exhausts the default heap of a test before
-     * 100000. Other loops can cost more for each event.
+     * 100000; a thread that loops on a field that is not volatile needs about a minute for
+     * 10000 events.
      */
     public static final int DEFAULT_EVENTS_AFTER_FAILURE = 10_000;
 
@@ -511,6 +514,29 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
         return assertion;
     }
 
+    /**
+     * A text for a failure that runs no code of the program. The text and the cause of a
+     * failure are methods a class can override, and a failure that holds other failures asks
+     * them for their texts; such code can read fields and take locks, which must not happen
+     * inside the strategy. Causes are therefore followed only through classes of the JDK, and
+     * the text is used only for the two classes named here, whose text is a stored string. Any
+     * other failure is named by its class; the failure itself is passed on with the error that
+     * names it.
+     */
+    private static String describe(Throwable failure) {
+        Throwable inner = failure;
+        while (!(inner instanceof AssertionError)
+                && inner.getClass().getName().startsWith("java.")
+                && inner.getCause() != null) {
+            inner = inner.getCause();
+        }
+        String name = inner.getClass().getName();
+        return inner.getClass() == AssertionError.class
+                        || name.equals("org.opentest4j.AssertionFailedError")
+                ? inner.toString()
+                : name + " (its text is not shown)";
+    }
+
     /** The message that ends the exploration with the failure of a valid execution. */
     private static Message endWith(Throwable failure) {
         Throwable assertion = assertionIn(failure);
@@ -663,7 +689,7 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
             // not a failure of the execution: it is dropped. What the strategy has to report
             // for this run (a deadlock, an error of its own) it reports when the next
             // iteration starts, or when the checker ends after this one.
-            LOGGER.debug("Failure after the end of the run dropped: {}", failure.toString());
+            LOGGER.debug("Failure after the end of the run dropped: {}", describe(failure));
             return true;
         }
         if (wellBehavedOnly) {
@@ -730,7 +756,7 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
                 failure =
                         "the strategy jmt stopped a run that did not end: after the main thread"
                                 + " failed with "
-                                + assertionIn(deferred)
+                                + describe(deferred)
                                 + ", the other threads performed more than "
                                 + eventsAfterFailureBound
                                 + " further events without finishing. It was not decided"

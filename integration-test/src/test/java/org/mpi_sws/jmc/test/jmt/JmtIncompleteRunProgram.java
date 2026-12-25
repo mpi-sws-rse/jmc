@@ -116,6 +116,58 @@ public class JmtIncompleteRunProgram {
         join(t);
     }
 
+    /** An assertion failure whose text reads a field of the program. */
+    static final class ReadingFailure extends AssertionError {
+        private final transient JmtIncompleteRunProgram program;
+
+        ReadingFailure(JmtIncompleteRunProgram program) {
+            this.program = program;
+        }
+
+        @Override
+        public String getMessage() {
+            return "text with z = " + program.z;
+        }
+    }
+
+    /**
+     * As {@link #failsThenOtherThreadDoesNotTerminate()} with a failure whose text is code of
+     * the program that reads a volatile field.
+     */
+    public void failsWithOwnFailureBeforeALoop() {
+        failsBeforeALoopWith(new ReadingFailure(this));
+    }
+
+    /**
+     * As {@link #failsWithOwnFailureBeforeALoop()} with the failure inside a failure of JUnit
+     * that holds other failures and builds its text from theirs.
+     */
+    public void failsWithFailuresTogetherBeforeALoop() {
+        failsBeforeALoopWith(
+                new org.opentest4j.MultipleFailuresError(
+                        "together", java.util.List.of(new ReadingFailure(this))));
+    }
+
+    private void failsBeforeALoopWith(AssertionError failure) {
+        Thread t =
+                new Thread(
+                        () -> {
+                            y = 1;
+                            if (z == 1) {
+                                while (flag == 0) {
+                                    Thread.onSpinWait();
+                                }
+                            }
+                        });
+        t.start();
+        int r = y;
+        if (r == 1) {
+            z = 1;
+            throw failure;
+        }
+        join(t);
+    }
+
     /**
      * As {@link #failsThenOtherThreadDoesNotTerminate()} with a loop that notifies on a monitor
      * in every round. A task that is stopped at a notification goes on; the run has to be

@@ -129,6 +129,52 @@ public class JmtIncompleteRunTest {
     }
 
     /**
+     * The failure of the main thread is of a class of the program whose text reads a field. The
+     * strategy must not run that code: the error of the bound names the failure by its class,
+     * and keeps the failure itself.
+     */
+    @Test
+    public void errorOfTheBoundDoesNotRunTheTextOfAFailureOfTheProgram() {
+        JmcCheckerException thrown =
+                errorOfTheBound(JmtIncompleteRunProgram::failsWithOwnFailureBeforeALoop);
+        assertTrue(thrown.getMessage().contains("ReadingFailure"), thrown.getMessage());
+        assertTrue(
+                thrown.getCause().getCause() instanceof JmtIncompleteRunProgram.ReadingFailure,
+                String.valueOf(thrown.getCause()));
+    }
+
+    /**
+     * As before, with the failure of the program inside a failure of JUnit that builds its text
+     * from the texts of the failures it holds.
+     */
+    @Test
+    public void errorOfTheBoundDoesNotRunTheTextOfAFailureHeldByAnother() {
+        JmcCheckerException thrown =
+                errorOfTheBound(JmtIncompleteRunProgram::failsWithFailuresTogetherBeforeALoop);
+        assertTrue(thrown.getMessage().contains("MultipleFailuresError"), thrown.getMessage());
+    }
+
+    /** The error of a check that the bound of 200 events ends, without the text of the failure. */
+    private JmcCheckerException errorOfTheBound(
+            java.util.function.Consumer<JmtIncompleteRunProgram> body) {
+        String before = System.setProperty(JmtStrategy.EVENTS_AFTER_FAILURE_PROPERTY, "200");
+        try {
+            JmcCheckerException thrown =
+                    assertThrows(JmcCheckerException.class, () -> check(body));
+            String message = String.valueOf(thrown.getMessage());
+            assertTrue(message.contains("stopped a run that did not end"), thrown.toString());
+            assertFalse(message.contains("text with z"), message);
+            return thrown;
+        } finally {
+            if (before == null) {
+                System.clearProperty(JmtStrategy.EVENTS_AFTER_FAILURE_PROPERTY);
+            } else {
+                System.setProperty(JmtStrategy.EVENTS_AFTER_FAILURE_PROPERTY, before);
+            }
+        }
+    }
+
+    /**
      * The loop of the thread that does not terminate has five events in a round, two of which
      * do not stop a task. With five bounds in a row the bound is passed at each of them once,
      * and the check has to end each time.
