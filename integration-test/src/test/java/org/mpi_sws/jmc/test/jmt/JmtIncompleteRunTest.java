@@ -15,6 +15,7 @@ import org.mpi_sws.jmc.checker.JmcModelChecker;
 import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
 import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 import org.mpi_sws.jmc.strategies.jmt.JmtStrategy;
+import org.mpi_sws.jmc.util.ExceptionUtil;
 
 /**
  * Tests of the strategy {@code jmt} on runs in which the main thread fails an assertion while a
@@ -99,7 +100,7 @@ public class JmtIncompleteRunTest {
      */
     @Test
     public void runThatDoesNotEndAfterAFailureEndsTheCheckWithAnError() {
-        System.setProperty(JmtStrategy.EVENTS_AFTER_FAILURE_PROPERTY, "200");
+        String before = System.setProperty(JmtStrategy.EVENTS_AFTER_FAILURE_PROPERTY, "200");
         try {
             JmcCheckerException thrown =
                     assertThrows(
@@ -111,12 +112,47 @@ public class JmtIncompleteRunTest {
             String message = String.valueOf(thrown.getMessage());
             assertTrue(message.contains("stopped a run that did not end"), thrown.toString());
             assertTrue(message.contains("read y = 1 before the loop"), thrown.toString());
-            assertTrue(message.contains("200 further events"), thrown.toString());
+            assertTrue(message.contains("more than 200 further events"), thrown.toString());
             assertTrue(message.contains("not reported as a failure of the program"), message);
             assertFalse(message.contains("Assertion error"), thrown.toString());
-            assertTrue(thrown.getCause() instanceof AssertionError, String.valueOf(thrown));
+            // The failure is kept, inside a cause that is not taken for an assertion failure.
+            Throwable cause = thrown.getCause();
+            assertFalse(ExceptionUtil.isAssertionError(cause), String.valueOf(cause));
+            assertTrue(cause.getCause() instanceof AssertionError, String.valueOf(cause));
         } finally {
-            System.clearProperty(JmtStrategy.EVENTS_AFTER_FAILURE_PROPERTY);
+            if (before == null) {
+                System.clearProperty(JmtStrategy.EVENTS_AFTER_FAILURE_PROPERTY);
+            } else {
+                System.setProperty(JmtStrategy.EVENTS_AFTER_FAILURE_PROPERTY, before);
+            }
+        }
+    }
+
+    /**
+     * A failure of the program that an earlier run has shown for certain is what the check ends
+     * with, also if a later run does not end and is stopped at the bound. Which of the two
+     * values of the program is explored first is not fixed here; both are tested.
+     */
+    @Test
+    public void certainFailureIsReportedThoughALaterRunDoesNotEnd() {
+        String before = System.setProperty(JmtStrategy.EVENTS_AFTER_FAILURE_PROPERTY, "200");
+        try {
+            for (int failing : new int[] {0, 1}) {
+                JmcCheckerException thrown =
+                        assertThrows(
+                                JmcCheckerException.class,
+                                () -> check(p -> p.failsForCertainAndBeforeALoop(failing)),
+                                "c = " + failing);
+                String message = String.valueOf(thrown.getMessage());
+                assertTrue(message.contains("Assertion error"), failing + ": " + thrown);
+                assertTrue(message.contains("certain with c = " + failing), thrown.toString());
+            }
+        } finally {
+            if (before == null) {
+                System.clearProperty(JmtStrategy.EVENTS_AFTER_FAILURE_PROPERTY);
+            } else {
+                System.setProperty(JmtStrategy.EVENTS_AFTER_FAILURE_PROPERTY, before);
+            }
         }
     }
 

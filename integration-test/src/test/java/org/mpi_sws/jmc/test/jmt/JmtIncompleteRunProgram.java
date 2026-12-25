@@ -9,6 +9,7 @@ public class JmtIncompleteRunProgram {
     volatile int u;
     volatile int z;
     volatile int flag;
+    volatile int c;
     Thread first;
     Thread second;
 
@@ -113,6 +114,38 @@ public class JmtIncompleteRunProgram {
             throw new AssertionError("read y = 1 before the loop");
         }
         join(t);
+    }
+
+    /**
+     * As {@link #failsThenOtherThreadDoesNotTerminate()}, and the main thread also fails after
+     * the join, in a run in which every read reads a write that happens before it, if it has
+     * read a given value from {@code c}: a failure of the program for certain.
+     *
+     * @param failing the value of {@code c} with which the main thread fails after the join
+     */
+    public void failsForCertainAndBeforeALoop(int failing) {
+        Thread t =
+                new Thread(
+                        () -> {
+                            c = 1;
+                            y = 1;
+                            if (z == 1) {
+                                while (flag == 0) {
+                                    Thread.onSpinWait();
+                                }
+                            }
+                        });
+        t.start();
+        int a = c;
+        int r = y;
+        if (r == 1) {
+            z = 1;
+            throw new AssertionError("read y = 1 before the loop");
+        }
+        join(t);
+        if (a == failing) {
+            throw new AssertionError("certain with c = " + failing);
+        }
     }
 
     /** The main thread fails before it joins a thread that stands before a write. */
