@@ -15,6 +15,10 @@ public interface Tracker {
      * <p>The owning {@link TrackActiveTasksStrategy} intersects the returned set with those of the
      * other trackers, so a tracker effectively blocks any task it omits.
      *
+     * <p>Called with the owner's lock held. An implementation must not wait for another task, and must
+     * not call code of the program (an object's {@code hashCode()}, for example): that code can report
+     * events and give up control, and the scheduler would then wait for the lock for ever.
+     *
      * @param event the event to process
      * @return the set of tasks this tracker considers runnable
      * @throws HaltCheckerException if the tracker detects a condition that must stop the whole check

@@ -145,7 +145,7 @@ public final class LeftoverSupport {
     }
 
     /** Recording strategy with the fixed schedule described above. */
-    public static final class RecStrategy extends TrackActiveTasksStrategy {
+    public static class RecStrategy extends TrackActiveTasksStrategy {
         /** Set by a test body: pick the main task while it is active. */
         public volatile boolean preferMain;
         /** The iteration in progress. */

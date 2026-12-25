@@ -31,7 +31,10 @@ public abstract class TrackActiveTasksStrategy implements SchedulingStrategy {
     private final Set<Long> allTasks;
     /** The currently runnable subset of {@link #allTasks}. Guarded by {@link #tasksLock}. */
     private final Set<Long> activeTasks;
-    /** Lock guarding {@link #allTasks} and {@link #activeTasks}. */
+    /**
+     * Lock guarding {@link #allTasks} and {@link #activeTasks}, and held during a whole {@link
+     * #updateEvent}, the trackers' updates included.
+     */
     private final Object tasksLock = new Object();
 
     /** The trackers consulted on every event; the active set is their intersection. */
@@ -77,31 +80,32 @@ public abstract class TrackActiveTasksStrategy implements SchedulingStrategy {
      * returned by each {@link Tracker} for this event. The resulting intersection becomes the new
      * {@link #activeTasks}.
      *
+     * <p>The whole update is one critical section. If two threads report events at the same time, a
+     * set computed before the other event must not be stored after it: it would make a task active
+     * again that has ended in between.
+     *
      * @param event the event to process
      */
     @Override
     public void updateEvent(JmcRuntimeEvent event) {
-        Set<Long> localActiveTasks;
         synchronized (tasksLock) {
             allTasks.add(event.getTaskId());
-            localActiveTasks = new HashSet<>(this.allTasks);
-        }
-        for (Tracker tracker : trackers) {
-            if (tracker.getClass() == TrackTasks.class) {
-                // The same update and intersection, without TrackTasks' snapshot copy
-                // (localActiveTasks is this method's own HashSet).
-                ((TrackTasks) tracker).updateAndRetainActive(event, localActiveTasks);
-            } else {
-                localActiveTasks.retainAll(tracker.updateEvent(event));
+            Set<Long> localActiveTasks = new HashSet<>(this.allTasks);
+            for (Tracker tracker : trackers) {
+                if (tracker.getClass() == TrackTasks.class) {
+                    // The same update and intersection, without TrackTasks' snapshot copy
+                    // (localActiveTasks is this method's own HashSet).
+                    ((TrackTasks) tracker).updateAndRetainActive(event, localActiveTasks);
+                } else {
+                    localActiveTasks.retainAll(tracker.updateEvent(event));
+                }
             }
-        }
 
-        if (LOGGER.isDebugEnabled()) {
-            LOGGER.debug("Active tasks: {}", new HashSet<>(localActiveTasks));
-        }
-        // Refilled, not replaced: the set's internal history decides the iteration order that
-        // getActiveTasks() copies, and strategies that pick by that order must see it unchanged.
-        synchronized (tasksLock) {
+            if (LOGGER.isDebugEnabled()) {
+                LOGGER.debug("Active tasks: {}", new HashSet<>(localActiveTasks));
+            }
+            // Refilled, not replaced: the set's internal history decides the iteration order that
+            // getActiveTasks() copies, and strategies that pick by that order must see it unchanged.
             this.activeTasks.clear();
             this.activeTasks.addAll(localActiveTasks);
         }

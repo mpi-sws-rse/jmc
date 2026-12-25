@@ -2,6 +2,7 @@ package org.mpi_sws.jmc.strategies.tracker;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.mpi_sws.jmc.api.util.concurrent.JmcReentrantLock;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
 import org.mpi_sws.jmc.runtime.scheduling.PrimitiveValue;
 import org.mpi_sws.jmc.runtime.scheduling.SchedulingChoice;
@@ -19,6 +20,10 @@ import java.util.concurrent.ConcurrentHashMap;
  * which are waiting on it, and which want a free lock — so a task contending for a held lock is
  * omitted from the runnable set (and thus blocked by the owning {@link TrackActiveTasksStrategy}
  * intersection). {@link TrackWaitNotify} extends it to add monitor {@code wait}/{@code notify}.
+ *
+ * <p>A lock can be of a class of the program, with its own {@code hashCode()} and {@code equals()}.
+ * The tracker calls neither: they can read shared fields, and such a read gives up control inside
+ * this update. Such locks are told apart by identity (see {@link #key}).
  */
 public class TrackLocks implements Tracker {
 
@@ -48,6 +53,42 @@ public class TrackLocks implements Tracker {
         this.wantingTasks = new ConcurrentHashMap<>();
         this.activeTasks = new ConcurrentHashMap<>();
         this.externalValueTracker = new ValueTracker();
+    }
+
+    /**
+     * A lock whose class can override {@code hashCode()} and {@code equals()}, compared by identity.
+     *
+     * @param lock the lock
+     */
+    private record IdentityKey(Object lock) {
+        @Override
+        public int hashCode() {
+            return System.identityHashCode(lock);
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            return other instanceof IdentityKey that && that.lock == lock;
+        }
+
+        @Override
+        public String toString() {
+            return lock.getClass().getName() + "@" + Integer.toHexString(hashCode());
+        }
+    }
+
+    /**
+     * Returns the key of a lock in {@link #waitingTasks} and {@link #wantingTasks}. A monitor is named
+     * by an {@code Integer}, which is its own key, as is a lock of JMC's own class; a lock of a
+     * subclass is wrapped. No other objects come with lock events; one that does is its own key.
+     *
+     * @param lock the lock instance of an event
+     * @return its key
+     */
+    private static Object key(Object lock) {
+        return lock instanceof JmcReentrantLock && lock.getClass() != JmcReentrantLock.class
+                ? new IdentityKey(lock)
+                : lock;
     }
 
     /**
@@ -90,7 +131,7 @@ public class TrackLocks implements Tracker {
             unlock(taskId, lock);
         } else if (event.isLocked()) {
             Object lock = event.getParam("instance");
-            boolean result = waitingTasks.containsKey(lock);
+            boolean result = waitingTasks.containsKey(key(lock));
             storeExternalValue(taskId, result);
         } else if (event.isLockOwner()) {
             Object lock = event.getParam("instance");
@@ -152,17 +193,17 @@ public class TrackLocks implements Tracker {
         }
         // 2. The lock is already acquired by another task. The current task is added to the
         // waiting list.
-        if (waitingTasks.containsKey(lock)) {
-            LOGGER.debug("Task {} waits for lock {}", lockRequest.getTaskId(), lock.hashCode());
-            Set<LockRequest> lockRequests = waitingTasks.get(lock);
+        if (waitingTasks.containsKey(key(lock))) {
+            LOGGER.debug("Task {} waits for lock {}", lockRequest.getTaskId(), key(lock).hashCode());
+            Set<LockRequest> lockRequests = waitingTasks.get(key(lock));
             lockRequests.add(lockRequest);
             activeTasks.remove(lockRequest.getTaskId());
         } else {
             // 3. The lock is not acquired by any task. The current task is added to the
             // wanting list.
-            LOGGER.debug("Task {} wants lock {}", lockRequest.getTaskId(), lock.hashCode());
-            wantingTasks.putIfAbsent(lock, new HashSet<>());
-            wantingTasks.get(lock).add(lockRequest);
+            LOGGER.debug("Task {} wants lock {}", lockRequest.getTaskId(), key(lock).hashCode());
+            wantingTasks.putIfAbsent(key(lock), new HashSet<>());
+            wantingTasks.get(key(lock)).add(lockRequest);
         }
         return false;
     }
@@ -177,8 +218,8 @@ public class TrackLocks implements Tracker {
 
         // 2. The lock is already acquired by another task. The current task failed to get the lock
         // and will continue without it.
-        if (waitingTasks.containsKey(lock)) {
-            LOGGER.debug("Task {} failed to acquire lock {}", lockRequest.getTaskId(), lock.hashCode());
+        if (waitingTasks.containsKey(key(lock))) {
+            LOGGER.debug("Task {} failed to acquire lock {}", lockRequest.getTaskId(), key(lock).hashCode());
             storeExternalValue(lockRequest.getTaskId(), false);
         } else {
             // 3. The lock is not acquired by any task. The current task is added to the
@@ -188,9 +229,9 @@ public class TrackLocks implements Tracker {
             // resume this task as a winner of the race, then everything is fine. Otherwise, after the competitor won
             // the race, upon removing this task from wanting list, the stored information in the value tracker
             // will be updated to a failed lock acquire.
-            LOGGER.debug("Task {} wants lock {}", lockRequest.getTaskId(), lock.hashCode());
-            wantingTasks.putIfAbsent(lock, new HashSet<>());
-            wantingTasks.get(lock).add(lockRequest);
+            LOGGER.debug("Task {} wants lock {}", lockRequest.getTaskId(), key(lock).hashCode());
+            wantingTasks.putIfAbsent(key(lock), new HashSet<>());
+            wantingTasks.get(key(lock)).add(lockRequest);
             storeExternalValue(lockRequest.getTaskId(), true);
         }
         return false;
@@ -239,8 +280,8 @@ public class TrackLocks implements Tracker {
         // the rest to waiting
         // list.
         activeTasks.put(taskId, Optional.of(lock));
-        waitingTasks.putIfAbsent(lock, new HashSet<>());
-        Set<LockRequest> wantingList = wantingTasks.get(lock);
+        waitingTasks.putIfAbsent(key(lock), new HashSet<>());
+        Set<LockRequest> wantingList = wantingTasks.get(key(lock));
         if (wantingList != null) {
             for (LockRequest wantingRequest : wantingList) {
 
@@ -252,7 +293,7 @@ public class TrackLocks implements Tracker {
                 // If the waiting task wants the lock upon a blocking acquire event, it must be added to the waiting tasks
                 // and must be removed form the active tasks.
                 if (wantingRequest.isBlocking()) {
-                    waitingTasks.get(lock).add(wantingRequest);
+                    waitingTasks.get(key(lock)).add(wantingRequest);
                     activeTasks.remove(wantingRequest.getTaskId());
                 } else {
                     // If the waiting task wants the lock upon a non-blocking acquire event, the external value
@@ -260,7 +301,7 @@ public class TrackLocks implements Tracker {
                     updateExternalValue(wantingRequest.getTaskId(), false);
                 }
             }
-            wantingTasks.remove(lock);
+            wantingTasks.remove(key(lock));
         }
     }
 
@@ -273,16 +314,16 @@ public class TrackLocks implements Tracker {
      */
     protected void unlock(Long taskId, Object lock) {
         // The lock is released. The waiting tasks are marked as active.
-        LOGGER.debug("Task {} released lock {}", taskId, lock.hashCode());
+        LOGGER.debug("Task {} released lock {}", taskId, key(lock).hashCode());
         activeTasks.put(taskId, Optional.empty());
-        Set<LockRequest> blockedRequests = waitingTasks.get(lock);
-        wantingTasks.put(lock, new HashSet<>());
+        Set<LockRequest> blockedRequests = waitingTasks.get(key(lock));
+        wantingTasks.put(key(lock), new HashSet<>());
         if (blockedRequests != null) {
             for (LockRequest blockedRequest : blockedRequests) {
                 activeTasks.put(blockedRequest.getTaskId(), Optional.empty());
-                wantingTasks.get(lock).add(blockedRequest);
+                wantingTasks.get(key(lock)).add(blockedRequest);
             }
-            waitingTasks.remove(lock);
+            waitingTasks.remove(key(lock));
         }
     }
 
