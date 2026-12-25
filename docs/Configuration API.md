@@ -22,7 +22,7 @@ or class; the method's wins) sets the exploration:
 
 | Parameter | Default | Meaning |
 |---|---|---|
-| `strategy` | `"random"` | `random`, `pct`, `fair-pct`, `trust`, the estimation strategies `testor`, `pestor`, `fj-pestor`, `trust-estimation`, `wg-trust-estimation`, `abs-dag-estimation`, and `mp-random`, `must` for message-passing programs |
+| `strategy` | `"random"` | `random`, `pct`, `fair-pct`, `trust`, the estimation strategies `testor`, `pestor`, `fj-pestor`, `trust-estimation`, `wg-trust-estimation`, `abs-dag-estimation`, and `mp-random`, `must`, `mp-state` for message-passing programs |
 | `numIterations` | `100` | the most iterations explored |
 | `timeout` | `-1` | in milliseconds; `-1` for none |
 | `seed` | `0` | `0` takes a fresh seed from the clock |

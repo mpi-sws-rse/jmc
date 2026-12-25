@@ -76,7 +76,7 @@ Main               | T1                  | T2
 
 ## Exploration Strategies
 
-JMC's strategies come in three families: random testing (`random`, `pct`, `fair-pct`), systematic exploration (`trust`, and `must` for message-passing programs) and state-space estimation (`testor`, `pestor`, `fj-pestor`, `trust-estimation`, `wg-trust-estimation`, `abs-dag-estimation`). `mp-random` samples message-passing programs. A failing schedule can be replayed (see Replay).
+JMC's strategies come in three families: random testing (`random`, `pct`, `fair-pct`), systematic exploration (`trust`, and `must` for message-passing programs) and state-space estimation (`testor`, `pestor`, `fj-pestor`, `trust-estimation`, `wg-trust-estimation`, `abs-dag-estimation`). `mp-random` samples message-passing programs, and `mp-state` explores them state by state, visiting each state once. A failing schedule can be replayed (see Replay).
 
 ### Random Testing
 
@@ -222,20 +222,25 @@ runs this example.
 
 Which strategy supports which model and operation:
 
-| | `must` | `mp-random` | other strategies |
-|---|---|---|---|
-| `P2P`, `ASYN` | explored exhaustively | sampled | refused |
-| `CD`, `MBOX` | refused | sampled | refused |
-| `Monitors` (notify under `CD`) | refused | sampled | refused |
-| send, blocking and non-blocking receive with guards, `Nondet` over several options | yes | yes | refused |
-| spawn, create and start, await of a process that finished, `assume(true)` | yes | yes | ordinary thread events |
-| `assume(false)`, await of a blocked process, daemons (main's final drain) | yes | yes | refused |
-| models mixed in one program | `P2P` and `ASYN` | any | – |
-| summary export (one declared model, `MpProgram.model()`) | yes | yes (sampled) | no |
-| online check, graph store, split runs | yes | no | no |
+| | `must` | `mp-state` | `mp-random` | other strategies |
+|---|---|---|---|---|
+| `P2P`, `ASYN`, `CD` | explored exhaustively | explored exhaustively | sampled | refused |
+| `MBOX` | refused | explored exhaustively | sampled | refused |
+| `Monitors` (notify under `CD`) | explored exhaustively | explored exhaustively | sampled | refused |
+| send, blocking and non-blocking receive with guards, `Nondet` over several options | yes | yes | yes | refused |
+| spawn, create and start, await of a process that finished, `assume(true)` | yes | yes | yes | ordinary thread events |
+| `assume(false)`, await of a blocked process, daemons (main's final drain) | yes | yes | yes | refused |
+| models mixed in one program | `P2P`, `ASYN` and `CD` | any | any | – |
+| summary export (one declared model, `MpProgram.model()`) | yes | no | yes (sampled) | no |
+| online check, graph store, split runs | yes | no | no | no |
 
-`must` refuses an unsupported model with a fault that names it (`... uses model CD, which must does not support (p2p
-and asyn only)`); the named launcher exits 2 on it. An export also needs the program's declared roles, its shape and
+`must` explores one execution per execution graph and stores no states. `mp-state` is a depth-first search over the
+program's states that remembers the states it has visited, so it also ends on programs whose executions are many
+but whose states are few; it needs every process to get the same id in every execution
+([docs/must-api.md](docs/must-api.md#the-mp-state-strategy)).
+
+`must` refuses an unsupported model with a fault that names it (`... uses model MBOX, which must does not support
+(p2p, asyn and cd only)`); the named launcher exits 2 on it. An export also needs the program's declared roles, its shape and
 encodable values ([docs/must-api.md](docs/must-api.md)).
 
 ##### Conformance checking
