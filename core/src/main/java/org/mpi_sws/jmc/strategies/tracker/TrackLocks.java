@@ -2,7 +2,6 @@ package org.mpi_sws.jmc.strategies.tracker;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
-import org.mpi_sws.jmc.api.util.concurrent.JmcReentrantLock;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
 import org.mpi_sws.jmc.runtime.scheduling.PrimitiveValue;
 import org.mpi_sws.jmc.runtime.scheduling.SchedulingChoice;
@@ -56,7 +55,8 @@ public class TrackLocks implements Tracker {
     }
 
     /**
-     * A lock whose class can override {@code hashCode()} and {@code equals()}, compared by identity.
+     * An object of a lock event, compared by identity: its class can override {@code hashCode()} and
+     * {@code equals()}.
      *
      * @param lock the lock
      */
@@ -78,17 +78,15 @@ public class TrackLocks implements Tracker {
     }
 
     /**
-     * Returns the key of a lock in {@link #waitingTasks} and {@link #wantingTasks}. A monitor is named
-     * by an {@code Integer}, which is its own key, as is a lock of JMC's own class; a lock of a
-     * subclass is wrapped. No other objects come with lock events; one that does is its own key.
+     * Returns the key of a lock in the maps of the trackers. An {@code Integer} is the number JMC gives
+     * to a monitor and is its own key. Every other object is compared by identity, and none of its
+     * methods is called.
      *
-     * @param lock the lock instance of an event
+     * @param lock the object that names the lock in an event
      * @return its key
      */
-    private static Object key(Object lock) {
-        return lock instanceof JmcReentrantLock && lock.getClass() != JmcReentrantLock.class
-                ? new IdentityKey(lock)
-                : lock;
+    static Object key(Object lock) {
+        return lock instanceof Integer ? lock : new IdentityKey(Objects.requireNonNull(lock));
     }
 
     /**
