@@ -9,7 +9,6 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Set;
 
-import static org.mpi_sws.jmc.api.JmcObject.handleHashCode;
 
 /**
  * Tracks Java monitor {@code wait}/{@code notify} semantics on top of {@link TrackLocks}.
@@ -28,10 +27,10 @@ public class TrackWaitNotify extends TrackLocks {
     private final Set<Long> activeTasks;
     /** All tasks this tracker has observed at least one event from. */
     private final Set<Long> trackedTasks;
-    /** For each monitor object (by hash code), the tasks currently parked in {@code wait()}. */
-    private final HashMap<Integer, Set<Long>> waitingTasks;
-    /** For each monitor object (by hash code), the notified tasks eligible to re-acquire it. */
-    private final HashMap<Integer, Set<Long>> availableTasks;
+    /** For each monitor object (by {@link TrackLocks#key(Object)}), the tasks currently parked in {@code wait()}. */
+    private final HashMap<Object, Set<Long>> waitingTasks;
+    /** For each monitor object (by {@link TrackLocks#key(Object)}), the notified tasks eligible to re-acquire it. */
+    private final HashMap<Object, Set<Long>> availableTasks;
 
     /** Constructs a new wait/notify tracker with empty state. */
     public TrackWaitNotify() {
@@ -67,7 +66,7 @@ public class TrackWaitNotify extends TrackLocks {
                 // by the current thread. If not, throw an exception saying error in wait/notify
                 // usage.
                 Object object = event.getParam("object");
-                int objectId = handleHashCode(object);
+                Object objectId = key(object);
                 Set<Long> waitingList =
                         this.waitingTasks.computeIfAbsent(objectId, k -> new HashSet<>());
                 waitingList.add(event.getTaskId());
@@ -76,7 +75,7 @@ public class TrackWaitNotify extends TrackLocks {
                 this.unlock(event.getTaskId(), object);
             }
             case WAKEUP_EVENT -> {
-                int objectId = event.getParam("object").hashCode();
+                Object objectId = key(event.getParam("object"));
                 Set<Long> waitingList =
                         this.waitingTasks.computeIfAbsent(objectId, k -> new HashSet<>());
                 Set<Long> availableList =
@@ -92,7 +91,7 @@ public class TrackWaitNotify extends TrackLocks {
                 this.activeTasks.removeAll(availableList);
             }
             case NOTIFY_EVENT -> {
-                int objectId = event.getParam("object").hashCode();
+                Object objectId = key(event.getParam("object"));
                 Set<Long> waitingList =
                         this.waitingTasks.computeIfAbsent(objectId, k -> new HashSet<>());
                 Set<Long> availableList =
@@ -104,7 +103,7 @@ public class TrackWaitNotify extends TrackLocks {
                 this.waitingTasks.put(objectId, waitingList);
             }
             case NOTIFY_ALL_EVENT -> {
-                int objectId = event.getParam("object").hashCode();
+                Object objectId = key(event.getParam("object"));
                 Set<Long> waitingList =
                         this.waitingTasks.computeIfAbsent(objectId, k -> new HashSet<>());
                 this.activeTasks.addAll(waitingList);
