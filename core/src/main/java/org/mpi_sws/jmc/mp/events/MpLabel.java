@@ -134,10 +134,21 @@ public sealed interface MpLabel {
      * {@code x}) is part of the graph, not of the label.
      *
      * @param location the location's name
+     * @param exclusive whether it is the read of an atomic read-modify-write operation, also of one that then does
+     *     not write (a failed compare-and-set)
      */
-    record Read(String location) implements MpLabel {
+    record Read(String location, boolean exclusive) implements MpLabel {
         public Read {
             java.util.Objects.requireNonNull(location, "location");
+        }
+
+        /**
+         * A plain read.
+         *
+         * @param location the location's name
+         */
+        public Read(String location) {
+            this(location, false);
         }
     }
 
@@ -150,11 +161,23 @@ public sealed interface MpLabel {
      *
      * @param location the location's name
      * @param value the rendering of the written value
+     * @param exclusive whether it is the write of an atomic read-modify-write operation; it then directly follows
+     *     that operation's exclusive read of the same location in its thread
      */
-    record Write(String location, String value) implements MpLabel {
+    record Write(String location, String value, boolean exclusive) implements MpLabel {
         public Write {
             java.util.Objects.requireNonNull(location, "location");
             java.util.Objects.requireNonNull(value, "value");
+        }
+
+        /**
+         * A plain write.
+         *
+         * @param location the location's name
+         * @param value the rendering of the written value
+         */
+        public Write(String location, String value) {
+            this(location, value, false);
         }
 
         /**

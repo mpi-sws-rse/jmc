@@ -11,8 +11,9 @@ import java.util.SortedSet;
  *
  * @param index the item index in the snapshot, -1 for the root
  * @param iterations iterations that ran
- * @param blockedIterations of those, iterations whose graph is blocked
- * @param outcomes each counted iteration's outcome, in the order the iterations ran
+ * @param blockedIterations of those, iterations whose graph is blocked, or that ended at a collision ({@link
+ *     org.mpi_sws.jmc.strategies.must.MustStrategy#collisions()})
+ * @param outcomes the outcome of each iteration that did not end at a collision, in the order the iterations ran
  * @param summaries summaries with multiplicities in first-occurrence order; {@code null} without
  *     export
  * @param names the process names met, {@code "m"} included
@@ -27,8 +28,8 @@ public record ItemResult(int index, int iterations, int blockedIterations, List<
      *
      * @param index the item index in the snapshot, -1 for the root
      * @param iterations iterations that ran
-     * @param blockedIterations of those, iterations whose graph is blocked
-     * @param outcomes each counted iteration's outcome
+     * @param blockedIterations of those, iterations whose graph is blocked, or that ended at a collision
+     * @param outcomes the outcome of each iteration that did not end at a collision, in order
      * @param summaries summaries with multiplicities; {@code null} without export
      * @param names the process names met
      */
@@ -39,7 +40,7 @@ public record ItemResult(int index, int iterations, int blockedIterations, List<
     }
 
     /**
-     * One counted iteration's outcome.
+     * The outcome of one iteration that did not end at a collision.
      *
      * @param blocked whether its graph is blocked
      * @param digest the hex SHA-256 of the graph's outcome encoding ({@link TypedGraphEncoding#outcome})

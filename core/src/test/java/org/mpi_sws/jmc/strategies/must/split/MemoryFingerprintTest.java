@@ -93,6 +93,18 @@ class MemoryFingerprintTest {
         assertTrue(text(a).contains("1:g1:11:0"), text(a));
     }
 
+    @Test
+    void exclusiveAccessesEncodeApart_plainOnesAsBefore() {
+        java.util.function.LongFunction<String> names = id -> "t" + id;
+        String read = TypedGraphEncoding.label(new MpLabel.Read("x"), names);
+        String write = TypedGraphEncoding.label(new MpLabel.Write("x", "I:1"), names);
+        assertEquals("4:read1:11:x", read);
+        assertEquals("5:write1:21:x3:I:1", write);
+        assertEquals("4:read1:21:x9:exclusive", TypedGraphEncoding.label(new MpLabel.Read("x", true), names));
+        assertEquals("5:write1:31:x3:I:19:exclusive",
+                TypedGraphEncoding.label(new MpLabel.Write("x", "I:1", true), names));
+    }
+
     private static ExecutionGraph twoWritesOneRead(boolean readsInit, boolean swapped) {
         ExecutionGraph.Builder b = new ExecutionGraph.Builder();
         b.add(GraphEvent.of(W0, new MpLabel.Write("x", "I:1")));

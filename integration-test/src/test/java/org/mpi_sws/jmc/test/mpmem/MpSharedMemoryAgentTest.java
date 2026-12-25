@@ -53,7 +53,7 @@ public class MpSharedMemoryAgentTest {
 
     private static MustStrategy run(String name, Runnable body) throws Exception {
         assertEquals("true", System.getProperty("jmc.agent.readValues"), "this class needs the agent's readValues");
-        MustStrategy s = new MustStrategy(1L, REPORT_PATH);
+        MustStrategy s = MustStrategy.create(1L, REPORT_PATH);
         new JmcModelChecker(new JmcCheckerConfiguration.Builder().strategyType("must").strategyConstructor(c -> s)
                 .numIterations(0).timeout(Duration.ofSeconds(120)).seed(1L).reportPath(REPORT_PATH).build())
                 .check(new JmcFunctionalTestTarget(name, () -> MpProcess.runMain(body)));

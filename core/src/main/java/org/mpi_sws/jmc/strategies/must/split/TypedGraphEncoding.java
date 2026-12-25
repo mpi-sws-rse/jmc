@@ -49,7 +49,9 @@ import java.util.function.LongFunction;
  * name, value)}, {@code recv(model, blocking)} (each with a last
  * field, the annotation's constant name, when it is not {@code DEFAULT}: a program without annotations encodes as
  * before), {@code nondet(optionCount, chosen)}, {@code
- * block()}, {@code read(location)}, {@code write(location, rendered value)}; an {@code Error} label is refused. An event is {@code K(name, index)}.
+ * block()}, {@code read(location)}, {@code write(location, rendered value)} (each with a last field {@code
+ * exclusive} for an access of an atomic operation); an {@code Error} label is refused. An event is {@code K(name,
+ * index)}.
  *
  * <p>For example, the label {@code send(P2P, m/0, Deposit(m/1, 100))} of a record {@code
  * x.Deposit(Tid from, int amount)} encodes as {@code 4:send1:33:P2P3:m/0} followed by the frame
@@ -232,12 +234,13 @@ public final class TypedGraphEncoding {
         }
         if (label instanceof MpLabel.Read r) {
             requireWellFormed(r.location());
-            return composite("read", r.location());
+            return r.exclusive() ? composite("read", r.location(), "exclusive") : composite("read", r.location());
         }
         if (label instanceof MpLabel.Write w) {
             requireWellFormed(w.location());
             requireWellFormed(w.value());
-            return composite("write", w.location(), w.value());
+            return w.exclusive() ? composite("write", w.location(), w.value(), "exclusive")
+                    : composite("write", w.location(), w.value());
         }
         throw new IllegalArgumentException("split mode refuses the label " + label);
     }

@@ -34,6 +34,8 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.function.IntFunction;
+import java.util.function.Predicate;
+import java.util.function.UnaryOperator;
 
 /**
  * Shared memory under Must, stage S1 (reads and writes under sequential consistency, asyn messages), against the
@@ -97,6 +99,26 @@ class SharedMemoryWitnessTest {
             return i;
         }
 
+        /**
+         * An atomic operation: one read event that carries whether the operation writes for the value read and what,
+         * as the atomic wrappers raise it. Returns the value read.
+         */
+        int update(Predicate<Integer> writes, UnaryOperator<Integer> newValue) {
+            Map<String, Object> ps = new HashMap<>();
+            ps.put("location", name);
+            ps.put("initial", initial);
+            ps.put("descriptor", "I");
+            ps.put("updateWrites", (Predicate<Object>) v -> writes.test((Integer) v));
+            ps.put("updateValue", (UnaryOperator<Object>) v -> newValue.apply((Integer) v));
+            JmcRuntime.updateEvent(new JmcRuntimeEvent.Builder().type(JmcRuntimeEvent.Type.READ_EVENT)
+                    .taskId(JmcRuntime.currentTask()).params(ps).build());
+            Object v = JmcRuntimeUtils.yieldRead(null);
+            if (!(v instanceof Integer i)) {
+                throw new IllegalStateException("update of " + name + " was given " + v);
+            }
+            return i;
+        }
+
         void write(int v) {
             Map<String, Object> ps = new HashMap<>();
             ps.put("location", name);
@@ -111,7 +133,7 @@ class SharedMemoryWitnessTest {
     // ---------------------------------------------------------------- program terms
 
     /** A thread's code. */
-    sealed interface Code permits Done, Blk, Err, St, Sd, Ld, Rb, Rn, Ch {}
+    sealed interface Code permits Done, Blk, Err, St, Sd, Ld, Faa, Cas, Rb, Rn, Ch {}
 
     /** The thread ends. */
     record Done() implements Code {}
@@ -134,6 +156,12 @@ class SharedMemoryWitnessTest {
 
     /** {@code a := loc; k(a)}. */
     record Ld(String loc, IntFunction<Code> k) implements Code {}
+
+    /** Fetch-and-add one: {@code a := loc; loc := a + 1} atomically; {@code k(a)}. */
+    record Faa(String loc, IntFunction<Code> k) implements Code {}
+
+    /** Compare-and-swap: {@code a := loc; if (a == expected) loc := v} atomically; {@code k(a)}. */
+    record Cas(String loc, int expected, int v, IntFunction<Code> k) implements Code {}
 
     /**
      * A blocking receive under model {@code m} (asyn if not given) accepting {@code only} (or any value if
@@ -197,6 +225,10 @@ class SharedMemoryWitnessTest {
                 c = s.k();
             } else if (c instanceof Ld l) {
                 c = l.k().apply(locs.get(l.loc()).read());
+            } else if (c instanceof Faa f) {
+                c = f.k().apply(locs.get(f.loc()).update(a -> true, a -> a + 1));
+            } else if (c instanceof Cas u) {
+                c = u.k().apply(locs.get(u.loc()).update(a -> a == u.expected(), a -> u.v()));
             } else if (c instanceof Rb r) {
                 Integer only = r.only();
                 MpMessage m = Channel.recv(r.m(), x -> x instanceof V v && (only == null || v.v() == only));
@@ -412,7 +444,7 @@ class SharedMemoryWitnessTest {
     // ---------------------------------------------------------------- the checked run
 
     /** A must strategy that records each finished graph's signature and checks it. */
-    static final class Recorder extends MustStrategy {
+    static final class Recorder extends MemoryMustStrategy {
         final List<String> signatures = new ArrayList<>();
         /**
          * Per finished graph, its signature in the Lean oracle's notation ({@link #leanSignature}), if
@@ -428,6 +460,9 @@ class SharedMemoryWitnessTest {
         private final Field assertedField;
         private final Field activeField;
         private final Field assumeField;
+        private final Field collidedField;
+        /** The finished iterations that ended at a collision (no graph is recorded for them). */
+        int collided;
 
         Recorder() throws ReflectiveOperationException {
             super(1L, REPORT);
@@ -439,6 +474,8 @@ class SharedMemoryWitnessTest {
             activeField.setAccessible(true);
             assumeField = MustStrategy.class.getDeclaredField("assumeTasks");
             assumeField.setAccessible(true);
+            collidedField = MustStrategy.class.getDeclaredField("collided");
+            collidedField.setAccessible(true);
             setAssertionsAsErr(true);
             revisitLog = new ArrayList<>();
         }
@@ -450,7 +487,12 @@ class SharedMemoryWitnessTest {
                 @SuppressWarnings("unchecked")
                 Map<Long, String> asserted = (Map<Long, String>) assertedField.get(this);
                 // The checker's reset after the run's end finds no iteration running (and the last graph still set).
-                if (g != null && activeField.getBoolean(this)) {
+                if (g != null && activeField.getBoolean(this) && collidedField.getBoolean(this)) {
+                    collided++;
+                    if (MpConsistency.check(g.toExecutionGraph()).isEmpty()) {
+                        problems.add(iteration + ": a collision with a consistent graph");
+                    }
+                } else if (g != null && activeField.getBoolean(this)) {
                     ExecutionGraph eg = g.toExecutionGraph();
                     MpConsistency.check(eg).ifPresent(v -> problems.add(iteration + ": inconsistent: " + v));
                     for (Graph.Node x : g.nodesByStamp()) {
@@ -568,9 +610,11 @@ class SharedMemoryWitnessTest {
     private static final List<String> X = List.of("x");
 
     /**
-     * The witness programs by name: K1-K12 as in Mixed/Witness.lean, W1-W5 as in Mixed/Proof/M0Corr.lean, PW5, PW10, PW11, PW13 under asyn and OW1 as in
-     * Mixed/Proof/MixWitness.lean, and SB3, a larger program for the split runs (three threads each store to their
-     * location, load the next one and send what they read to thread 0, which receives three times; no expected set).
+     * The witness programs by name: K1-K12 as in Mixed/Witness.lean, W1-W5 as in Mixed/Proof/M0Corr.lean, PW5, PW10,
+     * PW11, PW13 under asyn and OW1 as in Mixed/Proof/MixWitness.lean, XW1-XW7, XW10 and XW11 (atomic operations) as
+     * in Mixed/Proof/ExclLock.lean, and two larger programs for the split runs with no expected set: XSB (increments,
+     * a compare-and-swap and a write of one location) and SB3 (three threads each store to their location, load the
+     * next one and send what they read to thread 0, which receives three times).
      */
     static final Map<String, Runnable> PROGRAMS = programs();
 
@@ -609,6 +653,19 @@ class SharedMemoryWitnessTest {
         m.put("PW11", program(X, recv2, new Sd(0, 1, new St("x", 1, DONE)), new St("x", 2, new Sd(0, 2, DONE))));
         m.put("PW13", program(X, recv2, new Ld("x", any(new Sd(0, 2, DONE))), new Sd(0, 1, new St("x", 1, DONE))));
         m.put("OW1", program(List.of("x2"), new St("x2", 1, DONE), new St("x2", 2, DONE)));
+        Code faa = new Faa("x", any(DONE));
+        m.put("XW1", program(X, faa, faa));
+        m.put("XW2", program(X, new St("x", 5, DONE), faa, faa));
+        m.put("XW3", program(X, faa, new Ld("x", any(DONE)), faa));
+        m.put("XW4", program(X, faa, faa, faa));
+        m.put("XW5", program(X, faa, new St("x", 1, DONE)));
+        m.put("XW6", program(X, recv2, faa, new Sd(0, 1, new St("x", 5, DONE))));
+        m.put("XW7", program(X, new Cas("x", 0, 1, any(DONE)), new St("x", 2, DONE)));
+        m.put("XW10", program(X, new Rn(null, DONE, any(DONE)), faa, new Sd(0, 0, DONE)));
+        m.put("XW11", program(List.of("x", "x1"), new Rb(null, any(new Faa("x1", any(DONE)))),
+                new Faa("x", any(new Sd(0, 0, DONE)))));
+        m.put("XSB", program(X, new Faa("x", any(faa)), new Cas("x", 1, 3, any(faa)),
+                new St("x", 1, new Ld("x", any(DONE)))));
         Code recv3 = new Rb(null, any(new Rb(null, any(new Rb(null, any(DONE))))));
         m.put("SB3", program(List.of("a", "b", "c"),
                 new St("a", 1, new Ld("b", v -> new Sd(0, v, recv3))),

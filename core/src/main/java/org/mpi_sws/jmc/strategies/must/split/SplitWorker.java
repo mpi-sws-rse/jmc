@@ -379,6 +379,10 @@ public final class SplitWorker implements MustStrategy.SplitControl {
             // Absent when 0, so that a result without failed assertions is unchanged.
             env.addProperty(SplitCoordinator.ASSERTION_ITERATIONS, s.assertionIterations());
         }
+        if (s.collisions() > 0) {
+            // Iterations without an outcome; absent when 0, so that a result without atomic operations is unchanged.
+            env.addProperty(SplitCoordinator.COLLISIONS, s.collisions());
+        }
         // Fault seam (tests): a split result declaring one outcome fewer than its transcript's R.
         boolean shortCount = split != null && injected("split-count", addr, attempt);
         env.addProperty("outcomes_count", itemOutcomeCount - (shortCount ? 1 : 0));
@@ -794,7 +798,7 @@ public final class SplitWorker implements MustStrategy.SplitControl {
             return startupFailure(runDir, worker, "the run summarises, but the program declares no roles");
         }
         MustStrategy strategy = !summarise
-                ? new MustStrategy(1L, "build/test-results/jmc-report")
+                ? MustStrategy.create(1L, "build/test-results/jmc-report")
                 : new MustStrategy(1L, "build/test-results/jmc-report", roles, visibleRoles, payloadRoles);
         boolean assertionsAsErr = worker.run.has("assertions_as_err")
                 && worker.run.get("assertions_as_err").getAsBoolean();

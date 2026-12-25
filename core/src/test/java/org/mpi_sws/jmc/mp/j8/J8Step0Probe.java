@@ -9,6 +9,7 @@ import org.mpi_sws.jmc.mp.graph.GraphCanon;
 import org.mpi_sws.jmc.mp.cli.MpProgram;
 import org.mpi_sws.jmc.mp.summary.Summary;
 import org.mpi_sws.jmc.mp.summary.SummaryExporter;
+import org.mpi_sws.jmc.strategies.ExecutionReportingStrategy;
 import org.mpi_sws.jmc.strategies.must.MustStrategy;
 import org.mpi_sws.jmc.strategies.must.split.ItemDriver;
 import org.mpi_sws.jmc.strategies.must.split.ItemResult;
@@ -51,7 +52,7 @@ public final class J8Step0Probe {
     private J8Step0Probe() {}
 
     /** The sequential strategy with outcome capture (test code; reflection on private state). */
-    static final class Capturing extends MustStrategy {
+    static final class Capturing extends MustStrategy implements ExecutionReportingStrategy {
         final List<String> flags = new ArrayList<>();
         final List<String> digests = new ArrayList<>();
         final List<GraphCanon> canons = new ArrayList<>();
@@ -70,6 +71,16 @@ public final class J8Step0Probe {
         }
 
         @Override
+        public boolean deferFailure(Throwable failure) {
+            return endedAtCollision();
+        }
+
+        @Override
+        public int exploredExecutions() {
+            return iterations();
+        }
+
+        @Override
         public void resetIteration(int iteration) {
             GraphCanon canon = null;
             boolean blocked = false;
@@ -81,9 +92,10 @@ public final class J8Step0Probe {
             } catch (ReflectiveOperationException e) {
                 throw new IllegalStateException(e);
             }
-            int before = iterations();
+            int before = iterations() - collisions();
             super.resetIteration(iteration);
-            if (iterations() > before && canon != null) {
+            // An iteration that ended at a collision has no outcome.
+            if (iterations() - collisions() > before && canon != null) {
                 @SuppressWarnings("unchecked")
                 Map<Long, String> names;
                 try {

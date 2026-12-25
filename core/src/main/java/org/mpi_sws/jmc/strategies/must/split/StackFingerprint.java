@@ -19,7 +19,8 @@ import java.util.function.LongFunction;
  * transcript(o…), stack(entry…), names(n…), nextId)}:
  *
  * <ul>
- *   <li>{@code o = outcome(complete|blocked, outcome digest)}, one per root iteration in order;</li>
+ *   <li>{@code o = outcome(complete|blocked, outcome digest)}, one per root iteration in order, except those that
+ *       ended at a collision, which have no outcome: {@code R} is the outcomes and the collisions;</li>
  *   <li>the stack top first; an entry is {@code Forward(g, task, label, send, hb(…))}, {@code
  *       Nondet(g, task, optionCount, chosen, hb(…))}, {@code ForwardRead(g, task, label, write, hb(…))},
  *       {@code ForwardWrite(g, task, label, position, hb(…))} or {@code Backward(g)}, with {@code send} the
@@ -91,8 +92,8 @@ public final class StackFingerprint {
     /**
      * A re-split node p's fingerprint: the SHA-256 of a text holding the version, the parent's fingerprint (the
      * root fingerprint for a depth-1 item), the address, R (the iterations p ran before it split), N (its children,
-     * the stack's size), the SHA-256 of p's prefix transcript (one {@code complete|blocked digest} line per counted
-     * iteration, in order), and p's stack (top first), the name table and its next id, encoded as in {@link #text}.
+     * the stack's size), the SHA-256 of p's prefix transcript (one {@code complete|blocked digest} line per iteration
+     * that did not end at a collision, in order), and p's stack (top first), the name table and its next id, encoded as in {@link #text}.
      *
      * @param parent the parent's fingerprint
      * @param address the node's address, dot-joined
