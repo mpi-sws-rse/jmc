@@ -43,6 +43,11 @@ public class TrackLocks implements Tracker {
     /** Maps each known task to the lock it currently holds, if any. */
     private final Map<Long, Optional<Object>> activeTasks;
 
+    /**
+     * For each held lock, the task that holds it. Unlike {@link #activeTasks}, it knows every lock of
+     * a task that holds several. Read only by the owner query.
+     */
+    private final Map<Object, Long> owners;
 
     private final ValueTracker externalValueTracker;
 
@@ -51,6 +56,7 @@ public class TrackLocks implements Tracker {
         this.waitingTasks = new ConcurrentHashMap<>();
         this.wantingTasks = new ConcurrentHashMap<>();
         this.activeTasks = new ConcurrentHashMap<>();
+        this.owners = new ConcurrentHashMap<>();
         this.externalValueTracker = new ValueTracker();
     }
 
@@ -133,7 +139,7 @@ public class TrackLocks implements Tracker {
             storeExternalValue(taskId, result);
         } else if (event.isLockOwner()) {
             Object lock = event.getParam("instance");
-            storeExternalValue(taskId, isLockOwned(lockRequest, lock));
+            storeExternalValue(taskId, taskId.equals(owners.get(key(lock))));
         }
         return getActiveTasks();
     }
@@ -278,6 +284,7 @@ public class TrackLocks implements Tracker {
         // the rest to waiting
         // list.
         activeTasks.put(taskId, Optional.of(lock));
+        owners.put(key(lock), taskId);
         waitingTasks.putIfAbsent(key(lock), new HashSet<>());
         Set<LockRequest> wantingList = wantingTasks.get(key(lock));
         if (wantingList != null) {
@@ -314,6 +321,7 @@ public class TrackLocks implements Tracker {
         // The lock is released. The waiting tasks are marked as active.
         LOGGER.debug("Task {} released lock {}", taskId, key(lock).hashCode());
         activeTasks.put(taskId, Optional.empty());
+        owners.remove(key(lock));
         Set<LockRequest> blockedRequests = waitingTasks.get(key(lock));
         wantingTasks.put(key(lock), new HashSet<>());
         if (blockedRequests != null) {
@@ -353,6 +361,7 @@ public class TrackLocks implements Tracker {
         activeTasks.clear();
         waitingTasks.clear();
         wantingTasks.clear();
+        owners.clear();
         externalValueTracker.reset();
     }
 }
