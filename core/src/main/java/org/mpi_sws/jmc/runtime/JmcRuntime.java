@@ -116,7 +116,9 @@ public class JmcRuntime {
      *
      * <p>Called once after all iterations are complete. Moves the {@link Generation} on first, so that
      * every thread still running or parked for this check is left over before any of them is
-     * released.
+     * released. It waits for event deliveries in progress, as the iteration reset does, but not for
+     * a scheduling step: the reset of the last iteration has done that, and only a replay that fails
+     * comes here without a reset.
      *
      * @param report the report passed to the strategy teardown via the scheduler
      */
@@ -133,6 +135,16 @@ public class JmcRuntime {
                             + " {}): the strategy may have received an event of an iteration"
                             + " after that iteration's reset",
                     expired,
+                    Generation.deliveryWaitMillis(),
+                    Generation.DELIVERY_WAIT_PROPERTY);
+        }
+        long expiredSteps = scheduler.expiredStepWaits();
+        if (expiredSteps > 0) {
+            LOGGER.warn(
+                    "{} time(s) in this run the end of an iteration did not wait out a scheduling"
+                            + " step in progress (limit {} ms, system property {}): the step may"
+                            + " have used the strategy during or after that iteration's reset",
+                    expiredSteps,
                     Generation.deliveryWaitMillis(),
                     Generation.DELIVERY_WAIT_PROPERTY);
         }
@@ -210,16 +222,17 @@ public class JmcRuntime {
      * Resets the runtime at the end of an iteration.
      *
      * <p>Moves the {@link Generation} on first, so that every thread still running or parked for this
-     * iteration is left over before any of them is released. Then waits, for a bounded time,
-     * for the deliveries of events that are in progress, resets the strategy, clears the
-     * task manager, and clears the synchronized-method/-block lock store so the next iteration starts
-     * from a clean state.
+     * iteration is left over before any of them is released. Then waits, for a bounded time, for the
+     * deliveries of events that are in progress and, for up to the same time again, for a scheduling
+     * step that is in progress. Then resets the strategy, clears the task manager, and clears the
+     * synchronized-method/-block lock store so the next iteration starts from a clean state.
      *
      * @param iteration the iteration number being reset
      */
     public static void resetIteration(int iteration) {
         Generation.advance();
         Generation.awaitDeliveries();
+        scheduler.awaitStep(Generation.deliveryWaitMillis());
         scheduler.resetIteration(iteration);
         taskManager.reset();
         JmcRuntimeUtils.clearSyncLocks();
