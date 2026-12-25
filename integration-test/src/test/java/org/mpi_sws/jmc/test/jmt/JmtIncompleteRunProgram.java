@@ -117,6 +117,34 @@ public class JmtIncompleteRunProgram {
     }
 
     /**
+     * As {@link #failsThenOtherThreadDoesNotTerminate()} with a loop that notifies on a monitor
+     * in every round. A task that is stopped at a notification goes on; the run has to be
+     * stopped at another event of the loop.
+     */
+    public void failsThenOtherThreadNotifiesWithoutEnd() {
+        Object m = new Object();
+        Thread t =
+                new Thread(
+                        () -> {
+                            y = 1;
+                            if (z == 1) {
+                                while (flag == 0) {
+                                    synchronized (m) {
+                                        m.notifyAll();
+                                    }
+                                }
+                            }
+                        });
+        t.start();
+        int r = y;
+        if (r == 1) {
+            z = 1;
+            throw new AssertionError("read y = 1 before the loop");
+        }
+        join(t);
+    }
+
+    /**
      * As {@link #failsThenOtherThreadDoesNotTerminate()}, and the main thread also fails after
      * the join, in a run in which every read reads a write that happens before it, if it has
      * read a given value from {@code c}: a failure of the program for certain.

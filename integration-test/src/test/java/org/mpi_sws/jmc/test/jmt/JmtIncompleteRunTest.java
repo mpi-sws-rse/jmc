@@ -129,6 +129,40 @@ public class JmtIncompleteRunTest {
     }
 
     /**
+     * The loop of the thread that does not terminate has five events in a round, two of which
+     * do not stop a task. With five bounds in a row the bound is passed at each of them once,
+     * and the check has to end each time.
+     */
+    @Test
+    public void runIsStoppedWhereverInALoopWithNotificationsTheBoundIsPassed() {
+        String before = System.getProperty(JmtStrategy.EVENTS_AFTER_FAILURE_PROPERTY);
+        try {
+            for (int bound = 200; bound < 205; bound++) {
+                System.setProperty(
+                        JmtStrategy.EVENTS_AFTER_FAILURE_PROPERTY, String.valueOf(bound));
+                JmcCheckerException thrown =
+                        assertThrows(
+                                JmcCheckerException.class,
+                                () ->
+                                        check(
+                                                JmtIncompleteRunProgram
+                                                        ::failsThenOtherThreadNotifiesWithoutEnd),
+                                "bound " + bound);
+                String message = String.valueOf(thrown.getMessage());
+                assertTrue(
+                        message.contains("more than " + bound + " further events"),
+                        bound + ": " + thrown);
+            }
+        } finally {
+            if (before == null) {
+                System.clearProperty(JmtStrategy.EVENTS_AFTER_FAILURE_PROPERTY);
+            } else {
+                System.setProperty(JmtStrategy.EVENTS_AFTER_FAILURE_PROPERTY, before);
+            }
+        }
+    }
+
+    /**
      * A failure of the program that an earlier run has shown for certain is what the check ends
      * with, also if a later run does not end and is stopped at the bound. Which of the two
      * values of the program is explored first is not fixed here; both are tested.

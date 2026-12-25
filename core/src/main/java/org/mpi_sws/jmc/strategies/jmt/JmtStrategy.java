@@ -103,10 +103,22 @@ import java.util.function.UnaryOperator;
  * strategy has taken over, the other tasks go on, and if they raise more events than the bound
  * of {@link #EVENTS_AFTER_FAILURE_PROPERTY} without finishing, the check ends with an error that
  * names the failure. The bound counts events and does not tell a run that would end later from
- * one that would not. Not covered: a task that loops without an event (no access to a field, no
- * lock); a run that does not end while the main task has not failed, for example a join of a
- * thread that does not terminate; and a task that does not end when it is stopped, because it
- * catches the exception that stops it and goes on. Such a run does not end, and the check with
+ * one that would not. The run is stopped at an access to a field or at a request for a lock,
+ * where the stop reaches the task. Not covered:
+ *
+ * <ul>
+ *   <li>a task that loops without an access to a field and without a request for a lock;
+ *   <li>a run that does not end while the main task has not failed, for example a join of a
+ *       thread that does not terminate;
+ *   <li>a task that does not end when it is stopped, because the exception that stops it is
+ *       caught and the task goes on: in the program, for example by {@code catch
+ *       (InterruptedException e)} around a {@code wait} in a loop, or by a catch of {@code
+ *       RuntimeException};
+ *   <li>memory: the strategy keeps for every action of a run which actions precede it, and a
+ *       long run can exhaust the heap before or below the bound.
+ * </ul>
+ *
+ * <p>Such a run does not end, or ends with an error of the virtual machine, and the check with
  * it.
  */
 public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionReportingStrategy {
@@ -123,15 +135,16 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
      * The system property with the number of events the other tasks may raise after an assertion
      * failure of the main task that the strategy has taken over. With more, the run is taken as
      * one that does not end, and the check ends with an error. The default is {@link
-     * #DEFAULT_EVENTS_AFTER_FAILURE}; 0 switches the bound off.
+     * #DEFAULT_EVENTS_AFTER_FAILURE}; 0 or a negative number switches the bound off.
      */
     public static final String EVENTS_AFTER_FAILURE_PROPERTY = "jmc.jmt.eventsAfterFailure";
 
     /**
      * The default of {@link #EVENTS_AFTER_FAILURE_PROPERTY}. The strategy keeps, for every event
-     * of a run, which events precede it, so the memory and the time of a run grow with the
-     * square of its length: a thread that loops on a volatile field reaches 10000 events in
-     * under a second, and exhausts the default heap of a test before 100000.
+     * of a run, which events precede it, so the memory and the time of a run grow faster than
+     * its length. Measured: a thread that loops on a volatile field or on a synchronized block
+     * reaches 10000 events in about a second, and exhausts the default heap of a test before
+     * 100000. Other loops can cost more for each event.
      */
     public static final int DEFAULT_EVENTS_AFTER_FAILURE = 10_000;
 
@@ -308,7 +321,10 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
     /** The main task, while it waits after a failure the strategy has taken over. */
     private Long failedMain;
 
-    /** The number of events the other tasks have raised since the main task failed. */
+    /**
+     * The number of events the other tasks have raised since the main task failed, with the
+     * locks and unlocks that a wait adds for a monitor its task has locked more than once.
+     */
     private long eventsAfterFailure;
 
     /** The bound of {@link #EVENTS_AFTER_FAILURE_PROPERTY} for the current run. */
@@ -697,12 +713,18 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
         }
         super.updateEvent(event);
         Long task = event.getTaskId();
+        if (undecided != null) {
+            // The bound has stopped the run; what its tasks do until they are stopped is no
+            // event of it, and must not replace the error.
+            return;
+        }
         if (failedMain != null
                 && !failedMain.equals(task)
                 && !abandoned
                 && eventsAfterFailureBound > 0
                 && event.getType() != JmcRuntimeEvent.Type.FINISH_EVENT
-                && ++eventsAfterFailure > eventsAfterFailureBound) {
+                && ++eventsAfterFailure > eventsAfterFailureBound
+                && stopReachesTaskAt(event.getType())) {
             // Taken as a run that does not end. It is stopped when its task asks to go on.
             if (failure == null) {
                 failure =
@@ -780,6 +802,25 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
                 break;
             default:
                 throw new JmcUnsupportedEventException(event.getType(), "the strategy jmt");
+        }
+    }
+
+    /**
+     * Whether a task that is stopped at the yield of an event of this type ends. At a
+     * notification the runtime drops the exception that stops the task, and after the event
+     * that a lock was acquired the task does not yield; a wait passes the stop on as an
+     * interrupt, which programs catch in a loop.
+     */
+    private static boolean stopReachesTaskAt(JmcRuntimeEvent.Type type) {
+        switch (type) {
+            case READ_EVENT:
+            case WRITE_EVENT:
+            case FAIR_BLOCKING_LOCK_ACQUIRE_EVENT:
+            case UNFAIR_BLOCKING_LOCK_ACQUIRE_EVENT:
+            case UNFAIR_NONBLOCKING_LOCK_ACQUIRE_EVENT:
+                return true;
+            default:
+                return false;
         }
     }
 
@@ -874,6 +915,10 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
         holder.remove(monitor);
         depth.remove(monitor);
         relocking.put(task, again);
+        if (failedMain != null) {
+            // The unlocks above and the locks after the wait, beyond the event of the wait.
+            eventsAfterFailure += 2L * again;
+        }
         waitOf.put(task, waits);
         waitLog.computeIfAbsent(monitor, m -> new ArrayList<>()).add(new int[] {WAITED, waits});
         waits++;
