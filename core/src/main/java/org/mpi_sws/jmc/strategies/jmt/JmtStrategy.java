@@ -91,8 +91,9 @@ import java.util.function.UnaryOperator;
  * ended its wait and the waits that ended before. A wait ends only by a notification; a wait
  * with a timeout is treated like one without. A task that is not notified, or whose monitor
  * is never unlocked, waits without end.
- * {@code tryLock} with a timeout, futures, executors and message passing are
- * rejected with {@link JmcUnsupportedEventException}. An element of an array is a
+ * {@code tryLock} with a timeout, futures, executors, message passing and the join of a thread
+ * that is not started are rejected with {@link JmcUnsupportedEventException}, in whichever
+ * thread they occur, and the check ends with an error that names the event. An element of an array is a
  * non-volatile location, for accesses in instrumented code; an array that was written in an
  * earlier run keeps those values. Every started thread has to be joined before the test method
  * returns. A pinned read of a field of reference type can only take the object written in
@@ -682,6 +683,9 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
 
     /**
      * Decides what happens to an assertion failure of the main task, if that can be decided now.
+     * The same holds for the assertion failure of another task that a checker offers after the
+     * main task has ended, except that then nobody waits: where the main task would wait, the
+     * strategy takes the failure over at once.
      *
      * <p>If a task that another task has started has not finished, the events of the run are not
      * an execution yet. A run of a request without pins and without a base has well-behaved
@@ -692,7 +696,7 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
      * other tasks go on: the failed main thread of a program does not stop its other threads.
      *
      * @return whether the strategy takes the failure over, or {@code null} if it does and the
-     *     main task has to wait for the other tasks first
+     *     main task, which has not ended, has to wait for the other tasks first
      */
     private Boolean failureOfCompleteRun(Throwable failure) {
         if (over) {
@@ -707,6 +711,13 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
         if (wellBehavedOnly) {
             return false;
         }
+        if (othersFinished()) {
+            deferred = failure;
+            return true;
+        }
+        if (request.base == null && request.pins.isEmpty()) {
+            return false;
+        }
         if (mainFinished()) {
             // The failure of another task, offered after the main task has ended: no task can
             // wait for the others here. The strategy takes the failure over; whether the run
@@ -715,13 +726,6 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
                 deferred = failure;
             }
             return true;
-        }
-        if (othersFinished()) {
-            deferred = failure;
-            return true;
-        }
-        if (request.base == null && request.pins.isEmpty()) {
-            return false;
         }
         deferred = failure;
         failedMain = JmcRuntime.currentTask();
@@ -858,7 +862,7 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
                 }
                 break;
             default:
-                throw new JmcUnsupportedEventException(event.getType(), "the strategy jmt");
+                throw refusal(event.getType(), "the strategy jmt");
         }
     }
 
@@ -1035,6 +1039,25 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
         return !waiting.contains(own);
     }
 
+    /**
+     * Refuses an event the strategy does not support. The refusal is an error of the strategy
+     * for the check, reported when the iteration is over, and the run is abandoned; the
+     * returned exception is for the task of the event. The exception alone is not enough: thrown
+     * to a task other than the main task it only ends that task, and a program can catch it.
+     *
+     * <p>The check ends with this error also if the run is one the strategy made to answer a
+     * question of its exploration and is no execution of the program.
+     */
+    private JmcUnsupportedEventException refusal(JmcRuntimeEvent.Type type, String by) {
+        JmcUnsupportedEventException refused = new JmcUnsupportedEventException(type, by);
+        if (failure == null) {
+            failure = refused.getMessage();
+            LOGGER.error("The strategy jmt stops the execution: {}", failure);
+        }
+        abandoned = true;
+        return refused;
+    }
+
     private void join(Long task, Long joined) {
         Integer last = lastAction.get(joined);
         if (last != null) {
@@ -1043,9 +1066,7 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
             joining.put(task, joined);
             status.put(task, Status.AT_JOIN);
         } else {
-            // A refusal, not a halt: a halt thrown to a task other than the main task only ends
-            // that task, and the check would pass.
-            throw new JmcUnsupportedEventException(
+            throw refusal(
                     JmcRuntimeEvent.Type.JOIN_REQUEST_EVENT,
                     "the strategy jmt: the joined thread is not started");
         }

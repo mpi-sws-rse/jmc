@@ -8,6 +8,7 @@ import java.time.Duration;
 import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.Set;
+import java.util.function.Consumer;
 import org.junit.jupiter.api.Test;
 import org.mpi_sws.jmc.annotations.JmcIgnoreInstrumentation;
 import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
@@ -16,13 +17,15 @@ import org.mpi_sws.jmc.checker.JmcModelChecker;
 import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 
 /**
- * Test of the strategy {@code jmt} on the join of a thread that is not started, which the
- * strategy does not support: the check has to end with an error that says so.
+ * Tests of the strategy {@code jmt} on programs that use something it does not support. The
+ * check has to end with an error that names the refused event, in whichever thread the event
+ * occurs and whatever the program does with the exception: a check that passes would say that
+ * the program was explored.
  *
  * <p>Run with the task {@code testReadValues}.
  */
 @JmcIgnoreInstrumentation
-public class JmtJoinRefusalTest {
+public class JmtRefusalTest {
 
     private static boolean mentions(Throwable thrown, String text) {
         Set<Throwable> seen = Collections.newSetFromMap(new IdentityHashMap<>());
@@ -34,27 +37,48 @@ public class JmtJoinRefusalTest {
         return false;
     }
 
-    @Test
-    public void joinOfAThreadThatIsNotStartedIsRefused() throws Exception {
-        JmcCheckerConfiguration config =
+    private static void refused(String event, Consumer<JmtRefusalProgram> program) {
+        JmcCheckerConfiguration.Builder config =
                 new JmcCheckerConfiguration.Builder()
                         .strategyType("jmt")
                         .numIterations(10000)
-                        .seed(1L)
-                        .build();
+                        .seed(1L);
         // The program is created inside the run, as its instrumented code needs it.
         JmcFunctionalTestTarget target =
                 new JmcFunctionalTestTarget(
-                        "join-refusal",
-                        () -> new JmtJoinRefusalProgram().joinOfAThreadThatIsNotStarted());
+                        "refusal", () -> program.accept(new JmtRefusalProgram()));
         JmcCheckerException thrown =
                 assertThrows(
                         JmcCheckerException.class,
                         () ->
                                 assertTimeoutPreemptively(
                                         Duration.ofSeconds(60),
-                                        () -> new JmcModelChecker(config).check(target),
+                                        () -> new JmcModelChecker(config.build()).check(target),
                                         "the check did not end"));
-        assertTrue(mentions(thrown, "is not started"), String.valueOf(thrown));
+        assertTrue(
+                mentions(thrown, event + " is not supported by the strategy jmt"),
+                String.valueOf(thrown));
+    }
+
+    @Test
+    public void joinOfAThreadThatIsNotStartedIsRefused() {
+        refused("JOIN_REQUEST_EVENT", JmtRefusalProgram::joinInTheMainThread);
+    }
+
+    @Test
+    public void joinOfAThreadThatIsNotStartedIsRefusedInAnotherThread() {
+        refused("JOIN_REQUEST_EVENT", JmtRefusalProgram::joinInAnotherThread);
+    }
+
+    @Test
+    public void refusedJoinThatTheProgramCatchesEndsTheCheck() {
+        refused("JOIN_REQUEST_EVENT", JmtRefusalProgram::joinInAnotherThreadThatCatches);
+    }
+
+    @Test
+    public void lockAttemptWithATimeIsRefusedInAnotherThread() {
+        refused(
+                "FAIR_NONBLOCKING_LOCK_ACQUIRE_EVENT",
+                JmtRefusalProgram::timedLockAttemptInAnotherThread);
     }
 }
