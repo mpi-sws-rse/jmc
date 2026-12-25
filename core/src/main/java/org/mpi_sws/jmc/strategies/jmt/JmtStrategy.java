@@ -707,6 +707,15 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
         if (wellBehavedOnly) {
             return false;
         }
+        if (mainFinished()) {
+            // The failure of another task, offered after the main task has ended: no task can
+            // wait for the others here. The strategy takes the failure over; whether the run
+            // is an execution is decided at its end, as for a failure of the main task.
+            if (deferred == null) {
+                deferred = failure;
+            }
+            return true;
+        }
         if (othersFinished()) {
             deferred = failure;
             return true;
@@ -718,6 +727,16 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
         failedMain = JmcRuntime.currentTask();
         status.put(failedMain, Status.FAILED);
         return null;
+    }
+
+    /** Whether the main task, the one task that no other task has started, has finished. */
+    private boolean mainFinished() {
+        for (Map.Entry<Long, Status> task : status.entrySet()) {
+            if (!startedByAnother.contains(task.getKey()) && task.getValue() == Status.FINISHED) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** Whether every task that another task has started has finished. */
@@ -1024,8 +1043,11 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
             joining.put(task, joined);
             status.put(task, Status.AT_JOIN);
         } else {
-            throw HaltExecutionException.error(
-                    "the strategy jmt does not support the join of a thread that is not started");
+            // A refusal, not a halt: a halt thrown to a task other than the main task only ends
+            // that task, and the check would pass.
+            throw new JmcUnsupportedEventException(
+                    JmcRuntimeEvent.Type.JOIN_REQUEST_EVENT,
+                    "the strategy jmt: the joined thread is not started");
         }
     }
 
