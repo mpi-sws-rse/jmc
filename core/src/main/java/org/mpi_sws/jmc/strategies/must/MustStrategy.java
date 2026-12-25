@@ -2,6 +2,7 @@ package org.mpi_sws.jmc.strategies.must;
 
 import org.mpi_sws.jmc.strategies.ExecutionReportingStrategy;
 import org.mpi_sws.jmc.strategies.StaticFields;
+import org.mpi_sws.jmc.strategies.mp.DeclaredState;
 import org.mpi_sws.jmc.strategies.mp.MpFailureKind;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -485,6 +486,11 @@ public class MustStrategy extends TrackActiveTasksStrategy
     private boolean mainBlockedOnAssume;
     /** Tasks blocked at a failed {@code MpProcess.assume}: their Block makes the execution blocked, daemons too. */
     private final Set<Long> assumeTasks = new HashSet<>();
+    /**
+     * The declarations of the running segments, when declared states are recorded in the graph
+     * ({@link #recordDeclarations}); {@code null}, the default, when they are not.
+     */
+    private SegmentDeclarations segments;
     /** Processes made by {@code MpProcess.create} and not yet started (stable ids). */
     private final Set<Long> pendingNotStarted = new TreeSet<>();
     /**
@@ -676,6 +682,26 @@ public class MustStrategy extends TrackActiveTasksStrategy
         } else if (this.payloadRoles != null) {
             throw new IllegalArgumentException("payload-nameable roles without declared roles");
         }
+    }
+
+    /**
+     * Records in the graph the states that processes declare ({@link Graph.Node#after}, {@link Graph#initial}). Off by
+     * default: then a declaration changes nothing. The exploration is the same with and without it, but a replayed
+     * process that declares another state than before is replay drift. To be called before the first iteration.
+     *
+     * <p>Not with shared memory: a read or a write is an event of the graph but does not end a segment here, so a
+     * declaration would be stored at the wrong event. The entry point of the cutoff mode, still to come, is to refuse
+     * the combination too, when the mode is enabled.
+     *
+     * @throws IllegalStateException if this strategy searches shared memory ({@code jmc.must.memory} or
+     *     {@code jmc.agent.readValues})
+     */
+    void recordDeclarations() {
+        if (memory) {
+            throw new IllegalStateException("declared states cannot be recorded with shared memory"
+                    + " (jmc.must.memory, jmc.agent.readValues)");
+        }
+        segments = new SegmentDeclarations();
     }
 
     // ---------------------------------------------------------------- iteration lifecycle
@@ -1078,6 +1104,9 @@ public class MustStrategy extends TrackActiveTasksStrategy
         assumeTasks.clear();
         pendingNotStarted.clear();
         asserted.clear();
+        if (segments != null) {
+            segments.clear();
+        }
         inGuard = false;
         firstBlocked = null;
         mainDraining = false;
@@ -1197,6 +1226,9 @@ public class MustStrategy extends TrackActiveTasksStrategy
         }
         if (event.getType() == JmcRuntimeEvent.Type.START_EVENT && runtimeTask != 1L) {
             inheritSpawnFrontier(task, event.getParam("startedBy"));
+        }
+        if (segments != null && task != 1L) {
+            trackSegment(task, event);
         }
         if (memory && !processingDeferred && !replaying(task) && (createsItems(event) || access)) {
             // A free event waits until every process stands at its next event (firstUsable).
@@ -1324,6 +1356,35 @@ public class MustStrategy extends TrackActiveTasksStrategy
             fail("main returned while process(es) " + names + " had not ended; every process must be awaited or have"
                     + " ended before main returns, and MpProcess.runMain waits only for the daemons created before it"
                     + " returns");
+        }
+    }
+
+    /**
+     * Keeps the declarations of a process up to date: a declaration is recorded for the running segment; the next
+     * request or the end of the process completes the segment, and its result goes to the graph. Not called for main:
+     * if main has events, what it declares stays unknown, and so does every key that needs it. Whatever is thrown here,
+     * by a key operation for instance, is a fault of the iteration and does not reach the process.
+     */
+    private void trackSegment(long task, JmcRuntimeEvent event) throws HaltExecutionException {
+        boolean same = true;
+        try {
+            if (event.getType() == JmcRuntimeEvent.Type.START_EVENT) {
+                graph.addProcess(task);
+            } else if (event.getType() == JmcRuntimeEvent.Type.MP_CHECKPOINT_EVENT) {
+                DeclaredState declared = event.getParam("state");
+                segments.declare(task, declared.state());
+            } else if (event.getType() == JmcRuntimeEvent.Type.FINISH_EVENT
+                    && Boolean.TRUE.equals(optParam(event, "failed"))) {
+                segments.fail(task);
+            } else if (event.getType() == JmcRuntimeEvent.Type.FINISH_EVENT || isRequest(event)) {
+                same = segments.complete(graph, task, pos.getOrDefault(task, 0));
+            }
+        } catch (Throwable e) {
+            fail("recording the declared state of process " + nameOfId.get(task) + " failed: " + describe(e));
+        }
+        if (!same) {
+            throw halt("replay drift: task " + task + " declared another state after its event "
+                    + lastProduced(task) + " than in an earlier iteration");
         }
     }
 
@@ -2898,6 +2959,15 @@ public class MustStrategy extends TrackActiveTasksStrategy
         }
         return ty == JmcRuntimeEvent.Type.MP_RECV_REQUEST_EVENT && optParam(event, "awaitOfBlocked") == null
                 && optParam(event, "drainDaemons") == null && !Boolean.TRUE.equals(optParam(event, "assume"));
+    }
+
+    /**
+     * Whether an event is a request of a process, which ends its local segment: a send, a choice, or a receive, a
+     * failed assume included; not an await of a blocked process and not main's drain.
+     */
+    private static boolean isRequest(JmcRuntimeEvent event) {
+        return createsItems(event) || event.getType() == JmcRuntimeEvent.Type.MP_RECV_REQUEST_EVENT
+                && Boolean.TRUE.equals(optParam(event, "assume"));
     }
 
     /** The fault of a message-passing operation after the iteration's first Block. */

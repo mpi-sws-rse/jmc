@@ -5,6 +5,7 @@ import org.mpi_sws.jmc.mp.events.MpLabel;
 import org.mpi_sws.jmc.mp.events.MpMessage;
 import org.mpi_sws.jmc.mp.graph.ExecutionGraph;
 import org.mpi_sws.jmc.mp.graph.GraphEvent;
+import org.mpi_sws.jmc.mp.state.ValueKey;
 
 import java.util.ArrayList;
 import java.util.Collection;
@@ -16,6 +17,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.SortedMap;
 import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.function.Predicate;
 
 /**
@@ -51,6 +53,11 @@ import java.util.function.Predicate;
  * restriction ({@link #restrictTo}) removes no porf ancestor of a kept event. With
  * {@code -Djmc.must.checkPrefixes=true} (not by {@code -ea} alone), every update is checked
  * against a from-scratch computation of all prefixes ({@link #checkPrefixes}).
+ *
+ * <p><b>Declared states.</b> What a process declared in the local segment after an event is kept at that event
+ * ({@link Node#after}), and for the segment before its first event in {@link #initial}. It is no part of the graph's
+ * identity or of {@link #toExecutionGraph()}. A copy and a restriction keep it, also when the process's next event is
+ * deleted; a receive whose answer changes loses its own, and no other event does. {@link PrefixKey} reads it.
  */
 final class Graph {
 
@@ -137,6 +144,18 @@ final class Graph {
         final Slots slots;
         /** The events ordered before this one by a spawn or a join (immutable). */
         final Set<EventKey> hbIn;
+        /**
+         * What the process declared between this event and its next request; written by {@link Graph#setAfter} only,
+         * and unknown again when this receive's answer changes.
+         */
+        Declaration after = Declaration.UNKNOWN;
+        /**
+         * The key of this event with its prefix, once {@link PrefixKey} has computed it, else {@code null}. It depends
+         * on the prefix alone, so only a change of this receive's answer clears it.
+         */
+        PrefixKey prefixKey;
+        /** For a send, the key of its message, once computed, else {@code null}. */
+        private ValueKey messageKey;
 
         /** Creates a node with no rf yet and an empty prefix; {@code hbIn} is copied. */
         Node(EventKey key, MpLabel label, Predicate<MpMessage> guard, int stamp, Set<EventKey> hbIn,
@@ -149,13 +168,30 @@ final class Graph {
             this.slots = slots;
         }
 
-        /** A copy with the same stamp, rf and prefix (the clock is immutable and shared). */
+        /** A copy with the same stamp, rf, prefix, declaration and keys (all immutable and shared). */
         Node copy() {
             Node n = new Node(key, label, guard, stamp, hbIn, slots);
             n.rf = rf;
             n.bottom = bottom;
             n.clock = clock;
+            n.after = after;
+            n.prefixKey = prefixKey;
+            n.messageKey = messageKey;
             return n;
+        }
+
+        /** The key of a send's message. */
+        ValueKey messageKey() {
+            if (messageKey == null) {
+                messageKey = ValueKey.of(((MpLabel.Send) label).value());
+            }
+            return messageKey;
+        }
+
+        /** This receive's answer changed: its prefix is another one, and the segment after it has not run. */
+        private void answerChanged() {
+            after = Declaration.UNKNOWN;
+            prefixKey = null;
         }
 
         /** Whether {@code e} is porf-before this node. */
@@ -216,6 +252,8 @@ final class Graph {
     private final Map<EventKey, EventKey> readerOf = new HashMap<>();
     /** Per location, its writes in coherence order (the initial value implicitly first). */
     private final TreeMap<String, List<EventKey>> co = new TreeMap<>();
+    /** Per process, what it declared before its first request; an entry for every process added. */
+    private final Map<Long, Declaration> initial = new HashMap<>();
     /** The stamp the next appended node gets; it never decreases along a graph's lineage. */
     private int nextStamp;
     /** The thread slots of this graph's lineage, shared with its copies and restrictions. */
@@ -248,6 +286,7 @@ final class Graph {
         }
         g.readerOf.putAll(readerOf);
         co.forEach((x, l) -> g.co.put(x, new ArrayList<>(l)));
+        g.initial.putAll(initial);
         g.nextStamp = nextStamp;
         if (CHECK) {
             g.checkPrefixes("copy");
@@ -299,6 +338,7 @@ final class Graph {
                 g.co.put(x, kept);
             }
         });
+        g.initial.putAll(initial);
         g.nextStamp = nextStamp;
         if (CHECK) {
             g.checkPrefixes("restrictTo");
@@ -370,6 +410,7 @@ final class Graph {
         r.bottom = false;
         readerOf.put(send, recv);
         r.clock = clockOf(r);
+        r.answerChanged();
         if (CHECK) {
             checkPrefixes("setRf " + recv + " <- " + send);
         }
@@ -390,6 +431,7 @@ final class Graph {
         r.rf = null;
         r.bottom = true;
         r.clock = clockOf(r);
+        r.answerChanged();
         if (CHECK) {
             checkPrefixes("setBottom " + recv);
         }
@@ -416,6 +458,7 @@ final class Graph {
         r.rf = write;
         r.bottom = false;
         r.clock = clockOf(r);
+        r.answerChanged();
         if (CHECK) {
             checkPrefixes("setMrf " + read + " <- " + write);
         }
@@ -433,6 +476,7 @@ final class Graph {
         r.rf = null;
         r.bottom = true;
         r.clock = clockOf(r);
+        r.answerChanged();
         if (CHECK) {
             checkPrefixes("setInit " + read);
         }
@@ -484,6 +528,104 @@ final class Graph {
             }
         }
         return false;
+    }
+
+    /**
+     * Makes a process known to the graph before its first event, its initial segment not complete. A process that has
+     * neither been added nor has an event is in no {@link PrefixKey}.
+     */
+    void addProcess(long task) {
+        initial.putIfAbsent(task, Declaration.UNKNOWN);
+    }
+
+    /** The processes added or with an event, in id order. */
+    Set<Long> processes() {
+        Set<Long> out = new TreeSet<>(initial.keySet());
+        out.addAll(tasks.keySet());
+        return out;
+    }
+
+    /** What a process declared before its first request. */
+    Declaration initial(long task) {
+        return initial.getOrDefault(task, Declaration.UNKNOWN);
+    }
+
+    /**
+     * Records the result of a process's complete initial segment; a known result is never overwritten.
+     *
+     * @param task the process, which is added if the graph does not know it
+     * @param d a known result
+     * @return whether the graph now holds {@code d}: {@code false} if it already held another result
+     */
+    boolean setInitial(long task, Declaration d) {
+        Declaration old = initial(task);
+        if (checkKnown(d) && old == Declaration.UNKNOWN) {
+            initial.put(task, d);
+            return true;
+        }
+        return old.equals(d);
+    }
+
+    /**
+     * Records the result of the complete segment after an event; a known result is never overwritten.
+     *
+     * @param e the event
+     * @param d a known result
+     * @return whether the event now holds {@code d}: {@code false} if it already held another result
+     */
+    boolean setAfter(EventKey e, Declaration d) {
+        Node n = node(e);
+        if (checkKnown(d) && n.after == Declaration.UNKNOWN) {
+            n.after = d;
+            return true;
+        }
+        return n.after.equals(d);
+    }
+
+    private static boolean checkKnown(Declaration d) {
+        if (d == Declaration.UNKNOWN) {
+            throw new IllegalArgumentException("an unknown declaration is not a result");
+        }
+        return true;
+    }
+
+    /** The event and its prefix, as a clock (per slot the largest index in the set, −1 for none). */
+    static int[] cutOf(Node e) {
+        int own = e.slots.find(e.key.tid());
+        int[] cut = java.util.Arrays.copyOf(e.clock, Math.max(e.clock.length, own + 1));
+        java.util.Arrays.fill(cut, e.clock.length, cut.length, -1);
+        cut[own] = (int) e.key.idx();
+        return cut;
+    }
+
+    /** The number of a task's events in a set given as a clock. */
+    int eventsIn(int[] cut, long task) {
+        int s = slots.find(task);
+        return s < 0 || s >= cut.length ? 0 : cut[s] + 1;
+    }
+
+    /** Whether a receive in the set, given as a clock, reads the send. */
+    boolean readIn(int[] cut, EventKey send) {
+        EventKey r = readerOf(send);
+        return r != null && r.idx() < eventsIn(cut, r.tid());
+    }
+
+    /**
+     * Checks that a set given as a clock is porf-closed ({@link #CHECK} only).
+     *
+     * @throws IllegalStateException if an event of the set has a porf predecessor outside it
+     */
+    void checkClosed(int[] cut) {
+        for (Node n : byStamp.values()) {
+            if (n.key.idx() >= eventsIn(cut, n.key.tid())) {
+                continue;
+            }
+            for (EventKey x : n.prefix()) {
+                if (x.idx() >= eventsIn(cut, x.tid())) {
+                    throw new IllegalStateException("cut not porf-closed: " + n.key + " without " + x);
+                }
+            }
+        }
     }
 
     /**
