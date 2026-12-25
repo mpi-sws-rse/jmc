@@ -21,6 +21,8 @@ import org.mpi_sws.jmc.annotations.JmcExpectExecutions;
  * the block's own release handler; without it they do not end. They do not tell apart which of
  * the ignored events matters: without the handling of the end of a run all four fail at the
  * exit of the block, which reports the release of a monitor the waiting thread no longer holds.
+ * Moving the {@code finally} block inside the synchronized block does not change that (tried:
+ * the tests then still fail at the exit of the block and nowhere before).
  *
  * <p>Run with the task {@code testReadValues}; the strategy needs the agent option {@code
  * readValues}.

@@ -237,7 +237,11 @@ public class JmcModelChecker {
                 report.setTotalIterations(completedIterations);
                 LOGGER.info("Model checking completed covering: {} iterations", completedIterations);
             } else if (e.isTimeout()) {
-                report.setTotalIterations(completedIterations);
+                report.setTotalIterations(
+                        JmcRuntime.strategy() instanceof ExecutionReportingStrategy
+                                ? ((ExecutionReportingStrategy) JmcRuntime.strategy())
+                                        .exploredExecutions()
+                                : completedIterations);
                 LOGGER.error("Model checker timeout out: {}", e.getMessage());
             } else {
                 report.setErrorIteration(-1);

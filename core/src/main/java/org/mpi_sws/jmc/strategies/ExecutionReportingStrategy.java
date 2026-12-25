@@ -14,7 +14,9 @@ import org.mpi_sws.jmc.runtime.HaltCheckerException;
 public interface ExecutionReportingStrategy extends SchedulingStrategy {
 
     /**
-     * Called when the current iteration ended with an assertion failure.
+     * Called by the checker on the main thread when the test method ended with an assertion
+     * failure, before the iteration is reset. The call may block: the strategy can let the other
+     * tasks of the iteration go on before it returns.
      *
      * @param failure the assertion failure
      * @return {@code true} if the strategy takes over the failure: the checker continues with
