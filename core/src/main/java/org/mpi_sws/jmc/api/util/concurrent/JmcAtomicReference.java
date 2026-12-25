@@ -118,6 +118,21 @@ public class JmcAtomicReference<V> {
      * @param newValue the new reference
      */
     public void set(V newValue) {
+        if (JmcRuntimeUtils.readValuesEnabled()) {
+            write(newValue);
+            return;
+        }
+        // An update is a read and a write under the lock; no other write may come between them.
+        lock.lock();
+        try {
+            write(newValue);
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /** Writes the value: one write event. */
+    private void write(V newValue) {
         JmcRuntimeUtils.writeEventWithoutYield(
                 this,
                 newValue,

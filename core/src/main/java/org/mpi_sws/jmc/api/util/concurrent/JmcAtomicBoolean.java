@@ -69,6 +69,21 @@ public class JmcAtomicBoolean {
      * @param newValue the new value to set
      */
     public void set(boolean newValue) {
+        if (JmcRuntimeUtils.readValuesEnabled()) {
+            write(newValue);
+            return;
+        }
+        // An update is a read and a write under the lock; no other write may come between them.
+        lock.lock();
+        try {
+            write(newValue);
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /** Writes the value: one write event. */
+    private void write(boolean newValue) {
         JmcRuntimeUtils.writeEventWithoutYield(
                 this,
                 newValue,
