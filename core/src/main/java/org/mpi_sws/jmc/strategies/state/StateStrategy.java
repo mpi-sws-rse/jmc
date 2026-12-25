@@ -91,10 +91,9 @@ import java.util.function.Predicate;
  * state: complete, or blocked if some task waits for what cannot come), a budget, or an error. A program
  * that behaves differently while the recorded path is repeated ends the run with the status {@code DRIFT}.
  * If the events, the decisions or the state differ, the iteration fails with an error that says so. If main
- * or a process fails there, that failure is the error reported, without a path. Limitation: if the budget of
- * eager steps runs out there, the drift itself records no error (a failure met while the iteration is then
- * ended is still reported); without such a failure the check ends without an error, and only {@link
- * #status()} and {@link Search#driftMessage()} show the drift. The run ends ({@link
+ * or a process fails there, that failure is the error reported, without a path. If the budget of eager
+ * steps runs out there, the iteration fails with the same kind of error: the execution that recorded the
+ * path stayed within the budget. The run ends ({@link
  * HaltCheckerException#ok()} from {@link #initIteration}) when the search has no decision left; {@link
  * #status()} says how.
  *
@@ -113,11 +112,18 @@ import java.util.function.Predicate;
  * reset, which ends it. That is also what happens when main itself fails: the check ends with that
  * iteration. An error of the iteration reaches main at its next event or, if main is paused, as the answer
  * to its request. A receive, an await of a blocked process, a failed assume and the final request throw it.
- * Limitation: the two other requests do not. A choice throws an exception of its own, so the checker's text
- * differs from {@link #errorMessage()}; a deferred send ignores the answer, and the error is raised by
- * {@link #resetIteration}. Main may fail by itself before that event: the checker then reports main's
- * failure, {@link #errorMessage()} the iteration's first error; both are errors of the program, on the same
- * path.
+ * The two other requests cannot: a choice is answered with its first option and a deferred send is resumed
+ * without its message being emitted, and main gets the error at its next event after that, which is its
+ * end at the latest. Only a main that catches the error and returns leaves it to {@link #resetIteration}.
+ * Main may fail by itself before that event: the checker then reports main's
+ * failure, {@link #errorMessage()} the iteration's first error; both are errors of the program. The path
+ * reported is that of the first error; main's own failure may lie one decision further (the choice or the
+ * emission main was resumed past).
+ *
+ * <p>Limitation: a task is ended by an exception thrown from its request, or from any other event of the
+ * API (a send, for one) while the iteration is being ended. A task that catches every exception around
+ * such a call in a loop and calls again is stopped again each time, without a bound, and the iteration does
+ * not end. A program must let that exception pass.
  *
  * <p><b>Lifecycle rules.</b> When main finishes, every process that is not a daemon must have been
  * awaited, by main or by a process main awaited (and so on); a process that merely happens to have
@@ -192,8 +198,9 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
      * @param maxDepth the greatest number of decisions on a path
      * @param maxStates the greatest number of states recorded
      * @param maxEagerSteps the greatest number of task resumptions between two stable configurations,
-     *     without the one that carries out a decision; it applies to {@link Granularity#BIG_STEP} only, and
-     *     not while main's final request is being answered or an iteration is being ended
+     *     without the one that carries out a decision; it applies between two decisions under {@link
+     *     Granularity#BIG_STEP} and, under both granularities, while main's final request is being answered;
+     *     not while an iteration is being ended
      * @param maxMillis the wall time after which no new iteration starts; 0 for none
      */
     public record Options(
@@ -513,9 +520,11 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
     /**
      * The number of times {@link #next} has picked a runnable task since the last stable configuration,
      * checked against {@link Options#maxEagerSteps()}: a task that never waits would otherwise keep the
-     * iteration alive. The pick that exceeds the limit is counted and not carried out. Not counted are the
-     * resumption that carries out a decision, the steps of {@link #drainStep} and {@link #endStep}, and all
-     * steps under {@link Granularity#EVENT}.
+     * iteration alive. The pick that exceeds the limit is counted and not carried out. Counted are the
+     * picks between two decisions under {@link Granularity#BIG_STEP} and, under both granularities, the
+     * picks of {@link #drainStep}. Not counted are the resumption that carries out a decision, the steps
+     * of {@link #endStep}, and the other steps under {@link Granularity#EVENT}, where every step is a
+     * decision.
      */
     private int eagerSteps;
 
@@ -567,9 +576,9 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
     private HaltExecutionException fault;
 
     /**
-     * Whether main has been given {@link #fault}, by an exception or as the answer to its request. Main is
-     * told once, even if the request does not turn the answer into the error; {@link #resetIteration} raises
-     * the error if the checker has recorded none for the iteration.
+     * Whether main has been given {@link #fault}, by an exception or as the answer to a request that throws
+     * it. Main is told once; {@link #resetIteration} raises the error if the checker has recorded none for
+     * the iteration.
      */
     private boolean delivered;
 
@@ -650,9 +659,8 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
         if (options.maxMillis() > 0 && System.currentTimeMillis() - startMillis > options.maxMillis()) {
             search.stop();
         }
-        // The search is over: no decision is left, or a budget or the time limit ended it. It is also over
-        // after a drift that raised no error (see next()). No iteration is begun, and the checker ends the
-        // run normally.
+        // The search is over: no decision is left, or a budget or the time limit ended it. No iteration is
+        // begun, and the checker ends the run normally.
         if (search.status() != Search.Status.RUNNING) {
             throw HaltCheckerException.ok();
         }
@@ -1403,25 +1411,16 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
             }
             Set<Long> runnable = runnable();
             if (draining) {
-                SchedulingChoice<?> c = drainStep(runnable);
-                if (c != null) {
-                    return c;
+                // The tasks released while main's final request is answered run under the same budget.
+                if (!runnable.isEmpty() && eagerBudgetSpent()) {
+                    continue;
                 }
-                // Not reached: drainStep always returns a choice.
-                continue;
+                return drainStep(runnable);
             }
             // Big steps: as long as some task can run, the configuration is not stable and the search is not
             // asked.
             if (options.granularity() == Granularity.BIG_STEP && !runnable.isEmpty()) {
-                if (++eagerSteps > options.maxEagerSteps()) {
-                    // A task that never comes to wait would run for ever; the iteration ends here and the run
-                    // is no longer complete. Limitation: if the recorded path is still being repeated, the
-                    // search takes this for a drift and stops, but the drift records no error. Unless a
-                    // failure comes up while the iteration is ended, the check then ends without an error,
-                    // with the status DRIFT.
-                    search.bound();
-                    searchClosed = true;
-                    ending = true;
+                if (eagerBudgetSpent()) {
                     continue;
                 }
                 // Always the lowest id: a repeated path must run the tasks in the same order, since the
@@ -1737,9 +1736,32 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
     }
 
     /**
+     * Counts one resumption of a task between two stable configurations against {@link
+     * Options#maxEagerSteps()}. Once the budget is spent the iteration is being ended: a task that never
+     * comes to wait would otherwise run for ever. The run is then no longer complete.
+     *
+     * @return whether the budget is spent
+     */
+    private boolean eagerBudgetSpent() {
+        if (++eagerSteps <= options.maxEagerSteps()) {
+            return false;
+        }
+        search.bound();
+        searchClosed = true;
+        if (search.status() == Search.Status.DRIFT) {
+            // The recorded path was still being repeated, and the execution that recorded it came through
+            // here within the budget: the program did not repeat itself. That is an error like any other
+            // drift, so that the check does not end as if it had passed.
+            latch("mp-state: the program is not deterministic: " + search.driftMessage());
+        }
+        ending = true;
+        return true;
+    }
+
+    /**
      * Answers main's final request: every other waiting task is blocked first (greatest id first), tasks
-     * they release run on, and main is resumed last. Limitation: no budget bounds these steps, so a task
-     * that never stops after being released would keep the iteration alive.
+     * they release run on, and main is resumed last. The resumptions count against the budget of eager
+     * steps, see {@link #eagerBudgetSpent()}.
      *
      * @param runnable the tasks that can run
      * @return the choice
@@ -1807,10 +1829,18 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
         if (mainWaiting == null) {
             return null;
         }
-        // Main waits for an answer and will raise no event at which it could be given the error, so the error
-        // is handed over as the answer. Limitation: a deferred send ignores the answer, and the reset raises
-        // the error; a choice refuses it with an exception of its own.
         if (fault != null && !delivered) {
+            if (mainWaiting.kind() == WaitKind.CHOICE) {
+                // A choice takes an index as its only answer. Main gets the first one and goes on; the error
+                // is thrown at its next event, which is its end at the latest.
+                return SchedulingChoice.task(MAIN, new PrimitiveValue(0));
+            }
+            if (mainWaiting.kind() == WaitKind.DEFERRED_SEND) {
+                // A send takes no answer. Main goes on with its message not emitted; the error is thrown at
+                // its next event, which is its end at the latest.
+                return SchedulingChoice.task(MAIN);
+            }
+            // Any other request of main throws the error it is answered with.
             delivered = true;
             return SchedulingChoice.task(MAIN, new MpFaultValue(fault.getMessage()));
         }

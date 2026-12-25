@@ -104,6 +104,10 @@ states.
     `java.util.concurrent`; between processes use the objects of `api.mp.sync` instead.
   - *Loops.* A process that loops over memory without ever calling this API (waiting for a shared flag, say) is
     stopped by no bound, and the run does not end.
+  - *Exceptions.* The checker ends a process by an exception thrown from a call of this API (a receive, a choice,
+    an await, also a send). A process
+    that catches every exception around such a call in a loop (`catch (Exception e)` or wider) and calls again
+    never ends, and neither does the run; catch the exceptions of your program only.
   - *Other concurrency.* Java locks, `synchronized` blocks, `wait`/`notify` and threads that are not processes of
     this API fail the run.
   - *Static initialisers.* A static initialiser may compute and fill fields but must not call this API. The checker
@@ -124,12 +128,12 @@ states.
   - `mp-state: search NOT complete, the check ended (iterations or time ran out)`: `N` iterations or the timeout
     (which the checker also logs as an error) were used up first; raise them;
   - `mp-state: search NOT complete, a bound of the search or its time limit was reached`: a path was longer than
-    100,000 decisions, or the processes ran 1,000,000 steps between two decisions;
-  - `mp-state: search NOT complete, the program behaved differently when an execution was repeated`: the bound of
-    1,000,000 steps was reached while an earlier execution was being repeated.
+    100,000 decisions, or the processes ran 1,000,000 steps between two decisions or after the last one, while
+    the execution was being finished.
 
-  A program that is not deterministic (it sends, receives or chooses differently when an execution is repeated)
-  does not pass: the test fails with a message that says the program is not deterministic. The timeout is looked
+  A program that is not deterministic (when an execution is repeated it sends, receives or chooses differently,
+  or exceeds the 1,000,000 steps) does not pass: the test fails with a message that says the program is not
+  deterministic. The timeout is looked
   at between two executions; it does not interrupt one. A program that uses an object of `api.mp.sync` runs its
   body through `MpProcess.runMain` inside the test method.
 
