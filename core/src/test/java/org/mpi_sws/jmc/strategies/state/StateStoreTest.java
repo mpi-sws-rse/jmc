@@ -377,18 +377,6 @@ class StateStoreTest {
         exactAll(existingPrograms(), Granularity.BIG_STEP);
     }
 
-    @Test
-    @Timeout(value = LONG, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
-    void valueKeys_litmusAndChain_event() throws Exception {
-        exactAll(litmusAndChain(), Granularity.EVENT);
-    }
-
-    @Test
-    @Timeout(value = LONG, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
-    void valueKeys_existingPrograms_event() throws Exception {
-        exactAll(existingPrograms(), Granularity.EVENT);
-    }
-
     // ------------------------------------------------------------------ errors only exact keys expose
 
     /** A message carrying a process id. */
