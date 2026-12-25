@@ -2,6 +2,9 @@ package org.mpi_sws.jmc.strategies.trust;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.mpi_sws.jmc.runtime.RegionProfiler;
+import org.mpi_sws.jmc.runtime.RegionProfiler.Counter;
+import org.mpi_sws.jmc.runtime.RegionProfiler.Region;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -47,6 +50,21 @@ public class ExplorationStack {
      * @param item The item to push onto the stack
      */
     public void push(Item item) {
+        RegionProfiler.enter(Region.COPY);
+        try {
+            RegionProfiler.countKind(Counter.PUSHED, item.getType().ordinal());
+            push0(item);
+        } finally {
+            RegionProfiler.exit(Region.COPY);
+        }
+    }
+
+    /**
+     * The body of {@link #push(Item)}.
+     *
+     * @param item The item to push onto the stack
+     */
+    private void push0(Item item) {
         LOGGER.debug("Adding item {} to stack", item.toString());
         if (this.stack.isEmpty()) {
             this.stack.add(new InnerStack(item.graph));
@@ -90,7 +108,11 @@ public class ExplorationStack {
             return null;
         }
         InnerStack innerStack = this.stack.get(this.stack.size() - 1);
-        return innerStack.pop();
+        Item item = innerStack.pop();
+        if (RegionProfiler.ON && item != null) {
+            RegionProfiler.countKind(Counter.POPPED, item.getType().ordinal());
+        }
+        return item;
     }
 
     /**

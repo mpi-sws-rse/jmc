@@ -5,6 +5,9 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.mpi_sws.jmc.runtime.HaltCheckerException;
 import org.mpi_sws.jmc.runtime.HaltExecutionException;
+import org.mpi_sws.jmc.runtime.RegionProfiler;
+import org.mpi_sws.jmc.runtime.RegionProfiler.Counter;
+import org.mpi_sws.jmc.runtime.RegionProfiler.Region;
 import org.mpi_sws.jmc.runtime.scheduling.ObjectValue;
 import org.mpi_sws.jmc.runtime.scheduling.SchedulingChoice;
 import org.mpi_sws.jmc.solver.SolverResult;
@@ -68,6 +71,7 @@ public class ExecutionGraph {
      * @param graph the graph to copy.
      */
     private ExecutionGraph(ExecutionGraph graph) {
+        RegionProfiler.count(Counter.CLONES);
         this.taskEvents = new ArrayList<>();
         for (List<ExecutionGraphNode> taskEvent : graph.taskEvents) {
             List<ExecutionGraphNode> newTaskEvent = new ArrayList<>();
@@ -359,6 +363,22 @@ public class ExecutionGraph {
      * @return The node representing the added event.
      */
     public ExecutionGraphNode addEvent(Event event) {
+        RegionProfiler.enter(Region.EVENT);
+        try {
+            RegionProfiler.countKind(Counter.GRAPH_ADD, event.getType().ordinal());
+            return addEvent0(event);
+        } finally {
+            RegionProfiler.exit(Region.EVENT);
+        }
+    }
+
+    /**
+     * The body of {@link #addEvent(Event)}.
+     *
+     * @param event The event to add.
+     * @return The node representing the added event.
+     */
+    private ExecutionGraphNode addEvent0(Event event) {
         if (event.isInit()) {
             // Add the initial event to the TO order
             ExecutionGraphNode initialNode =
@@ -1372,6 +1392,22 @@ public class ExecutionGraph {
      * @return a topological order of the events if consistent, or an empty list if not.
      */
     public List<ExecutionGraphNode> checkConsistency() {
+        RegionProfiler.enter(Region.CONS);
+        try {
+            RegionProfiler.count(Counter.CONS_CHECKS);
+            RegionProfiler.count(Counter.CLONES_CONS);
+            return checkConsistency0();
+        } finally {
+            RegionProfiler.exit(Region.CONS);
+        }
+    }
+
+    /**
+     * The body of {@link #checkConsistency()}.
+     *
+     * @return a topological order of the events if consistent, or an empty list if not.
+     */
+    private List<ExecutionGraphNode> checkConsistency0() {
         ExecutionGraph clone = new ExecutionGraph(this);
         try {
             // The reads of the initial value, by location (the initial event's rf successors span
@@ -1462,6 +1498,16 @@ public class ExecutionGraph {
      * error on the first dangling edge found.
      */
     public void checkDanglingEdges() {
+        RegionProfiler.enter(Region.CONS);
+        try {
+            checkDanglingEdges0();
+        } finally {
+            RegionProfiler.exit(Region.CONS);
+        }
+    }
+
+    /** The body of {@link #checkDanglingEdges()}. */
+    private void checkDanglingEdges0() {
         for (ExecutionGraphNode node : allEvents) {
             Map<Relation, List<Event.Key>> successors = node.getAllSuccessors();
             for (Map.Entry<Relation, List<Event.Key>> entry : successors.entrySet()) {
@@ -1487,6 +1533,7 @@ public class ExecutionGraph {
      * @return a topological order if consistent, or an empty list if not.
      */
     public List<ExecutionGraphNode> checkConsistencyAndTopologicallySort() {
+        RegionProfiler.count(Counter.CONS_AT_POP);
         checkDanglingEdges();
         return checkConsistency();
     }

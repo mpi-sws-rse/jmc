@@ -5,6 +5,9 @@ import org.apache.logging.log4j.Logger;
 import org.mpi_sws.jmc.api.symbolic.bool.JmcBooleanFormula;
 import org.mpi_sws.jmc.runtime.HaltCheckerException;
 import org.mpi_sws.jmc.runtime.HaltExecutionException;
+import org.mpi_sws.jmc.runtime.RegionProfiler;
+import org.mpi_sws.jmc.runtime.RegionProfiler.Counter;
+import org.mpi_sws.jmc.runtime.RegionProfiler.Region;
 import org.mpi_sws.jmc.solver.SolverUtil;
 import org.mpi_sws.jmc.solver.incremental.IncrementalSolver;
 
@@ -50,7 +53,13 @@ public class BackwardRevisitView {
      */
     public BackwardRevisitView(
             ExecutionGraph graph, ExecutionGraphNode read, ExecutionGraphNode write) {
-        this.graph = graph.clone();
+        RegionProfiler.enter(Region.COPY);
+        try {
+            RegionProfiler.count(Counter.CLONES_VIEW);
+            this.graph = graph.clone();
+        } finally {
+            RegionProfiler.exit(Region.COPY);
+        }
         this.removedNodes = new HashSet<>();
         if (SolverUtil.getSolver() != null) {
             removedSymNodes = new HashSet<>();
@@ -132,6 +141,20 @@ public class BackwardRevisitView {
      * @return whether the revisit is maximal with respect to the deleted symbolic events.
      */
     public boolean isMaximalSymbolicExtension() {
+        RegionProfiler.enter(Region.MAX);
+        try {
+            return isMaximalSymbolicExtension0();
+        } finally {
+            RegionProfiler.exit(Region.MAX);
+        }
+    }
+
+    /**
+     * The body of {@link #isMaximalSymbolicExtension()}.
+     *
+     * @return whether the revisit is maximal with respect to the deleted symbolic events.
+     */
+    private boolean isMaximalSymbolicExtension0() {
         IncrementalSolver solver = SolverUtil.getIncrementalSolver();
         if (solver == null || removedSymNodes == null) {
             throw new IllegalStateException("Solver is not initialized.");
@@ -252,12 +275,32 @@ public class BackwardRevisitView {
      * @return true if the revisit is a maximal extension and may be explored.
      */
     public boolean isMaximalExtension() {
+        RegionProfiler.enter(Region.MAX);
+        try {
+            RegionProfiler.count(Counter.MAX_CHECKS);
+            boolean maximal = isMaximalExtension0();
+            if (maximal) {
+                RegionProfiler.count(Counter.MAX_PASS);
+            }
+            return maximal;
+        } finally {
+            RegionProfiler.exit(Region.MAX);
+        }
+    }
+
+    /**
+     * The body of {@link #isMaximalExtension()}.
+     *
+     * @return true if the revisit is a maximal extension and may be explored.
+     */
+    private boolean isMaximalExtension0() {
         LOGGER.debug("Checking if the restricted view is a maximal extension");
         HashSet<Event.Key> nodesToCheck = new HashSet<>(this.removedNodes);
         nodesToCheck.add(read.key());
         try {
             for (Event.Key key : nodesToCheck) {
                 ExecutionGraphNode node = graph.getEventNode(key);
+                RegionProfiler.count(Counter.MAX_NODES);
                 LOGGER.debug("Checking if the node is a maximal extension: " + node.getEvent());
                 int nodeTOIndex = graph.getTOIndex(node);
                 if (nodeTOIndex == -1) {
@@ -363,6 +406,20 @@ public class BackwardRevisitView {
      * @return The restricted graph
      */
     public ExecutionGraph getRestrictedGraph() {
+        RegionProfiler.enter(Region.COPY);
+        try {
+            return getRestrictedGraph0();
+        } finally {
+            RegionProfiler.exit(Region.COPY);
+        }
+    }
+
+    /**
+     * The body of {@link #getRestrictedGraph()}.
+     *
+     * @return The restricted graph
+     */
+    private ExecutionGraph getRestrictedGraph0() {
         ExecutionGraph restrictedGraph = graph;
         // So far the coherency of this write is not tracked
         // TODO: Maybe this should be done in the constructor?
@@ -372,6 +429,7 @@ public class BackwardRevisitView {
         restrictedGraph.restrictBySet(removedNodes);
         restrictedGraph.recomputeVectorClocks();
         restrictedGraph.checkDanglingEdges();
+        RegionProfiler.count(Counter.CONS_AT_PUSH);
         restrictedGraph.checkConsistency();
         return restrictedGraph;
     }

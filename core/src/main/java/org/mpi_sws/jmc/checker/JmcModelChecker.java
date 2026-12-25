@@ -9,6 +9,7 @@ import org.mpi_sws.jmc.runtime.HaltTaskException;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeConfiguration;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
+import org.mpi_sws.jmc.runtime.RegionProfiler;
 import org.mpi_sws.jmc.strategies.ExecutionReportingStrategy;
 import org.mpi_sws.jmc.util.ExceptionUtil;
 
@@ -133,6 +134,7 @@ public class JmcModelChecker {
         // Number of iterations for which initIteration returned, i.e. that actually ran. The loop
         // counter alone cannot give this, because a strategy may end the run from initIteration.
         int completedIterations = 0;
+        RegionProfiler.begin();
         try {
             LOGGER.info("JMC checker started");
             while (true) {
@@ -144,6 +146,7 @@ public class JmcModelChecker {
                     // From here the iteration counts as having run, whatever happens to it.
                     // A strategy that ends the run does so from initIteration, before this line.
                     started = true;
+                    RegionProfiler.count(RegionProfiler.Counter.ITER_STARTED);
                     target.invoke();
                     JmcRuntimeEvent mainEndEvent =
                             new JmcRuntimeEvent.Builder()
@@ -152,12 +155,14 @@ public class JmcModelChecker {
                                     .build();
                     JmcRuntime.updateEvent(mainEndEvent);
                 } catch (HaltTaskException e) {
+                    RegionProfiler.count(RegionProfiler.Counter.ITER_MAIN_HALTED);
                     LOGGER.debug(
                             "Halting execution: {} due to main thread halted: {}",
                             iteration,
                             e.getMessage());
                 } catch (HaltExecutionException e) {
                     if (e.isReexecutionNeeded()) {
+                        RegionProfiler.count(RegionProfiler.Counter.ITER_REEXEC);
                         // Since we are going to re-execute, do not count this iteration.
                         // Without an iteration budget (0) there is nothing to raise: raising
                         // it would set a budget of one iteration and end the checking here.
@@ -211,24 +216,40 @@ public class JmcModelChecker {
                         throw e;
                     }
                 } finally {
+                    RegionProfiler.enter(RegionProfiler.Region.RESET_END);
                     try {
-                        JmcRuntime.resetIteration(iteration);
-                    } catch (RuntimeException resetFailure) {
-                        // A failed iteration is already on its way out with its own exception (an
-                        // assertion, a halt): a failure of the reset, such as a debug-mode
-                        // consistency check that requires every task to end with a finish event,
-                        // which a thread stopped by that failure has not, must not replace it.
-                        if (successfulIteration) {
-                            throw resetFailure;
+                        try {
+                            JmcRuntime.resetIteration(iteration);
+                        } catch (RuntimeException resetFailure) {
+                            // A failed iteration is already on its way out with its own exception (an
+                            // assertion, a halt): a failure of the reset, such as a debug-mode
+                            // consistency check that requires every task to end with a finish event,
+                            // which a thread stopped by that failure has not, must not replace it.
+                            if (successfulIteration) {
+                                throw resetFailure;
+                            }
+                            LOGGER.warn(
+                                    "Iteration {} failed; the reset after it also failed, "
+                                            + "not reported in its place: {}",
+                                    iteration,
+                                    resetFailure.getMessage());
                         }
-                        LOGGER.warn(
-                                "Iteration {} failed; the reset after it also failed, not reported in its place: {}",
-                                iteration,
-                                resetFailure.getMessage());
+                        RegionProfiler.iterationCommit(started);
+                        if (iteration % 50000 == 0) {
+                            LOGGER.info("Completed {} iterations", iteration);
+                            RegionProfiler.enter(RegionProfiler.Region.RESET_GC);
+                            try {
+                                RegionProfiler.count(RegionProfiler.Counter.GC_CALLS);
+                                System.gc();
+                            } finally {
+                                RegionProfiler.exit(RegionProfiler.Region.RESET_GC);
+                            }
+                        }
+                    } finally {
+                        RegionProfiler.exit(RegionProfiler.Region.RESET_END);
                     }
-                    if (iteration % 50000 == 0) {
-                        LOGGER.info("Completed {} iterations", iteration);
-                        System.gc();
+                    if (iteration == 0) {
+                        RegionProfiler.cut();
                     }
                     iteration++;
                     if (started) {
@@ -293,6 +314,7 @@ public class JmcModelChecker {
                 throw new JmcCheckerException(e.getMessage(), e);
             }
         } finally {
+            RegionProfiler.end(runtimeConfig.getReportPath());
             // The duration runs from startTime to the end of teardown, and is recorded even when
             // teardown throws.
             try {
