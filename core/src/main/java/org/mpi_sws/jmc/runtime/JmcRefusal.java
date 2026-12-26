@@ -16,6 +16,15 @@ import java.util.concurrent.atomic.AtomicReference;
  *
  * <p>Outside a check nothing is refused. A thread left over from an earlier iteration is ended.
  *
+ * <p>A class that the agent could not instrument is loaded as the compiler wrote it, and its code
+ * runs without the scheduling strategy as well. The agent reports it with {@link
+ * #classNotInstrumented}, and from then on every check and replay of this JVM is refused, whether
+ * the class was loaded before the check or during it, and whichever program is checked: the record
+ * does not say which programs use the class. A class that the agent leaves out on purpose (out of
+ * its packages, an enum, a class with a finalizer, a class marked to be ignored) is not reported.
+ * The record is in this class as the checker loads it: a second copy of this class in another
+ * class loader has its own record.
+ *
  * <p>Limits. As the runtime, this serves one check at a time. The check ends with the iteration, so
  * not at all if the program catches the exception and then runs for ever. A class whose static
  * initialiser is refused stays unusable in this JVM, also for a later check.
@@ -30,6 +39,9 @@ public final class JmcRefusal {
     /** The running check, or null. */
     private static volatile Run run;
 
+    /** The first class of this JVM that the agent could not instrument, or null. */
+    private static final AtomicReference<String> NOT_INSTRUMENTED = new AtomicReference<>();
+
     private JmcRefusal() {}
 
     /** Called by the checker when a check or a replay starts. */
@@ -40,6 +52,26 @@ public final class JmcRefusal {
     /** Called by the checker when a check or a replay has ended. */
     public static void end() {
         run = null;
+    }
+
+    /**
+     * Records that a class is loaded without instrumentation. Called by the agent, on any thread,
+     * inside or outside a check; nothing is thrown, because the JVM ignores what a class
+     * transformer throws.
+     *
+     * @param className the name of the class, with dots
+     */
+    public static void classNotInstrumented(String className) {
+        NOT_INSTRUMENTED.compareAndSet(null, className);
+    }
+
+    /**
+     * Returns the first class of this JVM that the agent could not instrument.
+     *
+     * @return its name, or {@code null} if there is none
+     */
+    public static String notInstrumented() {
+        return NOT_INSTRUMENTED.get();
     }
 
     /**
@@ -152,17 +184,26 @@ public final class JmcRefusal {
             };
 
     /**
-     * Returns the first refusal of the running check.
+     * Returns the refusal of the running check: a class that could not be instrumented, or else
+     * the first refused call. The class comes first because code that runs without the strategy
+     * can be the cause of anything else the check sees.
      *
      * @return its message, or {@code null} if there is none
      */
     public static String refused() {
         Run current = run;
-        return current == null ? null : current.refused.get();
+        if (current == null) {
+            return null;
+        }
+        String className = NOT_INSTRUMENTED.get();
+        if (className != null) {
+            return "not supported: class " + className + " could not be instrumented";
+        }
+        return current.refused.get();
     }
 
     /**
-     * Throws the first refusal of the running check, if there is one.
+     * Throws the refusal of the running check, if there is one.
      *
      * @throws JmcUnsupportedFeatureException the refusal
      */

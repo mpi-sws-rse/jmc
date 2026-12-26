@@ -753,6 +753,39 @@ public class JmcRuntimeUtils {
     }
 
     /**
+     * Whether a class is, at this moment, registered as one with a static initializer. This is
+     * membership in the registry and nothing more; a class without a static initializer, an enum
+     * and a class that is not instrumented are never registered.
+     *
+     * <p>What the runtime does with a registered class: it runs the class's initializer again at
+     * the start of every iteration of a check except the first one; a replay is a first
+     * iteration. So in the first iteration of a later check of the same JVM, and in a replay, a
+     * class registered earlier still has what an earlier iteration left.
+     *
+     * <p>Neither answer says whether a given static field has its initial value. The run of a
+     * class's own initializer assigns what that initializer assigns: a field that the class
+     * declares without an initial value and does not assign there keeps its value, as does an
+     * object that the initializer does not create anew; the run for an interface assigns
+     * nothing. In the other direction, the initializer of another class can assign a field of
+     * this class or change such an object, whether or not this class is registered.
+     *
+     * <p>The answer is a snapshot: {@code false} becomes {@code true} when the class registers,
+     * which is the first step of its own initialisation and never undone. An access to a static
+     * field can come before that. While a superclass is initialised it can use a field of a
+     * subclass whose initialisation has not begun; and for an inherited field the name is the
+     * class named at the access, which the access does not initialise and which need not be the
+     * class that declares the field. So {@code false} must not be remembered.
+     *
+     * <p>The name is the owner that a read or write event of a static field carries.
+     *
+     * @param owner the name of the class, with slashes or dots
+     * @return {@code true} if the class is registered
+     */
+    public static boolean isRegisteredWithStaticInitializer(String owner) {
+        return staticInitializedClasses.contains(owner.replace('/', '.'));
+    }
+
+    /**
      * Registers an instrumented class that has a static initializer.
      *
      * <p>Registration is idempotent (deduplicated by class name). Registered classes have their
