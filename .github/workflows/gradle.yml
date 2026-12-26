@@ -103,116 +103,22 @@ jobs:
           sudo apt-get install -y --no-install-recommends z3 libz3-dev libz3-java zip
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
+      # The tests are those JUnit finds. The step also fails if one of them did not run.
       - name: Run JMC tests (one method per invocation)
-        run: |
-          set -eu
-          TEST_FILES=$(find integration-test/src/test/java -name "*Test.java" \
-            -exec grep -l -E "^[[:space:]]*@JmcCheck|^[[:space:]]*@Test" {} + \
-            | sort)
-          if [ -z "$TEST_FILES" ]; then
-            echo "No test classes found under integration-test/src/test/java."
-            exit 0
-          fi
-          TEST_METHODS=$(for FILE in $TEST_FILES; do
-            CLASS_NAME=$(printf "%s" "$FILE" | sed 's|integration-test/src/test/java/||; s|/|.|g; s|\.java$||')
-            awk -v className="$CLASS_NAME" '
-              BEGIN { in_block=0; want=0; disabled=0 }
-              {
-                line=$0
-                if (in_block) {
-                  if (line ~ /\*\//) { sub(/^.*\*\//, "", line); in_block=0 } else { next }
-                }
-                if (line ~ /\/\*/) { in_block=1; sub(/\/\*.*$/, "", line) }
-                sub(/^[[:space:]]+/, "", line)
-                if (line ~ /^\/\// || line == "") { next }
-              }
-              /^[[:space:]]*@Disabled/ { disabled=1; next }
-              /^[[:space:]]*@JmcCheck/ { want=1; next }
-              /^[[:space:]]*@Test/ { want=1; next }
-              want && $0 ~ /void[[:space:]]+[[:alnum:]_]+[[:space:]]*\(/ {
-                if (!disabled) {
-                  line=$0
-                  sub(/^.*void[[:space:]]+/, "", line)
-                  sub(/[[:space:]]*\(.*/, "", line)
-                  print className "." line
-                }
-                want=0
-                disabled=0
-              }
-            ' "$FILE"
-          done)
-          if [ -z "$TEST_METHODS" ]; then
-            echo "No test methods found under integration-test/src/test/java."
-            exit 0
-          fi
-          # Per-method wall-clock hang guard (default 600s = 10 min) plus an overall
-          # budget for the whole stage (default 10800s = 3h). Override via the
-          # PER_TEST_TIMEOUT / TOTAL_BUDGET environment variables on the job/workflow.
-          # A stuck test is killed (SIGTERM, then SIGKILL 30s later). Once the 3h
-          # budget is gone no further tests start, and a test near the boundary is
-          # capped so the stage stays within budget. Timed-out, failed, and
-          # budget-skipped tests are summarised at the end; the job fails if any test
-          # timed out or failed.
-          PER_TEST_TIMEOUT="${PER_TEST_TIMEOUT:-600}"
-          TOTAL_BUDGET="${TOTAL_BUDGET:-10800}"
-          TIMED_OUT=""
-          FAILED=""
-          NOT_RUN=""
-          # $SECONDS = elapsed wall-clock seconds since this shell started.
-          for TEST_METHOD in $TEST_METHODS; do
-            remaining=$(( TOTAL_BUDGET - SECONDS ))
-            if [ "$remaining" -le 0 ]; then
-              echo ">>> budget (${TOTAL_BUDGET}s) exhausted; not running: $TEST_METHOD"
-              NOT_RUN="${NOT_RUN}${NOT_RUN:+ }$TEST_METHOD"
-              continue
-            fi
-            this_to="$PER_TEST_TIMEOUT"
-            clamped=0
-            if [ "$this_to" -gt "$remaining" ]; then
-              this_to="$remaining"
-              clamped=1
-            fi
-            echo ">>> running $TEST_METHOD (timeout ${this_to}s; ${remaining}s left in budget)"
-            rc=0
-            timeout -k 30s "${this_to}s" \
-              ./gradlew --no-daemon :integration-test:test --tests "$TEST_METHOD" || rc=$?
-            if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
-              if [ "$clamped" -eq 1 ]; then
-                echo ">>> BUDGET CUTOFF (ran ${this_to}s, 3h budget reached): $TEST_METHOD"
-                NOT_RUN="${NOT_RUN}${NOT_RUN:+ }$TEST_METHOD"
-              else
-                echo ">>> TIMEOUT after ${this_to}s: $TEST_METHOD"
-                TIMED_OUT="${TIMED_OUT}${TIMED_OUT:+ }$TEST_METHOD"
-              fi
-            elif [ "$rc" -ne 0 ]; then
-              echo ">>> FAILED (exit $rc): $TEST_METHOD"
-              FAILED="${FAILED}${FAILED:+ }$TEST_METHOD"
-            fi
-          done
-          echo "===================== test summary (elapsed ${SECONDS}s) ====================="
-          if [ -n "$TIMED_OUT" ]; then
-            echo "Timed out (> ${PER_TEST_TIMEOUT}s):"
-            for t in $TIMED_OUT; do echo "  - $t"; done
-          fi
-          if [ -n "$FAILED" ]; then
-            echo "Failed:"
-            for t in $FAILED; do echo "  - $t"; done
-          fi
-          if [ -n "$NOT_RUN" ]; then
-            echo "Not run / cut short (3h budget):"
-            for t in $NOT_RUN; do echo "  - $t"; done
-          fi
-          if [ -n "$TIMED_OUT" ] || [ -n "$FAILED" ] || [ -n "$NOT_RUN" ]; then
-            exit 1
-          fi
-          echo "All executed tests passed within ${PER_TEST_TIMEOUT}s each (total ${SECONDS}s)."
+        run: bash ./scripts/integration-tests.sh each
+      # The packages jmt and mpmem need another agent option.
+      - name: Run the tests that need the agent option readValues
+        if: always()
+        run: bash ./scripts/integration-tests.sh read-values
       # GitLab `artifacts: reports: junit:` equivalent.
       - name: Upload JUnit results
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: junit-test-results
-          path: integration-test/build/test-results/test/**/TEST-*.xml
+          path: |
+            integration-test/build/test-results/test/**/TEST-*.xml
+            integration-test/build/test-results/testReadValues/**/TEST-*.xml
           if-no-files-found: warn
 
   # GitLab `launcher-test` job: the message-passing launcher's own tests (core test sources), one class per
