@@ -68,12 +68,15 @@ import java.util.Optional;
  *       awaited before the receive, or there is exactly one request, or exactly one choice. Each
  *       iteration is then an independent uniform draw and missing an outcome has probability at
  *       most {@code 3 * (2/3)^60 < 10^-10}.</li>
- *   <li>For the two {@code cd}/{@code asyn} <em>control</em> phases the bound is weaker. Whether
- *       both messages are pending when the receiver's first request is resolved depends on the
- *       schedule, and an iteration in which only one is pending is forced rather than drawn — so
- *       the per-iteration probability of the reversed order is neither uniform nor independent of
- *       the schedule. The true miss probability is larger, of the order of
- *       {@code (3/4)^60 ≈ 3 * 10^-8}, still negligible.</li>
+ *   <li>The {@code asyn} control phase of {@code cd_sameSenderTwoSendsArriveInOrder} is of the
+ *       same kind: the receiver first waits for a message that main sends after the two values, so
+ *       both are pending at its first draw, and the reversed order has probability 1/2 in every
+ *       iteration.</li>
+ *   <li>For the {@code cd} control phase the bound is weaker. Whether both messages are pending
+ *       when the receiver's first request is resolved depends on the schedule, and an iteration in
+ *       which only one is pending is forced rather than drawn. The reversed order was seen in
+ *       about one iteration in three, so the probability of missing it is of the order of
+ *       {@code (2/3)^60 < 10^-10}.</li>
  * </ul>
  *
  * <p>In both cases the risk is in the safe direction: an unlucky run <em>fails</em> rather than
@@ -479,10 +482,9 @@ public class MpApiWiringTest {
      * <p>The discriminating construction is phase 2: the same sender, the same destination, the same
      * two sends, under {@code asyn} instead of {@code cd}. Def. 3.4 constrains nothing, so both
      * orders must be observed across the iterations. That is what shows phase 1's order comes from
-     * the {@code cd} rule and not from the wiring only ever producing one interleaving.
-     * Probabilistic in phase 2 for a second reason as well — an iteration in which R2's first
-     * receive resolves before main's second send has only one candidate and is forced — which only
-     * makes the "both orders seen" bar harder to clear, never easier. See the class comment.
+     * the {@code cd} rule and not from the wiring only ever producing one interleaving. The receiver
+     * of phase 2 first waits for a third message, sent after the two: without it main has often sent
+     * only one of them when the receiver draws, and the reversed order is rare.
      */
     @JmcCheck
     @JmcCheckConfiguration(strategy = "mp-random", numIterations = ITERATIONS)
@@ -517,12 +519,15 @@ public class MpApiWiringTest {
                 MpProcess.spawn(
                         "R2",
                         () -> {
+                            Channel.recv(CommunicationModel.ASYN, Ping.class);
                             free[0] = Channel.recv(CommunicationModel.ASYN, Val.class).v();
                             free[1] = Channel.recv(CommunicationModel.ASYN, Val.class).v();
                             freeDone[0] = true;
                         });
         Channel.send(CommunicationModel.ASYN, control.tid(), new Val(3));
         Channel.send(CommunicationModel.ASYN, control.tid(), new Val(4));
+        // R2 takes its first value only after this message, so both values are pending by then.
+        Channel.send(CommunicationModel.ASYN, control.tid(), new Ping(MpProcess.self(), 0));
         control.await();
 
         assertTrue(freeDone[0], "R2 must have completed both receives");
