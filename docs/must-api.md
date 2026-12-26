@@ -25,9 +25,9 @@ Rules the runtime enforces:
   and an execution in which main returns before one has ended fails;
 - awaiting a process that ended blocked blocks the caller, and the execution ends blocked;
 - a program with daemons runs under `MpProcess.runMain`, which the launcher does for you: after main's body
-  returns, main waits until no other task can move, so daemons finish their work. When main
-  returns, every daemon must have ended or be blocked, or the execution fails; `runMain` does
-  not wait for a daemon created after it has returned, so create daemons inside `runMain`;
+  returns, main waits until no other task can move, so daemons finish their work; a task that still waits then
+  takes no further step. When main returns, every daemon must have ended or be blocked, or the execution fails.
+  `runMain` does not wait for a daemon created after it has returned, so create daemons inside `runMain`;
 - a daemon that ends blocked on a receive does not make the execution blocked; blocked any other way (for example
   by `assume(false)`) it does;
 - no API method may be named `join` or `yield` (the instrumentation rewrites them).
@@ -99,7 +99,10 @@ states.
   list.) A blocked execution is not an error.
 - **Lifecycle rules, checked on every execution.** When main returns, every process that is not a daemon has been
   awaited, by main or by a process that main awaited; every created process has been started; no awaits form a cycle;
-  a program with daemons (for example one that uses `api.mp.sync`) runs its main through `MpProcess.runMain`.
+  a program with daemons (for example one that uses `api.mp.sync`) runs its whole main through `MpProcess.runMain`:
+  once `runMain` has returned in such a program, a further spawn, create, start, send, receive, await or choice
+  by main, or a use of an `api.mp.sync` object, is an error (calls that raise no event, such as `MpProcess.self()`,
+  and an enclosing `runMain` are not).
 - **Restrictions.**
   - *Memory.* Processes communicate only through this API. `mp-state` does not see memory: a process may read and
     write its own objects, but an object that one process changes and another reads is not part of a state, so with
@@ -108,7 +111,13 @@ states.
   - *Loops.* A process that loops over memory without ever calling this API (waiting for a shared flag, say) is
     stopped by no bound, and the run does not end.
   - *Exceptions.* The checker ends a process by an exception thrown from a call of this API (a receive, a choice,
-    an await, also a send). A process
+    an await, also a send). Code of the process that still runs after that (a `finally` block, a handler) is no
+    part of an execution: what it throws is not reported, and its sends, receives, choices and awaits have no
+    effect and end it again (a process it starts runs up to its first such call). In main such code is not told
+    apart, and what it throws is reported. If that code returns or throws something else and main awaits the
+    process, the execution ends with main blocked and is not counted against `numIterations`. Such code must
+    not write memory that another process or main reads: the write would be seen, although the code is no part
+    of an execution (see *Memory* above). A process
     that catches every exception around such a call in a loop (`catch (Exception e)` or wider) and calls again
     never ends, and neither does the run; catch the exceptions of your program only.
   - *Other concurrency.* Java locks, `synchronized` blocks, `wait`/`notify` and threads that are not processes of

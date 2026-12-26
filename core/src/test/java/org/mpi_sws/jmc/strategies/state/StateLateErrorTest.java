@@ -32,6 +32,7 @@ import org.mpi_sws.jmc.strategies.state.programs.StateLitmus.Msg;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -45,7 +46,9 @@ import java.util.concurrent.atomic.AtomicLong;
  *       gets the error at its next event.
  *   <li>The budget of eager steps runs out while the recorded path is being repeated: the program did not repeat
  *       itself, which is an error.
- *   <li>A task that is released while main's final request is answered never stops: the same budget stops it.
+ *   <li>Main's final request halts the tasks that are left. The operations of a halted task
+ *       stop it again, whatever its code does; the tasks that awaited it are released, and these
+ *       run under the same budget.
  * </ul>
  *
  * <p>Tasks are numbered by creation: main is 1, the first process created is 2, and so on.
@@ -449,9 +452,9 @@ class StateLateErrorTest {
     /**
      * A daemon at a receive nothing answers, which sends {@code limit} messages to itself in a {@code finally} block.
      * Main's final request is answered only when no task can run and nothing can be decided, so the tasks left then are
-     * paused for good, or await such a task. Each is blocked, and code of the program runs after that in two ways
-     * only: the blocked task's own code while it is unwound (this program), or the code of a task that awaited it, if
-     * it ended without passing the block on ({@link #awaiterSends}).
+     * paused for good, or await such a task. Each is halted. The operations of a halted task
+     * stop it again: the first send of the {@code finally} block is refused, so one send is
+     * attempted whatever {@code limit} is, and no message reaches anyone.
      */
     private static Runnable daemonSendsWhenBlocked(long limit) {
         return () -> MpProcess.spawnDaemon(probe("d", () -> {
@@ -466,7 +469,9 @@ class StateLateErrorTest {
 
     /**
      * A daemon at a receive (task 2), p at a receive (task 3) that catches its block and returns, and q (task 4), which
-     * awaits p and then sends without end. Main awaits none of them.
+     * awaits p and then sends without end. Main awaits none of them. A process that was halted
+     * ended blocked, also if its code caught the halt and returned, so q counts as blocked at its
+     * await and no send of q takes effect.
      */
     private static Runnable awaiterSends() {
         return () -> {
@@ -475,7 +480,7 @@ class StateLateErrorTest {
                 try {
                     Channel.recv(P2P);
                 } catch (HaltTaskException e) {
-                    // The process ends as if its receive had returned, so its awaiter goes on.
+                    // The body returns normally; the process still counts as ended blocked.
                     return;
                 }
                 throw new AssertionError("a receive nothing answers returned");
@@ -488,35 +493,113 @@ class StateLateErrorTest {
     }
 
     /**
-     * Loops without end, budget 50: BOUNDED without an error, in both granularities; without the stop the method ends
-     * by its timeout. For the daemon with big steps there is one execution. The daemon's first send follows its block;
-     * each of the 50 resumptions brings one more; the attempt after that, made while the iteration is ended, stops it:
-     * 52 attempts.
+     * The error of a main that returned without having awaited the processes {@code missing},
+     * written as a list in brackets.
+     */
+    private static String notAwaited(String missing) {
+        return "main returned without process(es) " + missing + " having been awaited; every"
+                + " process that is not a daemon must be awaited, by main or by a process that main"
+                + " awaits";
+    }
+
+    /**
+     * COMPLETE without an error and with one terminal state, a complete one, after {@code sends}
+     * attempted sends.
+     */
+    private static void completeAfterSends(StateRun r, long sends, List<String> f) {
+        if (r.status() != Search.Status.COMPLETE || r.thrown() != null
+                || r.s().errorMessage() != null || r.keys().size() != 1
+                || !StateTestSupport.statuses(r).equals(Set.of("complete"))
+                || SENT.get() != sends) {
+            f.add(r.label() + ": derived COMPLETE with one complete terminal state after " + sends
+                    + " attempted sends; got " + SENT.get() + ", " + r.describe());
+        }
+    }
+
+    /**
+     * Code that would send without end, in a task that was halted or that awaited a halted process,
+     * budget 50. No send takes effect, so nothing is left for the budget to stop, in both
+     * granularities.
+     *
+     * <ul>
+     *   <li>The daemon: the operations of a halted task stop it again, so its first send ends it
+     *       and reaches no one. It ended waiting for a message, which is the normal end of a
+     *       daemon: COMPLETE, without an error, after one attempted send in every execution (with
+     *       big steps there is one execution).
+     *   <li>The awaiter: p was halted, so it ended blocked although its code caught the halt and
+     *       returned. In the program the await of a process that ended blocked does not return, so
+     *       q counts as blocked in its turn: if its await returns all the same, the first send it
+     *       attempts stops it and reaches no one. Main then returns without p and q (tasks 3 and 4)
+     *       having been awaited, which is an error.
+     * </ul>
      */
     @Test
     @Timeout(value = 300, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
-    void taskReleasedByTheFinalRequest_isStoppedByTheBudget() throws Exception {
+    void endlessSendsAfterTheFinalRequest_haveNoEffect() throws Exception {
         List<String> f = new ArrayList<>();
-        for (boolean daemon : List.of(true, false)) {
-            for (Options m : MODES) {
-                Options o = budget(m.granularity(), m.store(), 50);
-                SENT.set(0);
-                StateRun r = run((daemon ? "daemon sends for ever " : "awaiter sends for ever ") + mode(o),
-                        new StateStrategy(o), daemon ? daemonSendsWhenBlocked(Long.MAX_VALUE) : awaiterSends(), f);
-                if (r.status() != Search.Status.BOUNDED || r.thrown() != null || r.s().errorMessage() != null) {
-                    f.add(r.label() + ": expected BOUNDED without an error; " + r.describe());
-                }
-                if (daemon && o.granularity() == Granularity.BIG_STEP && SENT.get() != 52) {
-                    f.add(r.label() + ": " + SENT.get() + " sends attempted, derived 52");
-                }
-            }
+        for (Options m : MODES) {
+            Options o = budget(m.granularity(), m.store(), 50);
+            boolean big = o.granularity() == Granularity.BIG_STEP;
+            SENT.set(0);
+            StateRun daemon = run("daemon sends for ever " + mode(o), new StateStrategy(o),
+                    daemonSendsWhenBlocked(Long.MAX_VALUE), f);
+            completeAfterSends(daemon, big ? 1 : daemon.s().search().iterations(), f);
+
+            SENT.set(0);
+            StateRun awaiter = run("awaiter sends for ever " + mode(o), new StateStrategy(o),
+                    awaiterSends(), f);
+            checkerSays(awaiter, notAwaited("[3, 4]"), f);
+            f.addAll(expectError(awaiter, awaiterSends(), false, o, notAwaited("[3, 4]"),
+                    big ? List.of(Decision.drain(1)) : null));
         }
         report(f);
     }
 
     /**
-     * The daemon with 60 sends needs one resumption after each of them: with a budget of 60 the run is complete and
-     * reports the numbers it reports under the default budget; with 59 it is bounded.
+     * The budget does stop the tasks that main's final request releases. A daemon (task 2) and p
+     * (task 3) are at receives nothing answers, and three daemons (tasks 4 to 6) await p. The final
+     * request halts p first, the greatest id among the tasks paused on a request. That releases the
+     * three awaiters, and each needs one resumption to find that p ended blocked, and to block in
+     * its turn. Every step is a decision, so that only these resumptions count:
+     *
+     * <ul>
+     *   <li>Budget 2: the third resumption exceeds it. BOUNDED, without an error: main does not
+     *       return.
+     *   <li>Budget 3: all three are resumed and blocked, and main returns. No await of p completed,
+     *       and p is no daemon, so this is the error of a process that was not awaited.
+     * </ul>
+     */
+    @Test
+    @Timeout(value = 300, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    void awaitersReleasedByTheFinalRequest_runUnderTheBudget() throws Exception {
+        List<String> f = new ArrayList<>();
+        Runnable body = () -> {
+            MpProcess.spawnDaemon(probe("d", () -> Channel.recv(P2P)));
+            MpProcess.Handle p = MpProcess.spawn("p", probe("p", () -> Channel.recv(P2P)));
+            for (int i = 0; i < 3; i++) {
+                MpProcess.spawnDaemon(probe("awaiter", p::await));
+            }
+        };
+        for (Store s : List.of(Store.FINE, Store.VALUE)) {
+            StateRun less = run("3 awaiters, budget 2 " + s,
+                    new StateStrategy(budget(Granularity.EVENT, s, 2)), body, f);
+            if (less.status() != Search.Status.BOUNDED || less.thrown() != null
+                    || less.s().errorMessage() != null) {
+                f.add(less.label() + ": expected BOUNDED without an error; " + less.describe());
+            }
+            Options three = budget(Granularity.EVENT, s, 3);
+            StateRun enough = run("3 awaiters, budget 3 " + s, new StateStrategy(three), body, f);
+            checkerSays(enough, notAwaited("[3]"), f);
+            f.addAll(expectError(enough, body, false, three, notAwaited("[3]"), null));
+        }
+        report(f);
+    }
+
+    /**
+     * The daemon with 60 sends: with a budget of 60 the run is complete and reports the numbers it
+     * reports under the default budget. With 59 it does so too, because the sends need no
+     * resumption: the daemon was halted, the operations of a halted task stop it again, and so
+     * the first of the 60 sends ends it and reaches no one.
      */
     @Test
     @Timeout(value = 300, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
@@ -529,6 +612,7 @@ class StateLateErrorTest {
                     budget(g, m.store(), Options.DEFAULT.maxEagerSteps()));
             StateRun enough = run("60 sends, budget 60 " + mode(m), new StateStrategy(budget(g, m.store(), 60)), body,
                     f);
+            SENT.set(0);
             StateRun less = run("60 sends, budget 59 " + mode(m), new StateStrategy(budget(g, m.store(), 59)), body, f);
             if (free.status() != Search.Status.COMPLETE || free.keys().size() != 1 || free.thrown() != null) {
                 f.add(free.label() + ": derived one terminal state; " + free.describe());
@@ -537,21 +621,25 @@ class StateLateErrorTest {
                 f.add(enough.label() + ": differs from the default budget: " + enough.describe() + " vs "
                         + free.describe());
             }
-            if (less.status() != Search.Status.BOUNDED || less.thrown() != null || less.s().errorMessage() != null) {
-                f.add(less.label() + ": expected BOUNDED without an error; " + less.describe());
+            long executions = g == Granularity.BIG_STEP ? 1 : less.s().search().iterations();
+            completeAfterSends(less, executions, f);
+            if (!less.numbers().equals(free.numbers()) || !less.keys().equals(free.keys())) {
+                f.add(less.label() + ": differs from the default budget: " + less.describe()
+                        + " vs " + free.describe());
             }
         }
         report(f);
     }
 
     /**
-     * Two daemons that each send 30 messages when they are blocked. They are blocked one after the other, and nothing
-     * is decided in between, so their resumptions add up: a budget of 60 completes with one terminal state, a budget
-     * of 59 does not, although each daemon alone needs only 30.
+     * Two daemons that each send 30 messages when they are blocked. They are halted one after the
+     * other, and the operations of a halted task stop it again: each attempts one send per
+     * execution, which ends it and reaches no one. No resumption is needed, so a budget of 59
+     * completes with one terminal state, as a budget of 60 does.
      */
     @Test
     @Timeout(value = 300, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
-    void tasksReleasedByTheFinalRequest_shareTheBudget() throws Exception {
+    void tasksHaltedByTheFinalRequest_useNoBudget() throws Exception {
         List<String> f = new ArrayList<>();
         Runnable one = daemonSendsWhenBlocked(30);
         Runnable body = () -> {
@@ -564,24 +652,27 @@ class StateLateErrorTest {
             if (enough.status() != Search.Status.COMPLETE || enough.keys().size() != 1 || enough.thrown() != null) {
                 f.add(enough.label() + ": derived COMPLETE with one terminal state; " + enough.describe());
             }
+            SENT.set(0);
             StateRun less = run("2 x 30 sends, budget 59 " + mode(m),
                     new StateStrategy(budget(m.granularity(), m.store(), 59)), body, f);
-            if (less.status() != Search.Status.BOUNDED || less.thrown() != null || less.s().errorMessage() != null) {
-                f.add(less.label() + ": expected BOUNDED without an error; " + less.describe());
-            }
+            boolean big = m.granularity() == Granularity.BIG_STEP;
+            long executions = big ? 1 : less.s().search().iterations();
+            completeAfterSends(less, 2 * executions, f);
         }
         report(f);
     }
 
     /**
-     * A replay whose path ends with the answer to main's final request, for the daemon that then sends without end.
-     * The path is used up and the budget runs out after it: BOUNDED, not an error of the path and not a drift. Big
-     * steps: the final request is the only decision. Every step a decision: main runs until the daemon has started,
-     * main runs to its final request, the daemon runs to its receive.
+     * A replay whose path ends with the answer to main's final request, for the daemon that then
+     * tries to send without end. The operations of a halted task stop it again, so the first
+     * send ends the daemon and reaches no one. The path is used up at the end of the execution:
+     * COMPLETE, not an error of the path and not a drift. Big steps: the final request is the only
+     * decision. Every step a decision: main runs until the daemon has started, main runs to its
+     * final request, the daemon runs to its receive.
      */
     @Test
     @Timeout(value = 300, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
-    void replayThatRunsOutOfBudgetInTheFinalRequest_isBounded() throws Exception {
+    void replayToTheFinalRequest_isComplete() throws Exception {
         List<String> f = new ArrayList<>();
         for (Granularity g : Granularity.values()) {
             List<Decision> path = g == Granularity.BIG_STEP ? List.of(Decision.drain(1))
@@ -589,11 +680,7 @@ class StateLateErrorTest {
             SENT.set(0);
             StateRun r = run("replay to the final request " + g, new StateStrategy(budget(g, Store.OFF, 50), path),
                     daemonSendsWhenBlocked(Long.MAX_VALUE), f);
-            if (r.status() != Search.Status.BOUNDED || r.thrown() != null || r.s().errorMessage() != null
-                    || SENT.get() != 52) {
-                f.add(r.label() + ": derived BOUNDED without an error after 52 attempted sends; got " + SENT.get()
-                        + ", " + r.describe());
-            }
+            completeAfterSends(r, 1, f);
         }
         report(f);
     }

@@ -4,9 +4,8 @@ package org.mpi_sws.jmc.checker.exceptions;
  * Exception for a concurrency feature JMC does not support.
  *
  * <p>Unlike the rest of this package, it extends {@link RuntimeException} (unchecked). It is raised by
- * the instrumentation agent's visitors when a class uses a {@code java.util.concurrent} construct JMC
- * cannot handle (e.g. an unsupported {@code Executors} factory), and propagates out of the agent's
- * {@code transform} unchanged.
+ * {@link org.mpi_sws.jmc.runtime.JmcRefusal} in the thread that reaches a call JMC does not model. The
+ * program may catch it; the check fails all the same.
  */
 public class JmcUnsupportedFeatureException  extends RuntimeException{
     /**
