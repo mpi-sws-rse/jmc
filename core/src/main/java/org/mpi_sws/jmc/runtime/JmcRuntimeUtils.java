@@ -59,7 +59,7 @@ public class JmcRuntimeUtils {
      *
      * <p>Emits a {@link JmcRuntimeEvent.Type#SYMBOLIC_EVENT} carrying the given boolean formula and
      * yields; the strategy resumes the task with a {@link PrimitiveValue}. Throws a {@link
-     * RuntimeException} if the result is not a {@link PrimitiveValue}, and a {@link
+     * JmcUnsupportedEventException} if the strategy gives no answer, and a {@link
      * ClassCastException} (from {@link PrimitiveValue#asBoolean()}) if it is not a boolean.
      *
      * @param formula the symbolic boolean formula to evaluate
@@ -75,7 +75,10 @@ public class JmcRuntimeUtils {
         Object result = JmcRuntime.updateEventAndYield(event);
         // If result is not a PrimitiveValue, throw an exception
         if (!(result instanceof PrimitiveValue)) {
-            throw new RuntimeException("Expected a PrimitiveValue result from SYM_EVENT, but got: " + result);
+            // No answer came back: the strategy does not take this event.
+            throw new JmcUnsupportedEventException(
+                    JmcRuntimeEvent.Type.SYMBOLIC_EVENT,
+                    "the strategy (it gave no answer: " + result + ")");
         }
         PrimitiveValue pv = (PrimitiveValue) result;
         // If the PrimitiveValue is not a boolean, an exception will be thrown when calling asBoolean(),
@@ -274,6 +277,21 @@ public class JmcRuntimeUtils {
                 instance, JmcRuntimeEvent.Type.FAIR_BLOCKING_LOCK_ACQUIRE_EVENT);
     }
 
+    /**
+     * Reports an attempt to take a lock without waiting and without regard to waiting tasks.
+     *
+     * <p>Updates the JMC runtime event and yields control to the scheduler; the strategy's
+     * answer is the result.
+     *
+     * @param owner the owner of the lock
+     * @param name the name of the lock
+     * @param value the value of the lock
+     * @param descriptor the descriptor of the lock
+     * @param instance the instance of the lock
+     * @return whether the lock was taken, as the strategy answered
+     * @throws JmcUnsupportedEventException if the strategy gives no answer: it does not take
+     *     this event
+     */
     public static boolean unfairNonblockingLockAcquireEvent(
             String owner, String name, Object value, String descriptor, Object instance) {
 
@@ -281,8 +299,10 @@ public class JmcRuntimeUtils {
                 instance, JmcRuntimeEvent.Type.UNFAIR_NONBLOCKING_LOCK_ACQUIRE_EVENT);
         // If result is not a PrimitiveValue, throw an exception
         if (!(result instanceof PrimitiveValue)) {
-            throw new RuntimeException("Expected a PrimitiveValue result from unfair nonblocking" +
-                    " lock acquire event, but got: " + result);
+            // No answer came back: the strategy does not take this event.
+            throw new JmcUnsupportedEventException(
+                    JmcRuntimeEvent.Type.UNFAIR_NONBLOCKING_LOCK_ACQUIRE_EVENT,
+                    "the strategy (it gave no answer: " + result + ")");
         }
         PrimitiveValue pv = (PrimitiveValue) result;
         // If the PrimitiveValue is not a boolean, an exception will be thrown when calling asBoolean(),
@@ -290,6 +310,21 @@ public class JmcRuntimeUtils {
         return pv.asBoolean();
     }
 
+    /**
+     * Reports an attempt to take a fair lock without waiting.
+     *
+     * <p>Updates the JMC runtime event and yields control to the scheduler; the strategy's
+     * answer is the result.
+     *
+     * @param owner the owner of the lock
+     * @param name the name of the lock
+     * @param value the value of the lock
+     * @param descriptor the descriptor of the lock
+     * @param instance the instance of the lock
+     * @return whether the lock was taken, as the strategy answered
+     * @throws JmcUnsupportedEventException if the strategy gives no answer: it does not take
+     *     this event
+     */
     public static boolean fairNonblockingLockAcquireEvent(
             String owner, String name, Object value, String descriptor, Object instance) {
 
@@ -297,8 +332,10 @@ public class JmcRuntimeUtils {
                 instance, JmcRuntimeEvent.Type.FAIR_NONBLOCKING_LOCK_ACQUIRE_EVENT);
         // If result is not a PrimitiveValue, throw an exception
         if (!(result instanceof PrimitiveValue)) {
-            throw new RuntimeException("Expected a PrimitiveValue result from fair nonblocking lock" +
-                    " acquire event, but got: " + result);
+            // No answer came back: the strategy does not take this event.
+            throw new JmcUnsupportedEventException(
+                    JmcRuntimeEvent.Type.FAIR_NONBLOCKING_LOCK_ACQUIRE_EVENT,
+                    "the strategy (it gave no answer: " + result + ")");
         }
         PrimitiveValue pv = (PrimitiveValue) result;
         // If the PrimitiveValue is not a boolean, an exception will be thrown when calling asBoolean(),
@@ -306,6 +343,21 @@ public class JmcRuntimeUtils {
         return pv.asBoolean();
     }
 
+    /**
+     * Asks the strategy whether a lock is held by any task.
+     *
+     * <p>Updates the JMC runtime event and yields control to the scheduler; the strategy's
+     * answer is the result.
+     *
+     * @param owner the owner of the lock
+     * @param name the name of the lock
+     * @param value the value of the lock
+     * @param descriptor the descriptor of the lock
+     * @param instance the instance of the lock
+     * @return whether the lock is held, as the strategy answered
+     * @throws JmcUnsupportedEventException if the strategy gives no answer: it does not take
+     *     this event
+     */
     public static boolean isLockedEvent(
             String owner, String name, Object value, String descriptor, Object instance) {
 
@@ -313,8 +365,10 @@ public class JmcRuntimeUtils {
                 instance, JmcRuntimeEvent.Type.IS_LOCKED_EVENT);
         // If result is not a PrimitiveValue, throw an exception
         if (!(result instanceof PrimitiveValue)) {
-            throw new RuntimeException("Expected a PrimitiveValue result from is lock" +
-                    " acquired event, but got: " + result);
+            // No answer came back: the strategy does not take this event.
+            throw new JmcUnsupportedEventException(
+                    JmcRuntimeEvent.Type.IS_LOCKED_EVENT,
+                    "the strategy (it gave no answer: " + result + ")");
         }
         PrimitiveValue pv = (PrimitiveValue) result;
         // If the PrimitiveValue is not a boolean, an exception will be thrown when calling asBoolean(),
@@ -322,6 +376,21 @@ public class JmcRuntimeUtils {
         return pv.asBoolean();
     }
 
+    /**
+     * Asks the strategy whether the calling task holds a lock.
+     *
+     * <p>Updates the JMC runtime event and yields control to the scheduler; the strategy's
+     * answer is the result.
+     *
+     * @param owner the owner of the lock
+     * @param name the name of the lock
+     * @param value the value of the lock
+     * @param descriptor the descriptor of the lock
+     * @param instance the instance of the lock
+     * @return whether the calling task holds the lock, as the strategy answered
+     * @throws JmcUnsupportedEventException if the strategy gives no answer: it does not take
+     *     this event
+     */
     public static boolean isLockOwnerEvent(
             String owner, String name, Object value, String descriptor, Object instance) {
 
@@ -329,8 +398,10 @@ public class JmcRuntimeUtils {
                 instance, JmcRuntimeEvent.Type.IS_LOCK_OWNER_EVENT);
         // If result is not a PrimitiveValue, throw an exception
         if (!(result instanceof PrimitiveValue)) {
-            throw new RuntimeException("Expected a PrimitiveValue result from is lock" +
-                    " acquired event, but got: " + result);
+            // No answer came back: the strategy does not take this event.
+            throw new JmcUnsupportedEventException(
+                    JmcRuntimeEvent.Type.IS_LOCK_OWNER_EVENT,
+                    "the strategy (it gave no answer: " + result + ")");
         }
         PrimitiveValue pv = (PrimitiveValue) result;
         // If the PrimitiveValue is not a boolean, an exception will be thrown when calling asBoolean(),
