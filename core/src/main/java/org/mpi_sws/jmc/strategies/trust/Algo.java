@@ -909,8 +909,8 @@ public class Algo {
     }
 
     /**
-     * Opens a new SMT prover context cloned from the current one, registers it, and records it on the
-     * current exploration level (ConDpor); returns {@code -1} when no solver is configured.
+     * Opens a new SMT prover context cloned from that of the current exploration level, registers it,
+     * and records it on that level (ConDpor); returns {@code -1} when no solver is configured.
      *
      * @return the new prover id, or {@code -1} if no solver.
      */
@@ -919,6 +919,9 @@ public class Algo {
         if (solver == null) {
             return -1;
         }
+        // The values to start with are those of the level that the revisit comes from. The active
+        // prover can be another one: that of a revisit explored before, which is empty by now.
+        solver.setProverById(explorationStack.getProverId());
         // Create a new prover
         ProverState newProver = solver.createNewProver();
         // Update prover's model with current prover state
