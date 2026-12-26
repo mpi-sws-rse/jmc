@@ -2,6 +2,7 @@ package org.mpi_sws.jmc.agent.visitors;
 
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassVisitor;
+import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
 
 import java.io.InputStream;
@@ -133,6 +134,64 @@ final class ClassHierarchy {
         return false;
     }
 
+    /**
+     * Whether the agent rewrites the types in a method of an interface: whether it instruments the
+     * interface that declares the method, which can be one that {@code type} extends. If no class file
+     * shows the method, {@code type} is taken for its interface.
+     *
+     * @param type the internal name of an interface
+     * @param name the name of the method
+     * @param descriptor its descriptor before instrumentation
+     * @return whether the method has other types after instrumentation, if it names replaced ones
+     */
+    boolean isRewritten(String type, String name, String descriptor) {
+        Set<String> seen = new HashSet<>();
+        Deque<String> open = new ArrayDeque<>();
+        open.add(type);
+        while (!open.isEmpty()) {
+            String t = open.remove();
+            if (seen.add(t)) {
+                if (declares(t, name, descriptor)) {
+                    return isInstrumented(t);
+                }
+                open.addAll(Arrays.asList(header(t).interfaces));
+            }
+        }
+        return isInstrumented(type);
+    }
+
+    /** Whether the class file has the method; a loaded class can show it with other types. */
+    private boolean declares(String type, String name, String descriptor) {
+        ClassReader reader = reader(type);
+        if (reader == null) {
+            return false;
+        }
+        boolean[] found = new boolean[1];
+        reader.accept(
+                new ClassVisitor(Opcodes.ASM9) {
+                    @Override
+                    public MethodVisitor visitMethod(
+                            int access,
+                            String method,
+                            String desc,
+                            String signature,
+                            String[] exceptions) {
+                        found[0] |= method.equals(name) && desc.equals(descriptor);
+                        return null;
+                    }
+                },
+                ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+        return found[0];
+    }
+
+    private boolean isInstrumented(String type) {
+        if (!inScope.test(type.replace('/', '.'))) {
+            return false;
+        }
+        ClassReader reader = reader(type);
+        return reader == null || !isLeftUnchanged(reader);
+    }
+
     private Header header(String type) {
         Header known = headers.get(type);
         if (known == null) {
@@ -179,6 +238,12 @@ final class ClassHierarchy {
 
     /** The header in the class file, or null if there is none that ASM can read. */
     private Header readFile(String type, boolean inScope) {
+        ClassReader reader = reader(type);
+        return reader == null ? null : header(reader, inScope && !isLeftUnchanged(reader));
+    }
+
+    /** The class file, or null if there is none that ASM can read. */
+    private ClassReader reader(String type) {
         String file = type + ".class";
         try (InputStream in =
                 loader == null
@@ -187,8 +252,7 @@ final class ClassHierarchy {
             if (in == null) {
                 return null;
             }
-            ClassReader reader = new ClassReader(in);
-            return header(reader, inScope && !isLeftUnchanged(reader));
+            return new ClassReader(in);
         } catch (Throwable e) {
             // Not readable, not a class file, or of a version that ASM does not know. The loader can
             // be code of the program and throw anything; if that left the transformation, the class

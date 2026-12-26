@@ -168,22 +168,14 @@ public class JmcVisitor {
         // sees what the visitors before it have not replaced
         innermost = new JmcUnmodelledVisitor(innermost);
 
+        JmcLambdaVisitor lambdas = new JmcLambdaVisitor(hierarchy);
+        ClassVisitor replacing =
+                lambdas.before(replaceLibraryClasses(lambdas.after(innermost)));
+
         ClassVisitor cv =
                 new JmcWaitNotifyVisitor(
                         new JmcStaticMethodVisitor(
-                                new JmcSyncMethodVisitor(
-                                        new JmcScheduledExecutorVisitor.JmcScheduledExecutorClassVisitor(
-                                        new JmcFutureVisitor.JmcFutureTaskClassVisitor(
-                                        new JmcFutureVisitor.JmcExecutorsClassVisitor(
-                                                new JmcAtomicVisitor(
-                                                        new JmcReentrantLockVisitor(
-                                                                        new JmcThreadVisitor
-                                                                                .ThreadClassVisitor(
-                                                                                new JmcThreadVisitor
-                                                                                        .ThreadCallReplacerClassVisitor(
-                                                                                                    new JmcNativeMethodVisitor(
-                                                                                                        innermost)))))))),
-                                        syncScanData)));
+                                new JmcSyncMethodVisitor(replacing, syncScanData)));
         try{
             cr.accept(cv, 0);
             } catch (Exception e){
@@ -194,5 +186,23 @@ public class JmcVisitor {
             }
         }
         return cw.toByteArray();
+    }
+
+    /**
+     * The part of the chain that replaces classes of the JDK by those of JMC, in front of {@code
+     * next}.
+     *
+     * @param next the visitor that receives the result
+     * @return the outermost visitor of the part
+     */
+    static ClassVisitor replaceLibraryClasses(ClassVisitor next) {
+        ClassVisitor cv = new JmcNativeMethodVisitor(next);
+        cv = new JmcThreadVisitor.ThreadCallReplacerClassVisitor(cv);
+        cv = new JmcThreadVisitor.ThreadClassVisitor(cv);
+        cv = new JmcReentrantLockVisitor(cv);
+        cv = new JmcAtomicVisitor(cv);
+        cv = new JmcFutureVisitor.JmcExecutorsClassVisitor(cv);
+        cv = new JmcFutureVisitor.JmcFutureTaskClassVisitor(cv);
+        return new JmcScheduledExecutorVisitor.JmcScheduledExecutorClassVisitor(cv);
     }
 }
