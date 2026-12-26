@@ -18,6 +18,9 @@ public interface ExecutionReportingStrategy extends SchedulingStrategy {
      * failure, before the iteration is reset. The call may block: the strategy can let the other
      * tasks of the iteration go on before it returns.
      *
+     * <p>A checker may also offer the assertion failure of another task, after the main task has
+     * ended and before the iteration is reset. The strategy must not block then.
+     *
      * @param failure the assertion failure
      * @return {@code true} if the strategy takes over the failure: the checker continues with
      *     the next iteration, and the strategy ends the checking with this failure from {@link

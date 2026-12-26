@@ -79,7 +79,7 @@ public class InstrumentationAgent {
         System.setProperty("jmc.agent.readValues", Boolean.toString(args.isReadValues()));
 
         try {
-            PremainInstrumentor instrumentor = new PremainInstrumentor(args);
+            PremainInstrumentor instrumentor = new PremainInstrumentor(args, inst);
             inst.addTransformer(instrumentor, true);
         } catch (Exception e) {
             LOGGER.error("Failed to initialize JMC agent", e);

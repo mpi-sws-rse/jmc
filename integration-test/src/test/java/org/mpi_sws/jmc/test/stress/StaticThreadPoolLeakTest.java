@@ -173,10 +173,8 @@ public class StaticThreadPoolLeakTest {
     /**
      * PCT variant of {@link #testLazyInitializationNoLeak()}.
      */
-    // TODO :: Investigate and fix the hang
     @JmcCheck
     @JmcCheckConfiguration(numIterations = 10, debug = false, strategy = "pct", timeout = 10000L)
-    @Disabled
     public void testLazyInitializationNoLeakPct() throws Exception {
         // Get the thread pool (will be the SAME instance each iteration)
         ExecutorService pool = LazyThreadPool.getPool();

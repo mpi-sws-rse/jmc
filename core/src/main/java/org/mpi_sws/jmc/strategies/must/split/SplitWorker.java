@@ -63,7 +63,8 @@ import java.util.stream.Stream;
  * the rename), {@code wrong-item}, {@code wrong-attempt}, {@code wrong-worker} (the envelope carries a
  * wrong value), {@code fail} (a semantic failure: the fail marker is written), {@code oom} (an
  * {@link OutOfMemoryError} at the item's end: a retryable fail marker is written), {@code delay} (the item
- * starts {@link #DELAY_MILLIS} late, to order wall-clock events), {@code hang} (the item never starts: the
+ * starts {@link #DELAY_MILLIS} late, to order wall-clock events), {@code after-item-0} (the item starts {@link
+ * #DELAY_MILLIS} after the result of item 0 was published), {@code hang} (the item never starts: the
  * worker sleeps until it is killed, so that the run reaches its deadline with the item uncommitted); and
  * {@code fingerprint:-1:-1} (the
  * replay's fingerprint is altered, a startup failure); {@code assertions-policy:-1:-1} (the strategy is built
@@ -101,7 +102,7 @@ public final class SplitWorker implements MustStrategy.SplitControl {
     /** The polling period, in milliseconds. */
     static final long POLL_MILLIS = 200L;
 
-    /** The pause of the {@code delay} fault, before the item starts, in milliseconds. */
+    /** The pause of the {@code delay} and {@code after-item-0} faults, before the item starts, in milliseconds. */
     static final long DELAY_MILLIS = 2000L;
 
     /** The exit status of a worker that died by fault injection. */
@@ -736,8 +737,12 @@ public final class SplitWorker implements MustStrategy.SplitControl {
                         }
                         transcript = newDigest();
                         openOutcomes();
-                        if (injected("delay", address, currentAttempt)) {
+                        boolean afterItem0 = injected("after-item-0", address, currentAttempt);
+                        if (afterItem0 || injected("delay", address, currentAttempt)) {
                             try {
+                                while (afterItem0 && !Files.exists(runDir.resolve("item-0.json"))) {
+                                    Thread.sleep(POLL_MILLIS);
+                                }
                                 Thread.sleep(DELAY_MILLIS);
                             } catch (InterruptedException e) {
                                 Thread.currentThread().interrupt();

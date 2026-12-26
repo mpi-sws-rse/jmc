@@ -75,6 +75,21 @@ public class JmcAtomicLong {
      * @param newValue the new value
      */
     public void set(long newValue) {
+        if (JmcRuntimeUtils.readValuesEnabled()) {
+            write(newValue);
+            return;
+        }
+        // An update is a read and a write under the lock; no other write may come between them.
+        lock.lock();
+        try {
+            write(newValue);
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /** Writes the value: one write event. */
+    private void write(long newValue) {
         JmcRuntimeUtils.writeEventWithoutYield(
                 this,
                 newValue,

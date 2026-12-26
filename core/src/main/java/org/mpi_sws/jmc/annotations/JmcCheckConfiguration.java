@@ -130,4 +130,30 @@ public @interface JmcCheckConfiguration {
      * @return the timeout in milliseconds, or {@code -1} for none
      */
     long timeout() default -1L;
+
+    /**
+     * The largest number of events of one execution; 0 for no bound, {@code -1} for the default, which
+     * is the system property {@code jmc.maxEvents} or else 100000.
+     *
+     * <p>A thread that never ends makes an execution that never ends, and the timeout is looked at
+     * only between executions. If an execution has more events, the check fails as incomplete, and
+     * the message names the thread with the most events.
+     *
+     * <p>Limits:
+     *
+     * <ul>
+     *   <li>A thread that loops without an event (no shared access, no call that JMC replaces) is not
+     *       noticed, and the check does not end.
+     *   <li>The execution is ended by an exception, and then by an error, in the main thread. If the
+     *       program catches every {@link Throwable} in a loop there, the check does not end.
+     *   <li>The estimators and the replay of a message-passing graph can stop all threads of an
+     *       execution. The events of a thread that is being stopped are not counted, so a {@code
+     *       finally} block that never ends still keeps the check from ending.
+     *   <li>If a thread fails and the bound is passed before the main thread is told of the failure,
+     *       the check may report the bound instead of the failure. It fails in either case.
+     * </ul>
+     *
+     * @return the bound
+     */
+    long maxEvents() default -1L;
 }

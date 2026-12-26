@@ -102,7 +102,6 @@ public class ExecutorWithoutFutureTest {
 
     @JmcCheck
     @JmcCheckConfiguration(numIterations = 10, strategy = "pct", timeout = 10000L)
-    @Disabled
     public void testMultipleTasksCompletingSimultaneouslyPct() throws InterruptedException {
         ExecutorService executor = Executors.newFixedThreadPool(7);
         AtomicInteger counter = new AtomicInteger(0);
@@ -120,11 +119,11 @@ public class ExecutorWithoutFutureTest {
 
 
         executor.shutdown();
-        //boolean terminated = executor.awaitTermination(1, TimeUnit.MINUTES);
+        boolean terminated = executor.awaitTermination(1, TimeUnit.MINUTES);
 
-//        if (!terminated) {
-//            throw new RuntimeException("Executor did not terminate in time");
-//        }
+        if (!terminated) {
+            throw new RuntimeException("Executor did not terminate in time");
+        }
 
         if (counter.get() != 7) {
             throw new RuntimeException("Expected 7 tasks to complete, but got " + counter.get());
@@ -134,7 +133,6 @@ public class ExecutorWithoutFutureTest {
 
     @JmcCheck
     @JmcCheckConfiguration(numIterations = 10, strategy = "pct", timeout = 10000L)
-    @Disabled
     public void testManyTasksWithShutdownPct() throws InterruptedException {
         // Even more tasks to increase race condition probability
         ExecutorService executor = Executors.newFixedThreadPool(10);
@@ -162,7 +160,6 @@ public class ExecutorWithoutFutureTest {
 
     @JmcCheck
     @JmcCheckConfiguration(numIterations = 10, strategy = "pct", timeout = 10000L)
-    @Disabled
     public void testRaceConditionWithDebugPct() throws InterruptedException {
         // Smaller test with debug enabled to see the exact error sequence
         ExecutorService executor = Executors.newFixedThreadPool(5);

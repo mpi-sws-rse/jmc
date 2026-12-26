@@ -21,7 +21,8 @@ import java.util.concurrent.atomic.AtomicInteger;
  * An executor service that runs tasks in new threads. It is a redefinition of {@link
  * java.util.concurrent.ExecutorService} for JMC model checking.
  *
- * <p>Currently, the executor service does not support stopping tasks.
+ * <p>Currently, the executor service does not support stopping tasks: a task that has started runs to
+ * its end, also after {@link #shutdownNow()}.
  */
 public class JmcExecutorService extends ThreadPoolExecutor {
 
@@ -29,15 +30,21 @@ public class JmcExecutorService extends ThreadPoolExecutor {
     private static final Logger LOGGER = LogManager.getLogger(JmcExecutorService.class);
 
     /** Number of tasks currently running; incremented/decremented by the worker threads. */
-    private final AtomicInteger counter;
+    private AtomicInteger counter;
     /** Number of worker threads in the pool. */
     private final int capacity;
-    /** Queue of submitted futures the workers pull from. */
-    private final BlockingQueue<JmcFuture> queue;
+    /** Queue the workers pull from: submitted futures ({@link JmcFuture}) and markers. */
+    private BlockingQueue<Runnable> queue;
     /** The pool's worker threads. */
-    private final List<JmcExecutorWorker> workers;
+    private final List<JmcExecutorWorker> workers = new ArrayList<>();
     /** Whether the pool has been shut down. */
     private final AtomicBoolean isShutdown = new AtomicBoolean(false);
+    /** Whether the workers were stopped at the end of an iteration; new ones start with the next task. */
+    private boolean workersStopped;
+    /** The tasks submitted in this iteration, for {@link #awaitTermination}. */
+    private final List<JmcFuture<?>> submitted = new ArrayList<>();
+    /** Marker in the queue behind the last task of a pool that is shut down; it ends one worker. */
+    private static final Runnable NO_MORE_TASKS = () -> {};
 
     /**
      * Creates a pool with {@code capacity} JMC worker threads, starts them, and registers the
@@ -54,16 +61,7 @@ public class JmcExecutorService extends ThreadPoolExecutor {
                 new LinkedBlockingQueue<>(),
                 new JmcThreadFactory());
         this.capacity = capacity;
-        this.counter = new AtomicInteger(0);
-        this.queue = new LinkedBlockingQueue<>();
-        this.workers = new ArrayList<>();
-        for (int i = 0; i < capacity; i++) {
-            JmcExecutorWorker worker = new JmcExecutorWorker(i, this.queue, this.counter);
-            workers.add(worker);
-            worker.start();
-        }
-        this.isShutdown.set(false);
-        JmcRuntimeUtils.registerExecutor(this);
+        startWorkers();
     }
 
     /**
@@ -81,16 +79,7 @@ public class JmcExecutorService extends ThreadPoolExecutor {
                 new LinkedBlockingQueue<>(),
                 threadFactory);
         this.capacity = capacity;
-        this.counter = new AtomicInteger(0);
-        this.queue = new LinkedBlockingQueue<>();
-        this.workers = new ArrayList<>();
-        for (int i = 0; i < capacity; i++) {
-            JmcExecutorWorker worker = new JmcExecutorWorker(i, this.queue, this.counter);
-            workers.add(worker);
-            worker.start();
-        }
-        this.isShutdown.set(false);
-        JmcRuntimeUtils.registerExecutor(this);
+        startWorkers();
     }
 
     /**
@@ -119,36 +108,96 @@ public class JmcExecutorService extends ThreadPoolExecutor {
                 receivedQueue
         );
         this.capacity = maximumPoolSize;
-        this.counter = new AtomicInteger(0);
-        this.queue = new LinkedBlockingQueue<>();
-        this.workers = new ArrayList<>();
+        startWorkers();
+    }
+
+    /**
+     * Starts the workers with an empty queue and registers the executor with the runtime, so that its
+     * workers are stopped at the end of the iteration.
+     */
+    private void startWorkers() {
+        counter = new AtomicInteger(0);
+        queue = new LinkedBlockingQueue<>();
+        workers.clear();
         for (int i = 0; i < capacity; i++) {
-            JmcExecutorWorker worker = new JmcExecutorWorker(i, this.queue, this.counter);
+            JmcExecutorWorker worker = new JmcExecutorWorker(i, queue, counter);
             workers.add(worker);
             worker.start();
         }
-        this.isShutdown.set(false);
+        workersStopped = false;
         JmcRuntimeUtils.registerExecutor(this);
     }
 
     /**
-     * Shuts the executor down: signals and interrupts every worker thread, marks the pool shut down,
-     * and joins the workers.
+     * Shuts the executor down: it takes no new tasks, the tasks it has run to their end, and its
+     * workers end when no task is left. Does not wait and does not interrupt a task, as in plain Java.
      */
     @Override
     public void shutdown() {
         super.shutdown();
+        close();
+    }
+
+    /** Marks the executor shut down and puts one marker per worker behind the waiting tasks. */
+    private void close() {
+        if (!isShutdown.compareAndSet(false, true)) {
+            return;
+        }
+        for (int i = 0; i < capacity; i++) {
+            queue.offer(NO_MORE_TASKS);
+        }
+    }
+
+    /**
+     * Shuts the executor down and removes the tasks that wait for a worker: their functions are not
+     * called any more, unless the program runs the returned tasks itself. A removed task still starts
+     * and ends for the scheduler, because another task may wait for it. A task that runs is not
+     * interrupted: JMC does not model this.
+     *
+     * <p>Limit: a task that already waits in {@code get()} for a removed task goes on only when a worker is
+     * free, also if the program has run the removed task itself before.
+     *
+     * @return the tasks that were removed
+     */
+    @Override
+    public List<Runnable> shutdownNow() {
+        List<Runnable> removed = new ArrayList<>();
+        for (Runnable task : queue) {
+            if (task instanceof JmcFuture && ((JmcFuture<?>) task).remove()) {
+                removed.add(((JmcFuture<?>) task).asSubmitted());
+            }
+        }
+        close();
+        return removed;
+    }
+
+    /**
+     * Stops the workers at the end of an iteration, whether or not the program has shut the executor
+     * down: interrupts and joins them. Only for the reset of an iteration, when no task of the program
+     * runs any more. An executor that the program has not shut down, and keeps for the next iteration,
+     * starts new workers when it gets its next task.
+     *
+     * <p>A static method, so that a subclass of the program cannot override it by accident.
+     *
+     * @param executor the executor whose workers to stop
+     */
+    public static void stopWorkers(JmcExecutorService executor) {
+        executor.stopAndJoinWorkers();
+    }
+
+    /** See {@link #stopWorkers}. */
+    private void stopAndJoinWorkers() {
+        workersStopped = true;
+        submitted.clear();
         for (JmcExecutorWorker worker : workers) {
             worker.shutdown();
             worker.interrupt();
         }
-        isShutdown.set(true);
-
         for (JmcExecutorWorker worker : workers) {
             try {
                 worker.join();
             } catch (InterruptedException e) {
-                LOGGER.error("Error while shutting down worker thread", e);
+                LOGGER.error("Error while stopping worker thread", e);
             }
         }
     }
@@ -163,61 +212,66 @@ public class JmcExecutorService extends ThreadPoolExecutor {
         counter.decrementAndGet();
     }
 
-    /**
-     * Signals every worker to stop and marks the pool shut down. Pending tasks are not returned or
-     * cancelled (best-effort shutdown is not fully supported).
-     *
-     * @return an empty list (pending tasks are not returned)
-     */
-    @Override
-    public List<Runnable> shutdownNow() {
-        // Currently not supported
-        for (JmcExecutorWorker worker : workers) {
-            worker.shutdown();
-        }
-        isShutdown.set(true);
-        return new ArrayList<>();
-    }
-
-    /**
-     * @return whether the executor has been shut down
-     */
+    /** @return whether the executor has been shut down */
     @Override
     public boolean isShutdown() {
         return isShutdown.get();
     }
 
     /**
-     * Reports termination; this implementation always returns {@code false} (termination is not
-     * tracked).
+     * Returns whether the executor is shut down and all its tasks have ended, and yields, so that a
+     * program that asks in a loop lets the tasks go on.
      *
-     * @return {@code false}
+     * @return whether the executor is shut down and has no task left
      */
     @Override
     public boolean isTerminated() {
-        return false;
+        boolean terminated = isShutdown.get() && counter.get() == 0 && !hasWaitingTask(queue);
+        JmcRuntime.yield();
+        return terminated;
     }
 
     /**
-     * Waits for the executor to terminate by joining all worker threads. The timeout is accepted for
-     * API compatibility but is not enforced.
+     * Waits until every task has ended, by a join of each task that the scheduler knows of. The timeout
+     * is not modelled: after a shutdown the call waits as long as it takes; without a shutdown, where
+     * only the timeout can end the wait, it returns at once.
      *
      * @param l the timeout magnitude (ignored)
      * @param timeUnit the timeout unit (ignored)
-     * @return {@code true} if all workers finished without interruption, {@code false} otherwise
+     * @return whether the executor was shut down
      * @throws InterruptedException if interrupted
      */
     @Override
     public boolean awaitTermination(long l, TimeUnit timeUnit) throws InterruptedException {
-        boolean allShutdown = true;
-        for (JmcExecutorWorker worker : workers) {
-            try {
-                worker.join();
-            } catch (InterruptedException e) {
-                allShutdown = false;
-            }
+        if (!isShutdown.get()) {
+            JmcRuntime.yield();
+            return false;
         }
-        return allShutdown;
+        forgetEarlierTasks();
+        for (JmcFuture<?> task : new ArrayList<>(submitted)) {
+            task.awaitEnd();
+        }
+        return true;
+    }
+
+    /**
+     * Drops the tasks of an earlier iteration. Needed for an executor that the program keeps under a
+     * strategy that does not call {@link #stopWorkers}.
+     */
+    private void forgetEarlierTasks() {
+        submitted.removeIf(task -> task.taskGeneration() != Generation.current());
+    }
+
+    /**
+     * Returns whether a task waits for a worker.
+     *
+     * @param queue the queue of an executor
+     * @return whether the queue holds a task
+     */
+    private static boolean hasWaitingTask(BlockingQueue<Runnable> queue) {
+        // No task follows a marker.
+        Runnable next = queue.peek();
+        return next != null && next != NO_MORE_TASKS;
     }
 
     /**
@@ -228,8 +282,17 @@ public class JmcExecutorService extends ThreadPoolExecutor {
      * blocked workers proceed.
      *
      * @param future the future (worker task) to enqueue
+     * @throws RejectedExecutionException if the executor has been shut down
      */
     private void offer(JmcFuture future) {
+        if (isShutdown.get()) {
+            throw new RejectedExecutionException("The executor has been shut down");
+        }
+        if (workersStopped) {
+            startWorkers();
+        }
+        forgetEarlierTasks();
+        submitted.add(future);
         if (counter.get() < capacity) {
             // If we know that the task will be immediately picked up,
             // We pause and wait for the matching yield
@@ -411,11 +474,14 @@ public class JmcExecutorService extends ThreadPoolExecutor {
     public void execute(Runnable runnable) {
         if (runnable instanceof JmcThread jmcThread) {
             // If the runnable is already a JmcThread, reuse the taskId
-            JmcFuture jmcFuture = new JmcFuture<>(jmcThread);
+            JmcFuture<?> jmcFuture = new JmcFuture<>(jmcThread);
+            jmcFuture.setSubmitted(runnable);
             offer(jmcFuture);
         } else {
             // Otherwise, create a new JmcThread
-            offer(new JmcFuture<>(runnable, JmcRuntime.addNewTask()));
+            JmcFuture<?> jmcFuture = new JmcFuture<>(runnable, JmcRuntime.addNewTask());
+            jmcFuture.setSubmitted(runnable);
+            offer(jmcFuture);
         }
     }
 
@@ -428,8 +494,8 @@ public class JmcExecutorService extends ThreadPoolExecutor {
         /** Logger for this worker. */
         private static final Logger LOGGER = LogManager.getLogger(JmcExecutorWorker.class);
 
-        /** The shared queue of futures to run. */
-        private final BlockingQueue<JmcFuture> queue;
+        /** The shared queue of futures to run, and of markers. */
+        private final BlockingQueue<Runnable> queue;
         /** Whether this worker has been asked to stop. */
         private final AtomicBoolean isShutdown = new AtomicBoolean(false);
         /** Shared count of running tasks, updated around each task run. */
@@ -449,7 +515,7 @@ public class JmcExecutorService extends ThreadPoolExecutor {
          * @param workCounter the shared running-task counter
          */
         public JmcExecutorWorker(
-                int id, BlockingQueue<JmcFuture> queue, AtomicInteger workCounter) {
+                int id, BlockingQueue<Runnable> queue, AtomicInteger workCounter) {
             this.queue = queue;
             this.workCounter = workCounter;
             this.id = id;
@@ -476,8 +542,9 @@ public class JmcExecutorService extends ThreadPoolExecutor {
         }
 
         /**
-         * Worker loop: take a future, run it, and on completion join its task (if the queue is now
-         * empty) or terminate it — until shutdown.
+         * Worker loop: take a future, run it, and on completion join its task (if no other
+         * task waits) or terminate it — until the pool is shut down and has no task left, or its
+         * workers are stopped at the end of an iteration.
          *
          * <p>While it runs a task the worker carries the task's {@link Generation}. A task of an
          * earlier iteration or check ends at its next runtime entry by a {@link LeftoverThreadExit},
@@ -494,12 +561,16 @@ public class JmcExecutorService extends ThreadPoolExecutor {
             while (!isShutdown.get()) {
                 JmcFuture task = null;
                 try {
-                    task = queue.take();
+                    Runnable next = queue.take();
+                    if (next == NO_MORE_TASKS) {
+                        return;
+                    }
+                    task = (JmcFuture) next;
                     LOGGER.debug("Received task {} in worker {}", task.getTaskId(), id);
                     workCounter.incrementAndGet();
                     carried = task.taskGeneration();
                     try {
-                        task.run();
+                        task.runByWorker();
                     } catch (LeftoverThreadExit x) {
                         // A task of an earlier iteration or check ended; nothing is reported for it.
                     }
@@ -509,7 +580,7 @@ public class JmcExecutorService extends ThreadPoolExecutor {
                 } finally {
                     try {
                         if (task != null && !Generation.isLeftover()) {
-                            if (queue.isEmpty()) {
+                            if (!hasWaitingTask(queue)) {
                                 JmcRuntime.join(task.getTaskId());
                             } else {
                                 JmcRuntime.terminate(task.getTaskId());

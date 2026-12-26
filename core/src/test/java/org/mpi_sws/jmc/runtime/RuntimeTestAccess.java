@@ -22,4 +22,16 @@ public final class RuntimeTestAccess {
             return false;
         }
     }
+
+    /**
+     * Sets how long the end of a check waits for the threads it has released.
+     *
+     * @param millis the new limit in milliseconds
+     * @return the limit before
+     */
+    public static long setThreadWaitMillis(long millis) {
+        long before = StartedThreads.waitMillis();
+        StartedThreads.setWaitMillis(millis);
+        return before;
+    }
 }

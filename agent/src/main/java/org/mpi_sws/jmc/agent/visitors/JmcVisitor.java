@@ -6,6 +6,9 @@ import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassVisitor;
 import org.objectweb.asm.ClassWriter;
 
+import java.util.function.Function;
+import java.util.function.Predicate;
+
 /**
  * Orchestrator of the JMC instrumentation pipeline.
  *
@@ -70,7 +73,8 @@ public class JmcVisitor {
      * Applies the pipeline of {@link #transform(byte[], InstrumentationLevel)}. With {@code
      * readValues}, an instrumented field read additionally takes its value from the scheduling
      * strategy when the strategy supplies one (see {@link JmcReadWriteVisitor}); without it the
-     * result is that of {@link #transform(byte[], InstrumentationLevel)}.
+     * result is that of {@link #transform(byte[], InstrumentationLevel)}. The other classes that the
+     * class uses are taken from their class files as they are, not as the agent instruments them.
      *
      * @param classFileBuffer the input class file as a byte array
      * @param level the instrumentation level controlling which visitors are applied
@@ -79,9 +83,44 @@ public class JmcVisitor {
      */
     public static byte[] transform(
             byte[] classFileBuffer, InstrumentationLevel level, boolean readValues) {
+        return transform(
+                classFileBuffer,
+                level,
+                readValues,
+                ClassLoader.getSystemClassLoader(),
+                name -> false,
+                name -> null);
+    }
+
+    /**
+     * Applies the pipeline of {@link #transform(byte[], InstrumentationLevel, boolean)} to a class
+     * that {@code loader} defines. The stack frames of the result need the common superclasses of
+     * types that the class uses. They are taken from the loaded classes and else from class files
+     * (see {@link ClassHierarchy}); they are not loaded for it if the agent instruments them.
+     *
+     * @param classFileBuffer the input class file as a byte array
+     * @param level the instrumentation level controlling which visitors are applied
+     * @param readValues whether field reads take their values from the scheduling strategy
+     * @param loader the loader that defines the class, or {@code null} for the bootstrap loader
+     * @param inScope whether the agent instruments the class with a given name (with dots); such a
+     *     class can get another superclass
+     * @param loaded the loaded class with a given name (with dots) that {@code loader} sees, or
+     *     {@code null} if there is none; it must not load a class
+     * @return the transformed bytes, or the original bytes for an enum or a class with a finalizer
+     */
+    public static byte[] transform(
+            byte[] classFileBuffer,
+            InstrumentationLevel level,
+            boolean readValues,
+            ClassLoader loader,
+            Predicate<String> inScope,
+            Function<String, Class<?>> loaded) {
+        ClassHierarchy hierarchy =
+                new ClassHierarchy(new ClassReader(classFileBuffer), loader, inScope, loaded);
+
         // Phase 1: pre-scan for synchronized methods/blocks (consumed by JmcSyncMethodVisitor).
         ClassReader syncCr = new ClassReader(classFileBuffer);
-        ClassWriter syncCw = new ClassWriter(ClassWriter.COMPUTE_MAXS | ClassWriter.COMPUTE_FRAMES);
+        ClassWriter syncCw = new HierarchyClassWriter(hierarchy);
 
         JmcSyncScanData syncScanData = new JmcSyncScanData();
         JmcSyncScanVisitor syncScanVisitor = new JmcSyncScanVisitor(syncCw, syncScanData);
@@ -90,7 +129,7 @@ public class JmcVisitor {
 
         // Phase 2: early opt-outs. Enums and classes with finalizers are returned unchanged.
         ClassReader enumCr = new ClassReader(classFileBuffer);
-        ClassWriter enumCw = new ClassWriter(ClassWriter.COMPUTE_MAXS | ClassWriter.COMPUTE_FRAMES);
+        ClassWriter enumCw = new HierarchyClassWriter(hierarchy);
 
 
         JmcIgnoreEnumVisitor enumVisitor = new JmcIgnoreEnumVisitor(enumCw);
@@ -102,7 +141,7 @@ public class JmcVisitor {
         }
 
         ClassReader finalizerCr = new ClassReader(classFileBuffer);
-        ClassWriter finalizerCw = new ClassWriter(ClassWriter.COMPUTE_MAXS | ClassWriter.COMPUTE_FRAMES);
+        ClassWriter finalizerCw = new HierarchyClassWriter(hierarchy);
 
         JmcIgnoreFinalizerVisitor finalizerVisitor = new JmcIgnoreFinalizerVisitor(finalizerCw);
         finalizerCr.accept(finalizerVisitor, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
@@ -114,7 +153,7 @@ public class JmcVisitor {
 
         // Phase 3: the main transformation chain (outermost visitor listed first).
         ClassReader cr = new ClassReader(classFileBuffer);
-        ClassWriter cw = new ClassWriter(ClassWriter.COMPUTE_MAXS | ClassWriter.COMPUTE_FRAMES);
+        ClassWriter cw = new HierarchyClassWriter(hierarchy);
 
         // Build the visitor chain. When SYNC_POINTS_ONLY, skip ReadWriteVisitor
         // so that plain field accesses don't get yield points.

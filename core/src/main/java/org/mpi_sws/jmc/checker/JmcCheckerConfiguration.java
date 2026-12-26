@@ -56,6 +56,15 @@ public class JmcCheckerConfiguration {
     /** Whether a non-empty report directory that JMC did not create is cleaned anyway (else it is refused). */
     private boolean wipeReportPath;
 
+    /** The largest number of events of an execution if neither the check nor the property gives one. */
+    public static final long DEFAULT_MAX_EVENTS = 100_000L;
+
+    /** The system property that replaces {@link #DEFAULT_MAX_EVENTS}. */
+    public static final String MAX_EVENTS_PROPERTY = "jmc.maxEvents";
+
+    /** The largest number of events of an execution; 0 for no bound. */
+    private long maxEvents;
+
     /** Wall-clock timeout for the run, or {@code null} for no timeout. */
     private Duration timeout;
 
@@ -245,6 +254,7 @@ public class JmcCheckerConfiguration {
                 .strategy(strategy)
                 .debug(debug)
                 .reportPath(reportPath)
+                .maxEvents(maxEvents)
                 .build();
     }
 
@@ -273,6 +283,7 @@ public class JmcCheckerConfiguration {
                 .bugDepth(annotation.bugDepth())
                 .pctFairBound(annotation.pctFairBound())
                 .timeout(annotation.timeout())
+                .maxEventsOf(annotation)
                 .schedulingPolicy(annotation.schedulingPolicy())
                 .build();
     }
@@ -309,6 +320,10 @@ public class JmcCheckerConfiguration {
          * {@code --wipe-report-dir}, so a user's directory is refused unless asked.
          */
         private boolean wipeReportPath = true;
+
+        /** See {@link JmcCheckerConfiguration#maxEvents}. */
+        private long maxEvents =
+                Math.max(0, Long.getLong(MAX_EVENTS_PROPERTY, DEFAULT_MAX_EVENTS));
 
         /** See {@link JmcCheckerConfiguration#timeout}. */
         private Duration timeout;
@@ -452,6 +467,32 @@ public class JmcCheckerConfiguration {
         }
 
         /**
+         * Sets the largest number of events of an execution. An execution with more ends the check
+         * as incomplete, with an exception. For the limits see {@link JmcCheckConfiguration#maxEvents}.
+         *
+         * @param maxEvents the bound; 0 for none
+         * @return this builder
+         * @throws IllegalArgumentException if the bound is negative
+         */
+        public Builder maxEvents(long maxEvents) {
+            if (maxEvents < 0) {
+                throw new IllegalArgumentException("maxEvents must not be negative: " + maxEvents);
+            }
+            this.maxEvents = maxEvents;
+            return this;
+        }
+
+        /**
+         * Sets the largest number of events of an execution to that of an annotation, if it has one.
+         *
+         * @param annotation the annotation
+         * @return this builder
+         */
+        public Builder maxEventsOf(JmcCheckConfiguration annotation) {
+            return annotation.maxEvents() == -1L ? this : maxEvents(annotation.maxEvents());
+        }
+
+        /**
          * Sets the timeout from a {@link Duration}.
          *
          * @param timeout the wall-clock timeout, or {@code null} for none
@@ -516,6 +557,7 @@ public class JmcCheckerConfiguration {
             config.bugDepth = bugDepth;
             config.pctFairBound = pctFairBound;
             config.timeout = timeout;
+            config.maxEvents = maxEvents;
             config.schedulingPolicy = schedulingPolicy;
             return config;
         }

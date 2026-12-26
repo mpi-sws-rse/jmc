@@ -315,7 +315,10 @@ public class JmcSyncMethodVisitor extends ClassVisitor {
         newMv.visitLabel(l2);
         // Visit frame for throwable and store the exception
         newMv.visitFrame(Opcodes.F_SAME1, 0, null, 1, new Object[] {"java/lang/Throwable"});
-        newMv.visitIntInsn(Opcodes.ASTORE, argTypes.length);
+        // In the first local after the parameters: a slot of a parameter, or of the
+        // receiver for a method without parameters, would be overwritten, and the unlock
+        // below reads the receiver.
+        newMv.visitVarInsn(Opcodes.ASTORE, slot);
         // Unlock
         if (methodInfo.isStatic()) {
             newMv.visitLdcInsn(className);
@@ -329,7 +332,7 @@ public class JmcSyncMethodVisitor extends ClassVisitor {
                 methodInfo.isStatic() ? "(Ljava/lang/String;)V" : "(Ljava/lang/Object;)V",
                 false);
         newMv.visitLabel(l5);
-        newMv.visitIntInsn(Opcodes.ALOAD, argTypes.length);
+        newMv.visitVarInsn(Opcodes.ALOAD, slot);
         newMv.visitInsn(Opcodes.ATHROW);
 
         // Done. Return
