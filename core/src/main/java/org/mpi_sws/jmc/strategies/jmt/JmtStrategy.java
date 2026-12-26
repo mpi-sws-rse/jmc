@@ -18,6 +18,7 @@ import org.mpi_sws.jmc.strategies.tracker.TrackExecutors;
 import org.mpi_sws.jmc.strategies.tracker.TrackStaticInit;
 import org.mpi_sws.jmc.strategies.tracker.TrackTasks;
 
+import java.lang.reflect.InvocationTargetException;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -97,12 +98,20 @@ import java.util.function.UnaryOperator;
  * check then ends with an error, in whichever thread the event occurred. Where the strategy
  * makes the report, the error names the event, unless an earlier run has shown a failure of
  * the program, which is reported instead. The checker makes the report itself, with the
- * exception it sees, if the exception of the refusal leaves the main thread, or if the main
- * thread catches it and ends with another exception that is no assertion failure.
+ * exception it sees, if the exception of the refusal leaves the main thread, and at the end
+ * of the iteration if the exception leaves another thread: an earlier failure of the program
+ * that the strategy holds is then not the one reported.
  *
- * <p>An assertion failure in a thread other than the main thread is not reported by the
- * strategy: the thread ends, and the strategy is told only that it ended so. Unless the
- * checker reports such a failure, the check passes.
+ * <p>The checker offers the strategy the assertion failure of a thread other than the main
+ * thread when the iteration has ended, and what leaves the main thread if it is not a halt
+ * of the runtime or of the checker that reaches the checker unwrapped. The strategy reports
+ * an offered failure if the run is an execution of the program and the strategy has no error
+ * of its own for the run (the deadlock under {@code jmt-well-behaved}, for example: the check
+ * then ends with that error). The failure of a thread other than main that was thrown after
+ * the thread was told to stop is not offered; that of the main thread is offered and
+ * dropped. Limits: a failure of a run that is not decided when the iteration budget or the
+ * time ends the check is not reported (a warning counts such runs); the failure is passed on
+ * as the cause of the error as it is, also if its causes form a cycle.
  *
  * <p>An element of an array is a
  * non-volatile location, for accesses in instrumented code; an array that was written in an
@@ -326,7 +335,7 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
      */
     private boolean over;
 
-    /** The assertion failure of the current run, if the strategy has taken it over. */
+    /** The failure of the current run, if the strategy has taken it over. */
     private Throwable deferred;
 
     /**
@@ -336,7 +345,7 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
     private String failure;
 
     /**
-     * The assertion failure of the main task that was held back in the run the bound of {@link
+     * The failure of the main task that was held back in the run the bound of {@link
      * #EVENTS_AFTER_FAILURE_PROPERTY} has stopped; {@link #failure} is then the error for it.
      */
     private Throwable undecided;
@@ -531,17 +540,53 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
     /**
      * The failure inside the wrappers of a reflective call of the test method. The cause of a
      * failure is a method a class can override; causes are therefore followed only through
-     * classes named {@code java.*}, which return a stored cause.
+     * classes named {@code java.*}, which return a stored cause. This finds an assertion
+     * failure inside wrappers; it is not the throwable to name otherwise, see {@link
+     * #named(Throwable)}. An error of the virtual machine is not looked into either. Stored
+     * causes can form a
+     * cycle (two exceptions, each the cause of the other), so at most {@link #MAX_CAUSES} of
+     * them are followed.
      */
     private static Throwable inner(Throwable failure) {
         Throwable inner = failure;
-        while (!(inner instanceof AssertionError)
-                && inner.getClass().getName().startsWith("java.")
-                && inner.getCause() != null) {
+        for (int followed = 0;
+                followed < MAX_CAUSES
+                        && !(inner instanceof AssertionError)
+                        && !(inner instanceof VirtualMachineError)
+                        && inner.getClass().getName().startsWith("java.")
+                        && inner.getCause() != null;
+                followed++) {
             inner = inner.getCause();
         }
         return inner;
     }
+
+    /**
+     * The throwable that a report names for a failure: the assertion failure inside it if
+     * there is one, and otherwise the failure without the two wrappers of a reflective call
+     * of the test method (a {@code RuntimeException} around an {@code
+     * InvocationTargetException}). An exception of the program is otherwise named itself, not
+     * its cause.
+     */
+    private static Throwable named(Throwable failure) {
+        Throwable inner = inner(failure);
+        if (inner instanceof AssertionError) {
+            return inner;
+        }
+        Throwable named = failure;
+        if (named.getClass() == RuntimeException.class
+                && named.getCause() != null
+                && named.getCause().getClass() == InvocationTargetException.class) {
+            named = named.getCause();
+        }
+        if (named.getClass() == InvocationTargetException.class && named.getCause() != null) {
+            named = named.getCause();
+        }
+        return named;
+    }
+
+    /** The number of causes of a failure that {@link #inner(Throwable)} follows at most. */
+    private static final int MAX_CAUSES = 16;
 
     /**
      * Whether the text of a failure is a stored string. The text of a failure of any other
@@ -568,16 +613,21 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
 
     /** As {@link #messageOf(Throwable)}, with the class of the failure in every case. */
     private static String describe(Throwable failure) {
-        Throwable inner = inner(failure);
-        return hasStoredText(inner) ? inner.toString() : messageOf(inner);
+        Throwable named = named(failure);
+        return hasStoredText(named) ? named.toString() : messageOf(named);
     }
 
     /** The message that ends the exploration with the failure of a valid execution. */
     private static Message endWith(Throwable failure) {
-        Throwable assertion = inner(failure);
+        Throwable assertion = named(failure);
         return assertion instanceof Deadlock
                 ? new Message(null, null, assertion.getMessage(), null)
-                : new Message(null, null, "Assertion error: " + messageOf(assertion), failure);
+                : new Message(
+                        null,
+                        null,
+                        (assertion instanceof AssertionError ? "Assertion error: " : "Exception: ")
+                                + messageOf(assertion),
+                        failure);
     }
 
     /** Called by the explorer thread: performs one run in the next iteration. */
@@ -664,7 +714,8 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
         if (failedRuns > 0) {
             LOGGER.warn(
                     "The checking ended before the exploration of the strategy jmt was complete;"
-                            + " {} runs ended with a failure (an assertion failure or a deadlock)"
+                            + " {} runs ended with a failure (an assertion failure, another"
+                            + " throwable of the program or a deadlock)"
                             + " that was not reported: their executions were not decided yet, or"
                             + " are not executions of the program",
                     failedRuns);
@@ -677,6 +728,22 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
             explorerThread.interrupt();
         }
         super.teardown(report);
+    }
+
+    /**
+     * A throwable of the main task that is not an assertion failure is decided as an assertion
+     * failure is: the program has thrown it in a run, and whether the run is an execution of
+     * the program is not known before its end. An exception that a stopped thread throws from a
+     * {@code finally} block after the strategy has ended the run is dropped, for example.
+     *
+     * <p>Not taken over: an error of the virtual machine (no memory, no stack), also inside
+     * wrappers of classes named {@code java.*}; it says nothing about the program. Limit: a
+     * throwable from the code of the checker that leaves the test method is taken for one of
+     * the program, and is dropped with the run if the run is no execution.
+     */
+    @Override
+    public boolean deferOtherFailure(Throwable failure) {
+        return !(inner(failure) instanceof VirtualMachineError) && deferFailure(failure);
     }
 
     @Override
@@ -721,6 +788,15 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
      *     main task, which has not ended, has to wait for the other tasks first
      */
     private Boolean failureOfCompleteRun(Throwable failure) {
+        if (over && this.failure == null && recordedByATask(failure)) {
+            // The failure of a task that the runtime recorded: the task threw it before it
+            // was told to stop, so in the run. If the run is an execution (no task can go
+            // on, for example), the failure is one of that execution.
+            if (deferred == null) {
+                deferred = failure;
+            }
+            return true;
+        }
         if (over) {
             // The strategy ended the run, and the stopped task passed through code of the
             // program on its way out (a finally block, for example). A failure from there is
@@ -763,6 +839,12 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
         failedMain = JmcRuntime.currentTask();
         status.put(failedMain, Status.FAILED);
         return null;
+    }
+
+    /** Whether a failure is the one the runtime recorded for a task of this iteration. */
+    private static boolean recordedByATask(Throwable failure) {
+        JmcRuntime.TaskFailure recorded = JmcRuntime.taskFailure();
+        return recorded != null && recorded.error() == failure;
     }
 
     /** Whether the main task, the one task that no other task has started, has finished. */
