@@ -64,9 +64,10 @@ test:
   # catches a wedged Gradle teardown.
   timeout: 3h 10m
   # The tests are those JUnit finds. The job also fails if one of them did not run. The output of each test, and the
-  # lists of the tests found, run and failed, are in the artifacts.
+  # lists of the tests found, run and failed, are in the artifacts. Each of the parallel jobs runs one part.
+  parallel: 3
   script:
-    - bash ./scripts/integration-tests.sh each
+    - bash ./scripts/integration-tests.sh each "$CI_NODE_INDEX/$CI_NODE_TOTAL"
   cache:
     key: "$CI_COMMIT_REF_NAME"
     policy: push
