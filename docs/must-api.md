@@ -109,7 +109,13 @@ states.
   - *Loops.* A process that loops over memory without ever calling this API (waiting for a shared flag, say) is
     stopped by no bound, and the run does not end.
   - *Exceptions.* The checker ends a process by an exception thrown from a call of this API (a receive, a choice,
-    an await, also a send). A process
+    an await, also a send). Code of the process that still runs after that (a `finally` block, a handler) is no
+    part of an execution: what it throws is not reported, and its sends, receives, choices and awaits have no
+    effect and end it again (a process it starts runs up to its first such call). In main such code is not told
+    apart, and what it throws is reported. If that code returns or throws something else and main awaits the
+    process, the execution ends with main blocked and is not counted against `numIterations`. Such code must
+    not write memory that another process or main reads: the write would be seen, although the code is no part
+    of an execution (see *Memory* above). A process
     that catches every exception around such a call in a loop (`catch (Exception e)` or wider) and calls again
     never ends, and neither does the run; catch the exceptions of your program only.
   - *Other concurrency.* Java locks, `synchronized` blocks, `wait`/`notify` and threads that are not processes of

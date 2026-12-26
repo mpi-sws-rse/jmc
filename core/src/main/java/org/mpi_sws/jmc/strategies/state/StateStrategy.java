@@ -107,7 +107,16 @@ import java.util.function.Predicate;
  * and what a task executes while the iteration is being ended is what it would execute anyway between two
  * events. An error that comes up then (a failure of a process or of main, an await that closes a cycle) is
  * therefore an error of the program and is reported, with the decisions of the iteration as its path
- * (without a path if the search has ended in a drift). Main is last, whether it can run or is paused: once
+ * (without a path if the search has ended in a drift). This holds for a task that was not itself halted.
+ * A process that the strategy has blocked or stopped may still run code (a {@code finally} block, a
+ * handler that catches the halt). That code is no part of an execution of the program: what it throws is
+ * no failure, its sends, requests and creations stop it again, and the process counts as ended blocked. A
+ * process whose await of it returns all the same is treated alike, and if main's await of it returns, the
+ * execution ends there as one in which main is blocked. Limitations: such code in main itself is not
+ * told apart, and what it throws is reported as main's failure; and a process released from its await of
+ * a halted process is resumed once more than it would be had the halt passed through, which counts against
+ * the budget of eager steps, so a budget between the two counts gives a search that is not complete where
+ * the other gives the program's result. Main is last, whether it can run or is paused: once
  * main has ended the scheduler is not asked again, and a process still paused then is left to the runtime's
  * reset, which ends it. That is also what happens when main itself fails: the check ends with that
  * iteration. An error of the iteration reaches main at its next event or, if main is paused, as the answer
@@ -572,6 +581,17 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
      */
     private boolean restart;
 
+    /**
+     * The processes of this iteration that the strategy has halted: blocked at a request, or stopped at an
+     * event while the iteration was being ended; also a process started by the code of such a process. The
+     * code of a halted process that still runs (a {@code finally} block, a handler that catches the halt)
+     * runs only because of the halt, where the program would have gone on waiting or computing: it is no
+     * part of an execution of the program. Its events are dealt with by
+     * {@link #onEventAfterHalt}. A process whose await of a halted process completes is added too: in the
+     * program that await does not return. Main is never in the set: see {@link #endForMain}.
+     */
+    private final Set<Long> halted = new HashSet<>();
+
     /** The first error of this iteration, or {@code null}. Set by {@link #latch}, cleared by the reset. */
     private HaltExecutionException fault;
 
@@ -677,6 +697,7 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
      * previous iteration left it: after a restart the buffers expect stamped messages.
      */
     private void clearIteration() {
+        halted.clear();
         buffers = Buffers.empty(clocksOn);
         clocks = TaskClocks.EMPTY;
         sendCount.clear();
@@ -823,10 +844,13 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
      * lock.
      *
      * @param event the event
-     * @throws HaltTaskException if the iteration is being ended and the event is one that stops its task
+     * @throws HaltTaskException if the event is one that stops its task: the iteration is being ended, or the
+     *     task is a process that was halted before
      * @throws HaltExecutionException if the event is an error of the program (among them any event of the
      *     API, other than a further final request, that main raises after its final request was
-     *     answered), or if main raises it and an earlier error waits to be delivered
+     *     answered), if main raises it and an earlier error waits to be delivered, if a halted process
+     *     requests an await (which ends it, and is no error), or if main's await of a halted process
+     *     returned (which ends the execution without one)
      */
     @Override
     public void updateEvent(JmcRuntimeEvent event) throws HaltTaskException, HaltExecutionException {
@@ -865,8 +889,12 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
             // the task tracker hears of it. The tracker would act on some of them (a wait takes its task out
             // of the active tasks), and a task it no longer lists could not be resumed to end the
             // iteration: main, awaiting that task, would never get the error.
-            if (ending) {
-                // Stopped like any event that ends a task while the iteration is being ended.
+            if (ending || halted.contains(task)) {
+                // Stopped like any event that ends a task while the iteration is being ended, or any event
+                // of a process that was halted.
+                if (task != MAIN) {
+                    halted.add(task);
+                }
                 throw HaltTaskException.blocked(task);
             }
             fail("task " + task + " raised " + type + ", which is not an event of the message-passing"
@@ -901,11 +929,46 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
             // be listed as active again when its target ends, and a later await of it would wait for a task
             // that has finished. Checked while an iteration is being ended too: the tasks of the cycle would
             // wait for each other for ever, and the iteration could not be ended.
+            if (halted.contains(task)) {
+                // An await by the code of a halted process is no await of the program, and it is not carried
+                // out: neither the task tracker nor the cycle check hears of it, and the process does not
+                // pause in it. An await cannot be stopped by blocking its task (it goes on to wait for the
+                // other thread), so the process is ended by an exception that the await lets pass. It is not
+                // recorded: what a halted process throws is no failure.
+                throw HaltExecutionException.error("task " + task + " was halted; its await is not carried"
+                        + " out");
+            }
             refuseAwaitCycle(task, event);
+        }
+        if (type == JmcRuntimeEvent.Type.START_EVENT && halted.contains(event.<Long>getParam("startedBy"))) {
+            // Started by the code of a halted process: in the program it does not start.
+            halted.add(task);
         }
         super.updateEvent(event);
         if (type == JmcRuntimeEvent.Type.FINISH_EVENT) {
             finished.add(task);
+        }
+        if (halted.contains(task)) {
+            onEventAfterHalt(task, type, event);
+            return;
+        }
+        if (type == JmcRuntimeEvent.Type.JOIN_COMPLETE_EVENT
+                && halted.contains(event.<Long>getParam("joinedTask"))) {
+            // The awaited process was halted, and in the program this await does not return. It returned
+            // here because the code of the halted process ended otherwise than by its halt.
+            awaiting.remove(task);
+            if (task == MAIN) {
+                endForMain(event.<Long>getParam("joinedTask"));
+            }
+            halted.add(task);
+            // In the program the awaiter is blocked at its await; the graph of a terminal state says so.
+            // (While main's final request is being answered nothing more is recorded: the awaited process
+            // was not awaited by main, or it would have ended before that request, so main's end is an
+            // error of the lifecycle rules and no terminal state follows.)
+            if (terminalReached && recorder != null) {
+                recorder.block(task);
+            }
+            return;
         }
         // The outcome of the iteration is settled. Events are followed only to bring the tasks to their end,
         // and to find errors of the program on the way.
@@ -915,7 +978,7 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
                 case JOIN_REQUEST_EVENT -> awaiting.put(task, event.getParam("waitingTask"));
                 case JOIN_COMPLETE_EVENT -> awaiting.remove(task);
                 // What a task does between two events is a step of the program wherever it happens, so a
-                // failure is the program's error here too.
+                // failure is the program's error here too. (A task that was halted does not come here.)
                 case FINISH_EVENT ->
                 {
                     if (task != MAIN && Boolean.TRUE.equals(param(event, "failed"))) {
@@ -932,7 +995,13 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
                 }
                 // Any other event stops its task here, so that a task that never reaches a request
                 // (a loop of sends, say) cannot keep the ended iteration alive.
-                default -> throw HaltTaskException.blocked(task);
+                default ->
+                {
+                    if (task != MAIN) {
+                        halted.add(task);
+                    }
+                    throw HaltTaskException.blocked(task);
+                }
             }
             return;
         }
@@ -1135,6 +1204,68 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
             fail("task " + task + " awaits task " + target + ", which (through a chain of awaits) awaits task "
                     + task + ": an await cycle", task == MAIN);
         }
+    }
+
+    /**
+     * An event of a process that the strategy has halted. The code that raises it runs only because of the
+     * halt (see {@link #halted}), so the event adds nothing to the execution: no message is sent, no process
+     * is awaited, nothing but the end below is traced or recorded, and a failure is not reported. The
+     * process counts as ended blocked. Accesses to memory and static initialisers are passed over before
+     * this method, as for any task, and a new await is refused before it (see {@link #updateEvent}).
+     *
+     * <ul>
+     *   <li>Its end: under the final request the trace gets the end of a process that ended by its halt,
+     *       which is what the event would have said without that code.
+     *   <li>The completion of an await begun before the halt: followed so that the tasks can end.
+     *   <li>The start of a process started by such code: the new process is halted from its start.
+     *   <li>Any other event (a send, a request, a choice, a creation) stops the process again.
+     * </ul>
+     *
+     * @param task the halted process
+     * @param type the type of the event
+     * @param event the event
+     * @throws HaltTaskException to stop the process again
+     */
+    private void onEventAfterHalt(long task, JmcRuntimeEvent.Type type, JmcRuntimeEvent event)
+            throws HaltTaskException {
+        switch (type) {
+            case FINISH_EVENT ->
+            {
+                if (!ending) {
+                    record(task, TraceEvent.finish(false));
+                }
+            }
+            case JOIN_COMPLETE_EVENT -> awaiting.remove(task);
+            case START_EVENT ->
+            {
+            }
+            default -> throw HaltTaskException.blocked(task);
+        }
+    }
+
+    /**
+     * Main's await of a halted process returned. In the program main would wait in it for ever, so the
+     * execution ends here as one in which main is blocked. An await takes no answer that would block main,
+     * and what the await is about to throw in main would be reported as main's failure; so the execution is
+     * ended by the exception with which the checker ends an execution without an error.
+     *
+     * <p>The iteration is being ended whenever this happens, and its outcome is settled: a process that
+     * main awaits is halted only then. (The answer to main's final request halts processes too, but main
+     * waits at that request then, not in an await, and may not await anything afterwards.) Limitation: the
+     * checker does not count an execution ended here among the iterations asked for.
+     *
+     * @param target the halted process that main awaited
+     * @throws HaltExecutionException always: the end of the execution
+     */
+    private void endForMain(long target) {
+        if (!searchClosed) {
+            fail("mp-state: main's await of process " + target + ", which was halted, returned before the"
+                    + " outcome of the execution was settled", true);
+        }
+        if (terminalReached && recorder != null) {
+            recorder.block(MAIN);
+        }
+        throw HaltExecutionException.reexecutionNeeded();
     }
 
     /**
@@ -1819,6 +1950,7 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
             }
             // No event of the task says that it was blocked, so the transcript is told here.
             transcript.add(List.of(t, "blocked"));
+            halted.add(t);
             return SchedulingChoice.blockTask(t);
         }
         // Main is the lowest id, so it comes up only when no other task waits.
@@ -1857,6 +1989,7 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
             if (terminalReached && recorder != null) {
                 recorder.block(t);
             }
+            halted.add(t);
             return SchedulingChoice.blockTask(t);
         }
         if (mainRunnable) {
