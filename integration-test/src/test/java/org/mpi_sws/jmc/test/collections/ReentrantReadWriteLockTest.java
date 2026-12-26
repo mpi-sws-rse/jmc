@@ -346,20 +346,14 @@ public class ReentrantReadWriteLockTest {
         }
     }
 
-    /** Unlocking without having locked is the program's error; the others JMC does not support. */
+    /** Unlocking without having locked is the program's error. */
     @JmcCheck
     @JmcCheckConfiguration(numIterations = 1000)
     @JmcTrustStrategy
     @JmcExpectExecutions(1)
-    public void errors() {
+    public void unlockWithoutLock() {
         ReentrantReadWriteLock lock = new ReentrantReadWriteLock();
         fails(() -> lock.readLock().unlock(), "IllegalMonitorStateException");
         fails(() -> lock.writeLock().unlock(), "IllegalMonitorStateException");
-        fails(() -> lock.readLock().tryLock(), "JMC does not support");
-        fails(() -> lock.writeLock().tryLock(), "JMC does not support");
-        fails(() -> lock.writeLock().newCondition(), "JMC does not support");
-        fails(() -> lock.isWriteLocked(), "JMC does not support");
-        lock.readLock().lock();
-        fails(() -> lock.writeLock().lock(), "would wait for itself forever");
     }
 }

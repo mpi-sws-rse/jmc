@@ -67,7 +67,14 @@ final class ModelledClasses {
                     "java/util/concurrent/ThreadPoolExecutor",
                     REPLACEMENTS + "JmcExecutorService",
                     "java/util/concurrent/ScheduledThreadPoolExecutor",
-                    REPLACEMENTS + "JmcScheduledExecutorService");
+                    REPLACEMENTS + "JmcScheduledExecutorService",
+                    CONCURRENT + "ConcurrentSkipListMap", REPLACEMENTS + "JmcConcurrentSkipListMap",
+                    CONCURRENT + "locks/ReentrantReadWriteLock",
+                            REPLACEMENTS + "JmcReentrantReadWriteLock",
+                    CONCURRENT + "locks/ReentrantReadWriteLock$ReadLock",
+                            REPLACEMENTS + "JmcReentrantReadWriteLock$ReadLock",
+                    CONCURRENT + "locks/ReentrantReadWriteLock$WriteLock",
+                            REPLACEMENTS + "JmcReentrantReadWriteLock$WriteLock");
 
     /** The replacements whose objects the program uses through an interface. */
     private static final Map<String, String> IMPLEMENTED =
@@ -78,7 +85,13 @@ final class ModelledClasses {
                             REPLACEMENTS + "JmcScheduledExecutorService",
                     CONCURRENT + "Future", REPLACEMENTS + "JmcFuture",
                     CONCURRENT + "ScheduledFuture", REPLACEMENTS + "JmcScheduledFuture",
-                    CONCURRENT + "CompletionStage", REPLACEMENTS + "JmcCompletableFuture");
+                    CONCURRENT + "CompletionStage", REPLACEMENTS + "JmcCompletableFuture",
+                    CONCURRENT + "ConcurrentMap", REPLACEMENTS + "JmcConcurrentSkipListMap",
+                    CONCURRENT + "ConcurrentNavigableMap",
+                            REPLACEMENTS + "JmcConcurrentSkipListMap",
+                    CONCURRENT + "locks/ReadWriteLock", REPLACEMENTS + "JmcReentrantReadWriteLock",
+                    CONCURRENT + "locks/Lock",
+                            REPLACEMENTS + "JmcReentrantReadWriteLock$ReadLock");
 
     private static final String TIMED_LOCK = "tryLock(JLjava/util/concurrent/TimeUnit;)Z";
 
@@ -89,6 +102,8 @@ final class ModelledClasses {
                     REPLACEMENTS + "JmcScheduledExecutorService",
                             "java/util/concurrent/ScheduledThreadPoolExecutor",
                     REPLACEMENTS + "JmcReentrantLock", "java/util/concurrent/locks/ReentrantLock",
+                    REPLACEMENTS + "JmcReentrantReadWriteLock",
+                            "java/util/concurrent/locks/ReentrantReadWriteLock",
                     REPLACEMENTS + "JmcThread", "java/lang/Thread");
 
     /** What a class file declares; the replacements and their superclasses only. */

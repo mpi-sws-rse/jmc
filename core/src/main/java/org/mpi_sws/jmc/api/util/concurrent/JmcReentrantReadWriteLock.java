@@ -1,6 +1,7 @@
 package org.mpi_sws.jmc.api.util.concurrent;
 
-import org.mpi_sws.jmc.runtime.HaltCheckerException;
+import org.mpi_sws.jmc.runtime.CheckLimits;
+import org.mpi_sws.jmc.runtime.JmcRefusal;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.strategies.jmt.JmtStrategy;
 
@@ -48,6 +49,11 @@ public class JmcReentrantReadWriteLock extends ReentrantReadWriteLock {
     /** The number of tasks whose slots exist from the start. */
     static final int FIXED = 8;
 
+    /** What a check with a subclass of the lock does not cover; other such calls are refused. */
+    static final String QUEUE_LIMIT =
+            "A subclass of ReentrantReadWriteLock that asks for its queue (hasQueuedThreads,"
+                    + " getQueueLength) always sees an empty queue.";
+
     /** The two locks of one thread. */
     private static final class Slot {
         /** Locked by the thread while it comes in, and by a writer from its request to its end. */
@@ -92,6 +98,9 @@ public class JmcReentrantReadWriteLock extends ReentrantReadWriteLock {
      */
     public JmcReentrantReadWriteLock(boolean fair) {
         super(fair);
+        if (getClass() != JmcReentrantReadWriteLock.class) {
+            CheckLimits.note(QUEUE_LIMIT);
+        }
         for (int i = 0; i < FIXED; i++) {
             slots.add(new Slot());
         }
@@ -139,10 +148,8 @@ public class JmcReentrantReadWriteLock extends ReentrantReadWriteLock {
                 hold.slot.entry.unlock();
             } else {
                 if (JmcRuntime.strategy() instanceof JmtStrategy) {
-                    throw HaltCheckerException.error(
-                            "JMC does not support ReentrantReadWriteLock with more than "
-                                    + FIXED
-                                    + " tasks under jmt");
+                    throw unsupported(
+                            "ReadLock.lock by a task after the first " + FIXED + " under jmt");
                 }
                 // While the gate is held, no writer can want the new slot.
                 gate.lock();
@@ -174,9 +181,9 @@ public class JmcReentrantReadWriteLock extends ReentrantReadWriteLock {
         if (hold.writes == 0) {
             hold.cutOff = true;
             if (hold.reads > 0) {
-                throw HaltCheckerException.error(
-                        "A thread that holds the read lock of a ReentrantReadWriteLock asks for its"
-                                + " write lock and would wait for itself forever");
+                throw unsupported(
+                        "WriteLock.lock by a thread that holds only the read lock; this is a"
+                                + " deadlock of the program, the thread waits for itself");
             }
             gate.lock();
             for (Slot slot : slots) {
@@ -209,9 +216,11 @@ public class JmcReentrantReadWriteLock extends ReentrantReadWriteLock {
         }
     }
 
+    /** Ends the check, also if the program catches the exception or a thread other than main asks. */
     private static RuntimeException unsupported(String method) {
-        return HaltCheckerException.error(
-                "JMC does not support ReentrantReadWriteLock." + method);
+        String name = "java.util.concurrent.locks.ReentrantReadWriteLock." + method;
+        JmcRefusal.refuse(name);
+        return new UnsupportedOperationException(name);
     }
 
     @Override

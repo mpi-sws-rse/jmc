@@ -5,6 +5,7 @@ import org.mpi_sws.jmc.strategies.SchedulingStrategy;
 
 import java.lang.invoke.MethodType;
 import java.util.List;
+import java.util.concurrent.ConcurrentSkipListMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -14,6 +15,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.atomic.AtomicReferenceArray;
 import java.util.concurrent.atomic.AtomicStampedReference;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.concurrent.locks.ReentrantReadWriteLock;
 
 /**
  * Ends a check whose program reaches a call that JMC does not model.
@@ -158,6 +160,8 @@ public final class JmcRefusal {
                     AtomicReferenceArray.class,
                     AtomicStampedReference.class,
                     ExecutorService.class,
+                    ConcurrentSkipListMap.class,
+                    ReentrantReadWriteLock.class,
                     Future.class);
 
     /**

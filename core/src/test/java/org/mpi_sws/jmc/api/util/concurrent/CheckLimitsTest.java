@@ -8,6 +8,7 @@ import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -61,12 +62,28 @@ public class CheckLimitsTest {
                         m -> m.lowerEntry(2),
                         m -> m.floorEntry(2),
                         m -> m.ceilingEntry(1),
-                        m -> m.higherEntry(0),
-                        m -> m.values().iterator());
+                        m -> m.higherEntry(0));
         for (Consumer<JmcConcurrentSkipListMap<Integer, Integer>> call : onEntries) {
             assertEquals(
                     List.of(JmcConcurrentSkipListMap.ENTRY_LIMIT),
                     limits(() -> call.accept(new JmcConcurrentSkipListMap<>(Map.of(1, 1)))));
+        }
+        List<Consumer<JmcConcurrentSkipListMap<Integer, Integer>>> throughTheMap =
+                List.of(
+                        m -> m.values().iterator(),
+                        m -> m.forEach((k, v) -> {}),
+                        m -> m.containsValue(3));
+        for (Consumer<JmcConcurrentSkipListMap<Integer, Integer>> call : throughTheMap) {
+            assertEquals(
+                    Set.of(
+                            JmcConcurrentSkipListMap.REMOVED_LIMIT,
+                            JmcConcurrentSkipListMap.ENTRY_LIMIT),
+                    Set.copyOf(
+                            limits(
+                                    () ->
+                                            call.accept(
+                                                    new JmcConcurrentSkipListMap<>(
+                                                            Map.of(1, 1))))));
         }
         assertEquals(
                 List.of(JmcThreadLocalRandom.LIMIT),

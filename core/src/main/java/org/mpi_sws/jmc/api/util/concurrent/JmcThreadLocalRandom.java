@@ -4,15 +4,20 @@ import org.mpi_sws.jmc.runtime.CheckLimits;
 import org.mpi_sws.jmc.runtime.Generation;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 
+import java.util.Map;
 import java.util.Random;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Replacement of {@link java.util.concurrent.ThreadLocalRandom} whose numbers repeat: every
  * execution of a check gives a task the same sequence, so an execution can be repeated and
  * strategies that rely on that work. Different tasks get different sequences.
  *
- * <p>The state is kept apart from that of the JDK's generator, which library code on the same thread
- * uses too. The numbers are not those that the JDK would give for some seed.
+ * <p>As in the JDK there is one object, and every draw uses the state of the caller, also if the
+ * object was handed over by another thread. The state is that of the calling task, not of its
+ * thread: which thread of a pool runs a task can differ between executions. It is kept apart from
+ * that of the JDK's generator, which library code on the same thread uses too. The numbers are not
+ * those that the JDK would give for some seed.
  *
  * <p>A check therefore covers one sequence of numbers for each task. A failure that needs other
  * numbers is not found; the report of the check says so.
@@ -26,34 +31,67 @@ public final class JmcThreadLocalRandom extends Random {
             "ThreadLocalRandom gives each task the same numbers in every execution; behaviour that"
                     + " needs other numbers is not covered.";
 
-    private static final ThreadLocal<JmcThreadLocalRandom> OF_THREAD = new ThreadLocal<>();
+    /** The generator of one task. */
+    private static final class State extends Random {
+        private static final long serialVersionUID = 1L;
 
-    /** The execution in which this object is used. */
-    private final long execution;
+        private State(long seed) {
+            super(seed);
+        }
+
+        private int draw(int bits) {
+            return next(bits);
+        }
+    }
+
+    /** The generators of the tasks of one execution. */
+    private record Execution(long generation, Map<Long, State> states) {}
+
+    private static final JmcThreadLocalRandom INSTANCE = new JmcThreadLocalRandom();
+
+    private static Execution execution = new Execution(-1, Map.of());
 
     /** False while the superclass's constructor runs, which sets the seed. */
     private final boolean initialized;
 
-    private JmcThreadLocalRandom(long seed, long execution) {
-        super(seed);
-        this.execution = execution;
+    private JmcThreadLocalRandom() {
+        super(0);
         this.initialized = true;
     }
 
     /**
      * Replaces {@code ThreadLocalRandom.current()}.
      *
-     * @return the generator of the calling task
+     * @return the generator, which gives every task its own numbers
      */
     public static JmcThreadLocalRandom current() {
-        long execution = Generation.current();
-        JmcThreadLocalRandom random = OF_THREAD.get();
-        if (random == null || random.execution != execution) {
-            random = new JmcThreadLocalRandom(mix(JmcRuntime.currentTask()), execution);
-            OF_THREAD.set(random);
-            CheckLimits.note(LIMIT);
+        return INSTANCE;
+    }
+
+    /** The generator of the calling task. Ends a thread left over from an earlier execution. */
+    private static State state() {
+        long task = JmcRuntime.currentTask();
+        Map<Long, State> states;
+        synchronized (JmcThreadLocalRandom.class) {
+            long generation = Generation.current();
+            if (execution.generation() != generation) {
+                execution = new Execution(generation, new ConcurrentHashMap<>());
+            }
+            states = execution.states();
         }
-        return random;
+        CheckLimits.note(LIMIT);
+        return states.computeIfAbsent(task, t -> new State(mix(t)));
+    }
+
+    /** All other draws are made of this one, except {@link #nextGaussian}, which keeps a number. */
+    @Override
+    protected int next(int bits) {
+        return state().draw(bits);
+    }
+
+    @Override
+    public double nextGaussian() {
+        return state().nextGaussian();
     }
 
     /** As in the JDK, the seed cannot be set. */

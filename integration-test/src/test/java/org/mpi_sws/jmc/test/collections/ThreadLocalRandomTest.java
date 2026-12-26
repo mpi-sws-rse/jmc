@@ -5,7 +5,12 @@ import org.mpi_sws.jmc.annotations.JmcCheckConfiguration;
 import org.mpi_sws.jmc.annotations.JmcExpectExecutions;
 import org.mpi_sws.jmc.annotations.strategies.JmcTrustStrategy;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Random;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Function;
@@ -89,5 +94,49 @@ public class ThreadLocalRandomTest {
     @JmcCheckConfiguration(strategy = "random", numIterations = 100, seed = 1)
     public void repeatedUnderRandom() throws InterruptedException {
         twoThreads("jmc.test.random.random.");
+    }
+
+    /** Which worker runs which task differs between executions; the numbers of a task do not. */
+    @JmcCheck
+    @JmcCheckConfiguration(strategy = "random", numIterations = 200, seed = 1)
+    public void sameNumbersOnEveryWorker() throws Exception {
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        List<Future<String>> drawn = new ArrayList<>();
+        for (int i = 0; i < 3; i++) {
+            drawn.add(pool.submit(ThreadLocalRandomTest::draw));
+        }
+        for (int i = 0; i < 3; i++) {
+            sameAsBefore("jmc.test.random.pool." + i, drawn.get(i).get());
+        }
+        pool.shutdown();
+    }
+
+    /** The object is handed to two threads; each draws its own numbers. */
+    @JmcCheck
+    @JmcCheckConfiguration(strategy = "random", numIterations = 200, seed = 1)
+    public void sharedObject() throws InterruptedException {
+        Random shared = ThreadLocalRandom.current();
+        Thread[] threads = new Thread[2];
+        String[] drawn = new String[2];
+        for (int i = 0; i < 2; i++) {
+            int n = i;
+            threads[i] =
+                    new Thread(
+                            () -> {
+                                String numbers = "";
+                                for (int k = 0; k < 3; k++) {
+                                    numbers += shared.nextInt() + " " + shared.nextGaussian() + " ";
+                                    Thread.yield();
+                                }
+                                drawn[n] = numbers;
+                            });
+            threads[i].start();
+        }
+        for (Thread thread : threads) {
+            thread.join();
+        }
+        for (int i = 0; i < 2; i++) {
+            sameAsBefore("jmc.test.random.shared." + i, drawn[i]);
+        }
     }
 }

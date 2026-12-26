@@ -138,27 +138,4 @@ public class JmtReentrantReadWriteLockTest {
         second[0].join();
         writer.join();
     }
-
-    /** A ninth task makes its slot under the gate, which this strategy would take as an order. */
-    @JmcCheck
-    @JmcCheckConfiguration(strategy = "jmt", numIterations = 100000)
-    @JmcExpectExecutions(1)
-    public void lateReaderIsRefused() {
-        for (int i = 0; i < 7; i++) {
-            JmtLitmus.run(() -> {});
-        }
-        ReentrantReadWriteLock lock = new ReentrantReadWriteLock();
-        String[] found = new String[1];
-        JmtLitmus.run(
-                () -> {
-                    try {
-                        lock.readLock().lock();
-                    } catch (RuntimeException e) {
-                        found[0] = e.getMessage();
-                    }
-                });
-        assertEquals(
-                "JMC does not support ReentrantReadWriteLock with more than 8 tasks under jmt",
-                found[0]);
-    }
 }

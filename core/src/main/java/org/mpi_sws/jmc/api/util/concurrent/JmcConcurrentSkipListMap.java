@@ -1,7 +1,7 @@
 package org.mpi_sws.jmc.api.util.concurrent;
 
 import org.mpi_sws.jmc.runtime.CheckLimits;
-import org.mpi_sws.jmc.runtime.HaltCheckerException;
+import org.mpi_sws.jmc.runtime.JmcRefusal;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeUtils;
 import org.mpi_sws.jmc.strategies.jmt.JmtStrategy;
@@ -44,16 +44,22 @@ import java.util.stream.Stream;
  * differ, so a strategy may explore executions that a finer model would not tell apart.
  *
  * <p>Calls that the JDK composes of several accesses are composed here in the same way: an iterator
- * raises a read event for each step and sees changes made meanwhile; {@code clear}, {@code putAll},
+ * raises a read event for each step, looks ahead by one entry and sees changes made meanwhile; {@code clear}, {@code putAll},
  * {@code containsValue}, {@code equals}, {@code forEach}, {@code replaceAll} and the calls of the
  * views go through the entries one by one; {@code compute}, {@code merge} and their relatives run
  * the function outside the critical section, and again if the entry has changed.
  *
- * <p>Two exceptions, which the report of a check that uses such a call names. {@code size} is exact
+ * <p>Three exceptions, which the report of a check that uses such a call names. {@code size} is exact
  * here; in the JDK it can miss modifications that other threads have not finished. Calls that poll
  * or return an entry, and iterators, take one step here; the JDK first finds the entry and then
  * takes its value, so another thread can change the map in between, and {@code pollFirstEntry} can
- * remove an entry that is no longer the first. A failure that needs either is not found.
+ * remove an entry that is no longer the first. A thread that goes through the map while the entry it
+ * stands on is removed goes on with the entries that are there then; the JDK goes on from the removed
+ * entry. A failure that needs one of these is not found.
+ *
+ * <p>The comparator of the map, and {@code equals} of its values in {@code remove(key, value)} and
+ * {@code replace(key, old, new)}, run inside the critical section; the JDK holds nothing there. If
+ * they take a lock, a check can find a deadlock that the JDK does not have.
  *
  * <p>The class extends the JDK's class, so only instance creations have to be rewritten; the map
  * inherited from the superclass stays empty. Submaps, descending views, {@code clone}, {@code
@@ -81,6 +87,12 @@ public class JmcConcurrentSkipListMap<K, V> extends ConcurrentSkipListMap<K, V> 
             "ConcurrentSkipListMap finds an entry and takes its value in one step when it polls,"
                     + " returns an entry or iterates; behaviour that needs a change of the map"
                     + " between the two is not covered.";
+
+    /** What a check that goes through the map does not cover. */
+    static final String REMOVED_LIMIT =
+            "ConcurrentSkipListMap: a thread that goes through the map while the entry it stands on"
+                    + " is removed goes on with the entries that are there then; the JDK goes on from"
+                    + " the removed entry and can miss later insertions.";
 
     /** Holds the content; the events name this object, whose hash code does not change. */
     private static final class Cell {
@@ -131,7 +143,7 @@ public class JmcConcurrentSkipListMap<K, V> extends ConcurrentSkipListMap<K, V> 
     private JmcConcurrentSkipListMap(TreeMap<K, V> content, boolean owned) {
         super(content.comparator());
         if (JmcRuntime.strategy() instanceof JmtStrategy) {
-            throw HaltCheckerException.error("JMC does not support ConcurrentSkipListMap under jmt");
+            throw unsupported("use under jmt");
         }
         lock = new JmcReentrantLock();
         store(content);
@@ -214,12 +226,44 @@ public class JmcConcurrentSkipListMap<K, V> extends ConcurrentSkipListMap<K, V> 
                 });
     }
 
+    /** Ends the check, also if the program catches the exception or a thread other than main asks. */
     private static RuntimeException unsupported(String what) {
-        return HaltCheckerException.error("JMC does not support ConcurrentSkipListMap: " + what);
+        String name = "java.util.concurrent.ConcurrentSkipListMap: " + what;
+        JmcRefusal.refuse(name);
+        return new UnsupportedOperationException(name);
     }
 
     private static <K, V> Map.Entry<K, V> snapshot(Map.Entry<K, V> e) {
         return e == null ? null : new AbstractMap.SimpleImmutableEntry<>(e);
+    }
+
+    /** The first entry. Private, because a subclass can override the public method. */
+    private Map.Entry<K, V> first() {
+        CheckLimits.note(ENTRY_LIMIT);
+        return snapshot(load().firstEntry());
+    }
+
+    /** The entry after a key. */
+    private Map.Entry<K, V> after(K key) {
+        CheckLimits.note(ENTRY_LIMIT);
+        return snapshot(load().higherEntry(key));
+    }
+
+    /**
+     * Goes through the entries as the bulk calls of the JDK do: the next entry is looked up when the
+     * action for the previous one has ended.
+     *
+     * @param action returns whether to go on
+     * @return whether the action has always returned true
+     */
+    private boolean traverse(Predicate<Map.Entry<K, V>> action) {
+        CheckLimits.note(REMOVED_LIMIT);
+        for (Map.Entry<K, V> e = first(); e != null; e = after(e.getKey())) {
+            if (!action.test(e)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static <K> K keyOrThrow(Map.Entry<K, ?> e) {
@@ -323,12 +367,7 @@ public class JmcConcurrentSkipListMap<K, V> extends ConcurrentSkipListMap<K, V> 
     @Override
     public boolean containsValue(Object value) {
         Objects.requireNonNull(value);
-        for (Steps s = new Steps(); s.hasNext(); ) {
-            if (value.equals(s.step().getValue())) {
-                return true;
-            }
-        }
-        return false;
+        return !traverse(e -> !value.equals(e.getValue()));
     }
 
     @Override
@@ -436,24 +475,26 @@ public class JmcConcurrentSkipListMap<K, V> extends ConcurrentSkipListMap<K, V> 
     @Override
     public void forEach(BiConsumer<? super K, ? super V> action) {
         Objects.requireNonNull(action);
-        for (Steps s = new Steps(); s.hasNext(); ) {
-            Map.Entry<K, V> e = s.step();
-            action.accept(e.getKey(), e.getValue());
-        }
+        traverse(
+                e -> {
+                    action.accept(e.getKey(), e.getValue());
+                    return true;
+                });
     }
 
     @Override
     public void replaceAll(BiFunction<? super K, ? super V, ? extends V> f) {
         Objects.requireNonNull(f);
-        for (Steps s = new Steps(); s.hasNext(); ) {
-            Map.Entry<K, V> e = s.step();
-            V v = e.getValue();
-            while (v != null
-                    && !replaceSame(
-                            e.getKey(), v, Objects.requireNonNull(f.apply(e.getKey(), v)))) {
-                v = get(e.getKey());
-            }
-        }
+        traverse(
+                e -> {
+                    K key = e.getKey();
+                    V v = e.getValue();
+                    while (v != null
+                            && !replaceSame(key, v, Objects.requireNonNull(f.apply(key, v)))) {
+                        v = get(key);
+                    }
+                    return true;
+                });
     }
 
     @Override
@@ -465,11 +506,8 @@ public class JmcConcurrentSkipListMap<K, V> extends ConcurrentSkipListMap<K, V> 
             return false;
         }
         try {
-            for (Steps s = new Steps(); s.hasNext(); ) {
-                Map.Entry<K, V> e = s.step();
-                if (!e.getValue().equals(other.get(e.getKey()))) {
-                    return false;
-                }
+            if (!traverse(e -> e.getValue().equals(other.get(e.getKey())))) {
+                return false;
             }
             for (Map.Entry<?, ?> e : other.entrySet()) {
                 if (e.getKey() == null
@@ -523,8 +561,7 @@ public class JmcConcurrentSkipListMap<K, V> extends ConcurrentSkipListMap<K, V> 
 
     @Override
     public Map.Entry<K, V> firstEntry() {
-        CheckLimits.note(ENTRY_LIMIT);
-        return snapshot(load().firstEntry());
+        return first();
     }
 
     @Override
@@ -575,8 +612,7 @@ public class JmcConcurrentSkipListMap<K, V> extends ConcurrentSkipListMap<K, V> 
     @Override
     public Map.Entry<K, V> higherEntry(K key) {
         Objects.requireNonNull(key);
-        CheckLimits.note(ENTRY_LIMIT);
-        return snapshot(load().higherEntry(key));
+        return after(key);
     }
 
     @Override
@@ -667,8 +703,12 @@ public class JmcConcurrentSkipListMap<K, V> extends ConcurrentSkipListMap<K, V> 
      * one is handed out, with the value it has then.
      */
     private final class Steps {
-        private Map.Entry<K, V> next = firstEntry();
+        private Map.Entry<K, V> next = first();
         private K last;
+
+        private Steps() {
+            CheckLimits.note(REMOVED_LIMIT);
+        }
 
         private boolean hasNext() {
             return next != null;
@@ -680,7 +720,7 @@ public class JmcConcurrentSkipListMap<K, V> extends ConcurrentSkipListMap<K, V> 
             }
             Map.Entry<K, V> e = next;
             last = e.getKey();
-            next = higherEntry(last);
+            next = after(last);
             return e;
         }
 
@@ -722,14 +762,15 @@ public class JmcConcurrentSkipListMap<K, V> extends ConcurrentSkipListMap<K, V> 
 
     private boolean removeEntries(Predicate<Map.Entry<K, V>> filter) {
         Objects.requireNonNull(filter);
-        boolean removed = false;
-        for (Steps s = new Steps(); s.hasNext(); ) {
-            Map.Entry<K, V> e = s.step();
-            if (filter.test(e) && remove(e.getKey(), e.getValue())) {
-                removed = true;
-            }
-        }
-        return removed;
+        boolean[] removed = new boolean[1];
+        traverse(
+                e -> {
+                    if (filter.test(e) && remove(e.getKey(), e.getValue())) {
+                        removed[0] = true;
+                    }
+                    return true;
+                });
+        return removed[0];
     }
 
     private static RuntimeException unsupportedView(String method) {

@@ -349,33 +349,87 @@ public class ConcurrentSkipListMapTest {
         }
     }
 
-    /** What is not supported says so. */
+    private static void same(Object found, Object expected) {
+        if (!found.equals(expected)) {
+            throw new AssertionError(found + ", expected " + expected);
+        }
+    }
+
+    /**
+     * The bulk calls look for the next entry when the function for the previous one has ended; an
+     * iterator looks ahead by one entry. The expected values are those of the JDK.
+     */
     @JmcCheck
     @JmcCheckConfiguration(numIterations = 1000)
     @JmcTrustStrategy
     @JmcExpectExecutions(1)
-    public void notSupported() {
-        ConcurrentSkipListMap<Integer, String> map = new ConcurrentSkipListMap<>();
-        List<Runnable> calls =
-                List.of(
-                        () -> map.subMap(1, 2),
-                        () -> map.headMap(1),
-                        () -> map.tailMap(1, true),
-                        () -> map.descendingMap(),
-                        () -> map.descendingKeySet(),
-                        () -> map.clone(),
-                        () -> map.keySet().descendingIterator(),
-                        () -> map.values().parallelStream());
-        for (Runnable call : calls) {
-            String found = "no exception";
-            try {
-                call.run();
-            } catch (RuntimeException e) {
-                found = e.getMessage();
-            }
-            if (!found.startsWith("JMC does not support ConcurrentSkipListMap: ")) {
-                throw new AssertionError(found);
-            }
+    public void changesFromWithin() {
+        ConcurrentSkipListMap<Integer, Integer> map =
+                new ConcurrentSkipListMap<>(Map.of(1, 10, 2, 20, 3, 30));
+        List<Integer> seen = new ArrayList<>();
+        map.forEach(
+                (k, v) -> {
+                    seen.add(k);
+                    map.remove(k + 1);
+                });
+        same(seen, List.of(1, 3));
+
+        ConcurrentSkipListMap<Integer, Integer> replaced =
+                new ConcurrentSkipListMap<>(Map.of(1, 10, 2, 20));
+        seen.clear();
+        replaced.replaceAll(
+                (k, v) -> {
+                    seen.add(v);
+                    if (k == 1) {
+                        replaced.put(2, 99);
+                    }
+                    return v;
+                });
+        same(seen, List.of(10, 99));
+
+        ConcurrentSkipListMap<Integer, Integer> filtered =
+                new ConcurrentSkipListMap<>(Map.of(1, 10, 2, 20, 3, 30));
+        seen.clear();
+        filtered.values()
+                .removeIf(
+                        v -> {
+                            seen.add(v);
+                            filtered.remove(2);
+                            return false;
+                        });
+        same(seen, List.of(10, 30));
+
+        ConcurrentSkipListMap<Integer, Integer> iterated =
+                new ConcurrentSkipListMap<>(Map.of(1, 10, 2, 20, 3, 30));
+        seen.clear();
+        for (int k : iterated.keySet()) {
+            seen.add(k);
+            iterated.remove(k + 1);
+        }
+        same(seen, List.of(1, 2, 3));
+    }
+
+    /** Iterating runs no code of a subclass. */
+    @JmcCheck
+    @JmcCheckConfiguration(numIterations = 1000)
+    @JmcTrustStrategy
+    @JmcExpectExecutions(1)
+    public void subclassOverridesTheEntryCalls() {
+        ConcurrentSkipListMap<Integer, Integer> map = new Overriding();
+        map.put(1, 10);
+        map.put(2, 20);
+        same(new ArrayList<>(map.keySet()), List.of(1, 2));
+    }
+
+    private static class Overriding extends ConcurrentSkipListMap<Integer, Integer> {
+        @Override
+        public Map.Entry<Integer, Integer> firstEntry() {
+            throw new AssertionError("called by an iterator");
+        }
+
+        @Override
+        public Map.Entry<Integer, Integer> higherEntry(Integer key) {
+            throw new AssertionError("called by an iterator");
         }
     }
 }

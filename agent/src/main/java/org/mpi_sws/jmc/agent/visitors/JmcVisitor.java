@@ -57,8 +57,8 @@ public class JmcVisitor {
      *       JmcExecutorsClassVisitor} → {@link JmcAtomicVisitor} → {@link JmcReentrantLockVisitor} →
      *       {@code ThreadClassVisitor} → {@code ThreadCallReplacerClassVisitor} → {@link
      *       JmcNativeMethodVisitor} → {@link JmcCollectionVisitor} → {@link
-     *       JmcThreadLocalRandomVisitor} → {@code ReadWriteClassVisitor} → the {@link org.objectweb.asm.ClassWriter} that emits
-     *       the result.
+     *       JmcThreadLocalRandomVisitor} → {@link JmcUnmodelledVisitor} → {@code
+     *       ReadWriteClassVisitor} → the {@link org.objectweb.asm.ClassWriter} that emits the result.
      * </ol>
      *
      * <p>With {@link InstrumentationLevel#SYNC_POINTS_ONLY}, the read/write visitor is omitted;

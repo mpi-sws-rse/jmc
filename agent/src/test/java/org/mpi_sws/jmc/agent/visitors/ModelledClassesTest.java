@@ -18,7 +18,7 @@ class ModelledClassesTest {
     @Test
     void whatIsNotListedIsRefused() {
         assertFalse(modelled(C + "Semaphore", "acquire", "()V"));
-        assertFalse(modelled(C + "locks/Lock", "lock", "()V"));
+        assertFalse(modelled(C + "locks/StampedLock", "writeLock", "()J"));
         assertFalse(modelled(C + "ClassOfALaterJdk", "run", "()V"));
         assertTrue(modelled(C + "ExecutorService", "shutdown", "()V"));
         assertTrue(modelled("java/util/ArrayList", "size", "()I"));
@@ -42,6 +42,19 @@ class ModelledClassesTest {
             assertFalse(modelled(pool, "getActiveCount", "()I"), pool);
         }
         assertFalse(ModelledClasses.isModelled(C + "ThreadPoolExecutor", "shutdown", "()V", true));
+    }
+
+    /** The JDK's names stay in the program; what the replacement does not override is refused. */
+    @Test
+    void collectionsAndTheReadWriteLock() {
+        String lock = C + "locks/ReentrantReadWriteLock";
+        assertTrue(modelled(lock, "readLock", "()L" + lock + "$ReadLock;"));
+        assertFalse(modelled(lock, "hasQueuedThreads", "()Z"));
+        assertTrue(modelled(lock + "$WriteLock", "lock", "()V"));
+        assertTrue(modelled(C + "locks/Lock", "unlock", "()V"));
+        assertTrue(modelled(C + "ConcurrentSkipListMap", "size", "()I"));
+        assertTrue(modelled(C + "ConcurrentMap", "size", "()I"));
+        assertFalse(modelled(C + "ConcurrentHashMap", "size", "()I"));
     }
 
     @Test
