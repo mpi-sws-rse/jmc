@@ -57,6 +57,35 @@ public class JmtFinallyTest {
         }
     }
 
+    /** The {@code finally} block has no event and throws an exception, not an assertion failure. */
+    @JmcCheck
+    @JmcCheckConfiguration(strategy = "jmt-blocked", numIterations = 10000)
+    @JmcExpectExecutions(1)
+    public void exceptionFromFinallyIsNotReported() {
+        Object m = new Object();
+        try {
+            waitWithoutEnd(m);
+        } finally {
+            throw new IllegalStateException("thrown from finally");
+        }
+    }
+
+    /** As before; the exception and its cause are each the cause of the other. */
+    @JmcCheck
+    @JmcCheckConfiguration(strategy = "jmt-blocked", numIterations = 10000)
+    @JmcExpectExecutions(1)
+    public void exceptionWithCyclicCauseFromFinallyIsNotReported() {
+        Object m = new Object();
+        try {
+            waitWithoutEnd(m);
+        } finally {
+            IllegalStateException first = new IllegalStateException("first");
+            IllegalStateException second = new IllegalStateException("second", first);
+            first.initCause(second);
+            throw first;
+        }
+    }
+
     /** The {@code finally} block reads a field. */
     @JmcCheck
     @JmcCheckConfiguration(strategy = "jmt-blocked", numIterations = 10000)

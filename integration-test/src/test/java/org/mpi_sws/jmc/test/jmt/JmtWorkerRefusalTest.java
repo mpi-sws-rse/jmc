@@ -137,9 +137,6 @@ public class JmtWorkerRefusalTest {
 
     /** A failed assertion is offered to the strategy, which has ended the run by then. */
     @Test
-    @Disabled(
-            "The strategy jmt drops a failure that it is offered after it has ended the run;"
-                    + " enabled by the change of the strategy that keeps it.")
     public void failedAssertionBeforeMainBlocksIsReported() {
         AssertionError error = new AssertionError("assertion of the thread");
         JmcCheckerException thrown =
