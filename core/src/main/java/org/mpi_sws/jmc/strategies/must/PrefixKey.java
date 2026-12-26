@@ -34,9 +34,10 @@ import java.util.Objects;
  * those before an anchor.
  *
  * <p><b>For a verdict in the cutoff mode only.</b> With that mode off, the labels of the graphs that {@link
- * MustStrategy} builds hold normalised messages, whose {@code Tid}s have lost their roles. Two messages that the
- * program can tell apart by a role then have one key, and {@link #isCutoff} can be wrongly true. In the cutoff mode the
- * labels hold the program's own messages, and the keys decide which processes are cut.
+ * MustStrategy} builds hold normalised copies of the messages. A copy keeps the roles of its {@code Tid}s, but not the
+ * class of a container, for example. Two messages that the program can tell apart can then have one key, and {@link
+ * #isCutoff} can be wrongly true. In the cutoff mode the labels hold the program's own messages, and the keys decide
+ * which processes are cut.
  *
  * <p><b>Computing and installing are separate</b> (DESIGN-A 4.8 (9)), since a computation runs {@code equals} and
  * {@code hashCode} of the program and may only return a value. The order for an event {@code e} is: {@link #validate},
