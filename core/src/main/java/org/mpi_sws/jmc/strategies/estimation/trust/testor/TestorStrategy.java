@@ -184,6 +184,21 @@ public class TestorStrategy extends TrustStrategy implements EstimationStrategy 
         saveResults();
     }
 
+    /** Adds the revisits of the tasks that wait for a lock in the deadlock to the frontier. */
+    @Override
+    protected void endDeadlock() {
+        super.endDeadlock();
+        if (endedInDeadlock()) {
+            testor.updateTree(algoInstance);
+        }
+    }
+
+    /** Only the last execution of a trial counts as an iteration. */
+    @Override
+    public boolean countsDeadlock() {
+        return super.countsDeadlock() && !testor.isReExecutionNeeded() && testor.isDone();
+    }
+
     /** Writes the per-trial and final estimates under {@code testor-*}. */
     protected void saveResults() {
         estimationCollector.save(
