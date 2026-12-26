@@ -1,11 +1,11 @@
 package org.mpi_sws.jmc.api.symbolic.integer;
 
-import org.sosy_lab.java_smt.api.NumeralFormula;
+import org.sosy_lab.java_smt.api.BitvectorFormula;
 
 
 /**
- * A symbolic integer variable known to the solver: a JavaSMT integer formula paired with a concrete
- * value.
+ * A symbolic integer variable known to the solver: a JavaSMT bit-vector formula of 32 bits, the Java
+ * {@code int}, paired with a concrete value.
  *
  * <p>These live in a prover context's variable map. The solver gives the variable a first concrete
  * value, which follows the seed of the check, and later overwrites it by that of its model (see
@@ -17,7 +17,7 @@ public class SymIntVariable {
     /**
      * The symbolic variable representing an integer
      */
-    private NumeralFormula.IntegerFormula var;
+    private BitvectorFormula var;
 
     /**
      * The concrete value assigned to the symbolic integer variable
@@ -30,7 +30,7 @@ public class SymIntVariable {
      * @param var the symbolic integer formula
      * @param value the first concrete value
      */
-    public SymIntVariable(NumeralFormula.IntegerFormula var, int value) {
+    public SymIntVariable(BitvectorFormula var, int value) {
         this.var = var;
         this.value = value;
     }
@@ -40,7 +40,7 @@ public class SymIntVariable {
      *
      * @return the symbolic integer formula
      */
-    public NumeralFormula.IntegerFormula getVar() {
+    public BitvectorFormula getVar() {
         return var;
     }
 
@@ -49,7 +49,7 @@ public class SymIntVariable {
      *
      * @param var the symbolic integer formula to set
      */
-    public void setVar(NumeralFormula.IntegerFormula var) {
+    public void setVar(BitvectorFormula var) {
         this.var = var;
     }
 

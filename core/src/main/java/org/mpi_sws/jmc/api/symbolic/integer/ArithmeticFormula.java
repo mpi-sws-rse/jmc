@@ -7,10 +7,11 @@ import org.mpi_sws.jmc.api.symbolic.SymbolicOperand;
 import org.mpi_sws.jmc.api.symbolic.bool.JmcBooleanFormula;
 import org.mpi_sws.jmc.runtime.HaltExecutionException;
 import org.mpi_sws.jmc.solver.SolverUtil;
+import org.mpi_sws.jmc.solver.SymbolicSolver;
+import org.sosy_lab.java_smt.api.BitvectorFormula;
+import org.sosy_lab.java_smt.api.BitvectorFormulaManager;
 import org.sosy_lab.java_smt.api.BooleanFormula;
 import org.sosy_lab.java_smt.api.BooleanFormulaManager;
-import org.sosy_lab.java_smt.api.IntegerFormulaManager;
-import org.sosy_lab.java_smt.api.NumeralFormula;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -32,7 +33,7 @@ public class ArithmeticFormula {
     /**
      * @property {@link #integerVariableMap} is used to store the symbolic integer variable map.
      */
-    private Map<String, NumeralFormula.IntegerFormula> integerVariableMap = new HashMap<>();
+    private Map<String, BitvectorFormula> integerVariableMap = new HashMap<>();
 
     /**
      * @property {@link #bmgr} is used to store the boolean formula manager of the symbolic solver.
@@ -40,16 +41,16 @@ public class ArithmeticFormula {
     private final BooleanFormulaManager bmgr;
 
     /**
-     * @property {@link #imgr} is used to store the integer formula manager of the symbolic solver.
+     * @property {@link #bvmgr} is used to store the bit-vector formula manager of the symbolic solver.
      */
-    private final IntegerFormulaManager imgr;
+    private final BitvectorFormulaManager bvmgr;
 
     /**
      * Initializes a newly created {@link ArithmeticFormula} object.
      */
     public ArithmeticFormula() {
         bmgr = SolverUtil.getBmgr();
-        imgr = SolverUtil.getImgr();
+        bvmgr = SolverUtil.getBvmgr();
     }
 
     /**
@@ -406,11 +407,11 @@ public class ArithmeticFormula {
         integerVariableMap = new HashMap<>();
         JmcBooleanFormula formula = new JmcBooleanFormula();
 
-        ArrayList<NumeralFormula.IntegerFormula> formulas = new ArrayList<>();
+        ArrayList<BitvectorFormula> formulas = new ArrayList<>();
         for (AbstractInteger var : vars) {
             formulas.add(makeIntegerFormula(var));
         }
-        BooleanFormula distinctFormula = imgr.distinct(formulas);
+        BooleanFormula distinctFormula = bvmgr.distinct(formulas);
 
         formula.setFormula(distinctFormula);
         formula.setIntegerVariableMap(integerVariableMap);
@@ -443,8 +444,8 @@ public class ArithmeticFormula {
         integerVariableMap = new HashMap<>();
         JmcBooleanFormula formula = new JmcBooleanFormula();
 
-        NumeralFormula.IntegerFormula leftOperand = makeIntegerFormula(var1);
-        NumeralFormula.IntegerFormula rightOperand = makeIntegerFormula(var2);
+        BitvectorFormula leftOperand = makeIntegerFormula(var1);
+        BitvectorFormula rightOperand = makeIntegerFormula(var2);
         BooleanFormula arithmeticFormula =
                 makeArithmeticFormula(leftOperand, rightOperand, operator);
 
@@ -469,22 +470,22 @@ public class ArithmeticFormula {
      * @return the boolean formula for the operation.
      */
     private BooleanFormula makeArithmeticFormula(
-            NumeralFormula.IntegerFormula leftOperand,
-            NumeralFormula.IntegerFormula rightOperand,
+            BitvectorFormula leftOperand,
+            BitvectorFormula rightOperand,
             InstructionType operator) {
         switch (operator) {
             case EQ:
-                return imgr.equal(leftOperand, rightOperand);
+                return bvmgr.equal(leftOperand, rightOperand);
             case NEQ:
-                return bmgr.not(imgr.equal(leftOperand, rightOperand));
+                return bmgr.not(bvmgr.equal(leftOperand, rightOperand));
             case GEQ:
-                return imgr.greaterOrEquals(leftOperand, rightOperand);
+                return bvmgr.greaterOrEquals(leftOperand, rightOperand, true);
             case GT:
-                return imgr.greaterThan(leftOperand, rightOperand);
+                return bvmgr.greaterThan(leftOperand, rightOperand, true);
             case LEQ:
-                return imgr.lessOrEquals(leftOperand, rightOperand);
+                return bvmgr.lessOrEquals(leftOperand, rightOperand, true);
             case LT:
-                return imgr.lessThan(leftOperand, rightOperand);
+                return bvmgr.lessThan(leftOperand, rightOperand, true);
             default:
                 LOGGER.error("[Symbolic Execution] Unsupported operator [{}]", operator);
                 throw HaltExecutionException.error("unsupported operator [" + operator + "]");
@@ -505,7 +506,7 @@ public class ArithmeticFormula {
      * @param abstInteger the abstract integer.
      * @return the integer formula.
      */
-    private NumeralFormula.IntegerFormula makeIntegerFormula(AbstractInteger abstInteger) {
+    private BitvectorFormula makeIntegerFormula(AbstractInteger abstInteger) {
         if (abstInteger instanceof ConcreteInteger concreteInteger) {
             return handleConcrInt(concreteInteger);
         } else {
@@ -525,30 +526,30 @@ public class ArithmeticFormula {
      * @param symbolicInteger the symbolic integer.
      * @return the integer formula.
      */
-    private NumeralFormula.IntegerFormula handleSymbInt(SymbolicInteger symbolicInteger) {
+    private BitvectorFormula handleSymbInt(SymbolicInteger symbolicInteger) {
         if (symbolicInteger.getEval() == null) {
             return findVariable(symbolicInteger.getName());
         }
-        NumeralFormula.IntegerFormula leftOperand =
+        BitvectorFormula leftOperand =
                 symbolicInteger.getEval().getLeft() instanceof SymbolicInteger
                         ? makeIntegerFormula(symbolicInteger.getEval().getLeft())
-                        : imgr.makeNumber(symbolicInteger.getEval().getLeft().getValue());
-        NumeralFormula.IntegerFormula rightOperand =
+                        : makeNumber(symbolicInteger.getEval().getLeft().getValue());
+        BitvectorFormula rightOperand =
                 symbolicInteger.getEval().getRight() instanceof SymbolicInteger
                         ? makeIntegerFormula(symbolicInteger.getEval().getRight())
-                        : imgr.makeNumber(symbolicInteger.getEval().getRight().getValue());
+                        : makeNumber(symbolicInteger.getEval().getRight().getValue());
 
         switch (symbolicInteger.getEval().getOperator()) {
             case ADD:
-                return imgr.add(leftOperand, rightOperand);
+                return bvmgr.add(leftOperand, rightOperand);
             case SUB:
-                return imgr.subtract(leftOperand, rightOperand);
+                return bvmgr.subtract(leftOperand, rightOperand);
             case MUL:
-                return imgr.multiply(leftOperand, rightOperand);
+                return bvmgr.multiply(leftOperand, rightOperand);
             case DIV:
-                return imgr.divide(leftOperand, rightOperand);
+                return bvmgr.divide(leftOperand, rightOperand, true);
             case MOD:
-                return imgr.modulo(leftOperand, rightOperand);
+                return bvmgr.remainder(leftOperand, rightOperand, true);
             default:
                 LOGGER.error("[Symbolic Execution] Unsupported operator [{}]", symbolicInteger.getEval().getOperator());
                 throw HaltExecutionException.error("unsupported operator [" + symbolicInteger.getEval().getOperator() + "]");
@@ -565,14 +566,19 @@ public class ArithmeticFormula {
      * Handles the creation of an integer formula for a concrete integer.
      *
      * <p>This method handles the creation of an integer formula for a concrete integer by
-     * creating a number formula using the integer formula manager with the value of the concrete
+     * creating a number formula using the bit-vector formula manager with the value of the concrete
      * integer.
      *
      * @param concreteInteger the concrete integer.
      * @return the integer formula.
      */
-    private NumeralFormula.IntegerFormula handleConcrInt(ConcreteInteger concreteInteger) {
-        return imgr.makeNumber(concreteInteger.getValue());
+    private BitvectorFormula handleConcrInt(ConcreteInteger concreteInteger) {
+        return makeNumber(concreteInteger.getValue());
+    }
+
+    /** The formula of a Java {@code int}. */
+    private BitvectorFormula makeNumber(int value) {
+        return bvmgr.makeBitvector(SymbolicSolver.INT_BITS, value);
     }
 
     /**
@@ -586,7 +592,7 @@ public class ArithmeticFormula {
      * @param name the name of the variable.
      * @return the integer formula for the variable.
      */
-    private NumeralFormula.IntegerFormula findVariable(String name) {
+    private BitvectorFormula findVariable(String name) {
         if (integerVariableMap.containsKey(name)) {
             return integerVariableMap.get(name);
         } else {
