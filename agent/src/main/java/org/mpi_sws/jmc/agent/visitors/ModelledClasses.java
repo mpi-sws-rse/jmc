@@ -76,7 +76,10 @@ final class ModelledClasses {
                     CONCURRENT + "locks/ReentrantReadWriteLock$WriteLock",
                             REPLACEMENTS + "JmcReentrantReadWriteLock$WriteLock");
 
-    /** The replacements whose objects the program uses through an interface. */
+    /**
+     * The replacements whose objects the program uses through an interface. If there are several for
+     * one interface, each has to model or refuse by itself what the one named here declares.
+     */
     private static final Map<String, String> IMPLEMENTED =
             Map.of(
                     CONCURRENT + "Executor", REPLACEMENTS + "JmcExecutorService",

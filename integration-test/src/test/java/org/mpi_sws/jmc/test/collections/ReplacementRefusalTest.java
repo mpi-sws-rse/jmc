@@ -12,7 +12,9 @@ import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentSkipListMap;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.Lock;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 
 /**
@@ -117,6 +119,43 @@ public class ReplacementRefusalTest {
                             + "WriteLock.lock by a thread that holds only the read lock; this is a"
                             + " deadlock of the program, the thread waits for itself",
                     ReplacementRefusalTest::upgrade);
+        }
+    }
+
+    /** A ReentrantLock that the program holds as a Lock. */
+    @Test
+    public void reentrantLockAsLock() {
+        String name = "java.util.concurrent.locks.ReentrantLock.";
+        for (String strategy : List.of("trust", "random")) {
+            refused(
+                    strategy,
+                    name + "newCondition()",
+                    () -> {
+                        Lock lock = new ReentrantLock();
+                        lock.newCondition();
+                    });
+            refused(
+                    strategy,
+                    name + "tryLock(long, TimeUnit)",
+                    () -> {
+                        Lock lock = new ReentrantLock();
+                        try {
+                            lock.tryLock(1, TimeUnit.SECONDS);
+                        } catch (InterruptedException e) {
+                            throw new IllegalStateException(e);
+                        }
+                    });
+            refused(
+                    strategy,
+                    name + "lockInterruptibly()",
+                    () -> {
+                        Lock lock = new ReentrantLock();
+                        try {
+                            lock.lockInterruptibly();
+                        } catch (InterruptedException e) {
+                            throw new IllegalStateException(e);
+                        }
+                    });
         }
     }
 

@@ -10,14 +10,19 @@ import org.mpi_sws.jmc.strategies.trust.MeasureGraphCoverageStrategy;
 import org.mpi_sws.jmc.strategies.trust.TrustStrategy;
 import java.util.Objects;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.Condition;
+import java.util.concurrent.locks.Lock;
 
 /**
  * A reentrant lock that can be used to synchronize access to shared resources. Replacement for
  * {@link java.util.concurrent.locks.ReentrantLock}
  *
  * <p>Yields control to the runtime for lock and unlock.
+ *
+ * <p>A program can also use the lock as a {@link Lock}. What JMC does not model of that interface,
+ * waiting with a time limit, interruptible locking and conditions, ends the check.
  */
-public class JmcReentrantLock {
+public class JmcReentrantLock implements Lock {
 
     /** Lock state modelled as a plain field ({@code 0} = free, {@code 1} = held) whose reads/writes are reported. */
     private int token = 0;
@@ -64,6 +69,7 @@ public class JmcReentrantLock {
      * LOCK_ACQUIRED_EVENT}. No real JVM lock is taken — ownership and blocking are managed by the
      * runtime, which is what lets the scheduler serialize contended locks.
      */
+    @Override
     public void lock() {
         JmcRuntimeUtils.fairBlockingLockAcquireEvent(
                 "org/mpi_sws/jmc/api/util/concurrent/JmcReentrantLock",
@@ -99,6 +105,7 @@ public class JmcReentrantLock {
      * blocks of that thread rethrow its exit instead of failing again. If a current thread holds the
      * same lock object at that moment, its next {@code lock()} of the object sees the lock free.
      */
+    @Override
     public void unlock() {
         token = 0;
         if (Generation.isLeftover()) {
@@ -149,6 +156,7 @@ public class JmcReentrantLock {
      *
      * @return {@code true} if the lock was acquired
      */
+    @Override
     public boolean tryLock() {
         refuseWithoutAnswer("tryLock()");
         boolean result = JmcRuntimeUtils.unfairNonblockingLockAcquireEvent(
@@ -171,7 +179,22 @@ public class JmcReentrantLock {
         return false;
     }
 
+    @Override
+    public void lockInterruptibly() {
+        JmcRefusal.refuse("java.util.concurrent.locks.ReentrantLock.lockInterruptibly()");
+        throw new UnsupportedOperationException("lockInterruptibly");
+    }
+
+    @Override
+    public Condition newCondition() {
+        JmcRefusal.refuse("java.util.concurrent.locks.ReentrantLock.newCondition()");
+        throw new UnsupportedOperationException("newCondition");
+    }
+
+    /** Ends the check. Outside a check the time limit is ignored. */
+    @Override
     public boolean tryLock(long timeout, TimeUnit unit) throws InterruptedException {
+        JmcRefusal.refuse("java.util.concurrent.locks.ReentrantLock.tryLock(long, TimeUnit)");
         // We simply ignore the timeout
         boolean res = JmcRuntimeUtils.fairNonblockingLockAcquireEvent(
                 "org/mpi_sws/jmc/api/util/concurrent/JmcReentrantLock",
