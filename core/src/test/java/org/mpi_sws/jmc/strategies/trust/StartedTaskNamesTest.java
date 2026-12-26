@@ -423,6 +423,27 @@ public class StartedTaskNamesTest {
         assertEquals(List.of("X"), replayed.sources(), "T reads the write of X");
     }
 
+    /**
+     * Main starts X, does not join it, and finishes after X has. Nothing in the graph orders the
+     * finish of main after the steps of X; the replay must not end before X has made them.
+     */
+    @Test
+    public void replayRunsAnUnjoinedTaskToItsRecordedEnd() throws Exception {
+        Map<String, List<Step>> program =
+                Map.of("main", List.of(start("X")), "X", List.of(write("x"), read("x")));
+        List<String> expected =
+                List.of("main: start X", "X: write x", "X: read x", "X: finish", "main: finish");
+        TrustStrategy recording = strategy(TrustStrategy.SchedulingPolicy.LIFO);
+        recording.initIteration(0, null);
+        assertEquals(expected, run(recording, program).schedule());
+        recording.recordTrace();
+
+        TrustStrategy replaying = strategy(TrustStrategy.SchedulingPolicy.LIFO);
+        replaying.replayRecordedTrace();
+        replaying.initIteration(0, null);
+        assertEquals(expected, run(replaying, program).schedule());
+    }
+
     /** The names of the events in the graph, {@code init} or {@code task.index}, main being 0. */
     private static List<String> eventsInGraph(TrustStrategy strategy) {
         List<String> names = new ArrayList<>();
