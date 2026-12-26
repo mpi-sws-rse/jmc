@@ -115,13 +115,18 @@ public class JmcReentrantLock {
     }
 
     /**
-     * Ends the check if the strategy is trust or must. Their graphs have no event for an attempt or a
-     * query, so they give no answer; the exception for the missing answer can be lost in a thread
-     * other than main, and the check could pass.
+     * Ends the check if the strategy is trust or must, also when its coverage is measured,
+     * however many times it is wrapped for that. A strategy built on trust (its estimators
+     * and testor) is refused as trust, and the message names trust. Their graphs have no
+     * event for an attempt or a query, so they give no answer; the exception for the missing
+     * answer can be lost in a thread other than main, or be caught by the program, and the
+     * check could pass.
+     *
+     * @param method the refused method, as the message names it
      */
     private static void refuseWithoutAnswer(String method) {
         SchedulingStrategy strategy = JmcRuntime.strategy();
-        if (strategy instanceof MeasureGraphCoverageStrategy coverage) {
+        while (strategy instanceof MeasureGraphCoverageStrategy coverage) {
             strategy = coverage.measured();
         }
         String name =
@@ -134,6 +139,16 @@ public class JmcReentrantLock {
         }
     }
 
+    /**
+     * Acquires the lock if no thread holds it, without waiting.
+     *
+     * <p>Under the strategies trust and must the call is not supported: it records a refusal
+     * that ends the check with "not supported: ...", and throws a {@link
+     * org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException}. Catching that
+     * exception does not take the refusal back.
+     *
+     * @return {@code true} if the lock was acquired
+     */
     public boolean tryLock() {
         refuseWithoutAnswer("tryLock()");
         boolean result = JmcRuntimeUtils.unfairNonblockingLockAcquireEvent(
@@ -178,6 +193,16 @@ public class JmcReentrantLock {
         return false;
     }
 
+    /**
+     * Whether any thread holds the lock.
+     *
+     * <p>Under the strategies trust and must the call is not supported: it records a refusal
+     * that ends the check with "not supported: ...", and throws a {@link
+     * org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException}. Catching that
+     * exception does not take the refusal back.
+     *
+     * @return {@code true} if the lock is held
+     */
     public boolean isLocked() {
         refuseWithoutAnswer("isLocked()");
         return JmcRuntimeUtils.isLockedEvent(
@@ -188,6 +213,16 @@ public class JmcReentrantLock {
                 getInstance());
     }
 
+    /**
+     * Whether the calling thread holds the lock.
+     *
+     * <p>Under the strategies trust and must the call is not supported: it records a refusal
+     * that ends the check with "not supported: ...", and throws a {@link
+     * org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException}. Catching that
+     * exception does not take the refusal back.
+     *
+     * @return {@code true} if the calling thread holds the lock
+     */
     public boolean isHeldByCurrentThread() {
         refuseWithoutAnswer("isHeldByCurrentThread()");
         return JmcRuntimeUtils.isLockOwnerEvent(
