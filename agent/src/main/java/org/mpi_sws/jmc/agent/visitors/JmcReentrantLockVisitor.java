@@ -2,7 +2,6 @@ package org.mpi_sws.jmc.agent.visitors;
 
 import org.objectweb.asm.*;
 
-import java.util.Arrays;
 
 /**
  * Rewrites {@code java.util.concurrent.locks.ReentrantLock} usage into {@code JmcReentrantLock}.
@@ -56,6 +55,9 @@ public class JmcReentrantLockVisitor extends ClassVisitor {
      *     {@code type}
      */
     private static String replaceType(String type) {
+        if (type.startsWith("[")) {
+            return replaceDescriptor(type); // a cast to an array names its descriptor
+        }
         if (type.equals(REENTRANT_LOCK_PATH)) {
             return JMC_REENTRANT_LOCK_PATH;
         }
@@ -214,9 +216,8 @@ public class JmcReentrantLockVisitor extends ClassVisitor {
         }
 
         /**
-         * Retypes {@code ReentrantLock} inside an {@code invokedynamic} site — its descriptor,
-         * bootstrap method handle, and any {@code Type}/{@code Handle} bootstrap arguments — when the
-         * site references {@code ReentrantLock}; otherwise forwards it unchanged.
+         * Replaces the types in an {@code invokedynamic} instruction, also in the references to methods:
+         * those of lambdas take part in the replacement of the methods themselves.
          *
          * @param name the call-site name
          * @param descriptor the call-site descriptor
@@ -226,40 +227,13 @@ public class JmcReentrantLockVisitor extends ClassVisitor {
         @Override
         public void visitInvokeDynamicInsn(
                 String name, String descriptor, Handle bsm, Object... bsmArgs) {
-            boolean isReentrantLockType = descriptor.contains("java/util/concurrent/locks/ReentrantLock")
-                    || (bsm != null && bsm.getOwner().contains("java/util/concurrent/locks/ReentrantLock"));
-            // Check if descriptor or bootstrap method involves ReentrantLock
-            if (isReentrantLockType) {
-                Handle newBsm = bsm;
-                String newDescriptor = replaceDescriptor(descriptor);
-                if (bsm != null) {
-                    String owner = bsm.getOwner();
-                    String newOwner = replaceType(owner);
-                    String bsmDesc = bsm.getDesc();
-                    String newbsmDesc = replaceDescriptor(bsmDesc);
-                    newBsm = new Handle(bsm.getTag(), newOwner, bsm.getName(), newbsmDesc, bsm.isInterface());
-                }
-                Object[] tempBsmArgs = Arrays.stream(bsmArgs).toArray();
-                Object[] newBsmArgs = new Object[tempBsmArgs.length];
-                for (int i = 0; i < tempBsmArgs.length; i++) {
-                    if (tempBsmArgs[i] instanceof Type t) {
-                        String className = t.getInternalName();
-                        newBsmArgs[i] = Type.getType(replaceType(className));
-                    }
-                    if (tempBsmArgs[i] instanceof Handle h) {
-                        String desc = replaceDescriptor(h.getDesc());
-                        newBsmArgs[i] = new Handle(
-                                h.getTag(),
-                                replaceType(h.getOwner()),
-                                h.getName(),
-                                desc,
-                                h.isInterface());
-                    }
-                }
-                super.visitInvokeDynamicInsn(name, newDescriptor, newBsm, newBsmArgs);
-            } else {
-                super.visitInvokeDynamicInsn(name, descriptor, bsm, bsmArgs);
-            }
+            super.visitInvokeDynamicInsn(
+                    name,
+                    replaceDescriptor(descriptor),
+                    VisitorHelper.replaceInHandle(
+                            bsm, JmcReentrantLockVisitor::replaceDescriptor, JmcReentrantLockVisitor::replaceType),
+                    VisitorHelper.replaceInArguments(
+                            bsmArgs, JmcReentrantLockVisitor::replaceDescriptor, JmcReentrantLockVisitor::replaceType));
         }
     }
 

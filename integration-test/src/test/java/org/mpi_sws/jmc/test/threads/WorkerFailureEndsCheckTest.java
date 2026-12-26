@@ -45,8 +45,12 @@ import org.mpi_sws.jmc.strategies.trust.TrustStrategy;
  *   <li>a call that JMC does not model is refused before it is made, under every strategy: the
  *       check fails with the message {@code "not supported: <call>"} and a {@link
  *       JmcUnsupportedFeatureException} as the cause;
+ *   <li>trust refuses {@code tryLock()}, {@code isLocked()} and {@code isHeldByCurrentThread()}
+ *       of a lock in the same way, with {@code " under trust"} at the end of the message, also if
+ *       the program catches what the call throws;
  *   <li>any other exception ends the worker as in Java: the other threads go on and the check
- *       passes, also when an error or a refusal is the cause of the exception;
+ *       passes, also when an error or the refusal of an operation by the strategy is the cause
+ *       of the exception;
  *   <li>a halt by the runtime is no failure, nor is anything the worker throws after it.
  * </ul>
  *
@@ -64,6 +68,18 @@ public class WorkerFailureEndsCheckTest {
     /** The name of the timed lock attempt, which JMC does not model. */
     private static final String TIMED_LOCK =
             "java.util.concurrent.locks.ReentrantLock.tryLock(long, TimeUnit)";
+
+    /** The name of the refused lock attempt without a time under trust. */
+    private static final String LOCK_ATTEMPT_TRUST =
+            "java.util.concurrent.locks.ReentrantLock.tryLock() under trust";
+
+    /** The name of the refused question whether a lock is taken under trust. */
+    private static final String IS_LOCKED_TRUST =
+            "java.util.concurrent.locks.ReentrantLock.isLocked() under trust";
+
+    /** The name of the refused question whether the calling thread holds a lock under trust. */
+    private static final String IS_HELD_TRUST =
+            "java.util.concurrent.locks.ReentrantLock.isHeldByCurrentThread() under trust";
 
     /** An error of which nothing can be asked. */
     @JmcIgnoreInstrumentation
@@ -195,8 +211,12 @@ public class WorkerFailureEndsCheckTest {
     /** The check fails with the refusal of the call that JMC does not model, and nothing else. */
     private static void refusesCall(
             String strategy, String call, Consumer<WorkerFailureEndsCheckProgram> body) {
-        JmcCheckerException thrown =
-                assertThrows(JmcCheckerException.class, () -> check(strategy, body));
+        refusesCall(call, () -> check(strategy, body));
+    }
+
+    /** The check fails with the refusal of the call, and nothing else. */
+    private static void refusesCall(String call, Executable check) {
+        JmcCheckerException thrown = assertThrows(JmcCheckerException.class, check);
         assertEquals("not supported: " + call, thrown.getMessage());
         assertEquals(JmcUnsupportedFeatureException.class, thrown.getCause().getClass());
     }
@@ -436,48 +456,41 @@ public class WorkerFailureEndsCheckTest {
         refusesCall("trust", TIMED_LOCK, p -> mainAttemptsLock(p, true));
     }
 
-    // The strategy trust gives no answer to a lock attempt or to a question about a lock.
+    // The strategy trust has no event for a lock attempt or for a question about a lock: the call
+    // is refused before any event, wherever the program makes it.
 
-    /** Trust refuses the attempt of the worker to take a lock. */
+    /** Under trust the attempt of the worker to take a lock is refused. */
     @Test
     public void lockAttemptTrust() {
-        reportsRefusal(
-                "trust",
-                JmcRuntimeEvent.Type.UNFAIR_NONBLOCKING_LOCK_ACQUIRE_EVENT,
-                p -> p.workerAttemptsLock(false, () -> {}));
+        refusesCall("trust", LOCK_ATTEMPT_TRUST, p -> p.workerAttemptsLock(false, () -> {}));
     }
 
-    /** Trust refuses the question of the worker whether a lock is taken. */
+    /** Under trust the question of the worker whether a lock is taken is refused. */
     @Test
     public void isLockedTrust() {
-        reportsRefusal(
-                "trust",
-                JmcRuntimeEvent.Type.IS_LOCKED_EVENT,
-                WorkerFailureEndsCheckProgram::workerAsksWhetherLocked);
+        refusesCall(
+                "trust", IS_LOCKED_TRUST, WorkerFailureEndsCheckProgram::workerAsksWhetherLocked);
     }
 
-    /** Trust refuses the question of the worker whether it holds a lock. */
+    /** Under trust the question of the worker whether it holds a lock is refused. */
     @Test
     public void isHeldByCurrentThreadTrust() {
-        reportsRefusal(
+        refusesCall(
                 "trust",
-                JmcRuntimeEvent.Type.IS_LOCK_OWNER_EVENT,
+                IS_HELD_TRUST,
                 WorkerFailureEndsCheckProgram::workerAsksWhetherItHoldsTheLock);
     }
 
-    /** The worker has caught the refusal, and ends by an exception of its own. */
+    /**
+     * The worker catches what the refused lock attempt throws and ends by an exception of its
+     * own, which has the refusal as its cause: the check fails with the refusal all the same.
+     */
     @Test
-    public void wrappedRefusalPassesTrust() throws Exception {
-        passes("trust", WorkerFailureEndsCheckProgram::workerWrapsWhatLockAttemptThrows);
-    }
-
-    /** The same questions on main: the refusal fails the check as an exception of main. */
-    private static void refusedOnMain(
-            JmcRuntimeEvent.Type event, Consumer<WorkerFailureEndsCheckProgram> body) {
-        JmcCheckerException thrown =
-                assertThrows(JmcCheckerException.class, () -> check("trust", body));
-        assertEquals(JmcUnsupportedEventException.class, thrown.getCause().getClass());
-        assertEquals(event, ((JmcUnsupportedEventException) thrown.getCause()).type());
+    public void wrappedRefusalTrust() {
+        refusesCall(
+                "trust",
+                LOCK_ATTEMPT_TRUST,
+                WorkerFailureEndsCheckProgram::workerWrapsWhatLockAttemptThrows);
     }
 
     /** Lets main attempt a lock; no interrupt is expected. */
@@ -489,28 +502,72 @@ public class WorkerFailureEndsCheckTest {
         }
     }
 
-    /** Trust refuses the attempt of main to take a lock. */
+    /** Under trust the attempt of main to take a lock is refused. */
     @Test
     public void lockAttemptOfMainTrust() {
-        refusedOnMain(
-                JmcRuntimeEvent.Type.UNFAIR_NONBLOCKING_LOCK_ACQUIRE_EVENT,
-                p -> mainAttemptsLock(p, false));
+        refusesCall("trust", LOCK_ATTEMPT_TRUST, p -> mainAttemptsLock(p, false));
     }
 
-    /** Trust refuses the question of main whether a lock is taken. */
+    /** Under trust the question of main whether a lock is taken is refused. */
     @Test
     public void isLockedOfMainTrust() {
-        refusedOnMain(
-                JmcRuntimeEvent.Type.IS_LOCKED_EVENT,
-                WorkerFailureEndsCheckProgram::mainAsksWhetherLocked);
+        refusesCall(
+                "trust", IS_LOCKED_TRUST, WorkerFailureEndsCheckProgram::mainAsksWhetherLocked);
     }
 
-    /** Trust refuses the question of main whether it holds a lock. */
+    /** Under trust the question of main whether it holds a lock is refused. */
     @Test
     public void isHeldByCurrentThreadOfMainTrust() {
-        refusedOnMain(
-                JmcRuntimeEvent.Type.IS_LOCK_OWNER_EVENT,
+        refusesCall(
+                "trust",
+                IS_HELD_TRUST,
                 WorkerFailureEndsCheckProgram::mainAsksWhetherItHoldsTheLock);
+    }
+
+    // The strategy trust refuses the event of a choice of the message-passing API.
+
+    /** Trust refuses the choice of the worker: the check fails with that. */
+    @Test
+    public void choiceTrust() {
+        reportsRefusal(
+                "trust",
+                JmcRuntimeEvent.Type.ND_EVENT,
+                WorkerFailureEndsCheckProgram::workerChooses);
+    }
+
+    /** Trust refuses the choice of main: the check fails with that as an exception of main. */
+    @Test
+    public void choiceOfMainTrust() {
+        JmcCheckerException thrown =
+                assertThrows(
+                        JmcCheckerException.class,
+                        () -> check("trust", WorkerFailureEndsCheckProgram::mainChooses));
+        assertEquals(JmcUnsupportedEventException.class, thrown.getCause().getClass());
+        assertEquals(
+                JmcRuntimeEvent.Type.ND_EVENT,
+                ((JmcUnsupportedEventException) thrown.getCause()).type());
+    }
+
+    /**
+     * The worker catches what the refused choice throws and ends by an exception of its own: the
+     * check passes, as the refusal of an event counts only if the worker ends by it.
+     */
+    @Test
+    public void wrappedRefusalOfAChoicePassesTrust() throws Exception {
+        passes("trust", WorkerFailureEndsCheckProgram::workerWrapsWhatChoiceThrows);
+    }
+
+    /**
+     * Limit: the refusal of an event is an exception like any other for the program. A worker
+     * that catches it does not end by it, so the check passes, although the strategy has not
+     * explored what follows a choice that is answered.
+     */
+    @Test
+    public void caughtRefusalOfAChoicePassesTrust() throws Exception {
+        int[] caught = new int[1];
+        JmcModelCheckerReport report =
+                passes("trust", p -> p.workerCatchesWhatChoiceThrows(() -> caught[0]++));
+        assertEquals(report.getTotalIterations(), caught[0], "refusals caught");
     }
 
     // Main calls the run method of a thread object itself. The policy LIFO runs the task of that
@@ -524,19 +581,32 @@ public class WorkerFailureEndsCheckTest {
                         .build());
     }
 
-    /** Main runs the thread object itself; the refusal in it is reported. */
+    /** Main runs the thread object itself; the refusal of the lock attempt in it is reported. */
     @Test
     public void refusalInAnInlineRunTrust() throws Exception {
+        JmcModelChecker checker = lifo();
+        refusesCall(
+                LOCK_ATTEMPT_TRUST,
+                () -> check(checker, WorkerFailureEndsCheckProgram::inlineRunAttemptsLock));
+    }
+
+    /**
+     * Main runs the thread object itself, whose choice trust refuses. The run method passes no
+     * exception on to main; the refusal is reported as the failure of the task of that object.
+     */
+    @Test
+    public void refusedChoiceInAnInlineRunTrust() throws Exception {
         JmcModelChecker checker = lifo();
         Throwable cause =
                 failureOfWorker(
                                 () ->
                                         check(
                                                 checker,
-                                                WorkerFailureEndsCheckProgram
-                                                        ::inlineRunAttemptsLock))
+                                                WorkerFailureEndsCheckProgram::inlineRunChooses))
                         .getCause();
         assertEquals(JmcUnsupportedEventException.class, cause.getClass());
+        assertEquals(
+                JmcRuntimeEvent.Type.ND_EVENT, ((JmcUnsupportedEventException) cause).type());
     }
 
     /** Main runs the thread object itself and catches its error. */
@@ -547,19 +617,15 @@ public class WorkerFailureEndsCheckTest {
         assertEquals(1, caught[0], "errors caught by main");
     }
 
-    /**
-     * Limit: a refusal is an exception like any other for the program. A worker that catches it
-     * does not end by it, so the check passes, although the strategy has not explored what
-     * follows a lock attempt that is answered.
-     */
+    /** The worker catches what the refused lock attempt throws: the check still fails with it. */
     @Test
-    public void caughtRefusalTrust() throws Exception {
+    public void caughtRefusalTrust() {
         int[] caught = new int[1];
-        JmcModelCheckerReport report =
-                passes(
-                        "trust",
-                        p -> p.workerCatchesWhatLockAttemptThrows(() -> caught[0]++));
-        assertEquals(report.getTotalIterations(), caught[0], "refusals caught");
+        refusesCall(
+                "trust",
+                LOCK_ATTEMPT_TRUST,
+                p -> p.workerCatchesWhatLockAttemptThrows(() -> caught[0]++));
+        assertEquals(1, caught[0], "refusals caught");
     }
 
     // The strategy random answers a lock attempt; the lock is free in every iteration.
@@ -1029,7 +1095,7 @@ public class WorkerFailureEndsCheckTest {
 
     /**
      * These strategies stop the workers of some executions, so the ends are not counted. A
-     * stopped worker starts a thread that attempts a lock: that attempt has no answer, and it is
+     * stopped worker starts a thread that makes a choice: that choice has no answer, and it is
      * no failure either.
      *
      * @return how many workers were stopped
@@ -1043,7 +1109,7 @@ public class WorkerFailureEndsCheckTest {
     /** The estimator picks at random; 50 estimates without a stop are practically excluded. */
     @Test
     @Disabled(
-            "A lock attempt of a thread started by a task that is being stopped waits for the turn"
+            "A choice of a thread started by a task that is being stopped waits for the turn"
                     + " of that task, which waits for the thread: the check does not end.")
     public void stoppedWorkersStartAThreadTrustEstimation() throws Exception {
         assertTrue(stoppedWorkersPass("trust-estimation") > 0, "no worker was stopped");
@@ -1052,7 +1118,7 @@ public class WorkerFailureEndsCheckTest {
     /** The same under wg-trust-estimation. */
     @Test
     @Disabled(
-            "A lock attempt of a thread started by a task that is being stopped waits for the turn"
+            "A choice of a thread started by a task that is being stopped waits for the turn"
                     + " of that task, which waits for the thread: the check does not end.")
     public void stoppedWorkersStartAThreadWgTrustEstimation() throws Exception {
         assertTrue(stoppedWorkersPass("wg-trust-estimation") > 0, "no worker was stopped");
@@ -1061,7 +1127,7 @@ public class WorkerFailureEndsCheckTest {
     /** The same under testor. */
     @Test
     @Disabled(
-            "A lock attempt of a thread started by a task that is being stopped waits for the turn"
+            "A choice of a thread started by a task that is being stopped waits for the turn"
                     + " of that task, which waits for the thread: the check does not end.")
     public void stoppedWorkersStartAThreadTestor() throws Exception {
         assertTrue(stoppedWorkersPass("testor") > 0, "no worker was stopped");
