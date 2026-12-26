@@ -18,12 +18,10 @@ import org.objectweb.asm.Type;
  * <p>Two visitors enclose those that replace: {@link #before} notes the arguments, {@link #after} puts
  * back those of a method that is not rewritten. In between, an instruction must be passed on at once.
  *
- * <p>Limits. A lambda whose interface keeps a type that the replacement does not extend, such as
- * {@code AtomicInteger}, as a parameter is refused by the JDK when it is created. One whose interface
- * keeps {@code Thread} as a parameter casts it to {@code JmcThread}; a thread that JMC did not make
- * gives a {@code ClassCastException}. An interface of the program that declares a library interface's
- * method again counts as the method's interface; a call through the library's interface then ends
- * with an {@code AbstractMethodError}.
+ * <p>If the interface keeps a replaced type as a parameter, {@link JmcLibraryMethodVisitor} checks the
+ * objects that the lambda receives. An interface of the program that declares a library interface's
+ * method again counts as the method's interface; it has the library's one from {@link
+ * JmcLibraryMethodVisitor}.
  */
 final class JmcLambdaVisitor {
 

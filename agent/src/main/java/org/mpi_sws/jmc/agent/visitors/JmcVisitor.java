@@ -169,8 +169,11 @@ public class JmcVisitor {
         innermost = new JmcUnmodelledVisitor(innermost);
 
         JmcLambdaVisitor lambdas = new JmcLambdaVisitor(hierarchy);
+        JmcLibraryMethodVisitor library = new JmcLibraryMethodVisitor(hierarchy);
         ClassVisitor replacing =
-                lambdas.before(replaceLibraryClasses(lambdas.after(innermost)));
+                library.before(
+                        lambdas.before(
+                                replaceLibraryClasses(lambdas.after(library.after(innermost)))));
 
         ClassVisitor cv =
                 new JmcWaitNotifyVisitor(

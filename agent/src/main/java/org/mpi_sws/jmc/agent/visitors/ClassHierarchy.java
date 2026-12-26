@@ -60,6 +60,11 @@ final class ClassHierarchy {
 
     private final Map<String, Header> headers = new HashMap<>();
 
+    private final Map<String, Set<String>> methods = new HashMap<>();
+
+    /** The class being transformed. */
+    private final ClassReader transformed;
+
     /**
      * Creates the hierarchy for one transformation.
      *
@@ -74,6 +79,7 @@ final class ClassHierarchy {
             ClassLoader loader,
             Predicate<String> inScope,
             Function<String, Class<?>> loaded) {
+        this.transformed = transformed;
         this.loader = loader;
         this.inScope = inScope;
         this.loaded = loaded;
@@ -145,6 +151,56 @@ final class ClassHierarchy {
      * @return whether the method has other types after instrumentation, if it names replaced ones
      */
     boolean isRewritten(String type, String name, String descriptor) {
+        String declaring = declaring(type, name, descriptor);
+        return isInstrumented(declaring == null ? type : declaring);
+    }
+
+    /**
+     * Whether a method belongs to a class or interface that the agent does not instrument, so that it
+     * keeps its types.
+     *
+     * @param type the internal name of the class or interface of which it is called; the method can be
+     *     inherited
+     * @param name the name of the method
+     * @param descriptor its descriptor before instrumentation
+     * @return whether a class file outside the agent's scope declares it, and none in the scope before
+     */
+    boolean isOfLibrary(String type, String name, String descriptor) {
+        String declaring = declaring(type, name, descriptor);
+        return declaring != null && !isInstrumented(declaring);
+    }
+
+    /**
+     * Whether a class or interface that {@code type} extends or implements declares a method, and
+     * keeps its types.
+     *
+     * @param type the internal name of a class or interface; its own methods do not count
+     * @param name the name of the method
+     * @param descriptor its descriptor before instrumentation
+     * @return whether the method of {@code type} implements or overrides one with other types
+     */
+    boolean implementsLibrary(String type, String name, String descriptor) {
+        Set<String> seen = new HashSet<>();
+        Deque<String> open = new ArrayDeque<>(parents(type));
+        while (!open.isEmpty()) {
+            String t = open.remove();
+            if (seen.add(t)) {
+                if (declares(t, name, descriptor) && !isInstrumented(t)) {
+                    return true;
+                }
+                open.addAll(parents(t));
+            }
+        }
+        return false;
+    }
+
+    /** Whether values of the replacement can be used as values of the replaced type. */
+    boolean extendsReplaced(String replacement, String replaced) {
+        return isAssignable(replaced, replacement);
+    }
+
+    /** The class or interface that declares a method that {@code type} has, or null if none is found. */
+    private String declaring(String type, String name, String descriptor) {
         Set<String> seen = new HashSet<>();
         Deque<String> open = new ArrayDeque<>();
         open.add(type);
@@ -152,39 +208,60 @@ final class ClassHierarchy {
             String t = open.remove();
             if (seen.add(t)) {
                 if (declares(t, name, descriptor)) {
-                    return isInstrumented(t);
+                    return t;
                 }
-                open.addAll(Arrays.asList(header(t).interfaces));
+                if (!name.equals("<init>")) {
+                    open.addAll(parents(t));
+                }
             }
         }
-        return isInstrumented(type);
+        return null;
+    }
+
+    private List<String> parents(String type) {
+        Header h = header(type);
+        List<String> parents = new ArrayList<>();
+        if (h.superName != null) {
+            parents.add(h.superName);
+        }
+        parents.addAll(Arrays.asList(h.interfaces));
+        return parents;
     }
 
     /** Whether the class file has the method; a loaded class can show it with other types. */
     private boolean declares(String type, String name, String descriptor) {
-        ClassReader reader = reader(type);
-        if (reader == null) {
-            return false;
+        return methods.computeIfAbsent(type, this::readMethods).contains(name + descriptor);
+    }
+
+    /** The names and descriptors of the methods that others can call or override. */
+    private Set<String> readMethods(String type) {
+        Set<String> found = new HashSet<>();
+        ClassReader reader = type.equals(transformed.getClassName()) ? transformed : reader(type);
+        if (reader != null) {
+            reader.accept(
+                    new ClassVisitor(Opcodes.ASM9) {
+                        @Override
+                        public MethodVisitor visitMethod(
+                                int access,
+                                String name,
+                                String descriptor,
+                                String signature,
+                                String[] exceptions) {
+                            if ((access & Opcodes.ACC_PRIVATE) == 0) {
+                                found.add(name + descriptor);
+                            }
+                            return null;
+                        }
+                    },
+                    ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
         }
-        boolean[] found = new boolean[1];
-        reader.accept(
-                new ClassVisitor(Opcodes.ASM9) {
-                    @Override
-                    public MethodVisitor visitMethod(
-                            int access,
-                            String method,
-                            String desc,
-                            String signature,
-                            String[] exceptions) {
-                        found[0] |= method.equals(name) && desc.equals(descriptor);
-                        return null;
-                    }
-                },
-                ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
-        return found[0];
+        return found;
     }
 
     private boolean isInstrumented(String type) {
+        if (type.equals(transformed.getClassName())) {
+            return true;
+        }
         if (!inScope.test(type.replace('/', '.'))) {
             return false;
         }

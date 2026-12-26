@@ -1,6 +1,8 @@
 package org.mpi_sws.jmc.uninstrumented;
 
+import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 
 /** A library outside the packages that the agent instruments: its methods keep the JDK's types. */
 public final class Library {
@@ -38,13 +40,57 @@ public final class Library {
         return m.make(r);
     }
 
+    /** Calls a factory as the JDK's pools do. */
+    public static Object newThread(ThreadFactory factory, Runnable r) {
+        return factory.newThread(r);
+    }
+
+    /** Makes threads of the JDK's own class. */
+    public static ThreadFactory plainFactory() {
+        return r -> new Thread(r, "plain");
+    }
+
     public static String of(TakesThread f, Object thread) {
         return f.of((Thread) thread);
+    }
+
+    /** Calls a lambda whose method takes an Object. */
+    @SuppressWarnings("unchecked")
+    public static void accept(Consumer<?> consumer, Object value) {
+        ((Consumer<Object>) consumer).accept(value);
+    }
+
+    /** Passes an object of the JDK's own class. */
+    public static int passAtomic(TakesAtomic f) {
+        return f.of(new AtomicInteger(1));
     }
 
     /** Calls a handler as the JVM does. */
     public static void handle(Thread.UncaughtExceptionHandler handler, Object thread) {
         handler.uncaughtException((Thread) thread, new Error());
+    }
+
+    /** A class to extend; {@code start} calls the method that a subclass can override. */
+    public abstract static class Worker {
+        protected Thread create(Runnable r, long unused, Thread parent) {
+            return new Thread(r, "library");
+        }
+
+        public final Object start(Runnable r, Object parent) {
+            return create(r, 1L, (Thread) parent);
+        }
+
+        public static String nameOf(Thread t) {
+            return t.getName();
+        }
+
+        public static int count(Thread... threads) {
+            return threads.length;
+        }
+
+        public static int valueOf(AtomicInteger i) {
+            return i.get();
+        }
     }
 
     /** A thread of the JDK's own class. */

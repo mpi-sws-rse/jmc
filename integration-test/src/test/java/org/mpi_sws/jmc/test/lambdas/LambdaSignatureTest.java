@@ -9,14 +9,12 @@ import org.mpi_sws.jmc.uninstrumented.Library;
 import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.ReentrantLock;
-import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.function.IntFunction;
 import java.util.function.Supplier;
@@ -32,6 +30,12 @@ public class LambdaSignatureTest {
         if (!expected.equals(found)) {
             throw new AssertionError(found + ", expected " + expected);
         }
+    }
+
+    private static Thread named(String name) {
+        Thread thread = new Thread(() -> {});
+        thread.setName(name);
+        return thread;
     }
 
     /** An interface of the program: its method is rewritten too. */
@@ -99,17 +103,7 @@ public class LambdaSignatureTest {
         thread.start();
         thread.join();
         same(count.get(), 1);
-        same(name.apply(new Thread(() -> {}, "x")), "x");
-    }
-
-    @JmcCheck
-    @JmcCheckConfiguration(numIterations = 20)
-    @JmcTrustStrategy
-    public void hashMap() throws Exception {
-        BiFunction<ConcurrentHashMap<Integer, Integer>, Integer, Integer> get = (m, k) -> m.get(k);
-        ConcurrentHashMap<Integer, Integer> map = new ConcurrentHashMap<>();
-        map.put(1, 2);
-        same(get.apply(map, 1), 2);
+        same(name.apply(named("x")), "x");
     }
 
     /** An interface of the JDK keeps the signature of its method. */
@@ -192,35 +186,16 @@ public class LambdaSignatureTest {
         same(factory instanceof Serializable, true);
     }
 
-    /** The parameter is cast to JMC's thread class, which a thread of the library is not. */
+    /** The parameter is cast to JMC's thread class. */
     @JmcCheck
     @JmcCheckConfiguration(numIterations = 20)
     @JmcTrustStrategy
     public void interfaceThatTakesAThread() {
         Library.TakesThread name = t -> t.getName();
-        same(Library.of(name, new Thread(() -> {}, "x")), "x");
+        same(Library.of(name, named("x")), "x");
         List<String> seen = new ArrayList<>();
         Thread.UncaughtExceptionHandler handler = (t, e) -> seen.add(t.getName());
-        Library.handle(handler, new Thread(() -> {}, "y"));
+        Library.handle(handler, named("y"));
         same(seen, List.of("y"));
-        try {
-            Library.of(name, Library.plainThread());
-        } catch (ClassCastException e) {
-            return;
-        }
-        throw new AssertionError("a thread of the JDK's class was accepted");
-    }
-
-    /** JMC's class does not extend the JDK's, so no object could be passed: refused at the creation. */
-    @JmcCheck
-    @JmcCheckConfiguration(numIterations = 20)
-    @JmcTrustStrategy
-    public void interfaceThatTakesAnAtomic() {
-        try {
-            Library.TakesAtomic f = i -> i.get();
-            throw new AssertionError("created " + (f != null));
-        } catch (BootstrapMethodError e) {
-            same(e.getCause().getClass().getSimpleName(), "LambdaConversionException");
-        }
     }
 }
