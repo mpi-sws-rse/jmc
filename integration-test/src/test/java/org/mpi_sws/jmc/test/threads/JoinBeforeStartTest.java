@@ -85,6 +85,12 @@ public class JoinBeforeStartTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"random", "pct"})
+    void threadRunByAPool(String strategy) throws Exception {
+        assertEquals(Set.of(0, 1), results(strategy, JoinBeforeStartProgram::threadRunByAPool));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct"})
     void tasksOfAPoolAreWaitedFor(String strategy) throws Exception {
         assertEquals(Set.of(11), results(strategy, JoinBeforeStartProgram::inAPool));
     }
