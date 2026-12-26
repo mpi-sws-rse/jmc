@@ -44,6 +44,15 @@ public class EventFactory {
                 event.setAttribute("thread_start", true);
                 Long startedBy = runtimeEvent.getParam("startedBy");
                 event.setAttribute("started_by", startedBy - 1);
+                // The id the runtime gave the task in the execution that adds this start.
+                Long runtimeTask = runtimeEvent.getParam("runtimeTask");
+                event.setAttribute(
+                        "runtime_task",
+                        runtimeTask == null ? runtimeEvent.getTaskId() : runtimeTask);
+                if (Boolean.FALSE.equals(runtimeEvent.getParam("starterWaits"))) {
+                    // The starting task went on without waiting for this start.
+                    event.setAttribute("starter_waits", false);
+                }
                 return List.of(event);
             }
             case WRITE_EVENT -> {
