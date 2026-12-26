@@ -38,7 +38,7 @@ dependencies {
     implementation("org.apache.logging.log4j:log4j-api:2.25.5")
     implementation("org.apache.logging.log4j:log4j-core:2.25.5")
     implementation("org.junit.platform:junit-platform-engine:1.11.3")
-    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+    testImplementation("org.junit.platform:junit-platform-launcher:1.13.4")
     implementation(project(":core"))
     implementation("com.google.guava:guava:33.7.2-jre")
     testImplementation("org.junit.jupiter:junit-jupiter:5.7.1")
@@ -105,5 +105,29 @@ tasks.register<Test>("testSyncPointsOnly") {
         events("passed", "failed", "skipped")
         showStandardStreams = true
         exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+    }
+}
+
+// The list of the tests as JUnit finds them, and the record of the tests that ran: see test-tools.
+sourceSets.test {
+    java.srcDir(rootDir.resolve("test-tools/java"))
+    resources.srcDir(rootDir.resolve("test-tools/resources"))
+}
+
+tasks.register<JavaExec>("listTests") {
+    description = "Writes the test methods that JUnit finds to build/test-list.tsv, with their state."
+    group = "verification"
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass = "org.mpi_sws.jmctests.ListTests"
+    args(layout.buildDirectory.file("test-list.tsv").get().asFile.path)
+    args(sourceSets.test.get().output.classesDirs.files.map { it.path })
+    outputs.upToDateWhen { false }
+}
+
+// scripts/integration-tests.sh sets this variable. It keeps the output of each run in a file, which then has what a
+// test had printed also if the test is killed.
+tasks.withType<Test>().configureEach {
+    if (System.getenv("JMC_TESTS_RUN") != null) {
+        testLogging.showStandardStreams = true
     }
 }
