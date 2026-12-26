@@ -21,6 +21,7 @@ class ModelledClassesTest {
     private static final List<String> REPLACEMENTS =
             List.of(
                     "JmcReentrantLock",
+                    "JmcCondition",
                     "JmcReentrantReadWriteLock",
                     "JmcReentrantReadWriteLock$ReadLock",
                     "JmcReentrantReadWriteLock$WriteLock",
@@ -93,6 +94,7 @@ class ModelledClassesTest {
         for (String type :
                 List.of(
                         C + "locks/Lock",
+                        C + "locks/Condition",
                         C + "locks/ReadWriteLock",
                         C + "ConcurrentMap",
                         C + "ConcurrentNavigableMap")) {

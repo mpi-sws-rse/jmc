@@ -82,20 +82,30 @@ final class ModelledClasses {
      * one interface, each has to model or refuse by itself what the one named here declares.
      */
     private static final Map<String, String> IMPLEMENTED =
-            Map.of(
-                    CONCURRENT + "Executor", REPLACEMENTS + "JmcExecutorService",
-                    CONCURRENT + "ExecutorService", REPLACEMENTS + "JmcExecutorService",
-                    CONCURRENT + "ScheduledExecutorService",
-                            REPLACEMENTS + "JmcScheduledExecutorService",
-                    CONCURRENT + "Future", REPLACEMENTS + "JmcFuture",
-                    CONCURRENT + "ScheduledFuture", REPLACEMENTS + "JmcScheduledFuture",
-                    CONCURRENT + "CompletionStage", REPLACEMENTS + "JmcCompletableFuture",
-                    CONCURRENT + "ConcurrentMap", REPLACEMENTS + "JmcConcurrentSkipListMap",
-                    CONCURRENT + "ConcurrentNavigableMap",
-                            REPLACEMENTS + "JmcConcurrentSkipListMap",
-                    CONCURRENT + "locks/ReadWriteLock", REPLACEMENTS + "JmcReentrantReadWriteLock",
-                    CONCURRENT + "locks/Lock",
-                            REPLACEMENTS + "JmcReentrantReadWriteLock$ReadLock");
+            Map.ofEntries(
+                    Map.entry(CONCURRENT + "Executor", REPLACEMENTS + "JmcExecutorService"),
+                    Map.entry(CONCURRENT + "ExecutorService", REPLACEMENTS + "JmcExecutorService"),
+                    Map.entry(
+                            CONCURRENT + "ScheduledExecutorService",
+                            REPLACEMENTS + "JmcScheduledExecutorService"),
+                    Map.entry(CONCURRENT + "Future", REPLACEMENTS + "JmcFuture"),
+                    Map.entry(CONCURRENT + "ScheduledFuture", REPLACEMENTS + "JmcScheduledFuture"),
+                    Map.entry(
+                            CONCURRENT + "CompletionStage",
+                            REPLACEMENTS + "JmcCompletableFuture"),
+                    Map.entry(
+                            CONCURRENT + "ConcurrentMap",
+                            REPLACEMENTS + "JmcConcurrentSkipListMap"),
+                    Map.entry(
+                            CONCURRENT + "ConcurrentNavigableMap",
+                            REPLACEMENTS + "JmcConcurrentSkipListMap"),
+                    Map.entry(
+                            CONCURRENT + "locks/ReadWriteLock",
+                            REPLACEMENTS + "JmcReentrantReadWriteLock"),
+                    Map.entry(
+                            CONCURRENT + "locks/Lock",
+                            REPLACEMENTS + "JmcReentrantReadWriteLock$ReadLock"),
+                    Map.entry(CONCURRENT + "locks/Condition", REPLACEMENTS + "JmcCondition"));
 
     private static final String TIMED_LOCK = "tryLock(JLjava/util/concurrent/TimeUnit;)Z";
 

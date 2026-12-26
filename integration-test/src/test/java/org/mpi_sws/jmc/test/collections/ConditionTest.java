@@ -1,0 +1,353 @@
+package org.mpi_sws.jmc.test.collections;
+
+import org.mpi_sws.jmc.annotations.JmcCheck;
+import org.mpi_sws.jmc.annotations.JmcCheckConfiguration;
+import org.mpi_sws.jmc.annotations.JmcExpectAssertionFailure;
+import org.mpi_sws.jmc.annotations.JmcExpectExecutions;
+import org.mpi_sws.jmc.annotations.strategies.JmcTrustStrategy;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.locks.Condition;
+import java.util.concurrent.locks.Lock;
+import java.util.concurrent.locks.ReentrantLock;
+
+/** Conditions of a ReentrantLock. */
+public class ConditionTest {
+
+    private static class Check {
+        static void that(boolean condition) {
+            assert condition;
+        }
+    }
+
+    private interface Body {
+        void run() throws InterruptedException;
+    }
+
+    private static Thread start(Body body) {
+        Thread thread =
+                new Thread(
+                        () -> {
+                            try {
+                                body.run();
+                            } catch (InterruptedException e) {
+                                throw new IllegalStateException(e);
+                            }
+                        });
+        thread.start();
+        return thread;
+    }
+
+    /** The buffer of the documentation of Condition, for one item. */
+    private static class Buffer {
+        private final Lock lock = new ReentrantLock();
+        private final Condition notFull = lock.newCondition();
+        private final Condition notEmpty = lock.newCondition();
+        private int item;
+
+        void put(int x) throws InterruptedException {
+            lock.lock();
+            try {
+                while (item != 0) {
+                    notFull.await();
+                }
+                item = x;
+                notEmpty.signal();
+            } finally {
+                lock.unlock();
+            }
+        }
+
+        int take() throws InterruptedException {
+            lock.lock();
+            try {
+                while (item == 0) {
+                    notEmpty.await();
+                }
+                int x = item;
+                item = 0;
+                notFull.signal();
+                return x;
+            } finally {
+                lock.unlock();
+            }
+        }
+    }
+
+    /** Two threads put, two take: every item arrives once, and all threads end. */
+    private static void buffer() throws InterruptedException {
+        Buffer buffer = new Buffer();
+        int[] taken = new int[2];
+        Thread[] threads = {
+            start(() -> buffer.put(1)),
+            start(() -> buffer.put(2)),
+            start(() -> taken[0] = buffer.take()),
+            start(() -> taken[1] = buffer.take())
+        };
+        for (Thread thread : threads) {
+            thread.join();
+        }
+        Check.that(taken[0] + taken[1] == 3 && taken[0] * taken[1] == 2);
+    }
+
+    @JmcCheck
+    @JmcCheckConfiguration(strategy = "random", numIterations = 500, seed = 1)
+    public void bufferRandom() throws InterruptedException {
+        buffer();
+    }
+
+    @JmcCheck
+    @JmcCheckConfiguration(strategy = "pct", numIterations = 500, seed = 1)
+    public void bufferPct() throws InterruptedException {
+        buffer();
+    }
+
+    /**
+     * Two items are added one by one. One thread takes an item if there is one, the other waits for
+     * one. The first can take the item between the signal and the return of the wait, so the second
+     * has to look again.
+     */
+    private static void takeAfterWait(boolean lookAgain) throws InterruptedException {
+        Lock lock = new ReentrantLock();
+        Condition added = lock.newCondition();
+        int[] items = new int[1];
+        boolean[] found = new boolean[1];
+        Thread adding =
+                start(
+                        () -> {
+                            for (int i = 0; i < 2; i++) {
+                                lock.lock();
+                                items[0]++;
+                                added.signal();
+                                lock.unlock();
+                            }
+                        });
+        Thread trying =
+                start(
+                        () -> {
+                            lock.lock();
+                            if (items[0] > 0) {
+                                items[0]--;
+                            }
+                            lock.unlock();
+                        });
+        Thread waiting =
+                start(
+                        () -> {
+                            lock.lock();
+                            if (lookAgain) {
+                                while (items[0] == 0) {
+                                    added.await();
+                                }
+                            } else if (items[0] == 0) {
+                                added.await();
+                            }
+                            found[0] = items[0] > 0;
+                            lock.unlock();
+                        });
+        adding.join();
+        trying.join();
+        waiting.join();
+        Check.that(found[0]);
+    }
+
+    @JmcCheck
+    @JmcCheckConfiguration(strategy = "random", numIterations = 2000, seed = 1)
+    @JmcExpectAssertionFailure
+    public void waitWithoutLookingAgainRandom() throws InterruptedException {
+        takeAfterWait(false);
+    }
+
+    @JmcCheck
+    @JmcCheckConfiguration(strategy = "pct", numIterations = 2000, seed = 1)
+    @JmcExpectAssertionFailure
+    public void waitWithoutLookingAgainPct() throws InterruptedException {
+        takeAfterWait(false);
+    }
+
+    @JmcCheck
+    @JmcCheckConfiguration(strategy = "random", numIterations = 2000, seed = 1)
+    public void waitAndLookAgainRandom() throws InterruptedException {
+        takeAfterWait(true);
+    }
+
+    /** A signal wakes the thread that has waited longest, and no other. */
+    @JmcCheck
+    @JmcCheckConfiguration(strategy = "random", numIterations = 500, seed = 1)
+    public void firstComeFirstWoken() throws InterruptedException {
+        ReentrantLock lock = new ReentrantLock();
+        Condition go = lock.newCondition();
+        Condition changed = lock.newCondition();
+        List<Integer> arrived = new ArrayList<>();
+        List<Integer> woken = new ArrayList<>();
+        Thread[] threads = new Thread[2];
+        for (int i = 0; i < 2; i++) {
+            int id = i;
+            threads[i] =
+                    start(
+                            () -> {
+                                lock.lock();
+                                arrived.add(id);
+                                changed.signal();
+                                go.await();
+                                woken.add(id);
+                                changed.signal();
+                                lock.unlock();
+                            });
+        }
+        lock.lock();
+        while (arrived.size() < 2) {
+            changed.await();
+        }
+        Check.that(lock.hasWaiters(go) && lock.getWaitQueueLength(go) == 2);
+        go.signal();
+        Check.that(lock.getWaitQueueLength(go) == 1 && !lock.hasWaiters(changed));
+        while (woken.isEmpty()) {
+            changed.await();
+        }
+        Check.that(woken.equals(arrived.subList(0, 1)));
+        go.signal();
+        lock.unlock();
+        threads[0].join();
+        threads[1].join();
+        Check.that(woken.equals(arrived));
+    }
+
+    /** One call wakes all, also a wait that cannot be interrupted. */
+    @JmcCheck
+    @JmcCheckConfiguration(strategy = "random", numIterations = 500, seed = 1)
+    public void signalAllWakesAll() throws InterruptedException {
+        Lock lock = new ReentrantLock();
+        Condition opened = lock.newCondition();
+        boolean[] open = new boolean[1];
+        Thread a =
+                start(
+                        () -> {
+                            lock.lock();
+                            while (!open[0]) {
+                                opened.await();
+                            }
+                            lock.unlock();
+                        });
+        Thread b =
+                start(
+                        () -> {
+                            lock.lock();
+                            while (!open[0]) {
+                                opened.awaitUninterruptibly();
+                            }
+                            lock.unlock();
+                        });
+        lock.lock();
+        open[0] = true;
+        opened.signalAll();
+        lock.unlock();
+        a.join();
+        b.join();
+    }
+
+    private static boolean needsTheLock(Body body) throws InterruptedException {
+        try {
+            body.run();
+            return false;
+        } catch (IllegalMonitorStateException e) {
+            return true;
+        }
+    }
+
+    /** As in the JDK, only the holder of the lock can use its conditions. */
+    @JmcCheck
+    @JmcCheckConfiguration(strategy = "random", numIterations = 10, seed = 1)
+    public void onlyTheHolder() throws InterruptedException {
+        ReentrantLock lock = new ReentrantLock();
+        Condition condition = lock.newCondition();
+        Check.that(needsTheLock(condition::await));
+        Check.that(needsTheLock(condition::signal));
+        Check.that(needsTheLock(condition::signalAll));
+        Check.that(needsTheLock(() -> lock.hasWaiters(condition)));
+        lock.lock();
+        Thread other = start(() -> Check.that(needsTheLock(condition::signal)));
+        other.join();
+        lock.lock();
+        lock.unlock();
+        condition.signal();
+        boolean foreign = false;
+        try {
+            lock.hasWaiters(new ReentrantLock().newCondition());
+        } catch (IllegalArgumentException e) {
+            foreign = true;
+        }
+        Check.that(foreign);
+        lock.unlock();
+        Check.that(needsTheLock(condition::signal));
+    }
+
+    /** As the lock of a pool that is written with its own subclass. */
+    private static class OwnLock extends ReentrantLock {
+        OwnLock(boolean fair) {
+            super(fair);
+        }
+    }
+
+    /**
+     * Under trust a condition at which no thread waits: the two orders of the critical sections. The
+     * signals add no executions.
+     */
+    @JmcCheck
+    @JmcCheckConfiguration(numIterations = 1000)
+    @JmcTrustStrategy
+    @JmcExpectExecutions(2)
+    public void signalsWithoutWaiting() throws InterruptedException {
+        OwnLock lock = new OwnLock(true);
+        Condition condition = lock.newCondition();
+        int[] value = new int[1];
+        Body body =
+                () -> {
+                    lock.lockInterruptibly();
+                    try {
+                        value[0]++;
+                        condition.signal();
+                    } finally {
+                        lock.unlock();
+                    }
+                };
+        Thread a = start(body);
+        Thread b = start(body);
+        a.join();
+        b.join();
+        Check.that(value[0] == 2 && lock.isFair());
+    }
+
+    private static boolean interrupted(Body body) {
+        Thread.currentThread().interrupt();
+        try {
+            body.run();
+            return false;
+        } catch (InterruptedException e) {
+            return !Thread.currentThread().isInterrupted();
+        }
+    }
+
+    /** An interrupt before the call ends the call; the lock is not taken, or still held. */
+    @JmcCheck
+    @JmcCheckConfiguration(strategy = "random", numIterations = 10, seed = 1)
+    public void interruptedBefore() throws InterruptedException {
+        ReentrantLock lock = new ReentrantLock();
+        Condition condition = lock.newCondition();
+        boolean[] passed = new boolean[1];
+        Thread thread =
+                start(
+                        () -> {
+                            boolean lockEnds = interrupted(lock::lockInterruptibly);
+                            boolean notTaken = needsTheLock(condition::signal);
+                            lock.lock();
+                            boolean waitEnds = interrupted(condition::await);
+                            condition.signal();
+                            lock.unlock();
+                            passed[0] = lockEnds && notTaken && waitEnds;
+                        });
+        thread.join();
+        Check.that(passed[0]);
+    }
+}

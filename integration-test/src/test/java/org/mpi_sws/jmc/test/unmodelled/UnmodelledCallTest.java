@@ -377,8 +377,8 @@ public class UnmodelledCallTest {
                 "java.util.concurrent.locks.ReentrantLock.tryLock(long, TimeUnit)",
                 () -> new OwnLock().tryLock(1, TimeUnit.SECONDS));
         refused(
-                "java.util.concurrent.locks.ReentrantLock.newCondition()",
-                () -> new OwnLock().newCondition());
+                "java.util.concurrent.locks.ReentrantLock.hasQueuedThreads()",
+                () -> new OwnLock().hasQueuedThreads());
         refused(
                 "java.util.concurrent.locks.ReentrantLock.getQueuedThreads()",
                 () -> new OwnLock().queued());
@@ -479,8 +479,8 @@ public class UnmodelledCallTest {
                 "java.util.concurrent.atomic.AtomicInteger.lazySet(int)",
                 () -> new AtomicInteger(0).lazySet(1));
         refused(
-                "java.util.concurrent.locks.ReentrantLock.newCondition()",
-                () -> new ReentrantLock().newCondition());
+                "java.util.concurrent.locks.ReentrantLock.hasQueuedThreads()",
+                () -> new ReentrantLock().hasQueuedThreads());
         refused("new java.lang.Thread(Runnable, String)", () -> new Thread(() -> {}, "name"));
     }
 

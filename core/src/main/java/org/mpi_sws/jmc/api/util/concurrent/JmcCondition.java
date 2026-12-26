@@ -1,0 +1,166 @@
+package org.mpi_sws.jmc.api.util.concurrent;
+
+import org.mpi_sws.jmc.api.JmcObject;
+import org.mpi_sws.jmc.runtime.CheckLimits;
+import org.mpi_sws.jmc.runtime.JmcRefusal;
+import org.mpi_sws.jmc.runtime.JmcRuntime;
+import org.mpi_sws.jmc.strategies.SchedulingStrategy;
+import org.mpi_sws.jmc.strategies.must.MustStrategy;
+import org.mpi_sws.jmc.strategies.state.StateStrategy;
+import org.mpi_sws.jmc.strategies.trust.MeasureGraphCoverageStrategy;
+import org.mpi_sws.jmc.strategies.trust.TrustStrategy;
+
+import java.util.ArrayDeque;
+import java.util.Date;
+import java.util.Deque;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.Condition;
+
+/**
+ * A condition of a {@link JmcReentrantLock}. Replacement for the conditions of {@link
+ * java.util.concurrent.locks.ReentrantLock}.
+ *
+ * <p>Every waiting thread waits on a monitor of its own, as in this program, where {@code lock} is
+ * the lock of the condition:
+ *
+ * <pre>
+ *   await():  synchronized (mine) { waiting.addLast(mine); lock.unlock(); mine.wait(); }  lock.lock();
+ *   signal(): first = waiting.pollFirst();  synchronized (first) { first.notify(); }
+ * </pre>
+ *
+ * <p>The waiting thread enters its monitor before it gives the lock up, so no signal is lost. The
+ * queue needs no events of its own: it is read and written only by the holder of the lock, and the
+ * operations on the lock order these threads for the strategy.
+ *
+ * <p>As in the JDK, a signal wakes the thread that has waited longest. The documentation also allows
+ * a wait to end without a signal; the JDK's class does not do this, and neither does this one.
+ *
+ * <p>Not modelled, and ends the check: a wait with a time limit, a wait by a thread that holds the
+ * lock more than once, and a wait under a strategy that has no waiting. An interrupt does not end a
+ * wait; the report of the check names this limit.
+ */
+final class JmcCondition implements Condition {
+
+    private static final String NAME = "java.util.concurrent.locks.Condition.";
+
+    static final String INTERRUPT_LIMIT =
+            "An interrupt does not end the wait of a thread for a lock or at a condition;"
+                    + " behaviour that needs this is not covered.";
+
+    private final JmcReentrantLock lock;
+
+    /** The monitors of the waiting threads, the longest wait first; guarded by {@link #lock}. */
+    private final Deque<JmcReentrantLock> waiting = new ArrayDeque<>();
+
+    JmcCondition(JmcReentrantLock lock) {
+        this.lock = lock;
+    }
+
+    /** Whether this is a condition of the lock. */
+    boolean isOf(JmcReentrantLock other) {
+        return lock == other;
+    }
+
+    /** The number of waiting threads. The caller holds the lock. */
+    int waiters() {
+        return waiting.size();
+    }
+
+    @Override
+    public void await() throws InterruptedException {
+        refuseWithoutWaiting("await()");
+        CheckLimits.note(INTERRUPT_LIMIT);
+        if (Thread.interrupted()) {
+            throw new InterruptedException();
+        }
+        enqueueAndWait("await()");
+    }
+
+    @Override
+    public void awaitUninterruptibly() {
+        refuseWithoutWaiting("awaitUninterruptibly()");
+        try {
+            enqueueAndWait("awaitUninterruptibly()");
+        } catch (InterruptedException e) {
+            throw new IllegalStateException("the wait was cut off", e);
+        }
+    }
+
+    private void enqueueAndWait(String method) throws InterruptedException {
+        int holds = lock.holdsOfCaller();
+        if (holds == 0) {
+            throw new IllegalMonitorStateException();
+        }
+        if (holds > 1) {
+            throw refused(method + " by a thread that holds the lock more than once");
+        }
+        JmcReentrantLock mine = new JmcReentrantLock(new Object());
+        mine.lock();
+        waiting.addLast(mine);
+        lock.unlock();
+        JmcObject.waitOn(mine, 0);
+        mine.unlock();
+        lock.lock();
+    }
+
+    @Override
+    public void signal() {
+        checkHeld();
+        wakeFirst();
+    }
+
+    @Override
+    public void signalAll() {
+        checkHeld();
+        while (!waiting.isEmpty()) {
+            wakeFirst();
+        }
+    }
+
+    private void wakeFirst() {
+        JmcReentrantLock first = waiting.pollFirst();
+        if (first != null) {
+            first.lock();
+            JmcObject.notifyOn(first);
+            first.unlock();
+        }
+    }
+
+    private void checkHeld() {
+        if (lock.holdsOfCaller() == 0) {
+            throw new IllegalMonitorStateException();
+        }
+    }
+
+    @Override
+    public boolean await(long time, TimeUnit unit) {
+        throw refused("await(long, TimeUnit)");
+    }
+
+    @Override
+    public long awaitNanos(long nanosTimeout) {
+        throw refused("awaitNanos(long)");
+    }
+
+    @Override
+    public boolean awaitUntil(Date deadline) {
+        throw refused("awaitUntil(Date)");
+    }
+
+    /** These strategies drop the events of a wait, and the thread would go on without a signal. */
+    private static void refuseWithoutWaiting(String method) {
+        SchedulingStrategy strategy = JmcRuntime.strategy();
+        if (strategy == null
+                || strategy instanceof TrustStrategy
+                || strategy instanceof MeasureGraphCoverageStrategy
+                || strategy instanceof MustStrategy
+                || strategy instanceof StateStrategy) {
+            throw refused(method + " under this strategy; random, pct and jmt support it");
+        }
+    }
+
+    private static UnsupportedOperationException refused(String what) {
+        JmcRefusal.refuse(NAME + what);
+        return new UnsupportedOperationException(NAME + what);
+    }
+}

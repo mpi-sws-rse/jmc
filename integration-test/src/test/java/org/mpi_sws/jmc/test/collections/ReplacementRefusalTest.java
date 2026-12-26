@@ -14,11 +14,13 @@ import java.io.IOException;
 import java.io.ObjectOutputStream;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Date;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentSkipListMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
@@ -137,13 +139,6 @@ public class ReplacementRefusalTest {
         for (String strategy : List.of("trust", "random")) {
             refused(
                     strategy,
-                    name + "newCondition()",
-                    () -> {
-                        Lock lock = new ReentrantLock();
-                        lock.newCondition();
-                    });
-            refused(
-                    strategy,
                     name + "tryLock(long, TimeUnit)",
                     () -> {
                         Lock lock = new ReentrantLock();
@@ -153,18 +148,58 @@ public class ReplacementRefusalTest {
                             throw new IllegalStateException(e);
                         }
                     });
+        }
+    }
+
+    private interface Wait {
+        void at(Condition condition) throws InterruptedException;
+    }
+
+    /** Runs a wait by a thread that holds the lock. */
+    private static Runnable waiting(int holds, Wait wait) {
+        return () -> {
+            ReentrantLock lock = new ReentrantLock();
+            Condition condition = lock.newCondition();
+            for (int i = 0; i < holds; i++) {
+                lock.lock();
+            }
+            try {
+                wait.at(condition);
+            } catch (InterruptedException e) {
+                throw new IllegalStateException(e);
+            } finally {
+                for (int i = 0; i < holds; i++) {
+                    lock.unlock();
+                }
+            }
+        };
+    }
+
+    /** Waits that are not modelled, and all waits under a strategy without waiting. */
+    @Test
+    public void condition() {
+        String name = "java.util.concurrent.locks.Condition.";
+        for (String strategy : List.of("trust", "random")) {
+            refused(strategy, name + "awaitNanos(long)", waiting(1, c -> c.awaitNanos(1)));
             refused(
                     strategy,
-                    name + "lockInterruptibly()",
-                    () -> {
-                        Lock lock = new ReentrantLock();
-                        try {
-                            lock.lockInterruptibly();
-                        } catch (InterruptedException e) {
-                            throw new IllegalStateException(e);
-                        }
-                    });
+                    name + "await(long, TimeUnit)",
+                    waiting(1, c -> c.await(1, TimeUnit.SECONDS)));
+            refused(
+                    strategy,
+                    name + "awaitUntil(Date)",
+                    waiting(1, c -> c.awaitUntil(new Date(0))));
         }
+        String without = " under this strategy; random, pct and jmt support it";
+        refused("trust", name + "await()" + without, waiting(1, Condition::await));
+        refused(
+                "trust",
+                name + "awaitUninterruptibly()" + without,
+                waiting(1, Condition::awaitUninterruptibly));
+        refused(
+                "random",
+                name + "await() by a thread that holds the lock more than once",
+                waiting(2, Condition::await));
     }
 
     @Test
