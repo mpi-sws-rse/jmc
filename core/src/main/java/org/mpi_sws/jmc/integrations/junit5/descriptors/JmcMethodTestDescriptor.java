@@ -11,8 +11,10 @@ import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 import org.mpi_sws.jmc.integrations.junit5.engine.JmcTestExecutor;
 import org.mpi_sws.jmc.util.ExceptionUtil;
 
+import java.lang.reflect.Constructor;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 import java.time.Duration;
 
 /**
@@ -122,18 +124,60 @@ public class JmcMethodTestDescriptor extends AbstractTestDescriptor
      */
     public void execute() throws JmcCheckerException {
         LOGGER.debug("JmcMethodTestDescriptor execute() called");
-        Object methodInstance;
+        // Only the constructor is resolved here. For an instance test method the instance itself is
+        // created by the target inside every iteration (see JmcTestExecutor), so no iteration gets
+        // the object of a previous one, and the constructor runs under the JMC runtime. Objects
+        // that a field shares with the rest of the JVM are not reset by this.
+        Constructor<?> testConstructor;
         try {
-            methodInstance = testMethod.getDeclaringClass().getDeclaredConstructor().newInstance();
+            Class<?> testClass = testMethod.getDeclaringClass();
+            if (Modifier.isAbstract(testClass.getModifiers())) {
+                throw new InstantiationException(testClass.getName() + " is abstract");
+            }
+            testConstructor = testClass.getDeclaredConstructor();
+            // Same access rule as the former eager newInstance(): an inaccessible constructor is
+            // a configuration error reported here, not a failure inside an iteration.
+            if (!testConstructor.canAccess(null)) {
+                throw new IllegalAccessException(
+                        "Constructor of " + testClass.getName() + " is not accessible");
+            }
+            // Initialize the test class here, before the run, as the former eager newInstance()
+            // did. Otherwise its static initializer would run inside iteration 0, where an Error it
+            // throws escapes the per-iteration target unwrapped. An initialization failure
+            // propagates from here unchanged, as before.
+            Class.forName(testClass.getName(), true, testClass.getClassLoader());
+        } catch (ClassNotFoundException e) {
+            throw new JmcCheckerException("Error creating instance of test class", e);
         } catch (NoSuchMethodException
                  | InstantiationException
                  | IllegalAccessException
-                 | InvocationTargetException e) {
+                 | RuntimeException e) {
             LOGGER.error(
                     "Error creating instance of test class: {}",
                     testMethod.getDeclaringClass().getName(),
                     e);
             throw new JmcCheckerException("Error creating instance of test class", e);
+        }
+        JmcTestExecutor.InstanceSource instanceSource;
+        if (Modifier.isStatic(testMethod.getModifiers())) {
+            // A static test method has no receiver, so there is no per-iteration instance state to
+            // reset. Keep the former behaviour exactly: one instance, created eagerly before the
+            // run, with the former error handling.
+            Object onceOnlyInstance;
+            try {
+                onceOnlyInstance = testConstructor.newInstance();
+            } catch (InstantiationException
+                     | IllegalAccessException
+                     | InvocationTargetException e) {
+                LOGGER.error(
+                        "Error creating instance of test class: {}",
+                        testMethod.getDeclaringClass().getName(),
+                        e);
+                throw new JmcCheckerException("Error creating instance of test class", e);
+            }
+            instanceSource = () -> onceOnlyInstance;
+        } else {
+            instanceSource = testConstructor::newInstance;
         }
         testMethod.setAccessible(true);
 
@@ -172,10 +216,10 @@ public class JmcMethodTestDescriptor extends AbstractTestDescriptor
         try {
             JmcCheckerConfiguration config = configBuilder.build();
             if (isReplayTest) {
-                JmcTestExecutor.executeReplay(testMethod, methodInstance, config);
+                JmcTestExecutor.executeReplayWithInstanceSource(testMethod, instanceSource, config);
             } else {
                 JmcModelCheckerReport report =
-                        JmcTestExecutor.execute(testMethod, methodInstance, config);
+                        JmcTestExecutor.executeWithInstanceSource(testMethod, instanceSource, config);
                 if (testMethod.getAnnotation(JmcExpectExecutions.class) != null) {
                     JmcExpectExecutions expectExecutions =
                             testMethod.getAnnotation(JmcExpectExecutions.class);
