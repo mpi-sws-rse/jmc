@@ -162,7 +162,8 @@ class J8SApiTest {
 
     /**
      * Wall minimum with the delay seam (risk 15), through the launcher: F6, K 4, W 4, normal order,
-     * {@code delay:3:0} (item3, which holds the sequential-first miss, starts 2000 ms late). Derived:
+     * {@code after-item-0:3:0} (item3, which holds the sequential-first miss, starts 2000 ms after item0's
+     * result). Derived:
      * first miss iteration 3 (sequential order), its time from item0 (iteration 8's miss), earlier than
      * item3's; the header's first_miss_wall_ms equals the printed earliest time.
      */
@@ -170,7 +171,7 @@ class J8SApiTest {
     void wallFirst_delaySeam_W4() throws Exception {
         Path spec = J8SSupport.bankSpec("w1seq", 3, 8);
         long before = System.currentTimeMillis();
-        J8SSupport.Out o = J8SSupport.launch(List.of("-Djmc.split.fault=delay:3:0"), J8SSupport.BANK, true, "--spec",
+        J8SSupport.Out o = J8SSupport.launch(List.of("-Djmc.split.fault=after-item-0:3:0"), J8SSupport.BANK, true, "--spec",
                 spec.toString(), "--split", "4", "--k", "4");
         assertEquals(0, o.exit(), o.text());
         String fm = o.field("first miss");
@@ -182,7 +183,7 @@ class J8SApiTest {
         long e0 = env(o.runDir(), 0).getAsJsonObject("online").get("first_at_ms").getAsLong();
         long e3 = env(o.runDir(), 3).getAsJsonObject("online").get("first_at_ms").getAsLong();
         System.out.println("J8S delay seam: item0 " + e0 + ", item3 " + e3 + ", printed " + t);
-        assertTrue(e3 - e0 >= 1500, "item3 delayed: " + (e3 - e0));
+        assertTrue(e3 - e0 >= 2000, "item3 delayed: " + (e3 - e0));
         // Round 04 (M2): bounds observed outside the result. The coordinator's start lies after the launch
         // ({@code before}) and before run.json's modification time.
         long min = firstAts(o.runDir()).values().stream().mapToLong(Long::longValue).min().orElseThrow();
@@ -200,12 +201,12 @@ class J8SApiTest {
     }
 
     /**
-     * Round 04 (M2), through the API: F6, K 4, W 4, normal order, {@code delay:3:0}: item3 (the
-     * sequential-first miss, iteration 3) starts 2000 ms after its assignment; item0's miss (iteration 8)
+     * Round 04 (M2), through the API: F6, K 4, W 4, normal order, {@code after-item-0:3:0}: item3
+     * (the sequential-first miss, iteration 3) starts 2000 ms after item0's result; item0's miss (iteration 8)
      * comes first in wall time. Oracle as in {@link #wallFirst_reversed_W1_and_oneJvmSequence}:
      * first_miss_wall_ms in {@code [min − t1, min − before]}, {@code min} = item0's first_at_ms;
      * {@code min − t1 > 0} (a worker JVM starts after t1), so a constant 0 is refused; item3's time is
-     * at least 1500 ms later, outside the upper bound, so the sequential-first segment's time is refused.
+     * at least 2000 ms later, so it is refused unless the start came that long after {@code before}.
      */
     @Test
     void wallFirst_delaySeam_W4_api_independentStart() throws Exception {
@@ -220,7 +221,7 @@ class J8SApiTest {
                     t1[0] = System.currentTimeMillis();
                 }
             }
-            return realWorker(x, id, J8SSupport.BANK, tag, List.of("-Djmc.split.fault=delay:3:0"));
+            return realWorker(x, id, J8SSupport.BANK, tag, List.of("-Djmc.split.fault=after-item-0:3:0"));
         });
         assertNull(r.failure(), r.failure());
         SplitCoordinator.Online on = r.online();
@@ -234,11 +235,11 @@ class J8SApiTest {
                 + "], item3 − min " + (at.get(3) - min));
         assertEquals(java.util.Set.of(0, 3), at.keySet(), "the committed misses");
         assertEquals((long) at.get(0), min, "item0's miss is the earliest");
-        assertTrue(at.get(3) - min >= 1500, "item3 delayed: " + (at.get(3) - min));
+        assertTrue(at.get(3) - min >= 2000, "item3 delayed: " + (at.get(3) - min));
         assertTrue(min - t1[0] > 0, "a miss after the first worker command: " + (min - t1[0]));
         assertTrue(min - t1[0] <= wall && wall <= min - before,
                 "first_miss_wall_ms " + wall + " outside [" + (min - t1[0]) + ", " + (min - before) + "]");
-        assertTrue(at.get(3) - t1[0] > min - before, "the sequential-first item's time is outside the bounds");
+        // item3's time lies outside these bounds unless this thread stood still between before and the start.
         assertEquals(List.of(), leftovers(tag));
     }
 

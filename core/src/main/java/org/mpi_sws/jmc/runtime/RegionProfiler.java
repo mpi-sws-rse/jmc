@@ -16,6 +16,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.LongAdder;
+import java.util.concurrent.locks.LockSupport;
 
 /**
  * Wall-clock region timers and event counters of one model-checking run, for profiling where the
@@ -592,6 +593,13 @@ public final class RegionProfiler {
     private static final LongAdder OFFPATH_ENABLES = ON ? new LongAdder() : null;
     /** Futures completed by threads off the progress path (their marks are kept, not counted). */
     private static final LongAdder OFFPATH_COMPLETIONS = ON ? new LongAdder() : null;
+    /**
+     * Futures that the resets of this run completed, less the waits on them that have been counted.
+     * Every run has its own object, so that a late thread of an earlier run does not change it.
+     */
+    private static volatile AtomicLong resetUncounted = ON ? new AtomicLong() : null;
+    /** How long the end of a run waits for the threads that a reset woke. */
+    private static final long LAST_WAITS_NANOS = 2_000_000_000L;
 
     static {
         if (ON) {
@@ -1830,6 +1838,7 @@ public final class RegionProfiler {
                 }
             } else if (cause == CAUSE_RESET) {
                 s.add(Counter.RESET_RELEASES.ordinal(), 1);
+                resetUncounted.incrementAndGet();
             } else {
                 s.add(Counter.TERMINATE_RELEASES.ordinal(), 1);
             }
@@ -1890,11 +1899,14 @@ public final class RegionProfiler {
             }
             long now = System.nanoTime();
             boolean done = future.isDone();
+            // Read before the mark is taken: the next run clears the marks before it changes this.
+            AtomicLong uncounted = resetUncounted;
             Long mark = done ? MARKS.remove(future) : null;
             boolean reset = HANDOFF.waitEnded(s, mark, done, done && future.isCompletedExceptionally(), now);
             s.waitOpen = false;
             if (reset) {
                 goOffPath(s, now, true);
+                uncounted.decrementAndGet();
             }
         } catch (RuntimeException e) {
             failed(e);
@@ -2236,6 +2248,7 @@ public final class RegionProfiler {
             OFFPATH_NS.reset();
             OFFPATH_ENABLES.reset();
             OFFPATH_COMPLETIONS.reset();
+            resetUncounted = new AtomicLong();
             offpathCut = 0;
             beginNanos = System.nanoTime();
             ThreadState s = state();
@@ -2273,6 +2286,19 @@ public final class RegionProfiler {
     }
 
     /**
+     * Waits until the threads that a reset woke have counted the end of their wait; those of the
+     * last reset do it while the run ends, and the block would miss it. Not for ever: a completed
+     * future need not have a waiter.
+     *
+     * @param start the clock value at the end of the run
+     */
+    private static void awaitLastWaits(long start) {
+        while (resetUncounted.get() > 0 && System.nanoTime() - start < LAST_WAITS_NANOS) {
+            LockSupport.parkNanos(100_000L);
+        }
+    }
+
+    /**
      * Ends a run: stops the current thread's clock, adds up all states and prints the result block
      * to standard output and to a file ({@value #OUT_PROPERTY}, else {@code
      * <reportDir>/jmc-regions.tsv}). Never throws: a failure while the block is built is a row of
@@ -2288,9 +2314,17 @@ public final class RegionProfiler {
         List<String> lines = new ArrayList<>();
         lines.add("# jmc-regions begin");
         lines.add("# columns: kind, name, value of the whole run, value after iteration 0 (the cut)");
+        long now = System.nanoTime();
+        long[] offpathEnd = new long[1];
+        long[][] jvmEnd = new long[1][];
         guarded(lines, () -> {
-            long now = System.nanoTime();
+            // before the wait below, which is not part of the run
             state().stop(now);
+            offpathEnd[0] = OFFPATH_NS.sum();
+            jvmEnd[0] = jvmTotals();
+        });
+        guarded(lines, () -> {
+            awaitLastWaits(now);
             long[][] t = POOL.totals();
             long cutAt = cutNanos != 0 ? cutNanos : beginNanos;
             long pending = START.parent != null ? 1 : 0;
@@ -2311,7 +2345,7 @@ public final class RegionProfiler {
             }
         });
         guarded(lines, () -> {
-            long off = OFFPATH_NS.sum();
+            long off = offpathEnd[0];
             lines.add(row("meta", "offpath_ns", off, off - offpathCut));
             long[] left = new long[6];
             for (Long m : MARKS.values()) {
@@ -2351,11 +2385,10 @@ public final class RegionProfiler {
             lines.add(row("meta", "sites_open", sites, sites));
         });
         guarded(lines, () -> {
-            long[] jvmEnd = jvmTotals();
             String[] jvmNames = {"jvm_allocated_bytes", "jvm_gc_count", "jvm_gc_ms"};
             long[] jc = jvmCut != null ? jvmCut : jvmBegin;
             for (int i = 0; i < jvmNames.length; i++) {
-                lines.add(row("meta", jvmNames[i], jvmEnd[i] - jvmBegin[i], jvmEnd[i] - jc[i]));
+                lines.add(row("meta", jvmNames[i], jvmEnd[0][i] - jvmBegin[i], jvmEnd[0][i] - jc[i]));
             }
         });
         guarded(lines, () -> {

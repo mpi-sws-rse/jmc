@@ -102,6 +102,9 @@ public class Scheduler {
     /** The clock, in nanoseconds, used to sleep the rest of an interrupted try. */
     private final LongSupplier nanoClock;
 
+    /** The bound on the events of an execution. */
+    private EventBound bound = new EventBound(0);
+
     /** A sleep between tries; a seam for tests. */
     interface Sleeper {
         /**
@@ -158,6 +161,30 @@ public class Scheduler {
     }
 
     /**
+     * Sets the largest number of events of an execution. An execution with more is ended by a halt of
+     * main, and {@link #boundMessage()} says so.
+     *
+     * @param maxEvents the bound; 0 for none
+     */
+    public void setMaxEvents(long maxEvents) {
+        this.bound = new EventBound(maxEvents);
+    }
+
+    /**
+     * What to report if the current execution was ended for its number of events.
+     *
+     * @return the text, or {@code null} if it was not
+     */
+    public String boundMessage() {
+        return bound.message();
+    }
+
+    /** Counts an execution that has run to its end, but has passed the bound, as ended for it. */
+    public void checkBound() {
+        bound.end();
+    }
+
+    /**
      * Initializes the scheduler with the task manager and the main thread.
      *
      * @param taskManager the task manager
@@ -179,6 +206,7 @@ public class Scheduler {
             throws HaltCheckerException {
         // Ask the tastManager if the all thread are finished. If not block it
         // clear the threads state
+        bound.reset();
         RegionProfiler.enter(RegionProfiler.Region.STRAT_INIT);
         try {
             strategy.initIteration(iteration, report);
@@ -288,7 +316,8 @@ public class Scheduler {
     /**
      * Forwards an event to the scheduling strategy.
      *
-     * <p>No-op while the scheduler is in "stop all" mode.
+     * <p>No-op while the scheduler is in "stop all" mode: the event does not count for the bound either,
+     * since a thread that is being stopped must reach its last step for the next one to be stopped.
      *
      * @param event the event to be forwarded
      * @throws HaltTaskException if the strategy requires the originating task to be halted
@@ -298,6 +327,7 @@ public class Scheduler {
             LOGGER.debug("Event {} received while in stop all mode, ignoring.", event);
             return;
         }
+        bound.count(event);
         RegionProfiler.count(RegionProfiler.Counter.RT_EVENTS);
         RegionProfiler.enter(RegionProfiler.Region.STRAT_EVENT);
         try {
@@ -393,7 +423,8 @@ public class Scheduler {
             RegionProfiler.stepSkipped(RegionProfiler.SKIP_REENTRY);
             return;
         }
-        if (Thread.interrupted()) {
+        // An execution that has passed the bound is ended also by an interrupted thread.
+        if (Thread.interrupted() && !bound.passed()) {
             LOGGER.error("Running a scheduling step was interrupted; the step is skipped.");
             RegionProfiler.stepSkipped(RegionProfiler.SKIP_INTERRUPT);
             return;
@@ -415,6 +446,10 @@ public class Scheduler {
                 }
                 if (failed) {
                     RegionProfiler.stepSkipped(RegionProfiler.SKIP_FAILED);
+                    String boundMessage = bound.end();
+                    if (boundMessage != null) {
+                        endForBound(boundMessage);
+                    }
                     return;
                 }
                 body();
@@ -469,7 +504,12 @@ public class Scheduler {
             }
             // The iteration may have ended while the strategy chose: its choice is then dropped.
             Generation.exitIfLeftover();
-            if (nextTask != null) {
+            String boundMessage = bound.end();
+            if (boundMessage != null) {
+                RegionProfiler.decided(1L);
+                endForBound(boundMessage);
+                RegionProfiler.decisionDone();
+            } else if (nextTask != null) {
                 if (nextTask.isBlockExecution()) {
                     // A block-execution choice is decided in doNextStop.
                     RegionProfiler.blockChoice();
@@ -491,6 +531,10 @@ public class Scheduler {
             failed = true;
             RegionProfiler.stepThrew(false);
             try {
+                String boundMessage = bound.end();
+                if (boundMessage != null) {
+                    endForBound(boundMessage);
+                }
                 LOGGER.error("Scheduler threw an exception: {}: {}", t.getClass().getName(),
                         t.getMessage());
             } catch (Throwable ignored) {
@@ -501,6 +545,15 @@ public class Scheduler {
                 Thread.currentThread().interrupt();
             }
         }
+    }
+
+    /**
+     * Ends the execution for its number of events: only main is resumed, by a halt. The other tasks
+     * stay parked, and their threads are left over after the reset.
+     */
+    private void endForBound(String message) {
+        setCurrentTask(1L);
+        taskManager.error(1L, HaltExecutionException.error(message));
     }
 
     /**

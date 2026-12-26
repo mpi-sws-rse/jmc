@@ -5,6 +5,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -135,20 +137,16 @@ class J8Step0FixturesTest {
 
     @Test
     void cleanupDelay_countsIndependentOfStaleCleanup() throws Exception {
-        long t0 = System.nanoTime();
+        Path log = Files.createTempFile("cleanup-delay", ".txt");
         J8Step0Test.Run fast = split(J8 + "CleanupDelay:0", "count", 1);
-        long t1 = System.nanoTime();
-        J8Step0Test.Run slow = split(J8 + "CleanupDelay:300", "count", 1);
-        long t2 = System.nanoTime();
+        J8Step0Test.Run slow = split(J8 + "CleanupDelay:300," + log, "count", 1);
         noFailure(fast);
         noFailure(slow);
         assertEquals(fast.counts(), slow.counts());
         assertEquals(fast.segs(), slow.segs());
         assertEquals("-1:1:b 2:1:b 1:2:cc 0:2:cc", shape(slow));
-        long fastMs = (t1 - t0) / 1_000_000;
-        long slowMs = (t2 - t1) / 1_000_000;
-        System.out.println("J8 cleanup delay: 0 ms run " + fastMs + " ms, 300 ms run " + slowMs + " ms");
-        // two stale waits (after the blocked root iteration and after item 2's blocked iteration)
-        assertTrue(slowMs - fastMs >= 400, "the delay took effect: " + fastMs + " vs " + slowMs);
+        // the cleanups of the blocked root iteration and of item 2's blocked iteration
+        assertEquals(List.of("slept", "slept"), Files.readAllLines(log));
+        Files.delete(log);
     }
 }

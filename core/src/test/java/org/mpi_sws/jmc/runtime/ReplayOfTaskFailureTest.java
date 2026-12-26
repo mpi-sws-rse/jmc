@@ -25,6 +25,7 @@ import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
 import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
 import org.mpi_sws.jmc.checker.JmcModelChecker;
 import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
+import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 import org.mpi_sws.jmc.strategies.RandomSchedulingStrategy;
 
 /**
@@ -135,11 +136,17 @@ class ReplayOfTaskFailureTest {
 
     /** Replays the program once under the given strategy. */
     private static Outcome replay(Runnable program, ReportKeeper strategy) throws Exception {
+        return replay(program, strategy, new JmcCheckerConfiguration.Builder());
+    }
+
+    /** Replays the program once under the given strategy, with the settings of the builder. */
+    private static Outcome replay(
+            Runnable program, ReportKeeper strategy, JmcCheckerConfiguration.Builder settings)
+            throws Exception {
         Throwable thrown = null;
         JmcModelChecker checker =
                 new JmcModelChecker(
-                        new JmcCheckerConfiguration.Builder()
-                                .numIterations(1)
+                        settings.numIterations(1)
                                 .strategyConstructor(c -> strategy)
                                 .build());
         Logger logger = (Logger) LogManager.getLogger(JmcModelChecker.class);
@@ -321,6 +328,46 @@ class ReplayOfTaskFailureTest {
         assertEquals("Replaying failed: Timeout", outcome.reported());
         assertEquals(-1, outcome.iteration());
         assertEquals(List.of("Replaying failed: Timeout"), outcome.logged());
+    }
+
+    /** Main joins a worker with the given body and then passes the bound of 500 events. */
+    private static Outcome mainPassesTheBoundAfter(Runnable worker) throws Exception {
+        return replay(
+                () -> {
+                    runWorker(worker);
+                    Object holder = new Object();
+                    for (int i = 0; i < 1000; i++) {
+                        JmcRuntimeUtils.writeEvent(i, "Holder", "x", "I", holder);
+                    }
+                },
+                new ReportKeeper(null),
+                new JmcCheckerConfiguration.Builder().maxEvents(500));
+    }
+
+    /** The run is ended for its number of events: the worker's failure is the one reported. */
+    @Test
+    void failureOfTheWorkerIsReportedIfTheRunPassesTheBound() throws Exception {
+        Outcome outcome = mainPassesTheBoundAfter(ReplayOfTaskFailureTest::fails);
+        assertNull(outcome.thrown(), "thrown by the replay");
+        assertEquals(FAILURE, outcome.reported());
+        assertNull(outcome.iteration(), "the error iteration");
+        assertEquals(List.of(FAILURE), outcome.logged());
+    }
+
+    /** Nobody fails: the bound is reported and logged, and the replay ends with an exception. */
+    @Test
+    void boundAloneIsReportedAndThrown() throws Exception {
+        Outcome outcome = mainPassesTheBoundAfter(() -> {});
+        assertNotNull(outcome.thrown(), "nothing thrown by the replay");
+        assertEquals(JmcCheckerException.class, outcome.thrown().getClass());
+        String bound = outcome.thrown().getMessage();
+        assertTrue(
+                bound.startsWith(
+                        "The check is incomplete: an execution has more than 500 events"),
+                "message: " + bound);
+        assertEquals("Replaying failed: " + bound, outcome.reported());
+        assertEquals(-1, outcome.iteration());
+        assertEquals(List.of("Replaying failed: " + bound), outcome.logged());
     }
 
     /** The checker is halted with an error: that is reported, the worker's failure is logged. */

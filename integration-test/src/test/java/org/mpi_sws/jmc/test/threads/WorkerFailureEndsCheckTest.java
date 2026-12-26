@@ -24,6 +24,7 @@ import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
 import org.mpi_sws.jmc.checker.JmcModelChecker;
 import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
 import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
+import org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException;
 import org.mpi_sws.jmc.runtime.HaltExecutionException;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
 import org.mpi_sws.jmc.runtime.JmcUnsupportedEventException;
@@ -41,6 +42,9 @@ import org.mpi_sws.jmc.strategies.trust.TrustStrategy;
  *   <li>an operation that the strategy refuses, if the refusal ends the worker, fails the check
  *       in the same way, with the {@link JmcUnsupportedEventException} as the cause;
  *   <li>so does an error of the strategy on an event of the worker;
+ *   <li>a call that JMC does not model is refused before it is made, under every strategy: the
+ *       check fails with the message {@code "not supported: <call>"} and a {@link
+ *       JmcUnsupportedFeatureException} as the cause;
  *   <li>any other exception ends the worker as in Java: the other threads go on and the check
  *       passes, also when an error or a refusal is the cause of the exception;
  *   <li>a halt by the runtime is no failure, nor is anything the worker throws after it.
@@ -56,6 +60,10 @@ public class WorkerFailureEndsCheckTest {
 
     /** The time limit of a check. */
     private static final Duration LIMIT = Duration.ofSeconds(60);
+
+    /** The name of the timed lock attempt, which JMC does not model. */
+    private static final String TIMED_LOCK =
+            "java.util.concurrent.locks.ReentrantLock.tryLock(long, TimeUnit)";
 
     /** An error of which nothing can be asked. */
     @JmcIgnoreInstrumentation
@@ -184,15 +192,13 @@ public class WorkerFailureEndsCheckTest {
         assertEquals("worker assertion", cause.getMessage());
     }
 
-    /** The check fails with a linkage error of the class whose message names {@code named}. */
-    private static void reportsLinkageError(
-            String strategy,
-            Class<? extends LinkageError> type,
-            String named,
-            Consumer<WorkerFailureEndsCheckProgram> body) {
-        Throwable cause = failureOfWorker(strategy, body);
-        assertEquals(type, cause.getClass());
-        assertTrue(cause.getMessage().contains(named), "message: " + cause.getMessage());
+    /** The check fails with the refusal of the call that JMC does not model, and nothing else. */
+    private static void refusesCall(
+            String strategy, String call, Consumer<WorkerFailureEndsCheckProgram> body) {
+        JmcCheckerException thrown =
+                assertThrows(JmcCheckerException.class, () -> check(strategy, body));
+        assertEquals("not supported: " + call, thrown.getMessage());
+        assertEquals(JmcUnsupportedFeatureException.class, thrown.getCause().getClass());
     }
 
     /** The check fails with the refusal of the event by the strategy as the cause. */
@@ -356,8 +362,7 @@ public class WorkerFailureEndsCheckTest {
         reports("trust", new StackOverflowError("of the worker"));
     }
 
-    // Linkage errors: one thrown by the program, and two that follow from the replacement of a
-    // JDK class by one that lacks an interface or a method of it.
+    // Linkage errors thrown by the program.
 
     /** A linkage error thrown by the program is reported; strategy random. */
     @Test
@@ -377,58 +382,58 @@ public class WorkerFailureEndsCheckTest {
         reports("trust", new NoSuchFieldError("of the worker"));
     }
 
-    /** The worker uses a lock as its interface, which the replacing class lacks. */
-    private static void reportsMissingInterface(String strategy) {
-        reportsLinkageError(
+    // Calls that JMC does not model: they are refused under every strategy, on main and on a
+    // worker.
+
+    /** The worker calls {@code AtomicInteger.getAndUpdate}: the call is refused. */
+    private static void refusesGetAndUpdate(String strategy) {
+        refusesCall(
                 strategy,
-                IncompatibleClassChangeError.class,
-                "JmcReentrantLock",
-                WorkerFailureEndsCheckProgram::workerLocksThroughInterface);
-    }
-
-    /** The linkage error of a missing interface is reported; strategy random. */
-    @Test
-    public void lockThroughInterfaceRandom() {
-        reportsMissingInterface("random");
-    }
-
-    /** The linkage error of a missing interface is reported; strategy pct. */
-    @Test
-    public void lockThroughInterfacePct() {
-        reportsMissingInterface("pct");
-    }
-
-    /** The linkage error of a missing interface is reported; strategy trust. */
-    @Test
-    public void lockThroughInterfaceTrust() {
-        reportsMissingInterface("trust");
-    }
-
-    /** The worker calls a method that the replacing class lacks. */
-    private static void reportsMissingMethod(String strategy) {
-        reportsLinkageError(
-                strategy,
-                NoSuchMethodError.class,
-                "getAndUpdate",
+                "java.util.concurrent.atomic.AtomicInteger.getAndUpdate(IntUnaryOperator)",
                 WorkerFailureEndsCheckProgram::workerCallsGetAndUpdate);
     }
 
-    /** The linkage error of a missing method is reported; strategy random. */
+    /** The call of {@code getAndUpdate} is refused; strategy random. */
     @Test
     public void getAndUpdateRandom() {
-        reportsMissingMethod("random");
+        refusesGetAndUpdate("random");
     }
 
-    /** The linkage error of a missing method is reported; strategy pct. */
+    /** The call of {@code getAndUpdate} is refused; strategy pct. */
     @Test
     public void getAndUpdatePct() {
-        reportsMissingMethod("pct");
+        refusesGetAndUpdate("pct");
     }
 
-    /** The linkage error of a missing method is reported; strategy trust. */
+    /** The call of {@code getAndUpdate} is refused; strategy trust. */
     @Test
     public void getAndUpdateTrust() {
-        reportsMissingMethod("trust");
+        refusesGetAndUpdate("trust");
+    }
+
+    /** The worker attempts a lock with a time: the call is refused, and the attempt never made. */
+    private static void refusesTimedLockAttempt(String strategy) {
+        int[] locked = new int[1];
+        refusesCall(strategy, TIMED_LOCK, p -> p.workerAttemptsLock(true, () -> locked[0]++));
+        assertEquals(0, locked[0], "successful attempts");
+    }
+
+    /** The timed lock attempt of the worker is refused; strategy random. */
+    @Test
+    public void timedLockAttemptRandom() {
+        refusesTimedLockAttempt("random");
+    }
+
+    /** The timed lock attempt of the worker is refused; strategy trust. */
+    @Test
+    public void timedLockAttemptTrust() {
+        refusesTimedLockAttempt("trust");
+    }
+
+    /** The timed lock attempt of main is refused; strategy trust. */
+    @Test
+    public void timedLockAttemptOfMainTrust() {
+        refusesCall("trust", TIMED_LOCK, p -> mainAttemptsLock(p, true));
     }
 
     // The strategy trust gives no answer to a lock attempt or to a question about a lock.
@@ -440,15 +445,6 @@ public class WorkerFailureEndsCheckTest {
                 "trust",
                 JmcRuntimeEvent.Type.UNFAIR_NONBLOCKING_LOCK_ACQUIRE_EVENT,
                 p -> p.workerAttemptsLock(false, () -> {}));
-    }
-
-    /** Trust refuses the timed attempt of the worker to take a lock. */
-    @Test
-    public void timedLockAttemptTrust() {
-        reportsRefusal(
-                "trust",
-                JmcRuntimeEvent.Type.FAIR_NONBLOCKING_LOCK_ACQUIRE_EVENT,
-                p -> p.workerAttemptsLock(true, () -> {}));
     }
 
     /** Trust refuses the question of the worker whether a lock is taken. */
@@ -499,14 +495,6 @@ public class WorkerFailureEndsCheckTest {
         refusedOnMain(
                 JmcRuntimeEvent.Type.UNFAIR_NONBLOCKING_LOCK_ACQUIRE_EVENT,
                 p -> mainAttemptsLock(p, false));
-    }
-
-    /** Trust refuses the timed attempt of main to take a lock. */
-    @Test
-    public void timedLockAttemptOfMainTrust() {
-        refusedOnMain(
-                JmcRuntimeEvent.Type.FAIR_NONBLOCKING_LOCK_ACQUIRE_EVENT,
-                p -> mainAttemptsLock(p, true));
     }
 
     /** Trust refuses the question of main whether a lock is taken. */
@@ -576,23 +564,12 @@ public class WorkerFailureEndsCheckTest {
 
     // The strategy random answers a lock attempt; the lock is free in every iteration.
 
-    /** The worker takes the free lock in every iteration. */
-    private static void lockAttemptSucceeds(boolean timed) throws Exception {
-        int[] locked = new int[1];
-        passes("random", p -> p.workerAttemptsLock(timed, () -> locked[0]++));
-        assertEquals(ITERATIONS, locked[0], "successful attempts");
-    }
-
-    /** The strategy random answers an attempt to take a lock. */
+    /** The strategy random answers an attempt to take a lock: the worker takes it. */
     @Test
     public void lockAttemptRandom() throws Exception {
-        lockAttemptSucceeds(false);
-    }
-
-    /** The strategy random answers a timed attempt to take a lock. */
-    @Test
-    public void timedLockAttemptRandom() throws Exception {
-        lockAttemptSucceeds(true);
+        int[] locked = new int[1];
+        passes("random", p -> p.workerAttemptsLock(false, () -> locked[0]++));
+        assertEquals(ITERATIONS, locked[0], "successful attempts");
     }
 
     /** The strategy random answers whether a lock is taken. */
@@ -603,34 +580,32 @@ public class WorkerFailureEndsCheckTest {
         assertEquals(ITERATIONS, right[0], "iterations with the right answers");
     }
 
-    // The strategies random and pct have no way to answer the question whether the calling thread
-    // holds a lock: they fail on the event. What follows it in the worker does not run.
+    // The strategies that track the holder of each lock answer the question whether the calling
+    // thread holds a lock.
 
-    /** The check fails with the error of the strategy on the question of the worker. */
-    private static void reportsErrorOfStrategy(String strategy) {
-        Throwable cause =
-                failureOfWorker(
-                        strategy, WorkerFailureEndsCheckProgram::workerAsksWhetherItHoldsItsLock);
-        assertEquals(HaltExecutionException.class, cause.getClass());
-        assertTrue(cause.getCause() != null, "the error of the strategy is not the cause");
+    /** The worker gets the right answers in every iteration, and the check passes. */
+    private static void answersWhetherHeld(String strategy) throws Exception {
+        int[] right = new int[1];
+        passes(strategy, p -> p.workerAsksWhetherItHoldsItsLock(() -> right[0]++));
+        assertEquals(ITERATIONS, right[0], "iterations with the right answers");
     }
 
-    /** The strategy random fails on the question. */
+    /** The strategy random answers whether the worker holds a lock. */
     @Test
-    public void isHeldByCurrentThreadRandom() {
-        reportsErrorOfStrategy("random");
+    public void isHeldByCurrentThreadRandom() throws Exception {
+        answersWhetherHeld("random");
     }
 
-    /** The strategy pct fails on the question. */
+    /** The strategy pct answers whether the worker holds a lock. */
     @Test
-    public void isHeldByCurrentThreadPct() {
-        reportsErrorOfStrategy("pct");
+    public void isHeldByCurrentThreadPct() throws Exception {
+        answersWhetherHeld("pct");
     }
 
-    /** The strategy fair-pct fails on the question. */
+    /** The strategy fair-pct answers whether the worker holds a lock. */
     @Test
-    public void isHeldByCurrentThreadFairPct() {
-        reportsErrorOfStrategy("fair-pct");
+    public void isHeldByCurrentThreadFairPct() throws Exception {
+        answersWhetherHeld("fair-pct");
     }
 
     // The text of a failure runs no code of the program.

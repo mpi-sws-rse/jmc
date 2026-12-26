@@ -18,12 +18,14 @@ import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
 import org.mpi_sws.jmc.checker.JmcModelChecker;
 import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
 import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
+import org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
+import org.mpi_sws.jmc.runtime.JmcUnsupportedEventException;
 
 /**
  * Tests of the strategy {@code jmt} on programs in which a thread other than main does not reach
- * its end: the strategy refuses an operation of the thread, or an assertion of the thread fails.
- * The check fails in both cases.
+ * its end: a call of the thread that JMC does not model is refused, the strategy refuses an event
+ * of the thread, or the thread fails. The check fails in every case.
  *
  * <p>Run with the task {@code testReadValues}.
  */
@@ -68,24 +70,30 @@ public class JmtWorkerRefusalTest {
         return null;
     }
 
-    /** Whether a message in the chain of causes says that the event is not supported. */
-    private static boolean namesRefusal(Throwable thrown, JmcRuntimeEvent.Type event) {
-        for (Throwable t = thrown; t != null; t = t.getCause()) {
-            String message = String.valueOf(t.getMessage());
-            if (message.contains(event + " is not supported")) {
-                return true;
-            }
-        }
-        return false;
+    /** The check ended with the refusal of the timed lock attempt, and nothing else. */
+    private static void assertTimedLockRefused(JmcCheckerException thrown) {
+        assertEquals(
+                "not supported: java.util.concurrent.locks.ReentrantLock.tryLock(long, TimeUnit)",
+                thrown.getMessage());
+        assertEquals(JmcUnsupportedFeatureException.class, thrown.getCause().getClass());
     }
 
-    /** The strategy has no timed lock attempt: the check fails and names the refused event. */
+    /** The check fails as the strategy refuses the question of the thread about the lock. */
+    private static void reportsRefusedQuestion(boolean mainFails) {
+        JmcCheckerException thrown =
+                failure("jmt-blocked", p -> p.threadAsksWhetherLockedThenMainLocks(mainFails));
+        Throwable cause = thrown.getCause();
+        assertNotNull(cause, "no cause: " + thrown);
+        assertEquals(JmcUnsupportedEventException.class, cause.getClass());
+        assertEquals(
+                JmcRuntimeEvent.Type.IS_LOCKED_EVENT,
+                ((JmcUnsupportedEventException) cause).type());
+    }
+
+    /** JMC does not model a timed lock attempt: the check fails and names the refused call. */
     @Test
-    public void timedLockAttemptIsRefused() throws Exception {
-        JmcCheckerException thrown = failure(p -> p.lockAttemptThenWrite(true));
-        assertTrue(
-                namesRefusal(thrown, JmcRuntimeEvent.Type.FAIR_NONBLOCKING_LOCK_ACQUIRE_EVENT),
-                "the refused event is not named: " + thrown);
+    public void timedLockAttemptIsRefused() {
+        assertTimedLockRefused(failure(p -> p.lockAttemptThenWrite(true)));
     }
 
     /** The attempt without a time is supported: the thread goes on and main sees its write. */
@@ -112,14 +120,16 @@ public class JmtWorkerRefusalTest {
     // The thread fails while it holds a lock, and main then waits for that lock without end. The
     // variant jmt-blocked does not report that main waits; the failure of the thread is one.
 
-    /** A refusal is not offered to the strategy. */
+    /** The thread is refused a timed lock attempt: the refusal is reported. */
     @Test
     public void refusalBeforeMainBlocksIsReported() {
-        JmcCheckerException thrown =
-                failure("jmt-blocked", p -> p.threadFailsAndMainBlocks(null));
-        assertTrue(
-                namesRefusal(thrown, JmcRuntimeEvent.Type.FAIR_NONBLOCKING_LOCK_ACQUIRE_EVENT),
-                "the refused event is not named: " + thrown);
+        assertTimedLockRefused(failure("jmt-blocked", p -> p.threadFailsAndMainBlocks(null)));
+    }
+
+    /** The strategy refuses an event of the thread: the refusal is reported. */
+    @Test
+    public void strategyRefusalBeforeMainBlocksIsReported() {
+        reportsRefusedQuestion(false);
     }
 
     /** A failed assertion is offered to the strategy, which has ended the run by then. */
@@ -161,14 +171,17 @@ public class JmtWorkerRefusalTest {
                 "the failure of the thread is not in the causes: " + thrown);
     }
 
-    /** The same with a refused operation of the thread. */
+    /** The same with a refused timed lock attempt of the thread. */
     @Test
     public void refusalBeforeStoppedMainFailsIsReported() {
-        JmcCheckerException thrown =
-                failure("jmt-blocked", p -> p.threadFailsAndStoppedMainFails(null));
-        assertTrue(
-                namesRefusal(thrown, JmcRuntimeEvent.Type.FAIR_NONBLOCKING_LOCK_ACQUIRE_EVENT),
-                "the refused event is not named: " + thrown);
+        assertTimedLockRefused(
+                failure("jmt-blocked", p -> p.threadFailsAndStoppedMainFails(null)));
+    }
+
+    /** The same with an event of the thread that the strategy refuses. */
+    @Test
+    public void strategyRefusalBeforeStoppedMainFailsIsReported() {
+        reportsRefusedQuestion(true);
     }
 
     /**

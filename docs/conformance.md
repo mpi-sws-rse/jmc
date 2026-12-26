@@ -62,6 +62,9 @@ smaller items; a larger `W` alone does not. A worker that runs out of memory has
 worker or another live one (not the JVM that failed); a second failure aborts the run, naming the item and how many
 items were committed.
 
+An execution with more than 100000 events ends the run as incomplete (exit 3), and the message names the busiest
+process: usually it never ends. The JVM option `-Djmc.maxEvents=N` changes the number, `0` removes it.
+
 The positional form, `MpLauncher <program class[:args]> [strategy=mp-random] [iterations=1000] [seed] [reportPath]
 [exportFile] [timeoutSeconds] [options]` and `MpLauncher --replay <graph.json> [...] [<class[:args]>]`, is still
 accepted and is deprecated; it prints no `model:` line.

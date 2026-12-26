@@ -209,6 +209,9 @@ class NamedCliTest {
         Out replay = launch(d, "replay", "--graph", "g.json", "--allow-source-change");
         assertEquals(0, replay.exit(), replay.text());
         assertTrue(replay.stdout().contains("replay: reproduced ("), replay.stdout());
+        Out cut = launch(d, List.of("-Djmc.maxEvents=2"), "replay", "--graph", "g.json", "--allow-source-change");
+        assertEquals(3, cut.exit(), "a replay cut short for its number of events is incomplete\n" + cut.text());
+        assertTrue(cut.stdout().contains("FAILED:     The check is incomplete"), cut.stdout());
     }
 
     @Test

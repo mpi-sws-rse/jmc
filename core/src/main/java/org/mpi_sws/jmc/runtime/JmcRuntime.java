@@ -16,6 +16,7 @@ import org.mpi_sws.jmc.strategies.ReplayableSchedulingStrategy;
 import org.mpi_sws.jmc.strategies.SchedulingStrategy;
 import org.mpi_sws.jmc.strategies.tracker.TrackExecutors;
 
+import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
@@ -38,6 +39,7 @@ public class JmcRuntime {
 
     static {
         Generation.init();
+        StartedThreads.init();
     }
 
     /**
@@ -81,6 +83,7 @@ public class JmcRuntime {
                         config.getStrategy(),
                         config.getSchedulerTries(),
                         config.getSchedulerTrySleepTimeNanos());
+        scheduler.setMaxEvents(config.getMaxEvents());
         scheduler.start();
     }
 
@@ -112,6 +115,7 @@ public class JmcRuntime {
                         strategy,
                         config.getSchedulerTries(),
                         config.getSchedulerTrySleepTimeNanos());
+        scheduler.setMaxEvents(config.getMaxEvents());
         scheduler.start();
     }
 
@@ -122,6 +126,13 @@ public class JmcRuntime {
      * every thread still running or parked for this check is left over before any of them is
      * released. It waits for event deliveries in progress, as the iteration reset does; the
      * scheduler's shut-down waits for a scheduling step in progress, with a limit of its own.
+     *
+     * <p>Last, it waits until the released threads have ended, so that no code of the program, such as
+     * a {@code finally} block, runs after the check: at most 1 s for all of them together, or the
+     * number of milliseconds in the system property {@code jmc.teardown.threadWaitMillis}. If the time
+     * runs out, a warning names the threads and the check ends without them; a result that is reported
+     * after the check, such as that of a split worker, is then late by that time. Threads that do not end
+     * with their task, such as workers of a pool, are not waited for. No lock is held during the wait.
      *
      * @param report the report passed to the strategy teardown via the scheduler
      */
@@ -152,7 +163,25 @@ public class JmcRuntime {
                     Generation.deliveryWaitMillis(),
                     Generation.DELIVERY_WAIT_PROPERTY);
         }
-        scheduler.shutdown(report);
+        try {
+            scheduler.shutdown(report);
+        } finally {
+            awaitStartedThreads();
+        }
+    }
+
+    /** Waits for the threads that the tear-down has released, and warns if some have not ended. */
+    private static void awaitStartedThreads() {
+        List<Thread> running = StartedThreads.awaitEnd();
+        if (!running.isEmpty()) {
+            LOGGER.warn(
+                    "{} thread(s) of the program still run after the check (limit {} ms, system"
+                            + " property {}): {}",
+                    running.size(),
+                    StartedThreads.waitMillis(),
+                    StartedThreads.WAIT_PROPERTY,
+                    running.stream().map(Thread::getName).toList());
+        }
     }
 
     /**
@@ -265,6 +294,7 @@ public class JmcRuntime {
         try {
             RegionProfiler.startsAtReset();
             taskManager.reset();
+            StartedThreads.dropEnded();
         } finally {
             RegionProfiler.exit(RegionProfiler.Region.RESET_TASKS);
         }
@@ -403,9 +433,9 @@ public class JmcRuntime {
      *
      * <ul>
      *   <li>nothing is one if the runtime had told the task to stop before ({@link
-     *       #noteStop()}), or while the scheduler is stopping all tasks: what a task throws on
-     *       its way out, from a {@code finally} block for example, is not a behaviour of the
-     *       program;
+     *       #noteStop()}), while the scheduler is stopping all tasks, or once the execution
+     *       was ended for its number of events: what a task throws on its way out,
+     *       from a {@code finally} block for example, is not a behaviour of the program;
      *   <li>an {@link Error} (a failed assertion, a linkage error) is one, wherever the program
      *       threw it, unless it is a {@link ThreadExit};
      *   <li>an operation that the strategy refused ({@link JmcUnsupportedEventException}) is
@@ -450,7 +480,8 @@ public class JmcRuntime {
                 return text;
             }
             Scheduler stopping = scheduler;
-            if (stopping != null && stopping.isInStopAllMode()) {
+            if (stopping != null
+                    && (stopping.isInStopAllMode() || stopping.boundMessage() != null)) {
                 return text;
             }
             Throwable failure = null;
@@ -493,6 +524,21 @@ public class JmcRuntime {
     public static TaskFailure taskFailure() {
         TaskFailure failed = TASK_FAILURES.putIfAbsent(Generation.current(), NO_FAILURE);
         return failed == null || failed == NO_FAILURE ? null : failed;
+    }
+
+    /**
+     * What to report if the current execution, or the last one after the end of a check, was ended
+     * for its number of events.
+     *
+     * @return the text, or {@code null} if it was not
+     */
+    public static String boundMessage() {
+        return scheduler == null ? null : scheduler.boundMessage();
+    }
+
+    /** Counts an execution that has run to its end, but has passed the bound, as ended for it. */
+    public static void checkBound() {
+        scheduler.checkBound();
     }
 
     /**
@@ -661,6 +707,7 @@ public class JmcRuntime {
         RegionProfiler.runtimeEntry();
         Generation.beginDelivery();
         try {
+            StartedThreads.note(event);
             deliver(event);
         } finally {
             Generation.endDelivery();

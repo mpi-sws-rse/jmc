@@ -151,8 +151,6 @@ public class JmcThreadVisitor {
             } else if (isExtendingThread && "run".equals(name) && "()V".equals(descriptor)) {
                 // Rename it to "run1" by passing the new name into the visitMethod call.
                 mv = super.visitMethod(access, "run1", descriptor, signature, exceptions);
-                AnnotationVisitor av = mv.visitAnnotation("Override", true);
-                av.visitEnd();
             } else {
                 mv =
                         super.visitMethod(

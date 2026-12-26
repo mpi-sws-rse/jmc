@@ -2,7 +2,6 @@ package org.mpi_sws.jmc.test.threads;
 
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
 import org.mpi_sws.jmc.api.util.statements.JmcAssume;
 
@@ -110,17 +109,6 @@ public class WorkerFailureEndsCheckProgram {
     /** The worker throws an error whose text reads {@link #x}. */
     public void workerErrorTextReadsField() {
         workerThrows(new ReadingError(this));
-    }
-
-    /** The worker locks a {@link ReentrantLock} that is declared by its interface. */
-    public void workerLocksThroughInterface() {
-        Lock lock = new ReentrantLock();
-        runWorker(
-                () -> {
-                    lock.lock();
-                    lock.unlock();
-                },
-                true);
     }
 
     /** The worker calls {@link AtomicInteger#getAndUpdate}. */
@@ -329,16 +317,23 @@ public class WorkerFailureEndsCheckProgram {
         runWorker(() -> JmcAssume.assume(false), true);
     }
 
-    /** The worker locks a lock and asks, while it holds the lock, whether it does. */
-    public void workerAsksWhetherItHoldsItsLock() {
+    /**
+     * The worker asks whether it holds a lock while it holds the lock and after it has released
+     * it.
+     *
+     * @param right run by the worker if the answers are yes and no
+     */
+    public void workerAsksWhetherItHoldsItsLock(Runnable right) {
         ReentrantLock lock = new ReentrantLock();
         runWorker(
                 () -> {
                     lock.lock();
-                    if (lock.isHeldByCurrentThread()) {
-                        x = 1;
-                    }
+                    boolean whileHeld = lock.isHeldByCurrentThread();
                     lock.unlock();
+                    boolean afterwards = lock.isHeldByCurrentThread();
+                    if (whileHeld && !afterwards) {
+                        right.run();
+                    }
                 },
                 true);
     }

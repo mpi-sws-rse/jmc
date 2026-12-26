@@ -3,7 +3,8 @@ package org.mpi_sws.jmc.api.mp;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import org.junit.jupiter.api.Disabled;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
@@ -12,6 +13,7 @@ import org.mpi_sws.jmc.checker.JmcModelChecker;
 import org.mpi_sws.jmc.mp.events.CommunicationModel;
 import org.mpi_sws.jmc.mp.events.MpMessage;
 import org.mpi_sws.jmc.mp.events.Tid;
+import org.mpi_sws.jmc.runtime.RuntimeTestAccess;
 
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -19,8 +21,9 @@ import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * A process that is parked when its iteration fails is woken by the runtime's reset and unwinds on
- * its own thread, asynchronously. Its {@code finally} code (program code, no call into this package)
- * therefore runs after the checker has returned, concurrently with whatever the JVM runs next.
+ * its own thread. The end of the check waits for it, so that its {@code finally} code (program code, no
+ * call into this package) does not run beside whatever the JVM runs next. The limit of that wait is
+ * raised here, so that the tests do not depend on the speed of the machine.
  *
  * <p>The run: main receives the holder's "ready", then awaits a process that throws, so the iteration
  * fails while the holder is parked on a receive nothing matches. The holder's {@code finally} sleeps
@@ -81,18 +84,24 @@ class ProcessOutlivesIterationTest {
     static final List<String> EXPECTED = List.of("holder alive when check returned: false",
             "holder's cleanup done when check returned: true");
 
-    @Disabled("Fails today: a process parked when a failing iteration ends is woken asynchronously, so its "
-            + "cleanup can still run after check() has returned. Enabled once the runtime waits for such "
-            + "processes at the end of a run.")
+    private long limit;
+
+    @BeforeEach
+    void raiseTheLimit() {
+        limit = RuntimeTestAccess.setThreadWaitMillis(30_000L);
+    }
+
+    @AfterEach
+    void restoreTheLimit() {
+        RuntimeTestAccess.setThreadWaitMillis(limit);
+    }
+
     @Test
     @Timeout(120)
     void mpRandom_failingIteration_parkedProcessEndsBeforeCheckReturns() throws Exception {
         assertEquals(EXPECTED, failingRun("mp-random"));
     }
 
-    @Disabled("Fails today: a process parked when a failing iteration ends is woken asynchronously, so its "
-            + "cleanup can still run after check() has returned. Enabled once the runtime waits for such "
-            + "processes at the end of a run.")
     @Test
     @Timeout(120)
     void must_failingIteration_parkedProcessEndsBeforeCheckReturns() throws Exception {

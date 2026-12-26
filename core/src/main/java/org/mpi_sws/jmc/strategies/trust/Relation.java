@@ -15,10 +15,19 @@ public enum Relation {
     Coherency("coherency"),
     /** From an event to the next event of the same task (po). */
     ProgramOrder("programOrder"),
-    /** Total order between thread-start events (maintained on {@link LocationStore#ThreadLocation}). */
+    /**
+     * Total order between thread-start events (maintained on {@link
+     * LocationStore#ThreadLocation}). Only graphs built by {@link ExecutionGraphSimulator} have
+     * it; the exploration leaves the starts of different tasks unordered.
+     */
     ThreadCreation("threadCreation"),
     /** From a spawning task's event to the spawned task's start event. */
     ThreadStart("threadStart"),
+    /**
+     * From a spawned task's start event to the next event of the spawning task: a task goes on
+     * only after the start it made has been reported.
+     */
+    StarterResumes("starterResumes"),
     /** From the last event of a joined task to the join event. */
     ThreadJoin("threadJoin"),
     /** From a join request to its completion. */

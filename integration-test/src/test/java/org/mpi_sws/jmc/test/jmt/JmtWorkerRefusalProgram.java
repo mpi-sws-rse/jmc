@@ -9,8 +9,8 @@ public class JmtWorkerRefusalProgram {
     int v;
 
     /**
-     * Every execution fails: the thread writes {@code v} after its lock attempt, with a time or
-     * without, and main fails if it reads the write.
+     * Every execution fails. The attempt with a time is refused, as JMC does not model it. After
+     * the one without, the thread writes {@code v}, and main fails if it reads the write.
      */
     public void lockAttemptThenWrite(boolean timed) {
         ReentrantLock lock = new ReentrantLock();
@@ -59,6 +59,11 @@ public class JmtWorkerRefusalProgram {
     public void threadFailsAndStoppedMainFails(Error error) {
         ReentrantLock lock = new ReentrantLock();
         JmtLitmus.run(() -> locksAndFails(lock, error));
+        locksOrFails(lock);
+    }
+
+    /** Takes the lock; throws an assertion error if stopped there. */
+    private static void locksOrFails(ReentrantLock lock) {
         boolean locked = false;
         try {
             lock.lock();
@@ -80,6 +85,29 @@ public class JmtWorkerRefusalProgram {
             new ReentrantLock().tryLock(1, TimeUnit.SECONDS);
         } catch (InterruptedException e) {
             throw new IllegalStateException(e);
+        }
+    }
+
+    /**
+     * The thread locks a lock and asks whether it is locked, an event that the strategy does not
+     * answer, and so ends without releasing it. Main joins the thread and then takes the lock.
+     *
+     * @param mainFails whether main throws an assertion error when it is stopped at the lock
+     */
+    public void threadAsksWhetherLockedThenMainLocks(boolean mainFails) {
+        ReentrantLock lock = new ReentrantLock();
+        JmtLitmus.run(
+                () -> {
+                    lock.lock();
+                    if (lock.isLocked()) {
+                        v = 1;
+                    }
+                    lock.unlock();
+                });
+        if (mainFails) {
+            locksOrFails(lock);
+        } else {
+            lock.lock();
         }
     }
 
