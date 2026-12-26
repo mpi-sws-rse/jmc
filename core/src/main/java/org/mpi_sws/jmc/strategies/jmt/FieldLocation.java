@@ -5,6 +5,8 @@ import org.mpi_sws.jmc.runtime.JmcArrays;
 import java.lang.reflect.Array;
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * A shared memory location: an instance field of an object, a static field of a class, or an
@@ -12,15 +14,21 @@ import java.lang.reflect.Modifier;
  * JmcArrays#OWNER} and the name is the index; an element is never volatile.
  *
  * <p>Two locations are equal if they name the same field of the same object (compared by
- * identity) or the same static field. The location also knows whether the field is declared
- * {@code volatile}.
+ * identity) or the same static field, whichever class the access names it by. Classes and
+ * fields are told apart by their names only: two classes of one name from two class loaders
+ * are one class here, and a field is looked up without its type. The location also knows
+ * whether the field is declared {@code volatile}.
  */
 final class FieldLocation {
 
     /** The object, or {@code null} for a static field. */
     private final Object instance;
 
-    /** The internal name of the class that declares the field. */
+    /**
+     * The internal name of a class: for a static field the class that declares it (the class
+     * the access names, if the field was not found), for an instance field the class the
+     * access names.
+     */
     private final String owner;
 
     /** The field name. */
@@ -29,10 +37,63 @@ final class FieldLocation {
     /** The field, resolved lazily; {@code null} until {@link #field()} is called. */
     private Field field;
 
+    /**
+     * For a class and the name of a static field an access names by it: the internal name of
+     * the class that declares the field.
+     */
+    private static final ClassValue<Map<String, String>> DECLARING =
+            new ClassValue<>() {
+                @Override
+                protected Map<String, String> computeValue(Class<?> type) {
+                    return new ConcurrentHashMap<>();
+                }
+            };
+
+    /**
+     * Creates the location an access names.
+     *
+     * @param instance the object, or {@code null} for a static field
+     * @param owner the internal name of the class the access names; for a static field this
+     *     can be a subclass of the class that declares it, or a class that implements the
+     *     interface that declares it
+     * @param name the field name
+     */
     FieldLocation(Object instance, String owner, String name) {
         this.instance = instance;
-        this.owner = owner;
+        this.owner =
+                instance == null && !owner.equals(JmcArrays.OWNER)
+                        ? declaring(owner, name)
+                        : owner;
         this.name = name;
+    }
+
+    /**
+     * The internal name of the class that declares a static field, or the given class if the
+     * field is not found. The class is looked up as in {@link #field()}; a lookup that fails
+     * is not remembered.
+     */
+    private static String declaring(String owner, String name) {
+        try {
+            Class<?> named =
+                    Class.forName(
+                            owner.replace('/', '.'),
+                            false,
+                            Thread.currentThread().getContextClassLoader());
+            Map<String, String> ofClass = DECLARING.get(named);
+            String known = ofClass.get(name);
+            if (known != null) {
+                return known;
+            }
+            Field declared = find(named, name);
+            if (declared == null) {
+                return owner;
+            }
+            String declaring = declared.getDeclaringClass().getName().replace('.', '/');
+            ofClass.put(name, declaring);
+            return declaring;
+        } catch (ClassNotFoundException | LinkageError e) {
+            return owner;
+        }
     }
 
     /** The object, or {@code null} for a static field. */
@@ -40,7 +101,7 @@ final class FieldLocation {
         return instance;
     }
 
-    /** The name of the field, qualified by the class that declares it. */
+    /** The name of the field, qualified by {@link #owner}. */
     String fieldName() {
         if (isElement()) {
             return "[" + name + "]";
@@ -93,7 +154,8 @@ final class FieldLocation {
      * Resolves the field by reflection. The class named by the owner is looked up among the
      * superclasses of the object, or, for a static field, loaded with the context class loader
      * of the calling thread; the field is then looked up in it and its superclasses and
-     * interfaces, as the Java virtual machine resolves a field reference.
+     * interfaces, in the order in which the Java virtual machine searches for a field (by the
+     * name alone, without the type).
      */
     private Field field() {
         if (field != null) {
@@ -115,7 +177,7 @@ final class FieldLocation {
                         Class.forName(
                                 className, false, Thread.currentThread().getContextClassLoader());
             }
-            field = find(start);
+            field = find(start, name);
         } catch (ClassNotFoundException e) {
             throw new IllegalStateException("cannot resolve " + this, e);
         }
@@ -126,7 +188,7 @@ final class FieldLocation {
         return field;
     }
 
-    private Field find(Class<?> c) {
+    private static Field find(Class<?> c, String name) {
         if (c == null) {
             return null;
         }
@@ -134,12 +196,12 @@ final class FieldLocation {
             return c.getDeclaredField(name);
         } catch (NoSuchFieldException e) {
             for (Class<?> i : c.getInterfaces()) {
-                Field f = find(i);
+                Field f = find(i, name);
                 if (f != null) {
                     return f;
                 }
             }
-            return find(c.getSuperclass());
+            return find(c.getSuperclass(), name);
         }
     }
 
