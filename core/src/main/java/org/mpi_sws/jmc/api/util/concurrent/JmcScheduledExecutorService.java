@@ -187,7 +187,7 @@ public class JmcScheduledExecutorService  extends ScheduledThreadPoolExecutor {
     public JmcFuture<?> submit(Runnable runnable) {
         JmcFuture<?> future;
         if (runnable instanceof  JmcThread thread) {
-            future = new JmcFuture<>(thread, runnable);
+            future = new JmcFuture<>(thread);
         } else {
             future = new JmcFuture<>(runnable, JmcRuntime.addNewTask());
         }
