@@ -14,6 +14,8 @@ import org.mpi_sws.jmc.runtime.LeftoverThreadExit;
 import org.mpi_sws.jmc.runtime.ThreadExit;
 import org.mpi_sws.jmc.strategies.tracker.TrackTasks;
 
+import java.util.Objects;
+
 /**
  * This class is a wrapper around the Java Thread class - {@link java.lang.Thread}. It is used to
  * intercept the start, finish, and interrupt events of a thread.
@@ -76,6 +78,29 @@ public class JmcThread extends Thread implements GenerationCarrier {
     }
 
     /**
+     * Constructs a new JmcThread object with the given name.
+     *
+     * @throws NullPointerException if the name is null; no task is created then
+     */
+    public JmcThread(String name) {
+        this(null, name);
+    }
+
+    /**
+     * Constructs a new JmcThread object with the given Runnable and name.
+     *
+     * @throws NullPointerException if the name is null; no task is created then
+     */
+    public JmcThread(Runnable r, String name) {
+        this(r, Objects.requireNonNull(name, "'name' cannot be null"), JmcRuntime.addNewTask());
+    }
+
+    private JmcThread(Runnable r, String name, Long jmcThreadId) {
+        this(r, jmcThreadId);
+        setName(name);
+    }
+
+    /**
      * Private constructor for wrapping an existing thread/runnable.
      *
      * <p>When {@code initialize} is {@code true} a new runtime task is allocated and the interrupt
@@ -97,6 +122,9 @@ public class JmcThread extends Thread implements GenerationCarrier {
             this.jmcThreadId = null;
             this.createdBy = null;
             this.generation = NONE;
+            if (r instanceof Thread) {
+                setName(((Thread) r).getName());
+            }
         }
         this.startedBy = createdBy;
     }

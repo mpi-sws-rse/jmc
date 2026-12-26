@@ -481,7 +481,9 @@ public class UnmodelledCallTest {
         refused(
                 "java.util.concurrent.locks.ReentrantLock.hasQueuedThreads()",
                 () -> new ReentrantLock().hasQueuedThreads());
-        refused("new java.lang.Thread(Runnable, String)", () -> new Thread(() -> {}, "name"));
+        refused(
+                "new java.lang.Thread(ThreadGroup, Runnable, String)",
+                () -> new Thread(null, () -> {}, "name"));
     }
 
     @Test
