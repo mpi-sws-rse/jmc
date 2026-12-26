@@ -2353,11 +2353,12 @@ public class ExecutionGraph {
     /**
      * RMW-atomicity test used when handling a lock-acquire write: looks at the exclusive read
      * preceding {@code wrxNode} and returns whether the write that read observes has at most one
-     * reader. Used by {@code Algo.handleLockAcquireWrite} to decide when a lock backward revisit
-     * yields a consistent graph.
+     * reader at the location of the lock, exclusive or not. Used by {@code
+     * Algo.handleLockAcquireWrite} to decide when a lock backward revisit yields a consistent graph.
      *
      * @param wrxNode the exclusive write (lock-acquire write) node.
-     * @return whether the preceding exclusive read's source write has at most one reader.
+     * @return whether the preceding exclusive read's source write has at most one reader
+     *     at the location of the lock.
      */
     public boolean isRdxInconsistent(ExecutionGraphNode wrxNode) {
         int wrxNodeIndex = taskEvents.get(Math.toIntExact(wrxNode.getEvent().getTaskId())).indexOf(wrxNode);
@@ -2384,8 +2385,14 @@ public class ExecutionGraph {
             throw HaltCheckerException.error("The ReadsFrom predecessor event does not exist in the execution graph.");
         }
 
-        List<Event.Key> rfSuccessors = rfNode.getSuccessors(Relation.ReadsFrom);
-        return rfSuccessors.size() <= 1;
+        // The initial event is the source of reads of every location; only those of the lock count.
+        Integer location = rdxNode.getEvent().getLocation();
+        long readers =
+                rfNode.getSuccessors(Relation.ReadsFrom).stream()
+                        .map(k -> unsafeGetEventNode(k).getEvent().getLocation())
+                        .filter(l -> Objects.equals(l, location))
+                        .count();
+        return readers <= 1;
     }
 
     /**
