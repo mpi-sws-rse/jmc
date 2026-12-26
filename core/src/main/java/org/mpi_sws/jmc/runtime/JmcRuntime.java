@@ -18,6 +18,7 @@ import org.mpi_sws.jmc.strategies.tracker.TrackExecutors;
 
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 
@@ -357,7 +358,7 @@ public class JmcRuntime {
 
     /**
      * Whether the calling thread's task was told to stop ({@link #noteStop()}), or the scheduler
-     * is stopping all tasks, or the execution was ended for its number of events.
+     * is stopping all tasks, or the execution was ended for its number of events or a deadlock.
      */
     static boolean isToldToStop() {
         Long told = TOLD_TO_STOP.get();
@@ -366,12 +367,20 @@ public class JmcRuntime {
         }
         Scheduler stopping = scheduler;
         return stopping != null
-                && (stopping.isInStopAllMode() || stopping.boundMessage() != null);
+                && (stopping.isInStopAllMode()
+                        || stopping.boundMessage() != null
+                        || stopping.endsForDeadlock());
     }
 
-    /** Forgets the records of all generations: called where no iteration is under way. */
+    /** Forgets the records of all generations, also of {@link #noteMissingWakeUp}: called where no iteration is under way. */
     private static void forgetTaskFailures() {
         TASK_FAILURES.clear();
+        MISSING_WAKE_UP.set(null);
+    }
+
+    /** Whether the failure of a task is recorded for the iteration under way; does not read it. */
+    public static boolean hasTaskFailure() {
+        return TASK_FAILURES.containsKey(Generation.current());
     }
 
     /**
@@ -546,6 +555,44 @@ public class JmcRuntime {
     public static TaskFailure taskFailure() {
         TaskFailure failed = TASK_FAILURES.putIfAbsent(Generation.current(), NO_FAILURE);
         return failed == null || failed == NO_FAILURE ? null : failed;
+    }
+
+    /** An operation of {@link #noteMissingWakeUp} and the generation of the work that called it. */
+    private record MissingWakeUp(long generation, String operation) {}
+
+    /** The first one of the latest generation that has any. */
+    private static final AtomicReference<MissingWakeUp> MISSING_WAKE_UP = new AtomicReference<>();
+
+    /**
+     * Notes that the program has called an operation that can end the wait of a task in Java, but not
+     * in JMC, for example by an interrupt. If all tasks wait later in this execution, that is no
+     * deadlock of the program. A thread left over from an earlier execution cannot note anything for
+     * the current one.
+     *
+     * @param operation the operation, for the message
+     */
+    public static void noteMissingWakeUp(String operation) {
+        MissingWakeUp noted = new MissingWakeUp(Generation.ofCallingThread(), operation);
+        MISSING_WAKE_UP.accumulateAndGet(
+                noted, (old, now) -> old == null || old.generation() < now.generation() ? now : old);
+    }
+
+    /**
+     * The first operation of {@link #noteMissingWakeUp} in the execution under way.
+     *
+     * @return what to say of it, or {@code null} if there was none
+     */
+    public static String missingWakeUp() {
+        MissingWakeUp noted = MISSING_WAKE_UP.get();
+        return noted == null || noted.generation() != Generation.current() ? null : noted.operation();
+    }
+
+    /**
+     * Whether the execution under way ends because of a deadlock. What the program throws then is
+     * no failure.
+     */
+    public static boolean endsForDeadlock() {
+        return scheduler != null && scheduler.endsForDeadlock();
     }
 
     /**

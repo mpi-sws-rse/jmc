@@ -563,7 +563,7 @@ public class JmcRuntimeUtils {
      */
     public static void syncMethodLock(Object instance) {
         Generation.exitIfLeftover();
-        syncMethodLocksStore.getLock(handleHashCode(instance)).lock();
+        syncMethodLocksStore.getLock(numberOfMonitor(instance)).lock();
     }
 
     /**
@@ -577,7 +577,7 @@ public class JmcRuntimeUtils {
         if (Generation.isLeftover()) {
             return;
         }
-        syncMethodLocksStore.getLock(handleHashCode(instance)).unlock();
+        syncMethodLocksStore.getLock(numberOfMonitor(instance)).unlock();
     }
 
     /**
@@ -589,6 +589,8 @@ public class JmcRuntimeUtils {
      */
     public static void syncMethodLock(String className) {
         Generation.exitIfLeftover();
+        // Each call of a static synchronized method replaces the lock of the class: see registerSyncLock.
+        JmcRuntime.noteMissingWakeUp("the monitor of a class, taken by a static synchronized method");
         syncMethodLocksStore.getLock(handleHashCode(className)).lock();
     }
 
@@ -614,7 +616,7 @@ public class JmcRuntimeUtils {
      * @param instance the instance to register a lock for
      */
     public static void registerSyncLock(Object instance) {
-        syncMethodLocksStore.registerLock(handleHashCode(instance));
+        syncMethodLocksStore.registerLock(handleHashCode(instance), instance);
     }
 
     /**
@@ -637,7 +639,24 @@ public class JmcRuntimeUtils {
      */
     public static void syncBlockLock(Object instance) {
         Generation.exitIfLeftover();
-        syncMethodLocksStore.getWithRegister(handleHashCode(instance)).lock();
+        syncMethodLocksStore.getWithRegister(numberOfMonitor(instance)).lock();
+    }
+
+    /**
+     * The number that stands for the monitor of an object that a task enters, leaves or waits on. If the class of the
+     * object defines {@code hashCode()}, the monitors of two objects can have one number, and that of
+     * one object can change while it is held. Two identity hash codes can be equal too. A wait for
+     * such a monitor can be no wait in Java, which is noted.
+     */
+    private static int numberOfMonitor(Object instance) {
+        int number = handleHashCode(instance);
+        if (instance != null && number != System.identityHashCode(instance)) {
+            JmcRuntime.noteMissingWakeUp(
+                    "the monitor of an object whose class defines hashCode(): "
+                            + instance.getClass().getName());
+        }
+        syncMethodLocksStore.use(number, instance);
+        return number;
     }
 
     /**
@@ -651,7 +670,7 @@ public class JmcRuntimeUtils {
         if (Generation.isLeftover()) {
             return;
         }
-        syncMethodLocksStore.getWithRegister(handleHashCode(instance)).unlock();
+        syncMethodLocksStore.getWithRegister(numberOfMonitor(instance)).unlock();
     }
 
     /**
@@ -665,7 +684,7 @@ public class JmcRuntimeUtils {
      */
     public static JmcReentrantLock getSyncLock(Object instance) {
         Generation.exitIfLeftover();
-        return syncMethodLocksStore.getLock(handleHashCode(instance));
+        return syncMethodLocksStore.getLock(numberOfMonitor(instance));
     }
 
     /**
@@ -703,8 +722,13 @@ public class JmcRuntimeUtils {
      * {@code synchronized} methods and blocks.
      */
     private static class JmcSyncLocksStore {
+        private static final String SAME_NUMBER = "two objects whose monitors have the same number";
+
         /** The hash-code-to-lock map. */
         private final Map<Integer, JmcReentrantLock> lockMap;
+
+        /** For each number, the first object whose monitor a task has entered, left or waited on under it. */
+        private final Map<Integer, Object> users = new HashMap<>();
 
         /** Constructs an empty lock store. */
         public JmcSyncLocksStore() {
@@ -714,6 +738,7 @@ public class JmcRuntimeUtils {
         /** Removes all registered locks. */
         public void clear() {
             lockMap.clear();
+            users.clear();
         }
 
         /**
@@ -749,6 +774,38 @@ public class JmcRuntimeUtils {
          */
         public void registerLock(int hashcode) {
             lockMap.put(hashcode, new JmcReentrantLock());
+        }
+
+        /**
+         * Registers a new JmcReentrantLock for an object that its constructor has made. If a task has
+         * used the monitor of that object already, its lock stays: a task can hold it or wait for it.
+         * If the number belongs to the monitor of another object, that is noted.
+         *
+         * @param number the hash code of the object
+         * @param instance the object
+         */
+        public void registerLock(int number, Object instance) {
+            if (users.get(number) == instance) {
+                return;
+            }
+            // Other tasks can run while the lock is made, so what they did is looked at after that.
+            JmcReentrantLock lock = new JmcReentrantLock();
+            Object user = users.get(number);
+            if (user == instance) {
+                return;
+            }
+            if (user != null) {
+                JmcRuntime.noteMissingWakeUp(SAME_NUMBER);
+            }
+            lockMap.put(number, lock);
+        }
+
+        /** Notes it if a task uses the monitors of two objects that have one number, and so one lock. */
+        public void use(int number, Object instance) {
+            Object user = users.putIfAbsent(number, instance);
+            if (user != null && user != instance) {
+                JmcRuntime.noteMissingWakeUp(SAME_NUMBER);
+            }
         }
     }
 

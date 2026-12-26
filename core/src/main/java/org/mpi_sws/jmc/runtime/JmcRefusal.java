@@ -93,6 +93,19 @@ public final class JmcRefusal {
     }
 
     /**
+     * Records a refusal without throwing it, for the runtime's own threads. The check ends with the
+     * running iteration.
+     *
+     * @param name the name of what is not supported
+     */
+    public static void record(String name) {
+        Run current = run;
+        if (current != null) {
+            current.refused.compareAndSet(null, new Refusal("not supported: " + name, null, null));
+        }
+    }
+
+    /**
      * Refuses a wait with a time limit; a limit of 0 is none.
      *
      * @param millis the limit

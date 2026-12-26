@@ -28,6 +28,11 @@ public class TrackWaitNotify extends TrackLocks {
 
     /** Tasks considered runnable by this tracker (not parked in a wait set). */
     private final Set<Long> activeTasks;
+    /** The tasks that wait on a monitor which they did not hold. */
+    private final Set<Long> waitsWithoutMonitor = new HashSet<>();
+
+    /** The tasks that wait on a thread object. */
+    private final Set<Long> waitsOnThread = new HashSet<>();
     /** All tasks this tracker has observed at least one event from. */
     private final Set<Long> trackedTasks;
     /** For each monitor object (by {@link TrackLocks#key(Object)}), the tasks currently parked in {@code wait()}. */
@@ -132,10 +137,15 @@ public class TrackWaitNotify extends TrackLocks {
         this.trackedTasks.add(event.getTaskId());
         switch (event.getType()) {
             case WAIT_EVENT -> {
-                // TODO: need validation to ensure that wait is called on an object that is locked
-                // by the current thread. If not, throw an exception saying error in wait/notify
-                // usage.
+                // Java throws an exception if the task does not hold the monitor. Here it waits.
                 Object object = event.getParam("object");
+                if (!holds(event.getTaskId(), object)) {
+                    this.waitsWithoutMonitor.add(event.getTaskId());
+                }
+                // Java notifies all waiters of a thread object when that thread ends; JMC does not.
+                if (Boolean.TRUE.equals(event.getParam("onThread"))) {
+                    this.waitsOnThread.add(event.getTaskId());
+                }
                 Object objectId = key(object);
                 Set<Long> waitingList =
                         this.waitingTasks.computeIfAbsent(objectId, k -> new HashSet<>());
@@ -171,6 +181,8 @@ public class TrackWaitNotify extends TrackLocks {
                 owed.set(from, owed.get(from) - 1);
                 Map<Long, Integer> since = this.waitsSince.get(objectId);
                 since.remove(taskId);
+                this.waitsWithoutMonitor.remove(taskId);
+                this.waitsOnThread.remove(taskId);
                 // The available tasks that no notification can wake any more wait again.
                 Set<Long> again = new HashSet<>();
                 for (Long other : availableList) {
@@ -196,6 +208,21 @@ public class TrackWaitNotify extends TrackLocks {
         return result;
     }
 
+    @Override
+    public String waitThatJavaHasNot() {
+        // First the locks: a monitor that is freed too early makes a wait look like one without it.
+        String forLock = super.waitThatJavaHasNot();
+        if (forLock != null) {
+            return forLock;
+        }
+        if (!this.waitsWithoutMonitor.isEmpty()) {
+            return "java.lang.Object.wait() without holding the monitor";
+        }
+        return this.waitsOnThread.isEmpty()
+                ? null
+                : "java.lang.Object.wait() on a thread, which the end of that thread notifies";
+    }
+
     /** Clears all wait/notify state and the underlying lock state. */
     @Override
     public void reset() {
@@ -206,5 +233,7 @@ public class TrackWaitNotify extends TrackLocks {
         this.availableTasks.clear();
         this.owedWakeups.clear();
         this.waitsSince.clear();
+        this.waitsWithoutMonitor.clear();
+        this.waitsOnThread.clear();
     }
 }

@@ -28,6 +28,16 @@ public interface Tracker {
     /** Resets the tracker. */
     void reset();
 
+    /**
+     * Asked when no task is active. A tracker can keep a task waiting that Java would let go on; then
+     * the program is in no deadlock.
+     *
+     * @return the name of such a wait, or {@code null} if this tracker has none
+     */
+    default String waitThatJavaHasNot() {
+        return null;
+    }
+
     default void updateExternalValue(SchedulingChoice<?> task) {
         // By default, trackers do not track external values, so this method does nothing. Override if needed.
     }

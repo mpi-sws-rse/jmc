@@ -2,6 +2,8 @@ package org.mpi_sws.jmc.api;
 
 import org.mpi_sws.jmc.api.util.concurrent.JmcReentrantLock;
 import org.mpi_sws.jmc.runtime.HaltCheckerException;
+import org.mpi_sws.jmc.runtime.HaltExecutionException;
+import org.mpi_sws.jmc.runtime.HaltTaskException;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
 import org.mpi_sws.jmc.runtime.JmcRuntimeUtils;
@@ -51,6 +53,7 @@ public class JmcObject {
             throw HaltCheckerException.error(
                     "Object not used in synchronized block: " + o.getClass() + "@" +handleHashCode(o));
         }
+        boolean onThread = o instanceof Thread;
         o = lock.getInstance();
         JmcRuntimeEvent event =
                 new JmcRuntimeEvent.Builder()
@@ -58,9 +61,18 @@ public class JmcObject {
                         .taskId(JmcRuntime.currentTask())
                         .param("object", o)
                         .param("timeout", timeoutMillis)
+                        .param("onThread", onThread)
                         .build();
         try {
             JmcRuntime.updateEventAndYield(event);
+        } catch (HaltTaskException e) {
+            // the runtime ends the task: no interrupt that the program may handle
+            throw e;
+        } catch (HaltExecutionException e) {
+            if (e.isReexecutionNeeded()) {
+                throw e;
+            }
+            throw new InterruptedException("Wait interrupted: " + e.getMessage());
         } catch (Exception e) {
             throw new InterruptedException("Wait interrupted: " + e.getMessage());
         }
@@ -75,6 +87,14 @@ public class JmcObject {
                         .build();
         try {
             JmcRuntime.updateEventAndYield(event);
+        } catch (HaltTaskException e) {
+            // the runtime ends the task: no interrupt that the program may handle
+            throw e;
+        } catch (HaltExecutionException e) {
+            if (e.isReexecutionNeeded()) {
+                throw e;
+            }
+            throw new InterruptedException("Wakeup interrupted: " + e.getMessage());
         } catch (Exception e) {
             throw new InterruptedException("Wakeup interrupted: " + e.getMessage());
         }

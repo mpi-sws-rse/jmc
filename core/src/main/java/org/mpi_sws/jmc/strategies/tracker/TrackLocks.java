@@ -45,7 +45,8 @@ public class TrackLocks implements Tracker {
 
     /**
      * For each held lock, the task that holds it. Unlike {@link #activeTasks}, it knows every lock of
-     * a task that holds several. Read only by the owner query.
+     * a task that holds several. Read only by the owner query and at
+     * a deadlock.
      */
     private final Map<Object, Long> owners;
 
@@ -59,6 +60,9 @@ public class TrackLocks implements Tracker {
         this.owners = new ConcurrentHashMap<>();
         this.externalValueTracker = new ValueTracker();
     }
+
+    /** Whether a task has taken a lock again that it holds: the first release then frees it. */
+    private boolean takenAgain;
 
     /**
      * An object of a lock event, compared by identity: its class can override {@code hashCode()} and
@@ -266,6 +270,7 @@ public class TrackLocks implements Tracker {
         if (owner.isPresent()) {
             if (owner.get() == lock) {
                 LOGGER.debug("Lock already included by task {}", lockRequest.getTaskId());
+                takenAgain = true;
                 return true;
             }
         }
@@ -355,6 +360,31 @@ public class TrackLocks implements Tracker {
         return activeTasks.keySet();
     }
 
+    /**
+     * {@inheritDoc}
+     *
+     * <p>This tracker lets a task take the lock again that it has taken last, but not one that it has
+     * taken before that: the task then waits for itself. A lock taken again is free after the first
+     * release, so that another task can enter where Java keeps it out.
+     */
+    @Override
+    public String waitThatJavaHasNot() {
+        for (Map.Entry<Object, Set<LockRequest>> waiting : waitingTasks.entrySet()) {
+            Long owner = owners.get(waiting.getKey());
+            for (LockRequest request : waiting.getValue()) {
+                if (owner != null && owner == request.getTaskId()) {
+                    return "taking a lock or monitor again while holding it, after taking another one";
+                }
+            }
+        }
+        return takenAgain ? "a deadlock after taking a lock or monitor again while holding it" : null;
+    }
+
+    /** Whether a task holds a lock. */
+    boolean holds(Long taskId, Object lock) {
+        return taskId.equals(owners.get(key(lock)));
+    }
+
     /** Clears all tracked lock state. */
     @Override
     public void reset() {
@@ -362,6 +392,7 @@ public class TrackLocks implements Tracker {
         waitingTasks.clear();
         wantingTasks.clear();
         owners.clear();
+        takenAgain = false;
         externalValueTracker.reset();
     }
 }

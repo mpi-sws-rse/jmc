@@ -78,6 +78,9 @@ public class Scheduler {
     /** Whether the scheduler is currently unwinding all tasks to end the execution. */
     private volatile boolean stopAllMode = false;
 
+    /** Whether this execution ends because of a deadlock; reset with the iteration. */
+    private volatile boolean deadlock = false;
+
     /** Whether {@link #shutdown(JmcModelCheckerReport)} has been called; later steps are skipped. */
     private volatile boolean shutDown = false;
 
@@ -305,8 +308,9 @@ public class Scheduler {
         RegionProfiler.decidedStop(taskId);
         setCurrentTask(taskId);
         // We must reset the stopAllMode flag before trying to stop the main (last remaining active) thread
-        if (taskId == 1L) {
-            // Main task stopped, exit stop all mode
+        if (taskId == 1L && !deadlock) {
+            // Main task stopped, exit stop all mode. After a deadlock main is not scheduled again
+            // either: it leaves its blocks and frees their monitors, for which others may wait.
             stopAllMode = false;
             LOGGER.debug("Exiting stop all mode.");
         }
@@ -358,7 +362,7 @@ public class Scheduler {
             }
             LOGGER.debug("Running a scheduling step.");
             RegionProfiler.sitePause(yielding);
-            runBody();
+            runBody(yielding);
             return future;
         }
         return null;
@@ -382,7 +386,7 @@ public class Scheduler {
         }
         LOGGER.debug("Running a scheduling step.");
         RegionProfiler.siteEnd(yielding);
-        runBody();
+        runBody(null);
     }
 
     /**
@@ -404,7 +408,7 @@ public class Scheduler {
             }
             LOGGER.debug("Running a scheduling step.");
             RegionProfiler.siteFirst(taskId);
-            runBody();
+            runBody(taskId);
             return future;
         }
         return null;
@@ -414,10 +418,11 @@ public class Scheduler {
      * Runs one scheduling step on the calling thread, after the checks in the order of the class
      * comment. No JMC lock is held by the caller here.
      *
+     * @param paused the task of the calling thread if it is to park after the step, else {@code null}
      * @throws LeftoverThreadExit if the calling thread is left over from an earlier iteration or
      *     check, found under the lock or raised inside the step
      */
-    private void runBody() {
+    private void runBody(Long paused) {
         if (bodyLock.isHeldByCurrentThread()) {
             LOGGER.error("Re-entrant scheduler call skipped.");
             RegionProfiler.stepSkipped(RegionProfiler.SKIP_REENTRY);
@@ -452,7 +457,7 @@ public class Scheduler {
                     }
                     return;
                 }
-                body();
+                body(paused);
             } finally {
                 bodyLock.unlock();
             }
@@ -471,8 +476,10 @@ public class Scheduler {
      *
      * <p>If the calling thread becomes left over during the step, the step ends by a {@link
      * LeftoverThreadExit} after the current try, and a task the strategy has chosen is not scheduled.
+     *
+     * @param paused as for {@link #runBody}
      */
-    private void body() {
+    private void body(Long paused) {
         boolean interrupted = false;
         RegionProfiler.stepBegin();
         try {
@@ -490,6 +497,13 @@ public class Scheduler {
                     RegionProfiler.exit(RegionProfiler.Region.STRAT_NEXT);
                 }
                 if (nextTask != null) {
+                    break;
+                }
+                if (!interrupted
+                        && taskManager.allParked(paused)
+                        && !bound.passed()
+                        && strategy.endsExecutionAtDeadlock()) {
+                    deadlock = true;
                     break;
                 }
                 if (schedulerTrySleep > 0) {
@@ -517,6 +531,10 @@ public class Scheduler {
                     RegionProfiler.decided(nextTask.getTaskId());
                 }
                 scheduleTask(nextTask);
+                RegionProfiler.decisionDone();
+            } else if (deadlock) {
+                RegionProfiler.blockChoice();
+                startStopAllMode();
                 RegionProfiler.decisionDone();
             } else {
                 RegionProfiler.stepIdle();
@@ -676,6 +694,10 @@ public class Scheduler {
         try {
             strategy.resetIteration(iteration);
         } finally {
+            if (deadlock) {
+                stopAllMode = false;
+                deadlock = false;
+            }
             RegionProfiler.exit(RegionProfiler.Region.STRAT_RESET);
         }
     }
@@ -743,6 +765,11 @@ public class Scheduler {
      */
     public boolean isInStopAllMode() {
         return stopAllMode;
+    }
+
+    /** Whether the execution under way ends because of a deadlock. */
+    public boolean endsForDeadlock() {
+        return deadlock;
     }
 
     /**

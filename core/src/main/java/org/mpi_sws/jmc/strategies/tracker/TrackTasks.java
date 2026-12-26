@@ -2,6 +2,7 @@ package org.mpi_sws.jmc.strategies.tracker;
 
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
 
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
@@ -25,6 +26,15 @@ public class TrackTasks implements Tracker {
     private final Set<Long> completedTasks;
     /** Lock guarding {@link #activeTasks}, {@link #waitingTasks}, and {@link #completedTasks}. */
     private final Object tasksLock = new Object();
+
+    /**
+     * The parameter of a {@code JOIN_REQUEST_EVENT} whose join ends in Java although the other task
+     * has not ended: the name of the reason.
+     */
+    public static final String JOIN_ENDS = "joinEnds";
+
+    /** The tasks that wait in such a join, and the reason. Guarded by {@link #tasksLock}. */
+    private final Map<Long, String> joinsThatEnd = new HashMap<>();
 
     /**
      * Constructs a new TrackTasks object.
@@ -67,6 +77,7 @@ public class TrackTasks implements Tracker {
                 Set<Long> waitingList = waitingTasks.get(eventTask);
                 if (waitingList != null) {
                     activeTasks.addAll(waitingList);
+                    joinsThatEnd.keySet().removeAll(waitingList);
                     waitingTasks.remove(eventTask);
                 }
             }
@@ -83,6 +94,10 @@ public class TrackTasks implements Tracker {
                             waitingTasks.computeIfAbsent(requestedTask, k -> new HashSet<>());
                     waitingList.add(requestingTask);
                     activeTasks.remove(requestingTask);
+                    String ends = event.getParam(JOIN_ENDS);
+                    if (ends != null) {
+                        joinsThatEnd.put(requestingTask, ends);
+                    }
                 }
                 // else nothing to do. The task to wait on is already completed and hence the
                 // scheduler can continue picking the current task
@@ -115,6 +130,13 @@ public class TrackTasks implements Tracker {
         }
     }
 
+    @Override
+    public String waitThatJavaHasNot() {
+        synchronized (tasksLock) {
+            return joinsThatEnd.isEmpty() ? null : joinsThatEnd.values().iterator().next();
+        }
+    }
+
     /** Clears all tracked task state. */
     @Override
     public void reset() {
@@ -122,6 +144,7 @@ public class TrackTasks implements Tracker {
             activeTasks.clear();
             waitingTasks.clear();
             completedTasks.clear();
+            joinsThatEnd.clear();
         }
     }
 }
