@@ -191,7 +191,8 @@ public class JmcThreadVisitor {
 
             /**
              * Retypes the owner and descriptor of a method call from {@code Thread} to {@code
-             * JmcThread}.
+             * JmcThread}. A call of {@code super.run()} becomes one of {@code super.run1()}, as the
+             * overriding method does.
              *
              * @param opcode the invocation opcode
              * @param owner the internal name of the method's owner
@@ -202,10 +203,15 @@ public class JmcThreadVisitor {
             @Override
             public void visitMethodInsn(
                     int opcode, String owner, String name, String descriptor, boolean isInterface) {
+                boolean superRun =
+                        opcode == Opcodes.INVOKESPECIAL
+                                && THREAD_PATH.equals(owner)
+                                && "run".equals(name)
+                                && "()V".equals(descriptor);
                 super.visitMethodInsn(
                         opcode,
                         replaceType(owner),
-                        name,
+                        superRun ? "run1" : name,
                         replaceDescriptor(descriptor),
                         isInterface);
             }

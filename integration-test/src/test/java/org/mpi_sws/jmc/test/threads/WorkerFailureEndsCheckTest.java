@@ -524,19 +524,19 @@ public class WorkerFailureEndsCheckTest {
                         .build());
     }
 
-    /** Main runs the thread object itself; the refusal in it is reported. */
+    /** Main runs the thread object itself: the refusal in it is a failure of main. */
     @Test
     public void refusalInAnInlineRunTrust() throws Exception {
         JmcModelChecker checker = lifo();
-        Throwable cause =
-                failureOfWorker(
-                                () ->
-                                        check(
-                                                checker,
-                                                WorkerFailureEndsCheckProgram
-                                                        ::inlineRunAttemptsLock))
-                        .getCause();
-        assertEquals(JmcUnsupportedEventException.class, cause.getClass());
+        JmcCheckerException thrown =
+                assertThrows(
+                        JmcCheckerException.class,
+                        () ->
+                                check(
+                                        checker,
+                                        WorkerFailureEndsCheckProgram::inlineRunAttemptsLock));
+        assertEquals(JmcUnsupportedEventException.class, thrown.getCause().getClass());
+        assertTrue(!thrown.getMessage().startsWith("Task "), "message: " + thrown.getMessage());
     }
 
     /** Main runs the thread object itself and catches its error. */
