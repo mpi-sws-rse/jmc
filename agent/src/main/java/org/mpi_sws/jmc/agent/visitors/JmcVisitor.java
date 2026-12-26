@@ -56,8 +56,8 @@ public class JmcVisitor {
      *       JmcScheduledExecutorClassVisitor} → {@code JmcFutureTaskClassVisitor} → {@code
      *       JmcExecutorsClassVisitor} → {@link JmcAtomicVisitor} → {@link JmcReentrantLockVisitor} →
      *       {@code ThreadClassVisitor} → {@code ThreadCallReplacerClassVisitor} → {@link
-     *       JmcNativeMethodVisitor} → {@link JmcCollectionVisitor} →
-     *       {@link JmcUnmodelledVisitor} → {@code ReadWriteClassVisitor} → the {@link org.objectweb.asm.ClassWriter} that emits
+     *       JmcNativeMethodVisitor} → {@link JmcCollectionVisitor} → {@link
+     *       JmcThreadLocalRandomVisitor} → {@code ReadWriteClassVisitor} → the {@link org.objectweb.asm.ClassWriter} that emits
      *       the result.
      * </ol>
      *
@@ -225,7 +225,8 @@ public class JmcVisitor {
      * @return the outermost visitor of the part
      */
     static ClassVisitor replaceLibraryClasses(ClassVisitor next) {
-        ClassVisitor cv = new JmcCollectionVisitor(next);
+        ClassVisitor cv = new JmcThreadLocalRandomVisitor(next);
+        cv = new JmcCollectionVisitor(cv);
         cv = new JmcNativeMethodVisitor(cv);
         cv = new JmcThreadVisitor.ThreadCallReplacerClassVisitor(cv);
         cv = new JmcThreadVisitor.ThreadClassVisitor(cv);

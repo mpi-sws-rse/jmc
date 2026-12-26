@@ -1,0 +1,971 @@
+package org.mpi_sws.jmc.api.util.concurrent;
+
+import org.mpi_sws.jmc.runtime.HaltCheckerException;
+import org.mpi_sws.jmc.runtime.JmcRuntime;
+import org.mpi_sws.jmc.runtime.JmcRuntimeUtils;
+import org.mpi_sws.jmc.strategies.jmt.JmtStrategy;
+
+import java.io.IOException;
+import java.io.ObjectOutputStream;
+import java.util.AbstractCollection;
+import java.util.AbstractMap;
+import java.util.AbstractSet;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Comparator;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Map;
+import java.util.NavigableSet;
+import java.util.NoSuchElementException;
+import java.util.Objects;
+import java.util.Set;
+import java.util.SortedMap;
+import java.util.SortedSet;
+import java.util.Spliterator;
+import java.util.Spliterators;
+import java.util.TreeMap;
+import java.util.concurrent.ConcurrentNavigableMap;
+import java.util.concurrent.ConcurrentSkipListMap;
+import java.util.function.BiConsumer;
+import java.util.function.BiFunction;
+import java.util.function.Function;
+import java.util.function.Predicate;
+import java.util.stream.Stream;
+
+/**
+ * Replacement of {@link ConcurrentSkipListMap} whose accesses are visible to the strategy.
+ *
+ * <p>The content is one field that refers to a sorted map that is never modified. A call that only
+ * reads one entry raises one read event on that field. A call that may modify one entry is a
+ * critical section of the map's lock: a read event, and a write event if the content changes. Two
+ * reading calls are therefore independent; every other pair of calls is ordered, also if their keys
+ * differ, so a strategy may explore executions that a finer model would not tell apart.
+ *
+ * <p>Calls that the JDK composes of several accesses are composed here in the same way: an iterator
+ * raises a read event for each step and sees changes made meanwhile; {@code clear}, {@code putAll},
+ * {@code containsValue}, {@code equals}, {@code forEach}, {@code replaceAll} and the calls of the
+ * views go through the entries one by one; {@code compute}, {@code merge} and their relatives run
+ * the function outside the critical section, and again if the entry has changed.
+ *
+ * <p>One exception: {@code size} is exact here. In the JDK it can miss modifications that other
+ * threads have not finished; a failure that needs such a size is not found.
+ *
+ * <p>The class extends the JDK's class, so only instance creations have to be rewritten; the map
+ * inherited from the superclass stays empty. Submaps, descending views, {@code clone}, {@code
+ * parallelStream} and serialization are not supported and end the check with an error. So does the
+ * strategy {@code jmt}: with all entries in one location it would see a synchronization between
+ * threads that use different keys, and miss weak outcomes.
+ *
+ * @param <K> the type of the keys
+ * @param <V> the type of the values
+ */
+public class JmcConcurrentSkipListMap<K, V> extends ConcurrentSkipListMap<K, V> {
+
+    private static final String OWNER =
+            "org/mpi_sws/jmc/api/util/concurrent/JmcConcurrentSkipListMap$Cell";
+    private static final String FIELD = "content";
+    private static final String DESCRIPTOR = "Ljava/util/TreeMap;";
+
+    /** Holds the content; the events name this object, whose hash code does not change. */
+    private static final class Cell {
+        /** The map is never modified after it has been stored here. */
+        private volatile TreeMap<?, ?> content;
+    }
+
+    private final transient Cell cell = new Cell();
+
+    /** Held by every call that may modify the map. */
+    private final transient JmcReentrantLock lock;
+
+    /** The thread that holds the lock. */
+    private transient volatile Thread owner;
+
+    /** Creates an empty map that orders its keys by their natural order. */
+    public JmcConcurrentSkipListMap() {
+        this((Comparator<? super K>) null);
+    }
+
+    /**
+     * Creates an empty map.
+     *
+     * @param comparator orders the keys, or null for their natural order
+     */
+    public JmcConcurrentSkipListMap(Comparator<? super K> comparator) {
+        this(new TreeMap<>(comparator), true);
+    }
+
+    /**
+     * Creates a map with the entries of another map, ordered by the natural order of the keys.
+     *
+     * @param m the map
+     */
+    public JmcConcurrentSkipListMap(Map<? extends K, ? extends V> m) {
+        this(copy(new TreeMap<>(), m), true);
+    }
+
+    /**
+     * Creates a map with the entries and the order of a sorted map.
+     *
+     * @param m the map
+     */
+    public JmcConcurrentSkipListMap(SortedMap<K, ? extends V> m) {
+        this(copy(new TreeMap<>(m.comparator()), m), true);
+    }
+
+    private JmcConcurrentSkipListMap(TreeMap<K, V> content, boolean owned) {
+        super(content.comparator());
+        if (JmcRuntime.strategy() instanceof JmtStrategy) {
+            throw HaltCheckerException.error("JMC does not support ConcurrentSkipListMap under jmt");
+        }
+        lock = new JmcReentrantLock();
+        store(content);
+    }
+
+    private static <K, V> TreeMap<K, V> copy(
+            TreeMap<K, V> empty, Map<? extends K, ? extends V> m) {
+        for (Map.Entry<? extends K, ? extends V> e : m.entrySet()) {
+            empty.put(Objects.requireNonNull(e.getKey()), Objects.requireNonNull(e.getValue()));
+        }
+        return empty;
+    }
+
+    /** Reads the content: one read event. */
+    @SuppressWarnings("unchecked")
+    private TreeMap<K, V> load() {
+        JmcRuntimeUtils.readEventWithoutYield(cell, OWNER, FIELD, DESCRIPTOR);
+        TreeMap<?, ?> actual = cell.content;
+        return (TreeMap<K, V>) JmcRuntimeUtils.yieldRead(actual);
+    }
+
+    /** Replaces the content: one write event. */
+    private void store(TreeMap<K, V> content) {
+        JmcRuntimeUtils.writeEventWithoutYield(cell, content, OWNER, FIELD, DESCRIPTOR);
+        cell.content = content;
+        JmcRuntime.yield();
+    }
+
+    /**
+     * Runs a modification as a critical section of the map's lock.
+     *
+     * @param change gets the content, and a copy to modify on demand
+     */
+    private <R> R modify(Function<Change<K, V>, R> change) {
+        if (owner == Thread.currentThread()) {
+            throw unsupported("modification from a comparator or equals of its keys or values");
+        }
+        lock.lock();
+        owner = Thread.currentThread();
+        try {
+            Change<K, V> c = new Change<>(load());
+            R result = change.apply(c);
+            if (c.after != null) {
+                store(c.after);
+            }
+            return result;
+        } finally {
+            owner = null;
+            lock.unlock();
+        }
+    }
+
+    /** The content before a modification and, if there is one, after it. */
+    private static final class Change<K, V> {
+        private final TreeMap<K, V> before;
+        private TreeMap<K, V> after;
+
+        private Change(TreeMap<K, V> before) {
+            this.before = before;
+        }
+
+        @SuppressWarnings("unchecked")
+        private TreeMap<K, V> after() {
+            if (after == null) {
+                after = (TreeMap<K, V>) before.clone();
+            }
+            return after;
+        }
+    }
+
+    /** Replaces a value if it is still the same object. */
+    private boolean replaceSame(K key, V old, V value) {
+        return modify(
+                c -> {
+                    if (c.before.get(key) != old) {
+                        return false;
+                    }
+                    c.after().put(key, value);
+                    return true;
+                });
+    }
+
+    private static RuntimeException unsupported(String what) {
+        return HaltCheckerException.error("JMC does not support ConcurrentSkipListMap: " + what);
+    }
+
+    private static <K, V> Map.Entry<K, V> snapshot(Map.Entry<K, V> e) {
+        return e == null ? null : new AbstractMap.SimpleImmutableEntry<>(e);
+    }
+
+    private static <K> K keyOrThrow(Map.Entry<K, ?> e) {
+        if (e == null) {
+            throw new NoSuchElementException();
+        }
+        return e.getKey();
+    }
+
+    private static <K> K keyOrNull(Map.Entry<K, ?> e) {
+        return e == null ? null : e.getKey();
+    }
+
+    @Override
+    public ConcurrentSkipListMap<K, V> clone() {
+        throw unsupported("clone");
+    }
+
+    @Override
+    public boolean containsKey(Object key) {
+        return get(key) != null;
+    }
+
+    @Override
+    public V get(Object key) {
+        Objects.requireNonNull(key);
+        return load().get(key);
+    }
+
+    @Override
+    public V getOrDefault(Object key, V defaultValue) {
+        V v = get(key);
+        return v == null ? defaultValue : v;
+    }
+
+    @Override
+    public V put(K key, V value) {
+        Objects.requireNonNull(key);
+        Objects.requireNonNull(value);
+        return modify(c -> c.after().put(key, value));
+    }
+
+    @Override
+    public V putIfAbsent(K key, V value) {
+        Objects.requireNonNull(key);
+        Objects.requireNonNull(value);
+        return modify(
+                c -> {
+                    V old = c.before.get(key);
+                    if (old == null) {
+                        c.after().put(key, value);
+                    }
+                    return old;
+                });
+    }
+
+    @Override
+    public V remove(Object key) {
+        Objects.requireNonNull(key);
+        return modify(c -> c.before.get(key) == null ? null : c.after().remove(key));
+    }
+
+    @Override
+    public boolean remove(Object key, Object value) {
+        Objects.requireNonNull(key);
+        return value != null
+                && modify(
+                        c -> {
+                            V old = c.before.get(key);
+                            if (old == null || !value.equals(old)) {
+                                return false;
+                            }
+                            c.after().remove(key);
+                            return true;
+                        });
+    }
+
+    @Override
+    public boolean replace(K key, V oldValue, V newValue) {
+        Objects.requireNonNull(key);
+        Objects.requireNonNull(oldValue);
+        Objects.requireNonNull(newValue);
+        return modify(
+                c -> {
+                    V old = c.before.get(key);
+                    if (old == null || !oldValue.equals(old)) {
+                        return false;
+                    }
+                    c.after().put(key, newValue);
+                    return true;
+                });
+    }
+
+    @Override
+    public V replace(K key, V value) {
+        Objects.requireNonNull(key);
+        Objects.requireNonNull(value);
+        return modify(c -> c.before.get(key) == null ? null : c.after().put(key, value));
+    }
+
+    @Override
+    public boolean containsValue(Object value) {
+        Objects.requireNonNull(value);
+        for (Steps s = new Steps(); s.hasNext(); ) {
+            if (value.equals(s.step().getValue())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    @Override
+    public int size() {
+        return load().size();
+    }
+
+    @Override
+    public boolean isEmpty() {
+        return load().isEmpty();
+    }
+
+    @Override
+    public void clear() {
+        while (pollFirstEntry() != null) {
+            // one entry after the other, as in the JDK
+        }
+    }
+
+    @Override
+    public void putAll(Map<? extends K, ? extends V> m) {
+        for (Map.Entry<? extends K, ? extends V> e : m.entrySet()) {
+            put(e.getKey(), e.getValue());
+        }
+    }
+
+    @Override
+    public V computeIfAbsent(K key, Function<? super K, ? extends V> f) {
+        Objects.requireNonNull(key);
+        Objects.requireNonNull(f);
+        V v = get(key);
+        if (v == null) {
+            V r = f.apply(key);
+            if (r != null) {
+                V other = putIfAbsent(key, r);
+                v = other == null ? r : other;
+            }
+        }
+        return v;
+    }
+
+    @Override
+    public V computeIfPresent(K key, BiFunction<? super K, ? super V, ? extends V> f) {
+        Objects.requireNonNull(key);
+        Objects.requireNonNull(f);
+        for (V v = get(key); v != null; v = get(key)) {
+            V r = f.apply(key, v);
+            if (r != null) {
+                if (replaceSame(key, v, r)) {
+                    return r;
+                }
+            } else if (remove(key, v)) {
+                break;
+            }
+        }
+        return null;
+    }
+
+    @Override
+    public V compute(K key, BiFunction<? super K, ? super V, ? extends V> f) {
+        Objects.requireNonNull(key);
+        Objects.requireNonNull(f);
+        while (true) {
+            V v = get(key);
+            V r = f.apply(key, v);
+            if (v == null) {
+                if (r == null || putIfAbsent(key, r) == null) {
+                    return r;
+                }
+            } else if (r != null) {
+                if (replaceSame(key, v, r)) {
+                    return r;
+                }
+            } else if (remove(key, v)) {
+                return null;
+            }
+        }
+    }
+
+    @Override
+    public V merge(K key, V value, BiFunction<? super V, ? super V, ? extends V> f) {
+        Objects.requireNonNull(key);
+        Objects.requireNonNull(value);
+        Objects.requireNonNull(f);
+        while (true) {
+            V v = get(key);
+            if (v == null) {
+                if (putIfAbsent(key, value) == null) {
+                    return value;
+                }
+                continue;
+            }
+            V r = f.apply(v, value);
+            if (r != null) {
+                if (replaceSame(key, v, r)) {
+                    return r;
+                }
+            } else if (remove(key, v)) {
+                return null;
+            }
+        }
+    }
+
+    @Override
+    public void forEach(BiConsumer<? super K, ? super V> action) {
+        Objects.requireNonNull(action);
+        for (Steps s = new Steps(); s.hasNext(); ) {
+            Map.Entry<K, V> e = s.step();
+            action.accept(e.getKey(), e.getValue());
+        }
+    }
+
+    @Override
+    public void replaceAll(BiFunction<? super K, ? super V, ? extends V> f) {
+        Objects.requireNonNull(f);
+        for (Steps s = new Steps(); s.hasNext(); ) {
+            Map.Entry<K, V> e = s.step();
+            V v = e.getValue();
+            while (v != null
+                    && !replaceSame(
+                            e.getKey(), v, Objects.requireNonNull(f.apply(e.getKey(), v)))) {
+                v = get(e.getKey());
+            }
+        }
+    }
+
+    @Override
+    public boolean equals(Object o) {
+        if (o == this) {
+            return true;
+        }
+        if (!(o instanceof Map<?, ?> other)) {
+            return false;
+        }
+        try {
+            for (Steps s = new Steps(); s.hasNext(); ) {
+                Map.Entry<K, V> e = s.step();
+                if (!e.getValue().equals(other.get(e.getKey()))) {
+                    return false;
+                }
+            }
+            for (Map.Entry<?, ?> e : other.entrySet()) {
+                if (e.getKey() == null
+                        || e.getValue() == null
+                        || !e.getValue().equals(get(e.getKey()))) {
+                    return false;
+                }
+            }
+            return true;
+        } catch (ClassCastException | NullPointerException unused) {
+            return false;
+        }
+    }
+
+    @Override
+    public int hashCode() {
+        int h = 0;
+        for (Steps s = new Steps(); s.hasNext(); ) {
+            h += s.step().hashCode();
+        }
+        return h;
+    }
+
+    @Override
+    public String toString() {
+        List<String> entries = new ArrayList<>();
+        for (Steps s = new Steps(); s.hasNext(); ) {
+            Map.Entry<K, V> e = s.step();
+            entries.add(
+                    (e.getKey() == this ? "(this Map)" : e.getKey())
+                            + "="
+                            + (e.getValue() == this ? "(this Map)" : e.getValue()));
+        }
+        return "{" + String.join(", ", entries) + "}";
+    }
+
+    @Override
+    public Comparator<? super K> comparator() {
+        return super.comparator();
+    }
+
+    @Override
+    public K firstKey() {
+        return keyOrThrow(load().firstEntry());
+    }
+
+    @Override
+    public K lastKey() {
+        return keyOrThrow(load().lastEntry());
+    }
+
+    @Override
+    public Map.Entry<K, V> firstEntry() {
+        return snapshot(load().firstEntry());
+    }
+
+    @Override
+    public Map.Entry<K, V> lastEntry() {
+        return snapshot(load().lastEntry());
+    }
+
+    @Override
+    public Map.Entry<K, V> lowerEntry(K key) {
+        Objects.requireNonNull(key);
+        return snapshot(load().lowerEntry(key));
+    }
+
+    @Override
+    public K lowerKey(K key) {
+        return keyOrNull(lowerEntry(key));
+    }
+
+    @Override
+    public Map.Entry<K, V> floorEntry(K key) {
+        Objects.requireNonNull(key);
+        return snapshot(load().floorEntry(key));
+    }
+
+    @Override
+    public K floorKey(K key) {
+        return keyOrNull(floorEntry(key));
+    }
+
+    @Override
+    public Map.Entry<K, V> ceilingEntry(K key) {
+        Objects.requireNonNull(key);
+        return snapshot(load().ceilingEntry(key));
+    }
+
+    @Override
+    public K ceilingKey(K key) {
+        return keyOrNull(ceilingEntry(key));
+    }
+
+    @Override
+    public Map.Entry<K, V> higherEntry(K key) {
+        Objects.requireNonNull(key);
+        return snapshot(load().higherEntry(key));
+    }
+
+    @Override
+    public K higherKey(K key) {
+        return keyOrNull(higherEntry(key));
+    }
+
+    @Override
+    public Map.Entry<K, V> pollFirstEntry() {
+        return modify(
+                c -> c.before.isEmpty() ? null : snapshot(c.after().pollFirstEntry()));
+    }
+
+    @Override
+    public Map.Entry<K, V> pollLastEntry() {
+        return modify(c -> c.before.isEmpty() ? null : snapshot(c.after().pollLastEntry()));
+    }
+
+    @Override
+    public ConcurrentNavigableMap<K, V> subMap(K from, boolean fromIn, K to, boolean toIn) {
+        throw unsupported("subMap");
+    }
+
+    @Override
+    public ConcurrentNavigableMap<K, V> subMap(K from, K to) {
+        throw unsupported("subMap");
+    }
+
+    @Override
+    public ConcurrentNavigableMap<K, V> headMap(K to, boolean inclusive) {
+        throw unsupported("headMap");
+    }
+
+    @Override
+    public ConcurrentNavigableMap<K, V> headMap(K to) {
+        throw unsupported("headMap");
+    }
+
+    @Override
+    public ConcurrentNavigableMap<K, V> tailMap(K from, boolean inclusive) {
+        throw unsupported("tailMap");
+    }
+
+    @Override
+    public ConcurrentNavigableMap<K, V> tailMap(K from) {
+        throw unsupported("tailMap");
+    }
+
+    @Override
+    public ConcurrentNavigableMap<K, V> descendingMap() {
+        throw unsupported("descendingMap");
+    }
+
+    @Override
+    public NavigableSet<K> descendingKeySet() {
+        throw unsupported("descendingKeySet");
+    }
+
+    @Override
+    public NavigableSet<K> keySet() {
+        return new Keys();
+    }
+
+    @Override
+    public NavigableSet<K> navigableKeySet() {
+        return new Keys();
+    }
+
+    @Override
+    public Collection<V> values() {
+        return new Values();
+    }
+
+    @Override
+    public Set<Map.Entry<K, V>> entrySet() {
+        return new Entries();
+    }
+
+    private void writeObject(ObjectOutputStream out) throws IOException {
+        throw unsupported("serialization");
+    }
+
+    /**
+     * Goes through the map as the JDK's iterators do: the next entry is looked up when the previous
+     * one is handed out, with the value it has then.
+     */
+    private final class Steps {
+        private Map.Entry<K, V> next = snapshot(load().firstEntry());
+        private K last;
+
+        private boolean hasNext() {
+            return next != null;
+        }
+
+        private Map.Entry<K, V> step() {
+            if (next == null) {
+                throw new NoSuchElementException();
+            }
+            Map.Entry<K, V> e = next;
+            last = e.getKey();
+            next = snapshot(load().higherEntry(last));
+            return e;
+        }
+
+        private void remove() {
+            if (last == null) {
+                throw new IllegalStateException();
+            }
+            JmcConcurrentSkipListMap.this.remove(last);
+            last = null;
+        }
+    }
+
+    /** Hands out one part of each entry. */
+    private <T> Iterator<T> iterator(Function<Map.Entry<K, V>, T> part) {
+        Steps steps = new Steps();
+        return new Iterator<>() {
+            @Override
+            public boolean hasNext() {
+                return steps.hasNext();
+            }
+
+            @Override
+            public T next() {
+                return part.apply(steps.step());
+            }
+
+            @Override
+            public void remove() {
+                steps.remove();
+            }
+        };
+    }
+
+    private static <T> List<T> list(Iterator<T> elements) {
+        List<T> list = new ArrayList<>();
+        elements.forEachRemaining(list::add);
+        return list;
+    }
+
+    private boolean removeEntries(Predicate<Map.Entry<K, V>> filter) {
+        Objects.requireNonNull(filter);
+        boolean removed = false;
+        for (Steps s = new Steps(); s.hasNext(); ) {
+            Map.Entry<K, V> e = s.step();
+            if (filter.test(e) && remove(e.getKey(), e.getValue())) {
+                removed = true;
+            }
+        }
+        return removed;
+    }
+
+    private static RuntimeException unsupportedView(String method) {
+        return unsupported(method + " of a view");
+    }
+
+    /** The view of the values. */
+    private final class Values extends AbstractCollection<V> {
+        @Override
+        public Iterator<V> iterator() {
+            return JmcConcurrentSkipListMap.this.iterator(Map.Entry::getValue);
+        }
+
+        @Override
+        public int size() {
+            return JmcConcurrentSkipListMap.this.size();
+        }
+
+        @Override
+        public boolean isEmpty() {
+            return JmcConcurrentSkipListMap.this.isEmpty();
+        }
+
+        @Override
+        public boolean contains(Object o) {
+            return containsValue(o);
+        }
+
+        @Override
+        public void clear() {
+            JmcConcurrentSkipListMap.this.clear();
+        }
+
+        @Override
+        public Object[] toArray() {
+            return list(iterator()).toArray();
+        }
+
+        @Override
+        public <T> T[] toArray(T[] a) {
+            return list(iterator()).toArray(a);
+        }
+
+        @Override
+        public boolean removeIf(Predicate<? super V> filter) {
+            Objects.requireNonNull(filter);
+            return removeEntries(e -> filter.test(e.getValue()));
+        }
+
+        @Override
+        public Spliterator<V> spliterator() {
+            return Spliterators.spliteratorUnknownSize(
+                    iterator(), Spliterator.CONCURRENT | Spliterator.NONNULL);
+        }
+
+        @Override
+        public Stream<V> parallelStream() {
+            throw unsupportedView("parallelStream");
+        }
+    }
+
+    /** The view of the entries. */
+    private final class Entries extends AbstractSet<Map.Entry<K, V>> {
+        @Override
+        public Iterator<Map.Entry<K, V>> iterator() {
+            return JmcConcurrentSkipListMap.this.iterator(e -> e);
+        }
+
+        @Override
+        public int size() {
+            return JmcConcurrentSkipListMap.this.size();
+        }
+
+        @Override
+        public boolean isEmpty() {
+            return JmcConcurrentSkipListMap.this.isEmpty();
+        }
+
+        @Override
+        public boolean contains(Object o) {
+            if (!(o instanceof Map.Entry<?, ?> e)) {
+                return false;
+            }
+            V v = get(e.getKey());
+            return v != null && v.equals(e.getValue());
+        }
+
+        @Override
+        public boolean remove(Object o) {
+            return o instanceof Map.Entry<?, ?> e
+                    && JmcConcurrentSkipListMap.this.remove(e.getKey(), e.getValue());
+        }
+
+        @Override
+        public void clear() {
+            JmcConcurrentSkipListMap.this.clear();
+        }
+
+        @Override
+        public Object[] toArray() {
+            return list(iterator()).toArray();
+        }
+
+        @Override
+        public <T> T[] toArray(T[] a) {
+            return list(iterator()).toArray(a);
+        }
+
+        @Override
+        public boolean removeIf(Predicate<? super Map.Entry<K, V>> filter) {
+            Objects.requireNonNull(filter);
+            return removeEntries(filter::test);
+        }
+
+        @Override
+        public Spliterator<Map.Entry<K, V>> spliterator() {
+            return Spliterators.spliteratorUnknownSize(
+                    iterator(),
+                    Spliterator.CONCURRENT | Spliterator.NONNULL | Spliterator.DISTINCT);
+        }
+
+        @Override
+        public Stream<Map.Entry<K, V>> parallelStream() {
+            throw unsupportedView("parallelStream");
+        }
+    }
+
+    /** The view of the keys. */
+    private final class Keys extends AbstractSet<K> implements NavigableSet<K> {
+        @Override
+        public Iterator<K> iterator() {
+            return JmcConcurrentSkipListMap.this.iterator(Map.Entry::getKey);
+        }
+
+        @Override
+        public int size() {
+            return JmcConcurrentSkipListMap.this.size();
+        }
+
+        @Override
+        public boolean isEmpty() {
+            return JmcConcurrentSkipListMap.this.isEmpty();
+        }
+
+        @Override
+        public boolean contains(Object o) {
+            return containsKey(o);
+        }
+
+        @Override
+        public boolean remove(Object o) {
+            return JmcConcurrentSkipListMap.this.remove(o) != null;
+        }
+
+        @Override
+        public void clear() {
+            JmcConcurrentSkipListMap.this.clear();
+        }
+
+        @Override
+        public Object[] toArray() {
+            return list(iterator()).toArray();
+        }
+
+        @Override
+        public <T> T[] toArray(T[] a) {
+            return list(iterator()).toArray(a);
+        }
+
+        @Override
+        public K lower(K key) {
+            return lowerKey(key);
+        }
+
+        @Override
+        public K floor(K key) {
+            return floorKey(key);
+        }
+
+        @Override
+        public K ceiling(K key) {
+            return ceilingKey(key);
+        }
+
+        @Override
+        public K higher(K key) {
+            return higherKey(key);
+        }
+
+        @Override
+        public Comparator<? super K> comparator() {
+            return JmcConcurrentSkipListMap.this.comparator();
+        }
+
+        @Override
+        public K first() {
+            return firstKey();
+        }
+
+        @Override
+        public K last() {
+            return lastKey();
+        }
+
+        @Override
+        public K pollFirst() {
+            return keyOrNull(pollFirstEntry());
+        }
+
+        @Override
+        public K pollLast() {
+            return keyOrNull(pollLastEntry());
+        }
+
+        @Override
+        public Spliterator<K> spliterator() {
+            return Spliterators.spliteratorUnknownSize(
+                    iterator(),
+                    Spliterator.CONCURRENT | Spliterator.NONNULL | Spliterator.DISTINCT);
+        }
+
+        @Override
+        public Stream<K> parallelStream() {
+            throw unsupportedView("parallelStream");
+        }
+
+        @Override
+        public Iterator<K> descendingIterator() {
+            throw unsupportedView("descendingIterator");
+        }
+
+        @Override
+        public NavigableSet<K> descendingSet() {
+            throw unsupportedView("descendingSet");
+        }
+
+        @Override
+        public NavigableSet<K> subSet(K from, boolean fromIn, K to, boolean toIn) {
+            throw unsupportedView("subSet");
+        }
+
+        @Override
+        public SortedSet<K> subSet(K from, K to) {
+            throw unsupportedView("subSet");
+        }
+
+        @Override
+        public NavigableSet<K> headSet(K to, boolean inclusive) {
+            throw unsupportedView("headSet");
+        }
+
+        @Override
+        public SortedSet<K> headSet(K to) {
+            throw unsupportedView("headSet");
+        }
+
+        @Override
+        public NavigableSet<K> tailSet(K from, boolean inclusive) {
+            throw unsupportedView("tailSet");
+        }
+
+        @Override
+        public SortedSet<K> tailSet(K from) {
+            throw unsupportedView("tailSet");
+        }
+    }
+}
