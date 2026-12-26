@@ -278,4 +278,14 @@ public class MeasureGraphCoverageStrategy implements SchedulingStrategy {
 
         LOGGER.info("Covered graphs: {}", coveredGraphs.size());
     }
+
+    @Override
+    public boolean endedInDeadlock() {
+        return schedulingStrategy.endedInDeadlock();
+    }
+
+    @Override
+    public boolean countsDeadlock() {
+        return schedulingStrategy.countsDeadlock();
+    }
 }

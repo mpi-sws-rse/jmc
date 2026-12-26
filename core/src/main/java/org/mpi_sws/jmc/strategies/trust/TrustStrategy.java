@@ -7,6 +7,7 @@ import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 import org.mpi_sws.jmc.runtime.HaltCheckerException;
 import org.mpi_sws.jmc.runtime.HaltExecutionException;
 import org.mpi_sws.jmc.runtime.HaltTaskException;
+import org.mpi_sws.jmc.runtime.JmcRefusal;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
 import org.mpi_sws.jmc.runtime.RegionProfiler;
 import org.mpi_sws.jmc.runtime.RegionProfiler.Counter;
@@ -110,6 +111,12 @@ public class TrustStrategy extends TrackActiveTasksStrategy
      */
     private HaltCheckerException refusal;
 
+    /** Whether the current execution has ended in a deadlock; see {@link #endDeadlock()}. */
+    private boolean deadlocked = false;
+
+    /** The number of executions of this check that ended in a deadlock. */
+    private int deadlocks = 0;
+
     /**
      * While a recorded trace is replayed: the runtime id of each task by its name in the record,
      * which is the position of its start (main is 1, the task started first is 2).
@@ -206,6 +213,7 @@ public class TrustStrategy extends TrackActiveTasksStrategy
         startsMade.clear();
         sameIds = true;
         idsChanged = false;
+        deadlocked = false;
         algoInstance.initIteration(iteration, report);
         if (debug) {
             algoInstance.writeExecutionGraphToFile(
@@ -224,7 +232,8 @@ public class TrustStrategy extends TrackActiveTasksStrategy
      * task is named by its starter and the number of the start); the returned choice carries
      * the runtime id of the current execution; a recorded trace numbers tasks in the order of
      * their start events, and its entries are mapped to the runtime ids of the replay. After
-     * an error that ends the check (see {@link #refuse}) the choice blocks the execution.
+     * an error that ends the check (see {@link #refuse}), and after a deadlock, the choice blocks
+     * the execution.
      *
      * @return the next scheduling choice, or {@code null} if no task can be scheduled.
      */
@@ -234,9 +243,9 @@ public class TrustStrategy extends TrackActiveTasksStrategy
             return nextReplayedTask();
         }
 
-        if (refusal != null) {
-            // The check has ended with an error: nothing more of this execution is run, and
-            // the reset of the iteration raises the error.
+        if (refusal != null || deadlocked) {
+            // Nothing more of this execution is run. After a refusal, the check has ended with an
+            // error, which the reset of the iteration raises.
             return SchedulingChoice.blockExecution();
         }
 
@@ -271,6 +280,11 @@ public class TrustStrategy extends TrackActiveTasksStrategy
                         .filter(activeTasks::contains)
                         .toList();
 
+        if (activeScheduleAbleTasks.isEmpty() && !algoInstance.getLockWaiters().isEmpty()) {
+            endDeadlock();
+            return SchedulingChoice.blockExecution();
+        }
+
         // If the policy is FIFO, return the first active, schedule-able task
         SchedulingChoice<?> next = SchedulingChoice.task(
                 switch (policy) {
@@ -300,6 +314,41 @@ public class TrustStrategy extends TrackActiveTasksStrategy
             }
         }
         return next;
+    }
+
+    /**
+     * Ends an execution in which no task can run and at least one waits for a lock. It is counted
+     * as blocked, and the check goes on with the other executions. A task that waits for a lock it
+     * holds itself is no deadlock in Java: the check ends with an error, because trust does not
+     * count how often a lock is held.
+     */
+    protected void endDeadlock() {
+        if (algoInstance.isWaitingForItself()) {
+            String name = "taking a lock or monitor again while holding it, under trust";
+            // Recorded for the checker too: main can end by another exception when it is stopped.
+            JmcRefusal.record(name);
+            refuse("not supported: " + name);
+            return;
+        }
+        deadlocked = true;
+        deadlocks++;
+        List<Long> waiting =
+                algoInstance.getLockWaiters().stream().map((t) -> runtimeId(t + 1)).toList();
+        if (deadlocks == 1) {
+            LOGGER.warn(
+                    "Deadlock, or a lock held by a task that has ended: no task can run, and the"
+                            + " tasks {} wait for a lock. The execution is counted as blocked."
+                            + " Later ones are only counted.",
+                    waiting);
+        } else {
+            LOGGER.debug("Deadlock: the tasks {} wait for a lock", waiting);
+        }
+        algoInstance.exploreLockWaiters();
+    }
+
+    @Override
+    public boolean endedInDeadlock() {
+        return deadlocked;
     }
 
     /**
@@ -555,6 +604,10 @@ public class TrustStrategy extends TrackActiveTasksStrategy
     @Override
     public void updateEvent(JmcRuntimeEvent event)
             throws HaltTaskException, HaltExecutionException {
+        if (event.getType() == JmcRuntimeEvent.Type.WAIT_EVENT) {
+            // The graph has no event for it, so the monitor would stay held.
+            JmcRefusal.refuse("java.lang.Object.wait() under trust");
+        }
         // The active-task bookkeeping serves the scheduling decision.
         RegionProfiler.enter(Region.SCHED);
         try {
@@ -634,7 +687,10 @@ public class TrustStrategy extends TrackActiveTasksStrategy
         }
         if (debug) {
             algoInstance.logStackState();
-            if (checkConsistency && !algoInstance.getExecutionGraph().checkExtensiveConsistency()) {
+            // A task that waits for a lock at the end of an execution has no last event.
+            if (checkConsistency
+                    && algoInstance.getLockWaiters().isEmpty()
+                    && !algoInstance.getExecutionGraph().checkExtensiveConsistency()) {
                 throw HaltCheckerException.error("Explored an inconsistent execution graph");
             }
             algoInstance.writeExecutionGraphToFile(
@@ -662,6 +718,9 @@ public class TrustStrategy extends TrackActiveTasksStrategy
     public void teardown(JmcModelCheckerReport report) {
         super.teardown(report);
         algoInstance.teardown(report);
+        if (deadlocks > 0) {
+            LOGGER.warn("Executions that ended with tasks waiting for a lock: {}", deadlocks);
+        }
         StringBuilder tLogger = algoInstance.getTreeLog();
         StringBuilder inConGraphLogger = algoInstance.getInconsistentGraphLog();
         StringBuilder blockedGraphLogger = algoInstance.getBlockedGraphLog();
