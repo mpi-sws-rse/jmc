@@ -519,12 +519,14 @@ public class JmcModelChecker {
      * is passed on after that. A run that is out of time, or has more events than the bound,
      * is no failure of main: the failure of the other task is then the one reported. An error
      * with which the strategy ends the replay when the iteration is reset takes the place of
-     * that failure in the report.
+     * that failure in the report. If the run made a call that JMC does not support, that
+     * refusal is thrown at the end and is the text of the report, in place of everything else.
      *
      * @param target the test target to replay
      * @throws JmcCheckerException if an error occurs during replay (e.g. deriving the runtime
-     *     configuration or setting up replay), or if the run has more events than the bound
-     *     and no task other than main recorded a failure
+     *     configuration or setting up replay), if the run has more events than the bound and no
+     *     task other than main recorded a failure, or if the run made a call that JMC does not
+     *     support
      */
     public void replay(JmcTestTarget target) throws JmcCheckerException {
         JmcRuntimeConfiguration runtimeConfig = config.toRuntimeConfiguration();
