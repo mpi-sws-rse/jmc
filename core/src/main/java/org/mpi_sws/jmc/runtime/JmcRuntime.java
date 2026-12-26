@@ -57,7 +57,7 @@ public class JmcRuntime {
      * #setupReplay(JmcRuntimeConfiguration)} and shut down in {@link
      * #tearDown(JmcModelCheckerReport)}.
      */
-    private static Scheduler scheduler;
+    private static volatile Scheduler scheduler;
 
     /**
      * The active runtime configuration.
@@ -309,6 +309,20 @@ public class JmcRuntime {
      */
     public static String boundMessage() {
         return scheduler == null ? null : scheduler.boundMessage();
+    }
+
+    /**
+     * Whether a scheduling step of the current check has failed, see {@link Scheduler#isFailed()}. A
+     * strategy that waits for the scheduler uses it to tell a lost scheduler from a slow one. Any
+     * thread may ask.
+     *
+     * @return whether a step has failed; it stays so for the later executions of the check, and after
+     *     its end until {@link #setup} or {@link #setupReplay} makes a new scheduler. {@code false}
+     *     before the first check
+     */
+    public static boolean schedulerFailed() {
+        Scheduler current = scheduler;
+        return current != null && current.isFailed();
     }
 
     /** Counts an execution that has run to its end, but has passed the bound, as ended for it. */
