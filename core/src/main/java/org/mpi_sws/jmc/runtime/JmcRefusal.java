@@ -1,7 +1,6 @@
 package org.mpi_sws.jmc.runtime;
 
 import org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException;
-import org.mpi_sws.jmc.strategies.SchedulingStrategy;
 
 import java.lang.invoke.MethodType;
 import java.util.concurrent.atomic.AtomicReference;
@@ -9,11 +8,14 @@ import java.util.concurrent.atomic.AtomicReference;
 /**
  * Ends a check whose program reaches a call that JMC does not model.
  *
- * <p>Such a call would run without the scheduling strategy, and the check would miss executions or
- * report failures that do not exist. The agent puts a call to {@link #refuse} before it. The refusal
- * is recorded and thrown: the exception ends the task, and the record ends the check, because an
- * exception in a task other than main does not reach the checker, and the program can catch it. The
- * checker asks for the record at the end of every iteration.
+ * <p>The same holds for an event that the strategy cannot handle, for example a message under the
+ * strategy trust: see {@link #recorded}.
+ *
+ * <p>A call that is not modelled would run without the scheduling strategy, and the check would miss
+ * executions or report failures that do not exist. The agent puts a call to {@link #refuse} before
+ * it. The refusal is recorded and thrown: the exception ends the task, and the record ends the check,
+ * because the program can catch the exception, or a future can keep it. The checker asks for the
+ * record at the end of every iteration.
  *
  * <p>Outside a check nothing is refused. A thread left over from an earlier iteration is ended.
  *
@@ -23,9 +25,18 @@ import java.util.concurrent.atomic.AtomicReference;
  */
 public final class JmcRefusal {
 
+    /**
+     * A refusal. It has no exception that the program can reach and change.
+     *
+     * @param message the text the check ends with
+     * @param event the type of the refused event, or {@code null} for a call
+     * @param by who has refused the event, or {@code null} for a call
+     */
+    private record Refusal(String message, JmcRuntimeEvent.Type event, String by) {}
+
     /** One check or replay and its first refusal. */
     private static final class Run {
-        final AtomicReference<String> refused = new AtomicReference<>();
+        final AtomicReference<Refusal> refused = new AtomicReference<>();
     }
 
     /** The running check, or null. */
@@ -44,7 +55,7 @@ public final class JmcRefusal {
     }
 
     /**
-     * Refuses a call.
+     * Refuses a call. Nothing is recorded for a task that was told to stop, as in {@link #recorded}.
      *
      * @param name the name of what is not supported
      * @throws JmcUnsupportedFeatureException if a check is running
@@ -58,12 +69,29 @@ public final class JmcRefusal {
         }
         Generation.exitIfLeftover();
         String message = "not supported: " + name;
-        SchedulingStrategy strategy = JmcRuntime.strategy();
-        if (strategy == null || !strategy.endedInDeadlock()) {
-            // What main reaches when it is stopped after a deadlock is not part of the execution.
-            current.refused.compareAndSet(null, message);
+        if (!JmcRuntime.isToldToStop()) {
+            current.refused.compareAndSet(null, new Refusal(message, null, null));
         }
         throw new JmcUnsupportedFeatureException(message);
+    }
+
+    /**
+     * Records that a strategy refuses an event of the program that it cannot handle. The strategy
+     * throws the exception; the record ends the check also if the program catches it. Nothing is
+     * recorded for a task that was told to stop: what it does after that is no part of an execution.
+     * The next task of its worker counts: in Java a free worker of the pool could run it. Limit: if
+     * the pool has no other worker, that task never runs in Java, and its refusal is reported too.
+     *
+     * @param refusal the exception that the strategy throws
+     * @return {@code refusal}
+     */
+    public static JmcUnsupportedEventException recorded(JmcUnsupportedEventException refusal) {
+        Run current = run;
+        if (current != null && !JmcRuntime.isToldToStop()) {
+            Generation.exitIfLeftover();
+            current.refused.compareAndSet(null, new Refusal(refusal.getMessage(), refusal.type(), refusal.by()));
+        }
+        return refusal;
     }
 
     /**
@@ -75,7 +103,7 @@ public final class JmcRefusal {
     public static void record(String name) {
         Run current = run;
         if (current != null) {
-            current.refused.compareAndSet(null, "not supported: " + name);
+            current.refused.compareAndSet(null, new Refusal("not supported: " + name, null, null));
         }
     }
 
@@ -196,7 +224,8 @@ public final class JmcRefusal {
      */
     public static String refused() {
         Run current = run;
-        return current == null ? null : current.refused.get();
+        Refusal first = current == null ? null : current.refused.get();
+        return first == null ? null : first.message();
     }
 
     /**
@@ -205,9 +234,15 @@ public final class JmcRefusal {
      * @throws JmcUnsupportedFeatureException the refusal
      */
     public static void throwIfRefused() {
-        String message = refused();
-        if (message != null) {
-            throw new JmcUnsupportedFeatureException(message);
+        Run current = run;
+        Refusal first = current == null ? null : current.refused.get();
+        if (first == null) {
+            return;
         }
+        if (first.event() == null) {
+            throw new JmcUnsupportedFeatureException(first.message());
+        }
+        throw new JmcUnsupportedFeatureException(
+                first.message(), new JmcUnsupportedEventException(first.event(), first.by()));
     }
 }

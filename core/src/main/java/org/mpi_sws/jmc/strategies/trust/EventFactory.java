@@ -1,7 +1,9 @@
 package org.mpi_sws.jmc.strategies.trust;
 
 import org.mpi_sws.jmc.api.symbolic.bool.JmcBooleanFormula;
+import org.mpi_sws.jmc.runtime.JmcRefusal;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
+import org.mpi_sws.jmc.runtime.JmcUnsupportedEventException;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -152,8 +154,8 @@ public class EventFactory {
             // required so that these events are not silently dropped by the empty-list fallthrough
             // below; a strategy that cannot answer them must fail loudly.
             case MP_SEND_EVENT, MP_RECV_REQUEST_EVENT, ND_EVENT -> throw
-                    new org.mpi_sws.jmc.runtime.JmcUnsupportedEventException(
-                            runtimeEvent.getType(), "trust");
+                    JmcRefusal.recorded(
+                            new JmcUnsupportedEventException(runtimeEvent.getType(), "trust"));
             case SYMBOLIC_EVENT -> {
                 Event event =
                         new Event(
