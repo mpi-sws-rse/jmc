@@ -3,22 +3,26 @@ package org.mpi_sws.jmc.strategies.must;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
+import org.mpi_sws.jmc.runtime.HaltTaskException;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeConfiguration;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
 import org.mpi_sws.jmc.runtime.scheduling.SchedulingChoice;
 import org.mpi_sws.jmc.strategies.SchedulingStrategy;
 
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.locks.LockSupport;
 import java.util.function.Consumer;
 
 /**
- * What {@link RunControl#resetIteration} latches if a scheduling step has failed. The runtime is real, but nobody polls
- * as {@link CutoffRun} does, so only the reset can latch. The step fails because it resumes main, which does not wait.
+ * What the check thread latches if a scheduling step has failed: at the reset, and when main's wait ends. The runtime
+ * is real, but nobody polls as {@link CutoffRun} does. The step fails because it resumes main, which does not wait.
  */
 @Timeout(60)
 class LostSchedulerAtResetTest {
@@ -89,6 +93,13 @@ class LostSchedulerAtResetTest {
         assertEquals(Verdict.Reason.SCHEDULER, iteration(true, c -> { }).verdict().reason());
     }
 
+    /** Main's wait after the initialiser is ended from outside; its end is not the fault of the engine either. */
+    @Test
+    void failedStep_mainsWaitEnds_isTheReason() throws Exception {
+        RunControl control = iteration(true, LostSchedulerAtResetTest::endTheWait);
+        assertEquals(Verdict.Reason.SCHEDULER, control.verdict().reason());
+    }
+
     /** The end was decided, but the iteration is not counted: steps were skipped in it. */
     @Test
     void failedStep_beforeADecidedEnd_isNotCounted() throws Exception {
@@ -113,6 +124,37 @@ class LostSchedulerAtResetTest {
         RunControl control = iteration(false, LostSchedulerAtResetTest::decideTheEnd);
         assertNull(control.verdict());
         assertEquals(1, control.complete());
+    }
+
+    /** Runs main with an empty initialiser. After a failed step nobody resumes it, so its wait is interrupted. */
+    private static void endTheWait(RunControl control) {
+        Thread main = Thread.currentThread();
+        AtomicBoolean ended = new AtomicBoolean();
+        Thread interrupter = new Thread(() -> {
+            while (!ended.get()) {
+                if (main.getState() == Thread.State.WAITING) {
+                    main.interrupt();
+                }
+                LockSupport.parkNanos(1_000_000);
+            }
+        });
+        interrupter.setDaemon(true);
+        interrupter.start();
+        try {
+            assertThrows(HaltTaskException.class, () -> new InitMain(() -> { }, control).invoke());
+        } finally {
+            ended.set(true);
+            boolean joined = false;
+            while (!joined) {
+                try {
+                    interrupter.join();
+                    joined = true;
+                } catch (InterruptedException e) {
+                    // a late interrupt of the thread above
+                }
+            }
+            Thread.interrupted();
+        }
     }
 
     private static void decideTheEnd(RunControl control) {

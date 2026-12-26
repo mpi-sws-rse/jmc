@@ -1196,6 +1196,13 @@ final class RunControl implements SchedulingStrategy, TrustedFailures {
         return iterationOpen && JmcRuntime.schedulerFailed();
     }
 
+    /** Makes the run inconclusive if {@link #schedulerLost}. For main, whose wait has ended by a throwable. */
+    void latchLostScheduler() {
+        if (schedulerLost()) {
+            latch(Verdict.Reason.SCHEDULER, "a scheduling step failed");
+        }
+    }
+
     /**
      * Waits for the end of the check thread. The runtime has no other thread of its own: a scheduling step runs on the
      * check thread or on that of a process, for which {@link #drain} waits.

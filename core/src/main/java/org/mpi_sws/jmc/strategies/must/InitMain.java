@@ -56,6 +56,8 @@ final class InitMain implements JmcTestTarget {
         } catch (HaltTaskException e) {
             throw e;
         } catch (Throwable t) {
+            // If a failed step has ended this wait, that is the reason.
+            control.latchLostScheduler();
             end = "main's wait failed: " + t.getClass().getName();
         }
         control.latch(Verdict.unknown(Verdict.Reason.ENGINE, end));
