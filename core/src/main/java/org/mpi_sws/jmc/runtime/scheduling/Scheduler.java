@@ -746,11 +746,13 @@ public class Scheduler {
     }
 
     /**
-     * Returns whether a scheduling step has thrown (for tests).
+     * Returns whether a scheduling step has failed: it has thrown something other than a {@link
+     * LeftoverThreadExit}, which only ends a thread of an earlier iteration. Later steps are then
+     * skipped, and the flag is never cleared.
      *
      * @return the failure flag
      */
-    boolean isFailed() {
+    public boolean isFailed() {
         return failed;
     }
 

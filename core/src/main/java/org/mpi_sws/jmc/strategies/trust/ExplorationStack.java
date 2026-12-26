@@ -70,7 +70,8 @@ public class ExplorationStack {
             this.stack.add(new InnerStack(item.graph));
         }
         if (item.getType() == ItemType.BRR || item.getType() == ItemType.BWR) {
-            this.stack.add(new InnerStack(null));
+            // Until the revisit is taken, the solver state is that of the level below.
+            this.stack.add(new InnerStack(null, getProverId()));
         }
         item.setInnerStackIndex(this.stack.size() - 1);
         this.stack.get(this.stack.size() - 1).push(item);
