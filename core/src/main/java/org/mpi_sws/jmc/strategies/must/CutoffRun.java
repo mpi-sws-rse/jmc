@@ -82,10 +82,10 @@ import java.util.function.BiFunction;
  *
  * <p><b>The agent, and assumption (B)</b> of {@link #ASSUMPTIONS}. Without the JMC agent, calls to unmodelled {@code
  * java.util.concurrent} classes run uncontrolled, and a SAFE verdict does not cover them. With the agent ({@code
- * -javaagent}) such a call in an instrumented class is refused, and the run is UNKNOWN: ISOLATION_RUN if a failure
- * leaves the body of a process, INCOMPLETE if the program swallows the refusal, INIT_FAILED if it leaves the
- * initialiser. Such a run never gives a definite verdict. An agent attached after the start is not seen; (B)
- * excludes it.
+ * -javaagent}), the calls that it knows as unmodelled are refused in instrumented classes; whatever it does, the run is
+ * UNKNOWN. After a refusal the reason is ISOLATION_RUN if a failure leaves the body of a process, INCOMPLETE if the
+ * program swallows the refusal, INIT_FAILED if it leaves the initialiser. An agent attached after the start is not
+ * seen; (B) excludes it.
  */
 @JmcIgnoreInstrumentation
 public final class CutoffRun {
@@ -173,8 +173,8 @@ public final class CutoffRun {
             }
             failures = List.copyOf(failures);
             // If runs with an agent ever give definite verdicts, a JmcUnsupportedFeatureException must not count as a
-            // declared failure, also if a superclass is declared: it is a RuntimeException, by which JMC refuses an
-            // unmodelled call, so it would give a false UNSAFE. Today it cannot (RunControl.latch),
+            // declared failure, also if a superclass is declared: it is a RuntimeException, by which JMC refuses the
+            // calls that it knows as unmodelled, so it would give a false UNSAFE. Today it cannot (RunControl.latch),
             // except with an agent attached after the start, which is not seen and is excluded by (B).
             for (Class<? extends Throwable> kind : failures) {
                 if (LinkageError.class.isAssignableFrom(kind)) {
