@@ -79,6 +79,13 @@ import java.util.function.BiFunction;
  * totalMillis} nothing is promised about the length of a run that makes progress. The caller interrupts nobody.
  *
  * <p>A cleanup of the program ({@code finally}) that does not end makes the run inconclusive.
+ *
+ * <p><b>The agent, and assumption (B)</b> of {@link #ASSUMPTIONS}. Without the JMC agent, calls to unmodelled {@code
+ * java.util.concurrent} classes run uncontrolled, and a SAFE verdict does not cover them. With the agent ({@code
+ * -javaagent}) such a call in an instrumented class is refused, and the run is UNKNOWN: ISOLATION_RUN if a failure
+ * leaves the body of a process, INCOMPLETE if the program swallows the refusal, INIT_FAILED if it leaves the
+ * initialiser. Such a run never gives a definite verdict. An agent attached after the start is not seen; (B)
+ * excludes it.
  */
 @JmcIgnoreInstrumentation
 public final class CutoffRun {
@@ -165,6 +172,10 @@ public final class CutoffRun {
                 throw new IllegalArgumentException("the event budget must not be negative");
             }
             failures = List.copyOf(failures);
+            // If runs with an agent ever give definite verdicts, a JmcUnsupportedFeatureException must not count as a
+            // declared failure, also if a superclass is declared: it is a RuntimeException, by which JMC refuses an
+            // unmodelled call, so it would give a false UNSAFE. Today it cannot (RunControl.latch),
+            // except with an agent attached after the start, which is not seen and is excluded by (B).
             for (Class<? extends Throwable> kind : failures) {
                 if (LinkageError.class.isAssignableFrom(kind)) {
                     throw new IllegalArgumentException(kind.getName() + " cannot be declared as a failure");
