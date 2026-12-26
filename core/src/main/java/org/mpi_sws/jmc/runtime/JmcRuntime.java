@@ -338,6 +338,27 @@ public class JmcRuntime {
      */
     private static final ThreadLocal<Long> TOLD_TO_STOP = new ThreadLocal<>();
 
+    /** Set if the calling thread, a worker of a pool, has begun another task since it was told to stop. */
+    private static final ThreadLocal<Boolean> NEXT_TASK_BEGUN = new ThreadLocal<>();
+
+    /** Called by the worker of a pool before it runs a task. */
+    public static void noteNextTask() {
+        NEXT_TASK_BEGUN.set(Boolean.TRUE);
+    }
+
+    /**
+     * Whether the calling thread was told to stop ({@link #noteStop()}) in the task that it runs, and
+     * not in an earlier one.
+     *
+     * @return whether the current task is halted
+     */
+    public static boolean isTaskHalted() {
+        Long stopped = TOLD_TO_STOP.get();
+        return stopped != null
+                && stopped == Generation.ofCallingThread()
+                && NEXT_TASK_BEGUN.get() == null;
+    }
+
     /**
      * Notes that the calling thread's task is told to stop: what it throws from now on in this
      * iteration, from a {@code finally} block for example, is no failure of the check ({@link
@@ -346,30 +367,22 @@ public class JmcRuntime {
      */
     public static void noteStop() {
         TOLD_TO_STOP.set(Generation.ofCallingThread());
+        NEXT_TASK_BEGUN.remove();
     }
 
     /**
-     * Forgets that the calling thread was told to stop: called when a worker of a thread pool
-     * begins its next task, which nobody has told to stop.
+     * Whether the task that the calling thread runs is halted ({@link #isTaskHalted()}), or the scheduler
+     * is stopping all tasks, or the execution was ended for its number of events or in a deadlock.
      */
-    public static void taskBegins() {
-        TOLD_TO_STOP.remove();
-    }
-
-    /**
-     * Whether the calling thread's task was told to stop ({@link #noteStop()}), or the scheduler
-     * is stopping all tasks, or the execution was ended for its number of events or a deadlock.
-     */
-    static boolean isToldToStop() {
-        Long told = TOLD_TO_STOP.get();
-        if (told != null && told == Generation.ofCallingThread()) {
+    public static boolean isToldToStop() {
+        if (isTaskHalted()) {
             return true;
         }
         Scheduler stopping = scheduler;
         return stopping != null
                 && (stopping.isInStopAllMode()
                         || stopping.boundMessage() != null
-                        || stopping.endsForDeadlock());
+                        || endsForDeadlock());
     }
 
     /** Forgets the records of all generations, also of {@link #noteMissingWakeUp}: called where no iteration is under way. */
@@ -588,11 +601,14 @@ public class JmcRuntime {
     }
 
     /**
-     * Whether the execution under way ends because of a deadlock. What the program throws then is
-     * no failure.
+     * Whether the execution under way ends because of a deadlock, found by the scheduler or by the
+     * strategy ({@link org.mpi_sws.jmc.strategies.SchedulingStrategy#endedInDeadlock}). What the
+     * program throws then is no failure.
      */
     public static boolean endsForDeadlock() {
-        return scheduler != null && scheduler.endsForDeadlock();
+        Scheduler current = scheduler;
+        return current != null
+                && (current.endsForDeadlock() || current.getStrategy().endedInDeadlock());
     }
 
     /**

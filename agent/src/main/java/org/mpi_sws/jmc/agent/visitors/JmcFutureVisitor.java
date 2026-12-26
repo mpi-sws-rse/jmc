@@ -2,7 +2,6 @@ package org.mpi_sws.jmc.agent.visitors;
 
 import org.objectweb.asm.*;
 
-import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Set;
 
@@ -238,10 +237,8 @@ public class JmcFutureVisitor {
         }
 
         /**
-         * Retypes executor-related types inside an {@code invokedynamic} site — its descriptor,
-         * bootstrap method handle, and any {@code Type}/{@code Handle} bootstrap arguments — when the
-         * site references {@code Executors}, {@code ExecutorService}, or a
-         * delegated wrapper; otherwise forwards it unchanged.
+         * Replaces the types in an {@code invokedynamic} instruction, also in the references to methods:
+         * those of lambdas take part in the replacement of the methods themselves.
          *
          * @param name the call-site name
          * @param descriptor the call-site descriptor
@@ -251,55 +248,13 @@ public class JmcFutureVisitor {
         @Override
         public void visitInvokeDynamicInsn(
                 String name, String descriptor, Handle bsm, Object... bsmArgs) {
-            boolean isValidType = false;
-            if (descriptor.contains(EXECUTORS_PATH)
-                    || descriptor.contains(EXECUTOR_SERVICE_PATH)
-                    || descriptor.contains(EXECUTORS_DELEGATED_WRAPPER)
-                    || descriptor.contains(EXECUTORS_FINALIZED_WRAPPER)
-                    || (bsm != null && bsm.getOwner().contains(EXECUTORS_PATH))
-                    || (bsm != null && bsm.getOwner().contains(EXECUTOR_SERVICE_PATH))
-                    || (bsm != null && bsm.getOwner().contains(EXECUTORS_DELEGATED_WRAPPER))
-                    || (bsm != null && bsm.getOwner().contains(EXECUTORS_FINALIZED_WRAPPER))
-
-            ) {
-                isValidType = true;
-            }
-            if (isValidType) {
-                //Replace descriptor
-                String newDescriptor = replaceDescriptor(descriptor);
-                Handle newBsm = bsm;
-                if (bsm != null) {
-                    String owner = bsm.getOwner();
-                    String newOwner = replaceType(owner);
-                    String bsmDesc = bsm.getDesc();
-                    String newbsmDesc = replaceDescriptor(bsmDesc);
-                    newBsm = new Handle(bsm.getTag(), newOwner, bsm.getName(), newbsmDesc, bsm.isInterface());
-                }
-
-                Object[] tempBsmArgs = Arrays.stream(bsmArgs).toArray();
-                Object[] newBsmArgs = new Object[tempBsmArgs.length];
-                for (int i = 0; i < tempBsmArgs.length; i++) {
-                    if (tempBsmArgs[i] instanceof Type t) {
-                        String classname = t.getInternalName();
-                        newBsmArgs[i] = Type.getType(replaceType(classname));
-                    }
-                    if (tempBsmArgs[i] instanceof Handle h) {
-                        String desc = replaceDescriptor(h.getDesc());
-                        newBsmArgs[i] = new Handle(
-                                h.getTag(),
-                                replaceType(h.getOwner()),
-                                h.getName(),
-                                desc,
-                                h.isInterface()
-                        );
-                    }
-                }
-                super.visitInvokeDynamicInsn(name, newDescriptor, newBsm, newBsmArgs);
-            } else {
-                super.visitInvokeDynamicInsn(name, descriptor, bsm, bsmArgs);
-            }
-
-
+            super.visitInvokeDynamicInsn(
+                    name,
+                    replaceDescriptor(descriptor),
+                    VisitorHelper.replaceInHandle(
+                            bsm, this::replaceDescriptor, this::replaceType),
+                    VisitorHelper.replaceInArguments(
+                            bsmArgs, this::replaceDescriptor, this::replaceType));
         }
 
 

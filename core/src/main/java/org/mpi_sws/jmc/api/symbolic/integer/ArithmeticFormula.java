@@ -208,7 +208,7 @@ public class ArithmeticFormula {
      * abstract integer.
      *
      * <p>This method creates a symbolic geq operation based on an integer value and an abstract
-     * integer by calling the {@link #geq(AbstractInteger, int)} method with the abstract integer
+     * integer by calling the {@link #leq(AbstractInteger, int)} method with the abstract integer
      * and the integer value.
      *
      * @param var1 the integer value.
@@ -216,7 +216,7 @@ public class ArithmeticFormula {
      * @return the boolean greater than or equal formula.
      */
     public JmcBooleanFormula geq(int var1, AbstractInteger var2) {
-        return geq(var2, var1);
+        return leq(var2, var1);
     }
 
     /**
@@ -265,7 +265,7 @@ public class ArithmeticFormula {
      * integer.
      *
      * <p>This method creates a symbolic gt operation based on an integer value and an abstract
-     * integer by calling the {@link #gt(AbstractInteger, int)} method with the abstract integer and
+     * integer by calling the {@link #lt(AbstractInteger, int)} method with the abstract integer and
      * the integer value.
      *
      * @param var1 the integer value.
@@ -273,7 +273,7 @@ public class ArithmeticFormula {
      * @return the boolean greater than formula.
      */
     public JmcBooleanFormula gt(int var1, AbstractInteger var2) {
-        return gt(var2, var1);
+        return lt(var2, var1);
     }
 
     /**
@@ -322,7 +322,7 @@ public class ArithmeticFormula {
      * abstract integer.
      *
      * <p>This method creates a symbolic leq operation based on an integer value and an abstract
-     * integer by calling the {@link #leq(AbstractInteger, int)} method with the abstract integer
+     * integer by calling the {@link #geq(AbstractInteger, int)} method with the abstract integer
      * and the integer value.
      *
      * @param var1 the integer value.
@@ -330,7 +330,7 @@ public class ArithmeticFormula {
      * @return the boolean less than or equal formula.
      */
     public JmcBooleanFormula leq(int var1, AbstractInteger var2) {
-        return leq(var2, var1);
+        return geq(var2, var1);
     }
 
     /**
@@ -379,7 +379,7 @@ public class ArithmeticFormula {
      * integer.
      *
      * <p>This method creates a symbolic lt operation based on an integer value and an abstract
-     * integer by calling the {@link #lt(AbstractInteger, int)} method with the abstract integer and
+     * integer by calling the {@link #gt(AbstractInteger, int)} method with the abstract integer and
      * the integer value.
      *
      * @param var1 the integer value.
@@ -387,7 +387,7 @@ public class ArithmeticFormula {
      * @return the boolean less than formula.
      */
     public JmcBooleanFormula lt(int var1, AbstractInteger var2) {
-        return lt(var2, var1);
+        return gt(var2, var1);
     }
 
     /**

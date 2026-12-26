@@ -4,6 +4,7 @@ import org.mpi_sws.jmc.api.util.concurrent.JmcReentrantLock;
 import org.mpi_sws.jmc.runtime.HaltCheckerException;
 import org.mpi_sws.jmc.runtime.HaltExecutionException;
 import org.mpi_sws.jmc.runtime.HaltTaskException;
+import org.mpi_sws.jmc.runtime.JmcRefusal;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
 import org.mpi_sws.jmc.runtime.JmcRuntimeUtils;
@@ -65,15 +66,8 @@ public class JmcObject {
                         .build();
         try {
             JmcRuntime.updateEventAndYield(event);
-        } catch (HaltTaskException e) {
-            // the runtime ends the task: no interrupt that the program may handle
-            throw e;
-        } catch (HaltExecutionException e) {
-            if (e.isReexecutionNeeded()) {
-                throw e;
-            }
-            throw new InterruptedException("Wait interrupted: " + e.getMessage());
-        } catch (Exception e) {
+        } catch (RuntimeException e) {
+            throwIfStopped(e);
             throw new InterruptedException("Wait interrupted: " + e.getMessage());
         }
 
@@ -87,16 +81,23 @@ public class JmcObject {
                         .build();
         try {
             JmcRuntime.updateEventAndYield(event);
-        } catch (HaltTaskException e) {
-            // the runtime ends the task: no interrupt that the program may handle
+        } catch (RuntimeException e) {
+            throwIfStopped(e);
+            throw new InterruptedException("Wakeup interrupted: " + e.getMessage());
+        }
+    }
+
+    /**
+     * Throws what has ended a wait, unless it stands for an interrupt. If JMC stops the task or has
+     * refused the wait, an interrupt would be wrong: a program often ignores one in a loop around the
+     * wait and would go on for ever with the monitor.
+     */
+    private static void throwIfStopped(RuntimeException e) {
+        if (JmcRefusal.refused() != null
+                || JmcRuntime.isToldToStop()
+                || e instanceof HaltTaskException
+                || e instanceof HaltExecutionException halt && halt.isReexecutionNeeded()) {
             throw e;
-        } catch (HaltExecutionException e) {
-            if (e.isReexecutionNeeded()) {
-                throw e;
-            }
-            throw new InterruptedException("Wakeup interrupted: " + e.getMessage());
-        } catch (Exception e) {
-            throw new InterruptedException("Wakeup interrupted: " + e.getMessage());
         }
     }
 
