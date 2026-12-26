@@ -26,6 +26,12 @@ dependencies {
     implementation("org.sosy-lab:java-smt:6.0.0")
     implementation("org.sosy-lab:javasmt-solver-z3:4.16.0")
     implementation("com.google.code.gson:gson:2.10.1")
+    // java-smt 6.0.0 brings Guava 33.4.8-jre: unbounded allocation when deserializing
+    // CompactHashMap/CompactHashSet/MapMakerInternalMap (<= 33.7.1). Declared directly so the
+    // patched version is also a runtime dependency in the published POM, which Maven consumers
+    // resolve ahead of java-smt's. Remove once java-smt brings a patched version.
+    // Before kotlin-compiler, whose jar contains an old Guava: the first one on the class path counts.
+    implementation("com.google.guava:guava:33.7.2-jre")
     implementation("org.jetbrains.kotlin", "kotlin-compiler", "1.9.22") // 1.9.22
     implementation("commons-cli:commons-cli:1.6.0")
     implementation("org.apache.logging.log4j:log4j-api:2.25.5")
@@ -36,12 +42,6 @@ dependencies {
     testImplementation("org.jetbrains.kotlin:kotlin-test:1.9.22")
     testImplementation("org.junit.jupiter:junit-jupiter-api:5.10.0")
     testRuntimeOnly("org.junit.jupiter:junit-jupiter-engine:5.10.0")
-
-    // java-smt 6.0.0 brings Guava 33.4.8-jre: unbounded allocation when deserializing
-    // CompactHashMap/CompactHashSet/MapMakerInternalMap (<= 33.7.1). Declared directly so the
-    // patched version is also a runtime dependency in the published POM, which Maven consumers
-    // resolve ahead of java-smt's. Remove once java-smt brings a patched version.
-    implementation("com.google.guava:guava:33.7.2-jre")
 }
 
 // The build's identity for witness graph files: the JMC commit, from JMC_COMMIT if set (node trees
