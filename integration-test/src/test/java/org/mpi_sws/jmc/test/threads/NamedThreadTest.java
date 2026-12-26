@@ -98,10 +98,28 @@ public class NamedThreadTest {
         Check.that(secondBefore.get() != 0);
     }
 
+    /** Whatever the name of the thread that runs the check. */
     @JmcCheck
     @JmcCheckConfiguration(numIterations = 10, strategy = "random")
     public void nameOfMain() {
         Check.that(Thread.currentThread().getName().equals("main"));
+    }
+
+    /** The name is the same in every execution: main is task 1, the thread is task 2. */
+    @JmcCheck
+    @JmcCheckConfiguration(numIterations = 10, strategy = "random")
+    public void nameWithoutAName() throws InterruptedException {
+        AtomicInteger count = new AtomicInteger();
+        Thread worker =
+                new Thread(
+                        () -> {
+                            if (Thread.currentThread().getName().equals("Thread-2")) {
+                                count.incrementAndGet();
+                            }
+                        });
+        worker.start();
+        worker.join();
+        Check.that(count.get() == 1 && worker.getName().equals("Thread-2"));
     }
 
     /** A thread that is not created, because its name is null, takes no part in the check. */
