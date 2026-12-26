@@ -411,6 +411,80 @@ public class ConcurrentHashMapTest {
         }
     }
 
+    /**
+     * Iterators that stay open while the map changes return what those of the JDK's map return. All
+     * keys are added first, in the order that the JDK's map gives them.
+     */
+    @JmcCheck
+    @JmcCheckConfiguration(strategy = "random", numIterations = 20, seed = 1)
+    public void openIteratorsAsInTheJdk() {
+        Map<Integer, Integer> jdk = jdkMap();
+        Map<Integer, Integer> jmc = new ConcurrentHashMap<>();
+        for (int k = 0; k < 6; k++) {
+            jdk.put(k, k);
+            jmc.put(k, k);
+        }
+        Random random = new Random(7);
+        List<Iterator<Map.Entry<Integer, Integer>>> ofJdk = new ArrayList<>();
+        List<Iterator<Map.Entry<Integer, Integer>>> ofJmc = new ArrayList<>();
+        for (int i = 0; i < 6000; i++) {
+            int n = random.nextInt(3);
+            Object expected;
+            Object found;
+            int op = random.nextInt(8);
+            if (ofJdk.size() < 3) {
+                ofJdk.add(jdk.entrySet().iterator());
+                ofJmc.add(jmc.entrySet().iterator());
+                continue;
+            } else if (op < 3) {
+                expected = result(() -> ofJdk.get(n).next().toString());
+                found = result(() -> ofJmc.get(n).next().toString());
+            } else if (op == 3) {
+                expected = result(() -> removed(ofJdk.get(n)));
+                found = result(() -> removed(ofJmc.get(n)));
+            } else {
+                var call = call(random.nextInt(40), random.nextInt(6), random.nextInt(9), 5);
+                expected = result(() -> call.apply(jdk));
+                found = result(() -> call.apply(jmc));
+            }
+            if (!Objects.equals(expected, found)
+                    || ofJdk.get(n).hasNext() != ofJmc.get(n).hasNext()
+                    || !jdk.toString().equals(jmc.toString())) {
+                throw new AssertionError(
+                        "step " + i + ", op " + op + ": " + found + ", the JDK " + expected
+                                + "; " + jmc + ", the JDK " + jdk);
+            }
+            if (!ofJdk.get(n).hasNext() && random.nextInt(3) == 0) {
+                ofJdk.set(n, jdk.entrySet().iterator());
+                ofJmc.set(n, jmc.entrySet().iterator());
+            }
+        }
+    }
+
+    private static Object removed(Iterator<?> i) {
+        i.remove();
+        return "removed";
+    }
+
+    /** The entry that an iterator holds is removed, and added again, before it is handed out. */
+    @JmcCheck
+    @JmcCheckConfiguration(numIterations = 1000)
+    @JmcTrustStrategy
+    @JmcExpectExecutions(1)
+    public void heldEntryIsRemoved() {
+        ConcurrentHashMap<Integer, Integer> map = new ConcurrentHashMap<>();
+        map.put(1, 1);
+        Iterator<Integer> first = map.values().iterator();
+        map.put(1, 2);
+        Iterator<Integer> second = map.values().iterator();
+        map.remove(1);
+        map.put(1, 3);
+        Iterator<Integer> third = map.values().iterator();
+        map.remove(1);
+        same(List.of(first.next(), second.next(), third.next()), List.of(2, 2, 3));
+        same(first.hasNext(), false);
+    }
+
     private static void same(Object found, Object expected) {
         if (!found.equals(expected)) {
             throw new AssertionError(found + ", expected " + expected);

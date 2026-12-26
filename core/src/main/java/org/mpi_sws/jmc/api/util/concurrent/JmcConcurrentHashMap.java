@@ -89,10 +89,31 @@ public class JmcConcurrentHashMap<K, V> extends AbstractMap<K, V>
     static final String FUNCTION_LIMIT =
             "ConcurrentHashMap: while compute, computeIfAbsent, computeIfPresent or merge runs its"
                     + " function, every other modification of the map waits. In the JDK only those with"
-                    + " a key in the same bin wait, so a deadlock found here may need other hash codes.";
+                    + " a key in the same bin wait, so a deadlock found here may need other hash codes,"
+                    + " and what the program does after that point with these hash codes is not covered.";
 
-    /** An entry, or the place of a removed one if the value is null. Never modified. */
-    private record Node<K, V>(K key, int hash, V value) {}
+    /**
+     * An entry, or the place of a removed one if the value is null. Never modified.
+     *
+     * @param last the value, or the last one before the removal
+     * @param id kept when the value changes; an entry that is added again gets a new one
+     * @param earlier the removed entry whose place this one took, or null
+     */
+    private record Node<K, V>(
+            K key, int hash, V value, V last, Object id, Node<K, V> earlier) {
+
+        private static <K, V> Node<K, V> added(K key, int hash, V value, Node<K, V> earlier) {
+            return new Node<>(key, hash, value, value, new Object(), earlier);
+        }
+
+        private Node<K, V> changed(V value) {
+            return new Node<>(key, hash, value, value, id, earlier);
+        }
+
+        private Node<K, V> removed() {
+            return new Node<>(key, hash, null, last, id, earlier);
+        }
+    }
 
     /** Holds the content; the events name this object, whose hash code does not change. */
     private static final class Cell {
@@ -213,17 +234,21 @@ public class JmcConcurrentHashMap<K, V> extends AbstractMap<K, V>
         private void set(V value) {
             after = new ArrayList<>(before);
             if (index < 0) {
-                after.add(new Node<>(key, hash, value));
+                after.add(Node.added(key, hash, value, null));
             } else {
-                K kept = value() == null ? key : before.get(index).key();
-                after.set(index, new Node<>(kept, hash, value));
+                Node<K, V> old = before.get(index);
+                after.set(
+                        index,
+                        value() == null
+                                ? Node.added(key, hash, value, old)
+                                : old.changed(value));
             }
         }
 
         /** Removes the entry; a key that is added again gets its old place. */
         private void remove() {
             after = new ArrayList<>(before);
-            after.set(index, new Node<>(before.get(index).key(), hash, null));
+            after.set(index, before.get(index).removed());
         }
     }
 
@@ -698,9 +723,12 @@ public class JmcConcurrentHashMap<K, V> extends AbstractMap<K, V>
                 throw new NoSuchElementException();
             }
             List<Node<K, V>> content = map.load();
-            V now = content.get(index).value();
+            Node<K, V> now = content.get(index);
+            while (now.id() != next.id()) {
+                now = now.earlier(); // removed, and its key added again
+            }
             K key = next.key();
-            V value = now == null ? next.value() : now;
+            V value = now.last();
             last = key;
             advance(content, index + 1);
             return part.apply(key, value);
