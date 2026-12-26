@@ -365,6 +365,8 @@ public class MustStrategy extends TrackActiveTasksStrategy
     private final Map<Long, Set<EventKey>> pending = new HashMap<>();
     /** Daemon processes (stable ids), from the creation event's {@code daemon} parameter. */
     private final Set<Long> daemons = new HashSet<>();
+    /** Started processes that have neither ended nor blocked: they may still have steps to take. */
+    private final Set<Long> unfinished = new TreeSet<>();
     /** Tasks parked on an await of a blocked process; their Block is not a receive's. */
     private final Set<Long> awaitBlockedTasks = new HashSet<>();
     /**
@@ -1070,6 +1072,7 @@ public class MustStrategy extends TrackActiveTasksStrategy
         objectNames.clear();
         inserted.clear();
         daemons.clear();
+        unfinished.clear();
         awaitBlockedTasks.clear();
         assumeTasks.clear();
         pendingNotStarted.clear();
@@ -1202,6 +1205,7 @@ public class MustStrategy extends TrackActiveTasksStrategy
             case START_EVENT ->
             {
                 started.add(task);
+                unfinished.add(task);
                 Long parent = event.getParam("startedBy");
                 // A daemon may be started by any process, also after main's first await.
                 boolean daemon = daemons.contains(task);
@@ -1260,12 +1264,24 @@ public class MustStrategy extends TrackActiveTasksStrategy
             }
             case FINISH_EVENT ->
             {
+                unfinished.remove(task);
                 if (task == 1L && !daemons.isEmpty() && !drainRaised) {
                     // Main returned normally without runMain's final request, so daemons would
                     // outlive the iteration. A main that ended blocked raises no FINISH (the
                     // checker catches the block), and no daemon outlives it.
                     fail("daemon(s) were spawned but main did not end through MpProcess.runMain;"
                             + " daemons would outlive the iteration");
+                }
+                if (task == 1L) {
+                    // The iteration ends with main, and what these processes would still do, a
+                    // failure for example, would never be run. With an export, the summary refuses
+                    // every process that main has not awaited, but not a daemon, and not if main was
+                    // blocked; main is here after a block only if it caught the exception that ends it.
+                    Set<Long> tasks = new TreeSet<>(unfinished);
+                    if (rolesInSpawnOrder != null && !mainBlockedOnAwait && !mainBlockedOnAssume) {
+                        tasks.retainAll(daemons);
+                    }
+                    requireFinished(tasks);
                 }
                 boolean summarised = asserted.containsKey(task)
                         && (Boolean.TRUE.equals(optParam(event, "assertion"))
@@ -1289,6 +1305,23 @@ public class MustStrategy extends TrackActiveTasksStrategy
             default ->
             {
             }
+        }
+    }
+
+    /**
+     * Fails the iteration if main returns while a process can still take steps.
+     *
+     * @param tasks the started processes that have neither ended nor blocked
+     */
+    private void requireFinished(Set<Long> tasks) {
+        List<String> names = new ArrayList<>();
+        for (long t : tasks) {
+            names.add(nameOfId.get(t) + (daemons.contains(t) ? " (a daemon)" : ""));
+        }
+        if (!names.isEmpty()) {
+            fail("main returned while process(es) " + names + " had not ended; every process must be awaited or have"
+                    + " ended before main returns, and MpProcess.runMain waits only for the daemons created before it"
+                    + " returns");
         }
     }
 
@@ -2597,6 +2630,7 @@ public class MustStrategy extends TrackActiveTasksStrategy
             return SchedulingChoice.task(runtimeOfStable.get(t), new MpFaultValue("must: " + fault));
         }
         graph.append(t, new MpLabel.Block(), null, takePending(t));
+        unfinished.remove(t);
         advance(t);
         if (firstBlocked == null) {
             firstBlocked = t;

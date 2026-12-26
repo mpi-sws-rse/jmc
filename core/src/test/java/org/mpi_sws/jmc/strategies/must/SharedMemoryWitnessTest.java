@@ -1122,7 +1122,7 @@ class SharedMemoryWitnessTest {
             MpProcess.Handle b = MpProcess.spawn("b", () -> { });
             b.await();
         }, Set.of());
-        assertTrue(bad != null && (bad.contains("held events") || bad.contains("still")), bad);
+        assertTrue(bad != null && bad.contains("main returned while process(es) [m/0] had not ended"), bad);
     }
 
     /** Without the memory switch, the test API's events are not part of the search: one graph, no memory event. */
