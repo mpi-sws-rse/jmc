@@ -35,6 +35,10 @@ import java.util.concurrent.locks.Condition;
  * <p>As in the JDK, a signal wakes the thread that has waited longest. The documentation also allows
  * a wait to end without a signal; the JDK's class does not do this, and neither does this one.
  *
+ * <p>A signal that comes before the wait is lost, and the thread can wait without end. The strategy
+ * jmt reports this as a deadlock. Under random and pct such a check does not end, as for {@link
+ * Object#wait()}.
+ *
  * <p>Not modelled, and ends the check: a wait with a time limit, a wait by a thread that holds the
  * lock more than once, and a wait under a strategy that has no waiting. An interrupt does not end a
  * wait; the report of the check names this limit.
@@ -82,7 +86,9 @@ final class JmcCondition implements Condition {
         try {
             enqueueAndWait("awaitUninterruptibly()");
         } catch (InterruptedException e) {
-            throw new IllegalStateException("the wait was cut off", e);
+            // Not only an interrupt: waitOn also turns a halt by the runtime into this exception.
+            throw new IllegalStateException(
+                    "the wait was ended by an interrupt or by the runtime", e);
         }
     }
 
