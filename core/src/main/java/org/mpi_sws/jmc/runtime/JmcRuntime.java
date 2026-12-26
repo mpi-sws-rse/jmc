@@ -81,6 +81,7 @@ public class JmcRuntime {
                         config.getStrategy(),
                         config.getSchedulerTries(),
                         config.getSchedulerTrySleepTimeNanos());
+        scheduler.setMaxEvents(config.getMaxEvents());
         scheduler.start();
     }
 
@@ -111,6 +112,7 @@ public class JmcRuntime {
                         strategy,
                         config.getSchedulerTries(),
                         config.getSchedulerTrySleepTimeNanos());
+        scheduler.setMaxEvents(config.getMaxEvents());
         scheduler.start();
     }
 
@@ -297,6 +299,21 @@ public class JmcRuntime {
         } finally {
             RegionProfiler.exit(RegionProfiler.Region.RESET_SYNC);
         }
+    }
+
+    /**
+     * What to report if the current execution, or the last one after the end of a check, was ended
+     * for its number of events.
+     *
+     * @return the text, or {@code null} if it was not
+     */
+    public static String boundMessage() {
+        return scheduler == null ? null : scheduler.boundMessage();
+    }
+
+    /** Counts an execution that has run to its end, but has passed the bound, as ended for it. */
+    public static void checkBound() {
+        scheduler.checkBound();
     }
 
     /**

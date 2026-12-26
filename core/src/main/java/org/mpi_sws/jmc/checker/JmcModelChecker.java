@@ -147,13 +147,7 @@ public class JmcModelChecker {
                     // A strategy that ends the run does so from initIteration, before this line.
                     started = true;
                     RegionProfiler.count(RegionProfiler.Counter.ITER_STARTED);
-                    target.invoke();
-                    JmcRuntimeEvent mainEndEvent =
-                            new JmcRuntimeEvent.Builder()
-                                    .type(JmcRuntimeEvent.Type.FINISH_EVENT)
-                                    .taskId(1L)
-                                    .build();
-                    JmcRuntime.updateEvent(mainEndEvent);
+                    runWithinTheBound(target);
                 } catch (HaltTaskException e) {
                     RegionProfiler.count(RegionProfiler.Counter.ITER_MAIN_HALTED);
                     LOGGER.debug(
@@ -342,7 +336,7 @@ public class JmcModelChecker {
      *
      * @param target the test target to replay
      * @throws JmcCheckerException if an error occurs during replay (e.g. deriving the runtime
-     *     configuration or setting up replay)
+     *     configuration or setting up replay), or if the run has more events than the bound
      */
     public void replay(JmcTestTarget target) throws JmcCheckerException {
         JmcRuntimeConfiguration runtimeConfig = config.toRuntimeConfiguration();
@@ -353,13 +347,7 @@ public class JmcModelChecker {
                 new JmcModelCheckerReport(runtimeConfig.getReportPath());
         try {
             JmcRuntime.initIteration(0, dummyReport);
-            target.invoke();
-            JmcRuntimeEvent mainEndEvent =
-                    new JmcRuntimeEvent.Builder()
-                            .type(JmcRuntimeEvent.Type.FINISH_EVENT)
-                            .taskId(1L)
-                            .build();
-            JmcRuntime.updateEvent(mainEndEvent);
+            runWithinTheBound(target);
             JmcRuntime.resetIteration(0);
         } catch (HaltTaskException e) {
             LOGGER.debug("Halting execution: due to main thread halted: {}", e.getMessage());
@@ -377,11 +365,48 @@ public class JmcModelChecker {
                 dummyReport.setErrorIteration(-1);
                 dummyReport.setErrorMessage(String.format("Replaying failed: %s", e.getMessage()));
                 LOGGER.error("Replaying failed: {}", e.getMessage());
+                if (JmcRuntime.boundMessage() != null) {
+                    // The run was cut short: it shows nothing about the recorded execution.
+                    throw new JmcCheckerException(e.getMessage());
+                }
             }
         } finally {
             long endTime = System.currentTimeMillis();
             JmcRuntime.tearDown(dummyReport);
             dummyReport.setTotalTimeMillis(endTime - startTime);
+        }
+    }
+
+    /**
+     * Runs the target once and reports the end of main.
+     *
+     * @param target the target
+     * @throws HaltCheckerException if the execution was ended for its number of events. What main has
+     *     thrown then follows from its halt.
+     */
+    private static void runWithinTheBound(JmcTestTarget target) {
+        try {
+            target.invoke();
+            JmcRuntime.updateEvent(
+                    new JmcRuntimeEvent.Builder()
+                            .type(JmcRuntimeEvent.Type.FINISH_EVENT)
+                            .taskId(1L)
+                            .build());
+            JmcRuntime.checkBound();
+        } catch (HaltTaskException e) {
+            JmcRuntime.checkBound();
+            throw e;
+        } catch (HaltExecutionException e) {
+            // Any other halt is a failure, which stays the result.
+            if (e.isReexecutionNeeded()) {
+                JmcRuntime.checkBound();
+            }
+            throw e;
+        } finally {
+            String message = JmcRuntime.boundMessage();
+            if (message != null) {
+                throw HaltCheckerException.error(message);
+            }
         }
     }
 }
