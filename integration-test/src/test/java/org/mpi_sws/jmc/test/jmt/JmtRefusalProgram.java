@@ -4,12 +4,15 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantLock;
 
 /**
- * The programs of {@link JmtRefusalTest} (instrumented). Each uses something the strategy
- * {@code jmt} does not support. No program has an assertion failure.
+ * The programs of {@link JmtRefusalTest} (instrumented). All but the last use something the
+ * strategy {@code jmt} does not support.
  */
 public class JmtRefusalProgram {
 
     private volatile int v;
+    private volatile int w;
+    private volatile int u;
+    private int y;
 
     private static void joined(Thread t) {
         try {
@@ -75,5 +78,80 @@ public class JmtRefusalProgram {
                         });
         t.start();
         joined(t);
+    }
+
+    /**
+     * A thread other than the main thread attempts a lock with a time and unlocks in a {@code
+     * finally} block, whether it holds the lock or not.
+     */
+    public void timedLockAttemptThenUnlockInAnotherThread() {
+        ReentrantLock lock = new ReentrantLock();
+        Thread t =
+                new Thread(
+                        () -> {
+                            try {
+                                lock.tryLock(1, TimeUnit.SECONDS);
+                            } catch (Exception e) {
+                                v = 3;
+                            } finally {
+                                lock.unlock();
+                            }
+                        });
+        t.start();
+        joined(t);
+    }
+
+    /**
+     * The main thread catches what the join of a thread that is never started throws, and then
+     * fails an assertion, while another thread has not finished.
+     */
+    public void mainCatchesTheRefusalAndFails() {
+        Thread never = new Thread(() -> v = 1);
+        Thread t =
+                new Thread(
+                        () -> {
+                            int a = v;
+                            u = a;
+                        });
+        t.start();
+        try {
+            never.join();
+        } catch (Exception e) {
+            throw new AssertionError("the join failed");
+        }
+        joined(t);
+    }
+
+    /**
+     * Nothing is refused here. The second thread fails if it reads 1 from {@code y} and 2 from
+     * {@code w}. No execution has both: the first thread writes {@code y} only if it reads 0
+     * from {@code v}, and then it writes 1 to {@code w}.
+     */
+    public void threadFailsInNoExecution() {
+        Thread first =
+                new Thread(
+                        () -> {
+                            int a = v;
+                            if (a == 0) {
+                                y = 1;
+                            }
+                            w = a + 1;
+                            u = 1;
+                        });
+        Thread second =
+                new Thread(
+                        () -> {
+                            int r = y;
+                            v = 1;
+                            int b = w;
+                            if (r == 1 && b == 2) {
+                                JmtRefusalTest.countFailedRun();
+                                throw new AssertionError("read y = 1 and w = 2");
+                            }
+                        });
+        first.start();
+        second.start();
+        joined(first);
+        joined(second);
     }
 }
