@@ -11,6 +11,7 @@ import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeConfiguration;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
 import org.mpi_sws.jmc.runtime.RegionProfiler;
+import org.mpi_sws.jmc.solver.SolverUtil;
 import org.mpi_sws.jmc.strategies.ExecutionReportingStrategy;
 import org.mpi_sws.jmc.util.ExceptionUtil;
 
@@ -56,6 +57,20 @@ public class JmcModelChecker {
     }
 
     /**
+     * Offers a throwable of the current iteration that is not an assertion failure to the
+     * strategy. A halt of the checker is not offered.
+     *
+     * @param failure the throwable
+     * @return whether the strategy has taken it over (see {@link
+     *     ExecutionReportingStrategy#deferOtherFailure})
+     */
+    private static boolean otherDeferredToStrategy(Throwable failure) {
+        return !(failure instanceof HaltCheckerException)
+                && JmcRuntime.strategy() instanceof ExecutionReportingStrategy
+                && ((ExecutionReportingStrategy) JmcRuntime.strategy()).deferOtherFailure(failure);
+    }
+
+    /**
      * The text of an assertion failure of the current iteration, asked for once. The text is a
      * method that the class of the failure can override: code of the program, which runs here
      * while the run is live, and a strategy can halt it. The strategy {@code jmt} does so if
@@ -82,6 +97,103 @@ public class JmcModelChecker {
                     halted.getClass().getName());
             return failure.getClass().getName();
         }
+    }
+
+    /**
+     * The failure of the current iteration that a task other than main recorded ({@link
+     * JmcRuntime#taskFailed}), as the halt that ends the checking. Asked once per iteration,
+     * before the iteration is reset and however it ended; the record of the iteration is closed
+     * by it.
+     *
+     * <p>A failed assertion of the program is offered to a strategy that reports failures
+     * itself ({@link ExecutionReportingStrategy#deferFailure}) and left to it if it takes it,
+     * as a failed assertion of the main task is: such a strategy decides whether the run of
+     * this iteration is an execution of the program. Any other error, a refused operation and
+     * an error of the strategy are not offered.
+     *
+     * <p>If the checker reports a failure of the main task for the iteration, that failure is
+     * the one reported and the failure of the other task is logged only. A failed assertion of
+     * main that a strategy took over does not count: the failure of the other task is handled
+     * as if main had not failed.
+     *
+     * <p>Not reported: the failure of a task that was not scheduled before the iteration
+     * ended, and what a task throws after the runtime told it to stop.
+     *
+     * @param iteration the current iteration
+     * @param report the report, which gets the iteration and the message of the failure
+     * @param mainFailed whether the checker reports a failure of the main task
+     * @return the halt to throw after the reset, or {@code null} if there is none to throw
+     */
+    private static HaltCheckerException failureOfATask(
+            int iteration, JmcModelCheckerReport report, boolean mainFailed) {
+        JmcRuntime.TaskFailure failed = JmcRuntime.taskFailure();
+        if (failed == null) {
+            return null;
+        }
+        String message =
+                "Task "
+                        + failed.taskId()
+                        + " failed in iteration "
+                        + iteration
+                        + ": "
+                        + failed.text();
+        if (mainFailed) {
+            LOGGER.error("{} (reported: the failure of the main task)", message);
+            return null;
+        }
+        Throwable error = failed.error();
+        try {
+            if (error instanceof AssertionError && deferredToStrategy(error)) {
+                LOGGER.debug("Failure of task {} left to the strategy", failed.taskId());
+                return null;
+            }
+        } catch (RuntimeException | Error thrownByTheStrategy) {
+            // Not taken over: the failure is reported here.
+            LOGGER.warn("The strategy could not be offered the failure of a task");
+        }
+        report.setErrorIteration(iteration);
+        report.setErrorMessage(message);
+        LOGGER.error(message);
+        try {
+            JmcRuntime.recordTrace();
+        } catch (RuntimeException | Error traceFailure) {
+            LOGGER.warn("The trace of iteration {} could not be recorded", iteration);
+        }
+        return HaltCheckerException.error(message, error);
+    }
+
+    /** In a replay that the main task fails itself: logs the failure of another task. */
+    private static void logFailureOfATask() {
+        if (JmcRefusal.refused() != null) {
+            // The refusal is what the replay reports; another failure can be its consequence.
+            return;
+        }
+        JmcRuntime.TaskFailure failed = JmcRuntime.taskFailure();
+        if (failed != null) {
+            LOGGER.error("Task {} failed: {}", failed.taskId(), failed.text());
+        }
+    }
+
+    /**
+     * In a replay: logs the failure that a task other than main recorded, and puts it into the
+     * report.
+     *
+     * @param report the report of the replay
+     * @return {@code true} if a task recorded a failure
+     */
+    private static boolean reportFailureOfATask(JmcModelCheckerReport report) {
+        if (JmcRefusal.refused() != null) {
+            // The refusal is what the replay reports; another failure can be its consequence.
+            return false;
+        }
+        JmcRuntime.TaskFailure failed = JmcRuntime.taskFailure();
+        if (failed == null) {
+            return false;
+        }
+        String message = "Task " + failed.taskId() + " failed: " + failed.text();
+        report.setErrorMessage(message);
+        LOGGER.error(message);
+        return true;
     }
 
     /**
@@ -112,8 +224,11 @@ public class JmcModelChecker {
      * a failure that the strategy holds for the last iteration takes their place (see {@link
      * ExecutionReportingStrategy#reportLastIteration}).
      * On normal completion or timeout the report is finalized; other failures are rethrown as {@link
-     * JmcCheckerException}. The runtime is always torn down. (This method does not itself perform
-     * bytecode instrumentation — that is done by the agent at class load.)
+     * JmcCheckerException}. Once set up, the runtime is always torn down. (This method does not itself
+     * perform bytecode instrumentation — that is done by the agent at class load.)
+     *
+     * <p>Two checks at the same time in one JVM are not supported: they would share the runtime and
+     * the symbolic solver. A check may follow another one; it starts with an empty solver.
      *
      * @param target the test target to check (its {@code invoke()} runs the instrumented program)
      * @return the report generated by the model checker
@@ -129,6 +244,7 @@ public class JmcModelChecker {
         if (config.getTimeout() != null) {
             timeoutMarker = startTime + config.getTimeout().toMillis();
         }
+        emptySolvers();
         JmcRuntime.setup(runtimeConfig);
         int numIterations = config.getNumIterations();
         int iteration = 0;
@@ -142,6 +258,10 @@ public class JmcModelChecker {
             while (true) {
                 boolean successfulIteration = true;
                 boolean started = false;
+                // Whether the checker reports a failure of the main task for this iteration:
+                // it is then the one reported. A failed assertion of main that a strategy took
+                // over is not: the strategy may drop it.
+                boolean mainFailed = false;
                 try {
                     LOGGER.debug("Running iteration {}", iteration);
                     JmcRuntime.initIteration(iteration, report);
@@ -170,6 +290,7 @@ public class JmcModelChecker {
                         // would throw HaltCheckerException.ok() on the last iteration and
                         // discard the exception in flight, reporting a failed run as OK.
                         successfulIteration = false;
+                        mainFailed = true;
                         report.setErrorIteration(iteration);
                         report.setErrorMessage(e.getMessage());
                         LOGGER.error(
@@ -185,13 +306,21 @@ public class JmcModelChecker {
                     boolean assertionError =
                             !(e instanceof HaltCheckerException)
                                     && ExceptionUtil.isAssertionError(e);
-                    if (assertionError && deferredToStrategy(e)) {
+                    if (assertionError ? deferredToStrategy(e) : otherDeferredToStrategy(e)) {
                         // The strategy reports the failure later, if the execution of this
                         // iteration is an execution of the program under its model.
-                        LOGGER.debug("Assertion error in iteration {} left to the strategy", iteration);
+                        LOGGER.debug("Failure in iteration {} left to the strategy", iteration);
                         continue;
                     }
                     successfulIteration = false;
+                    // A halt by which the checking ends without a failure of main (done, out
+                    // of time, or the execution ended for its number of events) is no failure
+                    // of main: a failure of another task is then reported.
+                    mainFailed =
+                            !(e.getClass() == HaltCheckerException.class
+                                    && (((HaltCheckerException) e).isOkay()
+                                            || ((HaltCheckerException) e).isTimeout()
+                                            || JmcRuntime.boundMessage() != null));
                     // Catchall for any other throwable. Throwable rather than Exception, because
                     // an AssertionError raised by the program under test is an Error; if it were
                     // not caught here, the finally block below would throw
@@ -213,7 +342,13 @@ public class JmcModelChecker {
                     }
                 } finally {
                     RegionProfiler.enter(RegionProfiler.Region.RESET_END);
-                    if (JmcRefusal.refused() != null) {
+                    // After a refusal, what else failed can be its consequence: the refusal
+                    // is what the check reports, and the record of a task's failure is left.
+                    HaltCheckerException taskFailure =
+                            JmcRefusal.refused() != null
+                                    ? null
+                                    : failureOfATask(iteration, report, mainFailed);
+                    if (taskFailure != null || JmcRefusal.refused() != null) {
                         successfulIteration = false;
                     }
                     try {
@@ -261,6 +396,9 @@ public class JmcModelChecker {
                     // In place of whatever else ended the iteration, which can be a consequence:
                     // the refusal has ended one task, and the others went on without it.
                     JmcRefusal.throwIfRefused();
+                    if (taskFailure != null) {
+                        throw taskFailure;
+                    }
                     if (numIterations != 0 && iteration >= numIterations && successfulIteration) {
                         // A failure the strategy holds for this iteration ends the checking
                         // in place of the budget.
@@ -350,7 +488,24 @@ public class JmcModelChecker {
     }
 
     /**
+     * Removes what earlier checks in this JVM have left in the symbolic solver. Also for a strategy
+     * without a solver: it must not see that of an earlier check.
+     *
+     * @throws JmcCheckerException if a solver cannot be emptied
+     */
+    private static void emptySolvers() throws JmcCheckerException {
+        try {
+            SolverUtil.startCheck();
+        } catch (RuntimeException e) {
+            throw new JmcCheckerException("Cannot empty the symbolic solver for a new check", e);
+        }
+    }
+
+    /**
      * Reproduces a single recorded schedule for a test target instead of exploring.
+     *
+     * <p>As for {@link #check}: not at the same time as another check in the JVM, and with an empty
+     * solver.
      *
      * <p>Sets up the runtime for replay via {@link JmcRuntime#setupReplay(JmcRuntimeConfiguration)}
      * (which requires a replay-capable strategy) and runs exactly one iteration (initialize, invoke
@@ -359,35 +514,68 @@ public class JmcModelChecker {
      * the outcome into a throwaway report, and always tears the runtime down. It returns nothing —
      * replay is for observing the reproduced run. Used for methods annotated with {@code @JmcReplay}.
      *
+     * <p>A failure that a task other than main recorded is put into that report and logged if
+     * main did not fail itself; if main failed, it is logged only. Any other throwable of main
+     * is passed on after that. A run that is out of time, or has more events than the bound,
+     * is no failure of main: the failure of the other task is then the one reported. An error
+     * with which the strategy ends the replay when the iteration is reset takes the place of
+     * that failure in the report.
+     *
      * @param target the test target to replay
      * @throws JmcCheckerException if an error occurs during replay (e.g. deriving the runtime
      *     configuration or setting up replay), or if the run has more events than the bound
+     *     and no task other than main recorded a failure
      */
     public void replay(JmcTestTarget target) throws JmcCheckerException {
         JmcRuntimeConfiguration runtimeConfig = config.toRuntimeConfiguration();
+        emptySolvers();
         JmcRuntime.setupReplay(runtimeConfig);
         long startTime = System.currentTimeMillis();
 
         JmcModelCheckerReport dummyReport =
                 new JmcModelCheckerReport(runtimeConfig.getReportPath());
+        // Whether the failure of a task other than main is in the report already: the reset
+        // of the iteration forgets the record.
+        boolean reported = false;
         JmcRefusal.begin();
         try {
             JmcRuntime.initIteration(0, dummyReport);
             runWithinTheBound(target);
+            reported = reportFailureOfATask(dummyReport);
             JmcRuntime.resetIteration(0);
         } catch (HaltTaskException e) {
+            reportFailureOfATask(dummyReport);
             LOGGER.debug("Halting execution: due to main thread halted: {}", e.getMessage());
         } catch (HaltExecutionException e) {
-            dummyReport.setErrorMessage(e.getMessage());
-            LOGGER.error("Halting execution: due to exception: {}", e.getMessage());
+            if (e.getClass() == HaltExecutionException.class && e.isReexecutionNeeded()) {
+                // Main did not fail: the failure of another task stays the one reported.
+                reportFailureOfATask(dummyReport);
+                LOGGER.debug("Halting execution: re-execution requested in a replay");
+            } else {
+                logFailureOfATask();
+                dummyReport.setErrorMessage(e.getMessage());
+                LOGGER.error("Halting execution: due to exception: {}", e.getMessage());
+            }
         } catch (AssertionError e) {
+            logFailureOfATask();
             dummyReport.setErrorMessage(
                     String.format("Halting execution due to assertion error: %s", e.getMessage()));
             LOGGER.error("Assertion error: {}", e.getMessage());
         } catch (HaltCheckerException e) {
-            if (e.isOkay()) {
+            boolean plain = e.getClass() == HaltCheckerException.class;
+            if (plain && e.isOkay()) {
+                reportFailureOfATask(dummyReport);
                 LOGGER.info("Replay completed successfully.");
+            } else if (plain
+                    && (e.isTimeout() || JmcRuntime.boundMessage() != null)
+                    && (reported || reportFailureOfATask(dummyReport))) {
+                // Out of time, or ended for its number of events, is no failure of main: the
+                // failure of the other task is the one reported.
+                LOGGER.info(
+                        "Replay ended early: {}",
+                        e.isTimeout() ? "out of time" : JmcRuntime.boundMessage());
             } else {
+                logFailureOfATask();
                 dummyReport.setErrorIteration(-1);
                 dummyReport.setErrorMessage(String.format("Replaying failed: %s", e.getMessage()));
                 LOGGER.error("Replaying failed: {}", e.getMessage());
@@ -396,6 +584,10 @@ public class JmcModelChecker {
                     throw new JmcCheckerException(e.getMessage());
                 }
             }
+        } catch (Throwable e) {
+            // Main fails the replay itself and is passed on: the other task's failure is logged.
+            logFailureOfATask();
+            throw e;
         } finally {
             long endTime = System.currentTimeMillis();
             String refused = JmcRefusal.refused();

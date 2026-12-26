@@ -43,10 +43,8 @@ import org.mpi_sws.jmc.test.trust.SymbolicNamesUnderTrustProgram.Execution;
  *
  * <p>The policy is FIFO, under which R writes {@code x} before S and T run in the first execution.
  *
- * <p>The solver is one object for the whole JVM and keeps its variables between checks. Each row
- * therefore uses its own name for the symbolic integer, and has to run in a JVM of its own: a check
- * can leave the solver in a state in which the next one does not start afresh. Each row prints what
- * the checker did before it compares anything, on a line that starts with {@code OBSERVED}.
+ * <p>Each row uses its own name for the symbolic integer. Each row prints what the checker did
+ * before it compares anything, on a line that starts with {@code OBSERVED}.
  */
 @JmcIgnoreInstrumentation
 public class SymbolicNamesUnderTrustTest {

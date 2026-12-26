@@ -337,7 +337,7 @@ public abstract class SymbolicSolver {
         if (symIntVariableMap.containsKey(name)) {
             return symIntVariableMap.get(name).getValue();
         } else {
-            throw new RuntimeException("Symbolic integer variable not found: " + name);
+            throw new RuntimeException(notFound("integer", name));
         }
     }
 
@@ -376,8 +376,18 @@ public abstract class SymbolicSolver {
         if (symBoolVariableMap.containsKey(name)) {
             return symBoolVariableMap.get(name).getValue();
         } else {
-            throw new RuntimeException("Symbolic boolean variable not found: " + name);
+            throw new RuntimeException(notFound("boolean", name));
         }
+    }
+
+    /** The message for a variable that the active prover does not know. */
+    private static String notFound(String type, String name) {
+        return "Symbolic "
+                + type
+                + " variable not found: "
+                + name
+                + ". It may come from an earlier check: a symbolic variable or formula cannot be used"
+                + " in a later check than the one that created it.";
     }
 
     /**

@@ -1501,11 +1501,12 @@ public class MustStrategy extends TrackActiveTasksStrategy
 
     /**
      * A stored {@code Tid} as an iteration numbered it at runtime, through that iteration's map
-     * {@code ids}; a task that iteration did not have maps to a negative id no task has.
+     * {@code ids}; a task that iteration did not have maps to a negative id no task has. The role is kept:
+     * a guard can read it.
      */
     private static Tid runtimeTid(Tid stored, Map<Long, Long> ids) {
         Long rt = ids.get(stored.raw());
-        return Tid.of(rt != null ? rt : -stored.raw());
+        return Tid.of(rt != null ? rt : -stored.raw(), stored.role());
     }
 
     /**
@@ -1522,18 +1523,20 @@ public class MustStrategy extends TrackActiveTasksStrategy
 
     /**
      * A message value with every {@code Tid} inside a record, list, set or optional replaced by its
-     * stable id, so that values compare and export independently of runtime numbering. A value
+     * stable id, so that values compare and export independently of runtime numbering. Each {@code Tid}
+     * keeps the role it has in the message, which need not be the role of the process. A value
      * that cannot be rebuilt is returned as is.
      */
     private Object normalize(Object v) {
+        UnaryOperator<Tid> stable = t -> stableTid(t).withRole(t.role());
         if (split != null) {
             try {
-                return mapTids(v, this::stableTid, true);
+                return mapTids(v, stable, true);
             } catch (IllegalStateException e) {
                 throw halt(e.getMessage());
             }
         }
-        return mapTids(v, this::stableTid, false);
+        return mapTids(v, stable, false);
     }
 
     /**

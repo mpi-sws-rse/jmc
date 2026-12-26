@@ -275,6 +275,22 @@ public final class Generation {
     }
 
     /**
+     * The generation of the work that the calling thread runs: the one it carries, as a {@link
+     * GenerationCarrier} or since a {@link #carry} call, else the current one.
+     *
+     * @return the generation of the calling thread's work
+     */
+    static long ofCallingThread() {
+        Thread t = Thread.currentThread();
+        if (t instanceof GenerationCarrier) {
+            long g = ((GenerationCarrier) t).carriedGeneration();
+            return g == GenerationCarrier.NONE ? current : g;
+        }
+        Long g = CARRIED.get();
+        return g == null ? current : g;
+    }
+
+    /**
      * Makes the calling thread carry a generation until {@link #restore} is called with the returned value: from
      * then on, if it is no {@link GenerationCarrier}, it counts as left over once the generation has moved past
      * {@code g}. Used by JMC's message-passing harness around the run of a process; not meant for programs.

@@ -383,8 +383,8 @@ public class UnmodelledCallTest {
                 "java.util.concurrent.locks.ReentrantLock.getQueuedThreads()",
                 () -> new OwnLock().queued());
         refused(
-                "java.util.concurrent.atomic.AtomicInteger.getAndUpdate(IntUnaryOperator)",
-                () -> new OwnAtomic().getAndUpdate(v -> v + 1));
+                "java.util.concurrent.atomic.AtomicInteger.lazySet(int)",
+                () -> new OwnAtomic().lazySet(1));
         accepted(
                 () -> {
                     OwnLock lock = new OwnLock();
@@ -476,8 +476,8 @@ public class UnmodelledCallTest {
     @Test
     void missingMethodOfAReplacement() {
         refused(
-                "java.util.concurrent.atomic.AtomicInteger.getAndUpdate(IntUnaryOperator)",
-                () -> new AtomicInteger(0).getAndUpdate(v -> v + 1));
+                "java.util.concurrent.atomic.AtomicInteger.lazySet(int)",
+                () -> new AtomicInteger(0).lazySet(1));
         refused(
                 "java.util.concurrent.locks.ReentrantLock.newCondition()",
                 () -> new ReentrantLock().newCondition());

@@ -149,8 +149,11 @@ public @interface JmcCheckConfiguration {
      *   <li>The estimators and the replay of a message-passing graph can stop all threads of an
      *       execution. The events of a thread that is being stopped are not counted, so a {@code
      *       finally} block that never ends still keeps the check from ending.
-     *   <li>If a thread fails and the bound is passed before the main thread is told of the failure,
-     *       the check may report the bound instead of the failure. It fails in either case.
+     *   <li>If a thread other than main fails before the bound is passed, the check reports that
+     *       failure and not the bound; what a thread throws after the execution was ended for
+     *       the bound is not reported. A strategy that takes a failed assertion over to report
+     *       it later (jmt) does not get to report it when the bound ends the checking: the
+     *       bound is reported then. The check fails in either case.
      * </ul>
      *
      * @return the bound

@@ -363,7 +363,10 @@ class J1MapTidsTest {
 
     // ------------------------------------------------------------------ the reference (3c43b2d)
 
-    /** {@code MustStrategy.mapTids} and {@code runtimeTid} as of 3c43b2d, verbatim. */
+    /**
+     * {@code MustStrategy.mapTids} as of 3c43b2d, verbatim, and {@code runtimeTid} as of 3c43b2d except that
+     * it keeps the role, which it lost then.
+     */
     static final class Ref {
         static Object mapTids(Object v, UnaryOperator<Tid> f, boolean strict) {
             if (v instanceof Tid t) {
@@ -426,7 +429,7 @@ class J1MapTidsTest {
 
         static Tid runtimeTid(Tid stored, Map<Long, Long> ids) {
             Long rt = ids.get(stored.raw());
-            return Tid.of(rt != null ? rt : -stored.raw());
+            return Tid.of(rt != null ? rt : -stored.raw(), stored.role());
         }
     }
 
@@ -874,7 +877,7 @@ class J1MapTidsTest {
         Predicate<MpMessage> stored = (Predicate<MpMessage>) onStored.invoke(s, guardNew);
         List<MpMessage> candidates = List.of(new OneA(t(1)), new OneA(t(2)), new OneA(t(9)),
                 new Outer(new Inner(t(3), List.of(t(1))), new NoTid(0, "", List.of()), "o"), new NoTid(5, "n", List.of()),
-                new ThrowsInCtor(t(2), 0));
+                new ThrowsInCtor(t(2), 0), new OneA(t(2).withRole("r")));
         for (int round = 0; round < 3; round++) {
             for (MpMessage m : candidates) {
                 ACC.set(0);

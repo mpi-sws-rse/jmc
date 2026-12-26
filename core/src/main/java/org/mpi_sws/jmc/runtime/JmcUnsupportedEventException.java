@@ -9,6 +9,11 @@ package org.mpi_sws.jmc.runtime;
  * {@code MP_SEND_EVENT}, must fail loudly with this exception rather than fall back to a
  * default. A silent fallback (for example to an unseeded {@code java.util.Random}) would make
  * executions irreproducible without any trace of why.
+ *
+ * <p>Also thrown by the helpers of {@link JmcRuntimeUtils} that return an answer of the
+ * strategy (the lock attempts without waiting, the questions about a lock, the symbolic
+ * choice) when the strategy gives none. Thrown in a thread other than main, it fails the check
+ * ({@link JmcRuntime#taskFailed}).
  */
 public class JmcUnsupportedEventException extends RuntimeException {
 

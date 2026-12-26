@@ -32,6 +32,20 @@ public interface ExecutionReportingStrategy extends SchedulingStrategy {
     boolean deferFailure(Throwable failure);
 
     /**
+     * As {@link #deferFailure}, for a throwable that left the test method and is not an
+     * assertion failure: an exception of the program, for example. A strategy that does not
+     * override this method is not asked, and the checker ends the checking with the throwable
+     * as before. The checker does not offer the failure of a task other than main here.
+     *
+     * @param failure the throwable
+     * @return {@code true} if the strategy takes over the throwable, as in {@link
+     *     #deferFailure}; {@code false} if the checker should end the checking with it now
+     */
+    default boolean deferOtherFailure(Throwable failure) {
+        return false;
+    }
+
+    /**
      * Called when the checker is about to end the checking after an iteration, because the
      * iteration budget or the timeout is reached. No iteration follows, so what the strategy
      * holds for the iteration that has just been reset, and would report from the next {@link

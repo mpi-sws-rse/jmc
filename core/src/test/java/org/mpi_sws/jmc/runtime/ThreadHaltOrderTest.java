@@ -1,6 +1,7 @@
 package org.mpi_sws.jmc.runtime;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -8,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.mpi_sws.jmc.api.util.concurrent.JmcThread;
+import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 import org.mpi_sws.jmc.runtime.LeftoverSupport.Rec;
 import org.mpi_sws.jmc.runtime.LeftoverSupport.RecStrategy;
 import org.mpi_sws.jmc.strategies.tracker.TrackTasks;
@@ -21,7 +23,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * The {@code HALT_EVENT} of a thread whose body throws an error: it is reported once, before the
- * thread's {@code FINISH_EVENT}, and a check with such a thread ends.
+ * thread's {@code FINISH_EVENT}, and a check with such a thread ends and fails with the error.
  */
 class ThreadHaltOrderTest {
 
@@ -42,6 +44,15 @@ class ThreadHaltOrderTest {
         synchronized (s.events) {
             return s.events.stream().filter(r -> r.taskId == task).map(r -> r.type).toList();
         }
+    }
+
+    /** The check ended after main had reached its end, and failed with the error of the thread. */
+    private static void assertFailedAfterTheEndOfMain(
+            Throwable result, AssertionError error, RecStrategy s) {
+        assertInstanceOf(JmcCheckerException.class, result, "the end of the check");
+        assertSame(error, result.getCause(), "the failure of the check");
+        assertTrue(typesOf(s, 1L).contains(JmcRuntimeEvent.Type.FINISH_EVENT),
+                "main did not reach its end");
     }
 
     private static void waitFor(CountDownLatch l) {
@@ -112,9 +123,10 @@ class ThreadHaltOrderTest {
             }
         };
         AtomicReference<Thread> dyingThread = new AtomicReference<>();
-        assertNull(LeftoverSupport.runCheck(1, s, i -> {
+        AssertionError error = new AssertionError("the thread dies");
+        Throwable result = LeftoverSupport.runCheck(1, s, i -> {
             JmcThread dying = new JmcThread(() -> {
-                throw new AssertionError("the thread dies");
+                throw error;
             });
             dyingThread.set(dying);
             JmcThread other = new JmcThread(() -> {});
@@ -122,7 +134,8 @@ class ThreadHaltOrderTest {
             other.start();
             join(other);
             join(dying);
-        }), "the check did not end normally");
+        });
+        assertFailedAfterTheEndOfMain(result, error, s);
         assertTrue(LeftoverSupport.joinBounded(dyingThread.get()), "the dying thread ends");
         assertEquals(List.of(JmcRuntimeEvent.Type.START_EVENT, JmcRuntimeEvent.Type.HALT_EVENT,
                 JmcRuntimeEvent.Type.FINISH_EVENT), typesOf(s, DYING), "events of the dying thread");
@@ -138,14 +151,16 @@ class ThreadHaltOrderTest {
             }
         };
         AtomicReference<Thread> dying = new AtomicReference<>();
-        assertNull(LeftoverSupport.runCheck(1, s, i -> {
+        AssertionError error = new AssertionError("the thread dies");
+        Throwable result = LeftoverSupport.runCheck(1, s, i -> {
             JmcThread t = new JmcThread(() -> {
-                throw new AssertionError("the thread dies");
+                throw error;
             });
             dying.set(t);
             t.start();
             join(t);
-        }), "the check did not end normally");
+        });
+        assertFailedAfterTheEndOfMain(result, error, s);
         assertTrue(LeftoverSupport.joinBounded(dying.get()), "the dying thread ends");
         assertEquals(List.of(JmcRuntimeEvent.Type.START_EVENT, JmcRuntimeEvent.Type.HALT_EVENT,
                 JmcRuntimeEvent.Type.FINISH_EVENT), typesOf(s, DYING), "events of the dying thread");

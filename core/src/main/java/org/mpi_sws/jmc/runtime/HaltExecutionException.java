@@ -8,12 +8,16 @@ public class HaltExecutionException extends RuntimeException {
     /** The reason this execution was halted. */
     private final Type type;
 
+    /** The cause given at construction, readable without the monitor of this exception. */
+    private final Throwable givenCause;
+
     /**
      * Constructs a new {@link HaltExecutionException} with the given type and message.
      */
     public HaltExecutionException(Type type, String message) {
         super(message);
         this.type = type;
+        this.givenCause = null;
     }
 
     /**
@@ -26,6 +30,18 @@ public class HaltExecutionException extends RuntimeException {
     public HaltExecutionException(Type type, String message, Throwable cause) {
         super(message, cause);
         this.type = type;
+        this.givenCause = cause;
+    }
+
+    /**
+     * The cause that this halt was constructed with. Unlike {@link #getCause()} it takes no
+     * monitor and cannot be overridden, so it returns whatever another thread does with this
+     * exception.
+     *
+     * @return the cause given at construction, or {@code null}
+     */
+    public final Throwable givenCause() {
+        return givenCause;
     }
 
     /**
