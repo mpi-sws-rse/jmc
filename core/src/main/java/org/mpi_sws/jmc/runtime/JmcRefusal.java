@@ -1,0 +1,175 @@
+package org.mpi_sws.jmc.runtime;
+
+import org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException;
+
+import java.lang.invoke.MethodType;
+import java.util.concurrent.atomic.AtomicReference;
+
+/**
+ * Ends a check whose program reaches a call that JMC does not model.
+ *
+ * <p>Such a call would run without the scheduling strategy, and the check would miss executions or
+ * report failures that do not exist. The agent puts a call to {@link #refuse} before it. The refusal
+ * is recorded and thrown: the exception ends the task, and the record ends the check, because an
+ * exception in a task other than main does not reach the checker, and the program can catch it. The
+ * checker asks for the record at the end of every iteration.
+ *
+ * <p>Outside a check nothing is refused. A thread left over from an earlier iteration is ended.
+ *
+ * <p>Limits. As the runtime, this serves one check at a time. The check ends with the iteration, so
+ * not at all if the program catches the exception and then runs for ever. A class whose static
+ * initialiser is refused stays unusable in this JVM, also for a later check.
+ */
+public final class JmcRefusal {
+
+    /** One check or replay and its first refusal. */
+    private static final class Run {
+        final AtomicReference<String> refused = new AtomicReference<>();
+    }
+
+    /** The running check, or null. */
+    private static volatile Run run;
+
+    private JmcRefusal() {}
+
+    /** Called by the checker when a check or a replay starts. */
+    public static void begin() {
+        run = new Run();
+    }
+
+    /** Called by the checker when a check or a replay has ended. */
+    public static void end() {
+        run = null;
+    }
+
+    /**
+     * Refuses a call.
+     *
+     * @param name the name of what is not supported
+     * @throws JmcUnsupportedFeatureException if a check is running
+     */
+    public static void refuse(String name) {
+        // Read before the test for a thread of an earlier check: the thread then cannot record its
+        // refusal in a later check that starts after the test.
+        Run current = run;
+        if (current == null) {
+            return;
+        }
+        Generation.exitIfLeftover();
+        String message = "not supported: " + name;
+        current.refused.compareAndSet(null, message);
+        throw new JmcUnsupportedFeatureException(message);
+    }
+
+    /**
+     * Refuses a wait with a time limit; a limit of 0 is none.
+     *
+     * @param millis the limit
+     * @param name the name of the call
+     * @throws JmcUnsupportedFeatureException if there is a limit and a check is running
+     */
+    public static void refuseIfTimed(long millis, String name) {
+        if (millis != 0) {
+            refuse(name);
+        }
+    }
+
+    /**
+     * Refuses a call to an interface of {@code java.util.concurrent}, unless it runs code of the
+     * program, or of one of JMC's replacements that model the method. A class of the program can
+     * inherit the method from a class of {@code java.util.concurrent}; the call is refused then.
+     *
+     * @param object the object of the call; {@code null} is left to the call
+     * @param modelled whether the replacements model the method
+     * @param method the name of the method
+     * @param descriptor the descriptor of the method
+     * @param name the name of the call
+     * @throws JmcUnsupportedFeatureException if the call is refused and a check is running
+     */
+    public static void refuseUnlessOfProgram(
+            Object object, boolean modelled, String method, String descriptor, String name) {
+        if (run == null || object == null) {
+            return;
+        }
+        Class<?> type = object.getClass();
+        Origin origin = ORIGIN.get(type);
+        if ((origin == Origin.JDK || origin == Origin.REPLACEMENT && !modelled)
+                && !isDeclaredByProgram(type, method, descriptor)) {
+            refuse(name);
+        }
+    }
+
+    /** Whether the method that an object of the class runs is written in the program. */
+    private static boolean isDeclaredByProgram(Class<?> type, String method, String descriptor) {
+        if (declaredIn(type) != Origin.PROGRAM) {
+            return false;
+        }
+        try {
+            Class<?>[] parameters =
+                    MethodType.fromMethodDescriptorString(descriptor, type.getClassLoader())
+                            .parameterArray();
+            return declaredIn(type.getMethod(method, parameters).getDeclaringClass())
+                    == Origin.PROGRAM;
+        } catch (NoSuchMethodException | LinkageError | TypeNotPresentException e) {
+            // also if a class named in the declaration of some method does not exist
+            return false;
+        }
+    }
+
+    private enum Origin {
+        PROGRAM,
+        REPLACEMENT,
+        JDK
+    }
+
+    /** Where the methods come from that a class declares itself. */
+    private static Origin declaredIn(Class<?> type) {
+        if (type.getName().startsWith("org.mpi_sws.jmc.api.")) {
+            return Origin.REPLACEMENT;
+        }
+        ClassLoader loader = type.getClassLoader();
+        return loader == null || loader == ClassLoader.getPlatformClassLoader()
+                ? Origin.JDK
+                : Origin.PROGRAM;
+    }
+
+    /** Where the code of a class comes from: its own, or that of a superclass which it can inherit. */
+    private static final ClassValue<Origin> ORIGIN =
+            new ClassValue<>() {
+                @Override
+                protected Origin computeValue(Class<?> type) {
+                    Origin own = declaredIn(type);
+                    if (own != Origin.PROGRAM) {
+                        return own;
+                    }
+                    Class<?> up = type.getSuperclass();
+                    boolean ends =
+                            up == null
+                                    || up.getClassLoader() == null
+                                            && !up.getName().startsWith("java.util.concurrent.");
+                    return ends ? Origin.PROGRAM : ORIGIN.get(up);
+                }
+            };
+
+    /**
+     * Returns the first refusal of the running check.
+     *
+     * @return its message, or {@code null} if there is none
+     */
+    public static String refused() {
+        Run current = run;
+        return current == null ? null : current.refused.get();
+    }
+
+    /**
+     * Throws the first refusal of the running check, if there is one.
+     *
+     * @throws JmcUnsupportedFeatureException the refusal
+     */
+    public static void throwIfRefused() {
+        String message = refused();
+        if (message != null) {
+            throw new JmcUnsupportedFeatureException(message);
+        }
+    }
+}

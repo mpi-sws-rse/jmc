@@ -3,9 +3,12 @@ package org.mpi_sws.jmc.test.stress;
 import org.mpi_sws.jmc.annotations.JmcCheck;
 import org.mpi_sws.jmc.annotations.JmcCheckConfiguration;
 import org.mpi_sws.jmc.annotations.JmcExpectAssertionFailure;
+import org.mpi_sws.jmc.test.support.Recorded;
 import org.mpi_sws.jmc.test.ThreadPools;
 
 
+import java.util.Map;
+import java.util.Queue;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.*;
@@ -79,7 +82,7 @@ public class IcebergThreadPoolsTest {
     @JmcCheckConfiguration(numIterations = 10, debug = false)
     public void testConcurrentDeleteWorkerPoolAccess() {
         ExecutorService pool = ThreadPools.getDeleteWorkerPool();
-        ConcurrentLinkedQueue<Integer> results = new ConcurrentLinkedQueue<>();
+        Queue<Integer> results = Recorded.queue();
         List<Future<?>> futures = new ArrayList<>();
 
         for (int i = 0; i < 8; i++) {
@@ -138,7 +141,7 @@ public class IcebergThreadPoolsTest {
     @JmcCheck
     @JmcCheckConfiguration(numIterations = 10, debug = false)
     public void testConcurrentPoolCreation() throws Exception {
-        ConcurrentLinkedQueue<ExecutorService> pools = new ConcurrentLinkedQueue<>();
+        Queue<ExecutorService> pools = Recorded.queue();
         List<Future<?>> futures = new ArrayList<>();
         ExecutorService coordinator = Executors.newFixedThreadPool(3);
 
@@ -173,7 +176,7 @@ public class IcebergThreadPoolsTest {
     @JmcCheckConfiguration(numIterations = 10, debug = false)
     public void testFutureGetVisibility() {
         ExecutorService pool = ThreadPools.getWorkerPool();
-        ConcurrentHashMap<Integer, Integer> results = new ConcurrentHashMap<>();
+        Map<Integer, Integer> results = Recorded.map();
         List<Future<?>> futures = new ArrayList<>();
 
         for (int i = 0; i < 10; i++) {
@@ -454,7 +457,7 @@ public class IcebergThreadPoolsTest {
     @JmcCheckConfiguration(numIterations = 10, debug = false, strategy = "pct", timeout = 10000L)
     public void testConcurrentDeleteWorkerPoolAccessPct() {
         ExecutorService pool = ThreadPools.getDeleteWorkerPool();
-        ConcurrentLinkedQueue<Integer> results = new ConcurrentLinkedQueue<>();
+        Queue<Integer> results = Recorded.queue();
         List<Future<?>> futures = new ArrayList<>();
 
         for (int i = 0; i < 8; i++) {
@@ -505,7 +508,7 @@ public class IcebergThreadPoolsTest {
     @JmcCheck
     @JmcCheckConfiguration(numIterations = 10, debug = false, strategy = "pct", timeout = 10000L)
     public void testConcurrentPoolCreationPct() throws Exception {
-        ConcurrentLinkedQueue<ExecutorService> pools = new ConcurrentLinkedQueue<>();
+        Queue<ExecutorService> pools = Recorded.queue();
         List<Future<?>> futures = new ArrayList<>();
         ExecutorService coordinator = Executors.newFixedThreadPool(3);
 
@@ -536,7 +539,7 @@ public class IcebergThreadPoolsTest {
     @JmcCheckConfiguration(numIterations = 10, debug = false, strategy = "pct", timeout = 10000L)
     public void testFutureGetVisibilityPct() {
         ExecutorService pool = ThreadPools.getWorkerPool();
-        ConcurrentHashMap<Integer, Integer> results = new ConcurrentHashMap<>();
+        Map<Integer, Integer> results = Recorded.map();
         List<Future<?>> futures = new ArrayList<>();
 
         for (int i = 0; i < 10; i++) {

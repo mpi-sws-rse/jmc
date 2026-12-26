@@ -100,9 +100,9 @@ public class JmcWaitNotifyVisitor extends ClassVisitor {
                                 false);
                         return;
                     }
-                    // It has to be one of the above two, since the wait method is final in Object
-                    // class it cannot be overridden by any other class.
-                    break;
+                    // wait(long, int), which JmcUnmodelledVisitor refuses
+                    super.visitMethodInsn(opcode, owner, name, descriptor, isInterface);
+                    return;
                 case "notify":
                     super.visitMethodInsn(
                             Opcodes.INVOKESTATIC,
