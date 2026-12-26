@@ -596,8 +596,9 @@ public class RegionProfilerOnTest {
      *     2, and a thread start armed), starts the carrier and returns
      *   reset: the start is pending (STARTS_PENDING_AT_RESET); 2's future is completed by the reset
      *     (one reset release) and no thread waits on it, so its mark is left (marks_left_reset)
-     *   iteration 1: e1 pause(1) D1 -> 1 D_ITER (nb); main sleeps 2 * LATE_MS
-     *   the carrier wakes after LATE_MS, in iteration 1: its first runtime entry finds it left
+     *   iteration 1: e1 pause(1) D1 -> 1 D_ITER (nb); main waits for the end of
+     *     the carrier
+     *   the carrier goes on in iteration 1: its first runtime entry finds it left
      *     over (CROSSED_UNPARKED) and takes it off the progress path; its second entry is only
      *     stamped (off-path time &gt; 0); both calls exit
      * </pre>
