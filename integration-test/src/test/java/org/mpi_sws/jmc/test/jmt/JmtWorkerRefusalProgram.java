@@ -89,25 +89,30 @@ public class JmtWorkerRefusalProgram {
     }
 
     /**
-     * The thread locks a lock and asks whether it is locked, an event that the strategy does not
-     * answer, and so ends without releasing it. Main joins the thread and then takes the lock.
+     * The thread asks whether a lock is locked, an event that the strategy does not answer, and
+     * ends by that. The strategy ends the run then, so main is stopped where it joins the thread.
      *
-     * @param mainFails whether main throws an assertion error when it is stopped at the lock
+     * @param stopped run by main when it is stopped at the join
+     * @param mainFails whether main throws an assertion error after that
      */
-    public void threadAsksWhetherLockedThenMainLocks(boolean mainFails) {
+    public void threadAsksWhetherLockedAndMainIsStopped(Runnable stopped, boolean mainFails) {
         ReentrantLock lock = new ReentrantLock();
-        JmtLitmus.run(
-                () -> {
-                    lock.lock();
-                    if (lock.isLocked()) {
-                        v = 1;
-                    }
-                    lock.unlock();
-                });
-        if (mainFails) {
-            locksOrFails(lock);
-        } else {
-            lock.lock();
+        boolean joined = false;
+        try {
+            JmtLitmus.run(
+                    () -> {
+                        if (lock.isLocked()) {
+                            v = 1;
+                        }
+                    });
+            joined = true;
+        } finally {
+            if (!joined) {
+                stopped.run();
+                if (mainFails) {
+                    throw new AssertionError("of stopped main");
+                }
+            }
         }
     }
 
