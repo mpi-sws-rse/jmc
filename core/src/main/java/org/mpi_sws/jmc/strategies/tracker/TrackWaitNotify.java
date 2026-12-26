@@ -5,8 +5,11 @@ import org.apache.logging.log4j.Logger;
 import org.mpi_sws.jmc.runtime.HaltCheckerException;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 
@@ -29,8 +32,27 @@ public class TrackWaitNotify extends TrackLocks {
     private final Set<Long> trackedTasks;
     /** For each monitor object (by {@link TrackLocks#key(Object)}), the tasks currently parked in {@code wait()}. */
     private final HashMap<Object, Set<Long>> waitingTasks;
-    /** For each monitor object (by {@link TrackLocks#key(Object)}), the notified tasks eligible to re-acquire it. */
+    /**
+     * For each monitor object (by {@link TrackLocks#key(Object)}), the tasks of its wait set
+     * that a notification may still wake: they may go on to request the monitor again.
+     */
     private final HashMap<Object, Set<Long>> availableTasks;
+    /**
+     * For each monitor object, the wake-ups that its notifications still owe, one entry per
+     * notification in the order in which they were made: 1 for a {@code notify}, the number of
+     * tasks in the wait set for a {@code notifyAll}, less the wake-ups already taken from it.
+     *
+     * <p>A notification can only wake a task that was in the wait set when it was made, so a
+     * task may take a wake-up only from the notifications made after it began to wait. Which of
+     * those tasks wake up is decided by the order in which they are scheduled.
+     */
+    private final HashMap<Object, List<Integer>> owedWakeups;
+    /**
+     * For each monitor object and each task in its wait set (parked or available), the number
+     * of notifications recorded in {@link #owedWakeups} when the task began to wait: the index
+     * there of the first notification that can wake it.
+     */
+    private final HashMap<Object, Map<Long, Integer>> waitsSince;
 
     /** Constructs a new wait/notify tracker with empty state. */
     public TrackWaitNotify() {
@@ -38,6 +60,52 @@ public class TrackWaitNotify extends TrackLocks {
         this.trackedTasks = new HashSet<>();
         this.waitingTasks = new HashMap<>();
         this.availableTasks = new HashMap<>();
+        this.owedWakeups = new HashMap<>();
+        this.waitsSince = new HashMap<>();
+    }
+
+    /**
+     * Returns the earliest notification on the object that still owes a wake-up and can wake
+     * the task.
+     *
+     * @param objectId the monitor object's key
+     * @param taskId a task in the object's wait set
+     * @return the index of that notification in {@link #owedWakeups}, or -1 if there is none
+     */
+    private int wakeupFor(Object objectId, Long taskId) {
+        List<Integer> owed = this.owedWakeups.get(objectId);
+        Map<Long, Integer> since = this.waitsSince.get(objectId);
+        if (owed == null || since == null || !since.containsKey(taskId)) {
+            return -1;
+        }
+        for (int i = since.get(taskId); i < owed.size(); i++) {
+            if (owed.get(i) > 0) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    /**
+     * Records a notification on the object that owes the given number of wake-ups and makes
+     * the tasks of its wait set available. A notification that finds nobody in the wait set,
+     * parked or available, is lost.
+     *
+     * @param objectId the monitor object's key
+     * @param all whether every task of the wait set is to wake up, or one of them
+     */
+    private void notified(Object objectId, boolean all) {
+        Set<Long> waitingList = this.waitingTasks.computeIfAbsent(objectId, k -> new HashSet<>());
+        Set<Long> availableList =
+                this.availableTasks.computeIfAbsent(objectId, k -> new HashSet<>());
+        availableList.addAll(waitingList);
+        this.activeTasks.addAll(waitingList);
+        waitingList.clear();
+        if (!availableList.isEmpty()) {
+            this.owedWakeups
+                    .computeIfAbsent(objectId, k -> new ArrayList<>())
+                    .add(all ? availableList.size() : 1);
+        }
     }
 
     /**
@@ -45,9 +113,11 @@ public class TrackWaitNotify extends TrackLocks {
      *
      * <p>After delegating to {@link TrackLocks#updateEvent(JmcRuntimeEvent)}: {@code WAIT_EVENT}
      * parks the task on the object's wait set and releases its lock; {@code NOTIFY_EVENT} moves the
-     * object's waiters to the available set and back to active; {@code NOTIFY_ALL_EVENT} moves all
-     * waiters (and previously available tasks) to active; {@code WAKEUP_EVENT} consumes an available
-     * notification (and errors if none is available). The result is intersected with the lock
+     * object's waiters to the available set and back to active, and owes one wake-up to the tasks
+     * then in the wait set; {@code NOTIFY_ALL_EVENT} does the same and owes a wake-up to each of
+     * them; {@code WAKEUP_EVENT} of an available task takes one wake-up of a notification made
+     * after the task began to wait (it is an error if there is none), and the available tasks
+     * that no notification can wake any more wait again. The result is intersected with the lock
      * tracker's active set.
      *
      * @param event the event to process
@@ -71,6 +141,10 @@ public class TrackWaitNotify extends TrackLocks {
                         this.waitingTasks.computeIfAbsent(objectId, k -> new HashSet<>());
                 waitingList.add(event.getTaskId());
                 this.waitingTasks.put(objectId, waitingList);
+                List<Integer> owed = this.owedWakeups.get(objectId);
+                this.waitsSince
+                        .computeIfAbsent(objectId, k -> new HashMap<>())
+                        .put(event.getTaskId(), owed == null ? 0 : owed.size());
                 this.activeTasks.remove(event.getTaskId());
                 this.unlock(event.getTaskId(), object);
             }
@@ -80,40 +154,41 @@ public class TrackWaitNotify extends TrackLocks {
                         this.waitingTasks.computeIfAbsent(objectId, k -> new HashSet<>());
                 Set<Long> availableList =
                         this.availableTasks.computeIfAbsent(objectId, k -> new HashSet<>());
-                if (availableList.isEmpty()) {
+                Long taskId = event.getTaskId();
+                if (!availableList.remove(taskId)) {
                     throw HaltCheckerException.error("No available tasks to wake up");
                 }
-                Long taskId = event.getTaskId();
-                availableList.remove(taskId);
-                waitingList.addAll(availableList);
-                this.waitingTasks.put(objectId, waitingList);
-                this.availableTasks.put(objectId, new HashSet<>());
-                this.activeTasks.removeAll(availableList);
+                // The task takes the earliest wake-up it can: later ones stay for the tasks
+                // that began to wait later and can take no other.
+                int from = wakeupFor(objectId, taskId);
+                if (from < 0) {
+                    // Cannot happen: a task is available only while a notification can wake
+                    // it. Kept as a check of that invariant.
+                    availableList.add(taskId);
+                    throw HaltCheckerException.error("No available tasks to wake up");
+                }
+                List<Integer> owed = this.owedWakeups.get(objectId);
+                owed.set(from, owed.get(from) - 1);
+                Map<Long, Integer> since = this.waitsSince.get(objectId);
+                since.remove(taskId);
+                // The available tasks that no notification can wake any more wait again.
+                Set<Long> again = new HashSet<>();
+                for (Long other : availableList) {
+                    if (wakeupFor(objectId, other) < 0) {
+                        again.add(other);
+                    }
+                }
+                availableList.removeAll(again);
+                waitingList.addAll(again);
+                this.activeTasks.removeAll(again);
+                if (since.isEmpty()) {
+                    // Nobody is left whom the notifications made so far could wake.
+                    this.owedWakeups.remove(objectId);
+                    this.waitsSince.remove(objectId);
+                }
             }
-            case NOTIFY_EVENT -> {
-                Object objectId = key(event.getParam("object"));
-                Set<Long> waitingList =
-                        this.waitingTasks.computeIfAbsent(objectId, k -> new HashSet<>());
-                Set<Long> availableList =
-                        this.availableTasks.computeIfAbsent(objectId, k -> new HashSet<>());
-                availableList.addAll(waitingList);
-                this.availableTasks.put(objectId, availableList);
-                this.activeTasks.addAll(waitingList);
-                waitingList.clear();
-                this.waitingTasks.put(objectId, waitingList);
-            }
-            case NOTIFY_ALL_EVENT -> {
-                Object objectId = key(event.getParam("object"));
-                Set<Long> waitingList =
-                        this.waitingTasks.computeIfAbsent(objectId, k -> new HashSet<>());
-                this.activeTasks.addAll(waitingList);
-                waitingList.clear();
-                Set<Long> availableList =
-                        this.availableTasks.computeIfAbsent(objectId, k -> new HashSet<>());
-                this.activeTasks.addAll(availableList);
-                this.availableTasks.put(objectId, new HashSet<>());
-                this.waitingTasks.put(objectId, waitingList);
-            }
+            case NOTIFY_EVENT -> notified(key(event.getParam("object")), false);
+            case NOTIFY_ALL_EVENT -> notified(key(event.getParam("object")), true);
         }
         Set<Long> result = new HashSet<>(this.activeTasks);
         result.retainAll(super.getActiveTasks());
@@ -129,5 +204,7 @@ public class TrackWaitNotify extends TrackLocks {
         this.trackedTasks.clear();
         this.waitingTasks.clear();
         this.availableTasks.clear();
+        this.owedWakeups.clear();
+        this.waitsSince.clear();
     }
 }
