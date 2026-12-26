@@ -2,6 +2,7 @@ package org.mpi_sws.jmc.api;
 
 import org.mpi_sws.jmc.api.util.concurrent.JmcReentrantLock;
 import org.mpi_sws.jmc.runtime.HaltCheckerException;
+import org.mpi_sws.jmc.runtime.JmcRefusal;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
 import org.mpi_sws.jmc.runtime.JmcRuntimeUtils;
@@ -61,7 +62,12 @@ public class JmcObject {
                         .build();
         try {
             JmcRuntime.updateEventAndYield(event);
-        } catch (Exception e) {
+        } catch (RuntimeException e) {
+            if (JmcRefusal.refused() != null) {
+                // Not as an interrupt, which a program often ignores in a loop around the wait: it
+                // would go on for ever with the monitor.
+                throw e;
+            }
             throw new InterruptedException("Wait interrupted: " + e.getMessage());
         }
 

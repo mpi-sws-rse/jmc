@@ -318,6 +318,7 @@ public class Scheduler {
      *
      * <p>No-op while the scheduler is in "stop all" mode: the event does not count for the bound either,
      * since a thread that is being stopped must reach its last step for the next one to be stopped.
+     * The same holds for main after a deadlock.
      *
      * @param event the event to be forwarded
      * @throws HaltTaskException if the strategy requires the originating task to be halted
@@ -325,6 +326,11 @@ public class Scheduler {
     public void updateEvent(JmcRuntimeEvent event) throws HaltTaskException {
         if (isInStopAllMode()) {
             LOGGER.debug("Event {} received while in stop all mode, ignoring.", event);
+            return;
+        }
+        if (strategy.endedInDeadlock()) {
+            // Main is stopped last, outside this mode.
+            LOGGER.debug("Event {} received after a deadlock, ignoring.", event);
             return;
         }
         bound.count(event);
