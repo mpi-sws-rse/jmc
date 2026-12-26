@@ -360,6 +360,7 @@ public class JmcFuture<T> implements RunnableFuture<T> {
     /** Called by the worker: as {@link #run()}, but without the function if the task was removed. */
     final void runByWorker() {
         LOGGER.debug("Starting future: {}", thread.getTaskId());
+        JmcRuntime.noteNextTask();
         thread.runWithoutJoin(!removed);
     }
 }

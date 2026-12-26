@@ -76,4 +76,25 @@ public interface SchedulingStrategy {
     default boolean endsExecutionAtDeadlock() {
         return false;
     }
+
+    /**
+     * Whether the strategy stopped the current execution because of a deadlock. What the program
+     * does after that, for example in a {@code finally} block, is not part of the execution, and
+     * the strategy gets no event of it.
+     *
+     * @return whether the current execution has ended in a deadlock
+     */
+    default boolean endedInDeadlock() {
+        return false;
+    }
+
+    /**
+     * Whether the current execution ended in a deadlock and counts for the number of iterations. An
+     * estimator that goes on from the deadlock with another execution does not count it.
+     *
+     * @return whether the current execution is a deadlock that counts
+     */
+    default boolean countsDeadlock() {
+        return endedInDeadlock();
+    }
 }

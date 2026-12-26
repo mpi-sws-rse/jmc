@@ -28,6 +28,13 @@ public class JmcReentrantLock {
     private Hold hold;
 
     /**
+     * The last execution in which a thread took the lock while another one held it, or -1. Only a
+     * replay under trust does that, after the end of its trace: it does not track locks there. No
+     * thread can then be told that it does not hold the lock.
+     */
+    private long takenOverIn = -1;
+
+    /**
      * A thread that holds a lock. Not a task: one worker of a pool runs several, and keeps its locks.
      *
      * @param generation the execution: a lock can outlive the one in which it was taken
@@ -150,6 +157,9 @@ public class JmcReentrantLock {
         }
         if (!isHeldByCaller()) {
             JmcRuntime.countStep();
+            if (isTakenOver()) {
+                return;
+            }
             JmcRuntime.rethrowIfCutShort();
             throw new IllegalMonitorStateException();
         }
@@ -169,6 +179,15 @@ public class JmcReentrantLock {
                 0);
     }
 
+    /** The strategy of the check, also when its coverage is measured. */
+    private static SchedulingStrategy strategy() {
+        SchedulingStrategy strategy = JmcRuntime.strategy();
+        while (strategy instanceof MeasureGraphCoverageStrategy coverage) {
+            strategy = coverage.measured();
+        }
+        return strategy;
+    }
+
     /**
      * Ends the check if the strategy is trust or must, also when its coverage is measured,
      * however many times it is wrapped for that. A strategy built on trust (its estimators
@@ -180,10 +199,7 @@ public class JmcReentrantLock {
      * @param method the refused method, as the message names it
      */
     private static void refuseWithoutAnswer(String method) {
-        SchedulingStrategy strategy = JmcRuntime.strategy();
-        while (strategy instanceof MeasureGraphCoverageStrategy coverage) {
-            strategy = coverage.measured();
-        }
+        SchedulingStrategy strategy = strategy();
         String name =
                 strategy instanceof TrustStrategy
                         ? "trust"
@@ -259,6 +275,13 @@ public class JmcReentrantLock {
     }
 
     private void taken() {
+        if (hold != null
+                && hold.generation() == Generation.current()
+                && hold.thread() != Thread.currentThread()
+                && strategy() instanceof TrustStrategy trust
+                && trust.isReplay()) {
+            takenOverIn = Generation.current();
+        }
         hold = new Hold(Generation.current(), Thread.currentThread(), 1);
     }
 
@@ -274,6 +297,11 @@ public class JmcReentrantLock {
         return hold != null
                 && hold.thread() == Thread.currentThread()
                 && hold.generation() == Generation.current();
+    }
+
+    /** Whether a thread has taken the lock in this execution while another one held it; see {@link #takenOverIn}. */
+    public boolean isTakenOver() {
+        return takenOverIn == Generation.current();
     }
 
     /**
@@ -296,7 +324,7 @@ public class JmcReentrantLock {
      */
     public void returnAfterWait(Object left) {
         Hold before = (Hold) left;
-        if (hold == null || hold.thread() == before.thread()) {
+        if (before != null && (hold == null || hold.thread() == before.thread())) {
             hold = before;
         }
     }

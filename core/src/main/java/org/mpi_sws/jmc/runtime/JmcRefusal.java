@@ -79,6 +79,8 @@ public final class JmcRefusal {
      * Records that a strategy refuses an event of the program that it cannot handle. The strategy
      * throws the exception; the record ends the check also if the program catches it. Nothing is
      * recorded for a task that was told to stop: what it does after that is no part of an execution.
+     * The next task of its worker counts: in Java a free worker of the pool could run it. Limit: if
+     * the pool has no other worker, that task never runs in Java, and its refusal is reported too.
      *
      * @param refusal the exception that the strategy throws
      * @return {@code refusal}
@@ -93,8 +95,8 @@ public final class JmcRefusal {
     }
 
     /**
-     * Records a refusal without throwing it, for the runtime's own threads. The check ends with the
-     * running iteration.
+     * Records a refusal without an exception: the check ends with it after this iteration, whatever
+     * else ends the iteration. For a strategy that finds in a scheduling step that it cannot go on.
      *
      * @param name the name of what is not supported
      */
@@ -141,6 +143,26 @@ public final class JmcRefusal {
                 && !isDeclaredByProgram(type, method, descriptor)) {
             refuse(name);
         }
+    }
+
+    /**
+     * Refuses an object of a class that JMC replaces, if a library made it. The program would use it
+     * as one of the replacement and fail with a {@code ClassCastException}, which only ends the thread.
+     *
+     * @param object the object, or {@code null}
+     * @param replacement JMC's class
+     * @param replaced the class that it replaces
+     * @param source where the object comes from
+     * @return the object
+     * @throws JmcUnsupportedFeatureException if the object is of the replaced class only and a check
+     *     is running
+     */
+    public static Object refuseUnlessReplacement(
+            Object object, Class<?> replacement, Class<?> replaced, String source) {
+        if (replaced.isInstance(object) && !replacement.isInstance(object)) {
+            refuse("a " + replaced.getName() + " that JMC did not make, from " + source);
+        }
+        return object;
     }
 
     /** Whether the method that an object of the class runs is written in the program. */
