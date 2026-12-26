@@ -419,6 +419,7 @@ public class ExecutionGraph {
         taskEvents.get(task).add(node);
         // Add the event to the PO order
         lastNodePO.addEdge(node, Relation.ProgramOrder);
+        orderAfterStarts(lastNodePO, node);
         // Track the event in the TO order
         allEvents.add(node);
 
@@ -478,7 +479,10 @@ public class ExecutionGraph {
 
     /**
      * Adds a {@link Relation#ThreadStart} edge from the po-maximal event of the spawning task to the
-     * given thread-start event, making the start causally depend on the spawn point.
+     * given thread-start event, making the start causally depend on the spawn point. Starts
+     * that the spawning task made before and that are not yet ordered before what it does
+     * next are ordered before the given one by {@link Relation#StarterResumes} edges, see
+     * {@link #orderAfterStarts}.
      *
      * @param node the thread-start event node.
      */
@@ -500,7 +504,82 @@ public class ExecutionGraph {
         int startedByTask = Math.toIntExact(startedBy);
         ExecutionGraphNode lastEventStartedBy =
                 taskEvents.get(startedByTask).get(taskEvents.get(startedByTask).size() - 1);
+        orderAfterStarts(lastEventStartedBy, node);
         lastEventStartedBy.addEdge(node, Relation.ThreadStart);
+    }
+
+    /**
+     * Returns the id the runtime gave a task in the execution that added its start event.
+     *
+     * @param task the id of the task in the graph, counted from 1.
+     * @return the runtime id recorded with the start event, or null if the graph has no start
+     *     event of the task.
+     */
+    public Long runtimeTaskOfStart(long task) {
+        int index = Math.toIntExact(task - 1);
+        if (index < 0 || index >= taskEvents.size() || taskEvents.get(index).isEmpty()) {
+            return null;
+        }
+        Event first = taskEvents.get(index).get(0).getEvent();
+        return EventUtils.isThreadStart(first) ? first.getAttribute("runtime_task") : null;
+    }
+
+    /**
+     * Orders {@code next} after every start made from {@code last} that is not yet ordered
+     * before what its starter does next.
+     *
+     * <p>A task that starts another one reports the start before its own next event, and the
+     * runtime keeps that order in every run. This holds for a task started by {@link
+     * Thread#start()}. A start whose event says that its starter did not wait for it (see
+     * {@link EventUtils#starterWaits(Event)}) is left out; an event without that information
+     * is taken as waited for, so a source of starts that does not wait has to say so. The
+     * graph has to keep the order too: without the edge a schedule taken from the graph may
+     * place the start after later events of the starter, and a revisit may delete a start
+     * while keeping what the starter did after it. Either way the run that follows the graph
+     * differs from it.
+     *
+     * @param last the latest event of the starting task.
+     * @param next the event that the starting task adds or causes next: its own next event, or
+     *     the start of one more task.
+     */
+    private void orderAfterStarts(ExecutionGraphNode last, ExecutionGraphNode next) {
+        List<Event.Key> starts = last.getSuccessors(Relation.ThreadStart);
+        if (starts == null) {
+            return;
+        }
+        for (Event.Key key : starts) {
+            ExecutionGraphNode start = unsafeGetEventNode(key);
+            if (!EventUtils.starterWaits(start.getEvent())) {
+                continue;
+            }
+            if (!isOrderedBeforeTheStarter(start)) {
+                start.addEdge(next, Relation.StarterResumes);
+            }
+        }
+    }
+
+    /**
+     * Whether a start already has an edge that orders it before what its starter does next.
+     *
+     * <p>An edge to an event of the starter does, and so does an edge to a later start that
+     * the starter waited for, which is ordered in turn. An edge to a later start that the
+     * starter did not wait for does not: that start may be reported at any later time.
+     *
+     * @param start a start event whose starter waited for it.
+     * @return whether no further edge from the start is needed.
+     */
+    private boolean isOrderedBeforeTheStarter(ExecutionGraphNode start) {
+        List<Event.Key> after = start.getSuccessors(Relation.StarterResumes);
+        if (after == null) {
+            return false;
+        }
+        for (Event.Key key : after) {
+            Event event = unsafeGetEventNode(key).getEvent();
+            if (!EventUtils.isThreadStart(event) || EventUtils.starterWaits(event)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

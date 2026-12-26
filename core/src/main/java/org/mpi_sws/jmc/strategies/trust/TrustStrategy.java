@@ -18,7 +18,9 @@ import org.mpi_sws.jmc.strategies.tracker.TrackTasks;
 import org.mpi_sws.jmc.util.FileUtil;
 
 import java.nio.file.Paths;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Random;
 import java.util.Set;
 
@@ -66,6 +68,52 @@ public class TrustStrategy extends TrackActiveTasksStrategy
     private final String reportPath;
     /** The schedule currently being replayed, or {@code null} when exploring normally. */
     private List<SchedulingChoice<?>> recordedTrace;
+
+    /**
+     * The task id used in the execution graph for the {@code k}-th task started by a task, keyed
+     * by the graph id of the starting task and {@code k}. Kept for the whole check: the same
+     * start has the same graph id in every iteration, whatever id the runtime gave the task.
+     */
+    private final Map<List<Long>, Long> graphIdOfStart = new HashMap<>();
+
+    /** The next unused graph id; main is 1. */
+    private long nextGraphId = 2;
+
+    /** Runtime task id to graph task id, for the tasks started in the current iteration. */
+    private final Map<Long, Long> graphIds = new HashMap<>();
+
+    /** Graph task id to runtime task id, for the tasks started in the current iteration. */
+    private final Map<Long, Long> runtimeIds = new HashMap<>();
+
+    /** The highest start number each task (by graph id) has used in the current iteration. */
+    private final Map<Long, Long> startsMade = new HashMap<>();
+
+    /** Whether every task of the current iteration has the same id in the graph and at runtime. */
+    private boolean sameIds = true;
+
+    /**
+     * Whether a task of the current iteration has another runtime id than the one recorded
+     * with its start event in the execution graph, that is, than it had in the execution
+     * that added the start.
+     */
+    private boolean idsChanged = false;
+
+    /**
+     * The error that ended the check, or null. An error found while a task reports an event
+     * is not thrown there, on that task's thread, where it might end only that thread; it is
+     * kept here and thrown when the iteration is reset, which the checker itself does. The
+     * execution is stopped first, by an exception inside the program; if the main thread of
+     * the program turns that into a failed assertion, {@link #recordTrace()} throws this error
+     * in its place. If it turns it into another exception, the checker reports that one and
+     * only logs this error.
+     */
+    private HaltCheckerException refusal;
+
+    /**
+     * While a recorded trace is replayed: the runtime id of each task by its name in the record,
+     * which is the position of its start (main is 1, the task started first is 2).
+     */
+    private final Map<Long, Long> replayedTasks = new HashMap<>();
 
     /** Creates a strategy with a time-based seed, FIFO policy, no debug, and the default report path. */
     public TrustStrategy() {
@@ -144,6 +192,11 @@ public class TrustStrategy extends TrackActiveTasksStrategy
     @Override
     public void initIteration(int iteration, JmcModelCheckerReport report) {
         super.initIteration(iteration, report);
+        graphIds.clear();
+        runtimeIds.clear();
+        startsMade.clear();
+        sameIds = true;
+        idsChanged = false;
         algoInstance.initIteration(iteration, report);
         if (debug) {
             algoInstance.writeExecutionGraphToFile(
@@ -158,6 +211,12 @@ public class TrustStrategy extends TrackActiveTasksStrategy
      * the fallback {@link #policy}. Task ids are converted from Trust's 0-indexed scheme to the
      * runtime's 1-indexed scheme here.
      *
+     * <p>Three numberings of tasks meet here. The algorithm and the graph use graph ids (a
+     * task is named by its starter and the number of the start); the returned choice carries
+     * the runtime id of the current execution; a recorded trace numbers tasks in the order of
+     * their start events, and its entries are mapped to the runtime ids of the replay. After
+     * an error that ends the check (see {@link #refuse}) the choice blocks the execution.
+     *
      * @return the next scheduling choice, or {@code null} if no task can be scheduled.
      */
     @Override
@@ -165,6 +224,10 @@ public class TrustStrategy extends TrackActiveTasksStrategy
         if (recordedTrace != null) {
             // If we have a recorded trace, return the next task from it
             SchedulingChoice<?> next = recordedTrace.remove(0);
+            if (next != null && next.getTaskId() != null) {
+                Long task = next.getTaskId();
+                next = forTask(next, replayedTasks.getOrDefault(task, task));
+            }
             // Update it's value based on value tracker in the algo
             if (next != null) {
                 super.updateExternalValue(next);
@@ -189,28 +252,40 @@ public class TrustStrategy extends TrackActiveTasksStrategy
             return next;
         }
 
+        if (refusal != null) {
+            // The check has ended with an error: nothing more of this execution is run, and
+            // the reset of the iteration raises the error.
+            return SchedulingChoice.blockExecution();
+        }
+
         // Always add 1 to the return value the strategy expects 1-indexed tasks, but we store
         // 0-indexed tasks
 
         // Otherwise, return an active, schedule-able task based on the policy
         Set<Long> activeTasks = getActiveTasks();
         // If the algorithm has a task to execute, return it
-        SchedulingChoice<?> nextTask = algoInstance.nextTask();
-        if (nextTask != null) {
+        SchedulingChoice<?> guided = algoInstance.nextTask();
+        if (guided != null) {
+            SchedulingChoice<?> nextTask = inRuntimeIds(guided);
             if (!activeTasks.contains(nextTask.getTaskId())) {
                 LOGGER.debug("Guiding trace led us to a task={} that is not" +
                         " in active={}", nextTask, activeTasks);
             }
             // Update it's value based on value tracker in the algo
             super.updateExternalValue(nextTask);
-            algoInstance.updateExternalValue(nextTask);
+            algoInstance.updateExternalValue(guided);
+            if (nextTask != guided && guided.getValue() != null) {
+                nextTask.setValue(guided.getValue());
+            }
             return nextTask;
         }
 
         List<Long> activeScheduleAbleTasks =
                 algoInstance.getSchedulableTasks().stream()
                         // Adding 1 here for all further uses of the task ID
-                        .map((t) -> t + 1)
+                        // A task of the graph that has not started in this run cannot be chosen.
+                        .filter((t) -> sameIds || runtimeIds.containsKey(t + 1))
+                        .map((t) -> runtimeId(t + 1))
                         .filter(activeTasks::contains)
                         .toList();
 
@@ -232,9 +307,215 @@ public class TrustStrategy extends TrackActiveTasksStrategy
         // Update it's value based on value tracker in the algo
         if (next != null) {
             super.updateExternalValue(next);
-            algoInstance.updateExternalValue(next);
+            if (sameIds || next.getTaskId() == null) {
+                algoInstance.updateExternalValue(next);
+            } else {
+                SchedulingChoice<?> inGraph = SchedulingChoice.task(graphId(next.getTaskId()));
+                algoInstance.updateExternalValue(inGraph);
+                if (inGraph.getValue() != null) {
+                    next.setValue(inGraph.getValue());
+                }
+            }
         }
         return next;
+    }
+
+    /**
+     * Returns the graph id of a task of the current iteration.
+     *
+     * @param runtimeId the id the runtime gave the task.
+     * @return its id in the execution graph; the same id for a task whose start was not seen.
+     */
+    private Long graphId(Long runtimeId) {
+        if (sameIds || runtimeId == null) {
+            return runtimeId;
+        }
+        return graphIds.getOrDefault(runtimeId, runtimeId);
+    }
+
+    /**
+     * Returns the runtime id of a task of the current iteration.
+     *
+     * @param graphId the id of the task in the execution graph.
+     * @return the id the runtime gave it; the same id for a task that has not started yet.
+     */
+    private Long runtimeId(Long graphId) {
+        if (sameIds || graphId == null) {
+            return graphId;
+        }
+        return runtimeIds.getOrDefault(graphId, graphId);
+    }
+
+    /**
+     * Gives the task of a start event its graph id.
+     *
+     * <p>The runtime numbers tasks in the order in which they are constructed, and that order
+     * can differ between two runs of the same graph when tasks other than main construct tasks.
+     * The graph therefore names a task by who started it and as which of its starts, which is
+     * the same in every run that follows the graph.
+     *
+     * <p>The number of a start is the parameter {@code startNumber} of the event if it has
+     * one, and otherwise one more than the highest number its starter has used in this
+     * iteration. Counting by arrival is right for tasks started by {@link Thread#start()},
+     * whose start events arrive in the order of the starts. It is not stable for starts that
+     * may arrive in another order than they were made, such as the workers of several thread
+     * pools fed by one task: those need the parameter, and a task that numbers one of its
+     * starts has to number all of them. A start number is at least 1 and less than {@link
+     * Long#MAX_VALUE}; another one ends the check with an error, and so do two tasks of one
+     * execution under the same name.
+     *
+     * @param start a start event, with runtime ids.
+     */
+    private void nameStartedTask(JmcRuntimeEvent start) {
+        Long task = start.getTaskId();
+        Long starter = start.getParam("startedBy");
+        Long id = task;
+        if (task != null && task != 1L && starter != null) {
+            Long starterInGraph = graphId(starter);
+            // The number of the start among the starts of its starter: the one the event
+            // carries, taken where the start was made, or else the order of arrival here.
+            Long nth = start.getParam("startNumber");
+            long made = startsMade.getOrDefault(starterInGraph, 0L);
+            if (nth == null) {
+                // A start counted by arrival takes the number after the highest one in use.
+                nth = made + 1L;
+            }
+            if (nth < 1L || nth == Long.MAX_VALUE) {
+                refuse("The number of a start is out of range: start " + nth + " of task "
+                        + starter);
+                return;
+            }
+            startsMade.put(starterInGraph, Math.max(made, nth));
+            id = graphIdOfStart.get(List.of(starterInGraph, nth));
+            if (id == null) {
+                id = nextGraphId++;
+                graphIdOfStart.put(List.of(starterInGraph, nth), id);
+            }
+        }
+        if (task == null) {
+            return;
+        }
+        Long named = runtimeIds.get(id);
+        if (named != null && !named.equals(task)) {
+            refuse(
+                    "Two tasks of one execution were started under the same name: tasks "
+                            + named
+                            + " and "
+                            + task
+                            + " as start "
+                            + start.getParam("startNumber")
+                            + " of task "
+                            + starter);
+            return;
+        }
+        if (sameIds && !task.equals(id)) {
+            // From here on the two numberings differ: every task seen so far kept its id.
+            sameIds = false;
+        }
+        graphIds.put(task, id);
+        runtimeIds.put(id, task);
+        // A start that the graph already has is the start of the same task as in the
+        // execution that added it. A start that the graph does not have is a new one,
+        // whatever task had that name in a part of an earlier execution that is gone.
+        Long earlier = algoInstance.getExecutionGraph().runtimeTaskOfStart(id);
+        if (earlier != null && !earlier.equals(task)) {
+            idsChanged = true;
+        }
+    }
+
+    /**
+     * Records an error that ends the check. From then on events are dropped and the next
+     * scheduling step blocks the execution; the reset of the iteration raises the error.
+     *
+     * @param message what the strategy cannot go on with.
+     */
+    private void refuse(String message) {
+        if (refusal == null) {
+            refusal = HaltCheckerException.error(message);
+        }
+    }
+
+    /**
+     * Returns the event with graph ids in place of runtime ids.
+     *
+     * @param event an event of the runtime.
+     * @return the event itself if no id changes, a copy with the graph ids otherwise.
+     */
+    private JmcRuntimeEvent inGraphIds(JmcRuntimeEvent event) {
+        if (event.getType() == JmcRuntimeEvent.Type.START_EVENT) {
+            nameStartedTask(event);
+        }
+        if (sameIds) {
+            return event;
+        }
+        Map<String, Object> params =
+                event.getParams() == null ? new HashMap<>() : new HashMap<>(event.getParams());
+        for (String key : TASK_PARAMS) {
+            if (params.get(key) instanceof Long other) {
+                params.put(key, graphId(other));
+            }
+        }
+        if (event.getType() == JmcRuntimeEvent.Type.START_EVENT) {
+            params.put("runtimeTask", event.getTaskId());
+        }
+        return new JmcRuntimeEvent(event.getType(), graphId(event.getTaskId()), params);
+    }
+
+    /**
+     * The events on symbolic values. A symbolic variable is named after the runtime id of the
+     * task that creates it, and the solver keeps constraints by name from one execution to the
+     * next. Once a task has another runtime id than in the execution that added its start to
+     * the graph, a constraint kept for it would no longer be about the variable the task uses,
+     * so the check ends with an error at such an event.
+     */
+    private static final Set<JmcRuntimeEvent.Type> SYMBOLIC_EVENTS =
+            Set.of(
+                    JmcRuntimeEvent.Type.SYMBOLIC_EVENT,
+                    JmcRuntimeEvent.Type.SYMB_ARTH_EVENT,
+                    JmcRuntimeEvent.Type.SYM_ASSUME_EVENT,
+                    JmcRuntimeEvent.Type.SYMB_ASSUME_EVENT,
+                    JmcRuntimeEvent.Type.SYMB_ASSERT_EVENT);
+
+    /**
+     * The parameters of runtime events that hold the id of another task. {@code
+     * workerPreviousTask} is translated for whoever reads it; this strategy does not.
+     */
+    private static final String[] TASK_PARAMS = {"startedBy", "joinedTask", "workerPreviousTask"};
+
+    /**
+     * Returns the choice with the runtime id of its task in place of the graph id.
+     *
+     * @param choice a choice of the algorithm.
+     * @return the choice itself if the id does not change, a copy otherwise.
+     */
+    private SchedulingChoice<?> inRuntimeIds(SchedulingChoice<?> choice) {
+        Long id = choice.getTaskId();
+        Long atRuntime = runtimeId(id);
+        if (id == null || id.equals(atRuntime)) {
+            return choice;
+        }
+        return forTask(choice, atRuntime);
+    }
+
+    /**
+     * Returns the choice with another task in place of its own.
+     *
+     * @param choice a choice that names a task.
+     * @param task the task to name instead.
+     * @return the choice itself if it names that task already, a copy with its value otherwise.
+     */
+    static SchedulingChoice<?> forTask(SchedulingChoice<?> choice, Long task) {
+        if (task == null || task.equals(choice.getTaskId())) {
+            return choice;
+        }
+        if (choice.isBlockTask()) {
+            return SchedulingChoice.blockTask(task);
+        }
+        SchedulingChoice<?> copy = SchedulingChoice.task(task);
+        if (choice.getValue() != null) {
+            copy.setValue(choice.getValue());
+        }
+        return copy;
     }
 
     /**
@@ -257,14 +538,34 @@ public class TrustStrategy extends TrackActiveTasksStrategy
         }
         if (recordedTrace != null && !recordedTrace.isEmpty()) {
             // If we are replaying a recorded trace, we do not update the algorithm with new events
+            if (event.getType() == JmcRuntimeEvent.Type.START_EVENT
+                    && event.getTaskId() != null
+                    && event.getTaskId() != 1L) {
+                replayedTasks.put(replayedTasks.size() + 2L, event.getTaskId());
+            }
             LOGGER.debug("Skipping event update during trace replay: {}", event);
+            return;
+        }
+        JmcRuntimeEvent named = inGraphIds(event);
+        if (idsChanged && refusal == null && SYMBOLIC_EVENTS.contains(event.getType())) {
+            refuse(
+                    "Symbolic values are not supported under trust in a program whose tasks"
+                            + " are constructed in different orders in different executions:"
+                            + " the name of a symbolic variable contains the number the runtime"
+                            + " gave its task, which differs between such executions");
+        }
+        if (refusal != null) {
+            // Not thrown here: this is the thread of the task, and a task that ends by an
+            // exception leaves the execution without its turn. The event is dropped, the next
+            // scheduling step blocks the execution and the reset of the iteration raises the
+            // error.
             return;
         }
         Region region =
                 RegionProfiler.ON && algoInstance.areWeGuiding() ? Region.REPLAY : Region.EVENT;
         RegionProfiler.enter(region);
         try {
-            List<Event> trustEvents = EventFactory.fromRuntimeEvent(event);
+            List<Event> trustEvents = EventFactory.fromRuntimeEvent(named);
             for (Event e : trustEvents) {
                 LOGGER.debug("Received event: {}", e);
                 try {
@@ -302,6 +603,9 @@ public class TrustStrategy extends TrackActiveTasksStrategy
             RegionProfiler.iterationEnded(g.size(), g.isBlocked());
         }
         super.resetIteration(iteration);
+        if (refusal != null) {
+            throw refusal;
+        }
         if (debug) {
             algoInstance.logStackState();
             if (checkConsistency && !algoInstance.getExecutionGraph().checkExtensiveConsistency()) {
@@ -373,6 +677,11 @@ public class TrustStrategy extends TrackActiveTasksStrategy
      */
     @Override
     public void recordTrace() throws JmcCheckerException {
+        if (refusal != null) {
+            // The execution was ended by an error of the check: whatever the program made of
+            // its own end is not a result, and there is no trace of one to record.
+            throw refusal;
+        }
         String filePath = Paths.get(this.reportPath, "replay_trace.json").toString();
         LOGGER.info("Recording trace to {}", filePath);
         algoInstance.recordTaskSchedule(filePath);
@@ -385,17 +694,18 @@ public class TrustStrategy extends TrackActiveTasksStrategy
      */
     @Override
     public void replayRecordedTrace() throws JmcCheckerException {
+        replayedTasks.clear();
         recordedTrace =
                 FileUtil.readTaskSchedule(Paths.get(this.reportPath, "replay_trace.json").toString());
     }
 
     /** The fallback policy for choosing among schedulable active tasks when not guiding. */
     public enum SchedulingPolicy {
-        /** Pick the first (lowest-id) schedulable active task. */
+        /** Pick the schedulable active task with the lowest id in the execution graph. */
         FIFO,
         /** Pick a uniformly random schedulable active task. */
         RANDOM,
-        /** Pick the last (highest-id) schedulable active task. */
+        /** Pick the schedulable active task with the highest id in the execution graph. */
         LIFO,
         // TODO : add RR
     }

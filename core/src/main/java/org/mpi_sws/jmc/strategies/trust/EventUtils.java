@@ -106,6 +106,18 @@ public class EventUtils {
     }
 
     /**
+     * Returns whether the task that made this start waited until the start was reported before
+     * its own next event. That holds for every start unless the event says otherwise, as for a
+     * task handed to a pool none of whose workers was free.
+     *
+     * @param event a thread-start event.
+     * @return false only if the event says that its starter did not wait.
+     */
+    public static boolean starterWaits(Event event) {
+        return !Boolean.FALSE.equals(event.getAttribute("starter_waits"));
+    }
+
+    /**
      * Returns true if the event is an exclusive read ({@code READ_EX}), whether or not it is a lock.
      *
      * @param event the event to test.
