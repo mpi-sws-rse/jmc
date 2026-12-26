@@ -6,21 +6,29 @@ import org.mpi_sws.jmc.api.mp.Nondet;
 import org.mpi_sws.jmc.mp.events.CommunicationModel;
 import org.mpi_sws.jmc.mp.events.MpMessage;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+
 /**
- * J8 cleanup-delay fixture (the MpStaleProcessTest shape, fault-free): sleeper chooses n = 3 - chooseIndex(3) (index 0 first: n = 3)
- * and receives n values; a and b send one each. With n = 3 the third receive blocks, so the
- * iteration ends with sleeper paused in the runtime; the next iteration's first MpThread
- * constructor waits (MpThread.awaitOlderThreads) until the stale sleeper has left its finally,
- * which sleeps {@code delayMillis} only when the body did not complete. Argument: delayMillis.
+ * J8 cleanup-delay fixture, fault-free: sleeper chooses n = 3 - chooseIndex(3) (index 0 first: n = 3)
+ * and receives n values; a and b send one each. With n = 3 the third receive blocks. The strategy then
+ * ends the sleeper, whose finally sleeps {@code delayMillis} only when the body did not complete; the
+ * iteration goes on when it has. Arguments: delayMillis, and optionally a file that gets one line for
+ * each cleanup that has slept.
  */
 public final class CleanupDelay implements Runnable {
     record V(int v) implements MpMessage {}
 
     private static final CommunicationModel M = CommunicationModel.P2P;
     private final long delayMillis;
+    private final Path log;
 
     public CleanupDelay(String... args) {
         this.delayMillis = args.length > 0 ? Long.parseLong(args[0].trim()) : 0L;
+        this.log = args.length > 1 ? Path.of(args[1].trim()) : null;
     }
 
     @Override
@@ -38,8 +46,13 @@ public final class CleanupDelay implements Runnable {
                 if (!done && delay > 0) {
                     try {
                         Thread.sleep(delay);
+                        if (log != null) {
+                            Files.writeString(log, "slept\n", StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+                        }
                     } catch (InterruptedException e) {
                         Thread.currentThread().interrupt();
+                    } catch (IOException e) {
+                        throw new UncheckedIOException(e);
                     }
                 }
             }

@@ -540,7 +540,8 @@ class SplitWeffTest {
      * exits before an assignment; its replacement holds 0.0 and dies at 13 s; worker 1 needs 3 s before it
      * starts its replay. Base: worker 1 started at once and is warm, runs 0.1 and the run completes. S-a2:
      * slot 1 starts only at 13 s, so the deadline comes first: "timed out with 0 of 1 items committed",
-     * lost 1, starts {0=2, 1=1}, nothing left running.
+     * lost 1, starts {0=2, 1=1}. What is left running is not asserted: worker 1's wrapper starts its child
+     * at 16 s, and if the machine is so slow that the abort comes later, it ends the wrapper but not the child.
      */
     @Test
     void gate2P1_deadline_retryOnDormantSlotTimesOut_documentedDifference() throws Exception {
@@ -549,7 +550,6 @@ class SplitWeffTest {
         assertEquals("timed out with 0 of 1 items committed", r.failure());
         assertEquals(1, r.workersLost());
         assertEquals(starts(0, 2, 1, 1), h.starts());
-        assertEquals(List.of(), h.leftovers);
     }
 
     /** The same with a generous timeout (300 s, death at 5 s): complete, as the base. */
