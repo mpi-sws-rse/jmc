@@ -14,7 +14,9 @@ import java.util.concurrent.ConcurrentHashMap;
  * JmcArrays#OWNER} and the name is the index; an element is never volatile.
  *
  * <p>Two locations are equal if they name the same field of the same object (compared by
- * identity) or the same static field, whichever class the access names it by. Classes and
+ * identity) or the same static field, whichever class the access names it by: a field is
+ * identified by the class that declares it, so a field that hides a field of the same name
+ * in a superclass is another location than the hidden one. Classes and
  * fields are told apart by their names only: two classes of one name from two class loaders
  * are one class here, and a field is looked up without its type. The location also knows
  * whether the field is declared {@code volatile}.
@@ -25,9 +27,8 @@ final class FieldLocation {
     private final Object instance;
 
     /**
-     * The internal name of a class: for a static field the class that declares it (the class
-     * the access names, if the field was not found), for an instance field the class the
-     * access names.
+     * The internal name of the class that declares the field (of the class the access names,
+     * if the field was not found), or {@link JmcArrays#OWNER} for an element of an array.
      */
     private final String owner;
 
@@ -38,8 +39,8 @@ final class FieldLocation {
     private Field field;
 
     /**
-     * For a class and the name of a static field an access names by it: the internal name of
-     * the class that declares the field.
+     * For a class and the name of a field an access names by it: the internal name of the
+     * class that declares the field.
      */
     private static final ClassValue<Map<String, String>> DECLARING =
             new ClassValue<>() {
@@ -53,32 +54,39 @@ final class FieldLocation {
      * Creates the location an access names.
      *
      * @param instance the object, or {@code null} for a static field
-     * @param owner the internal name of the class the access names; for a static field this
-     *     can be a subclass of the class that declares it, or a class that implements the
-     *     interface that declares it
+     * @param owner the internal name of the class the access names; this can be a subclass
+     *     of the class that declares the field, or a class that implements the interface that
+     *     declares it
      * @param name the field name
      */
     FieldLocation(Object instance, String owner, String name) {
         this.instance = instance;
-        this.owner =
-                instance == null && !owner.equals(JmcArrays.OWNER)
-                        ? declaring(owner, name)
-                        : owner;
+        this.owner = owner.equals(JmcArrays.OWNER) ? owner : declaring(instance, owner, name);
         this.name = name;
     }
 
     /**
-     * The internal name of the class that declares a static field, or the given class if the
-     * field is not found. The class is looked up as in {@link #field()}; a lookup that fails
-     * is not remembered.
+     * The internal name of the class that declares a field, or the given class if the field
+     * is not found. The class the access names is looked up as in {@link #field()}; a lookup
+     * that fails is not remembered.
      */
-    private static String declaring(String owner, String name) {
+    private static String declaring(Object instance, String owner, String name) {
         try {
-            Class<?> named =
-                    Class.forName(
-                            owner.replace('/', '.'),
-                            false,
-                            Thread.currentThread().getContextClassLoader());
+            String className = owner.replace('/', '.');
+            Class<?> named = null;
+            if (instance != null) {
+                for (Class<?> c = instance.getClass(); c != null; c = c.getSuperclass()) {
+                    if (c.getName().equals(className)) {
+                        named = c;
+                        break;
+                    }
+                }
+            }
+            if (named == null) {
+                named =
+                        Class.forName(
+                                className, false, Thread.currentThread().getContextClassLoader());
+            }
             Map<String, String> ofClass = DECLARING.get(named);
             String known = ofClass.get(name);
             if (known != null) {
@@ -101,7 +109,7 @@ final class FieldLocation {
         return instance;
     }
 
-    /** The name of the field, qualified by {@link #owner}. */
+    /** The name of the field, qualified by {@link #owner}; the index of an element. */
     String fieldName() {
         if (isElement()) {
             return "[" + name + "]";
@@ -211,16 +219,12 @@ final class FieldLocation {
             return false;
         }
         FieldLocation other = (FieldLocation) o;
-        return instance == other.instance
-                && name.equals(other.name)
-                && (instance != null || owner.equals(other.owner));
+        return instance == other.instance && name.equals(other.name) && owner.equals(other.owner);
     }
 
     @Override
     public int hashCode() {
-        return 31 * System.identityHashCode(instance)
-                + name.hashCode()
-                + (instance == null ? owner.hashCode() : 0);
+        return 31 * System.identityHashCode(instance) + name.hashCode() + owner.hashCode();
     }
 
     @Override
