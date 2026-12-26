@@ -59,6 +59,10 @@ public class JmtRefusalTest {
     }
 
     private static void refused(String event, Consumer<JmtRefusalProgram> program) {
+        endsWith(event + " is not supported by the strategy jmt", program);
+    }
+
+    private static void endsWith(String error, Consumer<JmtRefusalProgram> program) {
         JmcCheckerException thrown =
                 assertThrows(
                         JmcCheckerException.class,
@@ -67,9 +71,7 @@ public class JmtRefusalTest {
                                         Duration.ofSeconds(60),
                                         () -> check(program),
                                         "the check did not end"));
-        assertTrue(
-                mentions(thrown, event + " is not supported by the strategy jmt"),
-                String.valueOf(thrown));
+        assertTrue(mentions(thrown, error), String.valueOf(thrown));
     }
 
     @Test
@@ -87,19 +89,18 @@ public class JmtRefusalTest {
         refused("JOIN_REQUEST_EVENT", JmtRefusalProgram::joinInAnotherThreadThatCatches);
     }
 
+    /** The instrumentation refuses this call, under every strategy. */
     @Test
     public void lockAttemptWithATimeIsRefusedInAnotherThread() {
-        refused(
-                "FAIR_NONBLOCKING_LOCK_ACQUIRE_EVENT",
+        endsWith(
+                "not supported: java.util.concurrent.locks.ReentrantLock.tryLock(long, TimeUnit)",
                 JmtRefusalProgram::timedLockAttemptInAnotherThread);
     }
 
     /** What the task does after the refusal must not replace it: here it unlocks. */
     @Test
     public void errorAfterARefusalDoesNotReplaceIt() {
-        refused(
-                "FAIR_NONBLOCKING_LOCK_ACQUIRE_EVENT",
-                JmtRefusalProgram::timedLockAttemptThenUnlockInAnotherThread);
+        refused("JOIN_REQUEST_EVENT", JmtRefusalProgram::joinThenUnlockInAnotherThread);
     }
 
     /** A failure of the program that follows from the refusal is not a failure of the program. */

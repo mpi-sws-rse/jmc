@@ -1,6 +1,5 @@
 package org.mpi_sws.jmc.agent.visitors;
 
-import org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException;
 import org.objectweb.asm.*;
 
 import java.util.Arrays;
@@ -11,8 +10,7 @@ import java.util.Set;
 /**
  * Container for the executor/future rewriters used by the instrumentation pipeline.
  *
- * <p>It groups {@link JmcExecutorsClassVisitor} ({@code Executors}/{@code ThreadPoolExecutor} →
- * {@code JmcExecutors}/{@code JmcExecutorService}) and {@link JmcFutureTaskClassVisitor} ({@code
+ * <p>It groups {@link JmcExecutorsClassVisitor} ({@code Executors} → {@code JmcExecutors}) and {@link JmcFutureTaskClassVisitor} ({@code
  * FutureTask} → {@code JmcFuture}), both chained into {@link JmcVisitor#transform}. It also defines
  * {@link JmcCompletableFutureVisitor} ({@code CompletableFuture} → {@code JmcCompletableFuture}),
  * which is <em>not</em> currently part of the active pipeline.
@@ -20,18 +18,11 @@ import java.util.Set;
 public class JmcFutureVisitor {
 
     /**
-     * Rewrites {@code Executors} factory calls and {@code ThreadPoolExecutor} usage to their JMC
-     * equivalents. It retypes a {@code ThreadPoolExecutor} superclass, {@code Executors}/wrapper field
-     * and local descriptors, and constructor/factory calls to {@code JmcExecutors} / {@code
-     * JmcExecutorService}.
+     * Rewrites the supported {@code Executors} factory calls to {@code JmcExecutors}, and retypes
+     * field and local descriptors of {@code Executors} and its wrappers. {@code ThreadPoolExecutor}
+     * itself is not rewritten: {@link JmcUnmodelledVisitor} refuses its constructors.
      */
     public static class JmcExecutorsClassVisitor extends ClassVisitor {
-
-
-
-
-        /** Whether the class currently being visited extends {@code ThreadPoolExecutor}. */
-        private boolean isExtendingThreadpool = false;
 
         /**
          * @param classVisitor the downstream {@link ClassVisitor} to delegate to
@@ -41,29 +32,7 @@ public class JmcFutureVisitor {
         }
 
         /**
-         * Detects whether the class extends {@code ThreadPoolExecutor} and, if so, swaps its
-         * superclass to {@code JmcExecutorService}. Sets {@link #isExtendingThreadpool}, which gates
-         * the constructor handling in {@link #visitMethod}.
-         *
-         * @param version the class file version
-         * @param access the class access flags
-         * @param name the internal name of the class
-         * @param signature the generic signature, or {@code null}
-         * @param superName the internal name of the superclass
-         * @param interfaces the internal names of implemented interfaces
-         */
-        @Override
-        public void visit(int version, int access, String name, String signature, String superName, String[] interfaces) {
-            // TODO : Record all classes extending ExecutorService, Executors, Future, or any interesting thread pool related class
-            if ("java/util/concurrent/ThreadPoolExecutor".equals(superName)) {
-                isExtendingThreadpool = true;
-                superName = "org/mpi_sws/jmc/api/util/concurrent/JmcExecutorService";
-            }
-            super.visit(version, access, name, signature, superName, interfaces);
-        }
-
-        /**
-         * Retypes fields whose descriptor references {@code ThreadPoolExecutor} or the internal {@code
+         * Retypes fields whose descriptor references the internal {@code
          * Executors$DelegatedExecutorService} / {@code Executors$FinalizableDelegatedExecutorService}
          * wrappers to {@code JmcExecutorService}.
          *
@@ -78,9 +47,6 @@ public class JmcFutureVisitor {
         public FieldVisitor visitField(int access, String name, String descriptor, String signature, Object value) {
             String newDescriptor = descriptor;
             if (newDescriptor != null) {
-                if (newDescriptor.contains(JmcExecutorsMethodVisitor.THREADPOOL_EXECUTOR_DESC)) {
-                    newDescriptor = newDescriptor.replace(JmcExecutorsMethodVisitor.THREADPOOL_EXECUTOR_DESC, JmcExecutorsMethodVisitor.JMC_EXECUTOR_SERVICE_PATH_DESC);
-                }
                 if (newDescriptor.contains("L" + JmcExecutorsMethodVisitor.EXECUTORS_DELEGATED_WRAPPER + ";") ||
                         newDescriptor.contains("L" + JmcExecutorsMethodVisitor.EXECUTORS_FINALIZED_WRAPPER + ";")
                 ) {
@@ -93,9 +59,7 @@ public class JmcFutureVisitor {
         }
 
         /**
-         * Wraps each method in a {@link JmcExecutorsMethodVisitor} to rewrite executor calls. For the
-         * constructor of a class extending {@code ThreadPoolExecutor}, a {@link
-         * JmcThreadPoolInitMethodVisitor} is used instead so the {@code super(...)} call is redirected.
+         * Wraps each method in a {@link JmcExecutorsMethodVisitor} to rewrite executor calls.
          *
          * @param access the method access flags
          * @param name the method name
@@ -107,19 +71,8 @@ public class JmcFutureVisitor {
         @Override
         public MethodVisitor visitMethod(
                 int access, String name, String descriptor, String signature, String[] exceptions) {
-            if (isExtendingThreadpool && "<init>".equals(name)) {
-                return new JmcThreadPoolInitMethodVisitor(
-                        super.visitMethod(
-                                access,
-                                name,
-                                "Lorg/mpi_sws/jmc/api/util/concurrent/JmcExecutorService",
-                                signature,
-                                exceptions
-                        ));
-            } else {
             return new JmcExecutorsMethodVisitor(
                     super.visitMethod(access, name, descriptor, signature, exceptions));
-            }
         }
     }
 
@@ -155,13 +108,6 @@ public class JmcFutureVisitor {
         /** Type descriptor of {@code JmcExecutorService}. */
         private static final String JMC_EXECUTOR_SERVICE_PATH_DESC = "L" + JMC_EXECUTOR_SERVICE_PATH + ";";
 
-        /** Internal name of {@code ThreadPoolExecutor}. */
-        private static final String THREADPOOL_EXECUTOR_PATH = "java/util/concurrent/ThreadPoolExecutor";
-        //private static final String JMC_THREADPOOL_EXECUTOR_PATH = "org/mpi_sws/jmc/api/util/concurrent/JmcThreadPoolExecutor";
-        /** Type descriptor of {@code ThreadPoolExecutor}. */
-        protected static final String THREADPOOL_EXECUTOR_DESC = "L" + THREADPOOL_EXECUTOR_PATH + ";";
-        //private static final String JMC_THREADPOOL_EXECUTOR_DESC = "L" + JMC_THREADPOOL_EXECUTOR_PATH + ";";
-
         /** Internal name of the JDK-internal {@code Executors$DelegatedExecutorService} wrapper. */
         private static final String EXECUTORS_DELEGATED_WRAPPER = "java/util/concurrent/Executors$DelegatedExecutorService";
         /** Internal name of the JDK-internal {@code Executors$FinalizableDelegatedExecutorService} wrapper. */
@@ -177,7 +123,7 @@ public class JmcFutureVisitor {
         /**
          * Supported {@code Executors} factory methods, mapping each method name to the set of accepted
          * descriptors. A call to an {@code Executors} method not present here (or with an unlisted
-         * descriptor) raises {@link JmcUnsupportedFeatureException} in {@link #visitMethodInsn}.
+         * descriptor) stays as it is, and {@link JmcUnmodelledVisitor} refuses it.
          */
         private static final HashMap<String, Set<String>> SUPPORTED_METHODS = new HashMap<>();
 
@@ -206,10 +152,8 @@ public class JmcFutureVisitor {
          * Rewrites executor calls to their JMC equivalents.
          *
          * <p>A call on {@code Executors} is redirected to {@code JmcExecutors} (with a retyped
-         * descriptor) — but only for a supported method/descriptor, otherwise {@link
-         * JmcUnsupportedFeatureException} is thrown. An {@code INVOKESPECIAL} constructor call on
-         * {@code ThreadPoolExecutor} is redirected to {@code JmcExecutorService}. All other calls pass
-         * through unchanged.
+         * descriptor) — but only for a supported method/descriptor. All other calls pass through
+         * unchanged.
          *
          * @param opcode the invocation opcode
          * @param owner the internal name of the method's owner
@@ -223,8 +167,9 @@ public class JmcFutureVisitor {
             if (owner.equals(EXECUTORS_PATH)) {
                 if (!SUPPORTED_METHODS.containsKey(name)
                         || !SUPPORTED_METHODS.get(name).contains(descriptor)) {
-                    throw new JmcUnsupportedFeatureException(
-                            "Unsupported method: " + name + " with descriptor: " + descriptor);
+                    // left as it is; JmcUnmodelledVisitor refuses it
+                    super.visitMethodInsn(opcode, owner, name, descriptor, isInterface);
+                    return;
                 }
                 // Replace the call to Executors with a call to JmcExecutors
                 super.visitMethodInsn(
@@ -235,26 +180,13 @@ public class JmcFutureVisitor {
                         isInterface);
                 return;
             }
-            //intercepting threadpool calls via invokespecial
-            //This is needed for the Executors methods which return a ThreadPoolExecutor object
-            if (opcode == Opcodes.INVOKESPECIAL && owner.equals(THREADPOOL_EXECUTOR_PATH)) {
-                super.visitMethodInsn(
-                        opcode,
-                        JMC_EXECUTOR_SERVICE_PATH,
-                        name,
-                        replaceDescriptor(descriptor),
-                        isInterface
-                );
-                return;
-            }
-
             super.visitMethodInsn(opcode, owner, name, descriptor, isInterface);
 
         }
 
 
         /**
-         * Retypes {@code ThreadPoolExecutor} and the two delegated {@code Executors} wrappers to {@code
+         * Retypes the two delegated {@code Executors} wrappers to {@code
          * JmcExecutorService} in type instructions.
          *
          * @param opcode the type-instruction opcode
@@ -262,9 +194,6 @@ public class JmcFutureVisitor {
          */
         @Override
         public void visitTypeInsn(int opcode, String type) {
-            if (THREADPOOL_EXECUTOR_PATH.equals(type)) {
-                super.visitTypeInsn(opcode, JMC_EXECUTOR_SERVICE_PATH);
-            }
             if (EXECUTORS_DELEGATED_WRAPPER.equals(type)) {
                 //map wrappers to JmcExecutorService
                 super.visitTypeInsn(opcode, JMC_EXECUTOR_SERVICE_PATH);
@@ -279,7 +208,7 @@ public class JmcFutureVisitor {
 
 
         /**
-         * Retypes {@code ThreadPoolExecutor}, {@code Executors}, and the delegated wrappers to their
+         * Retypes {@code Executors} and the delegated wrappers to their
          * JMC equivalents in a local-variable descriptor.
          *
          * @param name the variable name
@@ -295,9 +224,6 @@ public class JmcFutureVisitor {
         ) {
             String newDescriptor = desc;
             if (newDescriptor != null) {
-                if (newDescriptor.contains(THREADPOOL_EXECUTOR_DESC)) {
-                    newDescriptor = newDescriptor.replace(THREADPOOL_EXECUTOR_DESC, JMC_EXECUTOR_SERVICE_PATH_DESC);
-                }
                 if (newDescriptor.contains(EXECUTORS_DESC)) {
                     newDescriptor = newDescriptor.replace(EXECUTORS_DESC, JMC_EXECUTORS_PATH_DESC);
                 }
@@ -314,7 +240,7 @@ public class JmcFutureVisitor {
         /**
          * Retypes executor-related types inside an {@code invokedynamic} site — its descriptor,
          * bootstrap method handle, and any {@code Type}/{@code Handle} bootstrap arguments — when the
-         * site references {@code Executors}, {@code ExecutorService}, {@code ThreadPoolExecutor}, or a
+         * site references {@code Executors}, {@code ExecutorService}, or a
          * delegated wrapper; otherwise forwards it unchanged.
          *
          * @param name the call-site name
@@ -330,12 +256,10 @@ public class JmcFutureVisitor {
                     || descriptor.contains(EXECUTOR_SERVICE_PATH)
                     || descriptor.contains(EXECUTORS_DELEGATED_WRAPPER)
                     || descriptor.contains(EXECUTORS_FINALIZED_WRAPPER)
-                    || descriptor.contains(THREADPOOL_EXECUTOR_PATH)
                     || (bsm != null && bsm.getOwner().contains(EXECUTORS_PATH))
                     || (bsm != null && bsm.getOwner().contains(EXECUTOR_SERVICE_PATH))
                     || (bsm != null && bsm.getOwner().contains(EXECUTORS_DELEGATED_WRAPPER))
                     || (bsm != null && bsm.getOwner().contains(EXECUTORS_FINALIZED_WRAPPER))
-                    || (bsm != null && bsm.getOwner().contains(THREADPOOL_EXECUTOR_PATH))
 
             ) {
                 isValidType = true;
@@ -381,8 +305,8 @@ public class JmcFutureVisitor {
 
 
         /**
-         * Replaces the executor-related descriptors embedded in {@code desc} — {@code Executors},
-         * {@code ThreadPoolExecutor}, and the two delegated wrappers — with their JMC equivalents.
+         * Replaces the executor-related descriptors embedded in {@code desc} — {@code Executors}
+         * and the two delegated wrappers — with their JMC equivalents.
          *
          * @param desc the descriptor to rewrite (may be {@code null})
          * @return the rewritten descriptor, or {@code null} if {@code desc} was {@code null}
@@ -395,9 +319,6 @@ public class JmcFutureVisitor {
             if (newDesc.contains(EXECUTORS_DESC)) {
                 newDesc = newDesc.replace(EXECUTORS_DESC, JMC_EXECUTORS_PATH_DESC);
             }
-            if (newDesc.contains(THREADPOOL_EXECUTOR_DESC)) {
-                newDesc = newDesc.replace(THREADPOOL_EXECUTOR_DESC, JMC_EXECUTOR_SERVICE_PATH_DESC);
-            }
             if (newDesc.contains(EXECUTORS_DELEGATED_WRAPPER) || newDesc.contains(EXECUTORS_FINALIZED_WRAPPER)) {
                 newDesc = newDesc.replace("L" + EXECUTORS_DELEGATED_WRAPPER + ";", JMC_EXECUTOR_SERVICE_DESC_WRAPPER);
                 newDesc = newDesc.replace("L" + EXECUTORS_FINALIZED_WRAPPER + ";", JMC_EXECUTOR_SERVICE_DESC_WRAPPER);
@@ -407,7 +328,7 @@ public class JmcFutureVisitor {
 
         /**
          * Maps an executor-related internal type name to its JMC replacement: {@code Executors} →
-         * {@code JmcExecutors}, and {@code ThreadPoolExecutor} / both delegated wrappers → {@code
+         * {@code JmcExecutors}, and both delegated wrappers → {@code
          * JmcExecutorService}. Other types are returned unchanged.
          *
          * @param type the internal type name (may be {@code null})
@@ -421,54 +342,10 @@ public class JmcFutureVisitor {
                 return JMC_EXECUTORS_PATH;
 //            } else if (type.equals(EXECUTOR_SERVICE_PATH)) {
 //                return JMC_EXECUTOR_SERVICE_PATH;
-            } else if (type.equals(THREADPOOL_EXECUTOR_PATH)) {
-                return JMC_EXECUTOR_SERVICE_PATH;
             } else if ((type.equals(EXECUTORS_DELEGATED_WRAPPER)) || (type.equals(EXECUTORS_FINALIZED_WRAPPER))) {
                 return JMC_EXECUTOR_SERVICE_PATH;
             }
             return type;
-        }
-    }
-
-    /**
-     * Per-constructor visitor for classes extending {@code ThreadPoolExecutor}. It redirects the
-     * {@code super ThreadPoolExecutor.<init>} call to {@code JmcExecutorService.<init>}.
-     */
-    public static class JmcThreadPoolInitMethodVisitor extends MethodVisitor {
-
-        /**
-         * @param methodVisitor the downstream {@link MethodVisitor} to delegate to
-         */
-        public JmcThreadPoolInitMethodVisitor(MethodVisitor methodVisitor) {
-            super(Opcodes.ASM9, methodVisitor);
-        }
-
-        /**
-         * Redirects an {@code INVOKESPECIAL ThreadPoolExecutor.<init>} call to {@code
-         * JmcExecutorService.<init>}; all other calls pass through unchanged.
-         *
-         * @param opcode the invocation opcode
-         * @param owner the internal name of the method's owner
-         * @param name the method name
-         * @param descriptor the method descriptor
-         * @param isInterface whether the owner is an interface
-         */
-        @Override
-        public void visitMethodInsn(int opcode, String owner, String name, String descriptor, boolean isInterface) {
-            if (opcode == Opcodes.INVOKESPECIAL
-                    && owner.equals("java/util/concurrent/ThreadPoolExecutor")
-                    && "<init>".equals(name)
-            ) {
-                super.visitMethodInsn(
-                        opcode,
-                        "org/mpi_sws/jmc/api/util/concurrent/JmcExecutorService",
-                        name,
-                        descriptor,
-                        isInterface
-                );
-            } else {
-            super.visitMethodInsn(opcode, owner, name, descriptor, isInterface);
-            }
         }
     }
 

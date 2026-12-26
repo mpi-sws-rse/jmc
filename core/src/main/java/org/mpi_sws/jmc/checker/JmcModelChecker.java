@@ -6,6 +6,7 @@ import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 import org.mpi_sws.jmc.runtime.HaltCheckerException;
 import org.mpi_sws.jmc.runtime.HaltExecutionException;
 import org.mpi_sws.jmc.runtime.HaltTaskException;
+import org.mpi_sws.jmc.runtime.JmcRefusal;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeConfiguration;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
@@ -135,6 +136,7 @@ public class JmcModelChecker {
         // counter alone cannot give this, because a strategy may end the run from initIteration.
         int completedIterations = 0;
         RegionProfiler.begin();
+        JmcRefusal.begin();
         try {
             LOGGER.info("JMC checker started");
             while (true) {
@@ -211,6 +213,9 @@ public class JmcModelChecker {
                     }
                 } finally {
                     RegionProfiler.enter(RegionProfiler.Region.RESET_END);
+                    if (JmcRefusal.refused() != null) {
+                        successfulIteration = false;
+                    }
                     try {
                         try {
                             JmcRuntime.resetIteration(iteration);
@@ -227,6 +232,10 @@ public class JmcModelChecker {
                                             + "not reported in its place: {}",
                                     iteration,
                                     resetFailure.getMessage());
+                        } catch (Error resetFailure) {
+                            if (JmcRefusal.refused() == null) {
+                                throw resetFailure;
+                            }
                         }
                         RegionProfiler.iterationCommit(started);
                         if (iteration % 50000 == 0) {
@@ -249,6 +258,9 @@ public class JmcModelChecker {
                     if (started) {
                         completedIterations++;
                     }
+                    // In place of whatever else ended the iteration, which can be a consequence:
+                    // the refusal has ended one task, and the others went on without it.
+                    JmcRefusal.throwIfRefused();
                     if (numIterations != 0 && iteration >= numIterations && successfulIteration) {
                         // A failure the strategy holds for this iteration ends the checking
                         // in place of the budget.
@@ -312,8 +324,9 @@ public class JmcModelChecker {
             // The duration runs from startTime to the end of teardown, and is recorded even when
             // teardown throws.
             try {
-                JmcRuntime.tearDown(report);
+                tearDown(report);
             } finally {
+                JmcRefusal.end();
                 report.setTotalTimeMillis(System.currentTimeMillis() - startTime);
             }
             int totalIterations = report.getTotalIterations();
@@ -322,6 +335,18 @@ public class JmcModelChecker {
             LOGGER.info("Model checking explored: {} blocked iterations", report.getBlockedIterations());
         }
         return report;
+    }
+
+    /** Tears the runtime down. A failure of that does not replace a refusal. */
+    private static void tearDown(JmcModelCheckerReport report) {
+        try {
+            JmcRuntime.tearDown(report);
+        } catch (RuntimeException | Error e) {
+            if (JmcRefusal.refused() == null) {
+                throw e;
+            }
+            LOGGER.warn("The tear-down after a refusal failed: {}", e.getMessage());
+        }
     }
 
     /**
@@ -345,6 +370,7 @@ public class JmcModelChecker {
 
         JmcModelCheckerReport dummyReport =
                 new JmcModelCheckerReport(runtimeConfig.getReportPath());
+        JmcRefusal.begin();
         try {
             JmcRuntime.initIteration(0, dummyReport);
             runWithinTheBound(target);
@@ -372,8 +398,17 @@ public class JmcModelChecker {
             }
         } finally {
             long endTime = System.currentTimeMillis();
-            JmcRuntime.tearDown(dummyReport);
+            String refused = JmcRefusal.refused();
+            try {
+                tearDown(dummyReport);
+            } finally {
+                JmcRefusal.end();
+            }
             dummyReport.setTotalTimeMillis(endTime - startTime);
+            if (refused != null) {
+                dummyReport.setErrorMessage(refused);
+                throw new JmcCheckerException(refused);
+            }
         }
     }
 

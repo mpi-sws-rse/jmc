@@ -1,0 +1,341 @@
+package org.mpi_sws.jmc.agent.visitors;
+
+import org.objectweb.asm.ClassVisitor;
+import org.objectweb.asm.Handle;
+import org.objectweb.asm.MethodVisitor;
+import org.objectweb.asm.Opcodes;
+import org.objectweb.asm.Type;
+
+import java.lang.invoke.LambdaMetafactory;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
+
+/**
+ * Puts a refusal before every call that JMC does not model, so that a check ends with "not
+ * supported" and the name when the program reaches the call.
+ *
+ * <p>It comes after the visitors that replace classes and sees what they have left:
+ *
+ * <ul>
+ *   <li>a call to a class of {@code java.util.concurrent}, or to a method that a replacement does
+ *       not have (see {@link ModelledClasses});
+ *   <li>a call to an interface of {@code java.util.concurrent}. It is refused if it runs code of the
+ *       JDK; the program can implement the interface itself;
+ *   <li>{@code wait} with a time limit, and {@code tryLock} with a time limit;
+ *   <li>{@code wait} and {@code notify} that have not been replaced.
+ * </ul>
+ *
+ * <p>An interface call, and a method reference to one of these calls, goes through a method that
+ * this visitor adds to the class: it refuses, or makes the call. So a method reference is refused
+ * when it is used, not when it is created. A serializable one has to keep the method that it names, so
+ * it is refused when it is created; one to a method of an interface is treated as the others, and
+ * cannot be read back. A class that extends a replacement, except those of the thread pools, also gets a
+ * refusing method for each method of the JDK's class that the replacement does not model.
+ *
+ * <p>Not seen: calls by reflection or method handles; a serializable method reference, not to a method
+ * of an interface, that is created outside a check and used in one; an object of {@code java.util.concurrent} that
+ * a library creates and the program uses through another interface, such as {@code java.util.Map},
+ * or through a class; and classes that the agent leaves as they are, such as enums.
+ */
+public class JmcUnmodelledVisitor extends ClassVisitor {
+
+    private static final String REFUSAL = "org/mpi_sws/jmc/runtime/JmcRefusal";
+
+    /** The start of the names of added methods; a program must not use it. */
+    private static final String ADDED = "jmc$call$";
+
+    private static final String LAMBDAS = "java/lang/invoke/LambdaMetafactory";
+
+    /** A call that goes through an added method; {@code first} is the type of its first parameter. */
+    private record Call(
+            int opcode, String owner, String name, String descriptor, boolean itf, String first) {}
+
+    /** The added methods by the call they make. */
+    private final Map<Call, String> added = new LinkedHashMap<>();
+
+    private final Set<String> declared = new HashSet<>();
+    private String className;
+    private String superName;
+    private boolean isInterface;
+
+    /**
+     * Creates the visitor.
+     *
+     * @param cv the next visitor
+     */
+    public JmcUnmodelledVisitor(ClassVisitor cv) {
+        super(Opcodes.ASM9, cv);
+    }
+
+    @Override
+    public void visit(
+            int version,
+            int access,
+            String name,
+            String signature,
+            String superName,
+            String[] interfaces) {
+        this.className = name;
+        this.superName = superName;
+        this.isInterface = (access & Opcodes.ACC_INTERFACE) != 0;
+        super.visit(version, access, name, signature, superName, interfaces);
+    }
+
+    @Override
+    public MethodVisitor visitMethod(
+            int access, String name, String descriptor, String signature, String[] exceptions) {
+        declared.add(name + descriptor);
+        MethodVisitor next = super.visitMethod(access, name, descriptor, signature, exceptions);
+        // Added to classes by JmcNativeMethodVisitor; the checker calls them, not the program.
+        boolean ofTheChecker =
+                !isInterface
+                        && (name.equals("jmcHashCode") && descriptor.equals("()I")
+                                || name.equals("jmcEquals")
+                                        && descriptor.equals("(Ljava/lang/Object;)Z"));
+        return ofTheChecker ? next : new UnmodelledMethodVisitor(next);
+    }
+
+    @Override
+    public void visitEnd() {
+        added.forEach(this::addMethod);
+        for (ModelledClasses.Method method : ModelledClasses.unmodelledMethods(superName)) {
+            if (!declared.contains(method.name() + method.descriptor())) {
+                overrideRefusing(method);
+            }
+        }
+        super.visitEnd();
+    }
+
+    /** The name of the added method that makes a call. */
+    private String methodFor(Call call) {
+        return added.computeIfAbsent(call, c -> ADDED + added.size());
+    }
+
+    /** The added method has the parameters that the call has on the stack. */
+    private static String descriptorOf(Call call) {
+        if (call.opcode == Opcodes.INVOKESTATIC) {
+            return call.descriptor;
+        }
+        if (call.opcode == Opcodes.NEW) {
+            return call.descriptor.replace(")V", ")L" + call.owner + ";");
+        }
+        return "(" + call.first + call.descriptor.substring(1);
+    }
+
+    private void addMethod(Call call, String name) {
+        String descriptor = descriptorOf(call);
+        MethodVisitor mv =
+                super.visitMethod(
+                        Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC | Opcodes.ACC_SYNTHETIC,
+                        name,
+                        descriptor,
+                        null,
+                        null);
+        mv.visitCode();
+        if (call.opcode == Opcodes.INVOKEINTERFACE) {
+            mv.visitVarInsn(Opcodes.ALOAD, 0);
+            mv.visitInsn(
+                    ModelledClasses.isModelled(call.owner, call.name, call.descriptor, false)
+                            ? Opcodes.ICONST_1
+                            : Opcodes.ICONST_0);
+            mv.visitLdcInsn(call.name);
+            mv.visitLdcInsn(call.descriptor);
+            mv.visitLdcInsn(display(call.owner, call.name, call.descriptor));
+            mv.visitMethodInsn(
+                    Opcodes.INVOKESTATIC,
+                    REFUSAL,
+                    "refuseUnlessOfProgram",
+                    "(Ljava/lang/Object;ZLjava/lang/String;Ljava/lang/String;Ljava/lang/String;)V",
+                    false);
+        } else {
+            refuse(mv, display(call.owner, call.name, call.descriptor));
+        }
+        if (call.opcode == Opcodes.NEW) {
+            mv.visitTypeInsn(Opcodes.NEW, call.owner);
+            mv.visitInsn(Opcodes.DUP);
+        }
+        loadArguments(mv, descriptor, 0);
+        mv.visitMethodInsn(
+                call.opcode == Opcodes.NEW ? Opcodes.INVOKESPECIAL : call.opcode,
+                call.owner,
+                call.name,
+                call.descriptor,
+                call.itf);
+        end(mv, descriptor);
+    }
+
+    /** Overrides an inherited method; without a check it does what it did before. */
+    private void overrideRefusing(ModelledClasses.Method method) {
+        MethodVisitor mv =
+                super.visitMethod(
+                        Opcodes.ACC_PUBLIC | Opcodes.ACC_SYNTHETIC,
+                        method.name(),
+                        method.descriptor(),
+                        null,
+                        null);
+        mv.visitCode();
+        refuse(mv, display(superName, method.name(), method.descriptor()));
+        mv.visitVarInsn(Opcodes.ALOAD, 0);
+        loadArguments(mv, method.descriptor(), 1);
+        mv.visitMethodInsn(
+                Opcodes.INVOKESPECIAL, superName, method.name(), method.descriptor(), false);
+        end(mv, method.descriptor());
+    }
+
+    private static void loadArguments(MethodVisitor mv, String descriptor, int first) {
+        int local = first;
+        for (Type type : Type.getArgumentTypes(descriptor)) {
+            mv.visitVarInsn(type.getOpcode(Opcodes.ILOAD), local);
+            local += type.getSize();
+        }
+    }
+
+    private static void end(MethodVisitor mv, String descriptor) {
+        mv.visitInsn(Type.getReturnType(descriptor).getOpcode(Opcodes.IRETURN));
+        mv.visitMaxs(0, 0);
+        mv.visitEnd();
+    }
+
+    private static void refuse(MethodVisitor mv, String name) {
+        mv.visitLdcInsn(name);
+        mv.visitMethodInsn(
+                Opcodes.INVOKESTATIC, REFUSAL, "refuse", "(Ljava/lang/String;)V", false);
+    }
+
+    /** For example {@code java.util.concurrent.Semaphore.acquire(int)}. */
+    private static String display(String owner, String name, String descriptor) {
+        String parameters =
+                Arrays.stream(Type.getArgumentTypes(descriptor))
+                        .map(Type::getClassName)
+                        .map(type -> type.substring(type.lastIndexOf('.') + 1))
+                        .collect(Collectors.joining(", ", "(", ")"));
+        boolean object = isMonitorMethod(name, descriptor);
+        String type = object ? "java.lang.Object" : ModelledClasses.jdkName(owner);
+        return name.equals("<init>") ? "new " + type + parameters : type + "." + name + parameters;
+    }
+
+    /** These methods of Object are final, so whatever class the call names, it is these. */
+    private static boolean isMonitorMethod(String name, String descriptor) {
+        return switch (name + descriptor) {
+            case "wait()V", "wait(J)V", "wait(JI)V", "notify()V", "notifyAll()V" -> true;
+            default -> false;
+        };
+    }
+
+    private static boolean isRefused(
+            int opcode, String owner, String name, String descriptor, boolean special) {
+        return (opcode == Opcodes.INVOKEVIRTUAL || opcode == Opcodes.INVOKESPECIAL)
+                        && isMonitorMethod(name, descriptor)
+                || !ModelledClasses.isModelled(owner, name, descriptor, special);
+    }
+
+    private final class UnmodelledMethodVisitor extends MethodVisitor {
+
+        UnmodelledMethodVisitor(MethodVisitor mv) {
+            super(Opcodes.ASM9, mv);
+        }
+
+        @Override
+        public void visitMethodInsn(
+                int opcode, String owner, String name, String descriptor, boolean itf) {
+            if (opcode == Opcodes.INVOKEINTERFACE && ModelledClasses.dependsOnObject(owner)) {
+                Call call = new Call(opcode, owner, name, descriptor, itf, "L" + owner + ";");
+                super.visitMethodInsn(
+                        Opcodes.INVOKESTATIC,
+                        className,
+                        methodFor(call),
+                        descriptorOf(call),
+                        isInterface);
+                return;
+            }
+            if (owner.equals("org/mpi_sws/jmc/api/JmcObject")
+                    && name.equals("objectWait")
+                    && descriptor.equals("(Ljava/lang/Object;J)V")) {
+                super.visitInsn(Opcodes.DUP2);
+                super.visitLdcInsn("java.lang.Object.wait(long)");
+                super.visitMethodInsn(
+                        Opcodes.INVOKESTATIC,
+                        REFUSAL,
+                        "refuseIfTimed",
+                        "(JLjava/lang/String;)V",
+                        false);
+            } else if (isRefused(
+                    opcode, owner, name, descriptor, opcode == Opcodes.INVOKESPECIAL)) {
+                refuse(mv, display(owner, name, descriptor));
+            }
+            super.visitMethodInsn(opcode, owner, name, descriptor, itf);
+        }
+
+        @Override
+        public void visitInvokeDynamicInsn(
+                String name, String descriptor, Handle bootstrap, Object... arguments) {
+            Object[] checked = arguments.clone();
+            // the second argument is the method that the object calls
+            if (bootstrap.getOwner().equals(LAMBDAS) && checked[1] instanceof Handle handle) {
+                boolean serializable =
+                        bootstrap.getName().equals("altMetafactory")
+                                && ((Integer) checked[3] & LambdaMetafactory.FLAG_SERIALIZABLE) != 0;
+                checked[1] = checked(handle, descriptor, serializable);
+            }
+            super.visitInvokeDynamicInsn(name, descriptor, bootstrap, checked);
+        }
+
+        /** The handle itself, or one of an added method if the call has to be checked. */
+        private Handle checked(Handle handle, String factory, boolean serializable) {
+            int opcode =
+                    switch (handle.getTag()) {
+                        case Opcodes.H_INVOKEVIRTUAL -> Opcodes.INVOKEVIRTUAL;
+                        case Opcodes.H_INVOKESTATIC -> Opcodes.INVOKESTATIC;
+                        case Opcodes.H_INVOKEINTERFACE -> Opcodes.INVOKEINTERFACE;
+                        case Opcodes.H_NEWINVOKESPECIAL -> Opcodes.NEW;
+                        // a field, or a private method of the program
+                        default -> Opcodes.NOP;
+                    };
+            String owner = handle.getOwner();
+            if (opcode == Opcodes.NOP
+                    || !(opcode == Opcodes.INVOKEINTERFACE
+                            ? ModelledClasses.dependsOnObject(owner)
+                            : isRefused(
+                                    opcode,
+                                    owner,
+                                    handle.getName(),
+                                    handle.getDesc(),
+                                    opcode == Opcodes.NEW))) {
+                return handle;
+            }
+            // For an interface it depends on the object, so the call goes through an added method.
+            if (serializable && opcode != Opcodes.INVOKEINTERFACE) {
+                if (!ModelledClasses.isModelled(
+                        owner, handle.getName(), handle.getDesc(), opcode == Opcodes.NEW)) {
+                    refuse(mv, display(owner, handle.getName(), handle.getDesc()));
+                }
+                return handle;
+            }
+            // For a static method, the type of a captured object has to be the one of the parameter.
+            Type[] captured = Type.getArgumentTypes(factory);
+            boolean onObject = opcode == Opcodes.INVOKEVIRTUAL || opcode == Opcodes.INVOKEINTERFACE;
+            String first =
+                    onObject && captured.length > 0
+                            ? captured[0].getDescriptor()
+                            : Type.getObjectType(owner).getDescriptor();
+            Call call =
+                    new Call(
+                            opcode,
+                            owner,
+                            handle.getName(),
+                            handle.getDesc(),
+                            handle.isInterface(),
+                            first);
+            return new Handle(
+                    Opcodes.H_INVOKESTATIC,
+                    className,
+                    methodFor(call),
+                    descriptorOf(call),
+                    isInterface);
+        }
+    }
+}

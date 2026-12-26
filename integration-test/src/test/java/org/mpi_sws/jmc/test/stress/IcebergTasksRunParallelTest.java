@@ -3,7 +3,9 @@ package org.mpi_sws.jmc.test.stress;
 import org.junit.jupiter.api.Disabled;
 import org.mpi_sws.jmc.annotations.JmcCheck;
 import org.mpi_sws.jmc.annotations.JmcCheckConfiguration;
+import org.mpi_sws.jmc.test.support.Recorded;
 
+import java.util.Map;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Queue;
@@ -109,8 +111,8 @@ public class IcebergTasksRunParallelTest {
          * Mirrors the implementation in Iceberg's Tasks.java.
          */
         private boolean runParallel(final Task<I> task) {
-            final Queue<I> succeeded = new ConcurrentLinkedQueue<>();
-            final Queue<Throwable> exceptions = new ConcurrentLinkedQueue<>();
+            final Queue<I> succeeded = Recorded.queue();
+            final Queue<Throwable> exceptions = Recorded.queue();
             final AtomicBoolean taskFailed = new AtomicBoolean(false);
             final AtomicBoolean abortFailed = new AtomicBoolean(false);
             final AtomicBoolean revertFailed = new AtomicBoolean(false);
@@ -274,8 +276,8 @@ public class IcebergTasksRunParallelTest {
     @JmcCheckConfiguration(numIterations = 10, debug = false)
     public void testParallelExecutionWithFailures() {
         ExecutorService executor = Executors.newFixedThreadPool(3);
-        ConcurrentLinkedQueue<Integer> executed = new ConcurrentLinkedQueue<>();
-        ConcurrentLinkedQueue<Integer> failed = new ConcurrentLinkedQueue<>();
+        Queue<Integer> executed = Recorded.queue();
+        Queue<Integer> failed = Recorded.queue();
         List<Integer> items = List.of(1, 2, 3, 4, 5);
 
         try {
@@ -309,8 +311,8 @@ public class IcebergTasksRunParallelTest {
     @JmcCheckConfiguration(numIterations = 10, debug = false)
     public void testAbortMechanismRace() {
         ExecutorService executor = Executors.newFixedThreadPool(3);
-        ConcurrentLinkedQueue<Integer> executed = new ConcurrentLinkedQueue<>();
-        ConcurrentLinkedQueue<Integer> aborted = new ConcurrentLinkedQueue<>();
+        Queue<Integer> executed = Recorded.queue();
+        Queue<Integer> aborted = Recorded.queue();
         List<Integer> items = List.of(1, 2, 3, 4, 5);
 
         try {
@@ -346,8 +348,8 @@ public class IcebergTasksRunParallelTest {
     @JmcCheckConfiguration(numIterations = 10, debug = false)
     public void testRevertMechanismRace() {
         ExecutorService executor = Executors.newFixedThreadPool(3);
-        ConcurrentLinkedQueue<Integer> executed = new ConcurrentLinkedQueue<>();
-        ConcurrentLinkedQueue<Integer> reverted = new ConcurrentLinkedQueue<>();
+        Queue<Integer> executed = Recorded.queue();
+        Queue<Integer> reverted = Recorded.queue();
         List<Integer> items = List.of(1, 2, 3, 4, 5);
 
         try {
@@ -383,7 +385,7 @@ public class IcebergTasksRunParallelTest {
     @JmcCheckConfiguration(numIterations = 10, debug = false)
     public void testMultipleConcurrentFailures() {
         ExecutorService executor = Executors.newFixedThreadPool(3);
-        ConcurrentLinkedQueue<Integer> failedItems = new ConcurrentLinkedQueue<>();
+        Queue<Integer> failedItems = Recorded.queue();
         List<Integer> items = List.of(1, 2, 3, 4, 5);
 
         try {
@@ -418,7 +420,7 @@ public class IcebergTasksRunParallelTest {
     @JmcCheckConfiguration(numIterations = 10, debug = false)
     public void testRetryMechanismWithParallelExecution() {
         ExecutorService executor = Executors.newFixedThreadPool(3);
-        ConcurrentHashMap<Integer, AtomicInteger> attemptCounts = new ConcurrentHashMap<>();
+        Map<Integer, AtomicInteger> attemptCounts = Recorded.map();
         List<Integer> items = List.of(1, 2, 3);
 
         for (int i : items) {
@@ -454,7 +456,7 @@ public class IcebergTasksRunParallelTest {
     @Disabled
     public void testStopAbortsOnFailureFlag() {
         ExecutorService executor = Executors.newFixedThreadPool(3);
-        ConcurrentLinkedQueue<Integer> aborted = new ConcurrentLinkedQueue<>();
+        Queue<Integer> aborted = Recorded.queue();
         AtomicBoolean firstAbortFailed = new AtomicBoolean(false);
         List<Integer> items = List.of(1, 2, 3, 4, 5);
 
@@ -491,7 +493,7 @@ public class IcebergTasksRunParallelTest {
     @Disabled
     public void testStopRevertsOnFailureFlag() {
         ExecutorService executor = Executors.newFixedThreadPool(3);
-        ConcurrentLinkedQueue<Integer> reverted = new ConcurrentLinkedQueue<>();
+        Queue<Integer> reverted = Recorded.queue();
         AtomicBoolean firstRevertFailed = new AtomicBoolean(false);
         List<Integer> items = List.of(1, 2, 3, 4, 5);
 
@@ -528,7 +530,7 @@ public class IcebergTasksRunParallelTest {
     @JmcCheckConfiguration(numIterations = 10, debug = false)
     public void testFutureGetVisibility() {
         ExecutorService executor = Executors.newFixedThreadPool(3);
-        ConcurrentLinkedQueue<Integer> completed = new ConcurrentLinkedQueue<>();
+        Queue<Integer> completed = Recorded.queue();
         List<Integer> items = List.of(1, 2, 3, 4, 5);
 
         try {
@@ -558,11 +560,11 @@ public class IcebergTasksRunParallelTest {
     @JmcCheckConfiguration(numIterations = 10, debug = false)
     public void testComplexScenarioAllFeatures() {
         ExecutorService executor = Executors.newFixedThreadPool(3);
-        ConcurrentLinkedQueue<Integer> executed = new ConcurrentLinkedQueue<>();
-        ConcurrentLinkedQueue<Integer> failed = new ConcurrentLinkedQueue<>();
-        ConcurrentLinkedQueue<Integer> aborted = new ConcurrentLinkedQueue<>();
-        ConcurrentLinkedQueue<Integer> reverted = new ConcurrentLinkedQueue<>();
-        ConcurrentHashMap<Integer, AtomicInteger> attempts = new ConcurrentHashMap<>();
+        Queue<Integer> executed = Recorded.queue();
+        Queue<Integer> failed = Recorded.queue();
+        Queue<Integer> aborted = Recorded.queue();
+        Queue<Integer> reverted = Recorded.queue();
+        Map<Integer, AtomicInteger> attempts = Recorded.map();
         List<Integer> items = List.of(1, 2, 3, 4, 5);
 
         for (int i : items) {
@@ -643,8 +645,8 @@ public class IcebergTasksRunParallelTest {
     @JmcCheckConfiguration(numIterations = 10, debug = false, strategy = "pct", timeout = 10000L)
     public void testParallelExecutionWithFailuresPct() {
         ExecutorService executor = Executors.newFixedThreadPool(3);
-        ConcurrentLinkedQueue<Integer> executed = new ConcurrentLinkedQueue<>();
-        ConcurrentLinkedQueue<Integer> failed = new ConcurrentLinkedQueue<>();
+        Queue<Integer> executed = Recorded.queue();
+        Queue<Integer> failed = Recorded.queue();
         List<Integer> items = List.of(1, 2, 3, 4, 5);
 
         try {
@@ -674,8 +676,8 @@ public class IcebergTasksRunParallelTest {
     @JmcCheckConfiguration(numIterations = 10, debug = false, strategy = "pct", timeout = 10000L)
     public void testAbortMechanismRacePct() {
         ExecutorService executor = Executors.newFixedThreadPool(3);
-        ConcurrentLinkedQueue<Integer> executed = new ConcurrentLinkedQueue<>();
-        ConcurrentLinkedQueue<Integer> aborted = new ConcurrentLinkedQueue<>();
+        Queue<Integer> executed = Recorded.queue();
+        Queue<Integer> aborted = Recorded.queue();
         List<Integer> items = List.of(1, 2, 3, 4, 5);
 
         try {
@@ -707,8 +709,8 @@ public class IcebergTasksRunParallelTest {
     @JmcCheckConfiguration(numIterations = 10, debug = false, strategy = "pct", timeout = 10000L)
     public void testRevertMechanismRacePct() {
         ExecutorService executor = Executors.newFixedThreadPool(3);
-        ConcurrentLinkedQueue<Integer> executed = new ConcurrentLinkedQueue<>();
-        ConcurrentLinkedQueue<Integer> reverted = new ConcurrentLinkedQueue<>();
+        Queue<Integer> executed = Recorded.queue();
+        Queue<Integer> reverted = Recorded.queue();
         List<Integer> items = List.of(1, 2, 3, 4, 5);
 
         try {
@@ -740,7 +742,7 @@ public class IcebergTasksRunParallelTest {
     @JmcCheckConfiguration(numIterations = 10, debug = false, strategy = "pct", timeout = 10000L)
     public void testMultipleConcurrentFailuresPct() {
         ExecutorService executor = Executors.newFixedThreadPool(3);
-        ConcurrentLinkedQueue<Integer> failedItems = new ConcurrentLinkedQueue<>();
+        Queue<Integer> failedItems = Recorded.queue();
         List<Integer> items = List.of(1, 2, 3, 4, 5);
 
         try {
@@ -771,7 +773,7 @@ public class IcebergTasksRunParallelTest {
     @JmcCheckConfiguration(numIterations = 10, debug = false, strategy = "pct", timeout = 10000L)
     public void testRetryMechanismWithParallelExecutionPct() {
         ExecutorService executor = Executors.newFixedThreadPool(3);
-        ConcurrentHashMap<Integer, AtomicInteger> attemptCounts = new ConcurrentHashMap<>();
+        Map<Integer, AtomicInteger> attemptCounts = Recorded.map();
         List<Integer> items = List.of(1, 2, 3);
 
         for (int i : items) {
@@ -808,7 +810,7 @@ public class IcebergTasksRunParallelTest {
     @Disabled
     public void testStopAbortsOnFailureFlagPct() {
         ExecutorService executor = Executors.newFixedThreadPool(3);
-        ConcurrentLinkedQueue<Integer> aborted = new ConcurrentLinkedQueue<>();
+        Queue<Integer> aborted = Recorded.queue();
         AtomicBoolean firstAbortFailed = new AtomicBoolean(false);
         List<Integer> items = List.of(1, 2, 3, 4, 5);
 
@@ -846,7 +848,7 @@ public class IcebergTasksRunParallelTest {
     @Disabled
     public void testStopRevertsOnFailureFlagPct() {
         ExecutorService executor = Executors.newFixedThreadPool(3);
-        ConcurrentLinkedQueue<Integer> reverted = new ConcurrentLinkedQueue<>();
+        Queue<Integer> reverted = Recorded.queue();
         AtomicBoolean firstRevertFailed = new AtomicBoolean(false);
         List<Integer> items = List.of(1, 2, 3, 4, 5);
 
@@ -879,7 +881,7 @@ public class IcebergTasksRunParallelTest {
     @JmcCheckConfiguration(numIterations = 10, debug = false, strategy = "pct", timeout = 10000L)
     public void testFutureGetVisibilityPct() {
         ExecutorService executor = Executors.newFixedThreadPool(3);
-        ConcurrentLinkedQueue<Integer> completed = new ConcurrentLinkedQueue<>();
+        Queue<Integer> completed = Recorded.queue();
         List<Integer> items = List.of(1, 2, 3, 4, 5);
 
         try {
@@ -905,11 +907,11 @@ public class IcebergTasksRunParallelTest {
     @JmcCheckConfiguration(numIterations = 10, debug = false, strategy = "pct", timeout = 10000L)
     public void testComplexScenarioAllFeaturesPct() {
         ExecutorService executor = Executors.newFixedThreadPool(3);
-        ConcurrentLinkedQueue<Integer> executed = new ConcurrentLinkedQueue<>();
-        ConcurrentLinkedQueue<Integer> failed = new ConcurrentLinkedQueue<>();
-        ConcurrentLinkedQueue<Integer> aborted = new ConcurrentLinkedQueue<>();
-        ConcurrentLinkedQueue<Integer> reverted = new ConcurrentLinkedQueue<>();
-        ConcurrentHashMap<Integer, AtomicInteger> attempts = new ConcurrentHashMap<>();
+        Queue<Integer> executed = Recorded.queue();
+        Queue<Integer> failed = Recorded.queue();
+        Queue<Integer> aborted = Recorded.queue();
+        Queue<Integer> reverted = Recorded.queue();
+        Map<Integer, AtomicInteger> attempts = Recorded.map();
         List<Integer> items = List.of(1, 2, 3, 4, 5);
 
         for (int i : items) {

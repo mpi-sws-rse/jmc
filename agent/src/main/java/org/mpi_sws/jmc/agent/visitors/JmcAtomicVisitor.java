@@ -64,42 +64,6 @@ public class JmcAtomicVisitor extends ClassVisitor {
     /** Type descriptor of {@code JmcAtomicReference}. */
     private static final String JMC_ATOMIC_REFERENCE_DESC = "L" + JMC_ATOMIC_REFERENCE_PATH + ";";
 
-    /** Internal name of {@code AtomicMarkableReference}. */
-    private static final String ATOMIC_MARKABLE_REFERENCE_PATH =
-            "java/util/concurrent/atomic/AtomicMarkableReference";
-    /** Internal name of the JMC replacement {@code JmcAtomicMarkableReference}. */
-    private static final String JMC_ATOMIC_MARKABLE_REFERENCE_PATH =
-            "org/mpi_sws/jmc/api/util/concurrent/JmcAtomicMarkableReference";
-    /** Type descriptor of {@code AtomicMarkableReference}. */
-    private static final String ATOMIC_MARKABLE_REFERENCE_DESC =
-            "L" + ATOMIC_MARKABLE_REFERENCE_PATH + ";";
-    /** Type descriptor of {@code JmcAtomicMarkableReference}. */
-    private static final String JMC_ATOMIC_MARKABLE_REFERENCE_DESC =
-            "L" + JMC_ATOMIC_MARKABLE_REFERENCE_PATH + ";";
-
-    /** Internal name of {@code AtomicIntegerArray}. */
-    private static final String ATOMIC_INTEGER_ARRAY_PATH =
-            "java/util/concurrent/atomic/AtomicIntegerArray";
-    /** Internal name of the JMC replacement {@code JmcAtomicIntegerArray}. */
-    private static final String JMC_ATOMIC_INTEGER_ARRAY_PATH =
-            "org/mpi_sws/jmc/api/util/concurrent/JmcAtomicIntegerArray";
-    /** Type descriptor of {@code AtomicIntegerArray}. */
-    private static final String ATOMIC_INTEGER_ARRAY_DESC = "L" + ATOMIC_INTEGER_ARRAY_PATH + ";";
-    /** Type descriptor of {@code JmcAtomicIntegerArray}. */
-    private static final String JMC_ATOMIC_INTEGER_ARRAY_DESC =
-            "L" + JMC_ATOMIC_INTEGER_ARRAY_PATH + ";";
-
-    /** Internal name of {@code AtomicLongArray}. */
-    private static final String ATOMIC_LONG_ARRAY_PATH =
-            "java/util/concurrent/atomic/AtomicLongArray";
-    /** Internal name of the JMC replacement {@code JmcAtomicLongArray}. */
-    private static final String JMC_ATOMIC_LONG_ARRAY_PATH =
-            "org/mpi_sws/jmc/api/util/concurrent/JmcAtomicLongArray";
-    /** Type descriptor of {@code AtomicLongArray}. */
-    private static final String ATOMIC_LONG_ARRAY_DESC = "L" + ATOMIC_LONG_ARRAY_PATH + ";";
-    /** Type descriptor of {@code JmcAtomicLongArray}. */
-    private static final String JMC_ATOMIC_LONG_ARRAY_DESC = "L" + JMC_ATOMIC_LONG_ARRAY_PATH + ";";
-
     /** Internal name of {@code AtomicReferenceArray}. */
     private static final String ATOMIC_REFERENCE_ARRAY_PATH =
             "java/util/concurrent/atomic/AtomicReferenceArray";
@@ -126,42 +90,6 @@ public class JmcAtomicVisitor extends ClassVisitor {
     private static final String JMC_ATOMIC_STAMPED_REFERENCE_DESC =
             "L" + JMC_ATOMIC_STAMPED_REFERENCE_PATH + ";";
 
-    /** Internal name of {@code AtomicIntegerFieldUpdater}. */
-    private static final String ATOMIC_INTEGER_FIELD_PATH =
-            "java/util/concurrent/atomic/AtomicIntegerFieldUpdater";
-    /** Internal name of the JMC replacement {@code JmcAtomicIntegerFieldUpdater}. */
-    private static final String JMC_ATOMIC_INTEGER_FIELD_PATH =
-            "org/mpi_sws/jmc/api/util/concurrent/JmcAtomicIntegerFieldUpdater";
-    /** Type descriptor of {@code AtomicIntegerFieldUpdater}. */
-    private static final String ATOMIC_INTEGER_FIELD_DESC = "L" + ATOMIC_INTEGER_FIELD_PATH + ";";
-    /** Type descriptor of {@code JmcAtomicIntegerFieldUpdater}. */
-    private static final String JMC_ATOMIC_INTEGER_FIELD_DESC =
-            "L" + JMC_ATOMIC_INTEGER_FIELD_PATH + ";";
-
-    /** Internal name of {@code AtomicLongFieldUpdater}. */
-    private static final String ATOMIC_LONG_FIELD_PATH =
-            "java/util/concurrent/atomic/AtomicLongFieldUpdater";
-    /** Internal name of the JMC replacement {@code JmcAtomicLongFieldUpdater}. */
-    private static final String JMC_ATOMIC_LONG_FIELD_PATH =
-            "org/mpi_sws/jmc/api/util/concurrent/JmcAtomicLongFieldUpdater";
-    /** Type descriptor of {@code AtomicLongFieldUpdater}. */
-    private static final String ATOMIC_LONG_FIELD_DESC = "L" + ATOMIC_LONG_FIELD_PATH + ";";
-    /** Type descriptor of {@code JmcAtomicLongFieldUpdater}. */
-    private static final String JMC_ATOMIC_LONG_FIELD_DESC = "L" + JMC_ATOMIC_LONG_FIELD_PATH + ";";
-
-    /** Internal name of {@code AtomicReferenceFieldUpdater}. */
-    private static final String ATOMIC_REFERENCE_FIELD_PATH =
-            "java/util/concurrent/atomic/AtomicReferenceFieldUpdater";
-    /** Internal name of the JMC replacement {@code JmcAtomicReferenceFieldUpdater}. */
-    private static final String JMC_ATOMIC_REFERENCE_FIELD_PATH =
-            "org/mpi_sws/jmc/api/util/concurrent/JmcAtomicReferenceFieldUpdater";
-    /** Type descriptor of {@code AtomicReferenceFieldUpdater}. */
-    private static final String ATOMIC_REFERENCE_FIELD_DESC =
-            "L" + ATOMIC_REFERENCE_FIELD_PATH + ";";
-    /** Type descriptor of {@code JmcAtomicReferenceFieldUpdater}. */
-    private static final String JMC_ATOMIC_REFERENCE_FIELD_DESC =
-            "L" + JMC_ATOMIC_REFERENCE_FIELD_PATH + ";";
-
     /**
      * Replaces every atomic-type descriptor embedded in {@code desc} with its JMC counterpart.
      *
@@ -182,17 +110,6 @@ public class JmcAtomicVisitor extends ClassVisitor {
         if (newDesc.contains(ATOMIC_REFERENCE_DESC)) {
             newDesc = newDesc.replace(ATOMIC_REFERENCE_DESC, JMC_ATOMIC_REFERENCE_DESC);
         }
-        if (newDesc.contains(ATOMIC_MARKABLE_REFERENCE_DESC)) {
-            newDesc =
-                    newDesc.replace(
-                            ATOMIC_MARKABLE_REFERENCE_DESC, JMC_ATOMIC_MARKABLE_REFERENCE_DESC);
-        }
-        if (newDesc.contains(ATOMIC_INTEGER_ARRAY_DESC)) {
-            newDesc = newDesc.replace(ATOMIC_INTEGER_ARRAY_DESC, JMC_ATOMIC_INTEGER_ARRAY_DESC);
-        }
-        if (newDesc.contains(ATOMIC_LONG_ARRAY_DESC)) {
-            newDesc = newDesc.replace(ATOMIC_LONG_ARRAY_DESC, JMC_ATOMIC_LONG_ARRAY_DESC);
-        }
         if (newDesc.contains(ATOMIC_REFERENCE_ARRAY_DESC)) {
             newDesc = newDesc.replace(ATOMIC_REFERENCE_ARRAY_DESC, JMC_ATOMIC_REFERENCE_ARRAY_DESC);
         }
@@ -200,15 +117,6 @@ public class JmcAtomicVisitor extends ClassVisitor {
             newDesc =
                     newDesc.replace(
                             ATOMIC_STAMPED_REFERENCE_DESC, JMC_ATOMIC_STAMPED_REFERENCE_DESC);
-        }
-        if (newDesc.contains(ATOMIC_INTEGER_FIELD_DESC)) {
-            newDesc = newDesc.replace(ATOMIC_INTEGER_FIELD_DESC, JMC_ATOMIC_INTEGER_FIELD_DESC);
-        }
-        if (newDesc.contains(ATOMIC_LONG_FIELD_DESC)) {
-            newDesc = newDesc.replace(ATOMIC_LONG_FIELD_DESC, JMC_ATOMIC_LONG_FIELD_DESC);
-        }
-        if (newDesc.contains(ATOMIC_REFERENCE_FIELD_DESC)) {
-            newDesc = newDesc.replace(ATOMIC_REFERENCE_FIELD_DESC, JMC_ATOMIC_REFERENCE_FIELD_DESC);
         }
         return newDesc;
     }
@@ -229,22 +137,10 @@ public class JmcAtomicVisitor extends ClassVisitor {
             return JMC_ATOMIC_BOOLEAN_PATH;
         } else if (type.equals(ATOMIC_REFERENCE_PATH)) {
             return JMC_ATOMIC_REFERENCE_PATH;
-        } else if (type.equals(ATOMIC_MARKABLE_REFERENCE_PATH)) {
-            return JMC_ATOMIC_MARKABLE_REFERENCE_PATH;
-        } else if (type.equals(ATOMIC_INTEGER_ARRAY_PATH)) {
-            return JMC_ATOMIC_INTEGER_ARRAY_PATH;
-        } else if (type.equals(ATOMIC_LONG_ARRAY_PATH)) {
-            return JMC_ATOMIC_LONG_ARRAY_PATH;
         } else if (type.equals(ATOMIC_REFERENCE_ARRAY_PATH)) {
             return JMC_ATOMIC_REFERENCE_ARRAY_PATH;
         } else if (type.equals(ATOMIC_STAMPED_REFERENCE_PATH)) {
             return JMC_ATOMIC_STAMPED_REFERENCE_PATH;
-        } else if (type.equals(ATOMIC_INTEGER_FIELD_PATH)) {
-            return JMC_ATOMIC_INTEGER_FIELD_PATH;
-        } else if (type.equals(ATOMIC_LONG_FIELD_PATH)) {
-            return JMC_ATOMIC_LONG_FIELD_PATH;
-        } else if (type.equals(ATOMIC_REFERENCE_FIELD_PATH)) {
-            return JMC_ATOMIC_REFERENCE_FIELD_PATH;
         }
         return type;
     }

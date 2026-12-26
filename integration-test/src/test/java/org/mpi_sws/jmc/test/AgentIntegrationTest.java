@@ -1,5 +1,8 @@
 package org.mpi_sws.jmc.test;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
 import org.junit.jupiter.api.Test;
 import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
 import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
@@ -28,6 +31,7 @@ public class AgentIntegrationTest {
         jmcModelChecker.check(target);
     }
 
+    /** The program creates a FutureTask of the JDK. */
     @Test
     public void testAgentWithFutureTask() throws JmcCheckerException {
         JmcCheckerConfiguration config =
@@ -40,7 +44,9 @@ public class AgentIntegrationTest {
                         () -> {
                             FutureTaskCounterTestRunner.main(new String[0]);
                         });
-        jmcModelChecker.check(target);
+        JmcCheckerException e =
+                assertThrows(JmcCheckerException.class, () -> jmcModelChecker.check(target));
+        assertEquals("not supported: new java.util.concurrent.FutureTask(Callable)", e.getMessage());
     }
 
     @Test
@@ -58,6 +64,7 @@ public class AgentIntegrationTest {
         jmcModelChecker.check(target);
     }
 
+    /** Guava puts JMC's pool into a wrapper of the JDK, and JMC cannot see what is in it. */
     @Test
     public void testAgentWithGuavaMoreExecutor() throws JmcCheckerException {
         JmcCheckerConfiguration config =
@@ -70,7 +77,9 @@ public class AgentIntegrationTest {
                         () -> {
                             GuavaCounterTestRunner.main(new String[0]);
                         });
-        jmcModelChecker.check(target);
+        JmcCheckerException e =
+                assertThrows(JmcCheckerException.class, () -> jmcModelChecker.check(target));
+        assertEquals("not supported: java.util.concurrent.ExecutorService.submit(Callable)", e.getMessage());
     }
 
     @Test
