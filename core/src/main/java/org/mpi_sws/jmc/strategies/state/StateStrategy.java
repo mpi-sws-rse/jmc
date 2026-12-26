@@ -824,8 +824,9 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
      *
      * @param event the event
      * @throws HaltTaskException if the iteration is being ended and the event is one that stops its task
-     * @throws HaltExecutionException if the event is an error of the program, or if main raises it and an
-     *     earlier error waits to be delivered
+     * @throws HaltExecutionException if the event is an error of the program (among them any event of the
+     *     API, other than a further final request, that main raises after its final request was
+     *     answered), or if main raises it and an earlier error waits to be delivered
      */
     @Override
     public void updateEvent(JmcRuntimeEvent event) throws HaltTaskException, HaltExecutionException {
@@ -871,6 +872,29 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
             fail("task " + task + " raised " + type + ", which is not an event of the message-passing"
                     + " API; mp-state runs programs whose processes communicate only through that API",
                     task == MAIN);
+        }
+        if (task == MAIN && drained && !ending && type != JmcRuntimeEvent.Type.FINISH_EVENT
+                && param(event, "drainDaemons") == null) {
+            // Main's final request ends the program: it is answered when no other task can move, and the
+            // tasks that still waited then were ended for good. What main does through the API after that
+            // would not be followed to its end: a daemon it creates or starts need not be awaited, so main
+            // could end before the daemon has run and a failure of the daemon would not be seen; a message
+            // it sends to a process that was ended is never received. So every such call is refused,
+            // whatever it is. Main's end is accepted, and so is a further final request: a program that
+            // calls runMain itself and is run by a launcher that calls it too raises the request twice,
+            // without having done anything in between, and the second one finds no task that can move. (A
+            // second main body run through runMain is refused at its first call if the first body had
+            // daemons: the strategy is not told that a second body began.)
+            fail(afterFinalRequest(type), true);
+        }
+        if (type == JmcRuntimeEvent.Type.START_EVENT && drained && !ending
+                && Long.valueOf(MAIN).equals(event.getParam("startedBy"))) {
+            // The same rule for the one call of main that raises no event of main: the start of a process
+            // or daemon that was created before the final request. Its start event is raised on the new
+            // thread, before the body runs. An exception here would end that thread without the pause that
+            // main, inside the start call, waits for, so the error is only noted: the iteration is ended,
+            // the event is handled like any start, and main is given the error at its next event.
+            latch(afterFinalRequest(type));
         }
         if (type == JmcRuntimeEvent.Type.JOIN_REQUEST_EVENT) {
             // Refused before the task tracker sees the request: a refused awaiter registered as waiting would
@@ -963,6 +987,18 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
         }
         traces.put(child, TaskTrace.ofCreated(identity));
         record(task, TraceEvent.create(child));
+    }
+
+    /**
+     * The error for a call of the API that main makes after its final request was answered.
+     *
+     * @param type the type of the event that the call raised
+     * @return the message
+     */
+    private static String afterFinalRequest(JmcRuntimeEvent.Type type) {
+        return "main used the message-passing API after its final request was answered (" + type
+                + " after MpProcess.runMain returned); that request ends the program's processes, so the"
+                + " whole program must run inside runMain";
     }
 
     /**

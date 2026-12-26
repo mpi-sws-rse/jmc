@@ -24,7 +24,8 @@ Rules the runtime enforces:
 - every spawned process must be awaited (or have ended) before main returns; JMC does not wait for spawned tasks;
 - awaiting a process that ended blocked blocks the caller, and the execution ends blocked;
 - a program with daemons runs under `MpProcess.runMain`, which the launcher does for you: after main's body
-  returns, main waits until no other task can move, so daemons finish their work;
+  returns, main waits until no other task can move, so daemons finish their work; a task that still waits then
+  takes no further step;
 - a daemon that ends blocked on a receive does not make the execution blocked; blocked any other way (for example
   by `assume(false)`) it does;
 - no API method may be named `join` or `yield` (the instrumentation rewrites them).
@@ -96,7 +97,10 @@ states.
   list.) A blocked execution is not an error.
 - **Lifecycle rules, checked on every execution.** When main returns, every process that is not a daemon has been
   awaited, by main or by a process that main awaited; every created process has been started; no awaits form a cycle;
-  a program with daemons (for example one that uses `api.mp.sync`) runs its main through `MpProcess.runMain`.
+  a program with daemons (for example one that uses `api.mp.sync`) runs its whole main through `MpProcess.runMain`:
+  once `runMain` has returned in such a program, a further spawn, create, start, send, receive, await or choice
+  by main, or a use of an `api.mp.sync` object, is an error (calls that raise no event, such as `MpProcess.self()`,
+  and an enclosing `runMain` are not).
 - **Restrictions.**
   - *Memory.* Processes communicate only through this API. `mp-state` does not see memory: a process may read and
     write its own objects, but an object that one process changes and another reads is not part of a state, so with

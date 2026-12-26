@@ -17,6 +17,7 @@ org.mpi_sws.jmc.mp.state.ValueKeyTest
 org.mpi_sws.jmc.strategies.state.ChainReplicationTest
 org.mpi_sws.jmc.strategies.state.StateCutTest
 org.mpi_sws.jmc.strategies.state.StateEndingTest
+org.mpi_sws.jmc.strategies.state.StateLateDaemonTest
 org.mpi_sws.jmc.strategies.state.StateLateErrorTest
 org.mpi_sws.jmc.strategies.state.StateLifecycleTest
 org.mpi_sws.jmc.strategies.state.StateLitmusTest

@@ -44,6 +44,16 @@ public final class MpProcess {
      * graph or summary. The strategy answers it when no other task can move. A program without
      * daemons raises no extra event, so its event sequence is unchanged.
      *
+     * <p><b>The whole program must run inside {@code runMain}.</b> When daemons were spawned, the
+     * final step ends the program's processes: a daemon or process that still waits when it is
+     * answered takes no further step. Code of main that follows {@code runMain} must therefore not use
+     * this API (no spawn, create, start, send, receive, await, choice or synchronisation object, and
+     * no second {@code runMain} whose body does any of these). A {@code runMain} that only encloses
+     * another one is harmless: a program that calls {@code runMain} itself may be run by a launcher
+     * that calls it too. The {@code must} strategy does not check this; the {@code mp-state}
+     * strategy reports such a call as an error, because it could not follow what the call leads to (a
+     * daemon started there, for example, might fail after main has ended).
+     *
      * @param body the program's main body
      * @throws IllegalStateException if called from a process thread
      * @throws HaltExecutionException if the strategy delivers a fault detected on another task
