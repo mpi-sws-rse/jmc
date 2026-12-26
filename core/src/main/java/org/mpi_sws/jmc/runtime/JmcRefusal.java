@@ -5,6 +5,7 @@ import org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException;
 import java.lang.invoke.MethodType;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentSkipListMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
@@ -271,6 +272,7 @@ public final class JmcRefusal {
                     CopyOnWriteArrayList.class,
                     ConcurrentSkipListMap.class,
                     ReentrantReadWriteLock.class,
+                    ConcurrentHashMap.class,
                     Future.class);
 
     /**

@@ -17,6 +17,7 @@ import java.util.Collections;
 import java.util.Date;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentSkipListMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
@@ -280,6 +281,28 @@ public class ReplacementRefusalTest {
                                 "trust",
                                 MAP + name,
                                 () -> call.accept(new ConcurrentSkipListMap<>())));
+    }
+
+    @Test
+    public void hashMap() {
+        String name = "java.util.concurrent.ConcurrentHashMap";
+        for (String strategy : List.of("trust", "random")) {
+            refused(
+                    strategy,
+                    name + ".forEach(long, BiConsumer)",
+                    () -> new ConcurrentHashMap<>().forEach(1, (k, v) -> {}));
+            refused(
+                    strategy,
+                    name + ": parallelStream of a view",
+                    () -> new ConcurrentHashMap<>().keySet().parallelStream());
+            refused(
+                    strategy,
+                    name + ": modification by a function or equals that the map runs",
+                    () -> {
+                        ConcurrentHashMap<Integer, Integer> map = new ConcurrentHashMap<>();
+                        map.computeIfAbsent(1, k -> map.putIfAbsent(2, 2));
+                    });
+        }
     }
 
     @Test

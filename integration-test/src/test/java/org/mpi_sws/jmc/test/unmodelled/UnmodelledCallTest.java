@@ -19,7 +19,7 @@ import java.io.ObjectOutputStream;
 import java.io.Serializable;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.Callable;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -106,8 +106,8 @@ public class UnmodelledCallTest {
         refused("new java.util.concurrent.Semaphore(int)", () -> new Semaphore(1).acquire());
         refused("new java.util.concurrent.CountDownLatch(int)", () -> new CountDownLatch(1));
         refused(
-                "new java.util.concurrent.ConcurrentHashMap()",
-                () -> new ConcurrentHashMap<Integer, Integer>().put(1, 1));
+                "new java.util.concurrent.ConcurrentLinkedQueue()",
+                () -> new ConcurrentLinkedQueue<Integer>().add(1));
         refused(
                 "new java.util.concurrent.locks.StampedLock()",
                 () -> new StampedLock().writeLock());
@@ -199,9 +199,9 @@ public class UnmodelledCallTest {
     @Test
     void methodReference() {
         refused(
-                "new java.util.concurrent.ConcurrentHashMap()",
+                "new java.util.concurrent.ConcurrentLinkedQueue()",
                 () -> {
-                    Supplier<Object> s = ConcurrentHashMap::new;
+                    Supplier<Object> s = ConcurrentLinkedQueue::new;
                     s.get();
                 });
     }
@@ -212,12 +212,12 @@ public class UnmodelledCallTest {
         Supplier<Object> made = Semaphore0::make;
         accepted(
                 () -> {
-                    Supplier<Object> s = ConcurrentHashMap::new;
+                    Supplier<Object> s = ConcurrentLinkedQueue::new;
                     assertEquals(false, s == null);
                 });
-        Supplier<Object> outside = ConcurrentHashMap::new;
-        assertEquals(ConcurrentHashMap.class, outside.get().getClass());
-        refused("new java.util.concurrent.ConcurrentHashMap()", () -> outside.get());
+        Supplier<Object> outside = ConcurrentLinkedQueue::new;
+        assertEquals(ConcurrentLinkedQueue.class, outside.get().getClass());
+        refused("new java.util.concurrent.ConcurrentLinkedQueue()", () -> outside.get());
         refused("new java.util.concurrent.Semaphore(int)", () -> made.get());
     }
 
@@ -305,16 +305,16 @@ public class UnmodelledCallTest {
     /** It keeps the method that it names, which reading it back compares. */
     @Test
     void serializableMethodReference() throws Exception {
-        SerializableSupplier made = ConcurrentHashMap::new;
+        SerializableSupplier made = ConcurrentLinkedQueue::new;
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         new ObjectOutputStream(bytes).writeObject(made);
         Object read =
                 new ObjectInputStream(new ByteArrayInputStream(bytes.toByteArray())).readObject();
-        assertEquals(ConcurrentHashMap.class, ((SerializableSupplier) read).get().getClass());
+        assertEquals(ConcurrentLinkedQueue.class, ((SerializableSupplier) read).get().getClass());
         refused(
-                "new java.util.concurrent.ConcurrentHashMap()",
+                "new java.util.concurrent.ConcurrentLinkedQueue()",
                 () -> {
-                    SerializableSupplier s = ConcurrentHashMap::new;
+                    SerializableSupplier s = ConcurrentLinkedQueue::new;
                 });
     }
 

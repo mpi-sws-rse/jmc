@@ -227,6 +227,7 @@ public class JmcVisitor {
     static ClassVisitor replaceLibraryClasses(ClassVisitor next) {
         ClassVisitor cv = new JmcThreadLocalRandomVisitor(next);
         cv = new JmcCollectionVisitor(cv);
+        cv = new JmcConcurrentHashMapVisitor(cv);
         cv = new JmcNativeMethodVisitor(cv);
         cv = new JmcThreadVisitor.ThreadCallReplacerClassVisitor(cv);
         cv = new JmcThreadVisitor.ThreadClassVisitor(cv);

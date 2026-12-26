@@ -72,6 +72,12 @@ class ModelledClassesTest {
         assertTrue(modelled(C + "ConcurrentMap", "size", "()I"));
         assertTrue(modelled(C + "CopyOnWriteArrayList", "size", "()I"));
         assertFalse(modelled(C + "ConcurrentHashMap", "size", "()I"));
+        assertTrue(modelled(R + "JmcConcurrentHashMap", "size", "()I"));
+        assertTrue(modelled(R + "JmcConcurrentHashMap$KeySetView", "retainAll", "(Ljava/util/Collection;)Z"));
+        assertFalse(modelled(R + "JmcConcurrentHashMap", "forEachKey", "(JLjava/util/function/Consumer;)V"));
+        assertEquals(
+                "java.util.concurrent.ConcurrentHashMap",
+                ModelledClasses.jdkName(R + "JmcConcurrentHashMap"));
     }
 
     private static boolean declares(Class<?> replacement, Method method) {
