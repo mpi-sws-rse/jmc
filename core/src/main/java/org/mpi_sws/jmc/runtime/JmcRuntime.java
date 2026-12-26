@@ -337,6 +337,27 @@ public class JmcRuntime {
      */
     private static final ThreadLocal<Long> TOLD_TO_STOP = new ThreadLocal<>();
 
+    /** Set if the calling thread, a worker of a pool, has begun another task since it was told to stop. */
+    private static final ThreadLocal<Boolean> NEXT_TASK_BEGUN = new ThreadLocal<>();
+
+    /** Called by the worker of a pool before it runs a task. */
+    public static void noteNextTask() {
+        NEXT_TASK_BEGUN.set(Boolean.TRUE);
+    }
+
+    /**
+     * Whether the calling thread was told to stop ({@link #noteStop()}) in the task that it runs, and
+     * not in an earlier one.
+     *
+     * @return whether the current task is halted
+     */
+    public static boolean isTaskHalted() {
+        Long stopped = TOLD_TO_STOP.get();
+        return stopped != null
+                && stopped == Generation.ofCallingThread()
+                && NEXT_TASK_BEGUN.get() == null;
+    }
+
     /**
      * Notes that the calling thread's task is told to stop: what it throws from now on in this
      * iteration, from a {@code finally} block for example, is no failure of the check ({@link
@@ -345,6 +366,23 @@ public class JmcRuntime {
      */
     public static void noteStop() {
         TOLD_TO_STOP.set(Generation.ofCallingThread());
+        NEXT_TASK_BEGUN.remove();
+    }
+
+    /**
+     * Stops the calling task because it waits for the result of a task that JMC has stopped: the program
+     * would never get one.
+     *
+     * @param reason what ended the other task, or {@code null} if it has returned
+     */
+    public static void stopWith(Throwable reason) {
+        noteStop();
+        if (reason != null
+                && reason.getClass() == HaltExecutionException.class
+                && ((HaltExecutionException) reason).isReexecutionNeeded()) {
+            throw HaltExecutionException.reexecutionNeeded();
+        }
+        throw HaltTaskException.blocked(currentTask());
     }
 
     /** Forgets the records of all generations: called where no iteration is under way. */
