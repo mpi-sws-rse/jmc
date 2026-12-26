@@ -377,25 +377,22 @@ class J8Step1Test {
     void t8_cleanupIndependence_acrossItemsInWorkers() throws Exception {
         String graphs = "4 distinct complete, 2 distinct blocked; stack exhausted";
         for (String w : List.of("1", "3")) {
-            long t0 = System.nanoTime();
+            Path log = Files.createTempFile("cleanup-delay", ".txt");
             J8Launch.Out fast = J8Launch.launch(J8Launch.J8 + "CleanupDelay:0", false, "--split", w, "--k", "1");
-            long t1 = System.nanoTime();
-            J8Launch.Out slow = J8Launch.launch(J8Launch.J8 + "CleanupDelay:300", false, "--split", w, "--k", "1");
-            long t2 = System.nanoTime();
+            J8Launch.Out slow = J8Launch.launch(J8Launch.J8 + "CleanupDelay:300," + log, false, "--split", w,
+                    "--k", "1");
             complete(fast, graphs);
             complete(slow, graphs);
             assertEquals("6 iterations", slow.field("ran"));
             assertEquals("2 (counted by the strategy)", slow.field("blocked"));
             assertEquals("{0=2, 1=2, 2=1}", slow.field("items"));
             assertEquals(fast.field("items"), slow.field("items"));
-            long fastMs = (t1 - t0) / 1_000_000;
-            long slowMs = (t2 - t1) / 1_000_000;
-            System.out.println("J8R4 t8 W=" + w + ": delay 0 run " + fastMs + " ms, delay 300 run " + slowMs + " ms");
             if (w.equals("1")) {
-                // one worker explores all items: the stale waits fall between the root replay and item 2,
-                // and between item 2 (blocked) and item 1, in that worker
-                assertTrue(slowMs - fastMs >= 400, fastMs + " vs " + slowMs);
+                // One worker explores all items: its cleanups are the one of the root replay, before item 2, and
+                // that of item 2 (blocked), before item 1. The root's own run in the coordinator adds one.
+                assertTrue(Files.readAllLines(log).size() >= 2, "cleanups: " + Files.readAllLines(log));
             }
+            Files.delete(log);
         }
     }
 
