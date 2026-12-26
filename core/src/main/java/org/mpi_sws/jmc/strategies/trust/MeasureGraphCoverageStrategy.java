@@ -145,6 +145,11 @@ public class MeasureGraphCoverageStrategy implements SchedulingStrategy {
         this.schedulingStrategy.initIteration(iteration, report);
     }
 
+    @Override
+    public boolean joinReturnsBeforeStart() {
+        return schedulingStrategy.joinReturnsBeforeStart();
+    }
+
     /**
      * Forwards the event to the wrapped strategy and to the simulator (which mirrors it into a
      * graph).
