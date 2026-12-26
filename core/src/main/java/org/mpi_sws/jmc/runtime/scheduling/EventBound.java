@@ -9,6 +9,8 @@ import org.mpi_sws.jmc.runtime.ThreadExit;
  * ends makes an execution that never ends, and the timeout of a check is looked at only between
  * executions.
  *
+ * <p>An execution can also be ended for another reason, with {@link #stop}; it is reported the same way.
+ *
  * <p>Synchronized, because the thread that ends an iteration need not be the one that counted.
  */
 final class EventBound {
@@ -22,10 +24,10 @@ final class EventBound {
     /** The number of events of each task, by task id. */
     private long[] eventsOfTask = new long[16];
 
-    /** The thread that reported the start of each task, by task id. */
+    /** The thread that runs each task, by task id. */
     private Thread[] threadOfTask = new Thread[16];
 
-    /** What to report, once the bound is passed in the current execution. */
+    /** What to report, once the bound is passed or the current execution was stopped. */
     private String message;
 
     /** Whether the current execution was ended for its number of events. */
@@ -67,7 +69,11 @@ final class EventBound {
      *     halts main again.
      */
     synchronized void count(JmcRuntimeEvent event) {
+        boolean end =
+                event.getType() == JmcRuntimeEvent.Type.FINISH_EVENT
+                        || event.getType() == JmcRuntimeEvent.Type.HALT_EVENT;
         if (max <= 0) {
+            exitMain(event, end);
             return;
         }
         // An event of no task is counted under 0, which is no task's id.
@@ -78,19 +84,32 @@ final class EventBound {
             threadOfTask = Arrays.copyOf(threadOfTask, length);
         }
         eventsOfTask[task]++;
-        if (event.getType() == JmcRuntimeEvent.Type.START_EVENT) {
+        // The thread that submits a task to a pool may report its start and its wait for the task before
+        // it; the third event is reported by the worker.
+        if (eventsOfTask[task] <= 3) {
             threadOfTask[task] = Thread.currentThread();
         }
-        if (++events <= max
-                || event.getType() == JmcRuntimeEvent.Type.FINISH_EVENT
-                || event.getType() == JmcRuntimeEvent.Type.HALT_EVENT) {
-            return;
-        }
-        if (message == null) {
+        if (++events > max && !end && message == null) {
             message = describe();
         }
-        if (ended && task == 1) {
+        exitMain(event, end);
+    }
+
+    /** Ends main at its next event, except its end, if the execution was ended already. */
+    private void exitMain(JmcRuntimeEvent event, boolean end) {
+        if (ended && !end && Long.valueOf(1L).equals(event.getTaskId())) {
             throw new Exit(message);
+        }
+    }
+
+    /**
+     * Ends the execution at the next scheduling step, whatever its number of events.
+     *
+     * @param reason what to report, unless the execution is ended already
+     */
+    synchronized void stop(String reason) {
+        if (message == null) {
+            message = reason;
         }
     }
 

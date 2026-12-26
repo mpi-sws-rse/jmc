@@ -45,6 +45,12 @@ public class JmcScheduledExecutorService  extends ScheduledThreadPoolExecutor {
     private boolean workersStopped;
     /** The tasks submitted in this iteration, for {@link #awaitTermination}. */
     private final List<Runnable> submitted = new ArrayList<>();
+    /** The tasks that have waited for the end of the pool in the iteration {@link #awaitedIn}. */
+    private final Set<Long> awaitedBy = new HashSet<>();
+    /** The iteration that {@link #awaitedBy} belongs to. */
+    private long awaitedIn = GenerationCarrier.NONE;
+    /** The tasks of {@link #submitted} that are not in the queue yet. */
+    private final Set<Runnable> accepted = new HashSet<>();
     /** Marker in the queue behind the last task of a pool that is shut down; it ends one worker. */
     private static final Runnable NO_MORE_TASKS = () -> {};
 
@@ -82,25 +88,40 @@ public class JmcScheduledExecutorService  extends ScheduledThreadPoolExecutor {
      * @throws RejectedExecutionException if the executor has been shut down
      */
     private void offer(Runnable runnable) {
-        if (isShutdown.get()) {
+        boolean ordered = JmcExecutorService.needsOrder();
+        if (ordered) {
+            JmcExecutorService.readShutdown(this);
+        }
+        boolean refused = isShutdown.get();
+        if (!refused) {
+            if (workersStopped) {
+                startWorkers();
+            }
+            forgetEarlierTasks();
+            submitted.add(runnable);
+            accepted.add(runnable);
+        }
+        if (ordered) {
+            JmcRuntime.yield();
+        }
+        if (refused) {
             throw new RejectedExecutionException("The executor has been shut down");
         }
-        if (workersStopped) {
-            startWorkers();
+        if (ordered) {
+            // The delays, which JMC does not model, may order the tasks otherwise than their submission.
+            JmcExecutorService.endCheckIfNoneIsFree(counter.get(), capacity);
         }
-        forgetEarlierTasks();
-        submitted.add(runnable);
         if (counter.get() < capacity) {
             //If we know that the task will be immediately picked up,
             // We pause and wait for the matching yield
             Long taskId = JmcRuntime.currentTask();
             JmcRuntime.pause(taskId);
-            queue.offer(runnable);
+            putInQueue(runnable);
             JmcRuntime.wait(taskId);
         } else {
             //Otherwise all other actual JVM threads are blocked.
             // Hence, we just yield and allow one of them to continue
-            queue.offer(runnable);
+            putInQueue(runnable);
             JmcRuntime.yield();
         }
     }
@@ -288,6 +309,7 @@ public class JmcScheduledExecutorService  extends ScheduledThreadPoolExecutor {
         counter = new AtomicInteger(0);
         queue = new LinkedBlockingQueue<>();
         workers.clear();
+        accepted.clear();
         for (int i = 0; i < capacity; i++) {
             JmcScheduledExecutorWorker worker = new JmcScheduledExecutorWorker(i, queue, counter);
             workers.add(worker);
@@ -304,16 +326,55 @@ public class JmcScheduledExecutorService  extends ScheduledThreadPoolExecutor {
     @Override
     public void shutdown() {
         super.shutdown();
-        close();
+        if (JmcExecutorService.needsOrder()) {
+            closeInOrder();
+        } else {
+            close();
+        }
     }
 
-    /** Marks the executor shut down and puts one marker per worker behind the waiting tasks. */
+    /**
+     * As {@link #close()}, for a strategy that needs the order. Two tasks that shut the pool down at the
+     * same time may both write; the strategy then explores the orders of the two writes.
+     */
+    private void closeInOrder() {
+        if (seesShutdown()) {
+            // Nothing is left to do, and nothing is written.
+            return;
+        }
+        JmcExecutorService.writeShutdown(this);
+        close();
+        JmcRuntime.yield();
+    }
+
+    /** Marks the executor shut down; its workers end behind the tasks it has accepted. */
     private void close() {
         if (!isShutdown.compareAndSet(false, true)) {
             return;
         }
+        // A task that was accepted when its iteration ended never comes into the queue.
+        forgetEarlierTasks();
+        if (accepted.isEmpty()) {
+            endWorkersAfterTheQueue();
+        }
+    }
+
+    /** Puts one marker per worker behind the waiting tasks. */
+    private void endWorkersAfterTheQueue() {
         for (int i = 0; i < capacity; i++) {
             queue.offer(NO_MORE_TASKS);
+        }
+    }
+
+    /**
+     * Puts an accepted task into the queue, and the markers behind it if the pool was shut down since it
+     * was accepted.
+     */
+    private void putInQueue(Runnable task) {
+        accepted.remove(task);
+        queue.offer(task);
+        if (accepted.isEmpty() && isShutdown.get()) {
+            endWorkersAfterTheQueue();
         }
     }
 
@@ -330,6 +391,12 @@ public class JmcScheduledExecutorService  extends ScheduledThreadPoolExecutor {
      */
     @Override
     public List<Runnable> shutdownNow() {
+        if (JmcExecutorService.needsOrder()) {
+            // No task waits for a worker under such a strategy.
+            super.shutdown();
+            closeInOrder();
+            return new ArrayList<>();
+        }
         List<Runnable> removed = new ArrayList<>();
         for (Runnable task : queue) {
             if (task instanceof JmcFuture && ((JmcFuture<?>) task).remove()) {
@@ -376,7 +443,18 @@ public class JmcScheduledExecutorService  extends ScheduledThreadPoolExecutor {
     /** @return whether the executor has been shut down */
     @Override
     public boolean isShutdown() {
-        return isShutdown.get();
+        return seesShutdown();
+    }
+
+    /** Whether the executor has been shut down, as the calling task sees it. */
+    private boolean seesShutdown() {
+        if (!JmcExecutorService.needsOrder()) {
+            return isShutdown.get();
+        }
+        JmcExecutorService.readShutdown(this);
+        boolean result = isShutdown.get();
+        JmcRuntime.yield();
+        return result;
     }
 
     /**
@@ -387,6 +465,13 @@ public class JmcScheduledExecutorService  extends ScheduledThreadPoolExecutor {
      */
     @Override
     public boolean isTerminated() {
+        if (JmcExecutorService.needsOrder()) {
+            return JmcExecutorService.isTerminatedInOrder(
+                    this,
+                    isShutdown.get(),
+                    awaitedIn == Generation.current()
+                            && awaitedBy.contains(JmcRuntime.currentTask()));
+        }
         boolean terminated = isShutdown.get() && counter.get() == 0 && !hasWaitingTask(queue);
         JmcRuntime.yield();
         return terminated;
@@ -404,7 +489,7 @@ public class JmcScheduledExecutorService  extends ScheduledThreadPoolExecutor {
      */
     @Override
     public boolean awaitTermination(long l, TimeUnit timeUnit) throws InterruptedException {
-        if (!isShutdown.get()) {
+        if (!seesShutdown()) {
             JmcRuntime.yield();
             return false;
         }
@@ -412,6 +497,11 @@ public class JmcScheduledExecutorService  extends ScheduledThreadPoolExecutor {
         for (Runnable task : new ArrayList<>(submitted)) {
             awaitEnd(task);
         }
+        if (awaitedIn != Generation.current()) {
+            awaitedBy.clear();
+            awaitedIn = Generation.current();
+        }
+        awaitedBy.add(JmcRuntime.currentTask());
         return true;
     }
 
@@ -421,6 +511,7 @@ public class JmcScheduledExecutorService  extends ScheduledThreadPoolExecutor {
      */
     private void forgetEarlierTasks() {
         submitted.removeIf(task -> generationOf(task) != Generation.current());
+        accepted.retainAll(submitted);
     }
 
     /**
