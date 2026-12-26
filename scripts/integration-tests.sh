@@ -1,0 +1,202 @@
+#!/usr/bin/env bash
+# Runs the tests of a module that JUnit finds, and fails if one of them fails, does not end or did not run.
+#
+#   integration-tests.sh each          one Gradle invocation per method, without the packages jmt and mpmem
+#   integration-tests.sh read-values   the packages jmt and mpmem, in one invocation of testReadValues
+#   integration-tests.sh agent         the tests of the module agent, in one invocation
+#   integration-tests.sh launcher      the classes of core that scripts/launcher-tests.txt names, one invocation per
+#                                      class
+#
+# JUnit's own discovery gives the list (task listTests); a listener notes each method that starts. Methods with
+# @Disabled are left out, and so are the classes of scripts/tests-by-hand.txt.
+#
+# The job log has one line per invocation, and the end of the output of one that failed. The rest is in
+# <module>/build/test-selection:
+#
+#   found, ran, problems   the tests to run, those that started, and what went wrong
+#   logs/                  the output of each invocation, with what the tests have printed
+#   results/               the results of JUnit for each invocation
+#
+# The files are numbered in the order of the invocations.
+#
+# PER_TEST_TIMEOUT (600 s) ends a test that hangs. TOTAL_BUDGET (10800 s) bounds the whole run of "each": no further
+# test starts after it, and the last one is cut short.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+MODE="${1:-}"
+PER_TEST_TIMEOUT="${PER_TEST_TIMEOUT:-600}"
+TOTAL_BUDGET="${TOTAL_BUDGET:-10800}"
+GRADLE=(./gradlew --no-daemon ${GRADLE_ARGS:-})
+case "$MODE" in
+  each | read-values) MODULE=integration-test ;;
+  agent) MODULE=agent ;;
+  launcher) MODULE=core ;;
+  *) echo "usage: $0 each|read-values|agent|launcher"; exit 2 ;;
+esac
+OUT=$MODULE/build/test-selection
+LIST=$MODULE/build/test-list.tsv
+READ_VALUES='^org\.mpi_sws\.jmc\.test\.(jmt|mpmem)\.'
+
+rm -rf "$OUT"
+mkdir -p "$OUT/logs" "$OUT/results"
+if ! timeout -k 30s 1800s "${GRADLE[@]}" ":$MODULE:listTests" > "$OUT/logs/000-listTests.log" 2>&1; then
+  tail -n 200 "$OUT/logs/000-listTests.log" | cut -c 1-500
+  echo "The tests could not be compiled or listed."
+  exit 1
+fi
+
+if [ "$MODULE" = integration-test ]; then
+  awk -F'\t' '$1 == "manual" { sub(/#.*/, "", $2); print $2 }' "$LIST" | sort -u > "$OUT/by-hand"
+  grep -v '^#' scripts/tests-by-hand.txt | sort -u > "$OUT/by-hand-expected"
+  if ! diff "$OUT/by-hand-expected" "$OUT/by-hand"; then
+    echo "scripts/tests-by-hand.txt (<) and the classes with tests whose names do not end in Test (>) differ."
+    exit 1
+  fi
+fi
+
+awk -F'\t' '$1 == "enabled" { print $2 }' "$LIST" | sort -u > "$OUT/enabled"
+case "$MODE" in
+  each) grep -Ev "$READ_VALUES" "$OUT/enabled" > "$OUT/found" ;;
+  read-values) grep -E "$READ_VALUES" "$OUT/enabled" > "$OUT/found" ;;
+  agent) cp "$OUT/enabled" "$OUT/found" ;;
+  launcher)
+    grep -v '^#' scripts/launcher-tests.txt | sort -u > "$OUT/classes"
+    awk 'NR == FNR { named[$1]; next } { class = $1; sub(/[$#].*/, "", class) } class in named' "$OUT/classes" "$OUT/enabled" \
+      > "$OUT/found"
+    ;;
+esac
+if [ ! -s "$OUT/found" ]; then
+  echo "No test to run."
+  exit 1
+fi
+echo "JUnit finds $(wc -l < "$LIST") test methods: $(wc -l < "$OUT/found") to run here," \
+  "$(grep -c '^disabled' "$LIST" || true) disabled, $(grep -c '^manual' "$LIST" || true) run by hand."
+
+JMC_TESTS_RUN="$PWD/$OUT/started"
+export JMC_TESTS_RUN
+: > "$JMC_TESTS_RUN"
+: > "$OUT/problems"
+problem() {
+  echo ">>> $1"
+  echo "  - $1" >> "$OUT/problems"
+}
+
+# A test that prints without end must not fill the artifacts: the first and the last 5 MB of its output stay.
+shorten() {
+  if [ "$(stat -c %s "$1")" -gt 11000000 ]; then
+    { head -c 5000000 "$1"; printf '\n----- cut -----\n'; tail -c 5000000 "$1"; } > "$1.short"
+    mv "$1.short" "$1"
+  fi
+}
+
+# keep <directory> <directory>: copies the complete results. A large one loses the output of the tests, which is in the
+# log.
+keep() {
+  local xml
+  mkdir -p "$2"
+  for xml in "$1"/TEST-*.xml; do
+    if [ -f "$xml" ] && tail -c 100 "$xml" | grep -q '</testsuite>'; then
+      if [ "$(stat -c %s "$xml")" -gt 2000000 ]; then
+        # An element with output begins on a line of its own. Its end is never part of the output: ]]> is escaped there.
+        awk '
+          /^ *<system-(out|err)><!\[CDATA\[/ { cut = 1 }
+          !cut { print }
+          /\]\]><\/system-(out|err)>/ { cut = 0 }
+        ' "$xml" > "$2/$(basename "$xml")"
+      else
+        cp "$xml" "$2/"
+      fi
+    fi
+  done
+}
+
+# invoke <name> <seconds> <task> <Gradle arguments...>: one invocation, with its log and its results.
+COUNT=0
+SHOWN=0
+invoke() {
+  COUNT=$((COUNT + 1))
+  local name="$1" limit="$2" task="$3" file start=$SECONDS rc=0
+  file=$(printf '%03d-%s' "$COUNT" "${1//[^A-Za-z0-9._-]/_}")
+  local log="$OUT/logs/$file.log" kept="$OUT/results/$file" written="$MODULE/build/test-results/$task"
+  shift 3
+  # Otherwise the results of the invocation before would stay if this one is killed.
+  rm -rf "$written"
+  timeout -k 30s "${limit}s" "${GRADLE[@]}" ":$MODULE:$task" "$@" > "$log" 2>&1 < /dev/null || rc=$?
+  shorten "$log"
+  keep "$written" "$kept"
+  if [ "$rc" = 0 ] && ls "$kept"/TEST-*.xml > /dev/null 2>&1; then
+    echo "passed ($((SECONDS - start)) s): $name"
+    return
+  fi
+  case "$rc" in
+    0) problem "no result was written: $name" ;;
+    124 | 137) problem "timeout after ${limit}s: $name" ;;
+    *) problem "failed (exit $rc): $name" ;;
+  esac
+  # A test that is killed leaves no result.
+  if [ "$rc" = 124 ] || [ "$rc" = 137 ] || ! ls "$kept"/TEST-*.xml > /dev/null 2>&1; then
+    cat > "$kept/TEST-incomplete.xml" << END
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="${name%%#*}" tests="1" skipped="0" failures="1" errors="0" time="$((SECONDS - start))">
+  <testcase name="${name#*#}" classname="${name%%#*}" time="$((SECONDS - start))">
+    <failure message="incomplete, exit code $rc after $((SECONDS - start)) s">See $log</failure>
+  </testcase>
+</testsuite>
+END
+  fi
+  # The job log has a limit: the output of the first failures only, and no long lines.
+  SHOWN=$((SHOWN + 1))
+  if [ "$SHOWN" -le 25 ]; then
+    grep ' FAILED$' "$log" | head -n 50 | cut -c 1-500 || true
+    echo "----- the last 50 lines of $log"
+    tail -n 50 "$log" | cut -c 1-500
+    echo "-----"
+  else
+    echo "      see $log"
+  fi
+}
+
+# The seconds for the next invocation, at most those left in the budget; 0 if it is used up.
+next_limit() {
+  local remaining=$((TOTAL_BUDGET - SECONDS))
+  LIMIT=$((PER_TEST_TIMEOUT < remaining ? PER_TEST_TIMEOUT : remaining))
+  [ "$LIMIT" -gt 0 ] || LIMIT=0
+}
+
+case "$MODE" in
+  read-values)
+    # By name, because the engine of JMC would run the methods with @Disabled too.
+    mapfile -t SELECTED < <(sed 's/#/./; s/^/--tests=/' "$OUT/found")
+    invoke testReadValues 1800 testReadValues "${SELECTED[@]}"
+    ;;
+  agent)
+    invoke agent 1800 test
+    ;;
+  *)
+    if [ "$MODE" = each ]; then RUNS=$OUT/found; else RUNS=$OUT/classes; fi
+    while read -r TEST <&3; do
+      next_limit
+      if [ "$LIMIT" = 0 ]; then
+        problem "not run, the budget of ${TOTAL_BUDGET}s is used up: $TEST"
+      else
+        invoke "$TEST" "$LIMIT" test --tests "${TEST/\#/.}"
+      fi
+    done 3< "$RUNS"
+    ;;
+esac
+
+sort -u "$JMC_TESTS_RUN" > "$OUT/ran"
+while read -r TEST; do
+  sed 's/.*: //' "$OUT/problems" | grep -qxF "$TEST" || problem "found by JUnit, but no test of it started: $TEST"
+done < <(comm -23 "$OUT/found" "$OUT/ran")
+while read -r TEST; do
+  problem "ran, but is not one of the tests to run here: $TEST"
+done < <(comm -13 "$OUT/found" "$OUT/ran")
+
+echo "===================== test summary (elapsed ${SECONDS}s) ====================="
+echo "Found by JUnit: $(wc -l < "$OUT/found"). Ran: $(comm -12 "$OUT/found" "$OUT/ran" | wc -l)."
+if [ -s "$OUT/problems" ]; then
+  cat "$OUT/problems"
+  exit 1
+fi
+echo "All tests passed."

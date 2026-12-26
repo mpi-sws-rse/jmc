@@ -385,6 +385,21 @@ public class JmcRuntime {
         throw HaltTaskException.blocked(currentTask());
     }
 
+    /**
+     * Whether the task that the calling thread runs is halted ({@link #isTaskHalted()}), or the scheduler
+     * is stopping all tasks, or the execution was ended for its number of events or in a deadlock.
+     */
+    public static boolean isToldToStop() {
+        if (isTaskHalted()) {
+            return true;
+        }
+        Scheduler stopping = scheduler;
+        return stopping != null
+                && (stopping.isInStopAllMode()
+                        || stopping.boundMessage() != null
+                        || strategy().endedInDeadlock());
+    }
+
     /** Forgets the records of all generations: called where no iteration is under way. */
     private static void forgetTaskFailures() {
         TASK_FAILURES.clear();
