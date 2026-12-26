@@ -1,8 +1,13 @@
 package org.mpi_sws.jmc.api.util.concurrent;
 
 import org.mpi_sws.jmc.runtime.Generation;
+import org.mpi_sws.jmc.runtime.JmcRefusal;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeUtils;
+import org.mpi_sws.jmc.strategies.SchedulingStrategy;
+import org.mpi_sws.jmc.strategies.must.MustStrategy;
+import org.mpi_sws.jmc.strategies.trust.MeasureGraphCoverageStrategy;
+import org.mpi_sws.jmc.strategies.trust.TrustStrategy;
 import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 
@@ -109,8 +114,28 @@ public class JmcReentrantLock {
                 0);
     }
 
+    /**
+     * Ends the check if the strategy is trust or must. Their graphs have no event for an attempt or a
+     * query, so they give no answer; the exception for the missing answer can be lost in a thread
+     * other than main, and the check could pass.
+     */
+    private static void refuseWithoutAnswer(String method) {
+        SchedulingStrategy strategy = JmcRuntime.strategy();
+        if (strategy instanceof MeasureGraphCoverageStrategy coverage) {
+            strategy = coverage.measured();
+        }
+        String name =
+                strategy instanceof TrustStrategy
+                        ? "trust"
+                        : strategy instanceof MustStrategy ? "must" : null;
+        if (name != null) {
+            JmcRefusal.refuse(
+                    "java.util.concurrent.locks.ReentrantLock." + method + " under " + name);
+        }
+    }
 
     public boolean tryLock() {
+        refuseWithoutAnswer("tryLock()");
         boolean result = JmcRuntimeUtils.unfairNonblockingLockAcquireEvent(
                 "org/mpi_sws/jmc/api/util/concurrent/JmcReentrantLock",
                 "token",
@@ -154,6 +179,7 @@ public class JmcReentrantLock {
     }
 
     public boolean isLocked() {
+        refuseWithoutAnswer("isLocked()");
         return JmcRuntimeUtils.isLockedEvent(
                 "org/mpi_sws/jmc/api/util/concurrent/JmcReentrantLock",
                 "token",
@@ -163,6 +189,7 @@ public class JmcReentrantLock {
     }
 
     public boolean isHeldByCurrentThread() {
+        refuseWithoutAnswer("isHeldByCurrentThread()");
         return JmcRuntimeUtils.isLockOwnerEvent(
                 "org/mpi_sws/jmc/api/util/concurrent/JmcReentrantLock",
                 "token",
