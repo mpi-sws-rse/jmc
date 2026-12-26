@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
-# Runs the tests of integration-test that JUnit finds, and fails if one of them fails, does not end or did not run.
+# Runs the tests of integration-test or agent that JUnit finds, and fails if one of them fails, does not end or did
+# not run.
 #
 #   integration-tests.sh each          one Gradle invocation per method, without the packages jmt and mpmem
 #   integration-tests.sh read-values   the packages jmt and mpmem, in one invocation of testReadValues
+#   integration-tests.sh agent         the tests of the module agent, in one invocation
 #
 # JUnit's own discovery gives the list (task listTests); a listener notes each method that starts. Methods with
 # @Disabled are left out, and so are the classes of scripts/tests-by-hand.txt.
@@ -15,16 +17,19 @@ MODE="${1:-}"
 PER_TEST_TIMEOUT="${PER_TEST_TIMEOUT:-600}"
 TOTAL_BUDGET="${TOTAL_BUDGET:-10800}"
 GRADLE=(./gradlew --no-daemon ${GRADLE_ARGS:-})
-OUT=integration-test/build/test-selection
-LIST=integration-test/build/test-list.tsv
+MODULE=integration-test
+[ "$MODE" != agent ] || MODULE=agent
+OUT=$MODULE/build/test-selection
+LIST=$MODULE/build/test-list.tsv
 READ_VALUES='^org\.mpi_sws\.jmc\.test\.(jmt|mpmem)\.'
 
-timeout -k 30s 1800s "${GRADLE[@]}" :integration-test:listTests
+timeout -k 30s 1800s "${GRADLE[@]}" ":$MODULE:listTests"
 rm -rf "$OUT"
 mkdir -p "$OUT"
 
 awk -F'\t' '$1 == "manual" { sub(/#.*/, "", $2); print $2 }' "$LIST" | sort -u > "$OUT/by-hand"
-grep -v '^#' scripts/tests-by-hand.txt | sort -u > "$OUT/by-hand-expected"
+: > "$OUT/by-hand-expected"
+[ "$MODULE" = agent ] || grep -v '^#' scripts/tests-by-hand.txt | sort -u > "$OUT/by-hand-expected"
 if ! diff "$OUT/by-hand-expected" "$OUT/by-hand"; then
   echo "scripts/tests-by-hand.txt (<) and the classes with tests whose names do not end in Test (>) differ."
   exit 1
@@ -33,7 +38,8 @@ fi
 case "$MODE" in
   each) awk -F'\t' '$1 == "enabled" { print $2 }' "$LIST" | grep -Ev "$READ_VALUES" | sort -u > "$OUT/found" ;;
   read-values) awk -F'\t' '$1 == "enabled" { print $2 }' "$LIST" | grep -E "$READ_VALUES" | sort -u > "$OUT/found" ;;
-  *) echo "usage: $0 each|read-values"; exit 2 ;;
+  agent) awk -F'\t' '$1 == "enabled" { print $2 }' "$LIST" | sort -u > "$OUT/found" ;;
+  *) echo "usage: $0 each|read-values|agent"; exit 2 ;;
 esac
 echo "JUnit finds $(wc -l < "$LIST") test methods: $(wc -l < "$OUT/found") to run here," \
   "$(grep -c '^disabled' "$LIST" || true) disabled, $(grep -c '^manual' "$LIST" || true) run by hand."
@@ -51,6 +57,8 @@ if [ "$MODE" = read-values ]; then
   # By name, because the engine of JMC would run the methods with @Disabled too.
   mapfile -t SELECTED < <(sed 's/#/./; s/^/--tests=/' "$OUT/found")
   timeout -k 30s 1800s "${GRADLE[@]}" :integration-test:testReadValues "${SELECTED[@]}" || problem "testReadValues ended with exit code $?"
+elif [ "$MODE" = agent ]; then
+  timeout -k 30s 1800s "${GRADLE[@]}" :agent:test || problem ":agent:test ended with exit code $?"
 else
   while read -r TEST <&3; do
     remaining=$((TOTAL_BUDGET - SECONDS))
