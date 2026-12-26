@@ -97,7 +97,11 @@ class EventSequenceTest {
         dump("MpThread", mp);
         dump("JmcThread", jt);
         assertTrue(mp.thrown() != null, "MpThread: the run fails");
-        assertEquals(null, jt.thrown(), "JmcThread: the failure is swallowed and the run completes (F1)");
+        assertTrue(jt.thrown() != null, "JmcThread: the run fails");
+        assertEquals("Task 3 failed in iteration 0: java.lang.AssertionError: t2 fails",
+                jt.thrown().getMessage(), "JmcThread: the failure of t2 is the error");
+        assertTrue(jt.log().contains("it=0 FINISH_EVENT task=1"),
+                "JmcThread: main goes on to its end before the run fails");
         assertTrue(mp.log().stream().noneMatch(l -> l.contains("HALT_EVENT")), "MpThread emits no HALT_EVENT");
         List<String> halts = jt.log().stream().filter(l -> l.contains("HALT_EVENT")).toList();
         System.out.println("JmcThread HALT events: " + halts);

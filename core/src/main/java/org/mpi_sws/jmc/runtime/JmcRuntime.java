@@ -16,6 +16,7 @@ import org.mpi_sws.jmc.strategies.ReplayableSchedulingStrategy;
 import org.mpi_sws.jmc.strategies.SchedulingStrategy;
 import org.mpi_sws.jmc.strategies.tracker.TrackExecutors;
 
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 
@@ -73,6 +74,7 @@ public class JmcRuntime {
     public static void setup(JmcRuntimeConfiguration config) {
         LOGGER.debug("Setting up!");
         Generation.takeExpiredWaits();
+        forgetTaskFailures();
         JmcRuntime.config = config;
         scheduler =
                 new Scheduler(
@@ -96,6 +98,7 @@ public class JmcRuntime {
     public static void setupReplay(JmcRuntimeConfiguration config) throws JmcCheckerException {
         LOGGER.debug("Setting up for replay!");
         Generation.takeExpiredWaits();
+        forgetTaskFailures();
         JmcRuntime.config = config;
         SchedulingStrategy strategy = config.getStrategy();
         if (!(strategy instanceof ReplayableSchedulingStrategy)) {
@@ -124,6 +127,7 @@ public class JmcRuntime {
      */
     public static void tearDown(JmcModelCheckerReport report) {
         Generation.advance();
+        forgetTaskFailures();
         LOGGER.debug("Tearing down!");
         taskManager.reset();
         Generation.awaitDeliveries();
@@ -245,6 +249,7 @@ public class JmcRuntime {
         RegionProfiler.enter(RegionProfiler.Region.RESET_ADVANCE);
         try {
             Generation.advance();
+            forgetTaskFailures();
             Generation.awaitDeliveries();
             scheduler.awaitStep(Generation.deliveryWaitMillis());
         } finally {
@@ -269,6 +274,225 @@ public class JmcRuntime {
         } finally {
             RegionProfiler.exit(RegionProfiler.Region.RESET_SYNC);
         }
+    }
+
+    /**
+     * What ended the body of a task other than main and fails the check: an {@link Error} that
+     * the program did not catch, an operation that the strategy refused, or an error of the
+     * strategy while it handled an event of the task.
+     *
+     * @param taskId the task whose body threw
+     * @param error what it threw; for a refused operation the {@link
+     *     JmcUnsupportedEventException} itself, not the halt that carried it
+     * @param text the text of {@code error} ({@link #textOf})
+     */
+    public record TaskFailure(Long taskId, Throwable error, String text) {}
+
+    /** Stands in {@link #TASK_FAILURES} for an iteration whose record was read without one. */
+    private static final TaskFailure NO_FAILURE = new TaskFailure(0L, null, "");
+
+    /**
+     * The first failure of a task per generation. A thread writes under the generation of its
+     * own work only, so a thread left over from an earlier iteration cannot write into the
+     * current one; the checker reads, and thereby closes, the entry of the current generation.
+     */
+    private static final ConcurrentHashMap<Long, TaskFailure> TASK_FAILURES =
+            new ConcurrentHashMap<>();
+
+    /**
+     * The generation in which the calling thread's task was told to stop ({@link #noteStop()}):
+     * its wait for a turn ended with a halt, its event was answered with a halt of the task or
+     * with the request to execute the iteration again, or an assumption that does not hold
+     * halted it. Unset if it was not told so.
+     */
+    private static final ThreadLocal<Long> TOLD_TO_STOP = new ThreadLocal<>();
+
+    /**
+     * Notes that the calling thread's task is told to stop: what it throws from now on in this
+     * iteration, from a {@code finally} block for example, is no failure of the check ({@link
+     * #taskFailed}). Called by the runtime, and by an operation of the API that ends the
+     * calling task with a halt of its own.
+     */
+    public static void noteStop() {
+        TOLD_TO_STOP.set(Generation.ofCallingThread());
+    }
+
+    /** Forgets the records of all generations: called where no iteration is under way. */
+    private static void forgetTaskFailures() {
+        TASK_FAILURES.clear();
+    }
+
+    /**
+     * The classes whose message {@link #textOf} gives: classes of the Java platform that take
+     * {@code getMessage} from {@link Throwable} unchanged, and the runtime's own refusal and
+     * halt, whose message names what was refused or what failed.
+     */
+    private static final Class<?>[] CLASSES_WITH_TEXT = {
+        AssertionError.class,
+        Error.class,
+        Exception.class,
+        RuntimeException.class,
+        IllegalStateException.class,
+        IllegalArgumentException.class,
+        UnsupportedOperationException.class,
+        StackOverflowError.class,
+        OutOfMemoryError.class,
+        NoClassDefFoundError.class,
+        NoSuchMethodError.class,
+        NoSuchFieldError.class,
+        ExceptionInInitializerError.class,
+        IncompatibleClassChangeError.class,
+        AbstractMethodError.class,
+        IllegalAccessError.class,
+        UnsatisfiedLinkError.class,
+        VerifyError.class,
+        ClassCastException.class,
+        ArithmeticException.class,
+        IndexOutOfBoundsException.class,
+        ArrayIndexOutOfBoundsException.class,
+        ArrayStoreException.class,
+        NegativeArraySizeException.class,
+        IllegalMonitorStateException.class,
+        InterruptedException.class,
+        JmcUnsupportedEventException.class,
+        HaltExecutionException.class,
+    };
+
+    /**
+     * A text for a throwable that runs no code of the program: the name of its class, and its
+     * message if its class is exactly one of a fixed list ({@link #CLASSES_WITH_TEXT}: {@link
+     * AssertionError}, {@link Error} and other classes of the Java platform that take {@code
+     * getMessage} from {@link Throwable} unchanged, and the runtime's {@link
+     * JmcUnsupportedEventException} and {@link HaltExecutionException}). A throwable of any
+     * other class, every class of the program and every subclass of a listed one, is named
+     * by its class alone: its method may wait
+     * for another task or for a monitor, or never return. Nothing is asked of the class
+     * beyond its identity and its name, so no class loader and no security manager of the
+     * program is called either.
+     *
+     * <p>So a throwable of a class that is not listed, the failed assertion of a testing
+     * library or a platform exception outside the list, is reported without its message. The
+     * error object itself still has it: a check passes it on as the cause of its exception; a
+     * replay does not.
+     *
+     * @param error the throwable
+     * @return its text; never {@code null}
+     */
+    public static String textOf(Throwable error) {
+        if (error == null) {
+            return "null";
+        }
+        Class<?> type = error.getClass();
+        String name = type.getName();
+        for (Class<?> listed : CLASSES_WITH_TEXT) {
+            if (type == listed) {
+                String message = error.getMessage();
+                return message == null ? name : name + ": " + message;
+            }
+        }
+        return name;
+    }
+
+    /**
+     * Tells the runtime that the body of a thread or task other than main ended with {@code
+     * error}, and records it if it is a failure of the check. The checker fails the check with
+     * the record when the iteration ends; the other tasks are not stopped.
+     *
+     * <p>What is a failure of the check is decided here alone, so a caller passes whatever
+     * ended the body:
+     *
+     * <ul>
+     *   <li>nothing is one if the runtime had told the task to stop before ({@link
+     *       #noteStop()}), or while the scheduler is stopping all tasks: what a task throws on
+     *       its way out, from a {@code finally} block for example, is not a behaviour of the
+     *       program;
+     *   <li>an {@link Error} (a failed assertion, a linkage error) is one, wherever the program
+     *       threw it, unless it is a {@link ThreadExit};
+     *   <li>an operation that the strategy refused ({@link JmcUnsupportedEventException}) is
+     *       one, also when it arrives as the cause of the halt below: the refusal itself is
+     *       recorded;
+     *   <li>a halt of the execution of type {@link HaltExecutionException.Type#PROGRAM_ERROR}
+     *       is one: the strategy or the runtime failed on an event of this task. An exception
+     *       that a strategy throws while it handles an event arrives as such a halt. An {@code
+     *       Error} thrown there arrives unchanged and counts as an error of the program: a
+     *       strategy may evaluate code of the program, a guard of a receive for example, while
+     *       it handles an event;
+     *   <li>any other throwable is none: an exception ends its thread or task as in Java, also
+     *       when an {@code Error} or a refusal is its cause, and so do the other halts of the
+     *       runtime.
+     * </ul>
+     *
+     * <p>A halt is recognised by its exact class: a subclass of a halt class is an exception
+     * like any other. So only the class of {@code error}, and the type and the cause of the
+     * runtime's own halt as given at its construction, are looked at: no method that the
+     * program can override is called and no monitor of a throwable is taken, and this method
+     * returns whatever the throwable is. The first failure of an iteration is
+     * the one kept, under the generation of the calling thread's work: a thread left over from
+     * an earlier iteration records nothing for the current one. Nothing is recorded once the
+     * checker has read the record of the iteration ({@link #taskFailure()}). Never throws.
+     *
+     * @param taskId the failing task
+     * @param error what its body threw
+     * @return a text for {@code error} that runs no code of the program ({@link #textOf})
+     */
+    public static String taskFailed(Long taskId, Throwable error) {
+        String text;
+        try {
+            text = textOf(error);
+        } catch (Throwable unexpected) {
+            // The failure is still classified and recorded below, under this text.
+            text = "unreadable";
+        }
+        try {
+            long generation = Generation.ofCallingThread();
+            Long stopped = TOLD_TO_STOP.get();
+            if (error == null || (stopped != null && stopped == generation)) {
+                return text;
+            }
+            Scheduler stopping = scheduler;
+            if (stopping != null && stopping.isInStopAllMode()) {
+                return text;
+            }
+            Throwable failure = null;
+            if (error instanceof Error) {
+                failure = error instanceof ThreadExit ? null : error;
+            } else if (error instanceof JmcUnsupportedEventException) {
+                failure = error;
+            } else if (error.getClass() == HaltExecutionException.class) {
+                HaltExecutionException halt = (HaltExecutionException) error;
+                if (halt.getType() == HaltExecutionException.Type.PROGRAM_ERROR) {
+                    // Of the runtime's own class: its cause is what a strategy threw.
+                    Throwable cause = halt.givenCause();
+                    failure = cause instanceof JmcUnsupportedEventException ? cause : halt;
+                }
+            }
+            if (failure != null) {
+                String recorded = text;
+                if (failure != error) {
+                    try {
+                        recorded = textOf(failure);
+                    } catch (Throwable unexpected) {
+                        recorded = "unreadable";
+                    }
+                }
+                TASK_FAILURES.putIfAbsent(generation, new TaskFailure(taskId, failure, recorded));
+            }
+        } catch (Throwable unexpected) {
+            // the caller is ending a task; it must not get another throwable from here
+        }
+        return text;
+    }
+
+    /**
+     * The failure of a task recorded in the current iteration. The first call for an iteration
+     * closes its record: a failure that a task meets later in that iteration is not recorded,
+     * and every call for the iteration returns the same answer.
+     *
+     * @return the record, or {@code null} if no task failed
+     */
+    public static TaskFailure taskFailure() {
+        TaskFailure failed = TASK_FAILURES.putIfAbsent(Generation.current(), NO_FAILURE);
+        return failed == null || failed == NO_FAILURE ? null : failed;
     }
 
     /**
@@ -351,7 +575,11 @@ public class JmcRuntime {
     public static <T> T wait(Long taskId) {
         try {
             return taskManager.wait(taskId);
+        } catch (HaltTaskException e) {
+            noteStop();
+            throw e;
         } catch (HaltExecutionException e) {
+            noteStop();
             if (e.isReexecutionNeeded()) {
                 LOGGER.debug("Re-execution needed, throwing HaltExecutionException");
                 throw HaltExecutionException.reexecutionNeeded();
@@ -360,10 +588,16 @@ public class JmcRuntime {
                 Throwable cause = e.getCause();
                 throw HaltExecutionException.error(cause.getMessage());
             }
-        } catch (ExecutionException | InterruptedException e) {
+        } catch (ExecutionException e) {
+            noteStop();
             LOGGER.error("Failed to wait for task: {}", taskId);
             Throwable cause = e.getCause();
             throw HaltExecutionException.error(cause.getMessage());
+        } catch (InterruptedException e) {
+            // Not a stop by the runtime: the thread was interrupted from outside while it
+            // waited for its turn, and the runtime no longer controls when it runs.
+            LOGGER.error("Interrupted while waiting for task: {}", taskId);
+            throw HaltExecutionException.error("Interrupted while waiting for its turn", e);
         }
     }
 
@@ -443,15 +677,37 @@ public class JmcRuntime {
             scheduler.updateEvent(event);
         } catch (HaltTaskException e) {
             LOGGER.error("Failed to update event: {}", event);
+            if (e.getClass() != HaltTaskException.class) {
+                // A subclass is an exception of the strategy like any other, not a stop.
+                throw HaltExecutionException.error(
+                        "The strategy threw " + e.getClass().getName(), e);
+            }
+            noteStop();
             taskManager.terminate(event.getTaskId());
             throw e;
         } catch (HaltExecutionException e) {
+            if (e.getClass() != HaltExecutionException.class) {
+                throw HaltExecutionException.error(
+                        "The strategy threw " + e.getClass().getName(), e);
+            }
             if (e.isReexecutionNeeded()) {
+                noteStop();
                 throw HaltExecutionException.reexecutionNeeded();
             }
             throw e;
         } catch (Exception e) {
             LOGGER.error("Failed to update event: {}", event, e);
+            if (e.getClass() == RuntimeException.class) {
+                // A strategy may pass a halt on wrapped: it is a stop all the same.
+                Throwable wrapped = e.getCause();
+                if (wrapped != null
+                        && (wrapped.getClass() == HaltTaskException.class
+                                || (wrapped.getClass() == HaltExecutionException.class
+                                        && ((HaltExecutionException) wrapped)
+                                                .isReexecutionNeeded()))) {
+                    noteStop();
+                }
+            }
             throw HaltExecutionException.error(e.getMessage(), e);
         }
     }
