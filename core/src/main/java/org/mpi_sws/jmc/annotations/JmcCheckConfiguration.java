@@ -150,10 +150,13 @@ public @interface JmcCheckConfiguration {
      *       execution. The events of a thread that is being stopped are not counted, so a {@code
      *       finally} block that never ends still keeps the check from ending.
      *   <li>If a thread other than main fails before the bound is passed, the check reports that
-     *       failure and not the bound; what a thread throws after the execution was ended for
-     *       the bound is not reported. A strategy that takes a failed assertion over to report
-     *       it later (jmt) does not get to report it when the bound ends the checking: the
-     *       bound is reported then. The check fails in either case.
+     *       failure and not the bound (an exception, other than an error, of a task of a pool
+     *       or of a future goes into its future and is no such failure; a stage of a {@code
+     *       CompletableFuture} keeps an error in its future as well); what a thread throws
+     *       after the execution was ended for the bound is not reported. A strategy that takes
+     *       a failed assertion over to report it later (jmt) does not get to report it when
+     *       the bound ends the checking: the bound is reported then. The check fails in either
+     *       case.
      * </ul>
      *
      * @return the bound
