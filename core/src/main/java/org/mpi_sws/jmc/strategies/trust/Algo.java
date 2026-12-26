@@ -74,10 +74,14 @@ public class Algo {
      */
     private final IncrementalSolver solver;
 
+    /** The seed of the first concrete values of symbolic variables. */
+    private final long seed;
+
     /**
      * Creates a Trust algorithm instance with the concolic extension and tree logger disabled.
      */
     public Algo() {
+        this.seed = 0L;
         this.guidingTaskSchedule = null;
         this.isGuiding = false;
         this.executionGraph = new ExecutionGraph();
@@ -98,8 +102,10 @@ public class Algo {
      * @param hasTreeLogger whether to record the exploration tree.
      * @param solverType the solver name (e.g. {@code "z3"}), or {@code "off"} to disable symbolic
      *     reasoning.
+     * @param seed the seed of the first concrete values of symbolic variables.
      */
-    public Algo(boolean hasTreeLogger, String solverType) {
+    public Algo(boolean hasTreeLogger, String solverType, long seed) {
+        this.seed = seed;
         this.guidingTaskSchedule = null;
         this.isGuiding = false;
         this.executionGraph = new ExecutionGraph();
@@ -577,6 +583,9 @@ public class Algo {
             LOGGER.debug("Initializing iteration");
             // The checker has emptied the solver, which all checks of the JVM share.
             SolverUtil.useSolver(solver);
+            if (solver != null) {
+                solver.seedStartingValues(seed);
+            }
             return;
         }
 

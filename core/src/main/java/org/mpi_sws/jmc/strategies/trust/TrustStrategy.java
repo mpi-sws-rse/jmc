@@ -132,7 +132,7 @@ public class TrustStrategy extends TrackActiveTasksStrategy
             Long randomSeed, SchedulingPolicy policy, boolean debug, String reportPath) {
         super(List.of(new TrackTasks()));
         this.random = new Random(randomSeed);
-        this.algoInstance = new Algo(false, "off");
+        this.algoInstance = new Algo(false, "off", randomSeed);
         this.policy = policy;
         this.debug = debug;
         this.reportPath = reportPath;
@@ -143,7 +143,8 @@ public class TrustStrategy extends TrackActiveTasksStrategy
      * As {@link #TrustStrategy(Long, SchedulingPolicy, boolean, String)}, additionally selecting the
      * SMT solver that enables the concolic (ConDpor) extension.
      *
-     * @param randomSeed seed for the {@code RANDOM} fallback policy.
+     * @param randomSeed seed for the {@code RANDOM} fallback policy and, with a solver, for the
+     *     first concrete values of symbolic variables.
      * @param policy the fallback scheduling policy.
      * @param debug whether to emit debug artifacts.
      * @param reportPath directory for replay traces and debug output.
@@ -153,7 +154,7 @@ public class TrustStrategy extends TrackActiveTasksStrategy
             Long randomSeed, SchedulingPolicy policy, boolean debug, String reportPath, String solver) {
         super(List.of(new TrackTasks()));
         this.random = new Random(randomSeed);
-        this.algoInstance = new Algo(false, solver);
+        this.algoInstance = new Algo(false, solver, randomSeed);
         this.policy = policy;
         this.debug = debug;
         this.reportPath = reportPath;
@@ -164,7 +165,8 @@ public class TrustStrategy extends TrackActiveTasksStrategy
      * As {@link #TrustStrategy(Long, SchedulingPolicy, boolean, String, String)}, additionally
      * enabling the exploration-tree logger.
      *
-     * @param randomSeed seed for the {@code RANDOM} fallback policy.
+     * @param randomSeed seed for the {@code RANDOM} fallback policy and, with a solver, for the
+     *     first concrete values of symbolic variables.
      * @param policy the fallback scheduling policy.
      * @param debug whether to emit debug artifacts.
      * @param reportPath directory for replay traces and debug output.
@@ -175,7 +177,7 @@ public class TrustStrategy extends TrackActiveTasksStrategy
             Long randomSeed, SchedulingPolicy policy, boolean debug, String reportPath, boolean hasTreeLogger, String solver) {
         super(List.of(new TrackTasks()));
         this.random = new Random(randomSeed);
-        this.algoInstance = new Algo(hasTreeLogger, solver);
+        this.algoInstance = new Algo(hasTreeLogger, solver, randomSeed);
         this.policy = policy;
         this.debug = debug;
         this.reportPath = reportPath;
