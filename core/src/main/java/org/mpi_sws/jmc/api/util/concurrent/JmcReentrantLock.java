@@ -24,6 +24,18 @@ public class JmcReentrantLock {
     /** The monitor object this lock stands in for (for {@code synchronized} blocks), or {@code null} when it is a standalone lock. */
     private final Object lockObj;
 
+    /** Who holds the lock, or {@code null}. Only the thread that has control reads and writes it. */
+    private Hold hold;
+
+    /**
+     * A thread that holds a lock. Not a task: one worker of a pool runs several, and keeps its locks.
+     *
+     * @param generation the execution: a lock can outlive the one in which it was taken
+     * @param thread the thread
+     * @param times how many more times it has taken the lock than released it
+     */
+    private record Hold(long generation, Thread thread, int times) {}
+
     /**
      * Creates a standalone lock (the replacement for {@code new ReentrantLock()}). Reports the initial
      * write of {@code token} and yields.
@@ -47,6 +59,14 @@ public class JmcReentrantLock {
     }
 
     /**
+     * The name of the lock in its events. The events of a monitor and of the fields of its object
+     * carry the same instance, so a monitor has a name that no field can have.
+     */
+    private String name() {
+        return lockObj == null ? "token" : "[monitor]";
+    }
+
+    /**
      * Returns the object used as the lock identity: the wrapped monitor object if any, otherwise this
      * lock. This is the value reported as the lock {@code instance} in lock events.
      *
@@ -63,14 +83,33 @@ public class JmcReentrantLock {
      * this task may proceed or must block), then marks the lock held and reports a {@code
      * LOCK_ACQUIRED_EVENT}. No real JVM lock is taken — ownership and blocking are managed by the
      * runtime, which is what lets the scheduler serialize contended locks.
+     *
+     * <p>If the task holds the lock already, it only takes it once more: nobody else can see that, so
+     * nothing is reported.
      */
     public void lock() {
-        JmcRuntimeUtils.fairBlockingLockAcquireEvent(
-                "org/mpi_sws/jmc/api/util/concurrent/JmcReentrantLock",
-                "token",
-                token,
-                "I",
-                getInstance());
+        acquire();
+    }
+
+    /** What {@link #lock} does. A subclass can override that one, and not what the other methods do. */
+    private void acquire() {
+        if (isHeldByCaller()) {
+            hold = new Hold(hold.generation(), hold.thread(), hold.times() + 1);
+            JmcRuntime.countStep();
+            return;
+        }
+        try {
+            JmcRuntimeUtils.fairBlockingLockAcquireEvent(
+                    "org/mpi_sws/jmc/api/util/concurrent/JmcReentrantLock",
+                    name(),
+                    token,
+                    "I",
+                    getInstance());
+        } catch (Throwable t) {
+            // Also for an interrupt: in Java it does not end this wait.
+            JmcRuntime.noteCutShort(t);
+            throw t;
+        }
 
         token = 1;
         // Removing call to an actual reentrant lock
@@ -83,32 +122,48 @@ public class JmcReentrantLock {
         JmcRuntimeUtils.lockAcquiredEventWithoutYield(
                 getInstance(),
                 "org/mpi_sws/jmc/api/util/concurrent/JmcReentrantLock",
-                "token",
+                name(),
                 token,
                 "I",
                 1);
+        taken();
     }
 
     /**
      * Releases the lock (replacement for {@code ReentrantLock.unlock()}). Marks the lock free and
      * reports a {@code LOCK_RELEASE_EVENT}, which makes {@code TrackLocks} re-activate any tasks
-     * waiting on it.
+     * waiting on it. If the task has taken the lock several times, only its last release does that.
      *
      * <p>On a thread of an earlier iteration or check (see {@link Generation}) it only marks the lock
      * free and returns, so that the instrumented {@code synchronized} handlers and {@code finally}
-     * blocks of that thread rethrow its exit instead of failing again. If a current thread holds the
-     * same lock object at that moment, its next {@code lock()} of the object sees the lock free.
+     * blocks of that thread rethrow its exit instead of failing again.
+     *
+     * <p>If the thread does not hold the lock and JMC has ended an operation of the thread, such as
+     * the {@link #lock} before, that is thrown again: in Java the thread would hold the lock.
+     *
+     * @throws IllegalMonitorStateException if the thread does not hold the lock
      */
     public void unlock() {
-        token = 0;
         if (Generation.isLeftover()) {
+            token = 0;
             return;
         }
+        if (!isHeldByCaller()) {
+            JmcRuntime.countStep();
+            JmcRuntime.rethrowIfCutShort();
+            throw new IllegalMonitorStateException();
+        }
+        if (hold.times() > 1) {
+            hold = new Hold(hold.generation(), hold.thread(), hold.times() - 1);
+            return;
+        }
+        hold = null;
+        token = 0;
 
         JmcRuntimeUtils.lockReleaseEvent(
                 getInstance(),
                 "org/mpi_sws/jmc/api/util/concurrent/JmcReentrantLock",
-                "token",
+                name(),
                 token,
                 "I",
                 0);
@@ -151,9 +206,13 @@ public class JmcReentrantLock {
      */
     public boolean tryLock() {
         refuseWithoutAnswer("tryLock()");
+        if (isHeldByCaller()) {
+            acquire();
+            return true;
+        }
         boolean result = JmcRuntimeUtils.unfairNonblockingLockAcquireEvent(
                 "org/mpi_sws/jmc/api/util/concurrent/JmcReentrantLock",
-                "token",
+                name(),
                 token,
                 "I",
                 getInstance());
@@ -162,20 +221,25 @@ public class JmcReentrantLock {
             JmcRuntimeUtils.lockAcquiredEventWithoutYield(
                     getInstance(),
                     "org/mpi_sws/jmc/api/util/concurrent/JmcReentrantLock",
-                    "token",
+                    name(),
                     token,
                     "I",
                     1);
+            taken();
             return true;
         }
         return false;
     }
 
     public boolean tryLock(long timeout, TimeUnit unit) throws InterruptedException {
+        if (isHeldByCaller()) {
+            acquire();
+            return true;
+        }
         // We simply ignore the timeout
         boolean res = JmcRuntimeUtils.fairNonblockingLockAcquireEvent(
                 "org/mpi_sws/jmc/api/util/concurrent/JmcReentrantLock",
-                "token",
+                name(),
                 token,
                 "I",
                 getInstance());
@@ -184,13 +248,57 @@ public class JmcReentrantLock {
             JmcRuntimeUtils.lockAcquiredEventWithoutYield(
                     getInstance(),
                     "org/mpi_sws/jmc/api/util/concurrent/JmcReentrantLock",
-                    "token",
+                    name(),
                     token,
                     "I",
                     1);
+            taken();
             return true;
         }
         return false;
+    }
+
+    private void taken() {
+        hold = new Hold(Generation.current(), Thread.currentThread(), 1);
+    }
+
+    /**
+     * Whether the calling thread holds the lock. Asks no strategy and is no event: whether a thread holds
+     * a lock itself does not depend on the others.
+     *
+     * @return {@code true} if it does
+     */
+    public boolean isHeldByCaller() {
+        // First: it ends a thread that is left over from an earlier execution.
+        Generation.exitIfLeftover();
+        return hold != null
+                && hold.thread() == Thread.currentThread()
+                && hold.generation() == Generation.current();
+    }
+
+    /**
+     * Gives the lock up for {@code Object.wait}, however many times it was taken. The caller reports
+     * the event.
+     *
+     * @return the state for {@link #returnAfterWait}
+     */
+    public Object leaveForWait() {
+        Hold left = hold;
+        hold = null;
+        return left;
+    }
+
+    /**
+     * Gives the task back what it has given up for {@code Object.wait}. Also called when the wait
+     * ends by an exception: in Java the task holds the monitor again then too.
+     *
+     * @param left what {@link #leaveForWait} gave
+     */
+    public void returnAfterWait(Object left) {
+        Hold before = (Hold) left;
+        if (hold == null || hold.thread() == before.thread()) {
+            hold = before;
+        }
     }
 
     /**
@@ -207,7 +315,7 @@ public class JmcReentrantLock {
         refuseWithoutAnswer("isLocked()");
         return JmcRuntimeUtils.isLockedEvent(
                 "org/mpi_sws/jmc/api/util/concurrent/JmcReentrantLock",
-                "token",
+                name(),
                 token,
                 "I",
                 getInstance());
@@ -225,11 +333,7 @@ public class JmcReentrantLock {
      */
     public boolean isHeldByCurrentThread() {
         refuseWithoutAnswer("isHeldByCurrentThread()");
-        return JmcRuntimeUtils.isLockOwnerEvent(
-                "org/mpi_sws/jmc/api/util/concurrent/JmcReentrantLock",
-                "token",
-                token,
-                "I",
-                getInstance());
+        JmcRuntime.countStep();
+        return isHeldByCaller();
     }
 }

@@ -301,7 +301,7 @@ class LeftoverThreadTest {
     @Timeout(120)
     void syncMethodLockOfAClassEnds() {
         Scenario s = new Scenario();
-        s.action = () -> JmcRuntimeUtils.syncMethodLock("org.mpi_sws.jmc.runtime.LeftoverThreadTest");
+        s.action = () -> JmcRuntimeUtils.syncMethodLock(LeftoverThreadTest.class);
         s.run();
         assertRec(s, "woken LeftoverThreadExit", "action LeftoverThreadExit");
     }
@@ -310,7 +310,7 @@ class LeftoverThreadTest {
     @Timeout(120)
     void syncMethodUnlockOfAClassReturns() {
         Scenario s = new Scenario();
-        s.action = () -> JmcRuntimeUtils.syncMethodUnLock("org.mpi_sws.jmc.runtime.LeftoverThreadTest");
+        s.action = () -> JmcRuntimeUtils.syncMethodUnLock(LeftoverThreadTest.class);
         s.run();
         assertRec(s, "woken LeftoverThreadExit", "action returned");
     }
@@ -328,6 +328,28 @@ class LeftoverThreadTest {
         s.run();
         assertRec(s, "woken LeftoverThreadExit", "action LeftoverThreadExit");
         assertEquals(before.get(), after.get(), "locks in the store");
+    }
+
+    @Test
+    @Timeout(120)
+    void askingForTheHolderOfALockEnds() {
+        Scenario s = new Scenario();
+        AtomicReference<JmcReentrantLock> lock = new AtomicReference<>();
+        s.prepare = () -> lock.set(new JmcReentrantLock());
+        s.action = () -> lock.get().isHeldByCurrentThread();
+        s.run();
+        assertRec(s, "woken LeftoverThreadExit", "action LeftoverThreadExit");
+        assertNoEventOfTheThreadInIteration1(s);
+    }
+
+    /** A step that is no event is not counted for the execution under way. */
+    @Test
+    @Timeout(120)
+    void countingAStepEnds() {
+        Scenario s = new Scenario();
+        s.action = JmcRuntime::countStep;
+        s.run();
+        assertRec(s, "woken LeftoverThreadExit", "action LeftoverThreadExit");
     }
 
     @Test

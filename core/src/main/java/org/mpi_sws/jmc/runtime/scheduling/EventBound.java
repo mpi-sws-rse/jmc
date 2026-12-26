@@ -71,19 +71,38 @@ final class EventBound {
             return;
         }
         // An event of no task is counted under 0, which is no task's id.
-        int task = event.getTaskId() == null ? 0 : Math.toIntExact(event.getTaskId());
+        count(event.getTaskId() == null ? 0 : Math.toIntExact(event.getTaskId()), event.getType());
+    }
+
+    /**
+     * Counts a step of a task that is no event, as if it was one. A loop of such steps has no end
+     * otherwise.
+     *
+     * @param task the id of the task
+     * @return whether the bound is passed; the task then has to yield, which ends the execution
+     * @throws Exit as {@link #count(JmcRuntimeEvent)}
+     */
+    synchronized boolean countStep(long task) {
+        if (max <= 0) {
+            return false;
+        }
+        count(Math.toIntExact(task), null);
+        return passed();
+    }
+
+    private void count(int task, JmcRuntimeEvent.Type type) {
         if (task >= eventsOfTask.length) {
             int length = Math.max(task + 1, 2 * eventsOfTask.length);
             eventsOfTask = Arrays.copyOf(eventsOfTask, length);
             threadOfTask = Arrays.copyOf(threadOfTask, length);
         }
         eventsOfTask[task]++;
-        if (event.getType() == JmcRuntimeEvent.Type.START_EVENT) {
+        if (type == JmcRuntimeEvent.Type.START_EVENT) {
             threadOfTask[task] = Thread.currentThread();
         }
         if (++events <= max
-                || event.getType() == JmcRuntimeEvent.Type.FINISH_EVENT
-                || event.getType() == JmcRuntimeEvent.Type.HALT_EVENT) {
+                || type == JmcRuntimeEvent.Type.FINISH_EVENT
+                || type == JmcRuntimeEvent.Type.HALT_EVENT) {
             return;
         }
         if (message == null) {

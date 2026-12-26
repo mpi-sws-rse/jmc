@@ -354,6 +354,54 @@ public class JmcRuntime {
      */
     public static void taskBegins() {
         TOLD_TO_STOP.remove();
+        CUT_SHORT.remove();
+    }
+
+    /** By what JMC has ended an operation of a thread, and the generation of that. */
+    private record CutShort(long generation, Throwable reason) {}
+
+    /**
+     * Set if an event, a wait for a turn or an acquire of a lock of the calling thread has ended by a
+     * throwable. A wait that was interrupted is not noted here, unless it was for a lock: the program
+     * can handle that.
+     */
+    private static final ThreadLocal<CutShort> CUT_SHORT = new ThreadLocal<>();
+
+    /** Notes that an operation of the calling thread ends by a throwable that Java does not have there. */
+    public static void noteCutShort(Throwable reason) {
+        CUT_SHORT.set(new CutShort(Generation.ofCallingThread(), reason));
+    }
+
+    private static HaltExecutionException stopped(HaltExecutionException reason) {
+        noteStop();
+        noteCutShort(reason);
+        return reason;
+    }
+
+    /**
+     * Throws the reason again if JMC has ended an operation of the calling thread in this execution.
+     * The thread is then on its way out. Called where the thread misses something, such as a lock,
+     * which it would have in Java: an exception for that would take the place of the reason.
+     */
+    public static void rethrowIfCutShort() {
+        CutShort cut = CUT_SHORT.get();
+        if (cut == null || cut.generation() != Generation.ofCallingThread()) {
+            if (isToldToStop()) {
+                Long task = scheduler.currentTask();
+                throw HaltTaskException.blocked(task == null ? 1L : task);
+            }
+            return;
+        }
+        // A new exception: a try with resources cannot add one to itself.
+        Throwable reason = cut.reason();
+        if (reason.getClass() == HaltTaskException.class) {
+            throw HaltTaskException.blocked(((HaltTaskException) reason).getTaskId());
+        }
+        if (reason.getClass() == HaltExecutionException.class) {
+            HaltExecutionException halt = (HaltExecutionException) reason;
+            throw new HaltExecutionException(halt.getType(), halt.getMessage(), halt.givenCause());
+        }
+        throw HaltExecutionException.error(textOf(reason), reason);
     }
 
     /**
@@ -706,22 +754,21 @@ public class JmcRuntime {
             return taskManager.wait(taskId);
         } catch (HaltTaskException e) {
             noteStop();
+            noteCutShort(e);
             throw e;
         } catch (HaltExecutionException e) {
-            noteStop();
             if (e.isReexecutionNeeded()) {
                 LOGGER.debug("Re-execution needed, throwing HaltExecutionException");
-                throw HaltExecutionException.reexecutionNeeded();
+                throw stopped(HaltExecutionException.reexecutionNeeded());
             } else {
                 LOGGER.error("Failed to wait for task: {}", taskId);
                 Throwable cause = e.getCause();
-                throw HaltExecutionException.error(cause.getMessage());
+                throw stopped(HaltExecutionException.error(cause.getMessage()));
             }
         } catch (ExecutionException e) {
-            noteStop();
             LOGGER.error("Failed to wait for task: {}", taskId);
             Throwable cause = e.getCause();
-            throw HaltExecutionException.error(cause.getMessage());
+            throw stopped(HaltExecutionException.error(cause.getMessage()));
         } catch (InterruptedException e) {
             // Not a stop by the runtime: the thread was interrupted from outside while it
             // waited for its turn, and the runtime no longer controls when it runs.
@@ -760,6 +807,24 @@ public class JmcRuntime {
     }
 
     /**
+     * Counts a step of the calling task that is no event and no scheduling point, such as taking a
+     * lock again that it holds. A loop of such steps then ends with the bound of the events. Ends a
+     * thread that is left over from an earlier execution, as an event does.
+     */
+    public static void countStep() {
+        boolean passed;
+        Generation.beginDelivery();
+        try {
+            passed = scheduler.countStep();
+        } finally {
+            Generation.endDelivery();
+        }
+        if (passed) {
+            JmcRuntime.yield();
+        }
+    }
+
+    /**
      * Returns the current task id.
      *
      * @return the current task id
@@ -792,6 +857,9 @@ public class JmcRuntime {
         try {
             StartedThreads.note(event);
             deliver(event);
+        } catch (Throwable t) {
+            noteCutShort(t);
+            throw t;
         } finally {
             Generation.endDelivery();
         }

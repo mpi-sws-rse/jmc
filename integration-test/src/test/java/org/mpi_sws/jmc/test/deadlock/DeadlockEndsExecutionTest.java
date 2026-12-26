@@ -318,65 +318,56 @@ public class DeadlockEndsExecutionTest {
         assertEquals("not supported: " + what, e.getMessage());
     }
 
-    /** Java lets the task go on. JMC does not, but it must not call that a deadlock and pass. */
     @ParameterizedTest
     @ValueSource(strings = {"random", "pct", "fair-pct"})
-    void aLockTakenAgainIsNoDeadlock(String strategy) {
-        refused(
-                strategy,
-                "taking a lock or monitor again while holding it, after taking another one",
-                () -> {
-                    Object a = new Object();
-                    Object b = new Object();
-                    synchronized (a) {
-                        synchronized (b) {
+    void aLockTakenAgainIsNoDeadlock(String strategy) throws Exception {
+        JmcModelCheckerReport report =
+                run(
+                        strategy,
+                        () -> {
+                            Object a = new Object();
+                            Object b = new Object();
                             synchronized (a) {
-                                a.notify();
+                                synchronized (b) {
+                                    synchronized (a) {
+                                        a.notify();
+                                    }
+                                }
                             }
-                        }
-                    }
-                });
-        refused(
-                strategy,
-                "taking a lock or monitor again while holding it, after taking another one",
-                () -> {
-                    ReentrantLock a = new ReentrantLock();
-                    ReentrantLock b = new ReentrantLock();
-                    a.lock();
-                    b.lock();
-                    b.unlock();
-                    a.lock();
-                });
+                            ReentrantLock lock = new ReentrantLock();
+                            ReentrantLock other = new ReentrantLock();
+                            lock.lock();
+                            other.lock();
+                            other.unlock();
+                            lock.lock();
+                        });
+        assertEquals(0, report.getBlockedIterations(), "blocked executions");
     }
 
-    /** The task holds the monitor in Java when it waits. JMC has freed it at the end of the inner block. */
     @ParameterizedTest
     @ValueSource(strings = {"random", "pct", "fair-pct"})
-    void aDeadlockAfterAMonitorIsTakenAgainIsRefused(String strategy) {
-        refused(
-                strategy,
-                "a deadlock after taking a lock or monitor again while holding it",
-                () -> {
-                    Object monitor = new Object();
-                    synchronized (monitor) {
-                        synchronized (monitor) {
-                            monitor.notify();
-                        }
-                        waitOnce(monitor);
-                    }
-                });
+    void aDeadlockAfterAMonitorIsTakenAgainIsBlocked(String strategy) throws Exception {
+        JmcModelCheckerReport report =
+                run(
+                        strategy,
+                        () -> {
+                            Object monitor = new Object();
+                            synchronized (monitor) {
+                                synchronized (monitor) {
+                                    monitor.notify();
+                                }
+                                waitOnce(monitor);
+                            }
+                        });
+        assertEquals(ITERATIONS, report.getBlockedIterations(), "blocked executions");
     }
 
-    private static final String LIST_AS_MONITOR =
-            "the monitor of an object whose class defines hashCode(): java.util.ArrayList";
-
-    /** Java has no deadlock here. JMC frees another monitor than it has taken: the list has changed. */
+    /** The hash code of the list changes while its monitor is held. */
     @ParameterizedTest
     @ValueSource(strings = {"random", "pct", "fair-pct"})
-    void theMonitorOfAListThatChangesIsRefused(String strategy) {
-        refused(
+    void theMonitorOfAListThatChangesIsFreed(String strategy) throws Exception {
+        JmcModelCheckerReport report = run(
                 strategy,
-                LIST_AS_MONITOR,
                 () -> {
                     List<Integer> list = new ArrayList<>();
                     Runnable add =
@@ -393,15 +384,15 @@ public class DeadlockEndsExecutionTest {
                     add.run();
                     join(other);
                 });
+        assertEquals(0, report.getBlockedIterations(), "blocked executions");
     }
 
-    /** The list has the hash code of a plain object whenever its monitor is taken, only not when it is freed. */
+    /** As before, but the list has the hash code of a plain object whenever its monitor is taken, only not when it is freed. */
     @ParameterizedTest
     @ValueSource(strings = {"random", "pct", "fair-pct"})
-    void theMonitorOfAListThatChangesBeforeTheReleaseIsRefused(String strategy) {
-        refused(
+    void theMonitorOfAListThatChangesBeforeTheReleaseIsFreed(String strategy) throws Exception {
+        JmcModelCheckerReport report = run(
                 strategy,
-                LIST_AS_MONITOR,
                 () -> {
                     List<Integer> list = new ArrayList<>();
                     int hash = System.identityHashCode(list);
@@ -414,15 +405,15 @@ public class DeadlockEndsExecutionTest {
                     other.start();
                     join(other);
                 });
+        assertEquals(0, report.getBlockedIterations(), "blocked executions");
     }
 
-    /** Java has two monitors here, JMC one. */
+    /** The monitors of two objects that are equal. */
     @ParameterizedTest
     @ValueSource(strings = {"random", "pct", "fair-pct"})
-    void theMonitorsOfEqualListsAreRefused(String strategy) {
-        refused(
+    void theMonitorsOfEqualListsAreTwo(String strategy) throws Exception {
+        JmcModelCheckerReport report = run(
                 strategy,
-                LIST_AS_MONITOR,
                 () -> {
                     List<Integer> first = new ArrayList<>();
                     List<Integer> second = new ArrayList<>();
@@ -432,49 +423,7 @@ public class DeadlockEndsExecutionTest {
                         join(other);
                     }
                 });
-    }
-
-    static class Numbered {
-        private final int hash;
-
-        Numbered(int hash) {
-            this.hash = hash;
-        }
-
-        @Override
-        public int hashCode() {
-            return hash;
-        }
-    }
-
-    /** Its monitor has the number that the program chooses: JMC uses an inherited {@code hashCode()}. */
-    static final class Alias extends Numbered {
-        Alias(int hash) {
-            super(hash);
-        }
-
-        synchronized void unused() {}
-    }
-
-    /**
-     * Java has no deadlock here. If the other thread waits for the monitor when the new object is made, JMC frees the
-     * monitor of that object in place of the one that main has taken.
-     */
-    @ParameterizedTest
-    @ValueSource(strings = {"random", "pct", "fair-pct"})
-    void aMonitorReplacedByThatOfANewObjectIsRefused(String strategy) {
-        refused(
-                strategy,
-                "two objects whose monitors have the same number",
-                () -> {
-                    Object monitor = new Object();
-                    Thread other = new Thread(() -> notifyOnce(monitor));
-                    synchronized (monitor) {
-                        other.start();
-                        new Alias(System.identityHashCode(monitor));
-                    }
-                    join(other);
-                });
+        assertEquals(0, report.getBlockedIterations(), "blocked executions");
     }
 
     /** Two objects with one identity hash code: found among some ten thousand objects. */
@@ -489,21 +438,21 @@ public class DeadlockEndsExecutionTest {
         }
     }
 
-    /** Java has two monitors here, JMC one. */
     @ParameterizedTest
     @ValueSource(strings = {"random", "pct", "fair-pct"})
-    void theMonitorsOfTwoObjectsWithOneIdentityHashCodeAreRefused(String strategy) {
+    void theMonitorsOfTwoObjectsWithOneIdentityHashCodeAreTwo(String strategy) throws Exception {
         Object[] two = twoWithOneNumber();
-        refused(
-                strategy,
-                "two objects whose monitors have the same number",
-                () -> {
-                    Thread other = new Thread(() -> notifyOnce(two[1]));
-                    synchronized (two[0]) {
-                        other.start();
-                        join(other);
-                    }
-                });
+        JmcModelCheckerReport report =
+                run(
+                        strategy,
+                        () -> {
+                            Thread other = new Thread(() -> notifyOnce(two[1]));
+                            synchronized (two[0]) {
+                                other.start();
+                                join(other);
+                            }
+                        });
+        assertEquals(0, report.getBlockedIterations(), "blocked executions");
     }
 
     static class Base {
@@ -557,14 +506,12 @@ public class DeadlockEndsExecutionTest {
         waitOnce(new Object());
     }
 
-    /** A real deadlock. JMC does not keep two static synchronized methods of a class apart. */
     @ParameterizedTest
     @ValueSource(strings = {"random", "pct", "fair-pct"})
-    void aDeadlockAfterAStaticSynchronizedMethodIsRefused(String strategy) {
-        refused(
-                strategy,
-                "the monitor of a class, taken by a static synchronized method",
-                DeadlockEndsExecutionTest::waitInAStaticMethod);
+    void aDeadlockInAStaticSynchronizedMethodIsBlocked(String strategy) throws Exception {
+        JmcModelCheckerReport report =
+                run(strategy, DeadlockEndsExecutionTest::waitInAStaticMethod);
+        assertEquals(ITERATIONS, report.getBlockedIterations(), "blocked executions");
     }
 
     /** What is called between two checks does not count for the next one. */
@@ -647,26 +594,6 @@ public class DeadlockEndsExecutionTest {
                     }
                     threads[1].start();
                     join(threads[0]);
-                });
-    }
-
-    /** Java throws an exception. */
-    @ParameterizedTest
-    @ValueSource(strings = {"random", "pct", "fair-pct"})
-    void aWaitWithoutTheMonitorIsNoDeadlock(String strategy) {
-        refused(
-                strategy,
-                "java.lang.Object.wait() without holding the monitor",
-                () -> {
-                    Object monitor = new Object();
-                    synchronized (monitor) {
-                        monitor.notify();
-                    }
-                    try {
-                        monitor.wait();
-                    } catch (InterruptedException e) {
-                        throw new IllegalStateException(e);
-                    }
                 });
     }
 

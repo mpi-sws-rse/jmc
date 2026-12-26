@@ -8,9 +8,8 @@ import org.objectweb.asm.Opcodes;
  * Read-only pre-scan visitor that detects synchronization constructs in a class.
  *
  * <p>This is the Phase-1 pass of {@link JmcVisitor#transform}. It does not modify the class; it only
- * records, into a shared {@link JmcSyncScanData}, whether the class contains synchronized instance
- * methods, synchronized static methods, and/or synchronized blocks. {@link JmcSyncMethodVisitor}
- * later reads those flags to decide how to instrument synchronization.
+ * records, into a shared {@link JmcSyncScanData}, whether the class contains synchronized blocks. {@link
+ * JmcSyncMethodVisitor} later reads that flag to decide how to instrument synchronization.
  */
 public class JmcSyncScanVisitor extends ClassVisitor {
     /** The scan result populated as the class is visited. */
@@ -28,12 +27,7 @@ public class JmcSyncScanVisitor extends ClassVisitor {
     }
 
     /**
-     * Records synchronized methods and returns a per-method visitor that detects synchronized blocks.
-     *
-     * <p>If the method's access flags include {@code ACC_SYNCHRONIZED}, the corresponding flag is set
-     * on {@link #jmcSyncScanData} — {@code hasSyncStaticMethods} for static methods, otherwise
-     * {@code hasSyncMethods}. The returned {@link JmcSyncScanMethodVisitor} then inspects the method
-     * body for {@code MONITORENTER}/{@code MONITOREXIT}.
+     * Returns a per-method visitor that detects synchronized blocks.
      *
      * @param access the method access flags
      * @param name the method name
@@ -45,13 +39,6 @@ public class JmcSyncScanVisitor extends ClassVisitor {
     @Override
     public MethodVisitor visitMethod(
             int access, String name, String desc, String signature, String[] exceptions) {
-        if ((access & Opcodes.ACC_SYNCHRONIZED) != 0) {
-            if ((access & Opcodes.ACC_STATIC) != 0) {
-                this.jmcSyncScanData.setHasSyncStaticMethods(true);
-            } else {
-                this.jmcSyncScanData.setHasSyncMethods(true);
-            }
-        }
         MethodVisitor mv = super.visitMethod(access, name, desc, signature, exceptions);
         return new JmcSyncScanMethodVisitor(mv, jmcSyncScanData);
     }

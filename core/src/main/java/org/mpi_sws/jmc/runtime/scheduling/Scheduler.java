@@ -318,6 +318,17 @@ public class Scheduler {
     }
 
     /**
+     * Counts a step of the current task that the strategy does not see, for the bound of the events.
+     *
+     * @return whether the bound is passed; the task then has to yield. {@code false} if no task has
+     *     the turn: the caller then runs outside the schedule, and its step is not counted
+     */
+    public boolean countStep() {
+        Long task = currentTask();
+        return task != null && !isInStopAllMode() && bound.countStep(task);
+    }
+
+    /**
      * Forwards an event to the scheduling strategy.
      *
      * <p>No-op while the scheduler is in "stop all" mode: the event does not count for the bound either,
