@@ -20,4 +20,16 @@ interface CutoffEngine extends SchedulingStrategy {
      * @return {@code true} if the failure may be reported; otherwise the run is inconclusive
      */
     boolean confirmFailure(long process);
+
+    /**
+     * In a declaration check only (DESIGN-A 4.6, steps 3 and 4): the failure that {@link #confirmFailure} has just
+     * confirmed is published. The process has ended, no other event tells the engine, and the search goes on. Called
+     * right after the confirmation, on the same thread, with nothing latched just before. May run code of the program,
+     * by {@link RunControl#evaluate}. An engine that wraps another one must hand this on.
+     *
+     * @param process the task id of the process
+     */
+    default void failed(long process) {
+        throw new UnsupportedOperationException("this engine makes no declaration check");
+    }
 }

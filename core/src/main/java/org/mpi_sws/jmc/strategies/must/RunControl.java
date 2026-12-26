@@ -18,12 +18,14 @@ import org.mpi_sws.jmc.strategies.mp.TrustedFailures;
 
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Queue;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.ConcurrentSkipListMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.LockSupport;
@@ -50,6 +52,8 @@ import java.util.function.UnaryOperator;
  *       {@link #evaluate}; after each, {@link #latched} is to be tested before the value is used.
  *   <li>{@code confirmFailure}, for a {@link CutoffEngine}: asked before a failure of the program becomes the verdict.
  *       If it confirms, it hands over the causal prefix by {@link #failurePrefix} first.
+ *   <li>{@code failed}, for a {@link CutoffEngine} in a declaration check ({@link #bound} positive): a confirmed
+ *       failure ends its process only, and this call takes the place of the end event.
  *   <li>{@code nextTask}: asked only after the initialiser has returned. It returns a process with an open request, or
  *       one at its start, with the answer; or {@code SchedulingChoice.blockTask(1L)} to end the iteration, only if
  *       every process stands at a request or has ended. If some are not continued because of a cutoff, it names them by
@@ -75,6 +79,11 @@ final class RunControl implements SchedulingStrategy, TrustedFailures {
     // ---------------------------------------------------------------- the run
 
     private final CutoffRun.Options options;
+    /**
+     * For the bounded next-action consistency check (DESIGN-A 4.6), the number of events of its own after which a
+     * process is held; 0 for a cutoff run.
+     */
+    private final int bound;
     /** Whether a Java agent is present: then the run gives no conclusive verdict. */
     private final boolean isolation;
     /** The verdict; the first one wins and is never replaced (R7). */
@@ -187,13 +196,121 @@ final class RunControl implements SchedulingStrategy, TrustedFailures {
     static volatile UnaryOperator<Object> commitForTesting;
 
     RunControl(CutoffRun.Options options, boolean isolation) {
+        this(options, isolation, 0);
+    }
+
+    /** The control of a declaration check if {@code bound} is positive, of a cutoff run if it is 0. */
+    RunControl(CutoffRun.Options options, boolean isolation, int bound) {
         this.options = options;
         this.isolation = isolation;
+        this.bound = bound;
     }
 
     /** Sets the engine; called once, on the check thread, by the checker's strategy constructor. */
     void engine(SchedulingStrategy e) {
         engine = e;
+    }
+
+    // ---------------------------------------------------------------- the declaration check (DESIGN-A 4.6)
+
+    /** The segments that have begun and are not complete, by process. The caller may read any time. */
+    private final Map<Long, DeclarationCheck.Truncated> open = new ConcurrentSkipListMap<>();
+    /** The segment that begins if the engine's choice is committed. Scheduler thread only. */
+    private DeclarationCheck.Truncated next;
+    /** The failures seen; guarded by itself. */
+    private final Map<DeclarationCheck.Failure, Long> failuresSeen = new LinkedHashMap<>();
+    /** Written before the verdict; it counts only if that has the reason DECLARATION. */
+    private volatile DeclarationCheck.Inconsistency inconsistency;
+    // Written under the engine's lock only.
+    private volatile long segments;
+    private volatile long keys;
+    private volatile long declarations;
+
+    /** The bound of a declaration check; 0 in a cutoff run. */
+    int bound() {
+        return bound;
+    }
+
+    /** The role of a process of this iteration. */
+    String role(long task) {
+        synchronized (processes) {
+            return processes.get(task).role;
+        }
+    }
+
+    /**
+     * The engine is about to choose a process, whose next segment comes after {@code events} events of its own. It has
+     * begun once the answer is committed ({@link #commit}).
+     */
+    void segmentChosen(long process, int events) {
+        next = new DeclarationCheck.Truncated(process, iteration, events);
+    }
+
+    /** The segment of a process is complete: its last declaration and its end are known. */
+    void segmentCompleted(long process) {
+        open.remove(process);
+    }
+
+    /** A complete segment was compared with the tables. */
+    void segmentCompared() {
+        segments = segments + 1;
+    }
+
+    /** The sizes of the two tables. */
+    void tables(long keyEntries, long declarationEntries) {
+        keys = keyEntries;
+        declarations = declarationEntries;
+    }
+
+    /** Records a confirmed failure of the program, which does not end the check. */
+    private void failureSeen(long process, String failureClass, int events) {
+        synchronized (failuresSeen) {
+            failuresSeen.merge(new DeclarationCheck.Failure(process, failureClass, events, 0), 1L, Long::sum);
+        }
+    }
+
+    /**
+     * Ends the check: two segments under one key differ. The latch only stops the run; {@link
+     * CutoffRun#checkDeclarations} gives the result. With an agent the difference cannot be attributed.
+     */
+    void inconsistentSegments(DeclarationCheck.Inconsistency i) {
+        if (isolation) {
+            // Only if nothing came before: an earlier limit or refusal stays the reason.
+            latch(Verdict.unknown(Verdict.Reason.ISOLATION_RUN, i.process(), null,
+                    "two segments differ in a run with a Java agent"));
+            return;
+        }
+        inconsistency = i;
+        latch(Verdict.unknown(Verdict.Reason.DECLARATION, i.process(), null, "two segments under one key differ"));
+    }
+
+    DeclarationCheck.Inconsistency inconsistency() {
+        return inconsistency;
+    }
+
+    List<DeclarationCheck.Truncated> truncated() {
+        return List.copyOf(open.values());
+    }
+
+    List<DeclarationCheck.Failure> failuresSeen() {
+        synchronized (failuresSeen) {
+            List<DeclarationCheck.Failure> all = new ArrayList<>();
+            failuresSeen.forEach((f, n) ->
+                    all.add(new DeclarationCheck.Failure(f.process(), f.failureClass(), f.events(), n)));
+            return all;
+        }
+    }
+
+    long segments() {
+        return segments;
+    }
+
+    long keys() {
+        return keys;
+    }
+
+    long declarations() {
+        return declarations;
     }
 
     // ---------------------------------------------------------------- verdict and phases
@@ -310,7 +427,8 @@ final class RunControl implements SchedulingStrategy, TrustedFailures {
 
     /**
      * Names the processes that are not continued in this iteration because their last event is a cutoff; called by the
-     * engine right before it ends the iteration (DESIGN-A 4.8 (12)). The set is copied, and kept until the iteration is
+     * engine right before it ends the iteration (DESIGN-A 4.8 (12)); in a declaration check, because they have as many
+     * events as the bound. The set is copied, and kept until the iteration is
      * counted. That each stands at a request is tested; that its last event is a cutoff is not, and cannot be here.
      */
     void cut(Set<Long> named) {
@@ -475,6 +593,7 @@ final class RunControl implements SchedulingStrategy, TrustedFailures {
                     processes.clear();
                     cut = Set.of();
                 }
+                open.clear();
                 initialised = false;
                 iteration = iteration + 1;
                 mainMarks = new CallMarks();
@@ -620,6 +739,9 @@ final class RunControl implements SchedulingStrategy, TrustedFailures {
                 return;
             }
             engine.resetIteration(number);
+            if (!open.isEmpty()) {
+                latch(Verdict.Reason.ENGINE, "a segment is not complete at the end of an iteration");
+            }
             if (!latched()) {
                 boolean all;
                 boolean anyCut;
@@ -730,7 +852,11 @@ final class RunControl implements SchedulingStrategy, TrustedFailures {
                     started(event, task);
                 }
             }
-            case FINISH_EVENT -> finished(caller);
+            case FINISH_EVENT -> {
+                if (finished(caller)) {
+                    return false;
+                }
+            }
             case TASK_CREATED_EVENT -> created(event, main);
             case MP_SEND_EVENT, MP_RECV_REQUEST_EVENT, ND_EVENT -> requested(event, task, main);
             case MP_CHECKPOINT_EVENT -> { }
@@ -830,18 +956,22 @@ final class RunControl implements SchedulingStrategy, TrustedFailures {
      *
      * <p>A failure of a declared kind becomes the verdict only if the engine confirms that the process stands where the
      * graph says ({@link CutoffEngine#confirmFailure}, DESIGN-A 4.8 (8)); it is asked before the latch, outside the
-     * lock. What the engine throws reaches {@link #updateEvent}, which latches ENGINE.
+     * lock. What the engine throws reaches {@link #updateEvent}, which latches ENGINE. In a declaration check a
+     * confirmed failure latches nothing, and the search goes on (DESIGN-A 4.6, protocol): it is published here, if
+     * nothing was latched meanwhile, and the end event is used up.
      *
      * <p>A {@code LinkageError} may concern a class of JMC, so it is never a failure of the program, also if a declared
      * kind such as {@code Error} includes it.
+     *
+     * @return whether the event was used up by {@link CutoffEngine#failed} and must not reach the engine as well
      */
-    private void finished(MpHarnessAccess.Snapshot caller) {
+    private boolean finished(MpHarnessAccess.Snapshot caller) {
         synchronized (processes) {
             processes.get(caller.taskId()).status = Status.ENDED;
         }
         BodyEnd end = caller.end();
         if (end == BodyEnd.RETURNED) {
-            return;
+            return false;
         }
         long process = caller.taskId();
         Throwable thrown = caller.thrown();
@@ -852,10 +982,24 @@ final class RunControl implements SchedulingStrategy, TrustedFailures {
             latch(Verdict.unknown(Verdict.Reason.UNDECLARED_FAILURE, process, name, ""));
         } else if (end == BodyEnd.THREW) {
             if (latched()) {
-                return;
+                return false;
             }
             prefix = null;
-            if (confirmed(process)) {
+            boolean confirmed = confirmed(process);
+            if (confirmed && bound > 0) {
+                if (!(engine instanceof CutoffEngine checking) || prefix == null) {
+                    latch(Verdict.unknown(Verdict.Reason.ENGINE, process, name, "a declaration check needs an engine"
+                            + " that confirms a failure with its causal prefix"));
+                    return true;
+                }
+                segmentCompleted(process);
+                if (!latched()) {
+                    failureSeen(process, name, prefix.events());
+                    checking.failed(process);
+                }
+                return true;
+            }
+            if (confirmed) {
                 // Before the latch, so that who sees the verdict sees the record.
                 failure = prefix == null ? null : failureRecord(process, name, prefix);
                 latch(Verdict.unsafe(process, name));
@@ -869,6 +1013,7 @@ final class RunControl implements SchedulingStrategy, TrustedFailures {
             // TOOL was latched before; without an end the event was not raised by the harness.
             latch(Verdict.unknown(Verdict.Reason.CALLER, process, name, "an end event from inside the body"));
         }
+        return false;
     }
 
     /**
@@ -1010,6 +1155,9 @@ final class RunControl implements SchedulingStrategy, TrustedFailures {
             p.committedRequest = p.requests;
             p.committedAnswer = committed;
             p.status = Status.RUNNING;
+            if (next != null && next.process() == task) {
+                open.put(task, next);
+            }
             return true;
         }
     }

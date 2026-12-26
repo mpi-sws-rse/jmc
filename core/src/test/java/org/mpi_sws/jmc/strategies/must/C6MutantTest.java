@@ -29,6 +29,18 @@ class C6MutantTest {
         C6Jvm.expectBoth(C6Cases.all("hidden", List.of("bad-equal-value-one-step-later")));
     }
 
+    /** c6-03 for a program with O-D (review 4, task 1 (b)): the mutant cuts P and finds no failure up to the budget. */
+    @Test
+    void laterWitnessWithDeclaredStates() throws Exception {
+        C6Jvm.expectBoth(List.of("mutant/later-witness-with-od"));
+    }
+
+    /** c6-03 with O-D (review 4, task 1 (a)): O7.3 would call an event with a successor a cutoff; asyn and p2p. */
+    @Test
+    void eventWithSuccessorIsNoCutoff() throws Exception {
+        C6Jvm.expectBoth(C6Cases.single("mutant/cutoff-test-of-an-event-with-successor/"));
+    }
+
     /** c6-29: 4.8 (12). {@code accounting/*} has the same for processes that exist and have ended. */
     @Test
     void cutOfAProcessThatIsNotHeld() {

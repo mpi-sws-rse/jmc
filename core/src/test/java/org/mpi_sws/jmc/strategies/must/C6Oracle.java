@@ -221,6 +221,12 @@ final class C6Oracle {
         if (v instanceof C5Program.Plain) {
             return "plain";
         }
+        if (v instanceof C8Programs.Word w) {
+            return w.text();
+        }
+        if (v instanceof C8Programs.Msg) {
+            return "Msg@" + System.identityHashCode(v);
+        }
         throw new IllegalArgumentException("no text for " + v.getClass());
     }
 

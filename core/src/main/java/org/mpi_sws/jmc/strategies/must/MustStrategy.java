@@ -4418,6 +4418,13 @@ public class MustStrategy extends TrackActiveTasksStrategy
      *       raised, and their set is porf-closed.
      * </ul>
      * What was compared, evaluated and answered is recorded as {@link Evidence}, which {@link #confirmFailure} reads.
+     *
+     * <p><b>The declaration check</b> (DESIGN-A 4.6). If {@link RunControl#bound} is positive this is the engine of the
+     * bounded next-action consistency check. Three things differ, and nothing else: no cutoff test is made, and a held
+     * process with as many events as the bound is not resumed ({@link #holdAtBound}); each segment that completes after
+     * the guide of its process is compared with the {@link SegmentTable} ({@link #compare}); and a confirmed failure
+     * ends its process only ({@link #failed}). The debug checks on prefix keys and cutoffs are then left out, and the
+     * key mode is not used. A segment inside a guide was compared in the execution that raised the event after it.
      */
     @JmcIgnoreInstrumentation
     private final class CutoffMode {
@@ -4444,6 +4451,12 @@ public class MustStrategy extends TrackActiveTasksStrategy
         private final RunControl control;
         /** The key of the cutoff test. */
         private final KeyMode mode;
+        /** The tables of a declaration check; {@code null} in a cutoff run. */
+        private final SegmentTable table;
+        /** In a declaration check, the last declaration of a failed segment until {@link #failed} takes it. */
+        private final Map<Long, Declaration> confirmed = new HashMap<>();
+        /** The authenticated failed processes of this iteration; in a declaration check only. */
+        private final Set<Long> failed = new HashSet<>();
         /**
          * Held by every callback. The process threads, the scheduler and the check thread take turns anyway; the lock
          * makes that independent of the runtime, as at the start of the processes.
@@ -4482,6 +4495,7 @@ public class MustStrategy extends TrackActiveTasksStrategy
         CutoffMode(RunControl control, KeyMode mode) {
             this.control = Objects.requireNonNull(control, "control");
             this.mode = Objects.requireNonNull(mode, "mode");
+            this.table = control.bound() > 0 ? new SegmentTable() : null;
         }
 
         void keepGraphs(boolean keep) {
@@ -4729,6 +4743,8 @@ public class MustStrategy extends TrackActiveTasksStrategy
             evidence.clear();
             cut.clear();
             tested.clear();
+            confirmed.clear();
+            failed.clear();
             over = false;
             begun = false;
         }
@@ -4804,10 +4820,17 @@ public class MustStrategy extends TrackActiveTasksStrategy
             if (event.getType() == JmcRuntimeEvent.Type.MP_SEND_EVENT) {
                 checkNames(event);
             }
+            if (table != null) {
+                control.segmentCompleted(task);
+            }
+            Declaration declared = segments.running(task);
             completeSegment(task);
             if (replaying(task)) {
                 replay(task, event);
             } else {
+                if (table != null) {
+                    compare(task, declared, endOf(event));
+                }
                 requests.put(task, event);
             }
         }
@@ -4815,10 +4838,107 @@ public class MustStrategy extends TrackActiveTasksStrategy
         /** The normal end of a process: it must have used up its guide (4.8 (8)); its last segment is complete. */
         private void finish(long task) {
             moved(task, Standing.RUNNING, Standing.ENDED);
+            if (table != null) {
+                control.segmentCompleted(task);
+            }
             if (pos.getOrDefault(task, 0) != graph.task(task).size()) {
                 throw drift(task, "a process ended where it raised an event before");
             }
+            Declaration declared = segments.running(task);
             completeSegment(task);
+            if (table != null) {
+                compare(task, declared, DeclarationCheck.End.finished());
+            }
+        }
+
+        // ------------------------------------------------------------ declaration check (4.6)
+
+        /**
+         * A failure that {@link #confirmFailure} has just confirmed, in a declaration check: from now on the process
+         * is an authenticated failed one, and its segment makes an entry with the declaration it made. In the graph
+         * the declaration stays unknown (2.2). The process has no later event, so no raw key reads it.
+         */
+        void failed(long process) {
+            synchronized (lock) {
+                try {
+                    stopIfLatched();
+                    Declaration declared = confirmed.remove(process);
+                    if (declared == null) {
+                        throw new IllegalStateException("a failure of process " + process + " was not confirmed");
+                    }
+                    failed.add(process);
+                    compare(process, declared, DeclarationCheck.End.failed());
+                } catch (Stopped s) {
+                    // RunControl sees the verdict at the next choice.
+                }
+            }
+        }
+
+        /** The end of a segment that ends at a request. */
+        private DeclarationCheck.End endOf(JmcRuntimeEvent event) {
+            if (Boolean.TRUE.equals(optParam(event, "assume"))) {
+                return DeclarationCheck.End.assumeFalse();
+            }
+            return switch (event.getType()) {
+                case MP_SEND_EVENT -> {
+                    MpMessage value = event.getParam("value");
+                    ValueKey key = evaluated(() -> ValueKey.of(value));
+                    yield DeclarationCheck.End.send(event.getParam("model"), event.<Tid>getParam("dst").raw(), key);
+                }
+                case ND_EVENT -> DeclarationCheck.End.choice(event.<Integer>getParam("optionCount"));
+                default -> DeclarationCheck.End.receive(event.getParam("model"),
+                        Boolean.TRUE.equals(optParam(event, "blocking")));
+            };
+        }
+
+        /**
+         * Completes and compares the segment after all events that the graph has of a process, and stores it if it is
+         * new. A difference ends the check. The tables change only after the test of the verdict (4.8 (9)).
+         */
+        private void compare(long task, Declaration declared, DeclarationCheck.End end) {
+            if (pos.getOrDefault(task, 0) != graph.task(task).size()) {
+                throw new IllegalStateException("process " + task + " has events left in its guide");
+            }
+            SegmentTable.Segment segment = new SegmentTable.Segment(task, control.role(task),
+                    PrefixKey.rawKey(graph, task), PrefixKey.answers(graph, task, 0), declared, end,
+                    () -> trace(task, declared, end));
+            SegmentTable.Comparison comparison = evaluated(() -> table.compare(segment));
+            control.segmentCompared();
+            if (comparison.inconsistency() != null) {
+                control.inconsistentSegments(comparison.inconsistency());
+                throw new Stopped();
+            }
+            table.install(segment, comparison);
+            control.tables(table.keys(), table.declarations());
+        }
+
+        /** The trace of a process for a report, with the segment after it. */
+        private DeclarationCheck.Trace trace(long task, Declaration declared, DeclarationCheck.End end) {
+            FailureRecord.Segment last = FailureRecord.Segment.of(declared);
+            List<Graph.Node> nodes = graph.task(task);
+            List<FailureRecord.Event> events = new ArrayList<>();
+            List<ValueKey> messages = new ArrayList<>();
+            for (Graph.Node n : nodes) {
+                messages.add(n.label instanceof MpLabel.Send ? n.messageKey()
+                        : n.rf != null ? graph.node(n.rf).messageKey() : null);
+                events.add(new FailureRecord.Event(n.key, n.label, n.rf, n.bottom,
+                        events.size() == nodes.size() - 1 ? last : FailureRecord.Segment.of(n.after)));
+            }
+            return new DeclarationCheck.Trace(number, nodes.isEmpty() ? last
+                    : FailureRecord.Segment.of(graph.initial(task)), events, messages, last, end);
+        }
+
+        /** Holds each process that has as many events as the bound, whatever it requests. */
+        private void holdAtBound() {
+            for (long task : requests.keySet()) {
+                int events = graph.task(task).size();
+                if (events > control.bound()) {
+                    throw new IllegalStateException("process " + task + " has more events than the bound");
+                }
+                if (events == control.bound()) {
+                    cut.add(task);
+                }
+            }
         }
 
         /**
@@ -5071,7 +5191,11 @@ public class MustStrategy extends TrackActiveTasksStrategy
             if (CHECK_CUTOFF) {
                 checkState();
             }
-            cutProcesses();
+            if (table == null) {
+                cutProcesses();
+            } else {
+                holdAtBound();
+            }
             for (long task : List.copyOf(requests.keySet())) {
                 if (cut.contains(task)) {
                     continue;
@@ -5149,6 +5273,9 @@ public class MustStrategy extends TrackActiveTasksStrategy
 
         private SchedulingChoice<?> resume(long task, Answer a) {
             standing.put(task, Standing.RUNNING);
+            if (table != null) {
+                control.segmentChosen(task, pos.getOrDefault(task, 0));
+            }
             return a.value() != null ? SchedulingChoice.task(task, a.value()) : SchedulingChoice.task(task);
         }
 
@@ -5170,8 +5297,11 @@ public class MustStrategy extends TrackActiveTasksStrategy
                     throw new IllegalStateException("process " + task + " is not settled: " + e.getValue());
                 }
                 List<Graph.Node> events = graph.task(task);
-                if (graph.initial(task) == Declaration.UNKNOWN
-                        || !events.isEmpty() && events.get(events.size() - 1).after == Declaration.UNKNOWN) {
+                // Only the last segment of a failed process has no result in the graph (2.2; 4.6, step 5).
+                boolean initialMissing = graph.initial(task) == Declaration.UNKNOWN
+                        && !(events.isEmpty() && failed.contains(task));
+                if (initialMissing || !events.isEmpty() && !failed.contains(task)
+                        && events.get(events.size() - 1).after == Declaration.UNKNOWN) {
                     throw new IllegalStateException("a segment of process " + task + " has no result");
                 }
             }
@@ -5253,7 +5383,8 @@ public class MustStrategy extends TrackActiveTasksStrategy
          * Tests that a failed process has raised exactly its events of the graph, with no answer or request left (H),
          * and that every event of its causal prefix was raised in this iteration and has valid evidence. A process
          * without events has the empty prefix. If all holds, the prefix is handed over for the failure record (e).
-         * Runs no code of the program, also not with the debug checks on.
+         * Runs no code of the program, also not with the debug checks on. In a declaration check the declaration of the
+         * failed segment is handed on to {@link #failed}.
          */
         boolean confirmFailure(long process) {
             synchronized (lock) {
@@ -5278,6 +5409,9 @@ public class MustStrategy extends TrackActiveTasksStrategy
                     }
                 }
                 control.failurePrefix(failurePrefix(process, prefix));
+                if (table != null) {
+                    confirmed.put(process, segments.running(process));
+                }
                 segments.fail(process);
                 standing.put(process, Standing.ENDED);
                 return true;
@@ -5357,6 +5491,10 @@ public class MustStrategy extends TrackActiveTasksStrategy
             if (violation(graph).isPresent()) {
                 throw new IllegalStateException("the graph is inconsistent");
             }
+            if (table != null) {
+                // No prefix key is used, a failed segment has none, and any event may have a successor.
+                return;
+            }
             for (Graph.Node n : graph.nodesByStamp()) {
                 PrefixKey.validate(graph, n);
                 PrefixKey.install(evaluated(() -> PrefixKey.messageKeys(graph, Graph.cutOf(n))));
@@ -5390,6 +5528,14 @@ public class MustStrategy extends TrackActiveTasksStrategy
             throw new IllegalStateException("not in the cutoff mode");
         }
         return cutoff.confirmFailure(process);
+    }
+
+    @Override
+    public void failed(long process) {
+        if (cutoff == null || cutoff.table == null) {
+            throw new IllegalStateException("not in a declaration check");
+        }
+        cutoff.failed(process);
     }
 
     /**

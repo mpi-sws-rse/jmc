@@ -96,6 +96,9 @@ final class C6Cases {
             case "corpus" -> new C6Case(name, (C5Programs.COUNTED.containsKey(f[1]) ? C5Programs.COUNTED.get(f[1])
                     : C5Programs.PAYLOAD.get(f[1])).make().apply(model(f[2])));
             case "twice" -> twice(name, f[1], f[2], f[3]);
+            case "c8" -> C8Programs.normal(name);
+            case "recorded" -> C8Recorded.with(name.substring("recorded/".length()));
+            case "commit6" -> C8Commit6.with(name.substring("commit6/".length()));
             case "eval" -> evaluation(name, C5Probe.Mode.valueOf(f[1]), Integer.parseInt(f[2]), model(f[3]));
             default -> {
                 Supplier<C6Case> single = SINGLE.get(name);
@@ -620,6 +623,53 @@ final class C6Cases {
                         + x.result().verdict().detail());
             });
         });
+    }
+
+    /** U of the next program: {@code loop { cp(b); receive; if stop: [choose; send f to P;] end; send m to U; send x to Q }}. */
+    private static C5Program.Act echo(List<Object> got) {
+        int i = 0;
+        while (i < got.size()) {
+            if (n(got.get(i++)) == 1) {
+                return i == got.size() ? new C5Program.Choose(2) : i + 1 == got.size() && (Integer) got.get(i) == 1
+                        ? new C5Program.Send(0, msg(5)) : new End();
+            }
+            if (i++ == got.size()) {
+                return new C5Program.Send(2, msg(3));
+            }
+            if (i++ == got.size()) {
+                return new C5Program.Send(1, msg(4));
+            }
+        }
+        return new C5Program.Declare(state("b"), new Recv(true, m -> true));
+    }
+
+    static {
+        // Messages: stop 1, k 2, m 3, x 4, f 5. O-D holds, and the number of values is infinite. P sends m (event e);
+        // Q reads x (event w). [e] and [w] have the same value, and w is not in [e], so P is not cut. In iteration 2,
+        // which has e and w in its guide, U sends f, and P reads it as the 12th event and fails.
+        add("mutant/later-witness-with-od", () -> new C6Case("mutant/later-witness-with-od",
+                new C5Program("later-witness", ASYN, List.of(
+                        seq(C5Programs.r(2), s(2, 3), C5Programs.r(5), act(new Fail(Kind.ASSERT))),
+                        forever(List.of(s(2, 1), s(0, 2)), C5Programs.in("d", C5Programs.r())),
+                        (env, got) -> echo(got)))).budget(14).verdict(C5Case.UNSAFE).check(x -> {
+                            String e = x.recorder().failurePrefix;
+                            int events = e == null ? 0 : e.split("[ |]+").length;
+                            x.expect(events == 11 && x.recorder().iterations == 2, "the failure is in iteration "
+                                    + x.recorder().iterations + " after " + x.recorder().failurePrefix);
+                        }));
+        // [rk] and [rx] have the same value; rk has a successor, and rx is not in its past. O-D holds.
+        C5Cases.MODELS.forEach(model -> {
+            String name = "mutant/cutoff-test-of-an-event-with-successor/" + model;
+            add(name, () -> new C6Case(name, new C5Program("producer", model(model.toString()), List.of(
+                    forever(List.of(s(1, 1)), C5Programs.in("d", C5Programs.r())),
+                    forever(List.of(C5Programs.r()), C5Programs.in("c", s(0, 2)))))).budget(8)
+                    .verdict(C6Adapter.BUDGET));
+        });
+    }
+
+    /** The steps in order, then the last one for ever. */
+    private static Behaviour forever(List<Behaviour> first, Behaviour loop) {
+        return (env, got) -> (got.size() < first.size() ? first.get(got.size()) : loop).next(env, got);
     }
 
     // ---------------------------------------------------------------- a budget that is met in the last branch

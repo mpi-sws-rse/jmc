@@ -56,6 +56,7 @@ import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BiFunction;
 
 /**
  * One supervised run of a message-passing program, given by an <em>initialiser</em> that creates and starts all
@@ -64,7 +65,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * <p><b>Prototype.</b> It can be started inside this package only. {@link #run(Runnable, Options)} explores the program
  * with {@code must} ({@link MustStrategy}) up to the causal cutoffs of the key with declared states ({@link
  * KeyMode#DECLARED}): a process whose last event is a cutoff is not resumed in that execution. An engine of its own can
- * be given by an {@link EngineFactory}.
+ * be given by an {@link EngineFactory}. {@link #checkDeclarations(Runnable, Options, int)} looks for wrong
+ * declarations instead, and gives no verdict.
  *
  * <p><b>One run per JVM.</b> The runtime is static and cannot be shown to be clean afterwards, so a second call is
  * refused. Precondition: no other JMC check ran, runs, or will run in this JVM. A check that reached the set-up of the
@@ -304,6 +306,12 @@ public final class CutoffRun {
      *     this JVM is used up
      */
     static Result run(Runnable init, Options options, EngineFactory factory) {
+        return start(init, options, factory, 0, (control, result) -> result);
+    }
+
+    /** Starts and supervises a run; {@code bound} is 0 for a cutoff run, and positive for a declaration check. */
+    private static <T> T start(Runnable init, Options options, EngineFactory factory, int bound,
+                               BiFunction<RunControl, Result, T> result) {
         Objects.requireNonNull(init, "init");
         Objects.requireNonNull(options, "options");
         Objects.requireNonNull(factory, "factory");
@@ -315,7 +323,7 @@ public final class CutoffRun {
         }
         refuseDebugLogging();
         initialiseClasses();
-        RunControl control = new RunControl(options, hasAgent());
+        RunControl control = new RunControl(options, hasAgent(), bound);
         FutureTask<Void> check = new FutureTask<>(() -> {
             new JmcModelChecker(configuration(options, factory, control)).check(new InitMain(init, control));
             return null;
@@ -326,7 +334,74 @@ public final class CutoffRun {
         long start = System.nanoTime();
         control.phase(RunControl.PhaseKind.SETUP);
         thread.start();
-        return supervise(control, options, check, thread, start);
+        return result.apply(control, supervise(control, options, check, thread, start));
+    }
+
+    /**
+     * The bounded next-action consistency check (DESIGN-A 4.6), instead of a cutoff run: {@link #checkDeclarations(
+     * Runnable, Options, int, EngineFactory)} with the {@code must} engine.
+     *
+     * @param init the initialiser
+     * @param options the options
+     * @param bound the number of events of its own after which a process is held, at least 1
+     * @return the result, which is no verdict on safety
+     * @throws IllegalArgumentException if the bound is not positive; the one call of this JVM is not used up
+     * @throws IllegalStateException as {@link #run(Runnable, Options)}
+     */
+    static DeclarationCheck checkDeclarations(Runnable init, Options options, int bound) {
+        Objects.requireNonNull(init, "init");
+        Objects.requireNonNull(options, "options");
+        requirePositive(bound);
+        MustStrategy.refuseSharedMemory();
+        return checkDeclarations(init, options, bound, MustStrategy::new);
+    }
+
+    /**
+     * The check with an engine of its own. The engine finds the bound at its control ({@link RunControl#bound}). It
+     * shares with {@link #run(Runnable, Options, EngineFactory)} the one call of this JVM, the limits, the supervision
+     * and the refusals; the event budget counts too. If the engine reports a wrong declaration by the diagnostic of the
+     * cutoff test ({@link RunControl#inconsistentDeclaration}), which gives no two traces, the outcome is {@code
+     * INCOMPLETE} with the reason {@code DECLARATION}; the engine of {@code must} does not do so in a check.
+     *
+     * @throws IllegalArgumentException if the bound is not positive; the one call of this JVM is not used up
+     * @throws IllegalStateException as there
+     */
+    static DeclarationCheck checkDeclarations(Runnable init, Options options, int bound, EngineFactory factory) {
+        requirePositive(bound);
+        return start(init, options, factory, bound, CutoffRun::checked);
+    }
+
+    private static void requirePositive(int bound) {
+        if (bound < 1) {
+            throw new IllegalArgumentException("the bound must be positive");
+        }
+    }
+
+    /**
+     * The result of a check from the way its run ended (DESIGN-A 4.6). The run has no definite verdict to give: a
+     * failure latches nothing, and SAFE stands here for a finished search with the certificate, and does not leave this
+     * method.
+     */
+    private static DeclarationCheck checked(RunControl control, Result r) {
+        Verdict v = r.verdict();
+        List<DeclarationCheck.Truncated> truncated = control.truncated();
+        DeclarationCheck.Outcome outcome = DeclarationCheck.Outcome.INCOMPLETE;
+        DeclarationCheck.Inconsistency inconsistency = null;
+        DeclarationCheck.Stop stop = null;
+        if (v.reason() == Verdict.Reason.DECLARATION && control.inconsistency() != null) {
+            outcome = DeclarationCheck.Outcome.INCONSISTENT;
+            inconsistency = control.inconsistency();
+        } else if (v.kind() == Verdict.Kind.SAFE && truncated.isEmpty()) {
+            outcome = DeclarationCheck.Outcome.NONE_FOUND;
+        } else if (v.kind() == Verdict.Kind.UNKNOWN) {
+            stop = new DeclarationCheck.Stop(v.reason(), v.process(), v.failureClass(), v.detail());
+        } else {
+            stop = new DeclarationCheck.Stop(Verdict.Reason.ENGINE, v.process(), v.failureClass(),
+                    "the run ended in a way that a check does not have");
+        }
+        return new DeclarationCheck(outcome, control.bound(), inconsistency, stop, truncated, control.failuresSeen(),
+                r.certificate(), r.complete(), r.blocked(), r.cut(), control.segments(), control.keys(),
+                control.declarations());
     }
 
     private static void refuseDebugLogging() {
@@ -361,7 +436,8 @@ public final class CutoffRun {
                     ThreadExit.class, LeftoverThreadExit.class, DeclaredState.class, AssertionSummariser.class,
                     Mutex.class, Notify.class, AtomicInteger.class, AtomicReference.class,
                     org.mpi_sws.jmc.api.mp.sync.AtomicBoolean.class, CallMarks.class,
-                    TrustedFailures.class, RunControl.class, Verdict.class, FailureRecord.class)) {
+                    TrustedFailures.class, RunControl.class, Verdict.class, FailureRecord.class,
+                    DeclarationCheck.class, SegmentTable.class)) {
                 initialise(c);
             }
         } catch (ClassNotFoundException | LinkageError e) {
@@ -524,5 +600,25 @@ public final class CutoffRun {
         System.out.flush();
         System.err.flush();
         Runtime.getRuntime().halt(exitCode(r.verdict().kind()));
+    }
+
+    /**
+     * The exit code of a declaration check: 40 nothing found, 41 inconsistent, 42 incomplete; none is a verdict's.
+     * Failures of the program that were seen do not change it.
+     */
+    static int exitCode(DeclarationCheck.Outcome outcome) {
+        return switch (outcome) {
+            case NONE_FOUND -> 40;
+            case INCONSISTENT -> 41;
+            case INCOMPLETE -> 42;
+        };
+    }
+
+    /** Prints the result of a declaration check, flushes, and ends the process at once, as for a {@link Result}. */
+    static void reportAndHalt(DeclarationCheck r) {
+        r.lines().forEach(System.out::println);
+        System.out.flush();
+        System.err.flush();
+        Runtime.getRuntime().halt(exitCode(r.outcome()));
     }
 }

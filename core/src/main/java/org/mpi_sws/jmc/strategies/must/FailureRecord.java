@@ -121,6 +121,11 @@ public record FailureRecord(int version, long process, String failureClass, int 
         /** Without the message. */
         @Override
         public String toString() {
+            return key.tid() + "." + key.idx() + " " + action() + " after " + after;
+        }
+
+        /** What the event does, without the message. */
+        String action() {
             String what;
             if (label instanceof MpLabel.Send s) {
                 what = "send " + s.model() + " to " + s.dst().raw();
@@ -132,7 +137,7 @@ public record FailureRecord(int version, long process, String failureClass, int 
             } else {
                 what = label.getClass().getSimpleName();
             }
-            return key.tid() + "." + key.idx() + " " + what + " after " + after;
+            return what;
         }
     }
 

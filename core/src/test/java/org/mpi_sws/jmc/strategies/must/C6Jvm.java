@@ -19,6 +19,8 @@ final class C6Jvm {
     /** For the iterations before the one that needs its limit. */
     private static final long WORK = 120_000;
 
+    private static final String CODE = "C6-EXIT-CODE ";
+
     private C6Jvm() {}
 
     static String expect(String... names) throws Exception {
@@ -55,6 +57,10 @@ final class C6Jvm {
                 shown = f[1] + " in " + f[2] + " ms";
                 if (!f[3].isEmpty()) {
                     d.addAll(List.of(f[3].split(" ;; ")));
+                }
+                int code = f[3].isEmpty() ? C5Child.OK : C5Child.WRONG;
+                if (!out.endsWith("\n" + CODE + code)) {
+                    d.add("the exit code does not fit the result line: " + out.substring(out.lastIndexOf('\n') + 1));
                 }
                 sites = f[4];
                 if (c.bound > 0) {
@@ -110,7 +116,7 @@ final class C6Jvm {
                 p.waitFor(10, TimeUnit.SECONDS);
                 d.add("the JVM did not end and was destroyed");
             }
-            return new String(out.get(10, TimeUnit.SECONDS), StandardCharsets.UTF_8);
+            return new String(out.get(10, TimeUnit.SECONDS), StandardCharsets.UTF_8) + "\n" + CODE + p.exitValue();
         } finally {
             p.destroyForcibly();
         }

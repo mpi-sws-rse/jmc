@@ -163,19 +163,12 @@ final class PrefixKey {
             if (mode == KeyMode.RAW && m == 0) {
                 continue; // always (start, no events)
             }
-            Object anchor = START;
-            int from = 0;
-            for (int j = mode == KeyMode.RAW ? m - 1 : m; j >= 0; j--) {
-                Declaration d = j == 0 ? g.initial(p) : nodes.get(j - 1).after;
-                if (d == Declaration.UNKNOWN) {
-                    return UNKNOWN;
-                }
-                if (d.isDeclared()) {
-                    anchor = d.state();
-                    from = j;
-                    break;
-                }
+            int at = anchorAt(g, p, mode == KeyMode.RAW ? m - 1 : m);
+            if (at == UNKNOWN_ANCHOR) {
+                return UNKNOWN;
             }
+            Object anchor = anchor(g, p, at);
+            int from = Math.max(at, 0);
             List<Object> answers = new ArrayList<>(m - from);
             List<Object> actions = new ArrayList<>(m - from);
             for (Graph.Node n : nodes.subList(from, m)) {
@@ -186,6 +179,62 @@ final class PrefixKey {
             events.put(p, new LocalKey(anchor, actions, null));
         }
         return new PrefixKey(mode, locals, events, pending(g, cut, model));
+    }
+
+    /** In place of a position: a declaration that decides it is unknown. */
+    private static final int UNKNOWN_ANCHOR = -2;
+
+    /**
+     * The last position up to {@code from} at which a process declared a state; −1 if there is none, {@link
+     * #UNKNOWN_ANCHOR} if that is not known.
+     */
+    private static int anchorAt(Graph g, long p, int from) {
+        for (int j = from; j >= 0; j--) {
+            Declaration d = declarationAt(g, p, j);
+            if (d == Declaration.UNKNOWN) {
+                return UNKNOWN_ANCHOR;
+            }
+            if (d.isDeclared()) {
+                return j;
+            }
+        }
+        return -1;
+    }
+
+    private static Declaration declarationAt(Graph g, long p, int position) {
+        return position == 0 ? g.initial(p) : g.task(p).get(position - 1).after;
+    }
+
+    /** The anchor for a position given by {@link #anchorAt}. */
+    private static Object anchor(Graph g, long p, int at) {
+        return at < 0 ? START : declarationAt(g, p, at).state();
+    }
+
+    /**
+     * The raw key {@code κ} of the trace of one process, all its events in the graph, by its anchor and answers only
+     * (DESIGN-A 3.1); for the tables of {@link SegmentTable}, whatever the key mode of the run is. The declaration of
+     * the segment after the last event is not read; it may be unknown. The keys of the messages read must be installed.
+     * Calls no code of the program.
+     *
+     * @throws UnknownKeyException if a declaration it needs is unknown
+     */
+    static LocalKey rawKey(Graph g, long p) {
+        List<Graph.Node> nodes = g.task(p);
+        int at = anchorAt(g, p, nodes.size() - 1);
+        if (at == UNKNOWN_ANCHOR) {
+            throw new UnknownKeyException("a declaration of task " + p + " before its last event is unknown");
+        }
+        return new LocalKey(anchor(g, p, at), answers(g, p, Math.max(at, 0)), null);
+    }
+
+    /** The answers of a process after its first {@code from} events; as {@link #rawKey}, no code of the program. */
+    static List<Object> answers(Graph g, long p, int from) {
+        List<Graph.Node> nodes = g.task(p);
+        List<Object> answers = new ArrayList<>();
+        for (Graph.Node n : nodes.subList(from, nodes.size())) {
+            answers.add(answer(g, n));
+        }
+        return answers;
     }
 
     /** The key kept at an event, if it is one of this mode for this graph; else {@code null}. */
