@@ -169,6 +169,21 @@ public class TrustEstimationStrategy extends TrustStrategy implements Estimation
         saveResults();
     }
 
+    /** Samples among the deadlock and the revisits of the tasks that wait for a lock in it. */
+    @Override
+    protected void endDeadlock() {
+        super.endDeadlock();
+        if (endedInDeadlock()) {
+            tEst.updateTree(algoInstance);
+        }
+    }
+
+    /** Only the last execution of a trial counts as an iteration. */
+    @Override
+    public boolean countsDeadlock() {
+        return super.countsDeadlock() && !tEst.isReExecutionNeeded();
+    }
+
     /** Writes the per-trial estimates, final mean, and per-trial tree logs under {@code trust-*}. */
     protected void saveResults() {
         estimationCollector.save(

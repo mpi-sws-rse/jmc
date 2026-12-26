@@ -6,7 +6,9 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mpi_sws.jmc.api.mp.Channel;
 import org.mpi_sws.jmc.api.mp.MpProcess;
@@ -181,31 +183,59 @@ public class RefusedEventsTest {
                                                 })));
     }
 
-    /** One worker runs a task that an assumption stops, and then another task: what that one throws counts. */
-    private static void afterAStoppedTask(Runnable next) {
-        ExecutorService pool = Executors.newFixedThreadPool(1);
-        Future<?> stopped = pool.submit(() -> JmcAssume.assume(false));
-        Future<?> second = pool.submit(next);
-        pool.shutdown();
-        for (Future<?> task : List.of(stopped, second)) {
-            try {
-                task.get();
-            } catch (InterruptedException | ExecutionException e) {
-                // what the task has thrown stays in its future
+    /**
+     * A task that an assumption stops keeps its worker for ever, but a pool with a free worker runs
+     * the other tasks. JMC can give them to the stopped worker, and what they are refused counts.
+     */
+    private static void afterAStoppedTask(int workers, Runnable next) {
+        ExecutorService pool = Executors.newFixedThreadPool(workers);
+        pool.execute(() -> JmcAssume.assume(false));
+        try {
+            if (workers > 1) {
+                pool.submit(() -> 0).get();
             }
+            pool.submit(next).get();
+        } catch (InterruptedException | ExecutionException e) {
+            // what the task has thrown stays in its future
         }
+        pool.shutdown();
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"random", "pct"})
-    void isRecordedInTheTaskAfterAStoppedOne(String strategy) {
+    @CsvSource({"random, 1", "random, 2", "pct, 1", "pct, 2"})
+    void isRecordedInTheTaskAfterAStoppedOne(String strategy, int workers) {
         assertThrows(
                 JmcCheckerException.class,
                 () ->
                         new JmcModelChecker(configuration(strategy).build())
                                 .check(
                                         new JmcFunctionalTestTarget(
-                                                "refusal", () -> afterAStoppedTask(() -> operate("choice")))));
+                                                "refusal",
+                                                () -> afterAStoppedTask(workers, () -> operate("choice")))));
+    }
+
+    /** A stopped task gets no interrupt from a wait that is refused: the loop would never end. */
+    @Test
+    @Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    void aWaitInTheCleanUpOfAStoppedTaskEnds() {
+        stoppedTaskCleansUp(
+                "trust",
+                () -> {
+                    Object monitor = new Object();
+                    return () -> waitForEver(monitor);
+                });
+    }
+
+    private static void waitForEver(Object monitor) {
+        synchronized (monitor) {
+            while (true) {
+                try {
+                    monitor.wait();
+                } catch (InterruptedException e) {
+                    // goes on
+                }
+            }
+        }
     }
 
     /** What the program does with the exception it catches does not change the error of the check. */

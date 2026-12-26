@@ -49,6 +49,12 @@ public class ExecutionGraph {
     /** For each lock location, the ids of tasks currently blocked waiting to acquire it. */
     private final HashMap<Integer, List<Long>> blockedLocks;
 
+    /**
+     * Whether the revisits of the tasks that wait for a lock in this graph have been found. False
+     * again as soon as the graph changes.
+     */
+    private boolean lockWaitersExplored = false;
+
     /** Whether the last consistency check judged this graph consistent. */
     private boolean isConsistent = true;
 
@@ -124,6 +130,7 @@ public class ExecutionGraph {
         // in the backward revisits, we ignore it.
         // Start fresh
         this.blockedLocks = new HashMap<>();
+        this.lockWaitersExplored = graph.lockWaitersExplored;
     }
 
     /**
@@ -363,6 +370,7 @@ public class ExecutionGraph {
      * @return The node representing the added event.
      */
     public ExecutionGraphNode addEvent(Event event) {
+        lockWaitersExplored = false;
         RegionProfiler.enter(Region.EVENT);
         try {
             RegionProfiler.countKind(Counter.GRAPH_ADD, event.getType().ordinal());
@@ -1330,6 +1338,8 @@ public class ExecutionGraph {
             recomputeCoEdges(entry.getKey(), entry.getValue());
         }
 
+        dropLockWaits();
+
         if (numOfSymEvent == 0) {
             return null;
         }
@@ -1812,6 +1822,53 @@ public class ExecutionGraph {
      */
     public void trackThreadJoinCompletion(ExecutionGraphNode eventNode) {
         // TODO: complete this
+    }
+
+    /**
+     * The tasks that wait to acquire a lock that is held, with the location of the lock.
+     *
+     * @return the waiting tasks in ascending order; empty if none waits
+     */
+    public SortedMap<Long, Integer> getLockWaiters() {
+        SortedMap<Long, Integer> waiters = new TreeMap<>();
+        blockedLocks.forEach(
+                (location, tasks) -> {
+                    for (Long task : tasks) {
+                        if (isTaskBlocked(task)) {
+                            waiters.put(task, location);
+                        }
+                    }
+                });
+        return waiters;
+    }
+
+    /**
+     * Forgets every wait for a lock: removes the blocking labels of the waiting tasks and empties
+     * the wait lists. A restricted graph is extended by a new run of the program, in which a task
+     * asks for its lock again. A wait kept from before could be for a lock that nobody holds in the
+     * restricted graph, and its task would never run.
+     */
+    private void dropLockWaits() {
+        for (Long taskId : getLockWaiters().keySet()) {
+            List<ExecutionGraphNode> task = taskEvents.get(Math.toIntExact(taskId));
+            ExecutionGraphNode label = task.remove(task.size() - 1);
+            ExecutionGraphNode before =
+                    task.isEmpty() ? allEvents.get(0) : task.get(task.size() - 1);
+            before.removeEdge(label, Relation.ProgramOrder);
+        }
+        blockedLocks.clear();
+        lockWaitersExplored = false;
+    }
+
+    /**
+     * Notes that the revisits of the tasks that wait for a lock in this graph have been found.
+     *
+     * @return whether they had not been found before
+     */
+    public boolean markLockWaitersExplored() {
+        boolean first = !lockWaitersExplored;
+        lockWaitersExplored = true;
+        return first;
     }
 
     /**
