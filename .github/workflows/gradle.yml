@@ -87,9 +87,9 @@ jobs:
     if: github.event_name == 'pull_request'
     needs: [ checkstyle, compile ]
     runs-on: ubuntu-latest
-    # Hard backstop above the in-script 3h budget (TOTAL_BUDGET below); the extra
-    # ~10 min lets the summary print and catches a wedged Gradle teardown.
-    timeout-minutes: 190
+    # Hard backstop above the script's own budgets: 3 h for the first run, and at most 1 h
+    # for the second one, each with its compilation.
+    timeout-minutes: 250
     steps:
       - uses: actions/checkout@v4
       - name: Set up JDK 17
@@ -107,6 +107,9 @@ jobs:
       - name: Run JMC tests (one method per invocation)
         run: bash ./scripts/integration-tests.sh each
       # The packages jmt and mpmem need another agent option.
+      - name: Keep the results of the first run
+        if: always()
+        run: mv integration-test/build/test-selection integration-test/build/test-selection-each
       - name: Run the tests that need the agent option readValues
         if: always()
         run: bash ./scripts/integration-tests.sh read-values
@@ -117,8 +120,8 @@ jobs:
         with:
           name: junit-test-results
           path: |
-            integration-test/build/test-results/test/**/TEST-*.xml
-            integration-test/build/test-results/testReadValues/**/TEST-*.xml
+            integration-test/build/test-selection-each/
+            integration-test/build/test-selection/
           if-no-files-found: warn
 
   # GitLab `agent-test` job: the tests of the module agent. rules: merge_request_event only -> pull_request only.
@@ -146,7 +149,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: agent-test-results
-          path: agent/build/test-results/test/**/TEST-*.xml
+          path: agent/build/test-selection/
           if-no-files-found: warn
 
   # GitLab `launcher-test` job: the message-passing launcher's own tests (core test sources), one class per
@@ -169,23 +172,13 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
       - name: Run the launcher tests (one class per invocation)
-        run: |
-          set -eu
-          FAILED=""
-          for CLASS in $(grep -v '^#' scripts/launcher-tests.txt); do
-            echo ">>> running $CLASS"
-            timeout -k 30s 600s ./gradlew --no-daemon :core:test --tests "$CLASS" || FAILED="${FAILED}${FAILED:+ }$CLASS"
-          done
-          if [ -n "$FAILED" ]; then
-            echo "Failed:"; for t in $FAILED; do echo "  - $t"; done
-            exit 1
-          fi
+        run: bash ./scripts/integration-tests.sh launcher
       - name: Upload JUnit results
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: launcher-test-results
-          path: core/build/test-results/test/**/TEST-*.xml
+          path: core/build/test-selection/
           if-no-files-found: warn
 
   # ---------------------------------------------------------------------------

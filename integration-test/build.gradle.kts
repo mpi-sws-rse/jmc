@@ -123,3 +123,11 @@ tasks.register<JavaExec>("listTests") {
     args(sourceSets.test.get().output.classesDirs.files.map { it.path })
     outputs.upToDateWhen { false }
 }
+
+// scripts/integration-tests.sh sets this variable. It keeps the output of each run in a file, which then has what a
+// test had printed also if the test is killed.
+tasks.withType<Test>().configureEach {
+    if (System.getenv("JMC_TESTS_RUN") != null) {
+        testLogging.showStandardStreams = true
+    }
+}

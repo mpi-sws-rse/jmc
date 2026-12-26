@@ -63,7 +63,8 @@ test:
   # Hard backstop above the script's own 3h budget; the extra ~10 min lets the summary print and
   # catches a wedged Gradle teardown.
   timeout: 3h 10m
-  # The tests are those JUnit finds. The job also fails if one of them did not run.
+  # The tests are those JUnit finds. The job also fails if one of them did not run. The output of each test, and the
+  # lists of the tests found, run and failed, are in the artifacts.
   script:
     - bash ./scripts/integration-tests.sh each
   cache:
@@ -75,9 +76,9 @@ test:
   artifacts:
     when: always
     paths:
-      - integration-test/build/test-results/test**/TEST-*.xml
+      - integration-test/build/test-selection/
     reports:
-      junit: integration-test/build/test-results/test/**/TEST-*.xml
+      junit: integration-test/build/test-selection/results/**/TEST-*.xml
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
     - if: $CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/
@@ -87,21 +88,13 @@ launcher-test:
   # sweep above does not reach them.
   stage: test
   script:
-    - |
-      set -eu
-      FAILED=""
-      for CLASS in $(grep -v '^#' scripts/launcher-tests.txt); do
-        echo ">>> running $CLASS"
-        timeout -k 30s 600s ./gradlew --no-daemon :core:test --tests "$CLASS" || FAILED="${FAILED}${FAILED:+ }$CLASS"
-      done
-      if [ -n "$FAILED" ]; then
-        echo "Failed:"; for t in $FAILED; do echo "  - $t"; done
-        exit 1
-      fi
+    - bash ./scripts/integration-tests.sh launcher
   artifacts:
     when: always
+    paths:
+      - core/build/test-selection/
     reports:
-      junit: core/build/test-results/test/**/TEST-*.xml
+      junit: core/build/test-selection/results/**/TEST-*.xml
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
     - if: $CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/
@@ -115,8 +108,10 @@ jmt-test:
     - bash ./scripts/integration-tests.sh read-values
   artifacts:
     when: always
+    paths:
+      - integration-test/build/test-selection/
     reports:
-      junit: integration-test/build/test-results/testReadValues/**/TEST-*.xml
+      junit: integration-test/build/test-selection/results/**/TEST-*.xml
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
     - if: $CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/
@@ -128,8 +123,10 @@ agent-test:
     - bash ./scripts/integration-tests.sh agent
   artifacts:
     when: always
+    paths:
+      - agent/build/test-selection/
     reports:
-      junit: agent/build/test-results/test/**/TEST-*.xml
+      junit: agent/build/test-selection/results/**/TEST-*.xml
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
     - if: $CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/
