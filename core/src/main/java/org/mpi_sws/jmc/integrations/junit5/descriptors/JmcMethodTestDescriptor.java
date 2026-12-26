@@ -67,7 +67,7 @@ public class JmcMethodTestDescriptor extends AbstractTestDescriptor
      * builder.
      *
      * <p>Transfers {@code numIterations}, {@code debug}, {@code seed}, {@code budget}, {@code timeout},
-     * {@code reportPath}, {@code strategy}, {@code solver}, and {@code schedulingPolicy}. A {@code
+     * {@code maxEvents}, {@code reportPath}, {@code strategy}, {@code solver}, and {@code schedulingPolicy}. A {@code
      * seed} of {@code 0} is replaced with {@code System.nanoTime()} so each run gets a fresh seed.
      *
      * @param builder the configuration builder to populate
@@ -87,6 +87,7 @@ public class JmcMethodTestDescriptor extends AbstractTestDescriptor
                 .seed(seed)
                 .budget(budget)
                 .timeout(timeout)
+                .maxEventsOf(annotation)
                 .reportPath(annotation.reportPath())
                 .strategyType(annotation.strategy())
                 .solver(annotation.solver())

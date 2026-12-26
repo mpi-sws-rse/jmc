@@ -36,6 +36,9 @@ public class JmcRuntimeConfiguration {
     /** Sleep, in nanoseconds, between scheduler retries. */
     private long schedulerTrySleepTimeNanos = 100;
 
+    /** The largest number of events of an execution; 0 for no bound. */
+    private long maxEvents;
+
     /** Private constructor; instances are created through {@link Builder}. */
     private JmcRuntimeConfiguration() {}
 
@@ -85,6 +88,15 @@ public class JmcRuntimeConfiguration {
     }
 
     /**
+     * Returns the largest number of events of an execution.
+     *
+     * @return the bound; 0 for none
+     */
+    public long getMaxEvents() {
+        return maxEvents;
+    }
+
+    /**
      * Builder for {@link JmcRuntimeConfiguration}.
      *
      * <p>All values are seeded with defaults (a random scheduling strategy, debug off, the default
@@ -101,6 +113,8 @@ public class JmcRuntimeConfiguration {
         private int schedulerTries;
         /** The scheduler retry sleep (ns) to build with. */
         private long schedulerTrySleepTimeNanos;
+        /** The bound on the events of an execution to build with. */
+        private long maxEvents;
 
         /** Creates a builder pre-populated with the default configuration values. */
         public Builder() {
@@ -169,6 +183,17 @@ public class JmcRuntimeConfiguration {
         }
 
         /**
+         * Sets the largest number of events of an execution.
+         *
+         * @param maxEvents the bound; 0 for none
+         * @return this builder
+         */
+        public Builder maxEvents(long maxEvents) {
+            this.maxEvents = maxEvents;
+            return this;
+        }
+
+        /**
          * Builds an immutable {@link JmcRuntimeConfiguration} from the configured values.
          *
          * @return a new {@link JmcRuntimeConfiguration} instance
@@ -180,6 +205,7 @@ public class JmcRuntimeConfiguration {
             config.reportPath = reportPath;
             config.schedulerTries = schedulerTries;
             config.schedulerTrySleepTimeNanos = schedulerTrySleepTimeNanos;
+            config.maxEvents = maxEvents;
             return config;
         }
     }

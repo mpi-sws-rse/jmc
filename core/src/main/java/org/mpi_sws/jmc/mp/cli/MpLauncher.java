@@ -17,6 +17,7 @@ import org.mpi_sws.jmc.mp.summary.SetIndex;
 import org.mpi_sws.jmc.mp.summary.SpecificationFile;
 import org.mpi_sws.jmc.mp.summary.Summary;
 import org.mpi_sws.jmc.mp.summary.SummaryExporter;
+import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.strategies.SchedulingStrategyFactory;
 import org.mpi_sws.jmc.strategies.mp.GraphReplayStrategy;
 import org.mpi_sws.jmc.strategies.mp.MainWatch;
@@ -1891,7 +1892,8 @@ public final class MpLauncher {
             status = 1;
         } else if (failure != null) {
             System.out.println("FAILED:     " + failure);
-            status = 1;
+            // Cut short for its number of events, the run shows nothing about the graph.
+            status = namedCommand != null && JmcRuntime.boundMessage() != null ? EXIT_INCOMPLETE : 1;
         } else {
             System.out.println("replay: reproduced (" + replay.events() + " events, " + threads.size() + " threads)");
             status = 0;
