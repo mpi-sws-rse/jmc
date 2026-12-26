@@ -206,7 +206,7 @@ public final class MpProcess {
         if (!(JmcRuntime.strategy() instanceof CheckpointAware c) || !c.usesCheckpoints()) {
             return;
         }
-        // Asks for an evaluation before any task lookup: a guard may run on the scheduler thread, where there is no
+        // Asks for an evaluation before any task lookup: a guard may run inside a scheduling step, where there is no
         // current task.
         CallMarks caller = ApiCall.enterCheckpoint(c);
         MpThread.exitIfStale();

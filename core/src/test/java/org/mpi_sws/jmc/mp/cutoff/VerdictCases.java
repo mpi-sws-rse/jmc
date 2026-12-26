@@ -629,7 +629,7 @@ final class VerdictCases {
      * <p>Scheduler. A victim that was interrupted in a send and then raises no event is still held for the engine, with
      * nothing latched ("a swallowed failure whose iteration ends first", 4.5). When process 2 has ended, the victim is
      * the least id that can go on, so it is chosen; it has no pending future any more, so it cannot be resumed. This
-     * ends the scheduler thread. Revision 6 knows only the time limit here; the reason SCHEDULER, found within one
+     * makes the scheduling step fail. Revision 6 knows only the time limit here; the reason SCHEDULER, found within one
      * poll, is a later ruling of the lead. Bound: 1.5 s that process 2 sleeps, one poll, two times the drain limit, and
      * the slack; far below the iteration limit of 30 s. The victim of a receive has no message and is never chosen;
      * after a completed wait DELIVERY is latched first, and nothing is chosen.

@@ -226,7 +226,7 @@ public final class CutoffRun {
      * @param exhausted the engine found its worklist empty
      * @param completedNormally the check returned without an exception
      * @param gateClosed the gate is closed and no callback is inside
-     * @param threadsEnded the threads of the processes, of the scheduler and of the check have ended
+     * @param threadsEnded the threads of the processes and of the check have ended
      * @param processesNoted in the last iteration, the threads seen are those of the processes created
      * @param strategyOurs the runtime still has the strategy of this run
      */
@@ -525,7 +525,7 @@ public final class CutoffRun {
             }
             if (!done && giveUp == null && control.schedulerLost()) {
                 // Reported at once, not at the limit of the iteration. A verdict latched before stays (R7).
-                control.latch(Verdict.unknown(Verdict.Reason.SCHEDULER, "the scheduler ended during an iteration"));
+                control.latch(Verdict.unknown(Verdict.Reason.SCHEDULER, "a scheduling step failed"));
                 giveUp = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(options.drainMillis());
             }
             if (!done && giveUp == null) {

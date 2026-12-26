@@ -36,7 +36,7 @@ public record Verdict(Kind kind, Reason reason, long process, String failureClas
         CONTROL,
         /** A process received an answer that the strategy had not given. */
         DELIVERY,
-        /** The runtime's scheduler thread ended during an iteration; the cause is not known here. */
+        /** A scheduling step of the runtime failed during an iteration; the cause is not known here. */
         SCHEDULER,
         /** The process harness failed. */
         HARNESS,

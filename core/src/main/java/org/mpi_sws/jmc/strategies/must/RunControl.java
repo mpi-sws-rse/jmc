@@ -93,7 +93,6 @@ final class RunControl implements SchedulingStrategy, TrustedFailures {
     /** Set on the check thread when the checker makes its strategy. */
     private volatile SchedulingStrategy engine;
     private volatile Thread checkThread;
-    private volatile Thread schedulerThread;
 
     /** How often the calling thread is inside an evaluation of program code. */
     private final ThreadLocal<int[]> evaluating = ThreadLocal.withInitial(() -> new int[1]);
@@ -215,7 +214,7 @@ final class RunControl implements SchedulingStrategy, TrustedFailures {
 
     /** The segments that have begun and are not complete, by process. The caller may read any time. */
     private final Map<Long, DeclarationCheck.Truncated> open = new ConcurrentSkipListMap<>();
-    /** The segment that begins if the engine's choice is committed. Scheduler thread only. */
+    /** The segment that begins if the engine's choice is committed. In a scheduling step only: no two run at once. */
     private DeclarationCheck.Truncated next;
     /** The failures seen; guarded by itself. */
     private final Map<DeclarationCheck.Failure, Long> failuresSeen = new LinkedHashMap<>();
@@ -523,7 +522,7 @@ final class RunControl implements SchedulingStrategy, TrustedFailures {
     /**
      * R4: true iff the caller is the registered, running process, an answer was committed for its last request and not
      * confirmed before, and {@code answer} is that very object. The commit was written under the same lock by the
-     * scheduler thread before it completed the future of the process.
+     * thread of the step before it completed the future of the process.
      *
      * <p>A refusal is latched here, under that lock, and not only by the {@link #toolFault} that follows: so no {@link
      * #commit} comes after a refused confirmation. Otherwise the scheduler could answer this process although the wait
@@ -716,7 +715,7 @@ final class RunControl implements SchedulingStrategy, TrustedFailures {
 
     @Override
     public void resetIteration(int number) {
-        // First and on every path: schedulerLost relies on it.
+        // First and on every path: schedulerLost reads it.
         iterationOpen = false;
         try {
             // First, before the runtime wakes the tasks still paused; see MpThread.newEpoch.
@@ -1058,16 +1057,15 @@ final class RunControl implements SchedulingStrategy, TrustedFailures {
         return false;
     }
 
-    // ---------------------------------------------------------------- choices, on the scheduler thread
+    // ---------------------------------------------------------------- choices, in a scheduling step
 
-    /** Never throws and never returns {@code null}: the scheduler would stop, or ask again. */
+    /** Never throws and never returns {@code null}: the runtime would make no step any more, or ask again. */
     @Override
     public SchedulingChoice<?> nextTask() {
         if (!gate.enter()) {
             return SchedulingChoice.blockTask(MAIN);
         }
         try {
-            schedulerThread = Thread.currentThread();
             return choose();
         } catch (Throwable t) {
             engineFault("nextTask", t);
@@ -1169,23 +1167,23 @@ final class RunControl implements SchedulingStrategy, TrustedFailures {
     }
 
     /**
-     * Whether the runtime's scheduler thread has ended during an iteration. Then no process is chosen any more and
-     * nothing wakes main, whatever the cause.
+     * Whether a scheduling step of the runtime has thrown during an iteration. The runtime skips every step after
+     * that, so no process is chosen any more and nothing wakes main, whatever the cause.
      *
-     * <p>The normal end of that thread is not taken for this. It ends normally only by {@code Scheduler.shutdown},
-     * which only {@code JmcRuntime.tearDown} calls. The checker does that after its loop, so after the reset of the
-     * last iteration, which cleared {@link #iterationOpen}; no iteration begins later. So who sees the thread ended
-     * normally, and reads the flag <em>after</em> that, reads false. The order of the two tests matters.
+     * <p>The runtime never clears its flag, but it belongs to the scheduler, which {@code JmcRuntime.setup} makes anew
+     * for each check; a run is refused if a check ran before it. {@link #iterationOpen} is read first: it is written
+     * after the set-up, so who reads true sees the scheduler of this check.
      */
     boolean schedulerLost() {
-        Thread scheduler = schedulerThread;
-        return scheduler != null && !scheduler.isAlive() && iterationOpen;
+        return iterationOpen && JmcRuntime.schedulerFailed();
     }
 
-    /** Waits for the end of the runtime's own threads. */
+    /**
+     * Waits for the end of the check thread. The runtime has no other thread of its own: a scheduling step runs on the
+     * check thread or on that of a process, for which {@link #drain} waits.
+     */
     boolean ownThreadsEnded(Thread check, long deadline) {
-        Thread scheduler = schedulerThread;
-        return awaitEnd(check, deadline) && (scheduler == null || awaitEnd(scheduler, deadline));
+        return awaitEnd(check, deadline);
     }
 
     /** The conditions for SAFE as they are now (R9); the two about the end of the check come from the caller. */

@@ -933,7 +933,7 @@ public final class MpThread extends Thread {
      * Begins an operation of this package under a strategy that judges failures itself; called through {@link
      * ApiCall#enter} as the first statement of each operation that raises an event, waits, or can fail for a reason of
      * JMC. Marks the call on the calling process or on main, then refuses a call made while that strategy evaluates
-     * program code (before any task lookup: the evaluation may run on the scheduler thread).
+     * program code (before any task lookup: the evaluation may run inside a scheduling step).
      *
      * <p>There is no {@code finally} for the marks on purpose: whatever leaves the operation other than its normal
      * return leaves the call open, before a handler of the program can run.

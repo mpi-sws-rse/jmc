@@ -23,7 +23,7 @@ public interface CheckpointAware {
      * Whether the calling thread is evaluating program code for this strategy: a receive guard, or {@code equals} or
      * {@code hashCode} during a key operation. If so, the refusal has been recorded when this method returns, and the
      * run cannot end with a success verdict, also if the program swallows the exception that follows. Must not use the
-     * current task: there may be none, e.g. when a guard runs on the scheduler thread. Asked only while
+     * current task: there may be none, e.g. when a guard runs inside a scheduling step. Asked only while
      * {@link #usesCheckpoints()} is {@code true}.
      *
      * @return {@code true} if the call is refused
