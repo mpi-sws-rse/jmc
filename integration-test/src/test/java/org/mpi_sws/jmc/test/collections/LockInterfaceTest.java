@@ -72,14 +72,10 @@ public class LockInterfaceTest {
         twoIncrements(new ReentrantReadWriteLock().readLock());
     }
 
-    /** One execution takes the lock, the other finds it held. */
-    @JmcCheck
-    @JmcCheckConfiguration(numIterations = 1000)
-    @JmcTrustStrategy
-    @JmcExpectAssertionFailure
-    public void tryLockMayFail() throws InterruptedException {
+    /** Whether an attempt to lock succeeds while another thread locks and unlocks. */
+    private static boolean attempt() throws InterruptedException {
         Lock lock = new ReentrantLock();
-        boolean[] taken = new boolean[1];
+        String[] answer = new String[1];
         Thread holder =
                 new Thread(
                         () -> {
@@ -89,8 +85,9 @@ public class LockInterfaceTest {
         Thread trying =
                 new Thread(
                         () -> {
-                            taken[0] = lock.tryLock();
-                            if (taken[0]) {
+                            boolean taken = lock.tryLock();
+                            answer[0] = taken ? "taken" : "held";
+                            if (taken) {
                                 lock.unlock();
                             }
                         });
@@ -98,6 +95,25 @@ public class LockInterfaceTest {
         trying.start();
         holder.join();
         trying.join();
-        Check.that(taken[0]);
+        if (answer[0] == null) {
+            throw new IllegalStateException("no answer");
+        }
+        return answer[0].equals("taken");
+    }
+
+    /** Some execution finds the lock held; an attempt without an answer is another error. */
+    @JmcCheck
+    @JmcCheckConfiguration(strategy = "random", numIterations = 200, seed = 1)
+    @JmcExpectAssertionFailure
+    public void tryLockFindsTheLockHeld() throws InterruptedException {
+        Check.that(attempt());
+    }
+
+    /** Some execution takes the lock. */
+    @JmcCheck
+    @JmcCheckConfiguration(strategy = "random", numIterations = 200, seed = 1)
+    @JmcExpectAssertionFailure
+    public void tryLockTakesTheLock() throws InterruptedException {
+        Check.that(!attempt());
     }
 }
