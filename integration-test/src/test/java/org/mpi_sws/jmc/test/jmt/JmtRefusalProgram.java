@@ -4,8 +4,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantLock;
 
 /**
- * The programs of {@link JmtRefusalTest} (instrumented). All but the last use something the
- * strategy {@code jmt} does not support.
+ * The programs of {@link JmtRefusalTest} (instrumented). All but the last use something
+ * that is not supported under the strategy {@code jmt}.
  */
 public class JmtRefusalProgram {
 
@@ -81,16 +81,17 @@ public class JmtRefusalProgram {
     }
 
     /**
-     * A thread other than the main thread attempts a lock with a time and unlocks in a {@code
-     * finally} block, whether it holds the lock or not. It catches what the attempt throws.
+     * A thread other than the main thread joins a thread that is never started, and unlocks a
+     * lock that it does not hold in a {@code finally} block. It catches what the join throws.
      */
-    public void timedLockAttemptThenUnlockInAnotherThread() {
+    public void joinThenUnlockInAnotherThread() {
+        Thread never = new Thread(() -> v = 1);
         ReentrantLock lock = new ReentrantLock();
         Thread t =
                 new Thread(
                         () -> {
                             try {
-                                lock.tryLock(1, TimeUnit.SECONDS);
+                                never.join();
                             } catch (Exception e) {
                                 // No access here: the task has to reach the unlock.
                             } finally {

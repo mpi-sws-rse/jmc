@@ -1,6 +1,5 @@
 package org.mpi_sws.jmc.agent.visitors;
 
-import org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException;
 import org.objectweb.asm.*;
 
 import java.util.HashMap;
@@ -157,8 +156,8 @@ public class JmcScheduledExecutorVisitor {
         // Supported Executors methods
         /**
          * Supported {@code Executors} scheduled-pool factory methods, mapping each method name to the
-         * set of accepted descriptors. A call to one of these with an unlisted descriptor triggers a
-         * {@link JmcUnsupportedFeatureException} in {@link #visitMethodInsn}.
+         * set of accepted descriptors. A call to one of these with an unlisted descriptor stays
+         * as it is, and {@link JmcUnmodelledVisitor} refuses it.
          */
         private static final HashMap<String, Set<String>> SUPPORTED_METHODS = new HashMap<>();
 
@@ -190,7 +189,7 @@ public class JmcScheduledExecutorVisitor {
          *
          * <p>A supported {@code Executors} scheduled-pool factory ({@code newScheduledThreadPool} /
          * {@code newSingleThreadScheduledExecutor}) is redirected to {@code JmcExecutors} — an unlisted
-         * descriptor for such a method raises {@link JmcUnsupportedFeatureException}. An {@code
+         * descriptor for such a method stays as it is. An {@code
          * INVOKESPECIAL} constructor call on {@code ScheduledThreadPoolExecutor} is redirected to
          * {@code JmcScheduledExecutorService}. All other calls pass through unchanged.
          *
@@ -207,9 +206,9 @@ public class JmcScheduledExecutorVisitor {
             if (owner.equals(EXECUTORS_PATH)) {
                 if (SUPPORTED_METHODS.containsKey(name)) {
                     if (!SUPPORTED_METHODS.get(name).contains(descriptor)) {
-                        throw new JmcUnsupportedFeatureException(
-                                "Unsupported ScheduledExecutor method: " + name +
-                                        " with descriptor: " + descriptor);
+                        // left as it is; JmcUnmodelledVisitor refuses it
+                        super.visitMethodInsn(opcode, owner, name, descriptor, isInterface);
+                        return;
                     }
                     super.visitMethodInsn(
                             opcode,
