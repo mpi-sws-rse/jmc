@@ -77,6 +77,15 @@ public class MeasureGraphCoverageStrategy implements SchedulingStrategy {
         FileUtil.unsafeEnsurePath(config.getRecordPath());
     }
 
+    /**
+     * Returns the strategy whose coverage is measured.
+     *
+     * @return the wrapped strategy
+     */
+    public SchedulingStrategy measured() {
+        return schedulingStrategy;
+    }
+
     /** Appends the current number of distinct coverage graphs to the coverage-over-time series. */
     private void updateCoverage() {
         int val = this.coveredGraphs.size();
