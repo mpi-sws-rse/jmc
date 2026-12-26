@@ -500,9 +500,26 @@ public class IncrementalSolver extends SymbolicSolver {
         proverMap.remove(id);
         // Clear the prover stack
         resetProver(p.prover);
-        // Clear prover's model
+        // Clear the prover's symbolic variables
         p.clear();
         // Add prover to the pool
         proverPool.add(p);
+    }
+
+    /**
+     * Empties the solver for a new check: no constraints, no symbolic variables and no model, and
+     * the prover with id 1 as the only and active one. The solver context, the provers created so
+     * far (as free ones) and the measured solver time stay.
+     */
+    public void reset() {
+        for (int id : new ArrayList<>(proverMap.keySet())) {
+            removeProver(id);
+        }
+        lastProverId = 0;
+        ProverState proverState = createNewProver();
+        proverMap.put(1, proverState);
+        setProver(proverState, 1);
+        model = null;
+        setFreshProverFlag(true);
     }
 }
