@@ -14,7 +14,15 @@ final class LifecycleAdapter {
 
     /** Runs a case; throws the exception by which the tool refuses a run. */
     static LifecycleCase.Result run(LifecycleCase c) {
-        LifecycleBridge.Outcome o = LifecycleBridge.run(c.init, setting(c));
+        return result(LifecycleBridge.run(c.init, setting(c)));
+    }
+
+    /** Runs a case with the engine of the cutoff mode and an event budget. */
+    static LifecycleCase.Result runCutoffEngine(LifecycleCase c, long maxEvents) {
+        return result(LifecycleBridge.runCutoffEngine(c.init, setting(c), maxEvents));
+    }
+
+    private static LifecycleCase.Result result(LifecycleBridge.Outcome o) {
         if (LifecycleBridge.problem() != null) {
             LifecycleObs.obs(LifecycleObs.BAD + LifecycleBridge.problem());
         }

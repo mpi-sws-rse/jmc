@@ -1,7 +1,6 @@
 package org.mpi_sws.jmc.mp.checkpoint;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -231,12 +230,13 @@ class CheckpointRefusalTest {
     }
 
     /**
-     * Transport only. An evaluation on the scheduler thread, where there is no current task. mp-random evaluates no
+     * Transport only. An evaluation inside a scheduling step, where there is no current task; the step runs on the
+     * thread that asks for it, here main in its first yield. mp-random evaluates no
      * guard there, so the stub evaluates one itself in its first {@code nextTask()}. Control: the task lookup fails
      * there. Expected: the call is refused with the documented exception, not with the lookup's "No current task.".
      */
     @Test
-    void onSchedulerThread_refusedBeforeTheTaskLookup() throws Exception {
+    void insideAStep_refusedBeforeTheTaskLookup() throws Exception {
         List<String> seen = new ArrayList<>();
         Thread[] evaluator = {null};
         GuardAware s = new GuardAware() {
@@ -249,13 +249,13 @@ class CheckpointRefusalTest {
                     } catch (HaltExecutionException e) {
                         seen.add("lookup failed");
                     }
-                    evaluate(m -> seen.add(call("on the scheduler thread")), null);
+                    evaluate(m -> seen.add(call("inside a step")), null);
                 }
                 return super.nextTask();
             }
         };
         run(s, 1, () -> MpProcess.checkpoint("inside"));
-        assertNotSame(Thread.currentThread(), evaluator[0], "the evaluation was on another thread than main");
+        assertSame(Thread.currentThread(), evaluator[0], "the step, and so the evaluation, was on the thread of main");
         assertEquals("lookup failed", seen.get(0), "control: there is no current task");
         assertRefused(seen.get(1));
         assertEquals(List.of("inside"), s.checkpoints().stream().map(Entry::state).toList(), "states received");

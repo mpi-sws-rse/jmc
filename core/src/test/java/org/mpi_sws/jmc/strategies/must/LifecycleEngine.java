@@ -312,6 +312,11 @@ final class LifecycleEngine implements SchedulingStrategy {
                 if (id == 1L || p.at == null) {
                     continue;
                 }
+                if (p.at == At.CHOICE && (fault.startsWith("INTERRUPT_CHOICE") || is("COMPLETE_CHOICE")) && !broken
+                        && p.thread == Thread.currentThread()) {
+                    // The victim makes this step itself and waits only after it: the step of another process breaks.
+                    continue;
+                }
                 if (p.at == At.START && breaks("START", id, p) || p.at == At.CHOICE && breaks("CHOICE", id, p)) {
                     return SchedulingChoice.blockTask(1L);
                 }
@@ -347,8 +352,9 @@ final class LifecycleEngine implements SchedulingStrategy {
     }
 
     /**
-     * Breaks the wait of the process at its start or choice, once in each iteration: the scheduler thread is held here
-     * until the process has acted. Returns whether the iteration is to be ended instead of an answer.
+     * Breaks the wait of the process at its start or choice, once in each iteration: the thread that makes this step,
+     * main or another process, is held here until the process has acted. Returns whether the iteration is to be ended
+     * instead of an answer.
      */
     private boolean breaks(String at, long id, P p) {
         boolean interrupt = fault.startsWith("INTERRUPT_" + at);

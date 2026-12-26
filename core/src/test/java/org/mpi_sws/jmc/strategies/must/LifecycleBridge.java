@@ -42,6 +42,17 @@ public final class LifecycleBridge {
     public static Outcome run(Runnable init, Setting s) {
         CutoffRun.Result r = run0(init, s);
         returnedAt = System.nanoTime();
+        return outcome(r);
+    }
+
+    /** Runs the program with the engine of the cutoff mode and an event budget; fault and iterations are not used. */
+    public static Outcome runCutoffEngine(Runnable init, Setting s, long maxEvents) {
+        return outcome(CutoffRun.run(init, CutoffRun.Options.defaults()
+                .withLimits(s.setup(), s.iteration(), s.drain()).withFailures(s.failures())
+                .withReportPath(reportPath()).withMaxEvents(maxEvents)));
+    }
+
+    private static Outcome outcome(CutoffRun.Result r) {
         Verdict v = r.verdict();
         return new Outcome(v.kind().name(), v.reason() == null ? "" : v.reason().name(),
                 v.failureClass() == null ? "" : v.failureClass(), v.detail(), r.complete(), r.blocked(),
@@ -77,12 +88,13 @@ public final class LifecycleBridge {
     }
 
     /**
-     * Whether the process was the last one chosen, and the scheduler waits again: then the commit is written, and the
-     * process was resumed.
+     * Whether the process was the last one chosen, and the thread that made this step waits for its own turn or has
+     * ended: then the step is over, the commit is written, and the process was resumed.
      */
     public static boolean chosenAndResumed(long process) {
         Thread s = LifecycleEngine.scheduler;
-        return LifecycleEngine.chosen == process && s != null && s.getState() == Thread.State.WAITING;
+        return LifecycleEngine.chosen == process && s != null
+                && (s.getState() == Thread.State.WAITING || s.getState() == Thread.State.TERMINATED);
     }
 
     /** Whether the process chosen last has ended; also true if none was chosen, or the iteration was ended. */

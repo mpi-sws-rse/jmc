@@ -33,6 +33,11 @@ public final class LifecycleAccess {
         }
     }
 
+    /** Runs the code on the thread of each process after its harness has ended; null for none. */
+    public static void afterHarness(Runnable code) {
+        MpThread.afterHarnessForTesting = code;
+    }
+
     /** Whether process bodies run on virtual threads. */
     public static boolean virtualThreads() {
         return MpThread.virtualThreads();

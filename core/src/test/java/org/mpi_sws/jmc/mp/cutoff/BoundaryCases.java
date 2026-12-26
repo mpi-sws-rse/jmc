@@ -66,7 +66,8 @@ import java.util.function.Predicate;
  * KIND      The committed answer reaches the process but has the wrong type, or is bottom for a blocking receive: the
  *           call fails after a good confirmation: UNKNOWN(TOOL) (L23).
  * WAIT      Interrupt, or completion from outside, in a choice and in the first yield (L13, L31). The engine breaks the
- *           wait on the scheduler thread, which goes on when the victim has acted. In the first yield the body does not
+ *           wait in a step of main or of another process, which goes on when the victim has acted. In the first yield
+ *           the body does not
  *           run. In "late" the iteration is ended and reset before the victim returns from its wait.
  * CLOSURE   Callbacks after the end of the run are refused, do not reach the engine, change no verdict (L10); a process
  *           whose body ends, or calls JMC, after the verdict ends by itself.
@@ -560,7 +561,7 @@ final class BoundaryCases {
                 c.limits = VerdictCases.SHORT_DRAIN;
                 c.maxMs = LifecycleCase.PROMPT_MS + 2 * VerdictCases.SHORT_DRAIN.drain();
                 l.add(c.fault((interrupt ? "INTERRUPT_" : "COMPLETE_") + "CHOICE").observes("call-failed")
-                        .init(one(() -> {
+                        .init(withBystander(() -> {
                             VerdictCases.swallow(() -> Nondet.chooseIndex(2));
                             LifecycleBridge.acted();
                             switch (then) {
@@ -582,15 +583,23 @@ final class BoundaryCases {
                             hold("reset", () -> LifecycleBridge.resets() > resets || LifecycleBridge.latched());
                         }
                     });
-                    proc("p", () -> {
+                    withBystander(() -> {
                         try {
                             Nondet.chooseIndex(2);
                         } catch (Throwable t) {
                             throw new AssertionError("after a broken wait", t);
                         }
-                    });
+                    }).run();
                 }));
         return l;
+    }
+
+    /** The victim, and a process whose step breaks the victim's wait: the victim's own step ends before that wait. */
+    private static Runnable withBystander(Code victim) {
+        return () -> {
+            proc("p", victim);
+            proc("bystander", () -> Channel.send(M, MpProcess.self(), new Msg(1)));
+        };
     }
 
     static List<LifecycleCase> brokenFirstYield() {

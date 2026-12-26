@@ -27,13 +27,13 @@ final class LifecycleWaitOrder extends AbstractFilter {
 
     private static final String YIELDING = "Yielding task explicitly {}";
     private static final String WAITING = "Task {} is waiting on future {}";
-    private static final String FINISHED = "Scheduler thread finished.";
+    private static final String FAILED = "Scheduler threw an exception: {}: {}";
 
     private final boolean returns;
     private volatile Thread main;
     private volatile boolean reached;
     private volatile boolean released;
-    private volatile boolean schedulerEnded;
+    private volatile boolean stepFailed;
 
     private LifecycleWaitOrder(boolean returns) {
         this.returns = returns;
@@ -70,11 +70,14 @@ final class LifecycleWaitOrder extends AbstractFilter {
         released = true;
     }
 
-    /** Waits until the scheduler thread has ended, because the wake-up of process 2 found main without a future. */
-    void awaitSchedulerEnd() {
-        LifecycleObs.hold("scheduler-to-end", () -> schedulerEnded);
-        if (schedulerEnded) {
-            LifecycleObs.obs("scheduler-ended");
+    /**
+     * Waits until the first step of process 2 has failed, because it found main without a future: the runtime then
+     * makes no further step.
+     */
+    void awaitFailedStep() {
+        LifecycleObs.hold("step-to-fail", () -> stepFailed);
+        if (stepFailed) {
+            LifecycleObs.obs("step-failed");
         }
     }
 
@@ -91,8 +94,8 @@ final class LifecycleWaitOrder extends AbstractFilter {
     }
 
     private Filter.Result at(String msg, Object[] params) {
-        if (FINISHED.equals(msg)) {
-            schedulerEnded = true;
+        if (FAILED.equals(msg)) {
+            stepFailed = true;
         } else if (!returns && !reached && YIELDING.equals(msg) && params != null && params.length > 0
                 && Long.valueOf(2L).equals(params[0])) {
             LifecycleObs.obs("process-2-held");

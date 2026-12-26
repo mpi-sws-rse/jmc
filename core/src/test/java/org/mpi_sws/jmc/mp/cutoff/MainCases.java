@@ -49,8 +49,8 @@ import java.util.concurrent.atomic.AtomicReference;
  *          begins it, and the JDK then does not look at the interrupt flag. No call has failed then, so the verdict is
  *          that of the model: "more" SAFE, "else" UNSAFE, or UNKNOWN if the flag hits the second spawn.
  *          "fails", "returns": the same with one of the two ends of that wait forced ({@link LifecycleWaitOrder}), so
- *          that the verdict is known. In "fails"/"more" the scheduler thread has ended when main spawns again: that
- *          call must be refused at once, since a wait in it would never end.
+ *          that the verdict is known. In "fails"/"more" a scheduling step has failed when main spawns again, so the
+ *          runtime makes no further step: that call must be refused at once, since a wait in it would never end.
  *   other  A null role, a null body, a second start, each before a good process and before one that fails.
  *          Without the marks these give SAFE and UNSAFE in every order, since the failed call has no effect.
  *   clean  The same shapes without a failed call, and with an exception of the program's own: SAFE and UNSAFE.
@@ -106,7 +106,7 @@ final class MainCases {
         List<LifecycleCase> l = new ArrayList<>();
         // the control: a good run reaches every place at which the order of the two cases below is made
         LifecycleCase control = safe("main/interrupted-spawn-order-control").observes("hook-process-2-yields",
-                "hook-process-2-paused", "hook-scheduler-after-init", "hook-scheduler-later");
+                "hook-process-2-paused", "hook-step-after-init", "hook-step-later");
         l.add(control.driver(() -> {
             LifecycleOrder order = LifecycleOrder.recording();
             control.init(() -> {
@@ -119,7 +119,7 @@ final class MainCases {
         }));
         for (boolean more : new boolean[] {false, true}) {
             LifecycleCase ordered = unknown(interruptedSpawnName(more) + "/ordered", MARKED)
-                    .observes("call-failed", "order-reached", "text-yielding", "text-enabling", "text-enabled");
+                    .observes("call-failed", "order-reached", "text-yielding", "text-running");
             l.add(ordered.driver(() -> {
                 LifecycleOrder order = LifecycleOrder.install();
                 ordered.init(interruptedSpawn(order, more));
@@ -133,8 +133,9 @@ final class MainCases {
 
     /**
      * G1 in the order that comes. The reason is left open: besides TOOL it can be SCHEDULER. The wake-up of process 2
-     * may come while init runs, when main has no future any more; that ends the scheduler thread, and a poll of the
-     * caller before init returns reports it first. The first latch wins (R7), and the verdict is UNKNOWN either way.
+     * may come while init runs, when main has no future any more; that step fails, no other step follows, and a poll of
+     * the caller before init returns reports it first. The first latch wins (R7), and the verdict is UNKNOWN either
+     * way.
      *
      * <p>Whether the call fails is a race too, so it is not required here ({@link #interruptedMainFails} forces
      * it), but the verdict is judged by what happened: see {@link #judgeFree}.
@@ -190,12 +191,12 @@ final class MainCases {
             return LifecycleAdapter.run(otherwise.init(() -> failingSpawn(order)));
         });
         LifecycleCase more = unknown(interruptedSpawnName(true) + "/fails", "TOOL", "SCHEDULER")
-                .observes("process-2-held", "call-failed", "scheduler-ended", "second-call-refused");
+                .observes("process-2-held", "call-failed", "step-failed", "second-call-refused");
         more.driver(() -> {
             LifecycleWaitOrder order = LifecycleWaitOrder.fails();
             return LifecycleAdapter.run(more.init(() -> {
                 failingSpawn(order);
-                order.awaitSchedulerEnd();
+                order.awaitFailedStep();
                 try {
                     proc("p2", MainCases::fails);
                     obs(BAD + "second-call-returned");

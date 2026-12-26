@@ -406,8 +406,7 @@ public final class CutoffRun {
 
     private static void refuseDebugLogging() {
         for (String name : List.of(JmcRuntime.class.getName(), TaskManager.class.getName(), Scheduler.class.getName(),
-                Scheduler.class.getName() + "$SchedulerThread", JmcModelChecker.class.getName(),
-                MpThread.class.getName())) {
+                JmcModelChecker.class.getName(), MpThread.class.getName())) {
             if (LogManager.getLogger(name).isDebugEnabled()) {
                 throw new IllegalStateException("debug logging is on for " + name);
             }
@@ -416,10 +415,28 @@ public final class CutoffRun {
 
     /**
      * Initialises the classes that an operation of the API uses, with their member classes. If one were loaded first by
-     * a call of a process and that failed, the error would reach the program before the call is marked. Some code
-     * is still linked only at its first use, for example the lambdas of the receives and the {@code equals}, {@code
-     * hashCode} and {@code toString} of the records in {@code api.mp.sync}; for it (R) and the rule for {@code
-     * LinkageError} hold.
+     * a call of a process and that failed, the error would reach the program before the call is marked.
+     *
+     * <p><b>What this does not cover.</b> Some code is linked only at its first use ({@code invokedynamic}: lambdas,
+     * method references, record methods, string concatenation), outside a bracket. For it assumption (R) is needed: the
+     * program does not swallow or replace a {@code LinkageError} that concerns a class of JMC. The full list, 63 items:
+     *
+     * <ul>
+     *   <li>10 in {@link Channel}: the guard {@code m -> true} of {@code recv} and of {@code tryRecv} without a guard;
+     *       the lambdas of the typed forms; {@code type::isInstance}; {@code type::cast} of {@code tryRecv}, after the
+     *       call has ended;
+     *   <li>39: {@code equals}, {@code hashCode} and {@code toString} of each of the 13 records of {@code api.mp.sync};
+     *   <li>6: the same three methods of {@code Monitors.Notification.Send} and {@code Monitors.Notification.Recv};
+     *   <li>5: the outer lambda in {@code create} of {@code Mutex}, {@code Notify}, {@code AtomicInteger}, {@code
+     *       AtomicBoolean} and {@code AtomicReference}; a cutoff run refuses these objects anyway;
+     *   <li>2: {@code Tid.toString}, with and without a role;
+     *   <li>1: the text of the refusal in {@code Nondet.chooseIndex(0)}.
+     * </ul>
+     *
+     * <p>If such a linkage fails and the program swallows the error, the run can say SAFE, and UNSAFE if the program
+     * then fails an assertion. If the error leaves the body, the run says UNKNOWN(LINKAGE). In the measurement of the
+     * list the failure was forced; no natural trigger is known. Class files have no such gap: each one that a process
+     * loads first is loaded inside a bracket.
      */
     private static void initialiseClasses() {
         try {
@@ -462,6 +479,9 @@ public final class CutoffRun {
                 .numIterations(0)
                 // The builder wants an iteration limit or a timeout; this one never passes.
                 .timeout(Duration.ofMillis(Long.MAX_VALUE / 4))
+                // No limit of the checker on the events of an execution: the cutoff mode has its own budget
+                // (Options.maxEvents), and the checker's would end main under it, whatever jmc.maxEvents says.
+                .maxEvents(0)
                 .debug(false)
                 .reportPath(options.reportPath())
                 .build();

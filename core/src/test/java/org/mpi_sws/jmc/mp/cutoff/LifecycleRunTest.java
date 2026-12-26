@@ -48,8 +48,8 @@ class LifecycleRunTest {
     }
 
     @Test
-    void drain_schedulerThreadStays() throws Exception {
-        LifecycleJvm.expect(LifecycleCases.drainScheduler());
+    void drain_threadOfTheLastStepStays() throws Exception {
+        LifecycleJvm.expect(LifecycleCases.drainLastStep());
     }
 
     @Test
@@ -65,6 +65,11 @@ class LifecycleRunTest {
     @Test
     void many_thousandIterations() throws Exception {
         LifecycleJvm.expect(LifecycleCases.many());
+    }
+
+    @Test
+    void events_noLimitOfTheChecker() throws Exception {
+        LifecycleJvm.expect(LifecycleCases.events());
     }
 
     @Test

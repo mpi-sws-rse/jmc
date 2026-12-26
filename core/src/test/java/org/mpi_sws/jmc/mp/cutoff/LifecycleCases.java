@@ -13,6 +13,7 @@ import static org.mpi_sws.jmc.mp.cutoff.VerdictCases.one;
 import static org.mpi_sws.jmc.mp.cutoff.VerdictCases.proc;
 
 import org.mpi_sws.jmc.api.mp.Channel;
+import org.mpi_sws.jmc.api.mp.LifecycleAccess;
 import org.mpi_sws.jmc.api.mp.MpProcess;
 import org.mpi_sws.jmc.api.mp.MpThread;
 import org.mpi_sws.jmc.api.mp.Nondet;
@@ -65,13 +66,16 @@ import java.util.concurrent.atomic.AtomicReference;
  *          the other: one common deadline, so UNKNOWN(CLEANUP); at the same time: SAFE. "staggered": all begin at the
  *          reset, and the i-th created one needs i x 0.6 x drainMillis; again UNKNOWN(CLEANUP), but a wait with a
  *          deadline of its own for each thread, in the order of creation, would never last longer than 0.6 x
- *          drainMillis. The scheduler thread belongs to the final drain: if it does not end, UNKNOWN(CLEANUP), and
- *          the certificate misses the threads and nothing else.
+ *          drainMillis. The thread that made the last scheduling step, that of the process that ended last, belongs
+ *          to the final drain: if it does not end, UNKNOWN(CLEANUP), and the certificate misses the threads and nothing
+ *          else.
  * TIME     a loop in init or in a body: UNKNOWN(TIME), not before the limit of the phase, not after the bound of 4.2.
  * ONCE     one run per JVM: a second one, a concurrent one, one from inside the program, one after an ordinary check
  *          that reached the runtime: IllegalStateException; the running one, or the first result, is unchanged. Inside
  *          a process an exception that is not caught is an undeclared failure.
  * MANY     1,000 iterations of a program with two processes: SAFE, all process threads ended.
+ * EVENTS   The checker ends an execution after 100,000 events, or the number in jmc.maxEvents. This limit is not one of
+ *          DESIGN-A, whose only one is the budget of the cutoff engine: the verdict is that without it.
  * </pre>
  *
  * <p>For every SAFE case the parent also requires that no noted process thread is alive, that the certificate misses
@@ -120,10 +124,11 @@ final class LifecycleCases {
         l.addAll(initialiser());
         l.addAll(drain());
         l.addAll(drainStaggered());
-        l.addAll(drainScheduler());
+        l.addAll(drainLastStep());
         l.addAll(time());
         l.addAll(once());
         l.addAll(many());
+        l.addAll(events());
         l.addAll(FaultCases.all());
         l.addAll(BoundaryCases.all());
         l.addAll(MainCases.all());
@@ -405,12 +410,16 @@ final class LifecycleCases {
         return l;
     }
 
-    static List<LifecycleCase> drainScheduler() {
+    static List<LifecycleCase> drainLastStep() {
         List<LifecycleCase> l = new ArrayList<>();
-        l.add(unknown("drain/scheduler-thread-stays", "CLEANUP").observes("scheduler-held").missing(true, "threads")
-                .init(() -> {
-                    // the last statement of the scheduler thread, after the shutdown was taken from its queue
-                    LogHold.install("Scheduler thread finished.", "scheduler-held");
+        // Reported by the wait at the end of the iteration, so the engine is not asked again whether it is exhausted.
+        l.add(unknown("drain/last-step-thread-stays", "CLEANUP").observes("last-step-held")
+                .missing(true, "exhausted", "completion", "threads").init(() -> {
+                    // the only process: its end makes the step that ends the last iteration
+                    LifecycleAccess.afterHarness(() -> {
+                        obs("last-step-held");
+                        LifecycleObs.loopForever();
+                    });
                     proc("p", VerdictCases::goodCalls);
                 }).endsByLimit(DRAIN, DRAIN.drain()));
         return l;
@@ -581,6 +590,38 @@ final class LifecycleCases {
                 VerdictCases.require(Channel.recv(M).equals(new Msg(1)));
             });
         }));
+    }
+
+    // ------------------------------------------------------------------ EVENTS
+
+    private static final int OVER_THE_CHECKER = 100_050;
+
+    private static Runnable manyReceives(int n, boolean fails) {
+        return one(() -> {
+            for (int i = 0; i < n; i++) {
+                VerdictCases.require(Channel.tryRecv(M).isEmpty());
+            }
+            obs("all-received");
+            if (fails) {
+                throw new AssertionError();
+            }
+        });
+    }
+
+    static List<LifecycleCase> events() {
+        List<LifecycleCase> l = new ArrayList<>();
+        l.add(safe("events/more-than-the-checker-allows/good").observes("all-received")
+                .init(manyReceives(OVER_THE_CHECKER, false)));
+        l.add(unsafe("events/more-than-the-checker-allows/failing", AssertionError.class).observes("all-received")
+                .init(manyReceives(OVER_THE_CHECKER, true)));
+        // The cutoff engine itself, with a smaller limit of the checker: its test of every prefix takes a time that is
+        // quadratic in the events. All 100 fit into the budget; 60 do not hold them.
+        String checker = "-Djmc.maxEvents=50";
+        LifecycleCase fits = safe("events/cutoff-engine/fits").observes("all-received").jvmArgs(checker);
+        l.add(fits.driver(() -> LifecycleAdapter.runCutoffEngine(fits.init(manyReceives(100, false)), 100)));
+        LifecycleCase budget = unknown("events/cutoff-engine/budget", "BUDGET").jvmArgs(checker);
+        l.add(budget.driver(() -> LifecycleAdapter.runCutoffEngine(budget.init(manyReceives(100, false)), 60)));
+        return l;
     }
 
 }
