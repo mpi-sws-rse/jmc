@@ -3,6 +3,7 @@ package org.mpi_sws.jmc.checker;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
+import org.mpi_sws.jmc.runtime.CheckLimits;
 import org.mpi_sws.jmc.runtime.HaltCheckerException;
 import org.mpi_sws.jmc.runtime.HaltExecutionException;
 import org.mpi_sws.jmc.runtime.HaltTaskException;
@@ -246,6 +247,7 @@ public class JmcModelChecker {
             timeoutMarker = startTime + config.getTimeout().toMillis();
         }
         emptySolvers();
+        CheckLimits.begin();
         JmcRuntime.setup(runtimeConfig);
         int numIterations = config.getNumIterations();
         int iteration = 0;
@@ -473,6 +475,10 @@ public class JmcModelChecker {
             LOGGER.info("Model checking explored: {} completed iterations", totalIterations -
                     report.getBlockedIterations());
             LOGGER.info("Model checking explored: {} blocked iterations", report.getBlockedIterations());
+            report.setLimits(CheckLimits.noted());
+            for (String limit : report.getLimits()) {
+                LOGGER.warn("The result holds under this limit: {}", limit);
+            }
         }
         return report;
     }
@@ -533,6 +539,7 @@ public class JmcModelChecker {
     public void replay(JmcTestTarget target) throws JmcCheckerException {
         JmcRuntimeConfiguration runtimeConfig = config.toRuntimeConfiguration();
         emptySolvers();
+        CheckLimits.begin();
         JmcRuntime.setupReplay(runtimeConfig);
         long startTime = System.currentTimeMillis();
 

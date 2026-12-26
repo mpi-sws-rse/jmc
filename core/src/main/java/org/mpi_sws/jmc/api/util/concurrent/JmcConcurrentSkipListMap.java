@@ -1,5 +1,6 @@
 package org.mpi_sws.jmc.api.util.concurrent;
 
+import org.mpi_sws.jmc.runtime.CheckLimits;
 import org.mpi_sws.jmc.runtime.HaltCheckerException;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeUtils;
@@ -48,8 +49,11 @@ import java.util.stream.Stream;
  * views go through the entries one by one; {@code compute}, {@code merge} and their relatives run
  * the function outside the critical section, and again if the entry has changed.
  *
- * <p>One exception: {@code size} is exact here. In the JDK it can miss modifications that other
- * threads have not finished; a failure that needs such a size is not found.
+ * <p>Two exceptions, which the report of a check that uses such a call names. {@code size} is exact
+ * here; in the JDK it can miss modifications that other threads have not finished. Calls that poll
+ * or return an entry, and iterators, take one step here; the JDK first finds the entry and then
+ * takes its value, so another thread can change the map in between, and {@code pollFirstEntry} can
+ * remove an entry that is no longer the first. A failure that needs either is not found.
  *
  * <p>The class extends the JDK's class, so only instance creations have to be rewritten; the map
  * inherited from the superclass stays empty. Submaps, descending views, {@code clone}, {@code
@@ -66,6 +70,17 @@ public class JmcConcurrentSkipListMap<K, V> extends ConcurrentSkipListMap<K, V> 
             "org/mpi_sws/jmc/api/util/concurrent/JmcConcurrentSkipListMap$Cell";
     private static final String FIELD = "content";
     private static final String DESCRIPTOR = "Ljava/util/TreeMap;";
+
+    /** What a check that calls {@link #size} does not cover. */
+    static final String SIZE_LIMIT =
+            "ConcurrentSkipListMap.size() is exact; behaviour that needs a size from which"
+                    + " unfinished modifications of other threads are missing is not covered.";
+
+    /** What a check that polls or reads entries, or iterates, does not cover. */
+    static final String ENTRY_LIMIT =
+            "ConcurrentSkipListMap finds an entry and takes its value in one step when it polls,"
+                    + " returns an entry or iterates; behaviour that needs a change of the map"
+                    + " between the two is not covered.";
 
     /** Holds the content; the events name this object, whose hash code does not change. */
     private static final class Cell {
@@ -318,6 +333,7 @@ public class JmcConcurrentSkipListMap<K, V> extends ConcurrentSkipListMap<K, V> 
 
     @Override
     public int size() {
+        CheckLimits.note(SIZE_LIMIT);
         return load().size();
     }
 
@@ -507,66 +523,78 @@ public class JmcConcurrentSkipListMap<K, V> extends ConcurrentSkipListMap<K, V> 
 
     @Override
     public Map.Entry<K, V> firstEntry() {
+        CheckLimits.note(ENTRY_LIMIT);
         return snapshot(load().firstEntry());
     }
 
     @Override
     public Map.Entry<K, V> lastEntry() {
+        CheckLimits.note(ENTRY_LIMIT);
         return snapshot(load().lastEntry());
     }
 
     @Override
     public Map.Entry<K, V> lowerEntry(K key) {
         Objects.requireNonNull(key);
+        CheckLimits.note(ENTRY_LIMIT);
         return snapshot(load().lowerEntry(key));
     }
 
     @Override
     public K lowerKey(K key) {
-        return keyOrNull(lowerEntry(key));
+        Objects.requireNonNull(key);
+        return keyOrNull(load().lowerEntry(key));
     }
 
     @Override
     public Map.Entry<K, V> floorEntry(K key) {
         Objects.requireNonNull(key);
+        CheckLimits.note(ENTRY_LIMIT);
         return snapshot(load().floorEntry(key));
     }
 
     @Override
     public K floorKey(K key) {
-        return keyOrNull(floorEntry(key));
+        Objects.requireNonNull(key);
+        return keyOrNull(load().floorEntry(key));
     }
 
     @Override
     public Map.Entry<K, V> ceilingEntry(K key) {
         Objects.requireNonNull(key);
+        CheckLimits.note(ENTRY_LIMIT);
         return snapshot(load().ceilingEntry(key));
     }
 
     @Override
     public K ceilingKey(K key) {
-        return keyOrNull(ceilingEntry(key));
+        Objects.requireNonNull(key);
+        return keyOrNull(load().ceilingEntry(key));
     }
 
     @Override
     public Map.Entry<K, V> higherEntry(K key) {
         Objects.requireNonNull(key);
+        CheckLimits.note(ENTRY_LIMIT);
         return snapshot(load().higherEntry(key));
     }
 
     @Override
     public K higherKey(K key) {
-        return keyOrNull(higherEntry(key));
+        Objects.requireNonNull(key);
+        return keyOrNull(load().higherEntry(key));
     }
 
     @Override
     public Map.Entry<K, V> pollFirstEntry() {
+        CheckLimits.note(ENTRY_LIMIT);
         return modify(
                 c -> c.before.isEmpty() ? null : snapshot(c.after().pollFirstEntry()));
     }
 
     @Override
     public Map.Entry<K, V> pollLastEntry() {
+        CheckLimits.note(ENTRY_LIMIT);
         return modify(c -> c.before.isEmpty() ? null : snapshot(c.after().pollLastEntry()));
     }
 
@@ -639,7 +667,7 @@ public class JmcConcurrentSkipListMap<K, V> extends ConcurrentSkipListMap<K, V> 
      * one is handed out, with the value it has then.
      */
     private final class Steps {
-        private Map.Entry<K, V> next = snapshot(load().firstEntry());
+        private Map.Entry<K, V> next = firstEntry();
         private K last;
 
         private boolean hasNext() {
@@ -652,7 +680,7 @@ public class JmcConcurrentSkipListMap<K, V> extends ConcurrentSkipListMap<K, V> 
             }
             Map.Entry<K, V> e = next;
             last = e.getKey();
-            next = snapshot(load().higherEntry(last));
+            next = higherEntry(last);
             return e;
         }
 

@@ -1,12 +1,9 @@
 package org.mpi_sws.jmc.api.util.concurrent;
 
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
+import org.mpi_sws.jmc.runtime.CheckLimits;
 import org.mpi_sws.jmc.runtime.Generation;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
-import org.mpi_sws.jmc.strategies.SchedulingStrategy;
 
-import java.lang.ref.WeakReference;
 import java.util.Random;
 
 /**
@@ -18,17 +15,18 @@ import java.util.Random;
  * uses too. The numbers are not those that the JDK would give for some seed.
  *
  * <p>A check therefore covers one sequence of numbers for each task. A failure that needs other
- * numbers is not found; a warning says so once for each check.
+ * numbers is not found; the report of the check says so.
  */
 public final class JmcThreadLocalRandom extends Random {
 
     private static final long serialVersionUID = 1L;
 
-    private static final Logger LOGGER = LogManager.getLogger(JmcThreadLocalRandom.class);
+    /** What a check with this class does not cover. */
+    static final String LIMIT =
+            "ThreadLocalRandom gives each task the same numbers in every execution; behaviour that"
+                    + " needs other numbers is not covered.";
 
     private static final ThreadLocal<JmcThreadLocalRandom> OF_THREAD = new ThreadLocal<>();
-
-    private static WeakReference<SchedulingStrategy> warned = new WeakReference<>(null);
 
     /** The execution in which this object is used. */
     private final long execution;
@@ -53,7 +51,7 @@ public final class JmcThreadLocalRandom extends Random {
         if (random == null || random.execution != execution) {
             random = new JmcThreadLocalRandom(mix(JmcRuntime.currentTask()), execution);
             OF_THREAD.set(random);
-            warn();
+            CheckLimits.note(LIMIT);
         }
         return random;
     }
@@ -65,16 +63,6 @@ public final class JmcThreadLocalRandom extends Random {
             throw new UnsupportedOperationException();
         }
         super.setSeed(seed);
-    }
-
-    private static synchronized void warn() {
-        SchedulingStrategy strategy = JmcRuntime.strategy();
-        if (warned.get() != strategy) {
-            warned = new WeakReference<>(strategy);
-            LOGGER.warn(
-                    "The program uses ThreadLocalRandom. Each task gets the same numbers in every"
-                            + " execution; failures that need other numbers are not found.");
-        }
     }
 
     /** Spreads the small task numbers over all seeds (the finalizer of MurmurHash3). */

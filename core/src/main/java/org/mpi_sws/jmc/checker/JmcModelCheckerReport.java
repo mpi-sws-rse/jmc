@@ -3,6 +3,7 @@ package org.mpi_sws.jmc.checker;
 import org.mpi_sws.jmc.util.FileUtil;
 
 import java.util.HashMap;
+import java.util.List;
 
 /**
  * Accumulates the outcome of a JMC model-checking run.
@@ -157,6 +158,23 @@ public class JmcModelCheckerReport {
             return 0;
         }
         return (Integer) o;
+    }
+
+    /**
+     * Records what the run did not cover (see {@link org.mpi_sws.jmc.runtime.CheckLimits}).
+     *
+     * @param limits one sentence for each limit
+     */
+    public void setLimits(List<String> limits) {
+        setParam("limits", List.copyOf(limits));
+    }
+
+    /**
+     * @return the limits under which the result holds; empty if none was noted
+     */
+    public List<String> getLimits() {
+        List<String> limits = getParam("limits");
+        return limits == null ? List.of() : limits;
     }
 
     /**
