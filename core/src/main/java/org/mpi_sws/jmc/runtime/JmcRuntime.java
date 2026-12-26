@@ -347,6 +347,28 @@ public class JmcRuntime {
         TOLD_TO_STOP.set(Generation.ofCallingThread());
     }
 
+    /**
+     * Forgets that the calling thread was told to stop: called when a worker of a thread pool
+     * begins its next task, which nobody has told to stop.
+     */
+    public static void taskBegins() {
+        TOLD_TO_STOP.remove();
+    }
+
+    /**
+     * Whether the calling thread's task was told to stop ({@link #noteStop()}), or the scheduler
+     * is stopping all tasks, or the execution was ended for its number of events.
+     */
+    static boolean isToldToStop() {
+        Long told = TOLD_TO_STOP.get();
+        if (told != null && told == Generation.ofCallingThread()) {
+            return true;
+        }
+        Scheduler stopping = scheduler;
+        return stopping != null
+                && (stopping.isInStopAllMode() || stopping.boundMessage() != null);
+    }
+
     /** Forgets the records of all generations: called where no iteration is under way. */
     private static void forgetTaskFailures() {
         TASK_FAILURES.clear();

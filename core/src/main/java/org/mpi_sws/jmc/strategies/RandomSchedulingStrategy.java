@@ -7,6 +7,7 @@ import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 import org.mpi_sws.jmc.runtime.HaltExecutionException;
 import org.mpi_sws.jmc.runtime.HaltTaskException;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
+import org.mpi_sws.jmc.runtime.JmcRefusal;
 import org.mpi_sws.jmc.runtime.JmcUnsupportedEventException;
 import org.mpi_sws.jmc.runtime.scheduling.PrimitiveValue;
 import org.mpi_sws.jmc.runtime.scheduling.SchedulingChoice;
@@ -154,7 +155,8 @@ public class RandomSchedulingStrategy extends TrackActiveTasksStrategy
                 || type == JmcRuntimeEvent.Type.MP_RECV_REQUEST_EVENT
                 || type == JmcRuntimeEvent.Type.ND_EVENT;
         if (messagePassing && !(this instanceof MpAwareStrategy)) {
-            throw new JmcUnsupportedEventException(type, getClass().getSimpleName());
+            throw JmcRefusal.recorded(
+                    new JmcUnsupportedEventException(type, getClass().getSimpleName()));
         }
         if (event.getType() == JmcRuntimeEvent.Type.REACTIVE_EVENT_RANDOM_VALUE) {
             Long taskId = event.getTaskId();

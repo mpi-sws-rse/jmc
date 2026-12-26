@@ -322,6 +322,7 @@ public class JmcThread extends Thread implements GenerationCarrier {
     final void runWithoutJoin(boolean runBody) {
         Generation.exitIfLeftover();
         requireCurrentGeneration();
+        JmcRuntime.taskBegins();
         JmcRuntimeEvent event =
                 new JmcRuntimeEvent.Builder()
                         .type(JmcRuntimeEvent.Type.START_EVENT)
