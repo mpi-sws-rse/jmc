@@ -358,6 +358,12 @@ public class Algo {
      */
     public void recordTaskSchedule(String filePath) throws JmcCheckerException {
         List<ExecutionGraphNode> order = executionGraph.checkConsistency();
+        // An execution ends when main finishes, and no event depends on that. The order can have
+        // the end of main before events of other tasks, which a replay would then not reach.
+        order.removeIf(
+                node ->
+                        Long.valueOf(0L).equals(node.getEvent().getTaskId())
+                                && EventUtils.isThreadFinish(node.getEvent()));
         Map<Long, Long> namesInRecord = new HashMap<>();
         long nextName = 2;
         for (ExecutionGraphNode node : order) {
@@ -371,6 +377,11 @@ public class Algo {
         for (SchedulingChoiceWrapper wrapper : ExecutionGraph.getTaskSchedule(order)) {
             SchedulingChoice<?> choice = wrapper.choice();
             Long task = choice.getTaskId();
+            if (choice.isSymbolic()) {
+                // A replay needs the result of the condition only, not the state of the solver.
+                boolean result = extractSolverResult(choice).result();
+                choice = SchedulingChoice.task(task, new PrimitiveValue(result));
+            }
             choices.add(
                     task == null
                             ? choice
