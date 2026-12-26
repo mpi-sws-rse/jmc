@@ -385,30 +385,30 @@ public class WorkerFailureEndsCheckTest {
     // Calls that JMC does not model: they are refused under every strategy, on main and on a
     // worker.
 
-    /** The worker calls {@code AtomicInteger.getAndUpdate}: the call is refused. */
-    private static void refusesGetAndUpdate(String strategy) {
+    /** The worker calls {@code AtomicInteger.lazySet}: the call is refused. */
+    private static void refusesLazySet(String strategy) {
         refusesCall(
                 strategy,
-                "java.util.concurrent.atomic.AtomicInteger.getAndUpdate(IntUnaryOperator)",
-                WorkerFailureEndsCheckProgram::workerCallsGetAndUpdate);
+                "java.util.concurrent.atomic.AtomicInteger.lazySet(int)",
+                WorkerFailureEndsCheckProgram::workerCallsLazySet);
     }
 
-    /** The call of {@code getAndUpdate} is refused; strategy random. */
+    /** The call of {@code lazySet} is refused; strategy random. */
     @Test
-    public void getAndUpdateRandom() {
-        refusesGetAndUpdate("random");
+    public void lazySetRandom() {
+        refusesLazySet("random");
     }
 
-    /** The call of {@code getAndUpdate} is refused; strategy pct. */
+    /** The call of {@code lazySet} is refused; strategy pct. */
     @Test
-    public void getAndUpdatePct() {
-        refusesGetAndUpdate("pct");
+    public void lazySetPct() {
+        refusesLazySet("pct");
     }
 
-    /** The call of {@code getAndUpdate} is refused; strategy trust. */
+    /** The call of {@code lazySet} is refused; strategy trust. */
     @Test
-    public void getAndUpdateTrust() {
-        refusesGetAndUpdate("trust");
+    public void lazySetTrust() {
+        refusesLazySet("trust");
     }
 
     /** The worker attempts a lock with a time: the call is refused, and the attempt never made. */

@@ -12,6 +12,7 @@ import org.mpi_sws.jmc.runtime.RegionProfiler;
 import org.mpi_sws.jmc.runtime.RegionProfiler.Counter;
 import org.mpi_sws.jmc.runtime.RegionProfiler.Region;
 import org.mpi_sws.jmc.runtime.scheduling.SchedulingChoice;
+import org.mpi_sws.jmc.runtime.scheduling.SchedulingChoiceValue;
 import org.mpi_sws.jmc.strategies.ReplayableSchedulingStrategy;
 import org.mpi_sws.jmc.strategies.tracker.TrackActiveTasksStrategy;
 import org.mpi_sws.jmc.strategies.tracker.TrackTasks;
@@ -115,6 +116,12 @@ public class TrustStrategy extends TrackActiveTasksStrategy
      */
     private final Map<Long, Long> replayedTasks = new HashMap<>();
 
+    /**
+     * While a recorded trace is replayed: for a task that has reported a symbolic condition, by
+     * its runtime id, the recorded result, until the task is scheduled again.
+     */
+    private final Map<Long, SchedulingChoiceValue> replayedAnswers = new HashMap<>();
+
     /** Creates a strategy with a time-based seed, FIFO policy, no debug, and the default report path. */
     public TrustStrategy() {
         this(System.nanoTime(), SchedulingPolicy.FIFO, false, "build/test-results/jmc-report");
@@ -132,7 +139,7 @@ public class TrustStrategy extends TrackActiveTasksStrategy
             Long randomSeed, SchedulingPolicy policy, boolean debug, String reportPath) {
         super(List.of(new TrackTasks()));
         this.random = new Random(randomSeed);
-        this.algoInstance = new Algo(false, "off");
+        this.algoInstance = new Algo(false, "off", randomSeed);
         this.policy = policy;
         this.debug = debug;
         this.reportPath = reportPath;
@@ -143,7 +150,8 @@ public class TrustStrategy extends TrackActiveTasksStrategy
      * As {@link #TrustStrategy(Long, SchedulingPolicy, boolean, String)}, additionally selecting the
      * SMT solver that enables the concolic (ConDpor) extension.
      *
-     * @param randomSeed seed for the {@code RANDOM} fallback policy.
+     * @param randomSeed seed for the {@code RANDOM} fallback policy and, with a solver, for the
+     *     first concrete values of symbolic variables.
      * @param policy the fallback scheduling policy.
      * @param debug whether to emit debug artifacts.
      * @param reportPath directory for replay traces and debug output.
@@ -153,7 +161,7 @@ public class TrustStrategy extends TrackActiveTasksStrategy
             Long randomSeed, SchedulingPolicy policy, boolean debug, String reportPath, String solver) {
         super(List.of(new TrackTasks()));
         this.random = new Random(randomSeed);
-        this.algoInstance = new Algo(false, solver);
+        this.algoInstance = new Algo(false, solver, randomSeed);
         this.policy = policy;
         this.debug = debug;
         this.reportPath = reportPath;
@@ -164,7 +172,8 @@ public class TrustStrategy extends TrackActiveTasksStrategy
      * As {@link #TrustStrategy(Long, SchedulingPolicy, boolean, String, String)}, additionally
      * enabling the exploration-tree logger.
      *
-     * @param randomSeed seed for the {@code RANDOM} fallback policy.
+     * @param randomSeed seed for the {@code RANDOM} fallback policy and, with a solver, for the
+     *     first concrete values of symbolic variables.
      * @param policy the fallback scheduling policy.
      * @param debug whether to emit debug artifacts.
      * @param reportPath directory for replay traces and debug output.
@@ -175,7 +184,7 @@ public class TrustStrategy extends TrackActiveTasksStrategy
             Long randomSeed, SchedulingPolicy policy, boolean debug, String reportPath, boolean hasTreeLogger, String solver) {
         super(List.of(new TrackTasks()));
         this.random = new Random(randomSeed);
-        this.algoInstance = new Algo(hasTreeLogger, solver);
+        this.algoInstance = new Algo(hasTreeLogger, solver, randomSeed);
         this.policy = policy;
         this.debug = debug;
         this.reportPath = reportPath;
@@ -222,34 +231,7 @@ public class TrustStrategy extends TrackActiveTasksStrategy
     @Override
     public SchedulingChoice<?> nextTask() {
         if (recordedTrace != null) {
-            // If we have a recorded trace, return the next task from it
-            SchedulingChoice<?> next = recordedTrace.remove(0);
-            if (next != null && next.getTaskId() != null) {
-                Long task = next.getTaskId();
-                next = forTask(next, replayedTasks.getOrDefault(task, task));
-            }
-            // Update it's value based on value tracker in the algo
-            if (next != null) {
-                super.updateExternalValue(next);
-                algoInstance.updateExternalValue(next);
-            }
-            LOGGER.debug("Returning recorded task: {}", next);
-            if (next.isEnd()) {
-                // If we are at the end event only the main thread (1) needs to be active and
-                // continue.
-                // For sanity, we check that the set of active tasks contains only the main thread.
-                Set<Long> activeTasks = getActiveTasks();
-                if (activeTasks.size() != 1 || !activeTasks.contains(1L)) {
-                    LOGGER.error(
-                            "End of trace reached but active tasks are not as expected: {}",
-                            activeTasks);
-                    throw new RuntimeException(
-                            "End of trace reached but active tasks are not as expected: "
-                                    + activeTasks);
-                }
-                return SchedulingChoice.task(1L); // Return task ID 1 for end of trace
-            }
-            return next;
+            return nextReplayedTask();
         }
 
         if (refusal != null) {
@@ -316,6 +298,50 @@ public class TrustStrategy extends TrackActiveTasksStrategy
                     next.setValue(inGraph.getValue());
                 }
             }
+        }
+        return next;
+    }
+
+    /**
+     * Returns the next choice of a replay. The recorded trace leads to the last event of the
+     * recorded execution; its last entry marks the end and names no task. What the program does
+     * after that event, such as the assertion that failed, is not in the trace: from there on the
+     * active task with the lowest id goes on, which is main while it is active. The replay ends
+     * when main does.
+     *
+     * <p>A replay is meant to reach the recorded failure. What a changed program does after the
+     * end of the trace need not be an execution of it: locks are not tracked there, and a new
+     * symbolic condition gets no result, which ends its task with an error.
+     *
+     * @return the next choice; without a task if none is left.
+     */
+    private SchedulingChoice<?> nextReplayedTask() {
+        SchedulingChoice<?> recorded =
+                recordedTrace.isEmpty() ? SchedulingChoice.end() : recordedTrace.remove(0);
+        LOGGER.debug("Returning recorded task: {}", recorded);
+        if (recorded.isBlockTask() || recorded.isBlockExecution()) {
+            Long blocked = recorded.getTaskId();
+            return forTask(recorded, replayedTasks.getOrDefault(blocked, blocked));
+        }
+        Long task;
+        if (recorded.isEnd()) {
+            Set<Long> activeTasks = getActiveTasks();
+            task = activeTasks.stream().min(Long::compare).orElse(null);
+        } else {
+            task = replayedTasks.getOrDefault(recorded.getTaskId(), recorded.getTaskId());
+        }
+        SchedulingChoice<?> next = SchedulingChoice.task(task);
+        if (task != null) {
+            super.updateExternalValue(next);
+            SchedulingChoiceValue answer = replayedAnswers.remove(task);
+            if (answer != null) {
+                next.setValue(answer);
+            }
+        }
+        if (recorded.getValue() != null) {
+            // The answer to the event that the task reports in this step. The task gets it when
+            // it is scheduled again.
+            replayedAnswers.put(task, recorded.getValue());
         }
         return next;
     }
@@ -536,7 +562,7 @@ public class TrustStrategy extends TrackActiveTasksStrategy
         } finally {
             RegionProfiler.exit(Region.SCHED);
         }
-        if (recordedTrace != null && !recordedTrace.isEmpty()) {
+        if (recordedTrace != null) {
             // If we are replaying a recorded trace, we do not update the algorithm with new events
             if (event.getType() == JmcRuntimeEvent.Type.START_EVENT
                     && event.getTaskId() != null
@@ -670,7 +696,7 @@ public class TrustStrategy extends TrackActiveTasksStrategy
     }
 
     /**
-     * Serializes the current consistent execution graph's schedule to {@code replay.json}; called by
+     * Serializes the current consistent execution graph's schedule to {@code replay_trace.json}; called by
      * the model checker when a violation is found so the interleaving can be reproduced.
      *
      * @throws JmcCheckerException if the schedule cannot be written.
@@ -688,13 +714,17 @@ public class TrustStrategy extends TrackActiveTasksStrategy
     }
 
     /**
-     * Loads {@code replay.json} into {@link #recordedTrace} so the next iteration replays it.
+     * Loads {@code replay_trace.json} into {@link #recordedTrace} so the next iteration replays it.
+     *
+     * <p>The trace has the results of symbolic conditions, not the concrete values of symbolic
+     * variables: a program that reads such a value can get another one in the replay.
      *
      * @throws JmcCheckerException if the schedule cannot be read.
      */
     @Override
     public void replayRecordedTrace() throws JmcCheckerException {
         replayedTasks.clear();
+        replayedAnswers.clear();
         recordedTrace =
                 FileUtil.readTaskSchedule(Paths.get(this.reportPath, "replay_trace.json").toString());
     }
