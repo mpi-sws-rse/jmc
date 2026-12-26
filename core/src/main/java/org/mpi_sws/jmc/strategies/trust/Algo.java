@@ -1460,12 +1460,29 @@ public class Algo {
         }
 
         logNewBranchs();
+        pushLockReadRevisits(read, alternativeWrites, executionGraph);
+        logConCurrChild();
+        logUpdateGraphIdWithLastGraph();
+    }
+
+    /**
+     * Pushes a forward revisit of a lock-acquire read for each alternative write, with the paired
+     * exclusive write as the event to add.
+     *
+     * @param read the lock-acquire read.
+     * @param alternativeWrites the writes that the read can observe instead.
+     * @param graph the graph that contains the read.
+     */
+    private void pushLockReadRevisits(
+            ExecutionGraphNode read,
+            List<ExecutionGraphNode> alternativeWrites,
+            ExecutionGraph graph) {
 
         for (int i = alternativeWrites.size() - 1; i >= 0; i--) {
             ExecutionGraphNode altWrite = alternativeWrites.get(i);
             LOGGER.debug("Adding revisit to alternative lock acquire write: {}", altWrite.key());
             ExplorationStack.Item item =
-                    ExplorationStack.Item.forwardRW(read, altWrite, executionGraph);
+                    ExplorationStack.Item.forwardRW(read, altWrite, graph);
             Event additionalWrite =
                     new Event(
                             read.getEvent().getTaskId(),
@@ -1476,8 +1493,78 @@ public class Algo {
             explorationStack.push(item);
             logNewChild(item);
         }
+    }
+
+    /**
+     * Pushes the revisits of the tasks that wait for a lock at the end of an execution in which no
+     * task can run.
+     *
+     * <p>A task that finds its lock held adds no event until the lock is released. If that never
+     * happens, the holder's acquire is not revisited, and the executions in which the waiting task
+     * gets the lock first would be missed. So the acquire read of each waiting task is added here,
+     * each on its own copy of the graph, because the tasks wait independently of each other. Only
+     * the revisits are explored: the read of the lock while it is held is not an execution.
+     *
+     * <p>An estimator can run the same final graph again; its revisits are not pushed twice.
+     */
+    public void exploreLockWaiters() {
+        if (!executionGraph.markLockWaitersExplored()) {
+            return;
+        }
+        List<Runnable> revisits = new ArrayList<>();
+        executionGraph
+                .getLockWaiters()
+                .forEach(
+                        (task, location) -> {
+                            ExecutionGraph graph = executionGraph.clone();
+                            Event acquire = new Event(task, location, Event.Type.READ_EX);
+                            acquire.setAttribute("lock_acquire", true);
+                            ExecutionGraphNode read = graph.addEvent(acquire);
+                            ExecutionGraphNode held = graph.getCoMax(location);
+                            if (held.happensBefore(read)) {
+                                return;
+                            }
+                            List<ExecutionGraphNode> alternativeWrites =
+                                    graph.getAlternativeLockWrites(read);
+                            graph.setReadsFrom(read, held);
+                            if (!alternativeWrites.isEmpty()) {
+                                revisits.add(
+                                        () -> pushLockReadRevisits(read, alternativeWrites, graph));
+                            }
+                        });
+        if (revisits.isEmpty()) {
+            return;
+        }
+        logNewBranchs();
+        revisits.forEach(Runnable::run);
         logConCurrChild();
         logUpdateGraphIdWithLastGraph();
+    }
+
+    /**
+     * Whether a task waits for a lock that it holds itself.
+     *
+     * @return whether there is such a task
+     */
+    public boolean isWaitingForItself() {
+        return executionGraph.getLockWaiters().entrySet().stream()
+                .anyMatch(
+                        (wait) ->
+                                wait.getKey()
+                                        .equals(
+                                                executionGraph
+                                                        .getCoMax(wait.getValue())
+                                                        .getEvent()
+                                                        .getTaskId()));
+    }
+
+    /**
+     * The tasks that wait to acquire a lock that is held.
+     *
+     * @return the ids of the waiting tasks, numbered from 0; empty if none waits
+     */
+    public Collection<Long> getLockWaiters() {
+        return executionGraph.getLockWaiters().keySet();
     }
 
     /**
