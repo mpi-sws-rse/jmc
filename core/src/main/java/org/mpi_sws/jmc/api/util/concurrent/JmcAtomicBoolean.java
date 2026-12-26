@@ -131,6 +131,69 @@ public class JmcAtomicBoolean {
     }
 
     /**
+     * Sets the value and returns the value before. The call is one update.
+     *
+     * @param newValue the new value
+     * @return the value before the call
+     */
+    public boolean getAndSet(boolean newValue) {
+        if (JmcRuntimeUtils.readValuesEnabled()) {
+            JmcRuntimeUtils.updateEventWithoutYield(
+                    this,
+                    "org/mpi_sws/jmc/api/util/concurrent/JmcAtomicBoolean",
+                    "value",
+                    "Z",
+                    v -> true,
+                    v -> newValue);
+            boolean old = (Boolean) JmcRuntimeUtils.yieldRead(value);
+            value = newValue;
+            return old;
+        }
+        lock.lock();
+        try {
+            boolean old = get();
+            write(newValue);
+            return old;
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /**
+     * Sets the value to the new one if it is the expected one. The call is one update.
+     *
+     * @param expectedValue the expected value
+     * @param newValue the new value
+     * @return the value before the call, which is the expected one if the value was set
+     */
+    public boolean compareAndExchange(boolean expectedValue, boolean newValue) {
+        if (JmcRuntimeUtils.readValuesEnabled()) {
+            JmcRuntimeUtils.updateEventWithoutYield(
+                    this,
+                    "org/mpi_sws/jmc/api/util/concurrent/JmcAtomicBoolean",
+                    "value",
+                    "Z",
+                    v -> (Boolean) v == expectedValue,
+                    v -> newValue);
+            boolean old = (Boolean) JmcRuntimeUtils.yieldRead(value);
+            if (old == expectedValue) {
+                value = newValue;
+            }
+            return old;
+        }
+        lock.lock();
+        try {
+            boolean old = get();
+            if (old == expectedValue) {
+                write(newValue);
+            }
+            return old;
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /**
      * Reads the value. The read takes the value the scheduling strategy supplies when it
      * resumes the task, or the value in memory if it supplies none.
      */

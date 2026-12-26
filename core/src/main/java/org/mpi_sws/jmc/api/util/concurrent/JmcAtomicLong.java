@@ -3,6 +3,7 @@ package org.mpi_sws.jmc.api.util.concurrent;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeUtils;
 
+import java.util.function.LongBinaryOperator;
 import java.util.function.LongUnaryOperator;
 
 /**
@@ -347,6 +348,148 @@ public class JmcAtomicLong {
         } finally {
             lock.unlock();
         }
+    }
+
+    /**
+     * Replaces the value by the result of the function for it and returns the value before. As
+     * in the JDK, the function runs outside the update. When the update fails, the value is read
+     * again, and the function runs again only if that value differs from the one before.
+     *
+     * @param function the function
+     * @return the value before the update
+     */
+    public long getAndUpdate(LongUnaryOperator function) {
+        long old = get();
+        long next = function.applyAsLong(old);
+        while (!compareAndSet(old, next)) {
+            long current = get();
+            if (current != old) {
+                old = current;
+                next = function.applyAsLong(old);
+            }
+        }
+        return old;
+    }
+
+    /**
+     * Replaces the value by the result of the function for it and returns that result. As in the
+     * JDK, the function runs outside the update. When the update fails, the value is read again,
+     * and the function runs again only if that value differs from the one before.
+     *
+     * @param function the function
+     * @return the value after the update
+     */
+    public long updateAndGet(LongUnaryOperator function) {
+        long old = get();
+        long next = function.applyAsLong(old);
+        while (!compareAndSet(old, next)) {
+            long current = get();
+            if (current != old) {
+                old = current;
+                next = function.applyAsLong(old);
+            }
+        }
+        return next;
+    }
+
+    /**
+     * Replaces the value by the result of the function for it and {@code x} and returns the
+     * value before. As in the JDK, the function runs outside the update. When the update fails,
+     * the value is read again, and the function runs again only if that value differs from the
+     * one before.
+     *
+     * @param x the second argument of the function
+     * @param function the function
+     * @return the value before the update
+     */
+    public long getAndAccumulate(long x, LongBinaryOperator function) {
+        long old = get();
+        long next = function.applyAsLong(old, x);
+        while (!compareAndSet(old, next)) {
+            long current = get();
+            if (current != old) {
+                old = current;
+                next = function.applyAsLong(old, x);
+            }
+        }
+        return old;
+    }
+
+    /**
+     * Replaces the value by the result of the function for it and {@code x} and returns that
+     * result. As in the JDK, the function runs outside the update. When the update fails, the
+     * value is read again, and the function runs again only if that value differs from the one
+     * before.
+     *
+     * @param x the second argument of the function
+     * @param function the function
+     * @return the value after the update
+     */
+    public long accumulateAndGet(long x, LongBinaryOperator function) {
+        long old = get();
+        long next = function.applyAsLong(old, x);
+        while (!compareAndSet(old, next)) {
+            long current = get();
+            if (current != old) {
+                old = current;
+                next = function.applyAsLong(old, x);
+            }
+        }
+        return next;
+    }
+
+    /**
+     * Sets the value to the new one if it is the expected one. The call is one update.
+     *
+     * @param expectedValue the expected value
+     * @param newValue the new value
+     * @return the value before the call, which is the expected one if the value was set
+     */
+    public long compareAndExchange(long expectedValue, long newValue) {
+        if (JmcRuntimeUtils.readValuesEnabled()) {
+            JmcRuntimeUtils.updateEventWithoutYield(
+                    this,
+                    "org/mpi_sws/jmc/api/util/concurrent/JmcAtomicLong",
+                    "value",
+                    "J",
+                    v -> (Long) v == expectedValue,
+                    v -> newValue);
+            long old = (Long) JmcRuntimeUtils.yieldRead(value);
+            if (old == expectedValue) {
+                value = newValue;
+            }
+            return old;
+        }
+        lock.lock();
+        try {
+            long old = get();
+            if (old == expectedValue) {
+                write(newValue);
+            }
+            return old;
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /** The value as an int, read as {@link #get()} does. */
+    public int intValue() {
+        return (int) get();
+    }
+
+    /** The value as a long, read as {@link #get()} does. */
+    public long longValue() {
+        return get();
+    }
+
+    /** The value as a float, read as {@link #get()} does. */
+    public float floatValue() {
+        return get();
+    }
+
+    /** The value as a double, read as {@link #get()} does. */
+    public double doubleValue() {
+        return get();
     }
 
     /**

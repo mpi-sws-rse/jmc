@@ -3,6 +3,7 @@ package org.mpi_sws.jmc.api.util.concurrent;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeUtils;
 
+import java.util.function.IntBinaryOperator;
 import java.util.function.IntUnaryOperator;
 
 /**
@@ -352,6 +353,148 @@ public class JmcAtomicInteger {
         } finally {
             lock.unlock();
         }
+    }
+
+    /**
+     * Replaces the value by the result of the function for it and returns the value before. As
+     * in the JDK, the function runs outside the update. When the update fails, the value is read
+     * again, and the function runs again only if that value differs from the one before.
+     *
+     * @param function the function
+     * @return the value before the update
+     */
+    public int getAndUpdate(IntUnaryOperator function) {
+        int old = get();
+        int next = function.applyAsInt(old);
+        while (!compareAndSet(old, next)) {
+            int current = get();
+            if (current != old) {
+                old = current;
+                next = function.applyAsInt(old);
+            }
+        }
+        return old;
+    }
+
+    /**
+     * Replaces the value by the result of the function for it and returns that result. As in the
+     * JDK, the function runs outside the update. When the update fails, the value is read again,
+     * and the function runs again only if that value differs from the one before.
+     *
+     * @param function the function
+     * @return the value after the update
+     */
+    public int updateAndGet(IntUnaryOperator function) {
+        int old = get();
+        int next = function.applyAsInt(old);
+        while (!compareAndSet(old, next)) {
+            int current = get();
+            if (current != old) {
+                old = current;
+                next = function.applyAsInt(old);
+            }
+        }
+        return next;
+    }
+
+    /**
+     * Replaces the value by the result of the function for it and {@code x} and returns the
+     * value before. As in the JDK, the function runs outside the update. When the update fails,
+     * the value is read again, and the function runs again only if that value differs from the
+     * one before.
+     *
+     * @param x the second argument of the function
+     * @param function the function
+     * @return the value before the update
+     */
+    public int getAndAccumulate(int x, IntBinaryOperator function) {
+        int old = get();
+        int next = function.applyAsInt(old, x);
+        while (!compareAndSet(old, next)) {
+            int current = get();
+            if (current != old) {
+                old = current;
+                next = function.applyAsInt(old, x);
+            }
+        }
+        return old;
+    }
+
+    /**
+     * Replaces the value by the result of the function for it and {@code x} and returns that
+     * result. As in the JDK, the function runs outside the update. When the update fails, the
+     * value is read again, and the function runs again only if that value differs from the one
+     * before.
+     *
+     * @param x the second argument of the function
+     * @param function the function
+     * @return the value after the update
+     */
+    public int accumulateAndGet(int x, IntBinaryOperator function) {
+        int old = get();
+        int next = function.applyAsInt(old, x);
+        while (!compareAndSet(old, next)) {
+            int current = get();
+            if (current != old) {
+                old = current;
+                next = function.applyAsInt(old, x);
+            }
+        }
+        return next;
+    }
+
+    /**
+     * Sets the value to the new one if it is the expected one. The call is one update.
+     *
+     * @param expectedValue the expected value
+     * @param newValue the new value
+     * @return the value before the call, which is the expected one if the value was set
+     */
+    public int compareAndExchange(int expectedValue, int newValue) {
+        if (JmcRuntimeUtils.readValuesEnabled()) {
+            JmcRuntimeUtils.updateEventWithoutYield(
+                    this,
+                    "org/mpi_sws/jmc/api/util/concurrent/JmcAtomicInteger",
+                    "value",
+                    "I",
+                    v -> (Integer) v == expectedValue,
+                    v -> newValue);
+            int old = (Integer) JmcRuntimeUtils.yieldRead(value);
+            if (old == expectedValue) {
+                value = newValue;
+            }
+            return old;
+        }
+        lock.lock();
+        try {
+            int old = get();
+            if (old == expectedValue) {
+                write(newValue);
+            }
+            return old;
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /** The value as an int, read as {@link #get()} does. */
+    public int intValue() {
+        return get();
+    }
+
+    /** The value as a long, read as {@link #get()} does. */
+    public long longValue() {
+        return get();
+    }
+
+    /** The value as a float, read as {@link #get()} does. */
+    public float floatValue() {
+        return get();
+    }
+
+    /** The value as a double, read as {@link #get()} does. */
+    public double doubleValue() {
+        return get();
     }
 
     /**

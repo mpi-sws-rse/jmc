@@ -3,6 +3,9 @@ package org.mpi_sws.jmc.api.util.concurrent;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeUtils;
 
+import java.util.function.BinaryOperator;
+import java.util.function.UnaryOperator;
+
 /**
  * A redefinition of {@link java.util.concurrent.atomic.AtomicReference} to support JMC model
  * checking. This class provides atomic operations on a reference variable, ensuring thread safety
@@ -173,6 +176,129 @@ public class JmcAtomicReference<V> {
             value = newValue;
             JmcRuntime.yield();
             return result;
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /**
+     * Replaces the value by the result of the function for it and returns the value before. As
+     * in the JDK, the function runs outside the update. When the update fails, the value is read
+     * again, and the function runs again only if that value differs from the one before.
+     *
+     * @param function the function
+     * @return the value before the update
+     */
+    public V getAndUpdate(UnaryOperator<V> function) {
+        V old = get();
+        V next = function.apply(old);
+        while (!compareAndSet(old, next)) {
+            V current = get();
+            if (current != old) {
+                old = current;
+                next = function.apply(old);
+            }
+        }
+        return old;
+    }
+
+    /**
+     * Replaces the value by the result of the function for it and returns that result. As in the
+     * JDK, the function runs outside the update. When the update fails, the value is read again,
+     * and the function runs again only if that value differs from the one before.
+     *
+     * @param function the function
+     * @return the value after the update
+     */
+    public V updateAndGet(UnaryOperator<V> function) {
+        V old = get();
+        V next = function.apply(old);
+        while (!compareAndSet(old, next)) {
+            V current = get();
+            if (current != old) {
+                old = current;
+                next = function.apply(old);
+            }
+        }
+        return next;
+    }
+
+    /**
+     * Replaces the value by the result of the function for it and {@code x} and returns the
+     * value before. As in the JDK, the function runs outside the update. When the update fails,
+     * the value is read again, and the function runs again only if that value differs from the
+     * one before.
+     *
+     * @param x the second argument of the function
+     * @param function the function
+     * @return the value before the update
+     */
+    public V getAndAccumulate(V x, BinaryOperator<V> function) {
+        V old = get();
+        V next = function.apply(old, x);
+        while (!compareAndSet(old, next)) {
+            V current = get();
+            if (current != old) {
+                old = current;
+                next = function.apply(old, x);
+            }
+        }
+        return old;
+    }
+
+    /**
+     * Replaces the value by the result of the function for it and {@code x} and returns that
+     * result. As in the JDK, the function runs outside the update. When the update fails, the
+     * value is read again, and the function runs again only if that value differs from the one
+     * before.
+     *
+     * @param x the second argument of the function
+     * @param function the function
+     * @return the value after the update
+     */
+    public V accumulateAndGet(V x, BinaryOperator<V> function) {
+        V old = get();
+        V next = function.apply(old, x);
+        while (!compareAndSet(old, next)) {
+            V current = get();
+            if (current != old) {
+                old = current;
+                next = function.apply(old, x);
+            }
+        }
+        return next;
+    }
+
+    /**
+     * Sets the value to the new one if it is the expected one. The call is one update.
+     *
+     * @param expectedValue the expected value
+     * @param newValue the new value
+     * @return the value before the call, which is the expected one if the value was set
+     */
+    @SuppressWarnings("unchecked")
+    public V compareAndExchange(V expectedValue, V newValue) {
+        if (JmcRuntimeUtils.readValuesEnabled()) {
+            JmcRuntimeUtils.updateEventWithoutYield(
+                    this,
+                    "org/mpi_sws/jmc/api/util/concurrent/JmcAtomicReference",
+                    "value",
+                    "Ljava/lang/Object;",
+                    v -> v == expectedValue,
+                    v -> newValue);
+            V old = (V) JmcRuntimeUtils.yieldRead(value);
+            if (old == expectedValue) {
+                value = newValue;
+            }
+            return old;
+        }
+        lock.lock();
+        try {
+            V old = get();
+            if (old == expectedValue) {
+                write(newValue);
+            }
+            return old;
         } finally {
             lock.unlock();
         }
