@@ -1,6 +1,7 @@
 package org.mpi_sws.jmc.runtime;
 
 import org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException;
+import org.mpi_sws.jmc.strategies.SchedulingStrategy;
 
 import java.lang.invoke.MethodType;
 import java.util.List;
@@ -66,8 +67,25 @@ public final class JmcRefusal {
         }
         Generation.exitIfLeftover();
         String message = "not supported: " + name;
-        current.refused.compareAndSet(null, message);
+        SchedulingStrategy strategy = JmcRuntime.strategy();
+        if (strategy == null || !strategy.endedInDeadlock()) {
+            // What main reaches when it is stopped after a deadlock is not part of the execution.
+            current.refused.compareAndSet(null, message);
+        }
         throw new JmcUnsupportedFeatureException(message);
+    }
+
+    /**
+     * Records a refusal without an exception: the check ends with it after this iteration, whatever
+     * else ends the iteration. For a strategy that finds in a scheduling step that it cannot go on.
+     *
+     * @param name the name of what is not supported
+     */
+    public static void record(String name) {
+        Run current = run;
+        if (current != null) {
+            current.refused.compareAndSet(null, "not supported: " + name);
+        }
     }
 
     /**
