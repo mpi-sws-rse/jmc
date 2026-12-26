@@ -715,7 +715,9 @@ final class RunControl implements SchedulingStrategy, TrustedFailures {
 
     @Override
     public void resetIteration(int number) {
-        // First and on every path: schedulerLost reads it.
+        // Read before iterationOpen is cleared, since it is false after that.
+        boolean lost = schedulerLost();
+        // On every path: schedulerLost reads it.
         iterationOpen = false;
         try {
             // First, before the runtime wakes the tasks still paused; see MpThread.newEpoch.
@@ -731,6 +733,12 @@ final class RunControl implements SchedulingStrategy, TrustedFailures {
             }
             if (!running) {
                 // The checker resets also when initIteration has ended the check: no iteration has run.
+                return;
+            }
+            if (lost) {
+                // Before the test below: if main was woken because of the failed step, that is not the engine's fault.
+                // The caller of the run latches the same, but only at its next poll.
+                latch(Verdict.Reason.SCHEDULER, "a scheduling step failed");
                 return;
             }
             if (endedIteration != iteration) {
@@ -1167,12 +1175,22 @@ final class RunControl implements SchedulingStrategy, TrustedFailures {
     }
 
     /**
-     * Whether a scheduling step of the runtime has thrown during an iteration. The runtime skips every step after
-     * that, so no process is chosen any more and nothing wakes main, whatever the cause.
+     * Whether an iteration is open and a scheduling step of the runtime has thrown in this run. The runtime skips every
+     * step after that, so no process is chosen any more, whatever the cause.
      *
-     * <p>The runtime never clears its flag, but it belongs to the scheduler, which {@code JmcRuntime.setup} makes anew
-     * for each check; a run is refused if a check ran before it. {@link #iterationOpen} is read first: it is written
-     * after the set-up, so who reads true sees the scheduler of this check.
+     * <p>The flag means "a step threw", not "no process will be chosen any more":
+     * <ul>
+     *   <li>It can come from a step of an earlier iteration of this run, made by a leftover thread whose iteration
+     *       ended between the last {@code Generation.exitIfLeftover} of the step and {@code scheduleTask}. It then
+     *       stays: the runtime never clears it.
+     *   <li>It is not set by a {@code LeftoverThreadExit} that leaves a step; that is no failure, by design.
+     *   <li>It is not set by a step that is skipped because the caller was interrupted or is inside a step already. If
+     *       no other step follows, such a run ends by the time limit, as UNKNOWN(TIME).
+     * </ul>
+     *
+     * <p>The flag belongs to the scheduler, which {@code JmcRuntime.setup} makes anew for each check; a run is refused
+     * if a check ran before it. {@link #iterationOpen} is read first: it is written after the set-up, so who reads true
+     * sees the scheduler of this check.
      */
     boolean schedulerLost() {
         return iterationOpen && JmcRuntime.schedulerFailed();
