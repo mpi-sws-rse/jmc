@@ -1,0 +1,246 @@
+package org.mpi_sws.jmc.agent.visitors;
+
+import org.objectweb.asm.ClassReader;
+import org.objectweb.asm.ClassVisitor;
+import org.objectweb.asm.Opcodes;
+
+import java.io.InputStream;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Deque;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.Function;
+import java.util.function.Predicate;
+
+/**
+ * The superclasses and interfaces of the classes that the class being transformed refers to: of a
+ * class that is loaded, those of the loaded class; else those in its class file. A class that the
+ * agent instruments is not loaded here.
+ *
+ * <p>Loading such a class here would be wrong in two ways. The class being transformed itself, if it
+ * is being defined, would be defined twice, which the JVM refuses. And the JVM does not call an
+ * agent for a class that is loaded during a transformation on the same thread: that class would stay
+ * uninstrumented, without a message, and the checker would miss the accesses in it. A class outside
+ * the agent's scope is loaded if its class file cannot be read.
+ *
+ * <p>The hierarchy is the one after instrumentation. A loaded class shows it. For a class file of
+ * the agent's scope, the superclass is the one that the visitors put in its place, such as {@code
+ * JmcThread} for {@code Thread}.
+ *
+ * <p>Limits, all for class loaders of the program's own. Classes are told apart by name only, so two
+ * classes with one name in the hierarchy of one class are taken for one. A loader is trusted to find
+ * the class file of the class that it would load, and not to load instrumented classes while it
+ * looks for a file.
+ *
+ * <p>One object serves one transformation and is not safe for use by several threads.
+ */
+final class ClassHierarchy {
+
+    private static final String OBJECT = "java/lang/Object";
+
+    /** What is known of a class; {@code superName} is null for Object and for an unknown class. */
+    private record Header(boolean isInterface, String superName, String[] interfaces) {}
+
+    private static final Header UNKNOWN = new Header(false, null, new String[0]);
+
+    /** The loader that defines the class being transformed; null for the bootstrap loader. */
+    private final ClassLoader loader;
+
+    /** Whether the agent instruments the class with a given name (with dots), by its name. */
+    private final Predicate<String> inScope;
+
+    /** The loaded class with a given name (with dots) that the loader sees, or null. */
+    private final Function<String, Class<?>> loaded;
+
+    private final Map<String, Header> headers = new HashMap<>();
+
+    /**
+     * Creates the hierarchy for one transformation.
+     *
+     * @param transformed the class being transformed; its header is taken from here
+     * @param loader the loader that defines it, or null for the bootstrap loader
+     * @param inScope whether the agent instruments the class with a given name (with dots)
+     * @param loaded the loaded class with a given name (with dots) that {@code loader} sees, or null
+     *     if there is none; it must not load a class
+     */
+    ClassHierarchy(
+            ClassReader transformed,
+            ClassLoader loader,
+            Predicate<String> inScope,
+            Function<String, Class<?>> loaded) {
+        this.loader = loader;
+        this.inScope = inScope;
+        this.loaded = loaded;
+        headers.put(transformed.getClassName(), header(transformed, true));
+    }
+
+    /**
+     * The common superclass as {@link org.objectweb.asm.ClassWriter#getCommonSuperClass} defines it:
+     * the one of the two types that the other can be assigned to, Object if one of them is an
+     * interface, else the closest common superclass. A class of which nothing can be found out
+     * counts as a direct subclass of Object; the JVM then refuses the transformed class if it needs
+     * more.
+     *
+     * @param type1 the internal name of a class
+     * @param type2 the internal name of another class
+     * @return the internal name of their common superclass
+     */
+    String commonSuperClass(String type1, String type2) {
+        if (isAssignable(type1, type2)) {
+            return type1;
+        }
+        if (isAssignable(type2, type1)) {
+            return type2;
+        }
+        if (header(type1).isInterface || header(type2).isInterface) {
+            return OBJECT;
+        }
+        Set<String> seen = new HashSet<>();
+        for (String t = header(type1).superName; t != null && seen.add(t); t = header(t).superName) {
+            if (isAssignable(t, type2)) {
+                return t;
+            }
+        }
+        return OBJECT;
+    }
+
+    /** Whether a value of the type {@code from} can be assigned to the type {@code to}. */
+    private boolean isAssignable(String to, String from) {
+        if (to.equals(OBJECT)) {
+            return true;
+        }
+        Set<String> seen = new HashSet<>();
+        Deque<String> open = new ArrayDeque<>();
+        open.add(from);
+        while (!open.isEmpty()) {
+            String t = open.remove();
+            if (t.equals(to)) {
+                return true;
+            }
+            if (seen.add(t)) {
+                Header h = header(t);
+                if (h.superName != null) {
+                    open.add(h.superName);
+                }
+                open.addAll(Arrays.asList(h.interfaces));
+            }
+        }
+        return false;
+    }
+
+    private Header header(String type) {
+        Header known = headers.get(type);
+        if (known == null) {
+            Class<?> c = loaded.apply(type.replace('/', '.'));
+            known = c != null ? header(c) : read(type);
+            headers.put(type, known);
+        }
+        return known;
+    }
+
+    /** Of a loaded class; its superclass and interfaces are loaded too, and are recorded with it. */
+    private Header header(Class<?> c) {
+        List<String> interfaces = new ArrayList<>();
+        for (Class<?> i : c.getInterfaces()) {
+            interfaces.add(record(i));
+        }
+        String superName = c.getSuperclass() == null ? null : record(c.getSuperclass());
+        return new Header(c.isInterface(), superName, interfaces.toArray(new String[0]));
+    }
+
+    private String record(Class<?> c) {
+        String type = c.getName().replace('.', '/');
+        if (!headers.containsKey(type)) {
+            headers.put(type, header(c));
+        }
+        return type;
+    }
+
+    private Header read(String type) {
+        boolean instrumented = inScope.test(type.replace('/', '.'));
+        Header fromFile = readFile(type, instrumented);
+        if (fromFile != null) {
+            return fromFile;
+        }
+        if (!instrumented) {
+            try {
+                return header(Class.forName(type.replace('/', '.'), false, loader));
+            } catch (ClassNotFoundException | LinkageError e) {
+                return UNKNOWN;
+            }
+        }
+        return UNKNOWN;
+    }
+
+    /** The header in the class file, or null if there is none that ASM can read. */
+    private Header readFile(String type, boolean inScope) {
+        String file = type + ".class";
+        try (InputStream in =
+                loader == null
+                        ? ClassLoader.getSystemResourceAsStream(file)
+                        : loader.getResourceAsStream(file)) {
+            if (in == null) {
+                return null;
+            }
+            ClassReader reader = new ClassReader(in);
+            return header(reader, inScope && !isLeftUnchanged(reader));
+        } catch (Throwable e) {
+            // Not readable, not a class file, or of a version that ASM does not know. The loader can
+            // be code of the program and throw anything; if that left the transformation, the class
+            // being transformed would run uninstrumented.
+            return null;
+        }
+    }
+
+    private static Header header(ClassReader reader, boolean instrumented) {
+        String superName = reader.getSuperName();
+        if (instrumented && superName != null) {
+            superName = instrumentedSuperName(superName);
+        }
+        boolean isInterface = (reader.getAccess() & Opcodes.ACC_INTERFACE) != 0;
+        return new Header(isInterface, superName, reader.getInterfaces());
+    }
+
+    /**
+     * Whether the agent leaves a class of its scope as it is, because of the annotation or a
+     * finalizer. (It leaves an enum too, whose superclass no visitor replaces.)
+     */
+    private static boolean isLeftUnchanged(ClassReader reader) {
+        JmcIgnoreFinalizerVisitor finalizer = new JmcIgnoreFinalizerVisitor(null);
+        JmcIgnoreVisitor ignore = new JmcIgnoreVisitor(finalizer);
+        reader.accept(
+                ignore, ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+        return ignore.hasIgnoreAnnotation() || finalizer.hasFinalizer();
+    }
+
+    /** The superclass that the visitors write for a class that extends {@code superName}. */
+    private static String instrumentedSuperName(String superName) {
+        String[] written = new String[1];
+        ClassVisitor end =
+                new ClassVisitor(Opcodes.ASM9) {
+                    @Override
+                    public void visit(
+                            int version,
+                            int access,
+                            String name,
+                            String signature,
+                            String superName,
+                            String[] interfaces) {
+                        written[0] = superName;
+                    }
+                };
+        // Every visitor of the chain of JmcVisitor that replaces a superclass.
+        new JmcScheduledExecutorVisitor.JmcScheduledExecutorClassVisitor(
+                        new JmcFutureVisitor.JmcExecutorsClassVisitor(
+                                new JmcAtomicVisitor(
+                                        new JmcReentrantLockVisitor(
+                                                new JmcThreadVisitor.ThreadClassVisitor(end)))))
+                .visit(Opcodes.V17, 0, "C", null, superName, null);
+        return written[0];
+    }
+}

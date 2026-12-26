@@ -10,9 +10,13 @@ import org.objectweb.asm.ClassWriter;
 import java.io.File;
 import java.lang.instrument.ClassFileTransformer;
 import java.lang.instrument.IllegalClassFormatException;
+import java.lang.instrument.Instrumentation;
 import java.nio.file.Files;
 import java.security.ProtectionDomain;
 import java.util.Arrays;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.function.Function;
 
 /**
  * The {@link ClassFileTransformer} that JMC registers with the JVM during the premain phase.
@@ -32,13 +36,28 @@ public class PremainInstrumentor implements ClassFileTransformer {
     /** The scope filter deciding which classes are instrumented (built from {@code agentArgs}). */
     private final JmcMatcher matcher;
 
+    /** The JVM's instrumentation, asked for the loaded classes; null if there is none. */
+    private final Instrumentation instrumentation;
+
     /**
-     * Constructs a new PremainInstrumentor with the specified agent arguments.
+     * Constructs a new PremainInstrumentor with the specified agent arguments, which does not know
+     * the loaded classes.
      *
      * @param agentArgs the agent arguments containing configuration for instrumentation
      */
     public PremainInstrumentor(AgentArgs agentArgs) {
+        this(agentArgs, null);
+    }
+
+    /**
+     * Constructs a new PremainInstrumentor with the specified agent arguments.
+     *
+     * @param agentArgs the agent arguments containing configuration for instrumentation
+     * @param instrumentation the JVM's instrumentation, or null
+     */
+    public PremainInstrumentor(AgentArgs agentArgs, Instrumentation instrumentation) {
         this.agentArgs = agentArgs;
+        this.instrumentation = instrumentation;
         this.matcher =
                 new JmcMatcher(
                         agentArgs.getInstrumentingPackages(), agentArgs.getExcludedPackages());
@@ -114,7 +133,10 @@ public class PremainInstrumentor implements ClassFileTransformer {
             byte[] transformed = JmcVisitor.transform(
                             copiedClassBuffer,
                             agentArgs.getInstrumentationLevel(),
-                            agentArgs.isReadValues());
+                            agentArgs.isReadValues(),
+                            loader,
+                            name -> matcher.matches(name, loader),
+                            loadedClasses(loader));
             if (this.agentArgs.isDebug()) {
                 record(className, transformed);
             }
@@ -128,6 +150,36 @@ public class PremainInstrumentor implements ClassFileTransformer {
                     "Error instrumenting class: " + finalClassName + " Error: " + e);
             }
         }
+    }
+
+    /**
+     * The loaded classes that a loader or one of its parents was asked for, by name. The JVM is
+     * asked at the first use, since most transformations need none of them.
+     *
+     * @param loader the loader, or null for the bootstrap loader
+     * @return the loaded class with a given name (with dots), or null; it never loads a class
+     */
+    private Function<String, Class<?>> loadedClasses(ClassLoader loader) {
+        if (instrumentation == null) {
+            return name -> null;
+        }
+        Map<String, Class<?>> known = new HashMap<>();
+        boolean[] asked = new boolean[1];
+        return name -> {
+            if (!asked[0]) {
+                asked[0] = true;
+                // A class of a parent that the loader was not asked for yet is found at the parent.
+                for (ClassLoader l = loader; ; l = l.getParent()) {
+                    for (Class<?> c : instrumentation.getInitiatedClasses(l)) {
+                        known.putIfAbsent(c.getName(), c);
+                    }
+                    if (l == null) {
+                        break;
+                    }
+                }
+            }
+            return known.get(name);
+        };
     }
 
     /**
