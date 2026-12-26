@@ -2,6 +2,7 @@ package org.mpi_sws.jmc.api.util.concurrent;
 
 import org.mpi_sws.jmc.runtime.HaltCheckerException;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
+import org.mpi_sws.jmc.strategies.jmt.JmtStrategy;
 
 import java.io.IOException;
 import java.io.ObjectOutputStream;
@@ -17,15 +18,19 @@ import java.util.concurrent.locks.ReentrantReadWriteLock;
 /**
  * Replacement of {@link ReentrantReadWriteLock} whose lock operations are visible to the strategy.
  *
- * <p>Every thread has a lock of its own here, its slot. A reader locks its slot; a writer locks the
- * gate, which orders the writers, and then all slots. Two readers therefore have no operation in
- * common and are independent for a strategy, while a reader and a writer always have the reader's
- * slot in common.
+ * <p>Every thread has a slot of two locks here, its entry and its stay. A reader locks its entry,
+ * then its stay, and unlocks the entry; the stay is locked as long as it reads. A writer locks the
+ * gate, which orders the writers, then all entries, then all stays. Two readers therefore have no
+ * operation in common and are independent for a strategy, while a reader and a writer always have
+ * the reader's slot in common. A writer that waits for a reader to leave has locked all entries, so
+ * no other reader comes in before it, as in the JDK.
  *
  * <p>The first {@value #FIXED} tasks of an execution have their slots from the start. A later task
  * gets its slot when it first locks for reading, while it holds the gate, so that no writer misses
  * the slot. The first read locks of such tasks are ordered with each other: a strategy may explore
- * several executions that differ only in this order, but it misses none.
+ * several executions that differ only in this order, but it misses none. The strategy {@code jmt}
+ * would take the order as a synchronization of the readers and miss weak outcomes, so there it ends
+ * the check with an error.
  *
  * <p>A lock is reentrant, and a writer may lock for reading and then release the write lock. A
  * thread that asks for the write lock while it holds only the read lock would wait for itself
@@ -36,18 +41,26 @@ import java.util.concurrent.locks.ReentrantReadWriteLock;
  * conditions, serialization and the queries about other threads are not supported and throw an
  * error. The final queries about the queue cannot be overridden and see an empty queue.
  *
- * <p>A fair lock is treated as a lock that is not fair. In both, a reader can have to wait because a
- * writer is waiting. That is not always modelled, so a deadlock that needs it can be missed.
+ * <p>A fair lock is treated as a lock that is not fair: every order of the threads is possible.
  */
 public class JmcReentrantReadWriteLock extends ReentrantReadWriteLock {
 
     /** The number of tasks whose slots exist from the start. */
     static final int FIXED = 8;
 
+    /** The two locks of one thread. */
+    private static final class Slot {
+        /** Locked by the thread while it comes in, and by a writer from its request to its end. */
+        private final JmcReentrantLock entry = new JmcReentrantLock();
+
+        /** Locked by the thread while it holds the read lock, and by a writer in its section. */
+        private final JmcReentrantLock stay = new JmcReentrantLock();
+    }
+
     /** What one thread holds. Only that thread uses it. */
     private static final class Hold {
         /** The thread's slot, or null as long as it has none. */
-        private JmcReentrantLock slot;
+        private Slot slot;
 
         private int reads;
         private int writes;
@@ -60,7 +73,7 @@ public class JmcReentrantReadWriteLock extends ReentrantReadWriteLock {
     private final transient JmcReentrantLock gate = new JmcReentrantLock();
 
     /** All slots. Changed and iterated only by the holder of the gate, except for the fixed part. */
-    private final transient List<JmcReentrantLock> slots = new ArrayList<>();
+    private final transient List<Slot> slots = new ArrayList<>();
 
     private final transient Map<Thread, Hold> holds = new ConcurrentHashMap<>();
 
@@ -80,7 +93,7 @@ public class JmcReentrantReadWriteLock extends ReentrantReadWriteLock {
     public JmcReentrantReadWriteLock(boolean fair) {
         super(fair);
         for (int i = 0; i < FIXED; i++) {
-            slots.add(new JmcReentrantLock());
+            slots.add(new Slot());
         }
         reader = new ReadLock(this);
         writer = new WriteLock(this);
@@ -101,7 +114,7 @@ public class JmcReentrantReadWriteLock extends ReentrantReadWriteLock {
 
     /** Gives the calling thread a slot. The caller holds the gate. */
     private void addSlot(Hold hold) {
-        hold.slot = new JmcReentrantLock();
+        hold.slot = new Slot();
         slots.add(hold.slot);
     }
 
@@ -117,14 +130,24 @@ public class JmcReentrantReadWriteLock extends ReentrantReadWriteLock {
                 // The writer has locked every slot, but it may not have one itself.
                 if (hold.slot == null) {
                     addSlot(hold);
-                    hold.slot.lock();
+                    hold.slot.entry.lock();
+                    hold.slot.stay.lock();
                 }
             } else if (hold.slot != null) {
-                hold.slot.lock();
+                hold.slot.entry.lock();
+                hold.slot.stay.lock();
+                hold.slot.entry.unlock();
             } else {
+                if (JmcRuntime.strategy() instanceof JmtStrategy) {
+                    throw HaltCheckerException.error(
+                            "JMC does not support ReentrantReadWriteLock with more than "
+                                    + FIXED
+                                    + " tasks under jmt");
+                }
+                // While the gate is held, no writer can want the new slot.
                 gate.lock();
                 addSlot(hold);
-                hold.slot.lock();
+                hold.slot.stay.lock();
                 gate.unlock();
             }
             hold.cutOff = false;
@@ -142,7 +165,7 @@ public class JmcReentrantReadWriteLock extends ReentrantReadWriteLock {
                     "attempt to unlock read lock, not locked by current thread");
         }
         if (--hold.reads == 0 && hold.writes == 0) {
-            hold.slot.unlock();
+            hold.slot.stay.unlock();
         }
     }
 
@@ -156,8 +179,11 @@ public class JmcReentrantReadWriteLock extends ReentrantReadWriteLock {
                                 + " write lock and would wait for itself forever");
             }
             gate.lock();
-            for (JmcReentrantLock slot : slots) {
-                slot.lock();
+            for (Slot slot : slots) {
+                slot.entry.lock();
+            }
+            for (Slot slot : slots) {
+                slot.stay.lock();
             }
             hold.cutOff = false;
         }
@@ -173,10 +199,11 @@ public class JmcReentrantReadWriteLock extends ReentrantReadWriteLock {
             throw new IllegalMonitorStateException();
         }
         if (--hold.writes == 0) {
-            for (JmcReentrantLock slot : slots) {
+            for (Slot slot : slots) {
                 if (slot != hold.slot || hold.reads == 0) {
-                    slot.unlock();
+                    slot.stay.unlock();
                 }
+                slot.entry.unlock();
             }
             gate.unlock();
         }
