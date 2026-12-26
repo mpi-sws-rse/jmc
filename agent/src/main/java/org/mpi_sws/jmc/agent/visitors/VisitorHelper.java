@@ -1,11 +1,13 @@
 package org.mpi_sws.jmc.agent.visitors;
 
 import org.objectweb.asm.AnnotationVisitor;
+import org.objectweb.asm.Handle;
 import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.Type;
 
 import java.util.*;
+import java.util.function.UnaryOperator;
 
 /**
  * Shared bytecode-emission toolbox used across the JMC instrumentation visitors.
@@ -19,6 +21,47 @@ import java.util.*;
  * method's signature, parameters, and annotations and replay them onto the regenerated wrapper.
  */
 public class VisitorHelper {
+
+    /**
+     * Replaces types in the arguments of an {@code invokedynamic} instruction, as a visitor does
+     * elsewhere in the class: a lambda's reference to its method has to name the types that the method
+     * has after the replacement. {@link JmcLambdaVisitor} corrects the types of the interface.
+     *
+     * @param arguments the arguments of the bootstrap method
+     * @param descriptor replaces the types in a descriptor
+     * @param type replaces an internal name
+     * @return the arguments after the replacement
+     */
+    static Object[] replaceInArguments(
+            Object[] arguments, UnaryOperator<String> descriptor, UnaryOperator<String> type) {
+        Object[] replaced = arguments.clone();
+        for (int i = 0; i < replaced.length; i++) {
+            if (replaced[i] instanceof Type t) {
+                replaced[i] = Type.getType(descriptor.apply(t.getDescriptor()));
+            } else if (replaced[i] instanceof Handle h) {
+                replaced[i] = replaceInHandle(h, descriptor, type);
+            }
+        }
+        return replaced;
+    }
+
+    /**
+     * Replaces types in a reference to a method or field.
+     *
+     * @param h the reference
+     * @param descriptor replaces the types in a descriptor
+     * @param type replaces an internal name
+     * @return the reference after the replacement
+     */
+    static Handle replaceInHandle(
+            Handle h, UnaryOperator<String> descriptor, UnaryOperator<String> type) {
+        return new Handle(
+                h.getTag(),
+                type.apply(h.getOwner()),
+                h.getName(),
+                descriptor.apply(h.getDesc()),
+                h.isInterface());
+    }
 
     /**
      * Inserts instrumentation to generate a runtime read event for a field access.

@@ -99,6 +99,26 @@ public final class JmcRefusal {
         }
     }
 
+    /**
+     * Refuses an object of a class that JMC replaces, if a library made it. The program would use it
+     * as one of the replacement and fail with a {@code ClassCastException}, which only ends the thread.
+     *
+     * @param object the object, or {@code null}
+     * @param replacement JMC's class
+     * @param replaced the class that it replaces
+     * @param source where the object comes from
+     * @return the object
+     * @throws JmcUnsupportedFeatureException if the object is of the replaced class only and a check
+     *     is running
+     */
+    public static Object refuseUnlessReplacement(
+            Object object, Class<?> replacement, Class<?> replaced, String source) {
+        if (replaced.isInstance(object) && !replacement.isInstance(object)) {
+            refuse("a " + replaced.getName() + " that JMC did not make, from " + source);
+        }
+        return object;
+    }
+
     /** Whether the method that an object of the class runs is written in the program. */
     private static boolean isDeclaredByProgram(Class<?> type, String method, String descriptor) {
         if (declaredIn(type) != Origin.PROGRAM) {
