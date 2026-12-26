@@ -44,7 +44,13 @@ import java.util.concurrent.atomic.AtomicReference;
  *          "else": the handler leaves out process p2, which fails in the model: a wrong SAFE is possible.
  *          "more": the handler adds a process that fails and does not exist in the model: a wrong UNSAFE is possible.
  *          Expected for both UNKNOWN; "ordered" with the order of the threads that gives the wrong verdict without the
- *          marks ({@link LifecycleOrder}), "free" without control, five times.
+ *          marks ({@link LifecycleOrder}), "free" without control, five times. In "free" the interrupted wait can
+ *          also return normally: if process p1 and the scheduler are faster than main, the wait is over before main
+ *          begins it, and the JDK then does not look at the interrupt flag. No call has failed then, so the verdict is
+ *          that of the model: "more" SAFE, "else" UNSAFE, or UNKNOWN if the flag hits the second spawn.
+ *          "fails", "returns": the same with one of the two ends of that wait forced ({@link LifecycleWaitOrder}), so
+ *          that the verdict is known. In "fails"/"more" the scheduler thread has ended when main spawns again: that
+ *          call must be refused at once, since a wait in it would never end.
  *   other  A null role, a null body, a second start, each before a good process and before one that fails.
  *          Without the marks these give SAFE and UNSAFE in every order, since the failed call has no effect.
  *   clean  The same shapes without a failed call, and with an exception of the program's own: SAFE and UNSAFE.
@@ -72,6 +78,8 @@ final class MainCases {
     static List<LifecycleCase> all() {
         List<LifecycleCase> l = new ArrayList<>();
         l.addAll(interruptedMainOrdered());
+        l.addAll(interruptedMainFails());
+        l.addAll(interruptedMainReturns());
         l.addAll(interruptedMain());
         l.addAll(swallowedOnMain());
         l.addAll(cleanMain());
@@ -127,13 +135,21 @@ final class MainCases {
      * G1 in the order that comes. The reason is left open: besides TOOL it can be SCHEDULER. The wake-up of process 2
      * may come while init runs, when main has no future any more; that ends the scheduler thread, and a poll of the
      * caller before init returns reports it first. The first latch wins (R7), and the verdict is UNKNOWN either way.
+     *
+     * <p>Whether the call fails is a race too, so it is not required here ({@link #interruptedMainFails} forces
+     * it), but the verdict is judged by what happened: see {@link #judgeFree}.
      */
     static List<LifecycleCase> interruptedMain() {
         List<LifecycleCase> l = new ArrayList<>();
         for (boolean more : new boolean[] {false, true}) {
             for (int i = 1; i <= 5; i++) {
-                l.add(unknown(interruptedSpawnName(more) + "/free-" + i).observes("call-failed")
-                        .init(interruptedSpawn(null, more)));
+                LifecycleCase free = unknown(interruptedSpawnName(more) + "/free-" + i)
+                        .accepts(V.UNKNOWN, more ? V.SAFE : V.UNSAFE).init(interruptedSpawn(null, more));
+                l.add(free.driver(() -> {
+                    LifecycleCase.Result r = LifecycleAdapter.run(free);
+                    judgeFree(r.verdict(), more);
+                    return r;
+                }));
             }
         }
         // no call has failed when init returns; main's next wait, in JMC, is hit
@@ -145,6 +161,101 @@ final class MainCases {
                     }));
         }
         return l;
+    }
+
+    /**
+     * The first spawn of a free case has failed, and then only UNKNOWN is right, or returned. Then "more" makes no
+     * other call and must be SAFE; in "else" the flag can still hit the second spawn, so UNKNOWN is right besides
+     * UNSAFE.
+     */
+    private static void judgeFree(V verdict, boolean more) {
+        boolean failed = LifecycleObs.seen().contains("call-failed");
+        if (failed == LifecycleObs.seen().contains("call-returned")) {
+            obs(BAD + "first-spawn-neither-failed-nor-returned");
+        }
+        if (failed && verdict != V.UNKNOWN) {
+            obs(BAD + "verdict-" + verdict + "-after-a-failed-call");
+        }
+        if (!failed && more && verdict != V.SAFE) {
+            obs(BAD + "verdict-" + verdict + "-without-a-failed-call");
+        }
+    }
+
+    /** G1 with the wait of the first spawn failing in every run. */
+    static List<LifecycleCase> interruptedMainFails() {
+        LifecycleCase otherwise = unknown(interruptedSpawnName(false) + "/fails", "TOOL", "SCHEDULER")
+                .observes("process-2-held", "call-failed");
+        otherwise.driver(() -> {
+            LifecycleWaitOrder order = LifecycleWaitOrder.fails();
+            return LifecycleAdapter.run(otherwise.init(() -> failingSpawn(order)));
+        });
+        LifecycleCase more = unknown(interruptedSpawnName(true) + "/fails", "TOOL", "SCHEDULER")
+                .observes("process-2-held", "call-failed", "scheduler-ended", "second-call-refused");
+        more.driver(() -> {
+            LifecycleWaitOrder order = LifecycleWaitOrder.fails();
+            return LifecycleAdapter.run(more.init(() -> {
+                failingSpawn(order);
+                order.awaitSchedulerEnd();
+                try {
+                    proc("p2", MainCases::fails);
+                    obs(BAD + "second-call-returned");
+                } catch (RuntimeException e) {
+                    // the text tells this refusal from that of an event after a latched verdict
+                    if ("a call of the API failed before in the initialiser".equals(e.getMessage())) {
+                        obs("second-call-refused");
+                    }
+                    throw e;
+                }
+            }));
+        });
+        return List.of(otherwise, more);
+    }
+
+    private static void failingSpawn(LifecycleWaitOrder order) {
+        Thread.currentThread().interrupt();
+        try {
+            proc("p1", () -> { });
+            obs(BAD + "call-returned");
+        } catch (RuntimeException e) {
+            obs("call-failed");
+        }
+        order.release();
+    }
+
+    /** G1 with every wait of the initialiser over before it begins: no call fails, and the flag stays set. */
+    static List<LifecycleCase> interruptedMainReturns() {
+        LifecycleCase otherwise = unsafe(interruptedSpawnName(false) + "/returns", AssertionError.class)
+                .observes("main-held-until-resumed", "call-returned", "main-held-until-resumed", "call-returned");
+        otherwise.driver(() -> {
+            LifecycleWaitOrder order = LifecycleWaitOrder.returns();
+            return LifecycleAdapter.run(otherwise.init(() -> {
+                order.initBegins();
+                Thread.currentThread().interrupt();
+                returningSpawn("p1", () -> { });
+                returningSpawn("p2", MainCases::fails);
+                order.initReturns();
+            }));
+        });
+        LifecycleCase more = safe(interruptedSpawnName(true) + "/returns")
+                .observes("main-held-until-resumed", "call-returned");
+        more.driver(() -> {
+            LifecycleWaitOrder order = LifecycleWaitOrder.returns();
+            return LifecycleAdapter.run(more.init(() -> {
+                order.initBegins();
+                Thread.currentThread().interrupt();
+                returningSpawn("p1", () -> { });
+                order.initReturns();
+            }));
+        });
+        return List.of(otherwise, more);
+    }
+
+    private static void returningSpawn(String role, Code body) {
+        proc(role, body);
+        obs("call-returned");
+        if (!Thread.currentThread().isInterrupted()) {
+            obs(BAD + "interrupt-flag-lost");
+        }
     }
 
     private static Runnable interruptedSpawn(LifecycleOrder order, boolean more) {
@@ -166,6 +277,7 @@ final class MainCases {
                 }
                 return;
             }
+            obs("call-returned");
             if (!more) {
                 proc("p2", MainCases::fails);
             }

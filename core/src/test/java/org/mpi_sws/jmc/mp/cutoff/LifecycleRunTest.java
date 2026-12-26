@@ -129,6 +129,16 @@ class LifecycleRunTest {
     }
 
     @Test
+    void initialiser_interruptedMain_callFails() throws Exception {
+        LifecycleJvm.expect(MainCases.interruptedMainFails());
+    }
+
+    @Test
+    void initialiser_interruptedMain_callReturns() throws Exception {
+        LifecycleJvm.expect(MainCases.interruptedMainReturns());
+    }
+
+    @Test
     void initialiser_interruptedMain() throws Exception {
         LifecycleJvm.expect(MainCases.interruptedMain());
     }
