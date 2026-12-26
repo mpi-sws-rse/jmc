@@ -82,7 +82,7 @@ public class JmtRefusalProgram {
 
     /**
      * A thread other than the main thread attempts a lock with a time and unlocks in a {@code
-     * finally} block, whether it holds the lock or not.
+     * finally} block, whether it holds the lock or not. It catches what the attempt throws.
      */
     public void timedLockAttemptThenUnlockInAnotherThread() {
         ReentrantLock lock = new ReentrantLock();
@@ -92,7 +92,7 @@ public class JmtRefusalProgram {
                             try {
                                 lock.tryLock(1, TimeUnit.SECONDS);
                             } catch (Exception e) {
-                                v = 3;
+                                // No access here: the task has to reach the unlock.
                             } finally {
                                 lock.unlock();
                             }

@@ -93,10 +93,18 @@ import java.util.function.UnaryOperator;
  * is never unlocked, waits without end.
  * Every event the strategy has no case for is rejected with {@link
  * JmcUnsupportedEventException}: {@code tryLock} with a timeout, futures, executors, message
- * passing and parking among them, and also the join of a thread that is not
- * started. The check then ends with an error that names the event, in whichever thread it
- * occurred, unless an earlier run has shown a failure of the program, which is reported
- * instead. An element of an array is a
+ * passing and parking among them, and also the join of a thread that is not started. The
+ * check then ends with an error, in whichever thread the event occurred. Where the strategy
+ * makes the report, the error names the event, unless an earlier run has shown a failure of
+ * the program, which is reported instead. The checker makes the report itself, with the
+ * exception it sees, if the exception of the refusal leaves the main thread, or if the main
+ * thread catches it and ends with another exception that is no assertion failure.
+ *
+ * <p>An assertion failure in a thread other than the main thread is not reported by the
+ * strategy: the thread ends, and the strategy is told only that it ended so. Unless the
+ * checker reports such a failure, the check passes.
+ *
+ * <p>An element of an array is a
  * non-volatile location, for accesses in instrumented code; an array that was written in an
  * earlier run keeps those values. Every started thread has to be joined before the test method
  * returns. A pinned read of a field of reference type can only take the object written in
@@ -312,8 +320,9 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
      * through code of the program on its way out: the exit of a synchronized block, a {@code
      * finally} block. That code is not code of the execution, so its events and its assertion
      * failures, of whichever task, are not events and failures of the execution. They are
-     * ignored, and a task that asks to go on is stopped again. One effect is kept: a write of a static field has
-     * happened in memory, and later runs must know that the field has been written.
+     * ignored, and a task that asks to go on is stopped again. One effect is kept: a write of a
+     * static field has happened in memory, and later runs must know that the field has been
+     * written.
      */
     private boolean over;
 
@@ -713,7 +722,7 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
      */
     private Boolean failureOfCompleteRun(Throwable failure) {
         if (over) {
-            // The strategy ended the run, and the stopped main task passed through code of the
+            // The strategy ended the run, and the stopped task passed through code of the
             // program on its way out (a finally block, for example). A failure from there is
             // not a failure of the execution: it is dropped. What the strategy has to report
             // for this run (a deadlock, an error of its own) it reports when the next
@@ -885,9 +894,10 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
                 }
                 break;
             case HALT_EVENT:
-                // A task that ends with an exception of the program says so before it
-                // finishes. Nothing is refused: the task goes on to its end, and what its
-                // exception means is not decided here.
+                // A task that ends with an error of the program that nothing in it catches (an
+                // assertion failure, for example) says so before it finishes. Nothing is
+                // refused: the task goes on to its end, and what the error means is not
+                // decided here.
                 break;
             default:
                 throw refusal(event.getType(), "the strategy jmt");
