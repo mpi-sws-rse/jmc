@@ -118,12 +118,13 @@ public class JmcThread extends Thread implements GenerationCarrier {
             this.createdBy = JmcRuntime.currentTask();
             JmcTaskName.made(jmcThreadId, createdBy, generation);
             super.setUncaughtExceptionHandler(this::handleInterrupt);
+            nameAfterTask();
         } else {
             this.jmcThreadId = null;
             this.createdBy = null;
             this.generation = NONE;
             if (r instanceof Thread) {
-                setName(((Thread) r).getName());
+                setName(isMainTask() ? "main" : ((Thread) r).getName());
             }
         }
         this.startedBy = createdBy;
@@ -140,6 +141,7 @@ public class JmcThread extends Thread implements GenerationCarrier {
         this.startedBy = createdBy;
         JmcTaskName.made(jmcThreadId, createdBy, generation);
         super.setUncaughtExceptionHandler(this::handleInterrupt);
+        nameAfterTask();
         LOGGER = LogManager.getLogger(JmcThread.class.getName() + " Task=" + jmcThreadId);
     }
 
@@ -154,6 +156,33 @@ public class JmcThread extends Thread implements GenerationCarrier {
         this.startedBy = createdBy;
         JmcTaskName.made(jmcThreadId, createdBy, generation);
         super.setUncaughtExceptionHandler(this::handleInterrupt);
+        nameAfterTask();
+    }
+
+    /**
+     * Names an unnamed thread after its task. The JDK's own numbers go on from one execution to the
+     * next, so that a program which uses such a name would not repeat itself.
+     *
+     * <p>The main thread is task 1, so the first unnamed thread is {@code Thread-2}, where a JVM that
+     * starts the program alone gives {@code Thread-0}.
+     */
+    private void nameAfterTask() {
+        setName("Thread-" + jmcThreadId);
+    }
+
+    /**
+     * Whether the calling thread, which is not a JmcThread, runs the main task of a check. The JVM's
+     * thread can have any name then, such as that of the build tool's worker.
+     */
+    private static boolean isMainTask() {
+        if (Generation.isLeftover()) {
+            return false;
+        }
+        try {
+            return JmcRuntime.currentTask() == 1L;
+        } catch (HaltExecutionException | NullPointerException e) {
+            return false; // no check is running
+        }
     }
 
     /**
