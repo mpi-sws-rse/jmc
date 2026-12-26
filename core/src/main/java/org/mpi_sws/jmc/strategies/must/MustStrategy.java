@@ -1,6 +1,7 @@
 package org.mpi_sws.jmc.strategies.must;
 
 import org.mpi_sws.jmc.strategies.ExecutionReportingStrategy;
+import org.mpi_sws.jmc.strategies.StaticFields;
 import org.mpi_sws.jmc.strategies.mp.MpFailureKind;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -1294,17 +1295,23 @@ public class MustStrategy extends TrackActiveTasksStrategy
 
     /**
      * The ownership check on one field access: the first process to access an object owns it for the iteration;
-     * an access by another process is refused. The instrumentation omits reads of final fields only within the
+     * an access by another process is refused. The static fields that a class declares have
+     * one owner, whichever subclass an access names. The instrumentation omits reads of final fields only within the
      * class that declares them; a final field of another class read directly is checked like any field (finality is
-     * not looked up here, which would mean loading classes from the checker).
+     * not looked up here).
      *
      * @param event the read or write event
      * @param task the accessing process's stable id
      */
     private void checkOwnership(JmcRuntimeEvent event, long task) {
         Object instance = optParam(event, "instance");
-        String owner = String.valueOf(optParam(event, "owner")).replace('/', '.');
-        String field = owner + "." + optParam(event, "name");
+        String name = String.valueOf(optParam(event, "name"));
+        String owner = String.valueOf(optParam(event, "owner"));
+        if (instance == null) {
+            owner = StaticFields.declaringClass(owner, name, String.valueOf(optParam(event, "descriptor")));
+        }
+        owner = owner.replace('/', '.');
+        String field = owner + "." + name;
         Long first = instance == null ? ownerOfClass.putIfAbsent(owner, task)
                 : ownerOfObject.putIfAbsent(instance, task);
         if (first == null || first == task) {
