@@ -575,6 +575,8 @@ public class Algo {
         // Check if we are guiding the execution and construct the task schedule accordingly!
         if (iteration == 0) {
             LOGGER.debug("Initializing iteration");
+            // The checker has emptied the solver, which all checks of the JVM share.
+            SolverUtil.useSolver(solver);
             return;
         }
 

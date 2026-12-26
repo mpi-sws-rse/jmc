@@ -7,18 +7,25 @@ import org.sosy_lab.java_smt.api.BooleanFormulaManager;
 import org.sosy_lab.java_smt.api.IntegerFormulaManager;
 
 /**
- * Static access to the process-wide symbolic solver and its JavaSMT managers/variables.
+ * Static access to the current symbolic solver and its JavaSMT managers/variables.
  *
- * <p>The solver is a singleton (see {@link SymbolicSolverSingletonFactory}); the symbolic API and
- * the formula builders reach it through these helpers rather than threading a solver reference
- * everywhere. All accessors fail fast if the solver has not been created yet.
+ * <p>There is one solver per backend in the process (see {@link SymbolicSolverSingletonFactory}).
+ * The current one is that of the check that started last; there is none if that check has no solver.
+ * The symbolic API and the formula builders reach it through these helpers rather than threading a
+ * solver reference everywhere. The helpers for managers and variables fail if there is no current
+ * solver.
+ *
+ * <p>Symbolic variables, formulas and formula builders belong to the check that created them: a
+ * check starts with an empty solver, which does not know those of an earlier check. Two checks at
+ * the same time in one JVM are not supported.
  */
 public class SolverUtil {
     private SolverUtil() {
     }
 
     /**
-     * Creates (or returns the existing) singleton symbolic solver of the given type.
+     * Creates (or returns the existing) symbolic solver of the given type. It does not become
+     * the current solver: see {@link #useSolver}.
      *
      * @param solverType the SMT backend to use.
      * @return the symbolic solver.
@@ -28,7 +35,8 @@ public class SolverUtil {
     }
 
     /**
-     * Creates (or returns the existing) singleton incremental solver of the given type.
+     * Creates (or returns the existing) incremental solver of the given type. It does not become
+     * the current solver: see {@link #useSolver}.
      *
      * @param solverType the SMT backend to use.
      * @return the incremental solver.
@@ -38,7 +46,24 @@ public class SolverUtil {
     }
 
     /**
-     * Returns the current symbolic solver, or {@code null} if none has been created.
+     * Starts a check: empties all solvers created so far, and leaves no current one. The checker
+     * calls this at the start of every check and replay.
+     */
+    public static void startCheck() {
+        SymbolicSolverSingletonFactory.startCheck();
+    }
+
+    /**
+     * Makes the given solver the current one.
+     *
+     * @param solver the solver of the running check, or {@code null} if it has none.
+     */
+    public static void useSolver(IncrementalSolver solver) {
+        SymbolicSolverSingletonFactory.useSolver(solver);
+    }
+
+    /**
+     * Returns the current solver, or {@code null} if there is none.
      *
      * @return the symbolic solver, or {@code null}.
      */
@@ -47,7 +72,7 @@ public class SolverUtil {
     }
 
     /**
-     * Returns the current incremental solver, or {@code null} if none has been created.
+     * Returns the current incremental solver, or {@code null} if there is none.
      *
      * @return the incremental solver, or {@code null}.
      */
@@ -59,12 +84,13 @@ public class SolverUtil {
      * Returns the JavaSMT boolean formula manager of the current solver.
      *
      * @return the boolean formula manager.
-     * @throws IllegalStateException if no solver has been created.
+     * @throws IllegalStateException if there is no current solver.
      */
     public static BooleanFormulaManager getBmgr() {
         SymbolicSolver solver = getSolver();
         if (solver == null) {
-            throw new IllegalStateException("SymbolicSolver has not been initialized. Please create a SymbolicSolver" +
+            throw new IllegalStateException("There is no current symbolic solver. Configure"
+                    + " the trust strategy with a solver" +
                     " before accessing the BooleanFormulaManager.");
         }
         return solver.getBmgr();
@@ -74,12 +100,13 @@ public class SolverUtil {
      * Returns the JavaSMT integer formula manager of the current solver.
      *
      * @return the integer formula manager.
-     * @throws IllegalStateException if no solver has been created.
+     * @throws IllegalStateException if there is no current solver.
      */
     public static IntegerFormulaManager getImgr() {
         SymbolicSolver solver = getSolver();
         if (solver == null) {
-            throw new IllegalStateException("SymbolicSolver has not been initialized. Please create a SymbolicSolver" +
+            throw new IllegalStateException("There is no current symbolic solver. Configure"
+                    + " the trust strategy with a solver" +
                     " before accessing the IntegerFormulaManager.");
         }
         return solver.getImgr();
@@ -90,12 +117,13 @@ public class SolverUtil {
      *
      * @param name the variable name.
      * @return the symbolic boolean variable.
-     * @throws IllegalStateException if no solver has been created.
+     * @throws IllegalStateException if there is no current solver.
      */
     public static SymBoolVariable getSymBoolVariable(String name) {
         SymbolicSolver solver = getSolver();
         if (solver == null) {
-            throw new IllegalStateException("SymbolicSolver has not been initialized. Please create a SymbolicSolver" +
+            throw new IllegalStateException("There is no current symbolic solver. Configure"
+                    + " the trust strategy with a solver" +
                     " before accessing symbolic variables.");
         }
         return solver.getSymBoolVariable(name);
@@ -106,12 +134,13 @@ public class SolverUtil {
      *
      * @param name the variable name.
      * @return the symbolic integer variable.
-     * @throws IllegalStateException if no solver has been created.
+     * @throws IllegalStateException if there is no current solver.
      */
     public static SymIntVariable getSymIntVariable(String name) {
         SymbolicSolver solver = getSolver();
         if (solver == null) {
-            throw new IllegalStateException("SymbolicSolver has not been initialized. Please create a SymbolicSolver" +
+            throw new IllegalStateException("There is no current symbolic solver. Configure"
+                    + " the trust strategy with a solver" +
                     " before accessing symbolic variables.");
         }
         return solver.getSymIntVariable(name);
@@ -122,12 +151,13 @@ public class SolverUtil {
      *
      * @param name the variable name.
      * @return the concrete integer value.
-     * @throws IllegalStateException if no solver has been created.
+     * @throws IllegalStateException if there is no current solver.
      */
     public static int getSymIntVarValue(String name) {
         SymbolicSolver solver = getSolver();
         if (solver == null) {
-            throw new IllegalStateException("SymbolicSolver has not been initialized. Please create a SymbolicSolver" +
+            throw new IllegalStateException("There is no current symbolic solver. Configure"
+                    + " the trust strategy with a solver" +
                     " before accessing symbolic variable values.");
         }
         return solver.getSymIntVarValue(name);
@@ -138,12 +168,13 @@ public class SolverUtil {
      *
      * @param name the variable name.
      * @return the concrete boolean value.
-     * @throws IllegalStateException if no solver has been created.
+     * @throws IllegalStateException if there is no current solver.
      */
     public static boolean getSymBoolVarValue(String name) {
         SymbolicSolver solver = getSolver();
         if (solver == null) {
-            throw new IllegalStateException("SymbolicSolver has not been initialized. Please create a SymbolicSolver" +
+            throw new IllegalStateException("There is no current symbolic solver. Configure"
+                    + " the trust strategy with a solver" +
                     " before accessing symbolic variable values.");
         }
         return solver.getSymBoolVarValue(name);
