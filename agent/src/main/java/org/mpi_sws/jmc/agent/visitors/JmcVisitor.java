@@ -1,10 +1,13 @@
 package org.mpi_sws.jmc.agent.visitors;
 
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 import org.mpi_sws.jmc.agent.InstrumentationLevel;
 import org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassVisitor;
 import org.objectweb.asm.ClassWriter;
+import org.objectweb.asm.MethodTooLargeException;
 
 import java.util.function.Function;
 import java.util.function.Predicate;
@@ -21,6 +24,8 @@ import java.util.function.Predicate;
  * of chained {@link org.objectweb.asm.ClassVisitor}s that performs the transformation.
  */
 public class JmcVisitor {
+    private static final Logger LOGGER = LogManager.getLogger(JmcVisitor.class);
+
 
     /**
      * Applies the pipeline using {@link InstrumentationLevel#FULL} instrumentation.
@@ -152,6 +157,25 @@ public class JmcVisitor {
 
 
         // Phase 3: the main transformation chain (outermost visitor listed first).
+        try {
+            return instrument(classFileBuffer, level, readValues, hierarchy, syncScanData, true);
+        } catch (MethodTooLargeException e) {
+            LOGGER.warn(
+                    "The method {}.{} is too large for the checks of stores in arrays",
+                    e.getClassName(),
+                    e.getMethodName());
+            return instrument(classFileBuffer, level, readValues, hierarchy, syncScanData, false);
+        }
+    }
+
+    /** The main part of the pipeline; without {@code refusesStores} it adds less code. */
+    private static byte[] instrument(
+            byte[] classFileBuffer,
+            InstrumentationLevel level,
+            boolean readValues,
+            ClassHierarchy hierarchy,
+            JmcSyncScanData syncScanData,
+            boolean refusesStores) {
         ClassReader cr = new ClassReader(classFileBuffer);
         ClassWriter cw = new HierarchyClassWriter(hierarchy);
 
@@ -169,7 +193,7 @@ public class JmcVisitor {
         innermost = new JmcUnmodelledVisitor(innermost);
 
         JmcLambdaVisitor lambdas = new JmcLambdaVisitor(hierarchy);
-        JmcLibraryMethodVisitor library = new JmcLibraryMethodVisitor(hierarchy);
+        JmcLibraryMethodVisitor library = new JmcLibraryMethodVisitor(hierarchy, refusesStores);
         ClassVisitor replacing =
                 library.before(
                         lambdas.before(

@@ -1,7 +1,9 @@
 package org.mpi_sws.jmc.uninstrumented;
 
+import java.util.List;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Consumer;
 
 /** A library outside the packages that the agent instruments: its methods keep the JDK's types. */
@@ -91,6 +93,21 @@ public final class Library {
         public static int valueOf(AtomicInteger i) {
             return i.get();
         }
+    }
+
+    /** An array of the JDK's own class, with a null. */
+    public static Object plainThreads() {
+        return new Thread[1];
+    }
+
+    /** Stores with the instruction of the JVM. */
+    public static void store(Object[] array, Object value) {
+        array[0] = value;
+    }
+
+    /** A lock and an atomic of the JDK's own classes. */
+    public static List<Object> plainOthers() {
+        return List.of(new ReentrantLock(), new AtomicInteger());
     }
 
     /** A thread of the JDK's own class. */

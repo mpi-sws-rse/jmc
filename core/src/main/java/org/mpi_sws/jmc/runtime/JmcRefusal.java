@@ -3,7 +3,16 @@ package org.mpi_sws.jmc.runtime;
 import org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException;
 
 import java.lang.invoke.MethodType;
+import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.atomic.AtomicReferenceArray;
+import java.util.concurrent.atomic.AtomicStampedReference;
+import java.util.concurrent.locks.ReentrantLock;
 
 /**
  * Ends a check whose program reaches a call that JMC does not model.
@@ -114,10 +123,106 @@ public final class JmcRefusal {
     public static Object refuseUnlessReplacement(
             Object object, Class<?> replacement, Class<?> replaced, String source) {
         if (replaced.isInstance(object) && !replacement.isInstance(object)) {
-            refuse("a " + replaced.getName() + " that JMC did not make, from " + source);
+            refuse("a " + replaced.getTypeName() + " that JMC did not make, from " + source);
         }
         return object;
     }
+
+    /** The classes of the JDK that JMC replaces and whose objects a library can make. */
+    private static final List<Class<?>> REPLACED =
+            List.of(
+                    Thread.class,
+                    ReentrantLock.class,
+                    AtomicBoolean.class,
+                    AtomicInteger.class,
+                    AtomicLong.class,
+                    AtomicReference.class,
+                    AtomicReferenceArray.class,
+                    AtomicStampedReference.class,
+                    ExecutorService.class,
+                    Future.class);
+
+    /**
+     * Refuses a store of an object that JMC did not make in an array of the replacement. The
+     * exception of the JVM would only end the thread.
+     *
+     * @param e the exception of the store
+     * @param source where the program made the store or the call that made it
+     * @return {@code e}, if the program would get it without JMC too, or if no check is running
+     * @throws JmcUnsupportedFeatureException if JMC is the reason for the exception
+     */
+    public static ArrayStoreException refuseStore(ArrayStoreException e, String source) {
+        String message = e.getMessage();
+        if (message == null) {
+            // Compiled code that has thrown often throws an exception without a message.
+            refuse("an ArrayStoreException without a message in " + source);
+            return e;
+        }
+        String object = foreignObjectOf(message);
+        if (object != null) {
+            refuse(object + " that JMC did not make, stored in an array in " + source);
+        }
+        return e;
+    }
+
+    /**
+     * The JVM's message is the class of the object, or, for a copy of an array, a sentence that ends
+     * with the class of the elements of the target. The sentence does not name the object, so a copy
+     * into an array of a replacement is always refused, also if Java throws there too.
+     */
+    private static String foreignObjectOf(String message) {
+        String last = message.substring(message.lastIndexOf(' ') + 1);
+        if (!last.equals(message)) {
+            // An array in the target is named as by Class.getName: [Lpackage.Name; or [I
+            int dimensions = last.lastIndexOf('[') + 1;
+            if (dimensions > 0 && !last.endsWith(";")) {
+                return null;
+            }
+            String element =
+                    dimensions == 0 ? last : last.substring(dimensions + 1, last.length() - 1);
+            for (Class<?> replaced : REPLACED) {
+                if (element.equals(REPLACEMENTS + replaced.getSimpleName())) {
+                    return "a " + replaced.getName() + "[]".repeat(dimensions);
+                }
+            }
+            return null;
+        }
+        Class<?> stored = classOf(message);
+        if (stored == null) {
+            return "an object of the unknown class " + message;
+        }
+        String dimensions = "";
+        for (; stored.isArray(); stored = stored.getComponentType()) {
+            dimensions += "[]";
+        }
+        for (Class<?> c = stored; c != null; c = c.getSuperclass()) {
+            if (c.getName().startsWith(REPLACEMENTS)) {
+                return null;
+            }
+        }
+        for (Class<?> replaced : REPLACED) {
+            if (replaced.isAssignableFrom(stored)) {
+                return "a " + replaced.getName() + dimensions;
+            }
+        }
+        return null;
+    }
+
+    private static Class<?> classOf(String name) {
+        ClassLoader[] loaders = {
+            Thread.currentThread().getContextClassLoader(), ClassLoader.getSystemClassLoader()
+        };
+        for (ClassLoader loader : loaders) {
+            try {
+                return Class.forName(name, false, loader);
+            } catch (ClassNotFoundException | LinkageError ignored) {
+                // the next one
+            }
+        }
+        return null;
+    }
+
+    private static final String REPLACEMENTS = "org.mpi_sws.jmc.api.util.concurrent.Jmc";
 
     /** Whether the method that an object of the class runs is written in the program. */
     private static boolean isDeclaredByProgram(Class<?> type, String method, String descriptor) {
