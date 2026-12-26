@@ -2,8 +2,6 @@ package org.mpi_sws.jmc.api.symbolic.bool;
 
 import org.sosy_lab.java_smt.api.BooleanFormula;
 
-import java.util.Random;
-
 /**
  * Class representing a symbolic boolean variable with an associated formula and value.
  */
@@ -21,14 +19,13 @@ public class SymBoolVariable {
 
     /**
      * Constructor to initialize the symbolic boolean variable with a formula.
-     * The value is randomly assigned as true or false.
      *
      * @param var the BooleanFormula representing the symbolic variable
+     * @param value the first concrete value
      */
-    public SymBoolVariable(BooleanFormula var) {
+    public SymBoolVariable(BooleanFormula var, boolean value) {
         this.var = var;
-        Random random = new Random();
-        this.value = random.nextBoolean();
+        this.value = value;
     }
 
     /**
@@ -73,8 +70,6 @@ public class SymBoolVariable {
      * @return a new instance of SymBoolVariable with the same formula and value
      */
     public SymBoolVariable clone() {
-        SymBoolVariable copy = new SymBoolVariable(this.var);
-        copy.setValue(this.value);
-        return copy;
+        return new SymBoolVariable(this.var, this.value);
     }
 }

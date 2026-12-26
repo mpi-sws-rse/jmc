@@ -111,10 +111,10 @@ public class WorkerFailureEndsCheckProgram {
         workerThrows(new ReadingError(this));
     }
 
-    /** The worker calls {@link AtomicInteger#getAndUpdate}. */
-    public void workerCallsGetAndUpdate() {
+    /** The worker calls {@link AtomicInteger#lazySet}. */
+    public void workerCallsLazySet() {
         AtomicInteger n = new AtomicInteger();
-        runWorker(() -> n.getAndUpdate(v -> v + 1), true);
+        runWorker(() -> n.lazySet(1), true);
     }
 
     /**

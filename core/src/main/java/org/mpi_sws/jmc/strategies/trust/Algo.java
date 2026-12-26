@@ -74,10 +74,14 @@ public class Algo {
      */
     private final IncrementalSolver solver;
 
+    /** The seed of the first concrete values of symbolic variables. */
+    private final long seed;
+
     /**
      * Creates a Trust algorithm instance with the concolic extension and tree logger disabled.
      */
     public Algo() {
+        this.seed = 0L;
         this.guidingTaskSchedule = null;
         this.isGuiding = false;
         this.executionGraph = new ExecutionGraph();
@@ -98,8 +102,10 @@ public class Algo {
      * @param hasTreeLogger whether to record the exploration tree.
      * @param solverType the solver name (e.g. {@code "z3"}), or {@code "off"} to disable symbolic
      *     reasoning.
+     * @param seed the seed of the first concrete values of symbolic variables.
      */
-    public Algo(boolean hasTreeLogger, String solverType) {
+    public Algo(boolean hasTreeLogger, String solverType, long seed) {
+        this.seed = seed;
         this.guidingTaskSchedule = null;
         this.isGuiding = false;
         this.executionGraph = new ExecutionGraph();
@@ -358,6 +364,12 @@ public class Algo {
      */
     public void recordTaskSchedule(String filePath) throws JmcCheckerException {
         List<ExecutionGraphNode> order = executionGraph.checkConsistency();
+        // An execution ends when main finishes, and no event depends on that. The order can have
+        // the end of main before events of other tasks, which a replay would then not reach.
+        order.removeIf(
+                node ->
+                        Long.valueOf(0L).equals(node.getEvent().getTaskId())
+                                && EventUtils.isThreadFinish(node.getEvent()));
         Map<Long, Long> namesInRecord = new HashMap<>();
         long nextName = 2;
         for (ExecutionGraphNode node : order) {
@@ -371,6 +383,11 @@ public class Algo {
         for (SchedulingChoiceWrapper wrapper : ExecutionGraph.getTaskSchedule(order)) {
             SchedulingChoice<?> choice = wrapper.choice();
             Long task = choice.getTaskId();
+            if (choice.isSymbolic()) {
+                // A replay needs the result of the condition only, not the state of the solver.
+                boolean result = extractSolverResult(choice).result();
+                choice = SchedulingChoice.task(task, new PrimitiveValue(result));
+            }
             choices.add(
                     task == null
                             ? choice
@@ -577,6 +594,9 @@ public class Algo {
             LOGGER.debug("Initializing iteration");
             // The checker has emptied the solver, which all checks of the JVM share.
             SolverUtil.useSolver(solver);
+            if (solver != null) {
+                solver.seedStartingValues(seed);
+            }
             return;
         }
 
