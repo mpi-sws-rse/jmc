@@ -3,8 +3,6 @@ package org.mpi_sws.jmc.runtime;
 import java.util.HashMap;
 import java.util.Map;
 
-import static org.mpi_sws.jmc.api.JmcObject.handleToString;
-
 /**
  * Represents an event that occurs during the execution of an instrumented program.
  *
@@ -150,9 +148,8 @@ public class JmcRuntimeEvent {
     /**
      * Renders the parameter map into a human-readable string for {@link #toString()}.
      *
-     * <p>The {@code "instance"} parameter is rendered via {@code handleToString} so that
-     * instrumented object handles print meaningfully; all other values use their own
-     * {@code toString}.
+     * <p>Strings, numbers and the like are written as such, every other object as its class and its
+     * identity.
      *
      * @param params the parameter map to render (may be {@code null})
      * @return a comma-separated string of the parameter values, or an empty string if {@code null}
@@ -164,14 +161,24 @@ public class JmcRuntimeEvent {
             if (!sb.isEmpty()) {
                 sb.append(", ");
             }
-            Object o = entry.getValue();
-            if (entry.getKey().equals("instance")) {
-                sb.append(handleToString(o));
-            } else {
-                sb.append(o);
-            }
+            sb.append(textOf(entry.getValue()));
         }
         return sb.toString();
+    }
+
+    /**
+     * The text of a value for the log. No method of the program is called: a {@code toString()} or a {@code
+     * hashCode()} that accesses a field would report an event, whose text calls it again.
+     */
+    private static String textOf(Object o) {
+        if (o == null
+                || o instanceof String
+                || o instanceof Boolean
+                || o instanceof Character
+                || o instanceof Number && o.getClass().getClassLoader() == null) {
+            return String.valueOf(o);
+        }
+        return o.getClass().getName() + "@" + Integer.toHexString(System.identityHashCode(o));
     }
 
     /**
