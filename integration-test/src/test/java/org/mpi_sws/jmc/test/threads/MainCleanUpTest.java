@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Consumer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -141,13 +142,13 @@ class MainCleanUpTest {
         assertEquals("clean-up", e.getMessage());
     }
 
-    /** Throws what it is given on a write of a stopped task, up to a number of times. */
+    /** Throws what it is given on a write or an acquire by a stopped task, up to a number of times. */
     @JmcIgnoreInstrumentation
-    private static final class FailingAtWrites extends RandomSchedulingStrategy {
+    private static final class Failing extends RandomSchedulingStrategy {
         private final RuntimeException error;
         private int left;
 
-        private FailingAtWrites(String reportPath, RuntimeException error, int times) {
+        private Failing(String reportPath, RuntimeException error, int times) {
             super(1L, reportPath);
             this.error = error;
             this.left = times;
@@ -156,7 +157,9 @@ class MainCleanUpTest {
         @Override
         public void updateEvent(JmcRuntimeEvent event) {
             super.updateEvent(event);
-            if (event.getType() == JmcRuntimeEvent.Type.WRITE_EVENT
+            if ((event.getType() == JmcRuntimeEvent.Type.WRITE_EVENT
+                            || event.getType()
+                                    == JmcRuntimeEvent.Type.FAIR_BLOCKING_LOCK_ACQUIRE_EVENT)
                     && JmcRuntime.isTaskHalted()
                     && left > 0) {
                 left--;
@@ -166,18 +169,18 @@ class MainCleanUpTest {
     }
 
     /**
-     * Checks a program with a clean-up of a stopped main under a strategy that throws on its writes.
+     * Checks a program with a clean-up of a stopped main under a strategy that throws in it.
      *
-     * @param times on how many of the writes the strategy throws
+     * @param times how often the strategy throws
      * @return how often the program has run
      */
-    private static int runsWithCleanUp(RuntimeException ofStrategy, int times, Runnable cleanUp)
+    private static int runsWithCleanUp(RuntimeException ofStrategy, int times, Consumer<ReentrantLock> cleanUp)
             throws Exception {
         int[] runs = {0};
         new JmcModelChecker(
                         new JmcCheckerConfiguration.Builder()
                                 .strategyConstructor(
-                                        c -> new FailingAtWrites(c.getReportPath(), ofStrategy, times))
+                                        c -> new Failing(c.getReportPath(), ofStrategy, times))
                                 .numIterations(ITERATIONS)
                                 .reportPath("build/test-results/main-clean-up")
                                 .build())
@@ -186,10 +189,11 @@ class MainCleanUpTest {
                                 "clean-up",
                                 () -> {
                                     runs[0]++;
+                                    ReentrantLock lock = new ReentrantLock();
                                     try {
                                         JmcAssume.assume(false);
                                     } finally {
-                                        cleanUp.run();
+                                        cleanUp.accept(lock);
                                     }
                                 }));
         return runs[0];
@@ -215,29 +219,28 @@ class MainCleanUpTest {
         }
     }
 
-    private static void writeUnderALock() {
-        ReentrantLock lock = new ReentrantLock();
+    /** The strategy throws on the acquire, so the lock is not held at its release. */
+    private static void lockAndUnlock(ReentrantLock lock) {
         try {
             lock.lock();
-            write();
         } finally {
             lock.unlock();
         }
     }
 
-    private static Runnable cleanUp(String name) {
+    private static Consumer<ReentrantLock> cleanUp(String name) {
         return switch (name) {
-            case "write" -> MainCleanUpTest::write;
-            case "writeAndThrow" -> MainCleanUpTest::writeAndThrow;
-            case "writeAndCatch" -> MainCleanUpTest::writeAndCatch;
-            case "writeUnderALock" -> MainCleanUpTest::writeUnderALock;
+            case "write" -> lock -> write();
+            case "writeAndThrow" -> lock -> writeAndThrow();
+            case "writeAndCatch" -> lock -> writeAndCatch();
+            case "lockAndUnlock" -> MainCleanUpTest::lockAndUnlock;
             default -> throw new IllegalArgumentException(name);
         };
     }
 
     /** An execution that the strategy gives up during the clean-up is run again and not counted. */
     @ParameterizedTest
-    @ValueSource(strings = {"write", "writeAndThrow", "writeAndCatch", "writeUnderALock"})
+    @ValueSource(strings = {"write", "writeAndThrow", "writeAndCatch", "lockAndUnlock"})
     void aReexecutionAskedForInTheCleanUpIsNotCounted(String cleanUp) throws Exception {
         assertEquals(
                 ITERATIONS + 3,
@@ -246,7 +249,7 @@ class MainCleanUpTest {
 
     /** A defect of the strategy is not hidden by the stop of main, also if the program catches it. */
     @ParameterizedTest
-    @ValueSource(strings = {"write", "writeAndThrow", "writeAndCatch", "writeUnderALock"})
+    @ValueSource(strings = {"write", "writeAndThrow", "writeAndCatch", "lockAndUnlock"})
     void anErrorOfTheStrategyInTheCleanUpFailsTheCheck(String cleanUp) {
         JmcCheckerException e =
                 assertThrows(

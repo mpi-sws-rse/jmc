@@ -388,9 +388,10 @@ public class JmcRuntime {
     /**
      * Notes that an operation of the calling thread ends by a throwable that Java does not have there. A
      * stop of the task stays the reason: what ends an operation of its clean-up is only a consequence. Two
-     * things that happen in the clean-up take its place, the first of them for good, also if the program
-     * catches it: a request to run the execution again, and an exception of the strategy on an event or in
-     * a scheduling step that is no refusal of an operation, which would otherwise be lost.
+     * things that happen in the clean-up take its place, and the first of them stays, also if the program
+     * catches it: a request to run the execution again, and an exception of the strategy on an event that
+     * is no refusal of an operation. The check fails with that exception only if it is main's and main ends
+     * by a throwable; on another task, or if main ends in a deadlock, it is lost.
      */
     public static void noteCutShort(Throwable reason) {
         noteCutShort(reason, false);
@@ -435,13 +436,13 @@ public class JmcRuntime {
         }
         return !(cause instanceof JmcUnsupportedEventException
                 || cause instanceof JmcUnsupportedFeatureException
-                || cause instanceof HaltTaskException
+                || cause != null && cause.getClass() == HaltTaskException.class
                 || cause != null && isReexecution(cause));
     }
 
     private static HaltExecutionException stopped(HaltExecutionException reason) {
         noteStop();
-        noteCutShort(reason, true);
+        noteCutShort(reason);
         return reason;
     }
 
