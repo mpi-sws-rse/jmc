@@ -542,7 +542,7 @@ When using the agent directly (without the plugin):
 
 ### Scala Library
 
-The classes of the Scala library (`scala.*`) are instrumented together with the program, so `instrumentingPackage` does not have to name them. `excludedPackages` can leave them out, and `scalaLibrary = false` (agent option `scalaLibrary=false`) turns this off. The agent logs the setting when a program uses the library.
+The classes of the Scala library (`scala.*`) are instrumented together with the program, except a few that JMC leaves out so that the global pool works outside a check. `instrumentingPackage` does not have to name them. `excludedPackages` can leave them out, and `scalaLibrary = false` (agent option `scalaLibrary=false`) turns this off. The agent logs the setting when a program uses the library.
 
 If your own package is in `scala`, for example `scala.concurrent.mytest`, and you turn the library off, `instrumentingPackage` has to name that package. A prefix that is longer than `scala.` is then instrumented, also if it covers classes of the library; `scala` and `scala.` alone do not turn the library on. As a plain prefix, `scala` still covers other packages, such as `scalax` and `scalatest`. Without such a prefix no class of that package is instrumented.
 
@@ -554,7 +554,7 @@ With every setting a check ends with "not supported" if the program uses
 - `Await.result` or `Await.ready` on a future that is not completed yet. With the default setting, `Await` on a completed future works, and with a time limit of zero or less it throws `TimeoutException` as usual;
 - `SyncVar.get` or `take` with a time limit above zero, if the variable is empty;
 - `scala.ref.ReferenceQueue.remove`, with or without a time limit; `poll` works;
-- `scala.sys.process` with a pipe between processes, `lazyLines` or `lineStream`.
+- `scala.sys.process`: the start of a process, which always makes a thread too, and a wait for a process or its threads that were made before the check.
 
 With the default setting a check also ends with "not supported" if the program uses
 
@@ -564,8 +564,7 @@ With the default setting a check also ends with "not supported" if the program u
 If the library is not instrumented, a check also refuses
 
 - every `Await.result` and `Await.ready`, also on a completed future, and also if `excludedPackages` leaves out only `scala.concurrent.impl`, and a wait for an unfinished future without `Await`;
-- the methods that wait: `SyncVar.get`, `take` and `put`, `Channel.read`, `SyncChannel.read` and `write`;
-- `scala.sys.process`, if it makes a thread or waits for one.
+- the methods that wait: `SyncVar.get`, `take` and `put`, `Channel.read`, `SyncChannel.read` and `write`.
 
 If the library is not instrumented, a check does not see, and does not report,
 
@@ -578,7 +577,7 @@ A shutdown hook (`scala.sys.addShutdownHook`, `scala.sys.ShutdownHookThread`) is
 
 An instrumented library adds events to each execution, and the strategy `random` then finds a race less often if the threads start far apart. For a program that uses much of the library, use `pct`. `trust` can end without a result if a class of the library is first used after a thread was started.
 
-The refusals are written for Scala 2.13; Scala 2.11 and 2.12 build these classes differently, and some refusals can be missing there.
+The refusals are written for Scala 2.13; Scala 2.11 and 2.12 build these classes differently, and some refusals can be missing there. Scala 3 has not been looked at.
 
 ## Documentation
 

@@ -1,6 +1,7 @@
 package org.mpi_sws.jmc.agent;
 
 import java.util.List;
+import java.util.Set;
 
 /**
  * Decides which classes the JMC agent should instrument.
@@ -20,23 +21,28 @@ public class JmcMatcher {
     /** The prefix of the classes of the Scala library. */
     private static final String SCALA = "scala.";
 
+    private static final String SCALA_THREAD_FACTORY =
+            "scala.concurrent.impl.ExecutionContextImpl$DefaultThreadFactory";
+
     /**
-     * The start of the names of the classes of the Scala library that are never instrumented. The
-     * factory of the global pool uses the pool's own threads as {@code Thread}, which an instrumented
-     * class cannot do; in a check the pool is refused, and outside of one it has to work. {@code
-     * BlockContext$} has to see the real current thread, so that the pool makes up for a thread that
-     * waits; its only state is one value per thread.
+     * The classes of the Scala library that are never instrumented, so that the global pool works
+     * outside a check; in a check it is refused. The factory of the pool, its threads and the handler
+     * of their exceptions, which {@code ExecutionContextImpl$} makes, use the pool's own threads as
+     * {@code Thread}, which an instrumented class cannot do. {@code BlockContext$} has to see the
+     * real current thread, so that the pool makes up for a thread that waits. None has state that the
+     * threads of a check share. The classes nested in the factory belong to it.
      */
-    private static final List<String> SCALA_AS_IT_IS =
-            List.of(
-                    "scala.concurrent.impl.ExecutionContextImpl$DefaultThreadFactory",
+    private static final Set<String> SCALA_AS_IT_IS =
+            Set.of(
+                    "scala.concurrent.impl.ExecutionContextImpl$",
+                    SCALA_THREAD_FACTORY,
                     "scala.concurrent.BlockContext$");
 
     /** Package prefixes to instrument; when empty, every non-filtered class matches. */
     private final List<String> matchingPackages;
     /** Package prefixes to exclude; a class whose name starts with any of these never matches. */
     private final List<String> excludedPackages;
-    /** Whether all classes in the package {@code scala} match. */
+    /** Whether all classes in the package {@code scala} match, except {@link #SCALA_AS_IT_IS}. */
     private final boolean scalaLibrary;
 
     /**
@@ -44,8 +50,9 @@ public class JmcMatcher {
      *
      * @param matchingPackages the list of packages to match
      * @param excludedPackages the list of packages to exclude
-     * @param scalaLibrary whether all classes in the package {@code scala} match; if not, only
-     *     those match for which {@code matchingPackages} has a prefix longer than {@code scala.}
+     * @param scalaLibrary whether all classes in the package {@code scala} match, except the few
+     *     that JMC leaves out so that the global pool works outside a check; if not, only those
+     *     match for which {@code matchingPackages} has a prefix longer than {@code scala.}
      */
     public JmcMatcher(
             List<String> matchingPackages, List<String> excludedPackages, boolean scalaLibrary) {
@@ -124,7 +131,8 @@ public class JmcMatcher {
             }
         }
         if (isOfScalaLibrary(typeName)) {
-            if (SCALA_AS_IT_IS.stream().anyMatch(typeName::startsWith)) {
+            if (SCALA_AS_IT_IS.contains(typeName)
+                    || typeName.startsWith(SCALA_THREAD_FACTORY + "$")) {
                 return false;
             }
             return scalaLibrary

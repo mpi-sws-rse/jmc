@@ -40,26 +40,28 @@ import java.util.stream.Stream;
  *   <li>the methods that give the default pools of the parallel collections;
  *   <li>the constructor of the Java future that {@code scala.jdk.FutureConverters} makes, and, for one
  *       made before the check, the methods that run on the common pool of the JDK or wait;
- *   <li>{@code remove} of {@code scala.ref.ReferenceQueue}, which waits for the garbage collector.
+ *   <li>{@code remove} of {@code scala.ref.ReferenceQueue}, which waits for the garbage collector;
+ *   <li>the start of a process by {@code scala.sys.process}, which always makes a thread too, and the
+ *       constructors of its threads; for a process made before the check, the calls that wait for it or
+ *       for its threads. The process can wait for a thread that JMC does not let run, so the check
+ *       could hang. The waits that only a thread of the process itself makes are left.
  * </ul>
  *
- * <p>These are refused only if the agent does not instrument the class, since JMC then sees neither
- * the thread nor the wait:
+ * <p>These are refused only if the agent does not instrument the class, since JMC then does not see the
+ * wait:
  *
  * <ul>
  *   <li>{@code Await.result} and {@code Await.ready}, also if one of the classes in which they wait is
  *       not instrumented;
  *   <li>the waits of a future, for a caller that does not use {@code Await}: the constructor of the
  *       latch on which an unfinished one waits, and the calls that park in {@code Future.never};
- *   <li>the methods of {@code SyncVar}, {@code Channel} and {@code SyncChannel} that wait;
- *   <li>the constructors of the threads of {@code scala.sys.process}, and, for an object made before
- *       the check, the calls that wait for such a thread. Those that only such a thread makes are left.
+ *   <li>the methods of {@code SyncVar}, {@code Channel} and {@code SyncChannel} that wait.
  * </ul>
  *
  * <p>Outside a check nothing is refused.
  *
  * <p>The names are those of Scala 2.13. Scala 2.11 and 2.12 build these classes differently, and there
- * some of the refusals can be missing.
+ * some of the refusals can be missing. Scala 3 has not been looked at.
  */
 public final class JmcScalaRefusalVisitor extends ClassVisitor {
 
@@ -99,13 +101,16 @@ public final class JmcScalaRefusalVisitor extends ClassVisitor {
 
     private static final String TAKE = "java/util/concurrent/LinkedBlockingQueue.take";
 
+    private static final String WAIT_FOR = "java/lang/Process.waitFor";
+
     private static final String JOIN = "java/lang/Thread.join";
 
     private static final String PARK = "java/util/concurrent/locks/LockSupport.park";
 
     /**
      * What is always refused, by the internal name of the class and the name of the method. Of an
-     * object, such as {@code ExecutionContext$}, the static methods for Java code call these.
+     * object, such as {@code ExecutionContext$}, the static methods for Java code call these. A name
+     * with a class in front is that of a method that the class calls.
      */
     private static final Map<String, Map<String, String>> REFUSED =
             Map.ofEntries(
@@ -165,12 +170,20 @@ public final class JmcScalaRefusalVisitor extends ClassVisitor {
                             "handle",
                             "exceptionally",
                             "get"),
-                    waits("scala/ref/ReferenceQueue", "remove"));
+                    waits("scala/ref/ReferenceQueue", "remove"),
+                    entry(
+                            "scala/sys/process/ProcessBuilderImpl$Simple",
+                            PROCESSES,
+                            "java/lang/ProcessBuilder.start"),
+                    entry(PROCESS + "Spawn$$anon$1", PROCESSES, "<init>"),
+                    entry(PROCESS + "PipeThread", PROCESSES, "<init>"),
+                    entry(PROCESS + "SimpleProcess", PROCESS_WAIT, WAIT_FOR, JOIN),
+                    entry(PROCESS + "ThreadProcess", PROCESS_WAIT, TAKE),
+                    entry(PROCESS + "Future$", PROCESS_WAIT, TAKE),
+                    entry("scala/sys/process/BasicIO$LazilyListed$", PROCESS_WAIT, TAKE),
+                    entry("scala/sys/process/BasicIO$Streamed$", PROCESS_WAIT, TAKE));
 
-    /**
-     * What is refused if the class is not instrumented; else JMC sees the thread or the wait. A name
-     * with a class in front is that of a method that the class calls.
-     */
+    /** What is refused if the class is not instrumented, named as above; else JMC sees the wait. */
     private static final Map<String, Map<String, String>> REFUSED_OUTSIDE =
             Map.ofEntries(
                     waits(AWAIT, "result", "ready"),
@@ -179,14 +192,7 @@ public final class JmcScalaRefusalVisitor extends ClassVisitor {
                     entry(NEVER, "a wait for scala.concurrent.Future.never", PARK, PARK + "Nanos"),
                     waits("scala/concurrent/SyncVar", "get", "take", "put"),
                     waits("scala/concurrent/Channel", "read"),
-                    waits("scala/concurrent/SyncChannel", "read", "write"),
-                    entry(PROCESS + "Spawn$$anon$1", PROCESSES, "<init>"),
-                    entry(PROCESS + "PipeThread", PROCESSES, "<init>"),
-                    entry(PROCESS + "SimpleProcess", PROCESS_WAIT, JOIN),
-                    entry(PROCESS + "ThreadProcess", PROCESS_WAIT, TAKE),
-                    entry(PROCESS + "Future$", PROCESS_WAIT, TAKE),
-                    entry("scala/sys/process/BasicIO$LazilyListed$", PROCESS_WAIT, TAKE),
-                    entry("scala/sys/process/BasicIO$Streamed$", PROCESS_WAIT, TAKE));
+                    waits("scala/concurrent/SyncChannel", "read", "write"));
 
     private final Map<String, String> refused;
     private final boolean isPool;
@@ -262,7 +268,10 @@ public final class JmcScalaRefusalVisitor extends ClassVisitor {
     /** What has to be instrumented for the methods of the class and is not, or null. */
     private static String notInstrumented(String type, Predicate<String> instrumented) {
         if (!instrumented.test(type.replace('/', '.'))) {
-            return "the Scala library";
+            boolean alone =
+                    (type.equals(LATCH) || type.equals(NEVER))
+                            && instrumented.test(AWAIT.replace('/', '.'));
+            return alone ? shown(type) : "the Scala library";
         }
         if (!type.equals(AWAIT) && !type.equals(AWAIT + "$")) {
             return null;
