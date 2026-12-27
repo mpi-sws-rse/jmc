@@ -80,7 +80,10 @@ has no execution in which the time runs out, and would miss what the program doe
 pool never times out: after a shutdown it waits until all tasks have ended and returns `true`; without a shutdown it
 returns `false` at once. A failure that needs the time to run out after the shutdown, while tasks still run, is not
 found. If the tasks can never end because of a deadlock, the check ends with "not supported": under `trust` and the
-estimators built on it for a deadlock on locks, under `random`, `pct` and `fair-pct` for every deadlock that they find. `invokeAll` and `invokeAny` ignore their time limit.
+estimators built on it for a deadlock on locks, under `random`, `pct` and `fair-pct` for every deadlock
+that they find. The same holds for a deadlock after a call that can end a wait in Java but not in JMC, wherever it was in
+the execution: `Future.cancel`, `shutdownNow`, `invokeAll`, `invokeAny`, a periodic task, or an interrupt of main or of
+a pool's thread. `invokeAll` and `invokeAny` ignore their time limit.
 
 ## Threads that main does not join
 
