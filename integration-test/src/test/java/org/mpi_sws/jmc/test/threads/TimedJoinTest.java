@@ -70,6 +70,7 @@ public class TimedJoinTest {
         refused(strategy, TimedJoinProgram::millis);
         refused(strategy, TimedJoinProgram::nanos);
         refused(strategy, TimedJoinProgram::millisInAWorker);
+        refused(strategy, TimedJoinProgram::millisOnJmcThread);
     }
 
     @ParameterizedTest

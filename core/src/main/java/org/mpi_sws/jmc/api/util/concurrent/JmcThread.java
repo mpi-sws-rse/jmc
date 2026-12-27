@@ -6,6 +6,7 @@ import org.mpi_sws.jmc.runtime.Generation;
 import org.mpi_sws.jmc.runtime.GenerationCarrier;
 import org.mpi_sws.jmc.runtime.HaltExecutionException;
 import org.mpi_sws.jmc.runtime.HaltTaskException;
+import org.mpi_sws.jmc.runtime.JmcRefusal;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
 import org.mpi_sws.jmc.runtime.LeftoverThreadExit;
@@ -473,14 +474,22 @@ public class JmcThread extends Thread implements GenerationCarrier {
      *
      * <p>A join of a thread that is not started returns at once, as in Java, if the strategy allows
      * it ({@link org.mpi_sws.jmc.strategies.SchedulingStrategy#joinReturnsBeforeStart()}).
+     *
+     * <p>A time of 0 waits without a limit, as in Java. Another time is refused in a check: JMC has no
+     * execution in which it runs out.
+     *
+     * @param millis the maximum time to wait in milliseconds
+     * @throws IllegalArgumentException if the time is negative
+     * @throws InterruptedException when the underlying join call fails
      */
     public void join1(Long millis) throws InterruptedException {
         Generation.exitIfLeftover();
         requireCurrentGeneration();
+        if (millis < 0) {
+            throw new IllegalArgumentException("timeout value is negative");
+        }
+        JmcRefusal.refuseIfTimed(millis, "java.lang.Thread.join with a time limit");
         if (getState() == State.NEW && JmcRuntime.strategy().joinReturnsBeforeStart()) {
-            if (millis < 0) {
-                throw new IllegalArgumentException("timeout value is negative");
-            }
             // Another task can start the thread before the join looks at it. A scheduling step is
             // skipped by an interrupted thread, and this join leaves the interrupt as it is.
             boolean interrupted = Thread.interrupted();
