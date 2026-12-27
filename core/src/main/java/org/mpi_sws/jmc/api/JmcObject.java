@@ -168,13 +168,13 @@ public class JmcObject {
 
     /**
      * Reports the event, and yields. Neither an interrupt meanwhile nor a halt without an error is the
-     * matter of notify. A task that was told to stop notifies nobody: what it does in a {@code finally}
+     * matter of notify. A task that was halted notifies nobody: what it does in a {@code finally}
      * block, for example after a false assumption, is no part of the execution.
      */
     private static void reportNotification(JmcRuntimeEvent event) {
-        if (JmcRuntime.isToldToStop()) {
+        if (JmcRuntime.isTaskHalted() && !JmcRuntime.isExecutionEnding()) {
+            // It goes on with its cleanup, which can release a lock that another task waits for.
             JmcRuntime.countStep();
-            JmcRuntime.rethrowIfCutShort();
             return;
         }
         try {

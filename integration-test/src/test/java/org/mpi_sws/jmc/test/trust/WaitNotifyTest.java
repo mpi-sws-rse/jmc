@@ -27,6 +27,11 @@ import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
 import org.mpi_sws.jmc.checker.JmcModelChecker;
 import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
 import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
+import org.mpi_sws.jmc.strategies.RandomSchedulingStrategy;
+import org.mpi_sws.jmc.strategies.SchedulingStrategy;
+import org.mpi_sws.jmc.strategies.trust.MeasureGraphCoverageStrategy;
+import org.mpi_sws.jmc.strategies.trust.MeasureGraphCoverageStrategyConfig;
+import org.mpi_sws.jmc.strategies.trust.TrustStrategy;
 import org.mpi_sws.jmc.strategies.trust.TrustStrategy.SchedulingPolicy;
 
 /**
@@ -412,6 +417,49 @@ public class WaitNotifyTest {
                         WaitNotifyProgram::notifiesAfterAnAssumption,
                         blocked));
         assertTrue(blocked[0] > 0);
+    }
+
+    /** The halted thread goes on with its cleanup after the notification: main can see its write. */
+    @ParameterizedTest
+    @ValueSource(strings = {"trust", "random"})
+    void cleanupAfterTheNotificationOfAHaltedThread(String strategy) throws Exception {
+        JmcCheckerConfiguration config =
+                configuration(SchedulingPolicy.FIFO).strategyType(strategy).numIterations(200).build();
+        List<String> results =
+                results(
+                        config,
+                        WaitNotifyProgram::notifiesAndUnlocksAfterAnAssumption,
+                        new int[1]);
+        assertEquals(Set.of("0", "1"), Set.copyOf(results));
+    }
+
+    /** Coverage is measured of a program with a wait that ends. */
+    @ParameterizedTest
+    @ValueSource(strings = {"trust", "random"})
+    void coverage(String strategy) throws Exception {
+        MeasureGraphCoverageStrategyConfig measure =
+                MeasureGraphCoverageStrategyConfig.builder()
+                        .debug(false)
+                        .recordPath(Files.createTempDirectory("jmc-wait-coverage").toString())
+                        .recordPerIteration()
+                        .build();
+        SchedulingStrategy measured =
+                strategy.equals("trust")
+                        ? new TrustStrategy(
+                                1L,
+                                SchedulingPolicy.FIFO,
+                                false,
+                                Files.createTempDirectory("jmc-wait-notify").toString())
+                        : new RandomSchedulingStrategy(
+                                1L, Files.createTempDirectory("jmc-wait-notify").toString());
+        JmcCheckerConfiguration config =
+                new JmcCheckerConfiguration.Builder()
+                        .strategyConstructor(c -> new MeasureGraphCoverageStrategy(measured, measure))
+                        .numIterations(100)
+                        .build();
+        List<String> scripts = List.of("l0 c0 u0", "l0 w n0 u0");
+        List<String> results = results(config, () -> WaitNotifyProgram.run(scripts, 1), new int[1]);
+        assertEquals(Set.of("{l0=21, r1=2, x=2}", "{l0=121, r1=02, x=2}"), Set.copyOf(results));
     }
 
     /** In the replay of the failure, the waiting thread is not woken after the end of the trace. */

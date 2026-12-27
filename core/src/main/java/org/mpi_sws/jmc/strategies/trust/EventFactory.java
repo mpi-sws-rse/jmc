@@ -171,7 +171,7 @@ public class EventFactory {
             case WAIT_EVENT -> {
                 event = new Event(runtimeEvent.getTaskId() - 1, null, Event.Type.WRITE);
                 event.setAttribute("lock_release", true);
-                event.setAttribute("wait", true);
+                event.setAttribute(EventUtils.WAIT, true);
             }
             case WAKEUP_EVENT -> {
                 event = new Event(runtimeEvent.getTaskId() - 1, null, Event.Type.NOOP);

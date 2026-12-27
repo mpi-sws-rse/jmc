@@ -12,6 +12,9 @@ import java.util.Objects;
  * predicates stay consistent everywhere.
  */
 public class EventUtils {
+    /** The attribute of the release of a monitor by {@code Object.wait}: true if a notification ends it. */
+    static final String WAIT = "wait";
+
     /**
      * Returns true for an exclusive write that is <em>not</em> a lock acquire (i.e. an atomic RMW
      * write). Lock-acquire writes are excluded because they are handled by the dedicated lock path.
@@ -292,7 +295,7 @@ public class EventUtils {
      * @return true if the task waits for a notification after the event.
      */
     public static boolean isWait(Event event) {
-        return isLockReleaseWrite(event) && event.hasAttribute("wait");
+        return isLockReleaseWrite(event) && Boolean.TRUE.equals(event.getAttribute(WAIT));
     }
 
     /**

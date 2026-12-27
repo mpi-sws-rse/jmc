@@ -8,6 +8,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.locks.ReentrantLock;
 import org.mpi_sws.jmc.api.util.statements.JmcAssume;
 
 /**
@@ -34,6 +35,8 @@ final class WaitNotifyProgram {
      */
     static String run(List<String> scripts, int numberOfMonitors) {
         WaitNotifyProgram program = new WaitNotifyProgram();
+        // The measurement of coverage does not support a read of a field that nobody has written.
+        program.x = 0;
         for (int i = 0; i < numberOfMonitors; i++) {
             program.monitors.add(new Object());
         }
@@ -309,6 +312,38 @@ final class WaitNotifyProgram {
         threads.add(halted);
         joinAll(threads);
         return "complete";
+    }
+
+    /**
+     * A thread writes with a lock held and is halted by an assumption. It notifies and releases the lock
+     * in finally blocks. Main reads with the lock held.
+     *
+     * @return the value that main reads
+     */
+    static String notifiesAndUnlocksAfterAnAssumption() {
+        WaitNotifyProgram program = new WaitNotifyProgram();
+        ReentrantLock lock = new ReentrantLock();
+        Thread halted =
+                new Thread(
+                        () -> {
+                            lock.lock();
+                            program.x = 1;
+                            try {
+                                JmcAssume.assume(false);
+                            } finally {
+                                synchronized (program) {
+                                    program.notifyAll();
+                                }
+                                lock.unlock();
+                            }
+                        });
+        halted.start();
+        lock.lock();
+        try {
+            return "" + program.x;
+        } finally {
+            lock.unlock();
+        }
     }
 
     /**

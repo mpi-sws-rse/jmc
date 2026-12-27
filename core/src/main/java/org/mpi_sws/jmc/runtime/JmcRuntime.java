@@ -440,9 +440,14 @@ public class JmcRuntime {
      * is stopping all tasks, or the execution was ended for its number of events or in a deadlock.
      */
     public static boolean isToldToStop() {
-        if (isTaskHalted()) {
-            return true;
-        }
+        return isTaskHalted() || isExecutionEnding();
+    }
+
+    /**
+     * Whether the scheduler is stopping all tasks, or the execution was ended for its number of events or
+     * in a deadlock.
+     */
+    public static boolean isExecutionEnding() {
         Scheduler stopping = scheduler;
         return stopping != null
                 && (stopping.isInStopAllMode()
