@@ -235,10 +235,10 @@ public class JmcCheckerConfiguration {
                         .solver(solver)
                         .trustSchedulingPolicy(schedulingPolicy)
                         .bugDepth(bugDepth)
-                        .pctFairBound(pctFairBound);
+                        .pctFairBound(pctFairBound)
+                        .reportPath(reportPath);
         if (debug) {
             strategyConfigurationBuilder.debug();
-            strategyConfigurationBuilder.reportPath(reportPath);
         }
         if (strategyConstructor != null) {
             strategy = strategyConstructor.create(strategyConfigurationBuilder.build());
