@@ -111,7 +111,8 @@ public final class OutsideStatics {
         }
         Class<?> declaring = declaring(owner, name);
         Use use = declaring == null ? null : USED.get(declaring);
-        if (use == null) {
+        // The fields of an interface are not set again, only its writes are reported again.
+        if (use == null || declaring.isInterface()) {
             return;
         }
         String how;
@@ -119,7 +120,10 @@ public final class OutsideStatics {
             how = ", which instrumented code outside a check has written";
         } else if (use.read.contains(name)) {
             how = ", which instrumented code outside a check has read";
-        } else if (!use.read.isEmpty() && value != null && canChange(value)) {
+        } else if (!use.read.isEmpty()
+                && value != null
+                && !isSynthetic(declaring, name)
+                && canChange(value)) {
             how =
                     ", whose class has a field "
                             + use.read.iterator().next()
@@ -297,15 +301,18 @@ public final class OutsideStatics {
         if (name.startsWith("java.util.ImmutableCollections$")) {
             // List.of and the like
             if (value instanceof Map<?, ?> map) {
-                references.addAll(map.keySet());
-                references.addAll(map.values());
+                addAll(map.keySet(), references);
+                addAll(map.values(), references);
             } else {
-                references.addAll((Collection<?>) value);
+                addAll((Collection<?>) value, references);
             }
             return true;
         }
-        if (type.isArray() || name.startsWith("java.")) {
-            // Object and an empty array too: they serve as locks and as marks, by their identity.
+        // Object and an empty array count as changeable: they serve as locks and as marks, by their identity.
+        if (type.isArray()) {
+            return false;
+        }
+        if (name.startsWith("java.")) {
             return type.getPackageName().equals("java.time") && !(value instanceof Clock);
         }
         for (Class<?> c = type; c != Object.class; c = c.getSuperclass()) {
@@ -329,6 +336,15 @@ public final class OutsideStatics {
             }
         }
         return true;
+    }
+
+    /** Adds all but {@code null}, which the list of {@code Stream.toList} can contain. */
+    private static void addAll(Collection<?> objects, Deque<Object> references) {
+        for (Object object : objects) {
+            if (object != null) {
+                references.add(object);
+            }
+        }
     }
 
     private static boolean isLogger(Class<?> type) {

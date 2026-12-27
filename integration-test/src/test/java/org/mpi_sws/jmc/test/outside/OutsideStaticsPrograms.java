@@ -1,5 +1,6 @@
 package org.mpi_sws.jmc.test.outside;
 
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -68,6 +69,15 @@ public class OutsideStaticsPrograms {
 
     static class Empty {
         static final Object[] CELLS = {};
+    }
+
+    static class Days {
+        static final LocalDate[] DAYS = {LocalDate.MIN};
+    }
+
+    /** JMC does not set the fields of an interface again. */
+    interface Names {
+        List<String> ALL = new ArrayList<>();
     }
 
     static class BeforeSuper {
@@ -146,6 +156,8 @@ public class OutsideStaticsPrograms {
             case "local" -> User.USER.set("a");
             case "mark" -> new Holder(Mark.NONE.hashCode());
             case "empty" -> new Holder(Empty.CELLS.length);
+            case "days" -> Days.DAYS[0] = LocalDate.MAX;
+            case "interface" -> Names.ALL.add("a");
             case "before super" -> BeforeSuper.limit = 3;
             case "constants" -> constants();
             case "log" -> Logs.LOG.isLoggable(Level.FINE);
@@ -176,6 +188,8 @@ public class OutsideStaticsPrograms {
             case "local" -> require("a".equals(User.USER.get()));
             case "mark" -> new Holder(Mark.NONE.hashCode());
             case "empty" -> new Holder(Empty.CELLS.length);
+            case "days" -> require(Days.DAYS[0] == LocalDate.MAX);
+            case "interface" -> require(!Names.ALL.isEmpty());
             case "before super" -> require(new Worker().value == 3);
             case "constants" -> constants();
             case "log" -> Logs.LOG.isLoggable(Level.FINE);
