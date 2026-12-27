@@ -63,9 +63,9 @@ public class JmcObject {
         try {
             JmcRuntime.updateEventAndYield(event);
         } catch (RuntimeException e) {
-            if (JmcRefusal.refused() != null) {
+            if (JmcRefusal.refused() != null || JmcRuntime.isToldToStop()) {
                 // Not as an interrupt, which a program often ignores in a loop around the wait: it
-                // would go on for ever with the monitor.
+                // would go on for ever with the monitor. No refusal is recorded for a stopped task.
                 throw e;
             }
             throw new InterruptedException("Wait interrupted: " + e.getMessage());
