@@ -63,7 +63,7 @@ class LocationStoreTest {
     void objectsWithTheSameHashCodeAreTwoLocations() {
         Same a = new Same();
         Same b = new Same();
-        assertEquals(new Location(a, "x").hashCode(), new Location(b, "x").hashCode());
+        assertEquals(a.hashCode(), b.hashCode());
         Integer number = store.numberOf(new Location(a, "x"));
         assertNotEquals(number, store.numberOf(new Location(b, "x")));
         assertNotEquals(number, store.numberOf(new Location(a, "y")));
