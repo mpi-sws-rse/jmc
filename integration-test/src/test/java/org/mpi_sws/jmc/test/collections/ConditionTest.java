@@ -5,6 +5,7 @@ import org.mpi_sws.jmc.annotations.JmcCheckConfiguration;
 import org.mpi_sws.jmc.annotations.JmcExpectAssertionFailure;
 import org.mpi_sws.jmc.annotations.JmcExpectExecutions;
 import org.mpi_sws.jmc.annotations.strategies.JmcTrustStrategy;
+import org.mpi_sws.jmc.uninstrumented.Interrupter;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -258,6 +259,7 @@ public class ConditionTest {
 
     /** As in the JDK, only the holder of the lock can ask, and only about a condition of this lock. */
     @JmcCheck
+    @JmcCheckConfiguration(numIterations = 100)
     @JmcTrustStrategy
     @JmcExpectExecutions(1)
     public void waitingThreadsOfAnotherLock() {
@@ -432,7 +434,7 @@ public class ConditionTest {
     }
 
     private static boolean interrupted(Body body) {
-        Thread.currentThread().interrupt();
+        Interrupter.interruptCaller();
         try {
             body.run();
             return false;
@@ -441,7 +443,7 @@ public class ConditionTest {
         }
     }
 
-    /** An interrupt before the call ends the call; the lock is not taken, or still held. */
+    /** An interrupt by a library before the call ends the call; the lock is not taken, or still held. */
     @JmcCheck
     @JmcCheckConfiguration(strategy = "random", numIterations = 10, seed = 1)
     public void interruptedBefore() throws InterruptedException {
