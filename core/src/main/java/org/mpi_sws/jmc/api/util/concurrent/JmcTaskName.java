@@ -1,6 +1,7 @@
 package org.mpi_sws.jmc.api.util.concurrent;
 
 import org.mpi_sws.jmc.runtime.Generation;
+import org.mpi_sws.jmc.runtime.JmcRefusal;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 
 import java.util.HashMap;
@@ -20,20 +21,43 @@ import java.util.Map;
  * <p>A task of a thread pool is named after the task that submits it; the worker that runs it plays no
  * part. If two tasks submit to one pool, the names do not depend on the order of the two.
  *
+ * <p>A static initializer runs in the task that uses its class first, and from the second execution of a
+ * check on in main, before the program. So while it runs, the calling task has the name of the
+ * initializer, which is made of the class, and the threads made there are numbered on their own.
+ *
+ * <p>The pools of JMC make their workers without a thread factory, so no thread object is made for a
+ * worker. If a pool called a factory, the first task that submits would make one object more than in
+ * an execution in which another task is first, and its later names would differ.
+ *
  * <p>Making and reading a name is no event and no scheduling point.
  *
- * @param maker the name of the task that made the thread object; null for main
+ * @param maker the name of the task that made the thread object; null for main and an initializer
  * @param number the number of the thread object among those of its maker, from 1
+ * @param initialized the class that a static initializer belongs to; null for a task
  */
-public record JmcTaskName(JmcTaskName maker, int number) {
+public record JmcTaskName(JmcTaskName maker, int number, String initialized) {
 
-    private static final JmcTaskName MAIN = new JmcTaskName(null, 1);
+    private static final JmcTaskName MAIN = new JmcTaskName(null, 1, null);
+
+    /** The method into which the agent moves the code of a static initializer. */
+    private static final String INITIALIZER = "$staticInitBody";
 
     /** The names of one execution, by the task's number in it, and how many objects each task made. */
     private static final Map<Long, JmcTaskName> NAMES = new HashMap<>();
 
-    private static final Map<Long, Integer> MADE = new HashMap<>();
+    private static final Map<JmcTaskName, Integer> MADE = new HashMap<>();
     private static long generation = -1;
+
+    /** The name of the static initializer that the calling thread runs, or null. */
+    private static JmcTaskName initializer() {
+        return StackWalker.getInstance()
+                .walk(
+                        frames ->
+                                frames.filter(f -> f.getMethodName().equals(INITIALIZER))
+                                        .findFirst()
+                                        .map(f -> new JmcTaskName(null, 1, f.getClassName()))
+                                        .orElse(null));
+    }
 
     /** Forgets the names of an earlier execution. */
     private static void renew() {
@@ -51,35 +75,49 @@ public record JmcTaskName(JmcTaskName maker, int number) {
      *
      * @param task the number of the new task
      * @param maker the number of the calling task
+     * @param execution the generation in which the calling thread makes the task; the call does
+     *     nothing if that execution is over
      */
-    public static synchronized void made(Long task, Long maker) {
-        renew();
-        JmcTaskName of = NAMES.get(maker);
-        if (task != null && of != null && !NAMES.containsKey(task)) {
-            NAMES.put(task, new JmcTaskName(of, MADE.merge(maker, 1, Integer::sum)));
+    public static void made(Long task, Long maker, long execution) {
+        JmcTaskName initializer = initializer();
+        synchronized (JmcTaskName.class) {
+            renew();
+            if (execution != generation) {
+                return;
+            }
+            JmcTaskName of = initializer != null ? initializer : NAMES.get(maker);
+            if (task != null && of != null && !NAMES.containsKey(task)) {
+                NAMES.put(task, new JmcTaskName(of, MADE.merge(of, 1, Integer::sum), null));
+            }
         }
     }
 
     /**
-     * Returns the name of the calling task. Ends a thread left over from an earlier execution.
+     * Returns the name of the calling task. Ends a thread left over from an earlier execution, and the
+     * check if the task was not made as a thread, a pool's task or a process.
      *
      * @return the name
-     * @throws IllegalStateException if the task was not made as a thread or process of the program
      */
     static JmcTaskName ofCaller() {
         Long task = JmcRuntime.currentTask();
+        JmcTaskName initializer = initializer();
+        if (initializer != null) {
+            return initializer;
+        }
         synchronized (JmcTaskName.class) {
             renew();
             JmcTaskName name = NAMES.get(task);
-            if (name == null) {
-                throw new IllegalStateException("task " + task + " has no name");
+            if (name != null) {
+                return name;
             }
-            return name;
         }
+        String use = "a read-write lock or ThreadLocalRandom in a task that JMC cannot name";
+        JmcRefusal.refuse(use);
+        throw new UnsupportedOperationException(use);
     }
 
     /** Main has the number 1 and the k-th thread object of main k + 1; 0 for all others. */
     int numberIfOfMain() {
-        return maker == null ? 1 : maker.maker() == null ? number + 1 : 0;
+        return equals(MAIN) ? 1 : MAIN.equals(maker) ? number + 1 : 0;
     }
 }

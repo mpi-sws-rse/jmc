@@ -297,7 +297,7 @@ public final class MpThread extends Thread {
         }
         this.taskId = JmcRuntime.addNewTask();
         this.createdBy = JmcRuntime.currentTask();
-        JmcTaskName.made(taskId, createdBy);
+        JmcTaskName.made(taskId, createdBy, generation);
         this.startedBy = createdBy;
         // Tell the strategy now, on the creator's thread, so that it can name the task by
         // its creation path before the program uses its Tid (a send to it, a payload naming it).

@@ -27,6 +27,7 @@ import java.util.Random;
 import java.util.Spliterator;
 import java.util.TreeMap;
 import java.util.concurrent.ConcurrentSkipListMap;
+import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
@@ -478,6 +479,18 @@ public class ConcurrentSkipListMapTest {
                         });
         same(seen, List.of(10, 99, 30));
 
+        ConcurrentSkipListMap<Integer, Integer> sorted =
+                new ConcurrentSkipListMap<>(Map.of(1, 10, 2, 20, 3, 30));
+        seen.clear();
+        sorted.keySet().stream()
+                .sorted()
+                .forEach(
+                        k -> {
+                            seen.add(k);
+                            sorted.remove(k + 1);
+                        });
+        same(seen, List.of(1, 3));
+
         // One step at a time: the next key is known before the action runs.
         ConcurrentSkipListMap<Integer, Integer> steps =
                 new ConcurrentSkipListMap<>(Map.of(1, 10, 3, 30, 5, 50));
@@ -537,6 +550,38 @@ public class ConcurrentSkipListMapTest {
         @Override
         public Map.Entry<Integer, Integer> pollFirstEntry() {
             throw new AssertionError("called by another method of the map");
+        }
+    }
+
+    private record Version(int number) {}
+
+    /** As in the JDK, a value that is replaced by an equal one is removed all the same. */
+    @JmcCheck
+    @JmcCheckConfiguration(numIterations = 10)
+    @JmcTrustStrategy
+    @JmcExpectExecutions(1)
+    public void replacedByAnEqualValue() {
+        ConcurrentSkipListMap<Integer, Version> map = new ConcurrentSkipListMap<>();
+        List<BiFunction<Integer, Version, Version>> calls = new ArrayList<>();
+        BiFunction<Integer, Version, Version> f =
+                (k, v) -> {
+                    calls.add(null);
+                    if (calls.size() == 1) {
+                        map.put(1, new Version(7));
+                    }
+                    return null;
+                };
+        List<Runnable> removing =
+                List.of(
+                        () -> map.compute(1, f),
+                        () -> map.computeIfPresent(1, f),
+                        () -> map.merge(1, new Version(0), (v, w) -> f.apply(1, v)));
+        for (Runnable call : removing) {
+            calls.clear();
+            map.put(1, new Version(7));
+            call.run();
+            same(calls.size(), 1);
+            same(map.isEmpty(), true);
         }
     }
 
@@ -613,6 +658,7 @@ public class ConcurrentSkipListMapTest {
         same(map.containsKey(key), false);
         same(map.remove(key) == null, true);
         same(map.remove(key, 1), false);
+        same(map.replace(key, 1) == null, true);
         same(result(() -> map.put(key, 1)), ClassCastException.class);
     }
 

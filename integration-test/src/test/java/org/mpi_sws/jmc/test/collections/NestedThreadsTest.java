@@ -219,4 +219,57 @@ public class NestedThreadsTest {
         found.forEach(f -> numbers.add(f.substring(3)));
         assertEquals(1, numbers.size(), found.toString());
     }
+
+    /**
+     * Two threads submit to a pool with a thread factory, and then each makes a thread. Which of them
+     * submits first must not change the names of the threads that they make.
+     */
+    private static Object threadsAfterSubmit() {
+        ExecutorService pool = Executors.newFixedThreadPool(1, r -> new Thread(r));
+        int[] drawn = new int[2];
+        Runnable[] bodies = new Runnable[2];
+        for (int i = 0; i < 2; i++) {
+            int k = i;
+            bodies[i] =
+                    () -> {
+                        pool.execute(NestedThreadsTest::nothing);
+                        startAndJoin(() -> drawn[k] = ThreadLocalRandom.current().nextInt(1000));
+                    };
+        }
+        startAndJoin(bodies);
+        pool.shutdown();
+        return List.of(drawn[0], drawn[1]);
+    }
+
+    private static void nothing() {}
+
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct"})
+    void threadsAfterSubmit(String strategy) throws Exception {
+        Set<String> found = outcomes(strategy, "RANDOM", NestedThreadsTest::threadsAfterSubmit);
+        assertEquals(1, found.size(), found.toString());
+    }
+
+    /** Its initializer runs in a thread at first, and in main from the second execution on. */
+    private static class Configuration {
+        static int drawn = ThreadLocalRandom.current().nextInt(1000);
+        static Thread made = new Thread(NestedThreadsTest::nothing);
+    }
+
+    private static Object initializer() {
+        int[] drawn = new int[3];
+        startAndJoin(
+                () -> {
+                    drawn[0] = Configuration.drawn;
+                    startAndJoin(() -> drawn[1] = ThreadLocalRandom.current().nextInt(1000));
+                });
+        startAndJoin(() -> drawn[2] = ThreadLocalRandom.current().nextInt(1000));
+        return List.of(drawn[0], drawn[1], drawn[2]);
+    }
+
+    @Test
+    void staticInitializer() throws Exception {
+        Set<String> found = outcomes("random", "RANDOM", NestedThreadsTest::initializer);
+        assertEquals(1, found.size(), found.toString());
+    }
 }

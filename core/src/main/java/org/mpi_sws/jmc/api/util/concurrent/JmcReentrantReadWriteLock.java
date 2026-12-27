@@ -32,7 +32,8 @@ import java.util.function.ToIntFunction;
  * Another task gets its slot when it first locks for reading, while it holds the gate, so that no
  * writer misses the slot. A task is known by its {@link JmcTaskName}, so it has the same slot in every
  * execution. Its number would not do: a strategy that repeats a part of an execution would meet the
- * locks of another task. The first read locks of such tasks are ordered with each other: a strategy may explore
+ * locks of another task. A thread that a program's thread factory makes for a pool is not used: JMC's
+ * pools make their workers themselves, and the lock goes by the submitted task. The first read locks of such tasks are ordered with each other: a strategy may explore
  * several executions that differ only in this order, but it misses none. The strategy {@code jmt}
  * would take the order as a synchronization of the readers and miss weak outcomes, so there it ends
  * the check with an error.

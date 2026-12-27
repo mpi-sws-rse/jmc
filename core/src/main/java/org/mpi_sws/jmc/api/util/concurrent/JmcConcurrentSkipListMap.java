@@ -154,6 +154,7 @@ public class JmcConcurrentSkipListMap<K, V> extends ConcurrentSkipListMap<K, V> 
         if (content.comparator() != null) {
             CheckLimits.note(ORDER_LIMIT);
         }
+        content.keySet().forEach(JmcConcurrentSkipListMap::noteOrder);
         lock = new JmcReentrantLock();
         store(content);
     }
@@ -240,6 +241,15 @@ public class JmcConcurrentSkipListMap<K, V> extends ConcurrentSkipListMap<K, V> 
         String name = "java.util.concurrent.ConcurrentSkipListMap: " + what;
         JmcRefusal.refuse(name);
         return new UnsupportedOperationException(name);
+    }
+
+    /** The order of the entries: that of their keys. */
+    @SuppressWarnings("unchecked")
+    private Comparator<Map.Entry<K, V>> entryOrder() {
+        Comparator<? super K> order = comparator();
+        return order != null
+                ? Map.Entry.comparingByKey(order)
+                : (a, b) -> ((Comparable<? super K>) a.getKey()).compareTo(b.getKey());
     }
 
     private static <K, V> Map.Entry<K, V> snapshot(Map.Entry<K, V> e) {
@@ -411,7 +421,10 @@ public class JmcConcurrentSkipListMap<K, V> extends ConcurrentSkipListMap<K, V> 
     public V replace(K key, V value) {
         Objects.requireNonNull(key);
         Objects.requireNonNull(value);
-        return modify(c -> c.before.get(key) == null ? null : c.after().put(key, value));
+        return modify(c ->
+                        c.before.isEmpty() || c.before.get(key) == null
+                                ? null
+                                : c.after().put(key, value));
     }
 
     @Override
@@ -470,7 +483,7 @@ public class JmcConcurrentSkipListMap<K, V> extends ConcurrentSkipListMap<K, V> 
                 if (replaceSame(key, v, r)) {
                     return r;
                 }
-            } else if (removeSame(key, v)) {
+            } else if (removeEqual(key, v)) {
                 break;
             }
         }
@@ -492,7 +505,7 @@ public class JmcConcurrentSkipListMap<K, V> extends ConcurrentSkipListMap<K, V> 
                 if (replaceSame(key, v, r)) {
                     return r;
                 }
-            } else if (removeSame(key, v)) {
+            } else if (removeEqual(key, v)) {
                 return null;
             }
         }
@@ -516,7 +529,7 @@ public class JmcConcurrentSkipListMap<K, V> extends ConcurrentSkipListMap<K, V> 
                 if (replaceSame(key, v, r)) {
                     return r;
                 }
-            } else if (removeSame(key, v)) {
+            } else if (removeEqual(key, v)) {
                 return null;
             }
         }
@@ -806,7 +819,7 @@ public class JmcConcurrentSkipListMap<K, V> extends ConcurrentSkipListMap<K, V> 
      * Goes through the map as the JDK's spliterators do: a step keeps the next key, but the value is
      * read when the entry is handed out, and an entry that has been removed by then is left out.
      */
-    private final class Parts<T> implements Spliterator<T> {
+    private class Parts<T> implements Spliterator<T> {
         private final Function<Map.Entry<K, V>, T> part;
         private final int characteristics;
         private K next = keyOrNull(load().firstEntry());
@@ -929,7 +942,7 @@ public class JmcConcurrentSkipListMap<K, V> extends ConcurrentSkipListMap<K, V> 
 
         @Override
         public Spliterator<V> spliterator() {
-            return new Parts<>(Map.Entry::getValue, 0);
+            return new Parts<>(Map.Entry::getValue, Spliterator.ORDERED);
         }
 
         @Override
@@ -993,7 +1006,13 @@ public class JmcConcurrentSkipListMap<K, V> extends ConcurrentSkipListMap<K, V> 
 
         @Override
         public Spliterator<Map.Entry<K, V>> spliterator() {
-            return new Parts<>(e -> e, Spliterator.DISTINCT);
+            return new Parts<>(
+                    e -> e, Spliterator.ORDERED | Spliterator.SORTED | Spliterator.DISTINCT) {
+                @Override
+                public Comparator<? super Map.Entry<K, V>> getComparator() {
+                    return JmcConcurrentSkipListMap.this.entryOrder();
+                }
+            };
         }
 
         @Override
@@ -1091,7 +1110,14 @@ public class JmcConcurrentSkipListMap<K, V> extends ConcurrentSkipListMap<K, V> 
 
         @Override
         public Spliterator<K> spliterator() {
-            return new Parts<>(Map.Entry::getKey, Spliterator.DISTINCT);
+            return new Parts<>(
+                    Map.Entry::getKey,
+                    Spliterator.ORDERED | Spliterator.SORTED | Spliterator.DISTINCT) {
+                @Override
+                public Comparator<? super K> getComparator() {
+                    return JmcConcurrentSkipListMap.this.comparator();
+                }
+            };
         }
 
         @Override

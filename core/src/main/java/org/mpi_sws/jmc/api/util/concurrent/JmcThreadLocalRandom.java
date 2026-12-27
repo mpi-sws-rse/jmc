@@ -84,6 +84,9 @@ public final class JmcThreadLocalRandom extends Random {
 
     /** Small for the tasks that main makes; for the tasks of others, spread over all numbers. */
     private static long number(JmcTaskName task) {
+        if (task.initialized() != null) {
+            return mix(task.initialized().hashCode());
+        }
         int ofMain = task.numberIfOfMain();
         return ofMain > 0 ? ofMain : 31 * mix(number(task.maker())) + task.number();
     }

@@ -89,8 +89,8 @@ public class JmcThread extends Thread implements GenerationCarrier {
         if (initialize) {
             this.jmcThreadId = JmcRuntime.addNewTask();
             this.createdBy = JmcRuntime.currentTask();
-            JmcTaskName.made(jmcThreadId, createdBy);
             this.generation = Generation.current();
+            JmcTaskName.made(jmcThreadId, createdBy, generation);
             super.setUncaughtExceptionHandler(this::handleInterrupt);
         } else {
             this.jmcThreadId = null;
@@ -107,9 +107,9 @@ public class JmcThread extends Thread implements GenerationCarrier {
         super();
         this.jmcThreadId = jmcThreadId;
         this.createdBy = JmcRuntime.currentTask();
-        JmcTaskName.made(jmcThreadId, createdBy);
         this.startedBy = createdBy;
         this.generation = Generation.current();
+        JmcTaskName.made(jmcThreadId, createdBy, generation);
         super.setUncaughtExceptionHandler(this::handleInterrupt);
         LOGGER = LogManager.getLogger(JmcThread.class.getName() + " Task=" + jmcThreadId);
     }
@@ -121,9 +121,9 @@ public class JmcThread extends Thread implements GenerationCarrier {
         super(r);
         this.jmcThreadId = jmcThreadId;
         this.createdBy = JmcRuntime.currentTask();
-        JmcTaskName.made(jmcThreadId, createdBy);
         this.startedBy = createdBy;
         this.generation = Generation.current();
+        JmcTaskName.made(jmcThreadId, createdBy, generation);
         super.setUncaughtExceptionHandler(this::handleInterrupt);
     }
 
