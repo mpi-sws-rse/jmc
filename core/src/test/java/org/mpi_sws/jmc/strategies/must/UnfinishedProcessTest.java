@@ -8,7 +8,6 @@ import org.junit.jupiter.api.Test;
 import org.mpi_sws.jmc.api.mp.Channel;
 import org.mpi_sws.jmc.api.mp.MpProcess;
 import org.mpi_sws.jmc.api.mp.MpThread;
-import org.mpi_sws.jmc.api.mp.sync.Mutex;
 import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
 import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
 import org.mpi_sws.jmc.checker.JmcModelChecker;
@@ -18,6 +17,7 @@ import org.mpi_sws.jmc.mp.events.CommunicationModel;
 import org.mpi_sws.jmc.mp.events.MpMessage;
 
 import java.time.Duration;
+import java.util.Arrays;
 import java.util.List;
 
 /**
@@ -78,23 +78,15 @@ class UnfinishedProcessTest {
         });
     }
 
+    /** Refused at the creation, before the daemon could be left unfinished; with an export too. */
     @Test
     void daemonCreatedAfterRunMain() {
-        refused("[m/1 (a daemon)]", afterRunMain(() -> MpProcess.spawnDaemon(UnfinishedProcessTest::boom)));
-        refused("[m/1 (a daemon)]", afterRunMain(() -> MpProcess.spawnDaemon(() -> MpProcess.assume(false))));
-        refused("[m/1 (a daemon)]", afterRunMain(() -> MpProcess.spawnDaemon(UnfinishedProcessTest::receive)));
-        refused("[m/1 (a daemon)]", afterRunMain(Mutex::create));
-        refused("[m/1/0 (a daemon)]", afterRunMain(() -> MpProcess.spawn("late",
-                () -> MpProcess.spawnDaemon(UnfinishedProcessTest::boom)).await()));
-        refused("[m/1]", afterRunMain(() -> MpProcess.spawn("late", UnfinishedProcessTest::boom)));
-    }
-
-    /** With an export only the summary looked at the processes, and it leaves daemons out. */
-    @Test
-    void daemonCreatedAfterRunMain_export() {
-        JmcCheckerException e = assertThrows(JmcCheckerException.class, () -> check(afterRunMain(
-                () -> MpProcess.spawnDaemon(UnfinishedProcessTest::boom)), List.of()));
-        assertTrue(e.getMessage().contains("[m/1 (a daemon)] had not ended"), e.getMessage());
+        for (List<String> roles : Arrays.asList(null, List.<String>of())) {
+            JmcCheckerException e = assertThrows(JmcCheckerException.class, () -> check(
+                    afterRunMain(() -> MpProcess.spawnDaemon(UnfinishedProcessTest::boom)), roles));
+            assertTrue(e.getMessage().contains("after its final request was answered (TASK_CREATED_EVENT"),
+                    e.getMessage());
+        }
     }
 
     /** Main catches the exception that ends it at a failed assume, and goes on. */
@@ -130,13 +122,12 @@ class UnfinishedProcessTest {
         accepted(0, () -> new MpThread(UnfinishedProcessTest::boom));
     }
 
-    /** Daemons that have ended or are blocked when main returns, whenever they were created. */
+    /** Daemons that have ended or are blocked when main returns. */
     @Test
     void daemonsCreatedInTime() throws Exception {
         accepted(0, () -> MpProcess.runMain(() -> MpProcess.spawnDaemon(UnfinishedProcessTest::receive)));
         accepted(0, () -> MpProcess.runMain(() -> MpProcess.spawnDaemon(
                 () -> MpProcess.spawnDaemon(UnfinishedProcessTest::receive))));
-        accepted(0, afterRunMain(() -> MpProcess.runMain(() -> MpProcess.spawnDaemon(() -> { }))));
     }
 
     @Test

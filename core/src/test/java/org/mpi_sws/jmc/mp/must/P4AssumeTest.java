@@ -341,10 +341,15 @@ class P4AssumeTest {
      * no stack item holding a Block, and no process thread left registered alive afterwards (within 10 s).
      */
     static void refused(String tag, Runnable program, String names) throws InterruptedException {
+        refusedWith(tag, program, "must: " + names + TAIL);
+    }
+
+    /** {@link #refused}, with the message in full. */
+    private static void refusedWith(String tag, Runnable program, String message) throws InterruptedException {
         P4Must s = new P4Must(1L, DIR + tag);
         Run r = must(tag, program, s).run();
         System.out.println("P4 refused " + tag + ": " + r.failure() + " items " + s.itemsSeen());
-        J2cTest.fails(r, "must: " + names + TAIL);
+        J2cTest.fails(r, message);
         assertEquals(List.of(), s.blockItems(), "stack items holding a Block");
         assertEquals(List.of(), P4Must.awaitNoProcessThreads(10_000), "process threads still alive");
     }
@@ -388,13 +393,15 @@ class P4AssumeTest {
     @Test
     @Timeout(120)
     void ce4_refused_recv() throws Exception {
-        refused("ce4-recv", new P4CharPrograms("ce4_recv"), "task m raised a nondet after process m/0 was blocked");
+        refusedWith("ce4-recv", new P4CharPrograms("ce4_recv"),
+                "must: main used the message-passing API after its final request was answered (ND_EVENT after");
     }
 
     @Test
     @Timeout(120)
     void ce4_refused_assume() throws Exception {
-        refused("ce4-assume", new P4Programs("ce4_assume"), "task m raised a nondet after process m/0 was blocked");
+        refusedWith("ce4-assume", new P4Programs("ce4_assume"),
+                "must: main used the message-passing API after its final request was answered (ND_EVENT after");
     }
 
     /** The scheduler path: the fault reaches the checker through R's thread; no task is left paused. */
