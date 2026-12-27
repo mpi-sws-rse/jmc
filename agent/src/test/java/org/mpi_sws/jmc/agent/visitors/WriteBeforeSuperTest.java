@@ -2,6 +2,7 @@ package org.mpi_sws.jmc.agent.visitors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
+import java.util.function.Consumer;
 import org.junit.jupiter.api.Test;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassVisitor;
@@ -118,32 +119,84 @@ class WriteBeforeSuperTest {
      */
     @Test
     void afterAnObjectWhoseConstructorIsNotCalled() throws Exception {
+        for (String dead : new String[] {"java/lang/Object", "java/lang/Integer"}) {
+            Label good = new Label();
+            byte[] result =
+                    constructor(
+                            mv -> {
+                                mv.visitVarInsn(Opcodes.ILOAD, 1);
+                                mv.visitJumpInsn(Opcodes.IFEQ, good);
+                                mv.visitTypeInsn(Opcodes.NEW, dead);
+                                mv.visitInsn(Opcodes.POP);
+                                throwNull(mv);
+                                mv.visitLabel(good);
+                                callSuper(mv);
+                                write(mv);
+                                mv.visitInsn(Opcodes.RETURN);
+                            });
+            assertEquals(1, reportedWrites(result), dead);
+            verify(result);
+        }
+    }
+
+    /** The throw of an argument stands behind the call, and the handler of the body behind the throw. */
+    @Test
+    void inAHandlerBehindTheThrowOfAnArgument() throws Exception {
+        Label bad = new Label();
+        Label start = new Label();
+        Label end = new Label();
+        Label handler = new Label();
+        byte[] result =
+                constructor(
+                        mv -> {
+                            mv.visitTryCatchBlock(start, end, handler, "java/lang/Throwable");
+                            mv.visitVarInsn(Opcodes.ILOAD, 1);
+                            mv.visitJumpInsn(Opcodes.IFNE, bad);
+                            callSuper(mv);
+                            mv.visitLabel(start);
+                            write(mv);
+                            mv.visitLabel(end);
+                            mv.visitInsn(Opcodes.RETURN);
+                            mv.visitLabel(bad);
+                            throwNull(mv);
+                            mv.visitLabel(handler);
+                            mv.visitInsn(Opcodes.POP);
+                            write(mv);
+                            mv.visitInsn(Opcodes.RETURN);
+                        });
+        assertEquals(2, reportedWrites(result));
+        verify(result);
+    }
+
+    private static void throwNull(MethodVisitor mv) {
+        mv.visitInsn(Opcodes.ACONST_NULL);
+        mv.visitTypeInsn(Opcodes.CHECKCAST, "java/lang/Error");
+        mv.visitInsn(Opcodes.ATHROW);
+    }
+
+    private static void callSuper(MethodVisitor mv) {
+        mv.visitVarInsn(Opcodes.ALOAD, 0);
+        mv.visitMethodInsn(Opcodes.INVOKESPECIAL, "java/lang/Object", "<init>", "()V", false);
+    }
+
+    private static void write(MethodVisitor mv) {
+        mv.visitVarInsn(Opcodes.ALOAD, 0);
+        mv.visitInsn(Opcodes.ICONST_1);
+        mv.visitFieldInsn(Opcodes.PUTFIELD, "Early", "n", "I");
+    }
+
+    /** The class Early with a field n and this constructor, whose parameter is an int, instrumented. */
+    private static byte[] constructor(Consumer<MethodVisitor> code) {
         ClassWriter cw = new ClassWriter(ClassWriter.COMPUTE_FRAMES);
         cw.visit(Opcodes.V1_8, Opcodes.ACC_PUBLIC, "Early", null, "java/lang/Object", null);
         cw.visitSource("Early.scala", null);
         cw.visitField(Opcodes.ACC_PUBLIC, "n", "I", null, null).visitEnd();
         MethodVisitor mv = cw.visitMethod(Opcodes.ACC_PUBLIC, "<init>", "(I)V", null, null);
         mv.visitCode();
-        mv.visitVarInsn(Opcodes.ILOAD, 1);
-        Label good = new Label();
-        mv.visitJumpInsn(Opcodes.IFEQ, good);
-        mv.visitTypeInsn(Opcodes.NEW, "java/lang/Object");
-        mv.visitInsn(Opcodes.POP);
-        mv.visitInsn(Opcodes.ACONST_NULL);
-        mv.visitTypeInsn(Opcodes.CHECKCAST, "java/lang/Error");
-        mv.visitInsn(Opcodes.ATHROW);
-        mv.visitLabel(good);
-        mv.visitVarInsn(Opcodes.ALOAD, 0);
-        mv.visitMethodInsn(Opcodes.INVOKESPECIAL, "java/lang/Object", "<init>", "()V", false);
-        mv.visitVarInsn(Opcodes.ALOAD, 0);
-        mv.visitInsn(Opcodes.ICONST_1);
-        mv.visitFieldInsn(Opcodes.PUTFIELD, "Early", "n", "I");
-        mv.visitInsn(Opcodes.RETURN);
+        code.accept(mv);
         mv.visitMaxs(0, 0);
         mv.visitEnd();
         cw.visitEnd();
-        byte[] result = JmcVisitor.transform(cw.toByteArray());
-        assertEquals(1, reportedWrites(result));
-        verify(result);
+        return JmcVisitor.transform(cw.toByteArray());
     }
 }

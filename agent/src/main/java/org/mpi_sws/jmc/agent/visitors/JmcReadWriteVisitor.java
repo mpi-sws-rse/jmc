@@ -7,8 +7,10 @@ import org.objectweb.asm.Label;
 import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -89,6 +91,9 @@ public class JmcReadWriteVisitor {
         /** Internal name of the class being visited (captured in {@link #visit}). */
         private String className;
 
+        /** Internal name of its superclass, after the replacements of the visitors before this one. */
+        private String superName;
+
         /**
          * Captures the class name and whether it is an interface, then forwards the header.
          *
@@ -108,6 +113,7 @@ public class JmcReadWriteVisitor {
                 String superName,
                 String[] interfaces) {
             className = name;
+            this.superName = superName;
             beforeJava22 = (version & 0xFFFF) < Opcodes.V22;
 
             if ((access & Opcodes.ACC_INTERFACE) != 0) {
@@ -180,6 +186,7 @@ public class JmcReadWriteVisitor {
                             mv, access, descriptor, "<init>".equals(name), className, finalFields, readValues);
             method.syntheticFields = onlySyntheticBeforeSuper ? syntheticFields : null;
             method.earlyFinalFields = earlyFinalFields;
+            method.superName = superName;
             return method;
         }
     }
@@ -196,7 +203,13 @@ public class JmcReadWriteVisitor {
         private final boolean constructor;
         /** For a constructor, whether {@code super(...)}/{@code this(...)} has run yet (see {@link #constructorNotInitialized}). */
         private boolean constructorInitialized = false;
-        /** The objects made in the arguments of that call whose own constructor has not been called yet. */
+        /** Internal name of the superclass. */
+        private String superName;
+
+        /**
+         * The objects of this class or its superclass made in the arguments of that call whose own constructor
+         * has not been called yet. The constructor of another class cannot be the one that the call names.
+         */
         private int newObjects = 0;
         /** The fields that the compiler has added, or {@code null} if others can be written before {@code super(...)}. */
         private Set<String> syntheticFields;
@@ -498,7 +511,7 @@ public class JmcReadWriteVisitor {
                 int opcode, String owner, String name, String descriptor, boolean isInterface) {
             if (opcode == Opcodes.INVOKESPECIAL) {
                 // We do not instrument method calls in this visit method
-                if (Objects.equals(name, "<init>")) {
+                if (Objects.equals(name, "<init>") && canBeOfThisObject(owner)) {
                     // If this is a constructor, we need to track if it has been initialized
                     if (newObjects > 0) {
                         newObjects--;
@@ -533,17 +546,33 @@ public class JmcReadWriteVisitor {
 
         @Override
         public void visitTypeInsn(int opcode, String type) {
-            if (opcode == Opcodes.NEW && constructorNotInitialized()) {
+            if (opcode == Opcodes.NEW && constructorNotInitialized() && canBeOfThisObject(type)) {
                 newObjects++;
             }
             super.visitTypeInsn(opcode, type);
+        }
+
+        /** Whether {@code super(...)} or {@code this(...)} calls a constructor of this class. */
+        private boolean canBeOfThisObject(String type) {
+            return type.equals(className) || type.equals(superName);
+        }
+
+        /** The handlers of the blocks that start at a label. */
+        private final Map<Label, List<Label>> handlersFrom = new HashMap<>();
+
+        @Override
+        public void visitTryCatchBlock(Label start, Label end, Label handler, String type) {
+            if (constructor) {
+                handlersFrom.computeIfAbsent(start, k -> new ArrayList<>()).add(handler);
+            }
+            super.visitTryCatchBlock(start, end, handler, type);
         }
 
         /** The values of {@link #newObjects} and {@link #constructorInitialized} at a jump. */
         private record AtJump(int newObjects, boolean initialized) {}
 
         /**
-         * What holds at a label, by the first jump to it. An object made in the arguments may never get its
+         * What holds at a label, by the first jump to it, or at the start of the block that it handles. An object made in the arguments may never get its
          * constructor called, because an argument of that throws. The code after the throw is reached by a jump
          * from elsewhere, and what holds there does not follow from the code before it in the class file.
          */
@@ -591,8 +620,9 @@ public class JmcReadWriteVisitor {
             if (onlyByJump && state != null) {
                 newObjects = state.newObjects();
                 constructorInitialized = state.initialized();
-                onlyByJump = false;
             }
+            onlyByJump = false;
+            handlersFrom.getOrDefault(label, List.of()).forEach(this::jumpsTo);
             super.visitLabel(label);
         }
 
