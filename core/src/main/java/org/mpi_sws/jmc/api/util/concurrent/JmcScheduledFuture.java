@@ -417,6 +417,7 @@ public class JmcScheduledFuture<T> implements RunnableScheduledFuture<T> {
      */
     final void runByWorker() {
         LOGGER.debug("Starting scheduled future: {}", thread.getTaskId());
+        JmcRuntime.noteNextTask();
         thread.runWithoutJoin(!cancelled && !removed);
     }
 }
