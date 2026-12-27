@@ -40,7 +40,11 @@ public class StepWithoutEventTest {
     @CsvSource({
         "none, FIFO", "none, LIFO", "none, RANDOM",
         "notify, FIFO", "notify, LIFO", "notify, RANDOM",
-        "notifyAll, FIFO", "notifyAll, LIFO", "notifyAll, RANDOM"
+        "notifyAll, FIFO", "notifyAll, LIFO", "notifyAll, RANDOM",
+        "pool isTerminated, FIFO", "pool isTerminated, LIFO",
+        "pool awaitTermination, FIFO", "pool awaitTermination, LIFO",
+        "scheduled isTerminated, FIFO", "scheduled isTerminated, LIFO",
+        "scheduled awaitTermination, FIFO", "scheduled awaitTermination, LIFO"
     })
     @Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
     void byMainBeforeTheThreads(String call, TrustStrategy.SchedulingPolicy policy)

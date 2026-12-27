@@ -1,5 +1,8 @@
 package org.mpi_sws.jmc.test.trust;
 
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.function.IntConsumer;
 
 /**
@@ -22,8 +25,14 @@ final class StepWithoutEventProgram {
     static void run(String call, boolean byMain, IntConsumer end) {
         StepWithoutEventProgram p = new StepWithoutEventProgram();
         Object monitor = new Object();
+        ExecutorService pool =
+                switch (call.split(" ")[0]) {
+                    case "pool" -> Executors.newFixedThreadPool(2);
+                    case "scheduled" -> Executors.newScheduledThreadPool(2);
+                    default -> null;
+                };
         if (byMain) {
-            call(call, monitor);
+            call(call, monitor, pool);
         }
         int[] read = new int[2];
         Thread[] threads = new Thread[2];
@@ -37,7 +46,7 @@ final class StepWithoutEventProgram {
                                     p.x = read[me] + 1;
                                 }
                                 if (!byMain) {
-                                    call(call, monitor);
+                                    call(call, monitor, pool);
                                 }
                             });
             threads[i].start();
@@ -51,7 +60,7 @@ final class StepWithoutEventProgram {
         end.accept(read[0]);
     }
 
-    private static void call(String call, Object monitor) {
+    private static void call(String call, Object monitor, ExecutorService pool) {
         switch (call) {
             case "none" -> {}
             case "notify" -> {
@@ -62,6 +71,15 @@ final class StepWithoutEventProgram {
             case "notifyAll" -> {
                 synchronized (monitor) {
                     monitor.notifyAll();
+                }
+            }
+            case "pool isTerminated", "scheduled isTerminated" -> pool.isTerminated();
+            case "pool awaitTermination", "scheduled awaitTermination" -> {
+                try {
+                    // Without a shutdown before.
+                    pool.awaitTermination(1, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    throw new IllegalStateException(e);
                 }
             }
             default -> throw new IllegalArgumentException(call);

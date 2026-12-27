@@ -376,7 +376,7 @@ public class JmcExecutorService extends ThreadPoolExecutor {
     @Override
     public boolean awaitTermination(long l, TimeUnit timeUnit) throws InterruptedException {
         if (!seesShutdown()) {
-            JmcRuntime.yield();
+            JmcRuntime.yieldWithoutEvent();
             return false;
         }
         forgetEarlierTasks();
