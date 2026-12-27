@@ -16,7 +16,7 @@ import org.objectweb.asm.Opcodes;
  *
  * <p>If the agent leaves out a class between {@code Thread} and this one (an annotation, a finalizer, the
  * scope) that has its own {@code run()}, that method still replaces the one of {@code JmcThread}, and
- * {@code JmcThread.start()} refuses the thread.
+ * {@code JmcThread.start()} and the pools refuse the thread.
  */
 final class JmcThreadSubclassVisitor extends ClassVisitor {
 
