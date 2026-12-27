@@ -716,6 +716,11 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
         searchClosed = false;
     }
 
+    @Override
+    public boolean knowsUpdateEvents() {
+        return true;
+    }
+
     /**
      * Prepares the fields of one iteration, all but {@link #iterationOpen} and {@link #searchClosed}, which
      * {@link #initIteration} sets once the search has begun the iteration. The path to replay and a late

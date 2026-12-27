@@ -34,14 +34,7 @@ public class JmcAtomicStampedReference<V> {
      * @param initialStamp the initial stamp
      */
     public JmcAtomicStampedReference(V initialValue, int initialStamp) {
-        if (JmcRuntimeUtils.readValuesEnabled()) {
-            // With this option the strategy supplies the value of every read and needs the pair
-            // of reference and stamp as one volatile location. This class reads both fields from
-            // memory and serializes its operations by a lock, which orders more operations than
-            // an atomic stamped reference does.
-            throw new UnsupportedOperationException(
-                    "JmcAtomicStampedReference is not supported with the agent option readValues");
-        }
+        refuse();
         JmcRuntimeUtils.writeEventWithoutYield(
                 this,
                 initialValue,
@@ -75,6 +68,7 @@ public class JmcAtomicStampedReference<V> {
      */
     public boolean compareAndSet(
             V expectedReference, V newReference, int expectedStamp, int newStamp) {
+        refuse();
         lock.lock();
         try {
             JmcRuntimeUtils.readEventWithoutYield(
@@ -127,6 +121,7 @@ public class JmcAtomicStampedReference<V> {
      * @return the current reference
      */
     public V getReference() {
+        refuse();
         lock.lock();
         try {
             JmcRuntimeUtils.readEventWithoutYield(
@@ -148,6 +143,7 @@ public class JmcAtomicStampedReference<V> {
      * @return the current stamp
      */
     public int getStamp() {
+        refuse();
         lock.lock();
         try {
             JmcRuntimeUtils.readEventWithoutYield(
@@ -170,6 +166,7 @@ public class JmcAtomicStampedReference<V> {
      * @param newStamp the new stamp
      */
     public void set(V newReference, int newStamp) {
+        refuse();
         lock.lock();
         try {
             JmcRuntimeUtils.writeEventWithoutYield(
@@ -202,6 +199,7 @@ public class JmcAtomicStampedReference<V> {
      * @return the current reference
      */
     public V get(int[] stampHolder) {
+        refuse();
         lock.lock();
         try {
             JmcRuntimeUtils.readEventWithoutYield(
@@ -224,6 +222,21 @@ public class JmcAtomicStampedReference<V> {
             return result;
         } finally {
             lock.unlock();
+        }
+    }
+
+    /**
+     * Refuses the class to a strategy that supplies values. The operations ask too: the object can be
+     * made before the check, or in one with another strategy.
+     */
+    private static void refuse() {
+        if (JmcRuntimeUtils.readValuesEnabled()) {
+            // With this option the strategy supplies the value of every read and needs the pair
+            // of reference and stamp as one volatile location. This class reads both fields from
+            // memory and serializes its operations by a lock, which orders more operations than
+            // an atomic stamped reference does.
+            throw new UnsupportedOperationException(
+                    "JmcAtomicStampedReference is not supported with the agent option readValues");
         }
     }
 }

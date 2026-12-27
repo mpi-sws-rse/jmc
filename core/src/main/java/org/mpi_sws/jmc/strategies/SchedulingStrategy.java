@@ -128,12 +128,13 @@ public interface SchedulingStrategy {
     /**
      * Whether the strategy knows an atomic update as one event: a read event with the parameters {@code
      * updateWrites} and {@code updateValue}. A strategy that orders the accesses to a location and does
-     * not know them would take the update as a read and miss the orders of two updates.
+     * not know them would take the update as a read and miss the orders of two updates. It gets a read
+     * and a write under a lock instead.
      *
-     * @return {@code true} by default
+     * @return {@code false} by default
      */
     default boolean knowsUpdateEvents() {
-        return true;
+        return false;
     }
 
     /**

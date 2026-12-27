@@ -420,6 +420,11 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
     }
 
     @Override
+    public boolean knowsUpdateEvents() {
+        return true;
+    }
+
+    @Override
     public synchronized void initIteration(int iteration, JmcModelCheckerReport report)
             throws HaltCheckerException {
         super.initIteration(iteration, report);
