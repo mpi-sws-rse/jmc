@@ -105,6 +105,18 @@ public class TrackStaticInit implements Tracker {
         return new HashSet<>(activeTasks);
     }
 
+    /**
+     * {@inheritDoc}
+     *
+     * <p>While a class is initialised this tracker keeps every other task waiting.
+     */
+    @Override
+    public String waitThatJavaHasNot() {
+        return currentStaticInitTask.isEmpty()
+                ? null
+                : "a static initialiser that waits for another thread";
+    }
+
     /** Clears all tracked static-initialization state. */
     @Override
     public void reset() {

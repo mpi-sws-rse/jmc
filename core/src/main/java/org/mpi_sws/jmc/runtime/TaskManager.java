@@ -8,6 +8,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.LongConsumer;
@@ -72,6 +73,9 @@ public class TaskManager {
      * Completing the future resumes the task. Guarded by {@link #tasksLock}.
      */
     private final Map<Long, CompletableFuture<?>> taskFutures;
+
+    /** The threads parked in {@link #wait(Long)}, by the future they wait for. */
+    private final Map<CompletableFuture<?>, Thread> parked = new ConcurrentHashMap<>();
 
     /** Lock guarding {@link #taskStates} and {@link #taskFutures}. */
     private final Object tasksLock = new Object();
@@ -313,6 +317,48 @@ public class TaskManager {
     }
 
     /**
+     * Whether every task that has not ended is parked, and only the scheduler can resume it. This is
+     * not so while a thread pool has yet to begin a task, while a thread is on its way to its park,
+     * or if one was interrupted.
+     *
+     * <p>Looks twice. A task that was not parked yet can interrupt one that was already looked at,
+     * and park before its own turn comes. After the first look all were parked, so no task of the
+     * program can do that during the second. An interrupt by a thread that is no task is not seen.
+     *
+     * @param own the task of the calling thread, which will park next, or {@code null}
+     * @return whether all tasks that have not ended are parked; {@code false} if there are none
+     */
+    public boolean allParked(Long own) {
+        synchronized (tasksLock) {
+            return lookForParked(own) && lookForParked(own);
+        }
+    }
+
+    private boolean lookForParked(Long own) {
+        boolean any = false;
+        for (Map.Entry<Long, TaskState> task : taskStates.entrySet()) {
+            if (task.getValue() == TaskState.TERMINATED) {
+                continue;
+            }
+            CompletableFuture<?> future = taskFutures.get(task.getKey());
+            if (task.getValue() != TaskState.BLOCKED || future == null || future.isDone()) {
+                return false;
+            }
+            // In this order: a thread that has seen its interrupt, and cleared it, no longer
+            // waits.
+            boolean isOwn = task.getKey().equals(own);
+            Thread thread = isOwn ? Thread.currentThread() : parked.get(future);
+            if (thread == null
+                    || thread.isInterrupted()
+                    || !isOwn && thread.getState() != Thread.State.WAITING) {
+                return false;
+            }
+            any = true;
+        }
+        return any;
+    }
+
+    /**
      * Return the size of the task pool.
      *
      * @return the size of the task pool
@@ -431,9 +477,11 @@ public class TaskManager {
             LOGGER.debug("Task {} is waiting on future {}", taskId, future);
             T result;
             RegionProfiler.parkBegin(castedFuture);
+            parked.put(castedFuture, Thread.currentThread());
             try {
                 result = castedFuture.get();
             } finally {
+                parked.remove(castedFuture);
                 RegionProfiler.resumed(castedFuture);
             }
             wakeHook(taskId);
