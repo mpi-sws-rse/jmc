@@ -57,6 +57,13 @@ final class TrustReplayProgram {
                 run(() -> r[0] = addInMonitor(s), () -> r[1] = addInMonitor(s));
                 finish(s, r, r[0] < r[1], end);
             }
+            case "notification before" -> {
+                synchronized (s) {
+                    s.notifyAll();
+                }
+                run(() -> r[0] = addInMonitor(s), () -> r[1] = addInMonitor(s));
+                finish(s, r, r[0] < r[1], end);
+            }
             case "unjoined threads" -> {
                 new Thread(() -> s.x = 1).start();
                 new Thread(() -> s.y = 1).start();
