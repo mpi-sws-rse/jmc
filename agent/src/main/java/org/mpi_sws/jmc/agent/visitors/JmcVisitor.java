@@ -190,7 +190,10 @@ public class JmcVisitor {
         } else {
             innermost =
                     new JmcReadWriteVisitor.ReadWriteClassVisitor(
-                            cw, readValues, new EarlyFinalFields(hierarchy).of(cr));
+                            cw,
+                            readValues,
+                            new EarlyFinalFields(hierarchy).of(cr),
+                            new WritesBeforeSuper(cr));
         }
 
         // sees what the visitors before it have not replaced

@@ -82,35 +82,23 @@ class WriteBeforeSuperTest {
         Class.forName("Early", true, loader).getDeclaredConstructors();
     }
 
-    /** Kotlin and Scala write their fields before the call. */
+    /** The write to this object cannot be reported, the one to the other object of the class is. */
     @Test
-    void ofAnotherLanguage() throws Exception {
-        for (String source : new String[] {null, "Early.kt"}) {
-            byte[] result = JmcVisitor.transform(early(Opcodes.V17, source, 0));
-            assertEquals(0, reportedWrites(result), source);
-            verify(result);
+    void onlyTheOneToThisObjectIsLeftOut() throws Exception {
+        for (String source : new String[] {null, "Early.kt", "Early.java"}) {
+            for (int access : new int[] {0, Opcodes.ACC_SYNTHETIC}) {
+                byte[] result = JmcVisitor.transform(early(Opcodes.V17, source, access));
+                assertEquals(1, reportedWrites(result), source);
+                verify(result);
+            }
         }
     }
 
-    /** Not loaded: this JVM can be older. */
+    /** From this version on, the source can contain such a write. Not loaded: this JVM can be older. */
     @Test
     void sinceJava22() {
-        assertEquals(0, reportedWrites(JmcVisitor.transform(early(Opcodes.V22, "Early.java", 0))));
-        assertEquals(0, reportedWrites(JmcVisitor.transform(early(Opcodes.V25, "Early.java", 0))));
-    }
-
-    /** The fields for the outer object and captured variables. */
-    @Test
-    void ofFieldsThatTheCompilerAdds() throws Exception {
-        byte[] result = JmcVisitor.transform(early(Opcodes.V17, "Early.java", Opcodes.ACC_SYNTHETIC));
-        assertEquals(0, reportedWrites(result));
-        verify(result);
-    }
-
-    /** No Java compiler writes such a class; it shows that the rule depends on the field. */
-    @Test
-    void ofOtherFieldsInAnOlderJavaClassIsReported() {
-        assertEquals(2, reportedWrites(JmcVisitor.transform(early(Opcodes.V21, "Early.java", 0))));
+        assertEquals(1, reportedWrites(JmcVisitor.transform(early(Opcodes.V22, "Early.java", 0))));
+        assertEquals(1, reportedWrites(JmcVisitor.transform(early(Opcodes.V25, "Early.java", 0))));
     }
 
     /**
@@ -168,6 +156,131 @@ class WriteBeforeSuperTest {
         verify(result);
     }
 
+    /**
+     * As Kotlin can compile an argument that leaves a block: one jump to the call drops a new object of the
+     * superclass, the other has called its constructor.
+     */
+    @Test
+    void afterTwoJumpsWithDifferentObjects() throws Exception {
+        Label complete = new Label();
+        Label call = new Label();
+        byte[] result =
+                constructor(
+                        mv -> {
+                            mv.visitVarInsn(Opcodes.ALOAD, 0);
+                            mv.visitTypeInsn(Opcodes.NEW, "java/lang/Object");
+                            mv.visitInsn(Opcodes.DUP);
+                            mv.visitVarInsn(Opcodes.ILOAD, 1);
+                            mv.visitJumpInsn(Opcodes.IFEQ, complete);
+                            mv.visitInsn(Opcodes.POP2);
+                            mv.visitJumpInsn(Opcodes.GOTO, call);
+                            mv.visitLabel(complete);
+                            newObject(mv);
+                            mv.visitInsn(Opcodes.POP);
+                            mv.visitJumpInsn(Opcodes.GOTO, call);
+                            mv.visitLabel(call);
+                            newObject(mv);
+                            write(mv);
+                            mv.visitInsn(Opcodes.RETURN);
+                        });
+        assertEquals(1, reportedWrites(result));
+        verify(result);
+    }
+
+    /** The only way out of the loop drops the new object. */
+    @Test
+    void afterALoopThatDropsItsObject() throws Exception {
+        Label loop = new Label();
+        Label next = new Label();
+        Label call = new Label();
+        byte[] result =
+                constructor(
+                        mv -> {
+                            mv.visitLabel(loop);
+                            mv.visitTypeInsn(Opcodes.NEW, "java/lang/Object");
+                            mv.visitInsn(Opcodes.DUP);
+                            mv.visitVarInsn(Opcodes.ILOAD, 1);
+                            mv.visitJumpInsn(Opcodes.IFEQ, next);
+                            mv.visitInsn(Opcodes.POP2);
+                            mv.visitJumpInsn(Opcodes.GOTO, call);
+                            mv.visitLabel(next);
+                            newObject(mv);
+                            mv.visitInsn(Opcodes.POP);
+                            mv.visitJumpInsn(Opcodes.GOTO, loop);
+                            mv.visitLabel(call);
+                            callSuper(mv);
+                            write(mv);
+                            mv.visitInsn(Opcodes.RETURN);
+                        });
+        assertEquals(1, reportedWrites(result));
+        verify(result);
+    }
+
+    /** The code before the call stands behind the code after it. */
+    @Test
+    void ofCodeThatStandsBehindTheCall() throws Exception {
+        Label before = new Label();
+        Label call = new Label();
+        byte[] result =
+                constructor(
+                        mv -> {
+                            mv.visitJumpInsn(Opcodes.GOTO, before);
+                            mv.visitLabel(call);
+                            callSuper(mv);
+                            write(mv);
+                            mv.visitInsn(Opcodes.RETURN);
+                            mv.visitLabel(before);
+                            write(mv);
+                            mv.visitJumpInsn(Opcodes.GOTO, call);
+                        });
+        assertEquals(1, reportedWrites(result));
+        verify(result);
+    }
+
+    /** An argument of this(...) makes an object of the superclass; a second constructor has its own writes. */
+    @Test
+    void ofTwoConstructors() throws Exception {
+        byte[] result =
+                classWith(
+                        cw -> {
+                            method(
+                                    cw,
+                                    "()V",
+                                    mv -> {
+                                        mv.visitVarInsn(Opcodes.ALOAD, 0);
+                                        mv.visitTypeInsn(Opcodes.NEW, "java/lang/Object");
+                                        mv.visitInsn(Opcodes.DUP);
+                                        newObject(mv);
+                                        mv.visitMethodInsn(
+                                                Opcodes.INVOKEVIRTUAL,
+                                                "java/lang/Object",
+                                                "hashCode",
+                                                "()I",
+                                                false);
+                                        mv.visitMethodInsn(
+                                                Opcodes.INVOKESPECIAL, "Early", "<init>", "(I)V", false);
+                                        write(mv);
+                                        mv.visitInsn(Opcodes.RETURN);
+                                    });
+                            method(
+                                    cw,
+                                    "(I)V",
+                                    mv -> {
+                                        write(mv);
+                                        callSuper(mv);
+                                        write(mv);
+                                        mv.visitInsn(Opcodes.RETURN);
+                                    });
+                        });
+        assertEquals(2, reportedWrites(result));
+        verify(result);
+    }
+
+    /** Calls the constructor of Object on the object on the stack. */
+    private static void newObject(MethodVisitor mv) {
+        mv.visitMethodInsn(Opcodes.INVOKESPECIAL, "java/lang/Object", "<init>", "()V", false);
+    }
+
     private static void throwNull(MethodVisitor mv) {
         mv.visitInsn(Opcodes.ACONST_NULL);
         mv.visitTypeInsn(Opcodes.CHECKCAST, "java/lang/Error");
@@ -187,16 +300,24 @@ class WriteBeforeSuperTest {
 
     /** The class Early with a field n and this constructor, whose parameter is an int, instrumented. */
     private static byte[] constructor(Consumer<MethodVisitor> code) {
+        return classWith(cw -> method(cw, "(I)V", code));
+    }
+
+    private static byte[] classWith(Consumer<ClassWriter> methods) {
         ClassWriter cw = new ClassWriter(ClassWriter.COMPUTE_FRAMES);
         cw.visit(Opcodes.V1_8, Opcodes.ACC_PUBLIC, "Early", null, "java/lang/Object", null);
         cw.visitSource("Early.scala", null);
         cw.visitField(Opcodes.ACC_PUBLIC, "n", "I", null, null).visitEnd();
-        MethodVisitor mv = cw.visitMethod(Opcodes.ACC_PUBLIC, "<init>", "(I)V", null, null);
+        methods.accept(cw);
+        cw.visitEnd();
+        return JmcVisitor.transform(cw.toByteArray());
+    }
+
+    private static void method(ClassWriter cw, String descriptor, Consumer<MethodVisitor> code) {
+        MethodVisitor mv = cw.visitMethod(Opcodes.ACC_PUBLIC, "<init>", descriptor, null, null);
         mv.visitCode();
         code.accept(mv);
         mv.visitMaxs(0, 0);
         mv.visitEnd();
-        cw.visitEnd();
-        return JmcVisitor.transform(cw.toByteArray());
     }
 }

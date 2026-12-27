@@ -7,13 +7,10 @@ import org.objectweb.asm.Label;
 import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
 
-import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.HashSet;
-import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.BiPredicate;
 
 
 /**
@@ -35,38 +32,6 @@ public class JmcReadWriteVisitor {
         /** Set of final field names in this class (format: "owner/name") */
         private final Set<String> finalFields = new HashSet<>();
 
-        /** The names of the fields that the compiler has added to this class. */
-        private final Set<String> syntheticFields = new HashSet<>();
-
-        /**
-         * Whether only the compiler writes fields before the call of {@code super(...)}: the class file
-         * names a Java source file and is older than Java 22, which allows such writes in the source.
-         */
-        private boolean onlySyntheticBeforeSuper;
-
-        /** Whether the class file is older than Java 22. */
-        private boolean beforeJava22;
-
-        /**
-         * Constructor.
-         *
-         * @param cv The underlying ClassVisitor
-         */
-        public ReadWriteClassVisitor(ClassVisitor cv) {
-            this(cv, false);
-        }
-
-        /**
-         * Constructor.
-         *
-         * @param cv The underlying ClassVisitor
-         * @param readValues Whether a field read takes its value from the scheduling strategy
-         *     when the strategy supplies one
-         */
-        public ReadWriteClassVisitor(ClassVisitor cv, boolean readValues) {
-            this(cv, readValues, Set.of());
-        }
-
         /**
          * Constructor.
          *
@@ -74,13 +39,23 @@ public class JmcReadWriteVisitor {
          * @param readValues whether a field read takes its value from the scheduling strategy
          * @param earlyFinalFields the names of the final instance fields of the class that another
          *     thread can read before they are written; see {@link EarlyFinalFields}
+         * @param writesBeforeSuper the writes that cannot be reported
          */
         ReadWriteClassVisitor(
-                ClassVisitor cv, boolean readValues, Set<String> earlyFinalFields) {
+                ClassVisitor cv,
+                boolean readValues,
+                Set<String> earlyFinalFields,
+                WritesBeforeSuper writesBeforeSuper) {
             super(Opcodes.ASM9, cv);
             this.readValues = readValues;
             this.earlyFinalFields = earlyFinalFields;
+            this.writesBeforeSuper = writesBeforeSuper;
         }
+
+        private final WritesBeforeSuper writesBeforeSuper;
+
+        /** The number of constructors visited so far. */
+        private int constructors;
 
         /** Final instance fields whose accesses are reported. */
         private final Set<String> earlyFinalFields;
@@ -90,9 +65,6 @@ public class JmcReadWriteVisitor {
 
         /** Internal name of the class being visited (captured in {@link #visit}). */
         private String className;
-
-        /** Internal name of its superclass, after the replacements of the visitors before this one. */
-        private String superName;
 
         /**
          * Captures the class name and whether it is an interface, then forwards the header.
@@ -113,21 +85,12 @@ public class JmcReadWriteVisitor {
                 String superName,
                 String[] interfaces) {
             className = name;
-            this.superName = superName;
-            beforeJava22 = (version & 0xFFFF) < Opcodes.V22;
 
             if ((access & Opcodes.ACC_INTERFACE) != 0) {
                 isInterface = true;
             }
 
             super.visit(version, access, name, signature, superName, interfaces);
-        }
-
-        @Override
-        public void visitSource(String source, String debug) {
-            onlySyntheticBeforeSuper =
-                    beforeJava22 && source != null && source.endsWith(".java");
-            super.visitSource(source, debug);
         }
 
         /**
@@ -147,9 +110,6 @@ public class JmcReadWriteVisitor {
             // Track final fields
             if ((access & Opcodes.ACC_FINAL) != 0) {
                 finalFields.add(className + "/" + name);
-            }
-            if ((access & Opcodes.ACC_SYNTHETIC) != 0) {
-                syntheticFields.add(name);
             }
             return super.visitField(access, name, descriptor, signature, value);
         }
@@ -183,10 +143,12 @@ public class JmcReadWriteVisitor {
 
             ReadWriteMethodVisitor method =
                     new ReadWriteMethodVisitor(
-                            mv, access, descriptor, "<init>".equals(name), className, finalFields, readValues);
-            method.syntheticFields = onlySyntheticBeforeSuper ? syntheticFields : null;
+                            mv, access, descriptor, className, finalFields, readValues);
             method.earlyFinalFields = earlyFinalFields;
-            method.superName = superName;
+            if ("<init>".equals(name)) {
+                int number = constructors++;
+                method.unreported = (write, field) -> writesBeforeSuper.contains(number, write, field);
+            }
             return method;
         }
     }
@@ -199,20 +161,11 @@ public class JmcReadWriteVisitor {
         /** Whether the current field access was instrumented, gating the following yield and stack bump. */
         private boolean instrumented;
 
-        /** Whether the method being visited is a constructor ({@code <init>}). */
-        private final boolean constructor;
-        /** For a constructor, whether {@code super(...)}/{@code this(...)} has run yet (see {@link #constructorNotInitialized}). */
-        private boolean constructorInitialized = false;
-        /** Internal name of the superclass. */
-        private String superName;
+        /** For a constructor: whether the write with this number, to this field of the class, is not reported. */
+        private BiPredicate<Integer, String> unreported;
 
-        /**
-         * The objects of this class or its superclass made in the arguments of that call whose own constructor
-         * has not been called yet. The constructor of another class cannot be the one that the call names.
-         */
-        private int newObjects = 0;
-        /** The fields that the compiler has added, or {@code null} if others can be written before {@code super(...)}. */
-        private Set<String> syntheticFields;
+        /** The number of writes to fields of the class so far. */
+        private int writes;
 
         /** The final instance fields of the class whose accesses are reported. */
         private Set<String> earlyFinalFields = Set.of();
@@ -229,14 +182,13 @@ public class JmcReadWriteVisitor {
          * @param mv         The underlying MethodVisitor
          * @param access     The method's access flags
          * @param descriptor The method descriptor (e.g., "(I)V")
-         * @param constructor Whether this is a constructor
          * @param className The name of the class being visited
          * @param finalFields Set of final field keys (format: "owner/name")
          */
         public ReadWriteMethodVisitor(
-                MethodVisitor mv, int access, String descriptor, boolean constructor,
+                MethodVisitor mv, int access, String descriptor,
                 String className, Set<String> finalFields) {
-            this(mv, access, descriptor, constructor, className, finalFields, false);
+            this(mv, access, descriptor, className, finalFields, false);
         }
 
         /** Whether a field read takes its value from the scheduling strategy. */
@@ -248,19 +200,17 @@ public class JmcReadWriteVisitor {
          * @param mv         The underlying MethodVisitor
          * @param access     The method's access flags
          * @param descriptor The method descriptor (e.g., "(I)V")
-         * @param constructor Whether this is a constructor
          * @param className The name of the class being visited
          * @param finalFields Set of final field keys (format: "owner/name")
          * @param readValues Whether a field read takes its value from the scheduling strategy
          *     when the strategy supplies one
          */
         public ReadWriteMethodVisitor(
-                MethodVisitor mv, int access, String descriptor, boolean constructor,
+                MethodVisitor mv, int access, String descriptor,
                 String className, Set<String> finalFields, boolean readValues) {
             super(Opcodes.ASM9, mv, access, descriptor);
             this.readValues = readValues;
             this.instrumented = false;
-            this.constructor = constructor;
             this.className = className;
             this.finalFields = finalFields;
         }
@@ -271,7 +221,7 @@ public class JmcReadWriteVisitor {
          *
          * <p>Exemptions (no instrumentation): {@code java/lang/System} fields, the compiler-generated
          * {@code $assertionsDisabled} field, a write to the object of the constructor before {@code
-         * super(...)} has run (see {@link #mayWriteNewObject}), and final fields. When instrumentation is emitted,
+         * super(...)} has run (see {@link WritesBeforeSuper}), and final fields. When instrumentation is emitted,
          * {@link #instrumented} is set so the caller inserts a following yield.
          *
          * @param owner the internal name of the field's owner
@@ -290,9 +240,6 @@ public class JmcReadWriteVisitor {
                 // Ignore assertionsDisabled field
                 return;
             }
-            if (isWrite && mayWriteNewObject(owner, name)) {
-                return;
-            }
             // Skip final fields - they don't need synchronization
             String fieldKey = owner + "/" + name;
             if (finalFields.contains(fieldKey)) {
@@ -307,35 +254,6 @@ public class JmcReadWriteVisitor {
         }
 
         /**
-         * Reports whether we are inside a constructor before its {@code super(...)}/{@code this(...)}
-         * call has run: the code of the arguments of that call.
-         *
-         * @return {@code true} only for a constructor whose initializer chain has not yet executed
-         */
-        private boolean constructorNotInitialized() {
-            // The method we are visiting is either
-            // 1. not a constructor
-            // 2. or a constructor that has been initialized
-            return constructor && !constructorInitialized;
-        }
-
-        /**
-         * Whether a write can be one to the object of the constructor before {@code super(...)} has run.
-         * The object cannot be passed to a method then, so the write is not reported. No other thread
-         * can see it.
-         *
-         * <p>Before Java 22 the source cannot contain such a write; the compiler adds some, for the
-         * outer object and captured variables. From Java 22 on, and in other languages, there can be
-         * more. In a class file of Java 22 or later, or one that does not name a Java source file, a
-         * write to another object of the same class is therefore not reported here.
-         */
-        private boolean mayWriteNewObject(String owner, String name) {
-            return constructorNotInitialized()
-                    && owner.equals(className)
-                    && (syntheticFields == null || syntheticFields.contains(name));
-        }
-
-        /**
          * Instrument field accesses. GETFIELD and GETSTATIC are considered "Read" accesses,
          * PUTFIELD and PUTSTATIC are considered "Write" accesses.
          *
@@ -344,6 +262,13 @@ public class JmcReadWriteVisitor {
          */
         @Override
         public void visitFieldInsn(int opcode, String owner, String name, String descriptor) {
+            if (opcode == Opcodes.PUTFIELD
+                    && unreported != null
+                    && owner.equals(className)
+                    && unreported.test(writes++, name)) {
+                super.visitFieldInsn(opcode, owner, name, descriptor);
+                return;
+            }
             boolean shouldInstrument = false;
             boolean isWrite = false;
             boolean isStatic = false;
@@ -385,8 +310,7 @@ public class JmcReadWriteVisitor {
                 }
             } else if (shouldInstrument
                     && owner.equals(className)
-                    && earlyFinalFields.contains(name)
-                    && !(isWrite && mayWriteNewObject(owner, name))) {
+                    && earlyFinalFields.contains(name)) {
                 accessEarlyFinalField(opcode, owner, name, descriptor);
             } else if (shouldInstrument) {
                 // For instance fields: instrument first, then execute
@@ -495,10 +419,7 @@ public class JmcReadWriteVisitor {
 
 
         /**
-         * Tracks constructor initialization; it does not itself instrument calls. An {@code
-         * INVOKESPECIAL <init>} that is not the one of an object made in the arguments marks the
-         * constructor's {@code super(...)}/{@code this(...)} as having run (setting {@link #constructorInitialized}), which re-enables field-write instrumentation
-         * for the remainder of the constructor. The call is forwarded unchanged.
+         * Notes a call that writes fields without an event. The call is forwarded unchanged.
          *
          * @param opcode the invocation opcode
          * @param owner the internal name of the method's owner
@@ -509,17 +430,6 @@ public class JmcReadWriteVisitor {
         @Override
         public void visitMethodInsn(
                 int opcode, String owner, String name, String descriptor, boolean isInterface) {
-            if (opcode == Opcodes.INVOKESPECIAL) {
-                // We do not instrument method calls in this visit method
-                if (Objects.equals(name, "<init>") && canBeOfThisObject(owner)) {
-                    // If this is a constructor, we need to track if it has been initialized
-                    if (newObjects > 0) {
-                        newObjects--;
-                    } else {
-                        constructorInitialized = true;
-                    }
-                }
-            }
             if (writesFieldsUnseen(owner, name)) {
                 super.visitMethodInsn(
                         Opcodes.INVOKESTATIC,
@@ -542,88 +452,6 @@ public class JmcReadWriteVisitor {
                             && !name.equals("setAccessible")
                     || (owner.equals("java/io/ObjectInputStream") || owner.equals("java/io/ObjectInput"))
                             && (name.equals("readObject") || name.equals("readUnshared"));
-        }
-
-        @Override
-        public void visitTypeInsn(int opcode, String type) {
-            if (opcode == Opcodes.NEW && constructorNotInitialized() && canBeOfThisObject(type)) {
-                newObjects++;
-            }
-            super.visitTypeInsn(opcode, type);
-        }
-
-        /** Whether {@code super(...)} or {@code this(...)} calls a constructor of this class. */
-        private boolean canBeOfThisObject(String type) {
-            return type.equals(className) || type.equals(superName);
-        }
-
-        /** The handlers of the blocks that start at a label. */
-        private final Map<Label, List<Label>> handlersFrom = new HashMap<>();
-
-        @Override
-        public void visitTryCatchBlock(Label start, Label end, Label handler, String type) {
-            if (constructor) {
-                handlersFrom.computeIfAbsent(start, k -> new ArrayList<>()).add(handler);
-            }
-            super.visitTryCatchBlock(start, end, handler, type);
-        }
-
-        /** The values of {@link #newObjects} and {@link #constructorInitialized} at a jump. */
-        private record AtJump(int newObjects, boolean initialized) {}
-
-        /**
-         * What holds at a label, by the first jump to it, or at the start of the block that it handles. An object made in the arguments may never get its
-         * constructor called, because an argument of that throws. The code after the throw is reached by a jump
-         * from elsewhere, and what holds there does not follow from the code before it in the class file.
-         */
-        private final Map<Label, AtJump> atLabels = new HashMap<>();
-
-        /** Whether the code before the current place does not go on to it. */
-        private boolean onlyByJump;
-
-        private void jumpsTo(Label label) {
-            if (constructor) {
-                atLabels.putIfAbsent(label, new AtJump(newObjects, constructorInitialized));
-            }
-        }
-
-        @Override
-        public void visitJumpInsn(int opcode, Label label) {
-            jumpsTo(label);
-            onlyByJump = opcode == Opcodes.GOTO;
-            super.visitJumpInsn(opcode, label);
-        }
-
-        @Override
-        public void visitTableSwitchInsn(int min, int max, Label dflt, Label... labels) {
-            jumpsTo(dflt);
-            for (Label label : labels) {
-                jumpsTo(label);
-            }
-            onlyByJump = true;
-            super.visitTableSwitchInsn(min, max, dflt, labels);
-        }
-
-        @Override
-        public void visitLookupSwitchInsn(Label dflt, int[] keys, Label[] labels) {
-            jumpsTo(dflt);
-            for (Label label : labels) {
-                jumpsTo(label);
-            }
-            onlyByJump = true;
-            super.visitLookupSwitchInsn(dflt, keys, labels);
-        }
-
-        @Override
-        public void visitLabel(Label label) {
-            AtJump state = atLabels.get(label);
-            if (onlyByJump && state != null) {
-                newObjects = state.newObjects();
-                constructorInitialized = state.initialized();
-            }
-            onlyByJump = false;
-            handlersFrom.getOrDefault(label, List.of()).forEach(this::jumpsTo);
-            super.visitLabel(label);
         }
 
         /**
@@ -661,9 +489,6 @@ public class JmcReadWriteVisitor {
          */
         @Override
         public void visitInsn(int opcode) {
-            if (opcode == Opcodes.ATHROW || opcode >= Opcodes.IRETURN && opcode <= Opcodes.RETURN) {
-                onlyByJump = true;
-            }
             if (!readValues) {
                 super.visitInsn(opcode);
                 return;
