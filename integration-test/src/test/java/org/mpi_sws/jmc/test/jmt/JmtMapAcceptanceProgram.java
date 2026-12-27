@@ -19,8 +19,8 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public class JmtMapAcceptanceProgram {
     private final ConcurrentHashMap<String, String> map = new ConcurrentHashMap<>();
-    private int x;
-    private int y;
+    private int ofFirst;
+    private int ofSecond;
     private int readByFirst = -1;
     private int readBySecond = -1;
     private String gotByFirst;
@@ -29,6 +29,7 @@ public class JmtMapAcceptanceProgram {
 
     /** A call of the map by one of the two threads; returns what the call returned. */
     public interface Call {
+        /** Calls the map once and returns what the call returned. */
         String on(ConcurrentHashMap<String, String> map);
     }
 
@@ -36,16 +37,16 @@ public class JmtMapAcceptanceProgram {
         Thread a =
                 new Thread(
                         () -> {
-                            x = 1;
+                            ofFirst = 1;
                             gotByFirst = first.on(map);
-                            readByFirst = y;
+                            readByFirst = ofSecond;
                         });
         Thread b =
                 new Thread(
                         () -> {
-                            y = 1;
+                            ofSecond = 1;
                             gotBySecond = second.on(map);
-                            readBySecond = x;
+                            readBySecond = ofFirst;
                         });
         a.start();
         b.start();
@@ -150,6 +151,7 @@ public class JmtMapAcceptanceProgram {
     public static final class Key {
         private final int number;
 
+        /** A key with this number. */
         public Key(int number) {
             this.number = number;
         }
