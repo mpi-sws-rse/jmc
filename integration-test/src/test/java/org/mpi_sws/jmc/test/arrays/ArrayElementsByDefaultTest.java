@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Order;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestMethodOrder;
 import org.junit.jupiter.api.Timeout;
@@ -22,6 +23,7 @@ import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
 import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 import org.mpi_sws.jmc.strategies.trust.TrustStrategy.SchedulingPolicy;
 
+import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -33,6 +35,14 @@ import java.util.Set;
 @Timeout(value = 300, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 class ArrayElementsByDefaultTest {
+
+    /** What a library has got in one test counts for every later check of the JVM. */
+    @AfterEach
+    void forgetTheLibraries() throws ReflectiveOperationException {
+        Field kept = Class.forName("org.mpi_sws.jmc.runtime.JmcArrays").getDeclaredField("KEPT");
+        kept.setAccessible(true);
+        ((Set<?>) kept.get(null)).clear();
+    }
 
     private static final String SWITCH = "jmc.agent.arrayElements";
 

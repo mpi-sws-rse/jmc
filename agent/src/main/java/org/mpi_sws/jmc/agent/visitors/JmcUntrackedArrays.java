@@ -182,7 +182,9 @@ final class JmcUntrackedArrays {
                 value,
                 source ->
                         source.getOpcode() == Opcodes.NEWARRAY
-                                || source.getOpcode() == Opcodes.ANEWARRAY);
+                                || source.getOpcode() == Opcodes.ANEWARRAY
+                                // Origins gives it to the copies of a new array only.
+                                || source.getOpcode() == Opcodes.DUP);
     }
 
     /** The compiler's table for a switch over an enum, which only its initializer writes. */
