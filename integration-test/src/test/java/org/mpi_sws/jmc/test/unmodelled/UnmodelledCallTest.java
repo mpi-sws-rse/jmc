@@ -40,7 +40,7 @@ import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.LockSupport;
 import java.util.concurrent.locks.ReentrantLock;
-import java.util.concurrent.locks.ReentrantReadWriteLock;
+import java.util.concurrent.locks.StampedLock;
 import java.util.function.Consumer;
 import java.util.function.IntFunction;
 import java.util.function.IntPredicate;
@@ -109,8 +109,8 @@ public class UnmodelledCallTest {
                 "new java.util.concurrent.ConcurrentHashMap()",
                 () -> new ConcurrentHashMap<Integer, Integer>().put(1, 1));
         refused(
-                "new java.util.concurrent.locks.ReentrantReadWriteLock()",
-                () -> new ReentrantReadWriteLock().writeLock().lock());
+                "new java.util.concurrent.locks.StampedLock()",
+                () -> new StampedLock().writeLock());
     }
 
     /** The exception of a worker does not reach main. */
@@ -244,7 +244,7 @@ public class UnmodelledCallTest {
                     Consumer<Semaphore> c = Semaphore::release;
                     c.accept(semaphore);
                 });
-        Lock lock = new ReentrantReadWriteLock().readLock();
+        Lock lock = new StampedLock().asReadLock();
         refused(
                 "java.util.concurrent.locks.Lock.lock()",
                 () -> {
@@ -597,7 +597,7 @@ public class UnmodelledCallTest {
     @Test
     void locks() {
         refused("java.util.concurrent.locks.LockSupport.park()", () -> LockSupport.park());
-        Lock lock = new ReentrantReadWriteLock().readLock();
+        Lock lock = new StampedLock().asReadLock();
         refused("java.util.concurrent.locks.Lock.lock()", () -> lock.lock());
     }
 

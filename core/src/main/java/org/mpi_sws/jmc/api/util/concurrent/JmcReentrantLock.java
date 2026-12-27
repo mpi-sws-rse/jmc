@@ -10,14 +10,19 @@ import org.mpi_sws.jmc.strategies.trust.MeasureGraphCoverageStrategy;
 import org.mpi_sws.jmc.strategies.trust.TrustStrategy;
 import java.util.Objects;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.Condition;
+import java.util.concurrent.locks.Lock;
 
 /**
  * A reentrant lock that can be used to synchronize access to shared resources. Replacement for
  * {@link java.util.concurrent.locks.ReentrantLock}
  *
  * <p>Yields control to the runtime for lock and unlock.
+ *
+ * <p>A program can also use the lock as a {@link Lock}. What JMC does not model of that interface,
+ * waiting with a time limit, interruptible locking and conditions, ends the check.
  */
-public class JmcReentrantLock {
+public class JmcReentrantLock implements Lock {
 
     /** Lock state modelled as a plain field ({@code 0} = free, {@code 1} = held) whose reads/writes are reported. */
     private int token = 0;
@@ -94,6 +99,7 @@ public class JmcReentrantLock {
      * <p>If the task holds the lock already, it only takes it once more: nobody else can see that, so
      * nothing is reported.
      */
+    @Override
     public void lock() {
         acquire();
     }
@@ -150,6 +156,7 @@ public class JmcReentrantLock {
      *
      * @throws IllegalMonitorStateException if the thread does not hold the lock
      */
+    @Override
     public void unlock() {
         if (Generation.isLeftover()) {
             token = 0;
@@ -220,6 +227,7 @@ public class JmcReentrantLock {
      *
      * @return {@code true} if the lock was acquired
      */
+    @Override
     public boolean tryLock() {
         refuseWithoutAnswer("tryLock()");
         if (isHeldByCaller()) {
@@ -247,7 +255,22 @@ public class JmcReentrantLock {
         return false;
     }
 
+    @Override
+    public void lockInterruptibly() {
+        JmcRefusal.refuse("java.util.concurrent.locks.ReentrantLock.lockInterruptibly()");
+        throw new UnsupportedOperationException("lockInterruptibly");
+    }
+
+    @Override
+    public Condition newCondition() {
+        JmcRefusal.refuse("java.util.concurrent.locks.ReentrantLock.newCondition()");
+        throw new UnsupportedOperationException("newCondition");
+    }
+
+    /** Ends the check. Outside a check the time limit is ignored. */
+    @Override
     public boolean tryLock(long timeout, TimeUnit unit) throws InterruptedException {
+        JmcRefusal.refuse("java.util.concurrent.locks.ReentrantLock.tryLock(long, TimeUnit)");
         if (isHeldByCaller()) {
             acquire();
             return true;
