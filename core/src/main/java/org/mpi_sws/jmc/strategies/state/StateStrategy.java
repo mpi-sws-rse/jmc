@@ -43,6 +43,7 @@ import java.util.Collections;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -150,7 +151,9 @@ import java.util.function.Predicate;
  * would not be the same in every execution). Memory that two
  * processes share is therefore not seen: if a process changes what another one reads, states that differ
  * can have equal keys, and with a store the search may then miss behaviour. Keeping every mutable object
- * inside one process is the program's obligation and is not checked. No budget counts these events, so a
+ * inside one process is the program's obligation and is not checked, with one exception: a read of
+ * memory that a halted process wrote after its halt is an error (see {@link #onMemoryAccess}). No budget
+ * counts these events, so a
  * task that loops over memory without ever raising an event of the message-passing API (waiting for a
  * shared flag, say) is not stopped and the run does not end. Any other event that is not of the
  * message-passing API (a lock, a wait, a thread of another kind) is refused with an error. A task must
@@ -592,6 +595,29 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
      */
     private final Set<Long> halted = new HashSet<>();
 
+    /**
+     * The memory that halted processes have written in this iteration, since their halt: for each object
+     * (compared by identity; {@link #STATIC} stands for the static fields) the fields or array elements
+     * written (a field by its declaring class and name, an array element by its index), each with the
+     * process that wrote it last. See {@link #onMemoryAccess}.
+     */
+    private final Map<Object, Map<String, Long>> writtenAfterHalt = new IdentityHashMap<>();
+
+    /**
+     * The halted processes that have read a place of {@link #writtenAfterHalt} in this iteration. What a
+     * static initialiser writes is not excused for them (see {@link #initialises}): it may be a copy.
+     */
+    private final Set<Long> readAfterHaltWrites = new HashSet<>();
+
+    /** The key of the static fields in {@link #writtenAfterHalt}. */
+    private static final Object STATIC = new Object();
+
+    /**
+     * The class that declares a field, by the class named at an access and the field's name: the same field
+     * is named through a subclass at one access and through its own class at another.
+     */
+    private final Map<String, String> declaringClass = new HashMap<>();
+
     /** The first error of this iteration, or {@code null}. Set by {@link #latch}, cleared by the reset. */
     private HaltExecutionException fault;
 
@@ -698,6 +724,8 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
      */
     private void clearIteration() {
         halted.clear();
+        writtenAfterHalt.clear();
+        readAfterHaltWrites.clear();
         buffers = Buffers.empty(clocksOn);
         clocks = TaskClocks.EMPTY;
         sendCount.clear();
@@ -869,6 +897,7 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
             // nothing is traced, and neither the task tracker nor the search hears of it. The runtime pauses
             // the task after the event all the same, so it is noted for next() to resume it at once; while
             // an iteration is being ended the task is resumed in its turn like any task that can run.
+            onMemoryAccess(task, type == JmcRuntimeEvent.Type.WRITE_EVENT, event);
             if (!ending) {
                 passingTask = task;
             }
@@ -1056,6 +1085,160 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
         }
         traces.put(child, TaskTrace.ofCreated(identity));
         record(task, TraceEvent.create(child));
+    }
+
+    /**
+     * An access to memory that instrumented code reported. The strategy does not follow memory, with one
+     * exception. The code of a halted process that still runs (a {@code finally} block, a handler) is no
+     * part of an execution, but what it writes to memory stays written. A task of the program that reads
+     * such a place afterwards (main, after its final request has ended a waiting daemon whose {@code
+     * finally} block set a flag) would see a value that no execution of the program produces, and the
+     * check could pass where the program fails. So the places that halted processes write are remembered,
+     * and a read of one of them by a task that was not halted is an error. A write by such a task makes
+     * the place one of the program again.
+     *
+     * <p>Not checked while the iteration is being ended: its outcome is settled then. The initial state
+     * that a static initialiser builds is not remembered, whichever task runs the initialiser (see {@link
+     * #initialises}). Seen only for accesses that are reported: fields in instrumented classes of a check
+     * that runs with the agent, and array elements and atomic updates when the agent also reports those.
+     * Memory behind classes that are not instrumented (a list, a string builder) is not seen.
+     *
+     * @param task the task that accesses memory
+     * @param write whether it writes
+     * @param event the event; it names the object (none for a static field), the class and the field, or
+     *     for an array the index
+     * @throws HaltExecutionException if a task that was not halted reads what a halted process wrote
+     */
+    private void onMemoryAccess(long task, boolean write, JmcRuntimeEvent event) {
+        boolean byHalted = halted.contains(task);
+        if (!byHalted && writtenAfterHalt.isEmpty()) {
+            // The usual case: nothing to remember and nothing to look up.
+            return;
+        }
+        Object instance = event.getParam("instance");
+        Object object = instance != null ? instance : STATIC;
+        String owner = String.valueOf(param(event, "owner")).replace('/', '.');
+        String name = String.valueOf(param(event, "name"));
+        String place = place(owner, name);
+        // An atomic update is reported as a read that carries the update. Whether it writes depends on the
+        // value it finds, which the strategy does not know: by a halted process it is taken for a write
+        // (the safe side: at worst an error where the update changed nothing), and by any other task for a
+        // read only, so that it does not make a place clean that it may have left as it was.
+        boolean update = param(event, "updateWrites") != null;
+        Map<String, Long> places = writtenAfterHalt.get(object);
+        if (byHalted) {
+            if (!write && places != null && places.containsKey(place)) {
+                // It has read what clean-up code wrote. An initialiser it runs from now on may copy that
+                // value into the initial state of a class, so its initialisers are no longer excused.
+                readAfterHaltWrites.add(task);
+            }
+            if ((write || update) && (readAfterHaltWrites.contains(task)
+                    || !initialises(instance == null ? place : null, name))) {
+                writtenAfterHalt.computeIfAbsent(object, k -> new HashMap<>()).put(place, task);
+            }
+            return;
+        }
+        if (places == null) {
+            return;
+        }
+        if (write) {
+            places.remove(place);
+            return;
+        }
+        Long writer = places.get(place);
+        if (writer != null && !ending) {
+            fail("task " + task + " read " + owner + "." + name + ", which process " + writer + " wrote after"
+                    + " the check had ended it (in a finally block, or in a handler that caught the end);"
+                    + " that write is no part of an execution of the program, so the value is not one the"
+                    + " program produces. A process must not pass results to another task through memory",
+                    task == MAIN);
+        }
+    }
+
+    /**
+     * Whether a write on the calling thread belongs to the initial state that a static initialiser builds.
+     * That state is taken to be the same whichever task happens to use the class first, so it is not held
+     * against the halted process that did. For a static field this is a write by the initialiser of the
+     * field's own class; a write of an initialiser to a static field of another class is a side effect like
+     * any other. For a field of an object or an array element it is any write while a static initialiser
+     * runs: the objects that an initialiser creates and fills are part of what it sets up. The caller does
+     * not excuse a process that has read a place still remembered as written after a halt: its
+     * initialisers may copy that.
+     *
+     * <p>This is a rule of thumb, and it is wrong for an initialiser whose result depends on who runs it or
+     * when. What goes unnoticed, so that a check can pass where the program fails: an initialiser that
+     * changes an object which existed before; one that records its thread or the time; one that copies
+     * memory which the program changes later (run early by clean-up code, it has copied the old value).
+     * What is remembered, and reported when a task that was not halted reads it, although the program has
+     * no error: an initialiser's write to a static field of another class whose own initialiser is not
+     * running on that thread (inside a nested initialisation the outer class's fields are excused), which
+     * the program's own first use of the class would have made too; and the ordinary initial values of a
+     * class first used by a halted process that has read a place still remembered as written after a halt,
+     * whichever process wrote it, since from then on none of its initialisers is excused.
+     *
+     * @param staticPlace for a static field its place, as {@link #place} gives it (the declaring class, a
+     *     dot, the name); {@code null} for a field of an object or an array element
+     * @param name the field's name
+     * @return whether such an initialiser is on the stack of this thread
+     */
+    private static boolean initialises(String staticPlace, String name) {
+        String declaring = staticPlace == null ? null
+                : staticPlace.substring(0, staticPlace.length() - name.length() - 1);
+        return StackWalker.getInstance().walk(frames -> frames.anyMatch(f -> f.getMethodName().equals("<clinit>")
+                && (declaring == null || f.getClassName().equals(declaring))));
+    }
+
+    /**
+     * The name of a field for the memory check: its declaring class and its name. An access names the class
+     * through which the field is used, which may be a subclass of the one that declares it; the field is
+     * looked up as the language does, in that class and then in its superclasses and their interfaces. For
+     * an array element (the name is the index, and no class has such a field) and for a class that cannot
+     * be looked up, the names are used as they are. Classes are told apart by name: two classes of the same
+     * name from different class loaders are taken for one, which the check does not support.
+     *
+     * @param owner the class named at the access
+     * @param name the field's name
+     * @return the place
+     */
+    private String place(String owner, String name) {
+        return declaringClass.computeIfAbsent(owner + "." + name, k -> {
+            try {
+                ClassLoader loader = Thread.currentThread().getContextClassLoader();
+                Class<?> declaring = declaring(Class.forName(owner, false, loader), name);
+                if (declaring != null) {
+                    return declaring.getName() + "." + name;
+                }
+            } catch (ClassNotFoundException | LinkageError | SecurityException e) {
+                // Not a class that can be looked up here: the names as given.
+            }
+            return k;
+        });
+    }
+
+    /**
+     * The class or interface that declares the field found under a name from a class: the class itself, else
+     * its interfaces, else its superclass, in that order at each level.
+     *
+     * @param from the class to start at
+     * @param name the field's name
+     * @return the declaring class, or {@code null} if there is no such field
+     */
+    private static Class<?> declaring(Class<?> from, String name) {
+        if (from == null) {
+            return null;
+        }
+        for (java.lang.reflect.Field f : from.getDeclaredFields()) {
+            if (f.getName().equals(name)) {
+                return from;
+            }
+        }
+        for (Class<?> i : from.getInterfaces()) {
+            Class<?> found = declaring(i, name);
+            if (found != null) {
+                return found;
+            }
+        }
+        return declaring(from.getSuperclass(), name);
     }
 
     /**

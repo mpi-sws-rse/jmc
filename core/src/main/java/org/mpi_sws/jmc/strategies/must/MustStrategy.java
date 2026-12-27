@@ -1122,6 +1122,7 @@ public class MustStrategy extends TrackActiveTasksStrategy
             failureToMain = false;
             throw HaltExecutionException.error("must: " + fault);
         }
+        refuseAfterFinalRequest(event);
         super.updateEvent(event);
         long runtimeTask = event.getTaskId();
         Long stable = stableOfRuntime.get(runtimeTask);
@@ -2854,6 +2855,36 @@ public class MustStrategy extends TrackActiveTasksStrategy
     private HaltExecutionException halt(String why) {
         fail(why);
         return HaltExecutionException.error("must: " + fault);
+    }
+
+    /**
+     * Refuses what main does through the message-passing API after its final request was answered: that
+     * request ends the program's processes. Main's end is accepted, and so is a further final request, which
+     * a program that calls {@code MpProcess.runMain} itself raises under a launcher that calls it too. Main
+     * waits from the request to its answer, so an event of main after the request comes after the answer.
+     */
+    private void refuseAfterFinalRequest(JmcRuntimeEvent event) throws HaltExecutionException {
+        if (!drainRaised || collided) {
+            return;
+        }
+        JmcRuntimeEvent.Type type = event.getType();
+        String why = "main used the message-passing API after its final request was answered (" + type
+                + " after MpProcess.runMain returned); that request ends the program's processes, so the whole"
+                + " program must run inside runMain";
+        if (type == JmcRuntimeEvent.Type.START_EVENT && Long.valueOf(1L).equals(event.getParam("startedBy"))) {
+            // Raised on the new thread, which main waits for: noted here, and the iteration fails with it.
+            fail(why);
+            return;
+        }
+        if (event.getTaskId() != 1L || optParam(event, "drainDaemons") != null) {
+            return;
+        }
+        switch (type) {
+            case TASK_CREATED_EVENT, JOIN_REQUEST_EVENT, JOIN_COMPLETE_EVENT, MP_SEND_EVENT, MP_RECV_REQUEST_EVENT,
+                    ND_EVENT -> throw halt(why);
+            // Its end, and what is no part of that API: its memory, a lock that only main uses, a static initialiser.
+            default -> { }
+        }
     }
 
     /**

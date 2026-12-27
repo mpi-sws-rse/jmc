@@ -67,6 +67,7 @@ public class DirectRunTest {
             case "runs itself" -> p.runsItself();
             case "runs its superclass" -> p.runsItsSuperclass();
             case "in a pool" -> p.inAPool();
+            case "scheduled" -> p.scheduled();
             default -> throw new IllegalArgumentException(program);
         };
     }
@@ -83,7 +84,8 @@ public class DirectRunTest {
     @ParameterizedTest
     @CsvSource({
         "alone, 3, 3", "beside a worker, 1, 2", "in workers, 1, 2", "started later, 1, 3",
-        "runs itself, 1, 3", "runs its superclass, 2, 4", "in a pool, 1, 2"
+        "runs itself, 1, 3", "runs its superclass, 2, 4", "in a pool, 1, 2",
+        "scheduled, 1, 2"
     })
     void sameExecutionsAsAMethodCall(String program, int least, int most) throws Exception {
         List<Integer> call = results("trust", program, false);
@@ -97,8 +99,10 @@ public class DirectRunTest {
     @CsvSource({
         "random, alone", "random, beside a worker", "random, in workers", "random, started later",
         "random, runs itself", "random, runs its superclass", "random, in a pool",
+        "random, scheduled",
         "pct, alone", "pct, beside a worker", "pct, in workers", "pct, started later",
-        "pct, runs itself", "pct, runs its superclass", "pct, in a pool"
+        "pct, runs itself", "pct, runs its superclass", "pct, in a pool",
+        "pct, scheduled"
     })
     void sameResultsAsUnderTrust(String strategy, String program) throws Exception {
         List<Integer> results = results(strategy, program, true);
