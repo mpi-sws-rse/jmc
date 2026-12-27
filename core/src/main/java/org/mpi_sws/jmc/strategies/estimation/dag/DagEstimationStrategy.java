@@ -60,6 +60,12 @@ public class DagEstimationStrategy extends RandomSchedulingStrategy implements E
         this.est = est;
     }
 
+    /** The estimate has no factor for a choice between a start and a join. */
+    @Override
+    public boolean joinReturnsBeforeStart() {
+        return false;
+    }
+
     /**
      * Tracks the event with the random scheduler and forwards it to the estimator.
      *

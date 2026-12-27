@@ -216,7 +216,7 @@ public class JmcFuture<T> implements RunnableFuture<T> {
      * @throws InterruptedException if interrupted
      */
     final void awaitEnd() throws InterruptedException {
-        thread.join1(0L);
+        thread.joinTask(0L);
     }
 
     /**
@@ -228,7 +228,7 @@ public class JmcFuture<T> implements RunnableFuture<T> {
      */
     private void awaitResult(long millis) throws InterruptedException {
         if (!calledByProgram) {
-            thread.join1(millis);
+            thread.joinTask(millis);
         }
         while (removed && !future.isDone()) {
             JmcRuntime.yield();
