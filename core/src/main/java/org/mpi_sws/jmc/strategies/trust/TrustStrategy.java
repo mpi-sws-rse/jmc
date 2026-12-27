@@ -71,6 +71,8 @@ public class TrustStrategy extends TrackActiveTasksStrategy
     private final String reportPath;
     /** The schedule currently being replayed, or {@code null} when exploring normally. */
     private List<SchedulingChoice<?>> recordedTrace;
+    /** Whether main has ended in the current iteration; the other tasks may still run. */
+    private boolean mainEnded;
 
     /**
      * The task id used in the execution graph for the {@code k}-th task started by a task, keyed
@@ -230,6 +232,7 @@ public class TrustStrategy extends TrackActiveTasksStrategy
         sameIds = true;
         idsChanged = false;
         deadlocked = false;
+        mainEnded = false;
         algoInstance.initIteration(iteration, report);
         if (debug) {
             algoInstance.writeExecutionGraphToFile(
@@ -304,6 +307,10 @@ public class TrustStrategy extends TrackActiveTasksStrategy
         if (activeScheduleAbleTasks.isEmpty() && !algoInstance.getLockWaiters().isEmpty()) {
             endDeadlock();
             return SchedulingChoice.blockExecution();
+        }
+        if (mainEnded && activeScheduleAbleTasks.isEmpty()) {
+            // No other task can run any more: main ends the iteration.
+            return SchedulingChoice.task(1L);
         }
 
         // If the policy is FIFO, return the first active, schedule-able task
@@ -440,7 +447,8 @@ public class TrustStrategy extends TrackActiveTasksStrategy
         Long task;
         if (recorded.isEnd()) {
             Set<Long> activeTasks = getActiveTasks();
-            task = activeTasks.stream().min(Long::compare).orElse(null);
+            // After the end of main, the others run on; main then ends the replay.
+            task = activeTasks.stream().min(Long::compare).orElse(mainEnded ? 1L : null);
         } else {
             task = replayedTasks.getOrDefault(recorded.getTaskId(), recorded.getTaskId());
         }
@@ -683,6 +691,9 @@ public class TrustStrategy extends TrackActiveTasksStrategy
             refuseUnorderedJoin();
             return;
         }
+        if (event.getType() == JmcRuntimeEvent.Type.FINISH_EVENT && event.getTaskId() == 1L) {
+            mainEnded = true;
+        }
         // The active-task bookkeeping serves the scheduling decision.
         RegionProfiler.enter(Region.SCHED);
         try {
@@ -748,6 +759,21 @@ public class TrustStrategy extends TrackActiveTasksStrategy
     /** {@inheritDoc} */
     @Override
     public boolean needsOrderOfPoolTasks() {
+        return true;
+    }
+
+    /**
+     * Whether main has ended in the current iteration.
+     *
+     * @return {@code true} from main's finish event on
+     */
+    protected final boolean hasMainEnded() {
+        return mainEnded;
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public boolean runsTasksAfterMain() {
         return true;
     }
 
