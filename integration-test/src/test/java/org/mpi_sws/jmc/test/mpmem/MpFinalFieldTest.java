@@ -1,6 +1,7 @@
 package org.mpi_sws.jmc.test.mpmem;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Path;
@@ -17,6 +18,7 @@ import org.mpi_sws.jmc.api.mp.MpProcess;
 import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
 import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
 import org.mpi_sws.jmc.checker.JmcModelChecker;
+import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 import org.mpi_sws.jmc.strategies.must.MustStrategy;
 
 /**
@@ -72,5 +74,26 @@ class MpFinalFieldTest {
     @Test
     void anArrayFilledByTheJdk() throws Exception {
         shows(List.of("3", "7"), MpFinalFieldProgram::anArrayFilledByTheJdk);
+    }
+
+    /** The reader starts first, so that the write is there already when the strategy looks at the read. */
+    @Test
+    void theReaderBeforeTheWriter() throws Exception {
+        shows(List.of("0", "1"), MpFinalFieldProgram::readsAFieldWithoutInitializer);
+        shows(List.of("3", "7"), MpFinalFieldProgram::readsWhatTheJdkHasWritten);
+        shows(List.of("3", "7"), MpFinalFieldProgram::readsAnElementThatTheJdkHasWritten);
+    }
+
+    /** Reflection cannot read a protected field of a class of java.util. That matters only if its value does. */
+    @Test
+    void aFieldThatReflectionCannotRead() throws Exception {
+        shows(List.of("5"), MpFinalFieldProgram::writesAFieldOfAClosedClass);
+        JmcCheckerException e =
+                assertThrows(
+                        JmcCheckerException.class,
+                        () -> shows(List.of(), MpFinalFieldProgram::readsAFieldOfAClosedClass));
+        assertTrue(
+                e.getMessage().contains("AbstractList.modCount, which JMC has not seen written"),
+                e.getMessage());
     }
 }

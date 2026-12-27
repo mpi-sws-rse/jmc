@@ -469,8 +469,8 @@ public class MustStrategy extends TrackActiveTasksStrategy
     /** Shared memory: each object's name in this iteration (by identity), from the first process that names it. */
     private final Map<Object, String> objectNames = new IdentityHashMap<>();
 
-    /** The value of each location of the program before its first event of the iteration; see {@link #initialValue}. */
-    private final Map<String, Object> firstValues = new HashMap<>();
+    /** For each object, the values of its fields before their first events of the iteration; see {@link #noteFirstValue}. */
+    private final Map<Object, Map<String, Object>> firstValues = new IdentityHashMap<>();
 
     /** Shared memory: the declaring class of a field reference, by the accessed object's class and the reference. */
     private final Map<String, String> declaringClass = new HashMap<>();
@@ -1158,6 +1158,9 @@ public class MustStrategy extends TrackActiveTasksStrategy
             checkOwnership(event, task);
             return;
         }
+        if (access) {
+            noteFirstValue(event);
+        }
         if ((ownership || memory) && LOCK_EVENTS.contains(event.getType())) {
             checkLockOwnership(event, task);
             return;
@@ -1710,9 +1713,7 @@ public class MustStrategy extends TrackActiveTasksStrategy
             return l;
         }
         Object o = optParam(event, "instance");
-        String name = String.valueOf(optParam(event, "name"));
-        String field = declaringClassOf(o, String.valueOf(optParam(event, "owner")), name,
-                String.valueOf(optParam(event, "descriptor"))) + "." + name;
+        String field = fieldOf(event, o);
         String n = objectNames.get(o);
         if (n == null) {
             String g = guide == null ? null : guide.location();
@@ -1812,29 +1813,54 @@ public class MustStrategy extends TrackActiveTasksStrategy
     }
 
     /**
-     * The value that a location of the program had before its first event of this iteration. Usually it is the
-     * default value of the type, since the constructor's writes are events. But some writes raise none: those of
-     * final fields that nobody can read early, those before the superclass's constructor, and all in classes
-     * that the agent does not instrument. The event of an access comes before the access, so the memory still
-     * holds the value at the first event.
-     *
-     * @param x the location
+     * Notes the value that a location of the program has before its first event of this iteration. Usually it is
+     * the default value of the type, since the constructor's writes are events. But some writes raise none: those
+     * of final fields that nobody can read early, those before the superclass's constructor, and all in classes
+     * that the agent does not instrument. An event is raised before its access, so the memory still holds the value
+     * when the first one is raised; when that event is processed, a deferred write can have changed it. Limit: a
+     * write without an event that comes after the first event of its location is not seen.
      */
-    private Object initialValue(String x, JmcRuntimeEvent event) throws HaltExecutionException {
+    private void noteFirstValue(JmcRuntimeEvent event) {
+        if (!hasFirstValue(event)) {
+            return;
+        }
         Object o = optParam(event, "instance");
-        String owner = String.valueOf(optParam(event, "owner"));
-        if (!agentMemory || o == null || optParam(event, "location") instanceof String
-                || owner.startsWith("org/mpi_sws/jmc/api/")) {
-            return defaultValue(event);
+        Map<String, Object> ofObject = firstValues.computeIfAbsent(o, k -> new HashMap<>());
+        String field = fieldOf(event, o);
+        if (!ofObject.containsKey(field)) {
+            ofObject.put(field, valueInMemory(o, field, event));
         }
-        if (!firstValues.containsKey(x)) {
-            firstValues.put(x, valueInMemory(o, x.substring(x.lastIndexOf(':') + 1), event));
-        }
-        return firstValues.get(x);
     }
 
+    /** Whether the location is a field of the program or of the JDK, or an element of an array. */
+    private boolean hasFirstValue(JmcRuntimeEvent event) {
+        return agentMemory
+                && optParam(event, "instance") != null
+                && !(optParam(event, "location") instanceof String)
+                && !String.valueOf(optParam(event, "owner")).startsWith("org/mpi_sws/jmc/api/");
+    }
+
+    /** The field that an access names: its declaring class, a dot and its name. */
+    private String fieldOf(JmcRuntimeEvent event, Object o) {
+        String name = String.valueOf(optParam(event, "name"));
+        return declaringClassOf(o, String.valueOf(optParam(event, "owner")), name,
+                String.valueOf(optParam(event, "descriptor"))) + "." + name;
+    }
+
+    /** The value of a location before every write, or {@link #UNREADABLE}; see {@link #noteFirstValue}. */
+    private Object initialValue(JmcRuntimeEvent event) {
+        if (!hasFirstValue(event)) {
+            return defaultValue(event);
+        }
+        Object o = optParam(event, "instance");
+        return firstValues.get(o).get(fieldOf(event, o));
+    }
+
+    /** Stands for the value of a field that reflection cannot read. A read of it ends the check. */
+    private static final Object UNREADABLE = new Object();
+
     /** The value of a field, given by its declaring class, a dot and its name, or of an element of an array. */
-    private Object valueInMemory(Object o, String field, JmcRuntimeEvent event) throws HaltExecutionException {
+    private static Object valueInMemory(Object o, String field, JmcRuntimeEvent event) {
         String declaring = field.substring(0, field.lastIndexOf('.'));
         String name = field.substring(field.lastIndexOf('.') + 1);
         if (o.getClass().isArray()) {
@@ -1847,7 +1873,7 @@ public class MustStrategy extends TrackActiveTasksStrategy
                     f.trySetAccessible();
                     return f.get(o);
                 } catch (NoSuchFieldException | IllegalAccessException e) {
-                    throw halt("the field " + field + " cannot be read by reflection, so its first value is not known");
+                    return UNREADABLE;
                 }
             }
         }
@@ -1892,7 +1918,7 @@ public class MustStrategy extends TrackActiveTasksStrategy
      */
     private void onRead(long task, JmcRuntimeEvent event) throws HaltExecutionException {
         String x = locationOf(event, task, replaying(task) ? guideNode(task) : null);
-        Object init = initialValue(x, event);
+        Object init = initialValue(event);
         Update update = updateOf(event);
         if (update != null && rolesInSpawnOrder == null && !(this instanceof ExecutionReportingStrategy)) {
             // After a collision the checker must ask the strategy about a failed check of main.
@@ -1958,6 +1984,10 @@ public class MustStrategy extends TrackActiveTasksStrategy
      * only after the write.
      */
     private void answerRead(long task, String x, Object value) throws HaltExecutionException {
+        if (value == UNREADABLE) {
+            throw halt("process " + nameOfId.get(task) + " reads " + x.substring(x.indexOf(':') + 1)
+                    + ", which JMC has not seen written and cannot read by reflection");
+        }
         Update update = updates.remove(task);
         if (update != null && update.writes().test(value)) {
             Object written = update.newValue().apply(value);
@@ -1984,7 +2014,6 @@ public class MustStrategy extends TrackActiveTasksStrategy
      */
     private void onWrite(long task, JmcRuntimeEvent event) throws HaltExecutionException {
         String x = locationOf(event, task, replaying(task) ? guideNode(task) : null);
-        initialValue(x, event);
         Map<String, Object> ps = event.getParams();
         Object value = ps == null ? null : ps.containsKey("value") ? ps.get("value") : ps.get("newValue");
         write(task, x, value, false);

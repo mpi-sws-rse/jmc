@@ -1,6 +1,7 @@
 package org.mpi_sws.jmc.test.instrumentation;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Path;
@@ -21,6 +22,7 @@ import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
 import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
 import org.mpi_sws.jmc.checker.JmcModelChecker;
 import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
+import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
 import org.mpi_sws.jmc.strategies.SchedulingStrategy;
 import org.mpi_sws.jmc.strategies.mp.MpRandomSchedulingStrategy;
@@ -50,7 +52,9 @@ class FinalFieldTest {
         AT_THE_END(FinalFieldPrograms::startsThreadAtTheEnd, "1"),
         BY_A_RACE(FinalFieldPrograms::publishedByARace, "none", "1"),
         HASH_CODE(FinalFieldPrograms::immutableWithHashCode, "1k1"),
-        INHERITED_HASH_CODE(FinalFieldPrograms::earlyWithInheritedHashCode, "0 1", "1 1");
+        INHERITED_HASH_CODE(FinalFieldPrograms::earlyWithInheritedHashCode, "0 1", "1 1"),
+        RECORD(FinalFieldPrograms::earlyRecord, "none", "0", "1"),
+        THROWABLE(FinalFieldPrograms::startsThreadInAThrowable, "0", "7");
 
         final Supplier<String> body;
         final List<String> results;
@@ -108,6 +112,31 @@ class FinalFieldTest {
                         new JmcFunctionalTestTarget(
                                 "final-fields", () -> seen.add(program.body.get())));
         assertEquals(new TreeSet<>(program.results), new TreeSet<>(seen));
+    }
+
+    /** JMC does not see that toString() reads the component. */
+    @ParameterizedTest
+    @ValueSource(strings = {"trust", "random"})
+    void aGeneratedMethodOfAnEarlyRecordIsRefused(String strategy) {
+        JmcCheckerException e =
+                assertThrows(
+                        JmcCheckerException.class,
+                        () ->
+                                new JmcModelChecker(
+                                                new JmcCheckerConfiguration.Builder()
+                                                        .strategyType(strategy)
+                                                        .seed(1L)
+                                                        .numIterations(100)
+                                                        .reportPath(reports.toString())
+                                                        .build())
+                                        .check(
+                                                new JmcFunctionalTestTarget(
+                                                        "record",
+                                                        FinalFieldPrograms::textOfAnEarlyRecord)));
+        assertTrue(
+                e.getMessage().startsWith("not supported: ")
+                        && e.getMessage().contains("Early.toString(), generated for a record"),
+                e.getMessage());
     }
 
     /** trust does not see the write by reflection: it shows one of the two results, and the report says so. */

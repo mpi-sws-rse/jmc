@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassVisitor;
 import org.objectweb.asm.ClassWriter;
+import org.objectweb.asm.Label;
 import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
 
@@ -109,5 +110,40 @@ class WriteBeforeSuperTest {
     @Test
     void ofOtherFieldsInAnOlderJavaClassIsReported() {
         assertEquals(2, reportedWrites(JmcVisitor.transform(early(Opcodes.V21, "Early.java", 0))));
+    }
+
+    /**
+     * As scalac compiles {@code super(if (bad) new Dead(throw ...) else ...)}: the object is made and its
+     * constructor never called. The write after {@code super()} is reported all the same.
+     */
+    @Test
+    void afterAnObjectWhoseConstructorIsNotCalled() throws Exception {
+        ClassWriter cw = new ClassWriter(ClassWriter.COMPUTE_FRAMES);
+        cw.visit(Opcodes.V1_8, Opcodes.ACC_PUBLIC, "Early", null, "java/lang/Object", null);
+        cw.visitSource("Early.scala", null);
+        cw.visitField(Opcodes.ACC_PUBLIC, "n", "I", null, null).visitEnd();
+        MethodVisitor mv = cw.visitMethod(Opcodes.ACC_PUBLIC, "<init>", "(I)V", null, null);
+        mv.visitCode();
+        mv.visitVarInsn(Opcodes.ILOAD, 1);
+        Label good = new Label();
+        mv.visitJumpInsn(Opcodes.IFEQ, good);
+        mv.visitTypeInsn(Opcodes.NEW, "java/lang/Object");
+        mv.visitInsn(Opcodes.POP);
+        mv.visitInsn(Opcodes.ACONST_NULL);
+        mv.visitTypeInsn(Opcodes.CHECKCAST, "java/lang/Error");
+        mv.visitInsn(Opcodes.ATHROW);
+        mv.visitLabel(good);
+        mv.visitVarInsn(Opcodes.ALOAD, 0);
+        mv.visitMethodInsn(Opcodes.INVOKESPECIAL, "java/lang/Object", "<init>", "()V", false);
+        mv.visitVarInsn(Opcodes.ALOAD, 0);
+        mv.visitInsn(Opcodes.ICONST_1);
+        mv.visitFieldInsn(Opcodes.PUTFIELD, "Early", "n", "I");
+        mv.visitInsn(Opcodes.RETURN);
+        mv.visitMaxs(0, 0);
+        mv.visitEnd();
+        cw.visitEnd();
+        byte[] result = JmcVisitor.transform(cw.toByteArray());
+        assertEquals(1, reportedWrites(result));
+        verify(result);
     }
 }

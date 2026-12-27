@@ -66,6 +66,10 @@ Optional<MpMessage> r = Channel.tryRecv(M);           // non-blocking
   `MpProcess.self()`; capture the id before the receive) and never throw. A guard that throws fails the receiver. A
   final field must have been written before the constructor gives its object to anyone, for example to a process that
   it spawns; copy the value into a local variable otherwise.
+- **Fields** (`must` with the agent option `readValues=true`). A field or array element has, before its first access in
+  an execution, the value that is in memory. So an object that was made outside the check keeps what the execution
+  before wrote into it; make the objects inside the checked program. Writes by the JDK or by classes that the agent
+  leaves out are seen only if they come before the first access of the program.
 - **Control flow.** The API's exceptions are JMC control flow. Never catch them: catch nothing broader than your own
   types around a send, receive or choice.
 

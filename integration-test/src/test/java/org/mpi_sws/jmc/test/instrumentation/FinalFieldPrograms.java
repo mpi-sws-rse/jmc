@@ -3,6 +3,7 @@ package org.mpi_sws.jmc.test.instrumentation;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Function;
 import org.mpi_sws.jmc.api.mp.Channel;
 import org.mpi_sws.jmc.api.mp.MpProcess;
 import org.mpi_sws.jmc.mp.events.CommunicationModel;
@@ -241,7 +242,7 @@ final class FinalFieldPrograms {
         return seen.text;
     }
 
-    /** JMC calls hashCode while it handles an access to an object: a reported read there would not end. */
+    /** Its hashCode() reads its final fields, which are not reported. */
     private static final class Key {
         private final int a;
         private final String b;
@@ -261,6 +262,70 @@ final class FinalFieldPrograms {
         public int hashCode() {
             return 31 * a + b.hashCode();
         }
+    }
+
+    private static final class RecordBox {
+        Early early;
+    }
+
+    /** Its constructor puts the object into a box before it writes the component. */
+    private record Early(int v, RecordBox box) {
+        Early {
+            box.early = this;
+        }
+    }
+
+    /** A thread takes the record from the box and reads the component. */
+    static String earlyRecord() {
+        return ofEarlyRecord(early -> "" + early.v());
+    }
+
+    static String textOfAnEarlyRecord() {
+        return ofEarlyRecord(Early::toString);
+    }
+
+    private static String ofEarlyRecord(Function<Early, String> read) {
+        Seen seen = new Seen();
+        RecordBox box = new RecordBox();
+        Thread reader =
+                new Thread(
+                        () -> {
+                            Early early = box.early;
+                            seen.text = early == null ? "none" : read.apply(early);
+                        });
+        reader.start();
+        new Early(1, box);
+        join(reader);
+        return seen.text;
+    }
+
+    /** The constructor of Throwable calls fillInStackTrace(), which starts a thread here. */
+    private static final class Fails {
+        final Seen seen = new Seen();
+        Thread reader;
+
+        /** An inner class: it has the outer object before the constructor of Throwable runs. */
+        final class Failure extends RuntimeException {
+            private final int code;
+
+            Failure() {
+                code = 7;
+            }
+
+            @Override
+            public Throwable fillInStackTrace() {
+                reader = new Thread(() -> seen.text = "" + code);
+                reader.start();
+                return this;
+            }
+        }
+    }
+
+    static String startsThreadInAThrowable() {
+        Fails fails = new Fails();
+        fails.new Failure();
+        join(fails.reader);
+        return fails.seen.text;
     }
 
     private abstract static class Node {

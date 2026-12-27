@@ -609,6 +609,21 @@ public class JmcRuntimeUtils {
         return strategy != null && !(strategy instanceof MpAwareStrategy);
     }
 
+    /**
+     * Refuses a generated method of a record whose constructor gives the object to others before it writes
+     * the components: JMC does not see that the method reads them.
+     *
+     * @param method the name of the method
+     */
+    public static void refuseEarlyRecord(String method) {
+        if (reportsFinalFields()) {
+            JmcRefusal.refuse(
+                    method
+                            + ", generated for a record whose constructor gives the object to others before it"
+                            + " writes the components");
+        }
+    }
+
     private static final String UNSEEN_WRITES =
             "JMC does not see a write of a field by reflection or deserialization: that another thread reads the"
                     + " field before such a write is not covered.";

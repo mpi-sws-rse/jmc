@@ -2,11 +2,14 @@ package org.mpi_sws.jmc.agent.visitors;
 
 import org.objectweb.asm.ClassVisitor;
 import org.objectweb.asm.FieldVisitor;
+import org.objectweb.asm.Handle;
 import org.objectweb.asm.Label;
 import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
 
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
@@ -516,12 +519,15 @@ public class JmcReadWriteVisitor {
             super.visitMethodInsn(opcode, owner, name, descriptor, isInterface);
         }
 
-        /** Whether the method of the JDK writes fields of objects of the program, which JMC does not see. */
+        /**
+         * Whether the method of the JDK writes fields of objects of the program, which JMC does not see. Not
+         * found: a call by a method reference or method handle, and one in a class that is not instrumented.
+         */
         private static boolean writesFieldsUnseen(String owner, String name) {
             return owner.equals("java/lang/reflect/Field")
                             && name.startsWith("set")
                             && !name.equals("setAccessible")
-                    || owner.equals("java/io/ObjectInputStream")
+                    || (owner.equals("java/io/ObjectInputStream") || owner.equals("java/io/ObjectInput"))
                             && (name.equals("readObject") || name.equals("readUnshared"));
         }
 
@@ -531,6 +537,83 @@ public class JmcReadWriteVisitor {
                 newObjects++;
             }
             super.visitTypeInsn(opcode, type);
+        }
+
+        /** The values of {@link #newObjects} and {@link #constructorInitialized} at a jump. */
+        private record AtJump(int newObjects, boolean initialized) {}
+
+        /**
+         * What holds at a label, by the first jump to it. An object made in the arguments may never get its
+         * constructor called, because an argument of that throws. The code after the throw is reached by a jump
+         * from elsewhere, and what holds there does not follow from the code before it in the class file.
+         */
+        private final Map<Label, AtJump> atLabels = new HashMap<>();
+
+        /** Whether the code before the current place does not go on to it. */
+        private boolean onlyByJump;
+
+        private void jumpsTo(Label label) {
+            if (constructor) {
+                atLabels.putIfAbsent(label, new AtJump(newObjects, constructorInitialized));
+            }
+        }
+
+        @Override
+        public void visitJumpInsn(int opcode, Label label) {
+            jumpsTo(label);
+            onlyByJump = opcode == Opcodes.GOTO;
+            super.visitJumpInsn(opcode, label);
+        }
+
+        @Override
+        public void visitTableSwitchInsn(int min, int max, Label dflt, Label... labels) {
+            jumpsTo(dflt);
+            for (Label label : labels) {
+                jumpsTo(label);
+            }
+            onlyByJump = true;
+            super.visitTableSwitchInsn(min, max, dflt, labels);
+        }
+
+        @Override
+        public void visitLookupSwitchInsn(Label dflt, int[] keys, Label[] labels) {
+            jumpsTo(dflt);
+            for (Label label : labels) {
+                jumpsTo(label);
+            }
+            onlyByJump = true;
+            super.visitLookupSwitchInsn(dflt, keys, labels);
+        }
+
+        @Override
+        public void visitLabel(Label label) {
+            AtJump state = atLabels.get(label);
+            if (onlyByJump && state != null) {
+                newObjects = state.newObjects();
+                constructorInitialized = state.initialized();
+                onlyByJump = false;
+            }
+            super.visitLabel(label);
+        }
+
+        /**
+         * The generated methods of a record read its components without an instruction for it. If one of them can
+         * be read before it is written, such a method ends the check as not supported.
+         */
+        @Override
+        public void visitInvokeDynamicInsn(
+                String name, String descriptor, Handle bootstrap, Object... arguments) {
+            if (!earlyFinalFields.isEmpty()
+                    && bootstrap.getOwner().equals("java/lang/runtime/ObjectMethods")) {
+                super.visitLdcInsn(className.replace('/', '.') + "." + name + "()");
+                super.visitMethodInsn(
+                        Opcodes.INVOKESTATIC,
+                        "org/mpi_sws/jmc/runtime/JmcRuntimeUtils",
+                        "refuseEarlyRecord",
+                        "(Ljava/lang/String;)V",
+                        false);
+            }
+            super.visitInvokeDynamicInsn(name, descriptor, bootstrap, arguments);
         }
 
         /** The class whose static methods stand for the array load and store instructions. */
@@ -548,6 +631,9 @@ public class JmcReadWriteVisitor {
          */
         @Override
         public void visitInsn(int opcode) {
+            if (opcode == Opcodes.ATHROW || opcode >= Opcodes.IRETURN && opcode <= Opcodes.RETURN) {
+                onlyByJump = true;
+            }
             if (!readValues) {
                 super.visitInsn(opcode);
                 return;
