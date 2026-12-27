@@ -107,7 +107,8 @@ states.
 - **Restrictions.**
   - *Memory.* Processes communicate only through this API. `mp-state` does not see memory: a process may read and
     write its own objects, but an object that one process changes and another reads is not part of a state, so with
-    such sharing the search can miss behaviour, and nothing reports it. This includes the atomics of
+    such sharing the search can miss behaviour, and nothing reports it (with one exception, see *Exceptions*
+    below). This includes the atomics of
     `java.util.concurrent`; between processes use the objects of `api.mp.sync` instead.
   - *Loops.* A process that loops over memory without ever calling this API (waiting for a shared flag, say) is
     stopped by no bound, and the run does not end.
@@ -117,8 +118,21 @@ states.
     effect and end it again (a process it starts runs up to its first such call). In main such code is not told
     apart, and what it throws is reported. If that code returns or throws something else and main awaits the
     process, the execution ends with main blocked and is not counted against `numIterations`. Such code must
-    not write memory that another process or main reads: the write would be seen, although the code is no part
-    of an execution (see *Memory* above). A process
+    not write memory that another process or main reads (a `finally` block that sets a flag which main tests
+    after `runMain`, say): the write is no part of an execution, but it would be seen. A read of such a field
+    is reported as an error when the check sees it, that is in instrumented classes of a check that runs with
+    the agent (array elements and atomic updates only with the agent option `readValues`). Elsewhere, and for
+    memory behind library classes such as a list, it is not noticed, and the check can pass where the program
+    fails. Details of this check: an atomic update by such code counts as a write even when it changed
+    nothing. What a static initialiser sets up when such code is the first to use a class is taken for the
+    class's ordinary initial state and does not count. That is a rule of thumb: an initialiser that changes
+    an object which existed before, records its thread or the time, or copies memory that the program changes
+    later goes unnoticed; an initialiser's write to a static field of another class (one whose own initialiser
+    is not running at that moment) counts, and a later read of it is reported, even where the program's own
+    first use of the class would have made that write; and once such code has read a place that still counts
+    as written by such code, of any process, the initial values of any class it uses first count too, and a
+    later read of them is reported. Two classes of the same name from different class loaders are not told
+    apart. A process
     that catches every exception around such a call in a loop (`catch (Exception e)` or wider) and calls again
     never ends, and neither does the run; catch the exceptions of your program only.
   - *Other concurrency.* Java locks, `synchronized` blocks, `wait`/`notify` and threads that are not processes of
