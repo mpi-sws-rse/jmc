@@ -536,8 +536,8 @@ class EventInFlightAtResetTest {
     @Test
     @Timeout(60)
     void aLockTakenBetweenTwoExecutionsStopsNoLaterCheck() {
-        JmcReentrantLock lock = new JmcReentrantLock();
         JmcRuntime.resetIteration(0);
+        JmcReentrantLock lock = new JmcReentrantLock();
         lock.lock();
         JmcRuntime.beginExecutionForTest();
         JmcRuntime.resetIteration(1);
