@@ -308,9 +308,9 @@ public class JmcRuntime {
     }
 
     /**
-     * What ended the body of a task other than main and fails the check: an {@link Error} that
-     * the program did not catch, an operation that the strategy refused, or an error of the
-     * strategy while it handled an event of the task.
+     * What ended the body of a task other than main, or a direct call of a run method, and
+     * fails the check: an {@link Error} that the program did not catch, an operation that the
+     * strategy refused, or an error of the strategy while it handled an event of the task.
      *
      * @param taskId the task whose body threw
      * @param error what it threw; for a refused operation the {@link
@@ -697,6 +697,25 @@ public class JmcRuntime {
     public static boolean schedulerFailed() {
         Scheduler current = scheduler;
         return current != null && current.isFailed();
+    }
+
+    /**
+     * Ends the check at the next scheduling step, because the strategy cannot explore the current
+     * execution. The caller yields after it. The check is reported as incomplete, for this reason.
+     * Does nothing where the execution has already ended, in a deadlock for example, and the calling
+     * task is only being stopped: what it calls then, from a {@code finally} block for example, is
+     * not part of the execution. The next task of a worker whose task was halted does end the check:
+     * a free worker could have run it.
+     *
+     * @param reason what to report
+     */
+    public static void endCheck(String reason) {
+        if (isTaskHalted()
+                || scheduler.isInStopAllMode()
+                || strategy().endedInDeadlock()) {
+            return;
+        }
+        scheduler.endCheck(reason);
     }
 
     /** Counts an execution that has run to its end, but has passed the bound, as ended for it. */

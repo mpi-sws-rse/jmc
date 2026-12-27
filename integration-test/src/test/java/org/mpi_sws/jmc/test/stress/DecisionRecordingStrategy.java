@@ -89,6 +89,11 @@ public final class DecisionRecordingStrategy implements SchedulingStrategy {
     }
 
     @Override
+    public boolean runsTasksAfterMain() {
+        return delegate.runsTasksAfterMain();
+    }
+
+    @Override
     public SchedulingChoice<?> nextTask() {
         SchedulingChoice<?> c;
         try {
