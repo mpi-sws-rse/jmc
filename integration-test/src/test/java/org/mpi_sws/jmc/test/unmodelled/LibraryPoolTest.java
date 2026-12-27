@@ -1,0 +1,112 @@
+package org.mpi_sws.jmc.test.unmodelled;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
+import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
+import org.mpi_sws.jmc.checker.JmcModelChecker;
+import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
+import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
+
+import java.util.List;
+import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
+
+/**
+ * A thread pool made by code that the agent leaves as it is runs its tasks on threads that JMC does
+ * not control, so a task that fails would be lost. The use of such a pool through its class ends the
+ * check, as it does through an interface.
+ */
+public class LibraryPoolTest {
+
+    /** The agent does not transform enums, so these are pools of the JDK. */
+    private enum Pools {
+        ONE;
+
+        final ThreadPoolExecutor pool =
+                new ThreadPoolExecutor(1, 1, 1, TimeUnit.SECONDS, new LinkedBlockingQueue<>());
+        final ScheduledThreadPoolExecutor scheduled = new ScheduledThreadPoolExecutor(1);
+    }
+
+    private static JmcModelCheckerReport check(String strategy, Runnable program)
+            throws JmcCheckerException {
+        return new JmcModelChecker(
+                        new JmcCheckerConfiguration.Builder()
+                                .numIterations(20)
+                                .strategyType(strategy)
+                                .seed(1L)
+                                .reportPath("build/test-results/library-pool")
+                                .build())
+                .check(new JmcFunctionalTestTarget("pool", program::run));
+    }
+
+    private static void refused(String strategy, String call, Runnable program) {
+        JmcCheckerException e =
+                assertThrows(JmcCheckerException.class, () -> check(strategy, program), call);
+        assertEquals("not supported: java.util.concurrent." + call, e.getMessage());
+    }
+
+    private static void fail() {
+        throw new AssertionError("the task has failed");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "trust"})
+    public void useThroughTheClass(String strategy) {
+        refused(
+                strategy,
+                "ThreadPoolExecutor.execute(Runnable)",
+                () -> Pools.ONE.pool.execute(LibraryPoolTest::fail));
+        refused(
+                strategy,
+                "ThreadPoolExecutor.submit(Runnable)",
+                () -> Pools.ONE.pool.submit(LibraryPoolTest::fail));
+        refused(
+                strategy,
+                "ThreadPoolExecutor.getActiveCount()",
+                () -> Pools.ONE.pool.getActiveCount());
+        refused(
+                strategy,
+                "ScheduledThreadPoolExecutor.schedule(Runnable, long, TimeUnit)",
+                () -> Pools.ONE.scheduled.schedule(LibraryPoolTest::fail, 1, TimeUnit.SECONDS));
+        refused(
+                strategy,
+                "ThreadPoolExecutor.execute(Runnable)",
+                () -> {
+                    Consumer<Runnable> execute = Pools.ONE.pool::execute;
+                    List.<Runnable>of(LibraryPoolTest::fail).forEach(execute);
+                });
+    }
+
+    /** A pool that the program makes itself is JMC's, also through its class. */
+    @Test
+    public void poolOfTheProgram() throws Exception {
+        for (String strategy : List.of("random", "pct", "trust")) {
+            int[] ended = new int[1];
+            JmcModelCheckerReport report =
+                    check(
+                            strategy,
+                            () -> {
+                                ThreadPoolExecutor pool =
+                                        (ThreadPoolExecutor) Executors.newFixedThreadPool(1);
+                                int[] n = new int[1];
+                                try {
+                                    pool.submit(() -> n[0] = 1).get();
+                                } catch (Exception e) {
+                                    throw new IllegalStateException(e);
+                                }
+                                pool.shutdown();
+                                ended[0] += n[0];
+                            });
+            assertEquals(report.getTotalIterations(), ended[0], strategy);
+        }
+    }
+}

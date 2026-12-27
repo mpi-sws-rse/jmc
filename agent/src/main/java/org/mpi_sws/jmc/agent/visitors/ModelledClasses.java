@@ -173,10 +173,7 @@ final class ModelledClasses {
      * @return whether the object has to be looked at
      */
     static boolean canBeOfTheJdk(String owner) {
-        String subclass = SUBCLASSED.get(owner);
-        return subclass != null
-                && (subclass.startsWith(REPLACEMENTS + "JmcConcurrentSkipListMap")
-                        || subclass.startsWith(REPLACEMENTS + "JmcReentrantReadWriteLock"));
+        return SUBCLASSED.containsKey(owner);
     }
 
     /**
