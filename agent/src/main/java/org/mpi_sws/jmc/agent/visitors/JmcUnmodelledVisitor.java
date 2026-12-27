@@ -38,14 +38,14 @@ import java.util.stream.Collectors;
  * method reference to one of these calls, goes through a method that
  * this visitor adds to the class: it refuses, or makes the call. So a method reference is refused
  * when it is used, not when it is created. A serializable one has to keep the method that it names, so
- * it is refused when it is created; one to a method of an interface is treated as the others, and
- * cannot be read back. A serializable one to {@code interrupt()} is left as it is, also one to a
+ * it is refused when it is created; one to a method of an interface, or of a map or read-write lock
+ * that a library may have made, is treated as the others, and cannot be read back. A serializable one to {@code interrupt()} is left as it is, also one to a
  * method of an interface of the program. A class that extends a replacement, except those of
  * the thread pools, also gets a
  * refusing method for each method of the JDK's class that the replacement does not model.
  *
- * <p>Not seen: calls by reflection or method handles; a serializable method reference, not to a method
- * of an interface, that is created outside a check and used in one; a serializable method
+ * <p>Not seen: calls by reflection or method handles; a serializable method reference that is refused
+ * when it is created, if that is outside a check and it is used in one; a serializable method
  * reference to {@code interrupt()}; an object of {@code java.util.concurrent} that
  * a library creates and the program uses through another interface, such as {@code java.util.Map},
  * or a thread pool that it uses through its class; and classes that the agent leaves as they are, such as enums.
