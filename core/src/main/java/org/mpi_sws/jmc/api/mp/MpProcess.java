@@ -50,9 +50,9 @@ public final class MpProcess {
      * this API (no spawn, create, start, send, receive, await, choice or synchronisation object, and
      * no second {@code runMain} whose body does any of these). A {@code runMain} that only encloses
      * another one is harmless: a program that calls {@code runMain} itself may be run by a launcher
-     * that calls it too. The {@code must} strategy does not check this; the {@code mp-state}
-     * strategy reports such a call as an error, because it could not follow what the call leads to (a
-     * daemon started there, for example, might fail after main has ended).
+     * that calls it too. The strategies {@code must} and {@code mp-state} report such a call as an
+     * error: what it leads to could not be followed (a daemon started there, for example, might fail
+     * after main has ended).
      *
      * @param body the program's main body
      * @throws IllegalStateException if called from a process thread
