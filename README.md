@@ -508,6 +508,7 @@ Regular tests still run normally with `./gradlew :iceberg-core:test`.
 | `instrumentingPackage` | List    | Packages to instrument                                                                      | `[]`                             |
 | `excludedPackages`     | List    | Packages to skip                                                                            | `[]`                             |
 | `instrumentationLevel` | String  | Instrumentation granularity: `"full"` or `"sync_points_only"` (see below)                   | `"full"`                         |
+| `scalaLibrary`         | boolean | Instrument the Scala library (`scala.*`) too (see below)                                    | `true`                           |
 | `target`               | String  | Subproject path (e.g. `":iceberg-core"`). Empty = current project.                          | `""`                             |
 | `testTask`             | String  | Task name (e.g. `"jmcTest"`). Creates the task if it doesn't exist. Empty = all Test tasks. | `""`                             |
 | `debug`                | boolean | Dump instrumented bytecode to disk                                                          | `false`                          |
@@ -538,6 +539,12 @@ When using the agent directly (without the plugin):
 ```
 -javaagent:jmc-agent.jar=instrumentingPackages=com.example,instrumentationLevel=sync_points_only,jmcRuntimeJarPath=jmc.jar
 ```
+
+### Scala Library
+
+The classes of the Scala library (`scala.*`) are instrumented together with the program, so `instrumentingPackage` does not have to name them. `excludedPackages` can leave them out, and `scalaLibrary = false` (agent option `scalaLibrary=false`) turns this off. JMC then does not see races inside the library, for example in a mutable collection, and refuses `Await.result` and `Await.ready`. The agent logs the setting when a program uses the library.
+
+With any of these settings a check ends with "not supported" if the program uses `ExecutionContext.global` or a parallel collection. This also holds if `excludedPackages` leaves the library out. The refusals are written for Scala 2.13; Scala 2.11 and 2.12 build these classes differently, and some refusals can be missing there.
 
 ## Documentation
 

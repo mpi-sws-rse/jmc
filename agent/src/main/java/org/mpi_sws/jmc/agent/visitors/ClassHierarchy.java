@@ -44,6 +44,8 @@ final class ClassHierarchy {
 
     private static final String OBJECT = "java/lang/Object";
 
+    private static final String FORK_JOIN_THREAD = "java/util/concurrent/ForkJoinWorkerThread";
+
     /** What is known of a class; {@code superName} is null for Object and for an unknown class. */
     private record Header(boolean isInterface, String superName, String[] interfaces) {}
 
@@ -197,6 +199,26 @@ final class ClassHierarchy {
     /** Whether values of the replacement can be used as values of the replaced type. */
     boolean extendsReplaced(String replacement, String replaced) {
         return isAssignable(replaced, replacement);
+    }
+
+    /**
+     * Whether a class is {@code ForkJoinWorkerThread} or extends it. Such a class stays a {@code
+     * Thread} and is no {@code JmcThread} after instrumentation.
+     *
+     * @param type the internal name of a class
+     * @return whether its objects are threads of a fork-join pool
+     */
+    boolean isForkJoinThread(String type) {
+        Set<String> seen = new HashSet<>();
+        for (String t = type; t != null && seen.add(t); t = header(t).superName) {
+            if (t.equals(FORK_JOIN_THREAD)) {
+                return true;
+            }
+            if (t.startsWith("java/")) {
+                return false;
+            }
+        }
+        return false;
     }
 
     /** The class or interface that declares a method that {@code type} has, or null if none is found. */

@@ -6,8 +6,15 @@ import org.objectweb.asm.Label;
 import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.Type;
+import org.objectweb.asm.tree.AbstractInsnNode;
+import org.objectweb.asm.tree.FieldInsnNode;
+import org.objectweb.asm.tree.IincInsnNode;
+import org.objectweb.asm.tree.InvokeDynamicInsnNode;
+import org.objectweb.asm.tree.MethodInsnNode;
 import org.objectweb.asm.tree.MethodNode;
 import org.objectweb.asm.tree.TryCatchBlockNode;
+import org.objectweb.asm.tree.TypeInsnNode;
+import org.objectweb.asm.tree.VarInsnNode;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -42,6 +49,13 @@ import java.util.Map;
  * {@code list::toArray}, and a class with a method that becomes too large by it; {@link JmcVisitor}
  * leaves these stores as they are then.
  *
+ * <p>A {@code ForkJoinWorkerThread} is a {@code Thread} that is never a {@code JmcThread}. The JVM would
+ * reject a class that uses one as a thread, also if the use is never reached, with a {@code
+ * VerifyError}. A method that names such a class therefore gets the same check at every use of a
+ * thread. The constructor of a worker thread of the program is refused before that (see {@link
+ * JmcUnmodelledVisitor}). Not covered are other classes of libraries that extend {@code Thread}, and
+ * arrays of worker threads that are used as arrays of threads.
+ *
  * <p>The checks name classes as constants, which class files before Java 5 cannot do: such a class with a
  * cast of this kind does not load.
  *
@@ -75,6 +89,11 @@ final class JmcLibraryMethodVisitor {
     }
 
     private static final String LAMBDAS = "java/lang/invoke/LambdaMetafactory";
+
+    private static final Type THREAD = Type.getObjectType("java/lang/Thread");
+
+    private static final Type JMC_THREAD =
+            Type.getObjectType("org/mpi_sws/jmc/api/util/concurrent/JmcThread");
 
     /** A method as an instruction or a class names it. */
     private record Method(String owner, String name, String descriptor) {}
@@ -421,7 +440,108 @@ final class JmcLibraryMethodVisitor {
             super.visitEnd();
             method.tryCatchBlocks.removeAll(stores);
             method.tryCatchBlocks.addAll(0, stores);
+            checkThreads();
             method.accept(next);
+        }
+
+        /** Checks the threads that the method uses, if one can be a worker thread of a pool. */
+        private void checkThreads() {
+            Map<AbstractInsnNode, List<Type>> uses = new LinkedHashMap<>();
+            for (AbstractInsnNode instruction : method.instructions) {
+                List<Type> operands = operands(instruction);
+                if (operands.contains(JMC_THREAD)) {
+                    uses.put(instruction, operands);
+                }
+            }
+            if (uses.isEmpty() || !namesForkJoinThread()) {
+                return;
+            }
+            int free = firstFreeLocal();
+            uses.forEach((instruction, operands) -> checkThreads(instruction, operands, free));
+        }
+
+        /**
+         * Checks the operands of an instruction that have to be threads. Those above the lowest one
+         * are put into local variables for it.
+         */
+        private void checkThreads(AbstractInsnNode instruction, List<Type> operands, int free) {
+            MethodNode code = new MethodNode(Opcodes.ASM9);
+            int lowest = operands.indexOf(JMC_THREAD);
+            int[] locals = new int[operands.size()];
+            int local = free;
+            for (int i = operands.size() - 1; i >= lowest; i--) {
+                Type type = operands.get(i);
+                if (type.equals(JMC_THREAD)) {
+                    cast(code, THREAD, JMC_THREAD, "a use as a thread in " + place);
+                }
+                if (i > lowest) {
+                    locals[i] = local;
+                    code.visitVarInsn(type.getOpcode(Opcodes.ISTORE), local);
+                    local += type.getSize();
+                }
+            }
+            for (int i = lowest + 1; i < operands.size(); i++) {
+                code.visitVarInsn(operands.get(i).getOpcode(Opcodes.ILOAD), locals[i]);
+            }
+            method.instructions.insertBefore(instruction, code.instructions);
+        }
+
+        /**
+         * The types that an instruction needs on the stack, the top one last; none for instructions
+         * that cannot need a thread.
+         */
+        private List<Type> operands(AbstractInsnNode instruction) {
+            List<Type> operands = new ArrayList<>();
+            if (instruction instanceof MethodInsnNode call) {
+                if (call.getOpcode() == Opcodes.INVOKEVIRTUAL
+                        && call.owner.equals(JMC_THREAD.getInternalName())) {
+                    operands.add(JMC_THREAD);
+                }
+                operands.addAll(List.of(Type.getArgumentTypes(call.desc)));
+            } else if (instruction instanceof InvokeDynamicInsnNode call) {
+                operands.addAll(List.of(Type.getArgumentTypes(call.desc)));
+            } else if (instruction.getOpcode() == Opcodes.PUTFIELD
+                    || instruction.getOpcode() == Opcodes.PUTSTATIC) {
+                operands.add(Type.getType(((FieldInsnNode) instruction).desc));
+            } else if (instruction.getOpcode() == Opcodes.ARETURN) {
+                operands.add(Type.getReturnType(method.desc));
+            }
+            return operands;
+        }
+
+        /** Whether a value in the method can have the type of a worker thread. */
+        private boolean namesForkJoinThread() {
+            List<Type> types = new ArrayList<>(List.of(Type.getArgumentTypes(method.desc)));
+            if ((method.access & Opcodes.ACC_STATIC) == 0) {
+                types.add(Type.getObjectType(className));
+            }
+            for (AbstractInsnNode instruction : method.instructions) {
+                if (instruction instanceof TypeInsnNode node) {
+                    types.add(Type.getObjectType(node.desc));
+                } else if (instruction instanceof FieldInsnNode node) {
+                    types.add(Type.getType(node.desc));
+                } else if (instruction instanceof MethodInsnNode node) {
+                    types.add(Type.getReturnType(node.desc));
+                }
+            }
+            return types.stream()
+                    .map(type -> type.getSort() == Type.ARRAY ? type.getElementType() : type)
+                    .filter(type -> type.getSort() == Type.OBJECT)
+                    .map(Type::getInternalName)
+                    .distinct()
+                    .anyMatch(hierarchy::isForkJoinThread);
+        }
+
+        private int firstFreeLocal() {
+            int free = Type.getArgumentsAndReturnSizes(method.desc) >> 2; // with this
+            for (AbstractInsnNode instruction : method.instructions) {
+                if (instruction instanceof VarInsnNode node) {
+                    free = Math.max(free, node.var + 2);
+                } else if (instruction instanceof IincInsnNode node) {
+                    free = Math.max(free, node.var + 1);
+                }
+            }
+            return free;
         }
 
         /** Emits the instruction and turns a store that fails because of JMC into a refusal. */

@@ -132,7 +132,8 @@ class JmcPlugin : Plugin<Project> {
      *
      * Always emits `jmcRuntimeJarPath=<libraryJar>` so the agent can load the JMC runtime before
      * instrumentation; conditionally adds the `debug` flag with `debugSavePath`,
-     * `instrumentingPackages` (semicolon-joined), and `excludedPackages` (semicolon-joined). These
+     * `instrumentingPackages` (semicolon-joined), `excludedPackages` (semicolon-joined),
+     * `instrumentationLevel`, and `scalaLibrary` if it is turned off. These
      * keys are exactly those parsed by the agent's `AgentArgs` (see the Instrumentation docs), so
      * this method is the build-side counterpart of the agent's argument contract.
      *
@@ -155,6 +156,9 @@ class JmcPlugin : Plugin<Project> {
         }
         if (extension.instrumentationLevel != "full") {
             args.add("instrumentationLevel=${extension.instrumentationLevel}")
+        }
+        if (!extension.scalaLibrary) {
+            args.add("scalaLibrary=false")
         }
         return args
     }
@@ -207,4 +211,10 @@ open class JmcExtension {
      *   Much faster for large codebases where most fields are accessed under locks.
      */
     var instrumentationLevel: String = "full"
+
+    /**
+     * Whether to instrument the classes of the Scala library (package `scala`) as well. Without it, JMC
+     * does not see what the program does inside the library, for example in a mutable collection.
+     */
+    var scalaLibrary: Boolean = true
 }

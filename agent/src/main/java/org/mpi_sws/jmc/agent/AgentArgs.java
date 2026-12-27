@@ -10,7 +10,8 @@ import java.util.List;
  * -javaagent:agent.jar=debug=true,instrumentingPackages=com.example}. It is a comma-separated list
  * of tokens; each token is either a {@code key=value} pair or the bare flag {@code debug}. List-valued
  * options ({@code instrumentingPackages}, {@code excludedPackages}) use a semicolon-separated value.
- * Unrecognized keys are ignored.
+ * Unrecognized keys are ignored. The option {@code scalaLibrary} takes only {@code true} or {@code
+ * false}.
  *
  * <p>An {@code AgentArgs} instance is built once in {@link InstrumentationAgent#premain} and consumed
  * by {@link PremainInstrumentor} (via {@link JmcMatcher}) to decide which classes to instrument and
@@ -31,6 +32,8 @@ public class AgentArgs {
     private static final String INSTRUMENTATION_LEVEL_FLAG = "instrumentationLevel";
     /** Argument key for letting the scheduling strategy supply the values of field reads. */
     private static final String READ_VALUES_FLAG = "readValues";
+    /** Argument key for instrumenting the Scala library. */
+    private static final String SCALA_LIBRARY_FLAG = "scalaLibrary";
 
     /** Whether debug mode is enabled; when {@code true}, instrumented classes are written to disk. */
     private boolean debug = false;
@@ -50,6 +53,8 @@ public class AgentArgs {
      * memory.
      */
     private boolean readValues = false;
+    /** Whether the classes of the Scala library are instrumented; defaults to {@code true}. */
+    private boolean scalaLibrary = true;
 
     /**
      * Parses the raw agent argument string, populating the option fields.
@@ -57,16 +62,23 @@ public class AgentArgs {
      * <p>When {@code agentArgs} is non-{@code null} it is split on commas into tokens; each token is
      * then split on {@code =}. A two-part token sets the matching option ({@code debug},
      * {@code debugSavePath}, {@code instrumentingPackages}, {@code excludedPackages},
-     * {@code jmcRuntimeJarPath}, {@code instrumentationLevel}, {@code readValues}), with the list options further split on {@code ;}. A single-part
-     * token equal to {@code debug} enables debug mode. Any option not present keeps its default.
+     * {@code jmcRuntimeJarPath}, {@code instrumentationLevel}, {@code readValues}, {@code scalaLibrary}),
+     * with the list options further split on {@code ;}. A single-part token equal
+     * to {@code debug} enables debug mode. Any option not present keeps its default.
      *
      * @param agentArgs the raw agent argument string (may be {@code null}, in which case all defaults
      *     are kept)
+     * @throws IllegalArgumentException if {@code scalaLibrary} is neither {@code true} nor {@code
+     *     false}
      */
     public AgentArgs(String agentArgs) {
         if (agentArgs != null) {
             String[] args = agentArgs.split(",");
             for (String arg : args) {
+                if (arg.equals(SCALA_LIBRARY_FLAG) || arg.startsWith(SCALA_LIBRARY_FLAG + "=")) {
+                    scalaLibrary = parseScalaLibrary(arg);
+                    continue;
+                }
                 String[] parts = arg.split("=");
                 if (parts.length == 2) {
                     if (parts[0].equals(DEBUG_FLAG)) {
@@ -91,6 +103,20 @@ public class AgentArgs {
                 }
             }
         }
+    }
+
+    /** The value of the option; a mistyped one must not silently change what is instrumented. */
+    private static boolean parseScalaLibrary(String arg) {
+        return switch (arg) {
+            case SCALA_LIBRARY_FLAG + "=true" -> true;
+            case SCALA_LIBRARY_FLAG + "=false" -> false;
+            default ->
+                    throw new IllegalArgumentException(
+                            "The agent option "
+                                    + SCALA_LIBRARY_FLAG
+                                    + " must be true or false, found: "
+                                    + arg);
+        };
     }
 
     /**
@@ -157,6 +183,15 @@ public class AgentArgs {
     }
 
     /**
+     * Checks whether the classes of the Scala library are instrumented.
+     *
+     * @return false if the {@code scalaLibrary} option is false, true otherwise
+     */
+    public boolean isScalaLibrary() {
+        return scalaLibrary;
+    }
+
+    /**
      * Returns a human-readable representation of all parsed options, used for debug logging of the
      * agent configuration.
      *
@@ -180,6 +215,8 @@ public class AgentArgs {
                 + instrumentationLevel
                 + ", readValues="
                 + readValues
+                + ", scalaLibrary="
+                + scalaLibrary
                 + '}';
     }
 }

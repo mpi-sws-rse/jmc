@@ -17,6 +17,7 @@ import java.security.ProtectionDomain;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
 
 /**
@@ -40,6 +41,9 @@ public class PremainInstrumentor implements ClassFileTransformer {
     /** The JVM's instrumentation, asked for the loaded classes; null if there is none. */
     private final Instrumentation instrumentation;
 
+    /** Whether a class of the Scala library was seen, and the setting for it was logged. */
+    private final AtomicBoolean scalaSeen = new AtomicBoolean();
+
     /**
      * Constructs a new PremainInstrumentor with the specified agent arguments, which does not know
      * the loaded classes.
@@ -61,7 +65,9 @@ public class PremainInstrumentor implements ClassFileTransformer {
         this.instrumentation = instrumentation;
         this.matcher =
                 new JmcMatcher(
-                        agentArgs.getInstrumentingPackages(), agentArgs.getExcludedPackages());
+                        agentArgs.getInstrumentingPackages(),
+                        agentArgs.getExcludedPackages(),
+                        agentArgs.isScalaLibrary());
     }
 
     /**
@@ -72,8 +78,10 @@ public class PremainInstrumentor implements ClassFileTransformer {
      * <ol>
      *   <li>Copy the input buffer (the JVM requires that {@code classFileBuffer} itself is not
      *       mutated).
-     *   <li>Take the name from the class file if the loader gave none, and ask {@link #matcher}
-     *       whether the class is in scope; if not, return the (unchanged) copy.
+     *   <li>Take the name from the class file if the loader gave none.
+     *   <li>If the class is one of the Scala library, log the setting for it at the first one, and add
+     *       the refusals of {@link JmcScalaRefusalVisitor}, also if the user excludes the class.
+     *   <li>Ask {@link #matcher} whether the class is in scope; if not, return the copy.
      *   <li>Run {@link JmcIgnoreVisitor} to check for the {@code @JmcIgnoreInstrumentation} annotation;
      *       if present, return the (unchanged) copy.
      *   <li>Delegate the actual instrumentation to {@link JmcVisitor#transform}, which applies the full
@@ -99,8 +107,8 @@ public class PremainInstrumentor implements ClassFileTransformer {
      * @param protectionDomain the protection domain of the class being defined or redefined
      * @param classFileBuffer the input byte buffer in class file format - must not be modified
      * @return the transformed class file buffer, or the original if the class is out of scope or
-     *     annotated to be ignored; the pipeline also leaves an enum and a class with a finalizer
-     *     as they are
+     *     annotated to be ignored, except for the refusals in the Scala library; the pipeline also leaves
+     *     an enum and a class with a finalizer as they are
      * @throws IllegalClassFormatException if instrumentation fails for a reason other than an
      *     unsupported feature
      * @throws JmcUnsupportedFeatureException if the class uses a concurrent feature JMC does not
@@ -122,6 +130,18 @@ public class PremainInstrumentor implements ClassFileTransformer {
                             ? className
                             : new ClassReader(copiedClassBuffer).getClassName();
             finalClassName = internalName.replace("/", ".");
+
+            if (JmcMatcher.isOfScalaLibrary(finalClassName)) {
+                if (scalaSeen.compareAndSet(false, true)) {
+                    LOGGER.info(
+                            "The program uses the Scala library: scalaLibrary={},"
+                                    + " excludedPackages={}",
+                            agentArgs.isScalaLibrary(),
+                            agentArgs.getExcludedPackages());
+                }
+                // Also for an excluded class: the threads of its pool would run outside JMC.
+                copiedClassBuffer = JmcScalaRefusalVisitor.transform(copiedClassBuffer);
+            }
 
             if (!this.matcher.matches(finalClassName, loader)) {
                 return copiedClassBuffer;

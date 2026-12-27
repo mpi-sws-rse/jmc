@@ -28,6 +28,8 @@ import java.util.stream.Collectors;
  *       JDK; the program can implement the interface itself;
  *   <li>{@code wait} with a time limit, and {@code tryLock} with a time limit;
  *   <li>{@code wait} and {@code notify} that have not been replaced;
+ *   <li>{@code Await.result} and {@code Await.ready} of the Scala library, if the agent does not
+ *       instrument it: the thread would wait outside JMC;
  *   <li>{@code interrupt()} on a thread or a group of threads. Whether the object is one is
  *       asked when the program runs, right before the call in the calling method, since a class or
  *       an interface of the program can have a method of that name; the runtime then also says
@@ -64,6 +66,10 @@ public class JmcUnmodelledVisitor extends ClassVisitor {
     private record Call(
             int opcode, String owner, String name, String descriptor, boolean itf, String first) {}
 
+    private static final String AWAIT = "scala/concurrent/Await";
+
+    private final ClassHierarchy hierarchy;
+
     /** The added methods by the call they make. */
     private final Map<Call, String> added = new LinkedHashMap<>();
 
@@ -76,9 +82,11 @@ public class JmcUnmodelledVisitor extends ClassVisitor {
      * Creates the visitor.
      *
      * @param cv the next visitor
+     * @param hierarchy knows which classes the agent instruments
      */
-    public JmcUnmodelledVisitor(ClassVisitor cv) {
+    JmcUnmodelledVisitor(ClassVisitor cv, ClassHierarchy hierarchy) {
         super(Opcodes.ASM9, cv);
+        this.hierarchy = hierarchy;
     }
 
     @Override
@@ -203,7 +211,8 @@ public class JmcUnmodelledVisitor extends ClassVisitor {
         end(mv, method.descriptor());
     }
 
-    private static void loadArguments(MethodVisitor mv, String descriptor, int first) {
+    /** Loads the arguments of a method, of which the first is in the local variable {@code first}. */
+    static void loadArguments(MethodVisitor mv, String descriptor, int first) {
         int local = first;
         for (Type type : Type.getArgumentTypes(descriptor)) {
             mv.visitVarInsn(type.getOpcode(Opcodes.ILOAD), local);
@@ -211,13 +220,15 @@ public class JmcUnmodelledVisitor extends ClassVisitor {
         }
     }
 
-    private static void end(MethodVisitor mv, String descriptor) {
+    /** Returns the result on the stack and ends the method. */
+    static void end(MethodVisitor mv, String descriptor) {
         mv.visitInsn(Type.getReturnType(descriptor).getOpcode(Opcodes.IRETURN));
         mv.visitMaxs(0, 0);
         mv.visitEnd();
     }
 
-    private static void refuse(MethodVisitor mv, String name) {
+    /** Adds the call that refuses {@code name} if a check is running. */
+    static void refuse(MethodVisitor mv, String name) {
         mv.visitLdcInsn(name);
         mv.visitMethodInsn(
                 Opcodes.INVOKESTATIC, REFUSAL, "refuse", "(Ljava/lang/String;)V", false);
@@ -251,6 +262,9 @@ public class JmcUnmodelledVisitor extends ClassVisitor {
 
     /** For example {@code java.util.concurrent.Semaphore.acquire(int)}. */
     private static String display(String owner, String name, String descriptor) {
+        if (isAwait(owner, name)) {
+            return "scala.concurrent.Await." + name + " when the Scala library is not instrumented";
+        }
         String parameters =
                 Arrays.stream(Type.getArgumentTypes(descriptor))
                         .map(Type::getClassName)
@@ -269,11 +283,22 @@ public class JmcUnmodelledVisitor extends ClassVisitor {
         };
     }
 
-    private static boolean isRefused(
+    /** Scala code calls the methods on the object {@code Await$}, Java code the static ones. */
+    private static boolean isAwait(String owner, String name) {
+        return (owner.equals(AWAIT) || owner.equals(AWAIT + "$"))
+                && (name.equals("result") || name.equals("ready"));
+    }
+
+    private boolean isAwaitOutsideJmc(String owner, String name, String descriptor) {
+        return isAwait(owner, name) && !hierarchy.isRewritten(owner, name, descriptor);
+    }
+
+    private boolean isRefused(
             int opcode, String owner, String name, String descriptor, boolean special) {
         return (opcode == Opcodes.INVOKEVIRTUAL || opcode == Opcodes.INVOKESPECIAL)
                         && isMonitorMethod(name, descriptor)
-                || !ModelledClasses.isModelled(owner, name, descriptor, special);
+                || !ModelledClasses.isModelled(owner, name, descriptor, special)
+                || isAwaitOutsideJmc(owner, name, descriptor);
     }
 
     private final class UnmodelledMethodVisitor extends MethodVisitor {
@@ -367,7 +392,8 @@ public class JmcUnmodelledVisitor extends ClassVisitor {
             // For an interface it depends on the object, so the call goes through an added method.
             if (serializable && (interrupt || opcode != Opcodes.INVOKEINTERFACE)) {
                 if (!ModelledClasses.isModelled(
-                        owner, handle.getName(), handle.getDesc(), opcode == Opcodes.NEW)) {
+                                owner, handle.getName(), handle.getDesc(), opcode == Opcodes.NEW)
+                        || isAwaitOutsideJmc(owner, handle.getName(), handle.getDesc())) {
                     refuse(mv, display(owner, handle.getName(), handle.getDesc()));
                 }
                 return handle;

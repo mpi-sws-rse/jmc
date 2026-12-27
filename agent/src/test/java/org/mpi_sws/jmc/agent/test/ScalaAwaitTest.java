@@ -1,0 +1,96 @@
+package org.mpi_sws.jmc.agent.test;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.concurrent.Callable;
+import java.util.function.BiFunction;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException;
+
+/**
+ * {@code Await.result} and {@code Await.ready} are refused by name if the agent does not instrument
+ * the Scala library, since the thread would then wait outside JMC. The strategy does not matter: the
+ * refusal comes before any event. The classes are those of {@link ScalaClassFiles}.
+ */
+class ScalaAwaitTest {
+
+    /** The calls of the program, with the method that each one calls. */
+    private static Map<String, Callable<?>> calls(String options) throws Exception {
+        ScalaClassFiles library = new ScalaClassFiles(options);
+        Class<?> caller = library.type(ScalaClassFiles.CALLER);
+        Object await = library.make(ScalaClassFiles.AWAIT_OBJECT);
+        Map<String, Callable<?>> calls = new LinkedHashMap<>();
+        for (String name : new String[] {"result", "ready"}) {
+            calls.put(
+                    name + " on the object",
+                    () ->
+                            caller.getMethod(name + "OnObject", await.getClass())
+                                    .invoke(null, await));
+            calls.put(name + " of the class", () -> caller.getMethod(name + "Static").invoke(null));
+            calls.put(name + " by a reference", () -> callReference(caller, name + "Reference"));
+        }
+        return calls;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Object callReference(Class<?> caller, String method) throws Exception {
+        return ((BiFunction<Object, Object, Object>) caller.getMethod(method).invoke(null))
+                .apply(null, null);
+    }
+
+    /** Outside a check each call reaches the library. */
+    private static void reachesTheLibrary(String place, Callable<?> call) throws Exception {
+        int before = ScalaClassFiles.count();
+        call.call();
+        assertEquals(before + 1, ScalaClassFiles.count(), place);
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "instrumentingPackages=com.example,scalaLibrary=false",
+                "scalaLibrary=false",
+                "instrumentingPackages=com.example,excludedPackages=scala",
+                "instrumentingPackages=com.example,scalaLibrary=false,excludedPackages=scala"
+            })
+    void refusedIfTheLibraryIsNotInstrumented(String options) throws Exception {
+        for (Map.Entry<String, Callable<?>> entry : calls(options).entrySet()) {
+            String place = entry.getKey();
+            int before = ScalaClassFiles.count();
+            Throwable thrown = ScalaClassFiles.thrownInACheck(entry.getValue());
+            assertNotNull(thrown, "not refused: " + place);
+            assertEquals(
+                    JmcUnsupportedFeatureException.class,
+                    thrown.getClass(),
+                    place + ": " + thrown);
+            String message = thrown.getMessage();
+            String method = place.substring(0, place.indexOf(' '));
+            assertTrue(
+                    message.startsWith("not supported: scala.concurrent.Await." + method), message);
+            assertEquals(before, ScalaClassFiles.count(), place + ": the library was called");
+            reachesTheLibrary(place, entry.getValue());
+        }
+    }
+
+    /** The refusal of the wait itself is left to the code inside the library. */
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "instrumentingPackages=com.example",
+                "instrumentingPackages=com.example,scalaLibrary=true",
+                "instrumentingPackages=com.example,excludedPackages=scala.collection"
+            })
+    void notRefusedAtTheCallIfTheLibraryIsInstrumented(String options) throws Exception {
+        for (Map.Entry<String, Callable<?>> entry : calls(options).entrySet()) {
+            int before = ScalaClassFiles.count();
+            assertNull(ScalaClassFiles.thrownInACheck(entry.getValue()), entry.getKey());
+            assertEquals(before + 1, ScalaClassFiles.count(), entry.getKey());
+        }
+    }
+}

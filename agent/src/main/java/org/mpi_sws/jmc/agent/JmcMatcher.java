@@ -8,7 +8,8 @@ import java.util.List;
  * <p>{@link PremainInstrumentor#transform} consults a {@code JmcMatcher} before running the visitor
  * pipeline: only classes for which {@link #matches} returns {@code true} are transformed. The matcher
  * unconditionally filters out JVM/framework classes and the JMC agent's own classes, then applies the
- * user-supplied {@code excludedPackages} / {@code instrumentingPackages} scope from {@link AgentArgs}.
+ * user-supplied {@code excludedPackages} / {@code scalaLibrary} / {@code instrumentingPackages} scope
+ * from {@link AgentArgs}.
  */
 public class JmcMatcher {
 
@@ -16,27 +17,45 @@ public class JmcMatcher {
     private static final org.apache.logging.log4j.Logger LOGGER =
             org.apache.logging.log4j.LogManager.getLogger(JmcMatcher.class);
 
+    /** The prefix of the classes of the Scala library. */
+    private static final String SCALA = "scala.";
+
     /** Package prefixes to instrument; when empty, every non-filtered class matches. */
     private final List<String> matchingPackages;
     /** Package prefixes to exclude; a class whose name starts with any of these never matches. */
     private final List<String> excludedPackages;
+    /** Whether the classes of the Scala library match. */
+    private final boolean scalaLibrary;
 
     /**
      * Constructs a new JmcMatcher with the specified matching and excluded packages.
      *
      * @param matchingPackages the list of packages to match
      * @param excludedPackages the list of packages to exclude
+     * @param scalaLibrary whether the classes of the Scala library match
      */
-    public JmcMatcher(List<String> matchingPackages, List<String> excludedPackages) {
+    public JmcMatcher(
+            List<String> matchingPackages, List<String> excludedPackages, boolean scalaLibrary) {
         this.matchingPackages = matchingPackages;
         this.excludedPackages = excludedPackages;
+        this.scalaLibrary = scalaLibrary;
+    }
+
+    /**
+     * Whether a class belongs to the Scala library or to a module of it.
+     *
+     * @param typeName the name of the class, with dots
+     * @return {@code true} for a class in the package {@code scala}
+     */
+    static boolean isOfScalaLibrary(String typeName) {
+        return typeName.startsWith(SCALA);
     }
 
     /**
      * Determines whether the given class should be instrumented.
      *
      * <p>The internal class name (slash-separated) is first converted to a dotted type name, then
-     * tested against three filters in order:
+     * tested against four filters in order:
      *
      * <ol>
      *   <li><b>Infrastructure exclusion:</b> classes in JVM/framework packages ({@code java.},
@@ -46,6 +65,8 @@ public class JmcMatcher {
      *       match.
      *   <li><b>User exclusion:</b> a class whose dotted name starts with any prefix in {@link
      *       #excludedPackages} never matches.
+     *   <li><b>Scala library:</b> a class in the package {@code scala} matches if {@link
+     *       #scalaLibrary} is set, whatever the next filter says, and else never.
      *   <li><b>User scope:</b> if {@link #matchingPackages} is non-empty, the class matches only when
      *       its dotted name starts with one of those prefixes; if it is empty, any class surviving the
      *       previous filters matches.
@@ -85,6 +106,9 @@ public class JmcMatcher {
                     return false;
                 }
             }
+        }
+        if (isOfScalaLibrary(typeName)) {
+            return scalaLibrary;
         }
         if (!matchingPackages.isEmpty()) {
             return matchingPackages.stream().anyMatch(typeName::startsWith);
