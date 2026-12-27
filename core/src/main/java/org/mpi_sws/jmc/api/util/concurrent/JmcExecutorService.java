@@ -472,7 +472,8 @@ public class JmcExecutorService extends ThreadPoolExecutor {
     }
 
     /**
-     * Executes a runnable on the pool without returning a future. If the runnable is already a {@link
+     * Executes a runnable on the pool without returning a future. If the runnable ends by an {@link
+     * Error}, the check fails. If the runnable is already a {@link
      * JmcThread} its task id is reused; otherwise a new task is allocated. The task is enqueued via
      * {@link #offer}.
      *
