@@ -47,6 +47,7 @@ class FinalFieldTest {
         STORED(FinalFieldPrograms::isStoredElsewhere, "none", "0", "1"),
         METHOD(FinalFieldPrograms::startsThreadInAMethod, "0", "1"),
         AT_THE_END(FinalFieldPrograms::startsThreadAtTheEnd, "1"),
+        BY_A_RACE(FinalFieldPrograms::publishedByARace, "none", "1"),
         HASH_CODE(FinalFieldPrograms::immutableWithHashCode, "1k1");
 
         final Supplier<String> body;

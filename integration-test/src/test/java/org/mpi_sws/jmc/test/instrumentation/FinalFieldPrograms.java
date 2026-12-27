@@ -100,6 +100,29 @@ final class FinalFieldPrograms {
         }
     }
 
+    private static class Immutable {
+        final int v;
+
+        Immutable(int v) {
+            this.v = v;
+        }
+    }
+
+    private static class Published {
+        Immutable object;
+    }
+
+    /** Another class reads the field of an object that nobody else had before it was written. */
+    static String publishedByARace() {
+        Published shared = new Published();
+        Thread writer = new Thread(() -> shared.object = new Immutable(1));
+        writer.start();
+        Immutable object = shared.object;
+        String result = object == null ? "none" : "" + object.v;
+        join(writer);
+        return result;
+    }
+
     static String readByAnotherClass() {
         Seen seen = new Seen();
         join(new ReadByAnotherClass(seen).reader);
