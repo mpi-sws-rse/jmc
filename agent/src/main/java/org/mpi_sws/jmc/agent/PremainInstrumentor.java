@@ -4,6 +4,7 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.mpi_sws.jmc.agent.visitors.*;
 import org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException;
+import org.mpi_sws.jmc.runtime.JmcRefusal;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassWriter;
 
@@ -71,7 +72,8 @@ public class PremainInstrumentor implements ClassFileTransformer {
      * <ol>
      *   <li>Copy the input buffer (the JVM requires that {@code classFileBuffer} itself is not
      *       mutated).
-     *   <li>Ask {@link #matcher} whether the class is in scope; if not, return the (unchanged) copy.
+     *   <li>Take the name from the class file if the loader gave none, and ask {@link #matcher}
+     *       whether the class is in scope; if not, return the (unchanged) copy.
      *   <li>Run {@link JmcIgnoreVisitor} to check for the {@code @JmcIgnoreInstrumentation} annotation;
      *       if present, return the (unchanged) copy.
      *   <li>Delegate the actual instrumentation to {@link JmcVisitor#transform}, which applies the full
@@ -80,21 +82,25 @@ public class PremainInstrumentor implements ClassFileTransformer {
      *   <li>If debug mode is enabled, persist the instrumented bytes via {@link #record}.
      * </ol>
      *
-     * <p>A {@link JmcUnsupportedFeatureException} raised inside the pipeline is propagated unchanged;
-     * any other exception is logged and rethrown as an {@link IllegalClassFormatException} naming the
-     * offending class.
+     * <p>If any of these steps fails, the JVM loads the class unchanged, whatever is thrown
+     * here. The class is therefore reported with {@link JmcRefusal#classNotInstrumented}, which
+     * makes every check of this JVM end as not supported, and the failure is logged. A {@link
+     * JmcUnsupportedFeatureException} and an {@link Error} are then propagated; any other
+     * exception is rethrown as an {@link IllegalClassFormatException} naming the class.
      *
      * @param loader the defining loader of the class to be transformed, may be {@code null} if the
      *     bootstrap loader
      * @param className the name of the class in the internal form of fully qualified class and
      *     interface names as defined in <i>The Java Virtual Machine Specification</i>. For example,
-     *     <code>"java/util/List"</code>.
+     *     <code>"java/util/List"</code>. It is {@code null} if the loader defined the class
+     *     without a name.
      * @param classBeingRedefined if this is triggered by a redefine or retransform, the class being
      *     redefined or retransformed; if this is a class load, {@code null}
      * @param protectionDomain the protection domain of the class being defined or redefined
      * @param classFileBuffer the input byte buffer in class file format - must not be modified
      * @return the transformed class file buffer, or the original if the class is out of scope or
-     *     annotated to be ignored
+     *     annotated to be ignored; the pipeline also leaves an enum and a class with a finalizer
+     *     as they are
      * @throws IllegalClassFormatException if instrumentation fails for a reason other than an
      *     unsupported feature
      * @throws JmcUnsupportedFeatureException if the class uses a concurrent feature JMC does not
@@ -107,14 +113,20 @@ public class PremainInstrumentor implements ClassFileTransformer {
             ProtectionDomain protectionDomain,
             byte[] classFileBuffer)
             throws IllegalClassFormatException, JmcUnsupportedFeatureException {
-        String finalClassName = className.replace("/", ".");
-        byte[] copiedClassBuffer = Arrays.copyOf(classFileBuffer, classFileBuffer.length);
-
-        if (!this.matcher.matches(finalClassName, loader)) {
-            return copiedClassBuffer;
-        }
-
+        String finalClassName = null;
         try {
+            byte[] copiedClassBuffer = Arrays.copyOf(classFileBuffer, classFileBuffer.length);
+            // A loader may define a class without giving its name; the class file has it.
+            String internalName =
+                    className != null
+                            ? className
+                            : new ClassReader(copiedClassBuffer).getClassName();
+            finalClassName = internalName.replace("/", ".");
+
+            if (!this.matcher.matches(finalClassName, loader)) {
+                return copiedClassBuffer;
+            }
+
             ClassReader tempCr = new ClassReader(copiedClassBuffer);
             ClassWriter tempCw =
                     new ClassWriter(ClassWriter.COMPUTE_MAXS | ClassWriter.COMPUTE_FRAMES);
@@ -138,17 +150,51 @@ public class PremainInstrumentor implements ClassFileTransformer {
                             name -> matcher.matches(name, loader),
                             loadedClasses(loader));
             if (this.agentArgs.isDebug()) {
-                record(className, transformed);
+                record(internalName, transformed);
             }
             return transformed;
-        } catch (Exception e) {
-            if (e instanceof JmcUnsupportedFeatureException) {
-                throw new JmcUnsupportedFeatureException(e.getMessage());
-            } else {
-            LOGGER.info("Error transforming class: {} {}", finalClassName, e);
-            throw new IllegalClassFormatException(
-                    "Error instrumenting class: " + finalClassName + " Error: " + e);
+        } catch (Throwable e) {
+            // The JVM ignores what a transformer throws and loads the class unchanged, so the
+            // failure is recorded where the checker finds it.
+            // A failure before the name is known cannot be judged out of scope; it is recorded.
+            String name = finalClassName != null ? finalClassName : String.valueOf(className);
+            // First the record: describing or logging the failure can fail itself.
+            JmcRefusal.classNotInstrumented(name);
+            String text = describe(e);
+            try {
+                LOGGER.error(
+                        "Class {} could not be instrumented and is loaded unchanged; every check"
+                                + " of this JVM will end as not supported (the agent option"
+                                + " excludedPackages leaves a class out on purpose): {}",
+                        name,
+                        text);
+            } catch (Throwable ignored) {
+                // What is thrown on is the failure of the instrumentation, not of its log line.
             }
+            if (e instanceof Error) {
+                throw (Error) e;
+            } else if (e instanceof JmcUnsupportedFeatureException) {
+                throw new JmcUnsupportedFeatureException(text);
+            } else {
+                throw new IllegalClassFormatException(
+                        "Error instrumenting class: " + name + " Error: " + text);
+            }
+        }
+    }
+
+    /**
+     * The text of a failure for a message. A throwable of the program can reach the agent, and
+     * its own methods can throw.
+     *
+     * @param e the failure
+     * @return its message for an unsupported feature, else its {@code toString()}; the name of
+     *     its class if that throws
+     */
+    private static String describe(Throwable e) {
+        try {
+            return e instanceof JmcUnsupportedFeatureException ? e.getMessage() : e.toString();
+        } catch (Throwable thrown) {
+            return e.getClass().getName();
         }
     }
 
