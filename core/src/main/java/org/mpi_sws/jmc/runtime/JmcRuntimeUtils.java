@@ -44,7 +44,10 @@ public class JmcRuntimeUtils {
     private static final JmcSyncLocksStore syncMethodLocksStore = new JmcSyncLocksStore();
 
     // TODO: check if we need to change the type of the list here
-    /** Instrumented classes with a non-empty static initializer, in registration order. */
+    /**
+     * Instrumented classes with a non-empty static initializer, in registration order, without
+     * those whose initialization is known to have failed.
+     */
     private static final List<Class<?>> staticInitializedClassesList = new ArrayList<>();
     /** Names of the registered static-initialized classes, used to deduplicate registrations. */
     private static final Set<String> staticInitializedClasses = new HashSet<>();
@@ -771,9 +774,9 @@ public class JmcRuntimeUtils {
      * and a class that is not instrumented are never registered.
      *
      * <p>What the runtime does with a registered class: it runs the class's initializer again at
-     * the start of every iteration of a check except the first one; a replay is a first
-     * iteration. So in the first iteration of a later check of the same JVM, and in a replay, a
-     * class registered earlier still has what an earlier iteration left.
+     * the start of every later iteration, those of later checks of the same JVM and replays
+     * included. A class whose initialization failed stays registered, but its initializer is not
+     * run again: no program can use the class any more.
      *
      * <p>Neither answer says whether a given static field has its initial value. The run of a
      * class's own initializer assigns what that initializer assigns: a field that the class
@@ -890,15 +893,22 @@ public class JmcRuntimeUtils {
             try {
                 Method m = clazz.getDeclaredMethod(methodName);
                 m.setAccessible(true);
-                m.invoke(null);
+                try {
+                    m.invoke(null);
+                } catch (NoClassDefFoundError e) {
+                    // Not from the method, whose errors come as an InvocationTargetException: the
+                    // initialization of the class has failed, and no program can use it any more.
+                    staticInitializedClassesList.remove(clazz);
+                    LOGGER.warn(
+                            "The initialization of {} has failed in this JVM: its static fields"
+                                    + " are not set again",
+                            clazz.getName());
+                    continue;
+                }
                 LOGGER.debug("Invoked {} in class: {}", methodName, clazz.getName());
             } catch (InvocationTargetException ite) {
                 ite.getCause().printStackTrace();
                 LOGGER.error("Error invoking {} in {}", methodName, clazz.getName(), ite.getCause());
-            } catch (NoClassDefFoundError e) {
-                // Not from the method, whose errors come as an InvocationTargetException: the
-                // initialization of the class has failed, and no program can use it any more.
-                LOGGER.debug("Not invoked, the class is unusable: {}", clazz.getName());
             } catch (IllegalAccessException e) {
                 LOGGER.error("Error invoking {} in {}", methodName, clazz.getName(), e.getCause());
             } catch (NoSuchMethodException e) {
