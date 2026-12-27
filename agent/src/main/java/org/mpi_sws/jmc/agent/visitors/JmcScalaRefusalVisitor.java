@@ -44,7 +44,10 @@ import java.util.stream.Stream;
  *   <li>the start of a process by {@code scala.sys.process}, which always makes a thread too, and the
  *       constructors of its threads; for a process made before the check, the calls that wait for it or
  *       for its threads. The process can wait for a thread that JMC does not let run, so the check
- *       could hang. The waits that only a thread of the process itself makes are left.
+ *       could hang. These calls are refused for the process's own threads too; other waits, which only
+ *       such a thread makes, are left. If the library is instrumented, some forms (pipes, {@code
+ *       lazyLines}) are refused earlier, before there is a process or a thread: at the constructor of
+ *       their queue, as a class of {@code java.util.concurrent}.
  * </ul>
  *
  * <p>These are refused only if the agent does not instrument the class, since JMC then does not see the
@@ -92,6 +95,9 @@ public final class JmcScalaRefusalVisitor extends ClassVisitor {
     private static final String PROCESSES = "the threads of scala.sys.process";
 
     private static final String PROCESS_WAIT = "a wait in scala.sys.process";
+
+    /** The prefix of all names in the library, with dots. */
+    private static final String LIBRARY = "scala.";
 
     private static final String AWAIT = "scala/concurrent/Await";
 
@@ -265,20 +271,16 @@ public final class JmcScalaRefusalVisitor extends ClassVisitor {
                                 e -> e.getValue() + " when " + missing + " is not instrumented"));
     }
 
-    /** What has to be instrumented for the methods of the class and is not, or null. */
+    /**
+     * What has to be instrumented for the methods of the class and is not, or null. It is the class
+     * that is left out, or the library if that is left out as a whole. The bare prefix {@code scala.}
+     * tells: it is in scope only if the library is on, and only an exclusion of all of it covers it.
+     */
     private static String notInstrumented(String type, Predicate<String> instrumented) {
-        if (!instrumented.test(type.replace('/', '.'))) {
-            boolean alone =
-                    (type.equals(LATCH) || type.equals(NEVER))
-                            && instrumented.test(AWAIT.replace('/', '.'));
-            return alone ? shown(type) : "the Scala library";
-        }
-        if (!type.equals(AWAIT) && !type.equals(AWAIT + "$")) {
-            return null;
-        }
-        return Stream.of(LATCH, NEVER)
-                .filter(waiting -> !instrumented.test(waiting.replace('/', '.')))
-                .map(JmcScalaRefusalVisitor::shown)
+        boolean isAwait = type.equals(AWAIT) || type.equals(AWAIT + "$");
+        Stream<String> needed = isAwait ? Stream.of(type, LATCH, NEVER) : Stream.of(type);
+        return needed.filter(name -> !instrumented.test(name.replace('/', '.')))
+                .map(name -> instrumented.test(LIBRARY) ? shown(name) : "the Scala library")
                 .findFirst()
                 .orElse(null);
     }

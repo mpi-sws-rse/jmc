@@ -554,7 +554,7 @@ With every setting a check ends with "not supported" if the program uses
 - `Await.result` or `Await.ready` on a future that is not completed yet. With the default setting, `Await` on a completed future works, and with a time limit of zero or less it throws `TimeoutException` as usual;
 - `SyncVar.get` or `take` with a time limit above zero, if the variable is empty;
 - `scala.ref.ReferenceQueue.remove`, with or without a time limit; `poll` works;
-- `scala.sys.process`: the start of a process, which always makes a thread too, and a wait for a process or its threads that were made before the check.
+- `scala.sys.process`: the start of a process, which always makes a thread too, and a wait for a process or its threads that were made before the check. `exitValue()` is refused also if the process has ended. A process made of several, such as a pipe, that still runs when a check starts can end that check with "not supported", because its own threads wait too.
 
 With the default setting a check also ends with "not supported" if the program uses
 
