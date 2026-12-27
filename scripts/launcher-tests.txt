@@ -15,6 +15,7 @@ org.mpi_sws.jmc.mp.state.StatePurityTest
 org.mpi_sws.jmc.mp.state.TaskTraceTest
 org.mpi_sws.jmc.mp.state.ValueKeyTest
 org.mpi_sws.jmc.strategies.state.ChainReplicationTest
+org.mpi_sws.jmc.strategies.state.StateCleanupMemoryTest
 org.mpi_sws.jmc.strategies.state.StateCutTest
 org.mpi_sws.jmc.strategies.state.StateEndingTest
 org.mpi_sws.jmc.strategies.state.StateHaltedAwaitTest

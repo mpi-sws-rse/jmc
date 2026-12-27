@@ -34,9 +34,12 @@ public class SimpleScheduledExecutorTest {
         }
     }
 
-    // TODO: Fix the following test
+    /**
+     * The test may cancel the task and read the counter before the task has incremented it, and then
+     * the assertion fails. About half of the executions fail so, hence the number of iterations.
+     */
     @JmcCheck
-    @JmcCheckConfiguration(numIterations = 10, debug = false)
+    @JmcCheckConfiguration(numIterations = 100, debug = false)
     @JmcExpectAssertionFailure
     public void testScheduleWithFixedDelayRunsOnce() throws Exception {
         ScheduledExecutorService pool = Executors.newScheduledThreadPool(1);
@@ -100,9 +103,9 @@ public class SimpleScheduledExecutorTest {
         }
     }
 
-    // TODO: Fix the following test
+    /** PCT variant of {@link #testScheduleWithFixedDelayRunsOnce()}. */
     @JmcCheck
-    @JmcCheckConfiguration(numIterations = 10, debug = false, strategy = "pct", timeout = 10000L)
+    @JmcCheckConfiguration(numIterations = 100, debug = false, strategy = "pct", timeout = 10000L)
     @JmcExpectAssertionFailure
     public void testScheduleWithFixedDelayRunsOncePct() throws Exception {
         ScheduledExecutorService pool = Executors.newScheduledThreadPool(1);
