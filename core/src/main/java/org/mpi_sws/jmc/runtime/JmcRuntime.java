@@ -370,6 +370,22 @@ public class JmcRuntime {
     }
 
     /**
+     * Stops the calling task because it waits for the result of a task that JMC has stopped: the program
+     * would never get one.
+     *
+     * @param reason what ended the other task, or {@code null} if it has returned
+     */
+    public static void stopWith(Throwable reason) {
+        noteStop();
+        if (reason != null
+                && reason.getClass() == HaltExecutionException.class
+                && ((HaltExecutionException) reason).isReexecutionNeeded()) {
+            throw HaltExecutionException.reexecutionNeeded();
+        }
+        throw HaltTaskException.blocked(currentTask());
+    }
+
+    /**
      * Whether the task that the calling thread runs is halted ({@link #isTaskHalted()}), or the scheduler
      * is stopping all tasks, or the execution was ended for its number of events or in a deadlock.
      */
