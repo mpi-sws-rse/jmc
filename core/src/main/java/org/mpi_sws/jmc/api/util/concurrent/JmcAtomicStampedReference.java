@@ -1,5 +1,6 @@
 package org.mpi_sws.jmc.api.util.concurrent;
 
+import org.mpi_sws.jmc.runtime.JmcRefusal;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeUtils;
 
@@ -235,6 +236,9 @@ public class JmcAtomicStampedReference<V> {
             // of reference and stamp as one volatile location. This class reads both fields from
             // memory and serializes its operations by a lock, which orders more operations than
             // an atomic stamped reference does.
+            // A refusal also counts in a thread whose own exceptions do not fail the check.
+            JmcRefusal.refuse(
+                    "java.util.concurrent.atomic.AtomicStampedReference with the agent option readValues");
             throw new UnsupportedOperationException(
                     "JmcAtomicStampedReference is not supported with the agent option readValues");
         }

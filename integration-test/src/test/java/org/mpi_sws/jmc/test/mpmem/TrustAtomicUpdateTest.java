@@ -1,6 +1,7 @@
 package org.mpi_sws.jmc.test.mpmem;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
@@ -11,6 +12,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
 import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
 import org.mpi_sws.jmc.checker.JmcModelChecker;
+import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 import org.mpi_sws.jmc.strategies.RandomSchedulingStrategy;
 import org.mpi_sws.jmc.strategies.SchedulingStrategy;
 import org.mpi_sws.jmc.strategies.estimation.dag.DagEstimationStrategy;
@@ -30,6 +32,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.atomic.AtomicReferenceArray;
 import java.util.function.Supplier;
 
 /** With the agent option {@code readValues}, trust explores the orders of atomic updates. */
@@ -140,6 +143,41 @@ class TrustAtomicUpdateTest {
                                         throw new IllegalStateException(e);
                                     }
                                 }));
+    }
+
+    /** Made in a check under trust, used in another thread under jmt, which needs the values. */
+    @Test
+    void anArrayFromAnotherCheckIsRefused() throws Exception {
+        List<AtomicReferenceArray<String>> kept = new ArrayList<>();
+        check("trust", () -> kept.add(new AtomicReferenceArray<>(1)));
+        JmcCheckerException e =
+                assertThrows(
+                        JmcCheckerException.class,
+                        () ->
+                                check(
+                                        "jmt",
+                                        () -> {
+                                            Thread other =
+                                                    new Thread(() -> kept.get(0).set(0, "a"));
+                                            other.start();
+                                            try {
+                                                other.join();
+                                            } catch (InterruptedException x) {
+                                                throw new IllegalStateException(x);
+                                            }
+                                        }));
+        assertTrue(e.getMessage().contains("AtomicReferenceArray"), e.getMessage());
+    }
+
+    private static void check(String strategy, JmcFunctionalTestTarget.Target program)
+            throws Exception {
+        new JmcModelChecker(
+                        new JmcCheckerConfiguration.Builder()
+                                .strategyType(strategy)
+                                .numIterations(100)
+                                .reportPath("build/test-results/trust-atomic-update")
+                                .build())
+                .check(new JmcFunctionalTestTarget("array", program));
     }
 
     /** The strategies that build the graph of trust see the same with and without the option. */

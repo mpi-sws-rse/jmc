@@ -1,5 +1,6 @@
 package org.mpi_sws.jmc.api.util.concurrent;
 
+import org.mpi_sws.jmc.runtime.JmcRefusal;
 import org.mpi_sws.jmc.runtime.JmcRuntimeUtils;
 
 /**
@@ -118,6 +119,9 @@ public class JmcAtomicReferenceArray<V> {
             // With this option the strategy supplies the value of every read and needs the
             // elements as volatile locations. This class only serializes its operations by a
             // lock, which orders more operations than an atomic array does.
+            // A refusal also counts in a thread whose own exceptions do not fail the check.
+            JmcRefusal.refuse(
+                    "java.util.concurrent.atomic.AtomicReferenceArray with the agent option readValues");
             throw new UnsupportedOperationException(
                     "JmcAtomicReferenceArray is not supported with the agent option readValues");
         }
