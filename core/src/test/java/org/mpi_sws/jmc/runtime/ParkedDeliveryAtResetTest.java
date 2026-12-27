@@ -240,7 +240,8 @@ class ParkedDeliveryAtResetTest {
 
     /**
      * The object a lock stands for. The first call of {@link #strategyCalled} (mode {@code
-     * STRATEGY}) on {@link #task} records the caller and calls {@code held.lock()}, which parks the task; every other call returns at once.
+     * STRATEGY}) on {@link #task} records whether a tracker is on the stack and calls {@code
+     * held.lock()}, which parks the task; every other call returns at once.
      */
     public static final class Probe {
         /** The lock main holds for the whole iteration. */
@@ -772,8 +773,7 @@ class ParkedDeliveryAtResetTest {
     /**
      * The strategy parks the task inside its delivery, outside every lock of the strategy and
      * its trackers; every reset's wait runs out; the check passes, runs every iteration, and the
-     * tear-down logs one warning with a count in {@link #EXPIRED_COUNTS}. The logger of {@link
-     * JmcRuntime} is at INFO so that the log line does not format the event.
+     * tear-down logs one warning with a count in {@link #EXPIRED_COUNTS}.
      *
      * <p>Fails if the call of the strategy is not part of the delivery, or the reset does not
      * wait for deliveries or releases the tasks before it waits (no wait runs out, no warning); if
@@ -974,7 +974,8 @@ class ParkedDeliveryAtResetTest {
     }
 
     /**
-     * Two runs of {@link #strategyParksTheTaskInsideItsDelivery} with the same seed are each one of the allowed descriptions and give the
+     * Two runs of {@link #strategyParksTheTaskInsideItsDelivery} with the same seed are each one of
+     * the allowed descriptions and give the
      * same description, warnings included. The description states whether the count lies in
      * {@link #EXPIRED_COUNTS}, not the count itself, since whether the tear-down's own wait runs
      * out depends on the load of the machine, not on the seed.

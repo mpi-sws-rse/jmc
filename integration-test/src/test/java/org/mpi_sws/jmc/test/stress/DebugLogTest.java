@@ -8,6 +8,7 @@ import java.time.Duration;
 import java.util.Collections;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.IntSupplier;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.core.LoggerContext;
@@ -26,6 +27,13 @@ import org.mpi_sws.jmc.checker.JmcModelChecker;
  */
 @JmcIgnoreInstrumentation
 public class DebugLogTest {
+
+    private static final AtomicInteger CALLS = new AtomicInteger();
+
+    /** Called by the methods of the program that nobody but the log would call. */
+    static void called() {
+        CALLS.incrementAndGet();
+    }
 
     /** The checks have replaced the configuration of the loggers for the whole JVM. */
     @AfterEach
@@ -63,7 +71,9 @@ public class DebugLogTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"random", "trust"})
-    void methodsThatThrow(String strategy) throws Exception {
-        check(strategy, DebugLogProgram::refusing);
+    void noMethodIsCalled(String strategy) throws Exception {
+        CALLS.set(0);
+        check(strategy, DebugLogProgram::counting);
+        assertEquals(0, CALLS.get(), "calls of hashCode() and toString()");
     }
 }
