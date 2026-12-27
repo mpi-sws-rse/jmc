@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mpi_sws.jmc.api.util.statements.JmcAssume;
 import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
@@ -11,6 +12,7 @@ import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
 import org.mpi_sws.jmc.checker.JmcModelChecker;
 import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
 import org.mpi_sws.jmc.runtime.HaltTaskException;
+import org.mpi_sws.jmc.strategies.trust.TrustStrategy.SchedulingPolicy;
 
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -18,10 +20,18 @@ import java.util.concurrent.atomic.AtomicInteger;
 class TrustBlockedCountTest {
 
     private static void check(int blocked, int executions, Runnable program) throws Exception {
+        // By name: outside a check, the read of a static field would be an event without a check.
+        check(SchedulingPolicy.valueOf("LIFO"), blocked, executions, program);
+    }
+
+    private static void check(
+            SchedulingPolicy policy, int blocked, int executions, Runnable program)
+            throws Exception {
         JmcModelCheckerReport report =
                 new JmcModelChecker(
                                 new JmcCheckerConfiguration.Builder()
                                         .strategyType("trust")
+                                        .schedulingPolicy(policy)
                                         .numIterations(20)
                                         .reportPath("build/test-results/trust-blocked-count")
                                         .build())
@@ -67,10 +77,15 @@ class TrustBlockedCountTest {
         check(1, 1, () -> join(start(() -> assumeWithCleanUp(false, writes))));
     }
 
-    /** Main reads 0 or 1; the assumption fails for 0, and is not in the graph of the other execution. */
-    @Test
-    void onlyTheExecutionWhoseAssumptionFails() throws Exception {
+    /**
+     * Main reads 0 or 1; the assumption fails for 0, and is not in the graph of the other execution.
+     * Under LIFO the worker writes first, and main reads 1 before 0.
+     */
+    @ParameterizedTest
+    @EnumSource(names = "LIFO")
+    void onlyTheExecutionWhoseAssumptionFails(SchedulingPolicy policy) throws Exception {
         check(
+                policy,
                 1,
                 2,
                 () -> {
