@@ -1,0 +1,250 @@
+package org.mpi_sws.jmc.test.arrays;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/** Calls of methods of the JDK that use the elements of an array of the program. */
+class ArrayMethodPrograms {
+
+    private ArrayMethodPrograms() {}
+
+    static class Info {
+        String[] lines;
+    }
+
+    static class OwnList extends ArrayList<String> {}
+
+    /** As ThrowableInformation of log4j 1.2: shows the array first and lets the library fill it then. */
+    private static String[] lines(Info info, String how) {
+        if (info.lines != null) {
+            return switch (how) {
+                case "copyOf" -> Arrays.copyOf(info.lines, 1);
+                case "ownToArray" -> {
+                    String[] copy = new String[1];
+                    System.arraycopy(info.lines, 0, copy, 0, 1);
+                    yield copy;
+                }
+                default -> info.lines.clone();
+            };
+        }
+        List<String> source = how.equals("ownToArray") ? new OwnList() : new ArrayList<>();
+        source.add("a");
+        info.lines = new String[1];
+        switch (how) {
+            case "arraycopy" -> System.arraycopy(new String[] {"a"}, 0, info.lines, 0, 1);
+            case "fill" -> Arrays.fill(info.lines, "a");
+            case "ownToArray" -> ((OwnList) source).toArray(info.lines);
+            default -> source.toArray(info.lines);
+        }
+        return info.lines;
+    }
+
+    static void published(String how) {
+        Info info = new Info();
+        Thread other = new Thread(() -> look(lines(info, how)));
+        other.start();
+        look(lines(info, how));
+        try {
+            other.join();
+        } catch (InterruptedException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static void look(String[] seen) {
+        if (seen[0] == null) {
+            throw new AssertionError("empty");
+        }
+    }
+
+    /** What the calls return and leave in the arrays, by name. */
+    static Map<String, String> results() {
+        Map<String, String> r = new LinkedHashMap<>();
+        {
+            int[] a = {3, 1, 2};
+            int[] b = a.clone();
+            r.put("int clone", Arrays.toString(b) + (a != b) + Arrays.equals(a, b) + (Arrays.hashCode(a) == Arrays.hashCode(b)));
+            r.put("int copyOf", Arrays.toString(Arrays.copyOf(a, 4)) + Arrays.toString(Arrays.copyOf(a, 2)));
+            r.put("int range", Arrays.toString(Arrays.copyOfRange(a, 1, 5)));
+            Arrays.sort(a, 0, 2);
+            r.put("int sort", Arrays.toString(a));
+            Arrays.sort(a);
+            r.put("int sorted", Arrays.toString(a) + Arrays.equals(a, b));
+            System.arraycopy(a, 0, a, 1, 2);
+            r.put("int arraycopy", Arrays.toString(a));
+            Arrays.fill(a, 1, 2, 7);
+            r.put("int fill", Arrays.toString(a));
+            Arrays.fill(a, 7);
+            r.put("int filled", Arrays.toString(a));
+        }
+        {
+            long[] a = {3, 1, 2};
+            long[] b = a.clone();
+            r.put("long clone", Arrays.toString(b) + (a != b) + Arrays.equals(a, b) + (Arrays.hashCode(a) == Arrays.hashCode(b)));
+            r.put("long copyOf", Arrays.toString(Arrays.copyOf(a, 4)) + Arrays.toString(Arrays.copyOf(a, 2)));
+            r.put("long range", Arrays.toString(Arrays.copyOfRange(a, 1, 5)));
+            Arrays.sort(a, 0, 2);
+            r.put("long sort", Arrays.toString(a));
+            Arrays.sort(a);
+            r.put("long sorted", Arrays.toString(a) + Arrays.equals(a, b));
+            System.arraycopy(a, 0, a, 1, 2);
+            r.put("long arraycopy", Arrays.toString(a));
+            Arrays.fill(a, 1, 2, 7L);
+            r.put("long fill", Arrays.toString(a));
+            Arrays.fill(a, 7L);
+            r.put("long filled", Arrays.toString(a));
+        }
+        {
+            float[] a = {3, 1, 2};
+            float[] b = a.clone();
+            r.put("float clone", Arrays.toString(b) + (a != b) + Arrays.equals(a, b) + (Arrays.hashCode(a) == Arrays.hashCode(b)));
+            r.put("float copyOf", Arrays.toString(Arrays.copyOf(a, 4)) + Arrays.toString(Arrays.copyOf(a, 2)));
+            r.put("float range", Arrays.toString(Arrays.copyOfRange(a, 1, 5)));
+            Arrays.sort(a, 0, 2);
+            r.put("float sort", Arrays.toString(a));
+            Arrays.sort(a);
+            r.put("float sorted", Arrays.toString(a) + Arrays.equals(a, b));
+            System.arraycopy(a, 0, a, 1, 2);
+            r.put("float arraycopy", Arrays.toString(a));
+            Arrays.fill(a, 1, 2, 7f);
+            r.put("float fill", Arrays.toString(a));
+            Arrays.fill(a, 7f);
+            r.put("float filled", Arrays.toString(a));
+        }
+        {
+            double[] a = {3, 1, 2};
+            double[] b = a.clone();
+            r.put("double clone", Arrays.toString(b) + (a != b) + Arrays.equals(a, b) + (Arrays.hashCode(a) == Arrays.hashCode(b)));
+            r.put("double copyOf", Arrays.toString(Arrays.copyOf(a, 4)) + Arrays.toString(Arrays.copyOf(a, 2)));
+            r.put("double range", Arrays.toString(Arrays.copyOfRange(a, 1, 5)));
+            Arrays.sort(a, 0, 2);
+            r.put("double sort", Arrays.toString(a));
+            Arrays.sort(a);
+            r.put("double sorted", Arrays.toString(a) + Arrays.equals(a, b));
+            System.arraycopy(a, 0, a, 1, 2);
+            r.put("double arraycopy", Arrays.toString(a));
+            Arrays.fill(a, 1, 2, 7d);
+            r.put("double fill", Arrays.toString(a));
+            Arrays.fill(a, 7d);
+            r.put("double filled", Arrays.toString(a));
+        }
+        {
+            char[] a = {'c', 'a', 'b'};
+            char[] b = a.clone();
+            r.put("char clone", Arrays.toString(b) + (a != b) + Arrays.equals(a, b) + (Arrays.hashCode(a) == Arrays.hashCode(b)));
+            r.put("char copyOf", Arrays.toString(Arrays.copyOf(a, 4)) + Arrays.toString(Arrays.copyOf(a, 2)));
+            r.put("char range", Arrays.toString(Arrays.copyOfRange(a, 1, 5)));
+            Arrays.sort(a, 0, 2);
+            r.put("char sort", Arrays.toString(a));
+            Arrays.sort(a);
+            r.put("char sorted", Arrays.toString(a) + Arrays.equals(a, b));
+            System.arraycopy(a, 0, a, 1, 2);
+            r.put("char arraycopy", Arrays.toString(a));
+            Arrays.fill(a, 1, 2, 'z');
+            r.put("char fill", Arrays.toString(a));
+            Arrays.fill(a, 'z');
+            r.put("char filled", Arrays.toString(a));
+        }
+        {
+            short[] a = {3, 1, 2};
+            short[] b = a.clone();
+            r.put("short clone", Arrays.toString(b) + (a != b) + Arrays.equals(a, b) + (Arrays.hashCode(a) == Arrays.hashCode(b)));
+            r.put("short copyOf", Arrays.toString(Arrays.copyOf(a, 4)) + Arrays.toString(Arrays.copyOf(a, 2)));
+            r.put("short range", Arrays.toString(Arrays.copyOfRange(a, 1, 5)));
+            Arrays.sort(a, 0, 2);
+            r.put("short sort", Arrays.toString(a));
+            Arrays.sort(a);
+            r.put("short sorted", Arrays.toString(a) + Arrays.equals(a, b));
+            System.arraycopy(a, 0, a, 1, 2);
+            r.put("short arraycopy", Arrays.toString(a));
+            Arrays.fill(a, 1, 2, (short) 7);
+            r.put("short fill", Arrays.toString(a));
+            Arrays.fill(a, (short) 7);
+            r.put("short filled", Arrays.toString(a));
+        }
+        {
+            byte[] a = {3, 1, 2};
+            byte[] b = a.clone();
+            r.put("byte clone", Arrays.toString(b) + (a != b) + Arrays.equals(a, b) + (Arrays.hashCode(a) == Arrays.hashCode(b)));
+            r.put("byte copyOf", Arrays.toString(Arrays.copyOf(a, 4)) + Arrays.toString(Arrays.copyOf(a, 2)));
+            r.put("byte range", Arrays.toString(Arrays.copyOfRange(a, 1, 5)));
+            Arrays.sort(a, 0, 2);
+            r.put("byte sort", Arrays.toString(a));
+            Arrays.sort(a);
+            r.put("byte sorted", Arrays.toString(a) + Arrays.equals(a, b));
+            System.arraycopy(a, 0, a, 1, 2);
+            r.put("byte arraycopy", Arrays.toString(a));
+            Arrays.fill(a, 1, 2, (byte) 7);
+            r.put("byte fill", Arrays.toString(a));
+            Arrays.fill(a, (byte) 7);
+            r.put("byte filled", Arrays.toString(a));
+        }
+        {
+            boolean[] a = {true, false, true};
+            boolean[] b = a.clone();
+            r.put("boolean clone", Arrays.toString(b) + (a != b) + Arrays.equals(a, b) + (Arrays.hashCode(a) == Arrays.hashCode(b)));
+            r.put("boolean copyOf", Arrays.toString(Arrays.copyOf(a, 4)) + Arrays.toString(Arrays.copyOf(a, 2)));
+            r.put("boolean range", Arrays.toString(Arrays.copyOfRange(a, 1, 5)));
+            System.arraycopy(a, 0, a, 1, 2);
+            r.put("boolean arraycopy", Arrays.toString(a));
+            Arrays.fill(a, 1, 2, false);
+            r.put("boolean fill", Arrays.toString(a));
+            Arrays.fill(a, false);
+            r.put("boolean filled", Arrays.toString(a));
+        }
+        {
+            String[] a = {"c", "a", "b"};
+            String[] b = a.clone();
+            r.put("String clone", Arrays.toString(b) + (a != b) + Arrays.equals(a, b) + (Arrays.hashCode(a) == Arrays.hashCode(b)));
+            r.put("String copyOf", Arrays.toString(Arrays.copyOf(a, 4)) + Arrays.toString(Arrays.copyOf(a, 2)));
+            r.put("String range", Arrays.toString(Arrays.copyOfRange(a, 1, 5)));
+            Arrays.sort(a, 0, 2);
+            r.put("String sort", Arrays.toString(a));
+            Arrays.sort(a);
+            r.put("String sorted", Arrays.toString(a) + Arrays.equals(a, b));
+            System.arraycopy(a, 0, a, 1, 2);
+            r.put("String arraycopy", Arrays.toString(a));
+            Arrays.fill(a, 1, 2, "z");
+            r.put("String fill", Arrays.toString(a));
+            Arrays.fill(a, "z");
+            r.put("String filled", Arrays.toString(a));
+        }
+        String[] words = {"c", "a", "b"};
+        Arrays.sort(words, Collections.reverseOrder());
+        r.put("order", Arrays.toString(words));
+        Arrays.sort(words, 1, 3, Comparator.naturalOrder());
+        r.put("order of a part", Arrays.toString(words));
+        List<String> list = new ArrayList<>(List.of("x", "y"));
+        String[] larger = {"1", "2", "3", "4"};
+        r.put("toArray larger", (list.toArray(larger) == larger) + Arrays.toString(larger));
+        r.put("toArray smaller", Arrays.toString(list.toArray(new String[0])));
+        char[] chars = {'a', 'b', 'c', 'd'};
+        "xyz".getChars(0, 2, chars, 1);
+        new StringBuilder("uv").getChars(1, 2, chars, 0);
+        r.put("chars", new String(chars) + String.valueOf(chars) + String.copyValueOf(chars));
+        r.put("bytes", new String(new byte[] {65, 66}));
+        r.put("deep", Arrays.toString(new int[][] {{1}, {2}}.clone()[1]));
+        r.put("bounds", thrown(() -> System.arraycopy(chars, 0, chars, 3, 2)));
+        r.put("store", thrown(() -> System.arraycopy(new Object[] {1}, 0, new String[1], 0, 1)));
+        r.put("toArray type", thrown(() -> list.toArray(new Integer[2])));
+        r.put("fill range", thrown(() -> Arrays.fill(chars, 2, 1, 'q')));
+        r.put("no array", thrown(() -> Arrays.sort((int[]) null)));
+        r.put("no list", thrown(() -> list.toArray((String[]) null)));
+        r.put("no text", Arrays.toString((int[]) null) + Arrays.equals((int[]) null, null));
+        return r;
+    }
+
+    private static String thrown(Runnable call) {
+        try {
+            call.run();
+            return "nothing";
+        } catch (RuntimeException e) {
+            return e.getClass().getSimpleName();
+        }
+    }
+}

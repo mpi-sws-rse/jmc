@@ -1,0 +1,107 @@
+package org.mpi_sws.jmc.agent.visitors;
+
+import org.objectweb.asm.MethodVisitor;
+import org.objectweb.asm.Opcodes;
+
+import java.util.HashSet;
+import java.util.Set;
+
+/**
+ * Replaces the calls of methods of the JDK that use the elements of an array of their caller by calls of
+ * {@code JmcArrayMethods}, which reports what they do.
+ */
+final class JmcArrayCalls {
+
+    private static final String METHODS = "org/mpi_sws/jmc/runtime/JmcArrayMethods";
+    private static final String GET_CHARS = "(II[CI)V";
+    private static final String TO_ARRAY = "([Ljava/lang/Object;)[Ljava/lang/Object;";
+
+    /** The methods of {@code java.util.Arrays} that are replaced, with their descriptors. */
+    private static final Set<String> OF_ARRAYS = new HashSet<>();
+
+    static {
+        String object = "Ljava/lang/Object;";
+        for (String e : new String[] {"I", "J", "F", "D", "C", "S", "B", "Z", object}) {
+            OF_ARRAYS.add("fill([" + e + e + ")V");
+            OF_ARRAYS.add("fill([" + e + "II" + e + ")V");
+            OF_ARRAYS.add("copyOf([" + e + "I)[" + e);
+            OF_ARRAYS.add("copyOfRange([" + e + "II)[" + e);
+            OF_ARRAYS.add("equals([" + e + "[" + e + ")Z");
+            OF_ARRAYS.add("hashCode([" + e + ")I");
+            OF_ARRAYS.add("toString([" + e + ")Ljava/lang/String;");
+            if (!e.equals("Z")) {
+                OF_ARRAYS.add("sort([" + e + ")V");
+                OF_ARRAYS.add("sort([" + e + "II)V");
+            }
+        }
+        OF_ARRAYS.add("sort([" + object + "Ljava/util/Comparator;)V");
+        OF_ARRAYS.add("sort([" + object + "IILjava/util/Comparator;)V");
+    }
+
+    private JmcArrayCalls() {}
+
+    /**
+     * Emits the replacement of a call, if there is one.
+     *
+     * @param mv receives the instructions
+     * @param hierarchy knows which classes are of a library, or {@code null}
+     * @return whether the call is replaced; otherwise the caller has to emit it
+     */
+    static boolean replace(
+            MethodVisitor mv,
+            ClassHierarchy hierarchy,
+            int opcode,
+            String owner,
+            String name,
+            String descriptor) {
+        if (opcode == Opcodes.INVOKESPECIAL) {
+            if (owner.equals("java/lang/String")
+                    && name.equals("<init>")
+                    && (descriptor.equals("([C)V") || descriptor.equals("([B)V"))) {
+                call(mv, "readAll", "(Ljava/lang/Object;)Ljava/lang/Object;");
+                mv.visitTypeInsn(Opcodes.CHECKCAST, descriptor.substring(1, 3));
+            }
+            return false;
+        }
+        if (opcode == Opcodes.INVOKESTATIC) {
+            if (owner.equals("java/util/Arrays") && OF_ARRAYS.contains(name + descriptor)
+                    || owner.equals("java/lang/System") && name.equals("arraycopy")) {
+                call(mv, name, descriptor);
+                return true;
+            }
+            if (owner.equals("java/lang/String")
+                    && (name.equals("valueOf") || name.equals("copyValueOf"))
+                    && descriptor.equals("([C)Ljava/lang/String;")) {
+                call(mv, "valueOf", descriptor);
+                return true;
+            }
+            return false;
+        }
+        if (owner.startsWith("[") && name.equals("clone")) {
+            call(mv, "clone", "(Ljava/lang/Object;)Ljava/lang/Object;");
+            return true;
+        }
+        if (name.equals("getChars")
+                && descriptor.equals(GET_CHARS)
+                && (owner.equals("java/lang/String")
+                        || owner.equals("java/lang/StringBuilder")
+                        || owner.equals("java/lang/StringBuffer"))) {
+            call(mv, name, "(Ljava/lang/CharSequence;" + GET_CHARS.substring(1));
+            return true;
+        }
+        if (name.equals("toArray")
+                && descriptor.equals(TO_ARRAY)
+                && (owner.startsWith("java/util/")
+                        || hierarchy != null
+                                && hierarchy.implementsLibrary(owner, name, descriptor)
+                                && hierarchy.isOfLibrary(owner, name, descriptor))) {
+            call(mv, name, "(Ljava/util/Collection;" + TO_ARRAY.substring(1));
+            return true;
+        }
+        return false;
+    }
+
+    private static void call(MethodVisitor mv, String name, String descriptor) {
+        mv.visitMethodInsn(Opcodes.INVOKESTATIC, METHODS, name, descriptor, false);
+    }
+}

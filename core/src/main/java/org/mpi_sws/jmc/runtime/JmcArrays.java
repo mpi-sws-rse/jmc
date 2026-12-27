@@ -49,7 +49,7 @@ public final class JmcArrays {
     }
 
     /** Whether the access is no event; then the check says what it has missed. */
-    private static boolean isPlain() {
+    static boolean isPlain() {
         if (tracked) {
             return false;
         }
@@ -178,6 +178,12 @@ public final class JmcArrays {
             DISPLACED.set(new Displaced(array, index, now));
             array[index] = read;
         }
+    }
+
+    /** Reads an element of an array of objects for {@link JmcArrayMethods}. */
+    static Object loadRef(Object[] array, int index) {
+        Object value = array[index];
+        return isPlain() ? value : read(array, index, value, "Ljava/lang/Object;");
     }
 
     /** Follows {@code aaload}: gives the element back what {@link #readRef} has displaced. */

@@ -35,7 +35,7 @@ public class JmcReadWriteVisitor {
          * @param cv The underlying ClassVisitor
          */
         public ReadWriteClassVisitor(ClassVisitor cv) {
-            this(cv, false, Set.of());
+            this(cv, false, Set.of(), null);
         }
 
         /**
@@ -46,13 +46,21 @@ public class JmcReadWriteVisitor {
          *     when the strategy supplies one
          * @param withoutArrays the methods (name and descriptor) whose array instructions stay as they
          *     are, because the method would become too large; the runtime is told when one runs
+         * @param hierarchy Knows which classes are of a library, or {@code null}
          */
         public ReadWriteClassVisitor(
-                ClassVisitor cv, boolean readValues, Set<String> withoutArrays) {
+                ClassVisitor cv,
+                boolean readValues,
+                Set<String> withoutArrays,
+                ClassHierarchy hierarchy) {
             super(Opcodes.ASM9, cv);
             this.readValues = readValues;
             this.withoutArrays = withoutArrays;
+            this.hierarchy = hierarchy;
         }
+
+        /** Knows which classes are of a library, or {@code null}. */
+        private final ClassHierarchy hierarchy;
 
         /** The methods whose array instructions stay as they are. */
         private final Set<String> withoutArrays;
@@ -139,7 +147,7 @@ public class JmcReadWriteVisitor {
 
             return new ReadWriteMethodVisitor(
                     mv, access, descriptor, "<init>".equals(name), className, finalFields, readValues,
-                    !withoutArrays.contains(name + descriptor));
+                    !withoutArrays.contains(name + descriptor), hierarchy);
         }
     }
 
@@ -175,7 +183,7 @@ public class JmcReadWriteVisitor {
         public ReadWriteMethodVisitor(
                 MethodVisitor mv, int access, String descriptor, boolean constructor,
                 String className, Set<String> finalFields) {
-            this(mv, access, descriptor, constructor, className, finalFields, false, true);
+            this(mv, access, descriptor, constructor, className, finalFields, false, true, null);
         }
 
         /** Whether a field read takes its value from the scheduling strategy. */
@@ -193,13 +201,16 @@ public class JmcReadWriteVisitor {
          * @param readValues Whether a field read takes its value from the scheduling strategy
          *     when the strategy supplies one
          * @param arrays Whether the array instructions are replaced
+         * @param hierarchy Knows which classes are of a library, or {@code null}
          */
         public ReadWriteMethodVisitor(
                 MethodVisitor mv, int access, String descriptor, boolean constructor,
-                String className, Set<String> finalFields, boolean readValues, boolean arrays) {
+                String className, Set<String> finalFields, boolean readValues, boolean arrays,
+                ClassHierarchy hierarchy) {
             super(Opcodes.ASM9, mv, access, descriptor);
             this.readValues = readValues;
             this.arrays = arrays;
+            this.hierarchy = hierarchy;
             this.instrumented = false;
             this.constructor = constructor;
             this.className = className;
@@ -409,12 +420,17 @@ public class JmcReadWriteVisitor {
                     constructorInitialized = true;
                 }
             }
-            // We do not instrument method calls in this visit method
+            if (arrays && JmcArrayCalls.replace(mv, hierarchy, opcode, owner, name, descriptor)) {
+                return;
+            }
             super.visitMethodInsn(opcode, owner, name, descriptor, isInterface);
         }
 
         /** Whether the array instructions are replaced. */
         private final boolean arrays;
+
+        /** Knows which classes are of a library, or {@code null}. */
+        private final ClassHierarchy hierarchy;
 
         /** Tells the runtime when a method runs whose array instructions are not replaced. */
         @Override

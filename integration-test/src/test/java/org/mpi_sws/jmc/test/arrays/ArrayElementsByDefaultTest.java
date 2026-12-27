@@ -3,6 +3,8 @@ package org.mpi_sws.jmc.test.arrays;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -14,9 +16,13 @@ import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
 import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
 import org.mpi_sws.jmc.checker.JmcModelChecker;
 import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
+import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 import org.mpi_sws.jmc.strategies.trust.TrustStrategy.SchedulingPolicy;
 
+import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /** Trust explores the orders of accesses to array elements, or says that it has not. */
@@ -29,12 +35,18 @@ class ArrayElementsByDefaultTest {
     private static JmcModelCheckerReport check(
             String strategy, String policy, JmcFunctionalTestTarget.Target program)
             throws Exception {
+        return check(strategy, policy, 1L, program);
+    }
+
+    private static JmcModelCheckerReport check(
+            String strategy, String policy, long seed, JmcFunctionalTestTarget.Target program)
+            throws Exception {
         assertNotEquals("true", System.getProperty("jmc.agent.readValues"));
         JmcCheckerConfiguration.Builder builder =
                 new JmcCheckerConfiguration.Builder()
                         .strategyType(strategy)
-                        .numIterations(strategy.equals("trust") ? 0 : 50)
-                        .seed(1L)
+                        .numIterations(strategy.equals("trust") ? 1000 : 50)
+                        .seed(seed)
                         .reportPath("build/test-results/array-elements");
         if (policy != null) {
             builder.schedulingPolicy(SchedulingPolicy.valueOf(policy));
@@ -66,6 +78,38 @@ class ArrayElementsByDefaultTest {
     @ValueSource(strings = {"trust", "random", "pct"})
     void theInstructionsBehaveAsInJava(String strategy) throws Exception {
         assertNull(check(strategy, null, ArrayPrograms::asInJava).getIncomplete());
+    }
+
+    /** The library's writes are seen, whatever fills or copies the array. */
+    @ParameterizedTest
+    @CsvSource({
+        "toArray, FIFO, 1", "toArray, LIFO, 1", "toArray, RANDOM, 1", "toArray, RANDOM, 2",
+        "toArray, RANDOM, 3", "ownToArray, FIFO, 1", "ownToArray, LIFO, 1", "ownToArray, RANDOM, 3",
+        "arraycopy, FIFO, 1", "arraycopy, LIFO, 1", "arraycopy, RANDOM, 3", "fill, FIFO, 1",
+        "fill, LIFO, 1", "fill, RANDOM, 3", "copyOf, FIFO, 1", "copyOf, LIFO, 1", "copyOf, RANDOM, 3"
+    })
+    void trustFindsTheEmptyArray(String how, String policy, long seed) {
+        JmcCheckerException e =
+                assertThrows(
+                        JmcCheckerException.class,
+                        () ->
+                                check(
+                                        "trust",
+                                        policy,
+                                        seed,
+                                        () -> ArrayMethodPrograms.published(how)));
+        assertTrue(e.getMessage().contains("empty"), e.getMessage());
+    }
+
+    /** Outside a check the methods of the JDK run as they are; in a check they give the same. */
+    @ParameterizedTest
+    @ValueSource(strings = {"trust", "random"})
+    void theMethodsGiveWhatJavaGives(String strategy) throws Exception {
+        Map<String, String> java = ArrayMethodPrograms.results();
+        List<Map<String, String>> seen = new ArrayList<>();
+        check(strategy, null, () -> seen.add(ArrayMethodPrograms.results()));
+        assertEquals(java, seen.get(0));
+        assertEquals(strategy.equals("trust") ? 1 : 50, seen.size());
     }
 
     /** Switched off: the check says so if the program uses an array, and only then. */
