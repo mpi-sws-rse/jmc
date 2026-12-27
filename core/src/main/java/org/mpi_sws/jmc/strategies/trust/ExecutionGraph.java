@@ -196,7 +196,8 @@ public class ExecutionGraph {
                 // We skip the lock acquire write since the two events are added for a single
                 // runtime event
                 i++;
-            } else if (EventUtils.isThreadJoin(node.getEvent())) {
+            } else if (EventUtils.isThreadJoin(node.getEvent())
+                    && !EventUtils.isRequestedAtStart(node.getEvent())) {
                 // If we are scheduling a thread join,
                 // we duplicate the task ID. since each join in trust is two separate events in the
                 // runtime. Join request and join completion.

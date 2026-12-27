@@ -12,8 +12,10 @@ import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeConfiguration;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
 import org.mpi_sws.jmc.runtime.RegionProfiler;
+import org.mpi_sws.jmc.runtime.ThreadExit;
 import org.mpi_sws.jmc.solver.SolverUtil;
 import org.mpi_sws.jmc.strategies.ExecutionReportingStrategy;
+import org.mpi_sws.jmc.strategies.SchedulingStrategy;
 import org.mpi_sws.jmc.util.ExceptionUtil;
 
 /**
@@ -613,23 +615,33 @@ public class JmcModelChecker {
     /**
      * Runs the target once and reports the end of main. After a deadlock the strategy stops main,
      * which can then run code that a program in a deadlock does not reach, such as a {@code finally}
-     * block: how main ends is then of no importance.
+     * block: how main ends is then of no importance. If the strategy asks for it ({@link
+     * SchedulingStrategy#runsTasksAfterMain()}), the call returns when the other tasks have run as far
+     * as they can, also if the runtime has halted main.
      *
      * @param target the target
-     * @throws HaltCheckerException if the execution was ended for its number of events. What main has
-     *     thrown then follows from its halt.
+     * @throws HaltCheckerException if the execution was ended for its number of events, or because the
+     *     strategy does not support an operation. What main has thrown then may follow from its halt; it is
+     *     named in the message.
      * @throws HaltTaskException if main was halted, or if the execution has ended for a deadlock:
      *     what main has thrown or done then follows from its halt
      */
     private static void runWithinTheBound(JmcTestTarget target) {
+        Throwable thrown = null;
+        boolean runOn = JmcRuntime.strategy().runsTasksAfterMain();
         try {
+            HaltTaskException halted = null;
             try {
                 target.invoke();
             } catch (Throwable e) {
-                if (!JmcRuntime.strategy().endedInDeadlock()) {
+                if (JmcRuntime.strategy().endedInDeadlock()) {
+                    LOGGER.debug("Main ended after a deadlock by {}", e.getClass().getName());
+                } else if (runOn && e instanceof HaltTaskException) {
+                    JmcRuntime.checkBound();
+                    halted = (HaltTaskException) e;
+                } else {
                     throw e;
                 }
-                LOGGER.debug("Main ended after a deadlock by {}", e.getClass().getName());
             }
             if (JmcRuntime.strategy().endedInDeadlock()) {
                 throw HaltExecutionException.reexecutionNeeded();
@@ -640,6 +652,13 @@ public class JmcModelChecker {
                             .taskId(1L)
                             .build());
             JmcRuntime.checkBound();
+            if (runOn) {
+                runTasksAfterMain();
+                JmcRuntime.checkBound();
+            }
+            if (halted != null) {
+                throw halted;
+            }
         } catch (HaltTaskException e) {
             JmcRuntime.checkBound();
             throw e;
@@ -649,14 +668,44 @@ public class JmcModelChecker {
                 JmcRuntime.checkBound();
             }
             throw e;
+        } catch (RuntimeException | Error e) {
+            thrown = ExceptionUtil.withoutReflection(e);
+            throw e;
         } finally {
             String message = JmcRuntime.boundMessage();
             if (message != null) {
+                if (thrown != null && !isSignal(thrown)) {
+                    message +=
+                            " The program has also thrown "
+                                    + JmcRuntime.textOf(thrown)
+                                    + " after it was ended; this may be a failure or follow from the end.";
+                }
                 throw HaltCheckerException.error(message);
             }
             if (JmcRuntime.endsForDeadlock() && !JmcRuntime.strategy().endedInDeadlock()) {
                 // If the strategy has found it, the strategy decides whether the execution counts.
                 throw HaltTaskException.blocked(1L);
+            }
+        }
+    }
+
+    /** Whether JMC itself has thrown this to end the execution or one of its threads. */
+    private static boolean isSignal(Throwable thrown) {
+        return thrown instanceof HaltCheckerException
+                || thrown instanceof HaltExecutionException
+                || thrown instanceof HaltTaskException
+                || thrown instanceof ThreadExit;
+    }
+
+    /** Lets the other tasks run, until the strategy chooses main again. */
+    private static void runTasksAfterMain() {
+        // The scheduler skips a step of an interrupted thread, and main would wait for ever.
+        boolean interrupted = Thread.interrupted();
+        try {
+            JmcRuntime.yield();
+        } finally {
+            if (interrupted) {
+                Thread.currentThread().interrupt();
             }
         }
     }

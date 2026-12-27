@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
 import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
@@ -19,6 +20,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -528,10 +530,9 @@ public class DeadlockEndsExecutionTest {
     @ParameterizedTest
     @ValueSource(strings = {"random", "pct", "fair-pct"})
     void aWaitWithATimeLimitIsNoDeadlock(String strategy) {
-        String what = "a join, Future.get or awaitTermination that only its time limit ends";
         refused(
                 strategy,
-                what,
+                "java.util.concurrent.Future.get with a time limit",
                 () -> {
                     ExecutorService pool = Executors.newFixedThreadPool(1);
                     Object monitor = new Object();
@@ -544,7 +545,7 @@ public class DeadlockEndsExecutionTest {
                 });
         refused(
                 strategy,
-                what,
+                "java.util.concurrent.ExecutorService.awaitTermination that only its time limit ends",
                 () -> {
                     ExecutorService pool = Executors.newFixedThreadPool(1);
                     Object monitor = new Object();
@@ -696,6 +697,35 @@ public class DeadlockEndsExecutionTest {
                 });
     }
 
+    /** As {@link #aWaitAfterCancelIsNoDeadlock}, with a lock: main goes on in Java, and fails. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "fair-pct", "trust", "trust-estimation", "wg-trust-estimation"})
+    void aWaitForALockAfterCancelIsNoDeadlock(String strategy) {
+        refused(
+                strategy,
+                "java.util.concurrent.Future.cancel",
+                () -> {
+                    ReentrantLock gate = new ReentrantLock();
+                    ExecutorService pool = Executors.newSingleThreadExecutor();
+                    gate.lock();
+                    Future<?> future =
+                            pool.submit(
+                                    () -> {
+                                        gate.lock();
+                                        gate.unlock();
+                                    });
+                    future.cancel(true);
+                    pool.shutdown();
+                    try {
+                        future.get();
+                    } catch (CancellationException e) {
+                        throw new AssertionError("get() has ended");
+                    } catch (InterruptedException | ExecutionException e) {
+                        throw new IllegalStateException(e);
+                    }
+                });
+    }
+
     /** In Java the task that waits is interrupted and ends. */
     @ParameterizedTest
     @ValueSource(strings = {"random", "pct", "fair-pct"})
@@ -790,13 +820,13 @@ public class DeadlockEndsExecutionTest {
                 });
     }
 
-    /** In Java main is interrupted, and its wait ends by an exception. */
+    /** In Java main is interrupted, and its wait ends by an exception. The interrupt is refused. */
     @ParameterizedTest
     @ValueSource(strings = {"random", "pct", "fair-pct"})
     void aWaitOfMainAfterAnInterruptIsNoDeadlock(String strategy) {
         refused(
                 strategy,
-                "java.lang.Thread.interrupt() of main or of a pool's thread",
+                "java.lang.Thread.interrupt()",
                 () -> {
                     Thread main = Thread.currentThread();
                     Thread other = new Thread(() -> main.interrupt());
@@ -911,7 +941,7 @@ public class DeadlockEndsExecutionTest {
         assertTrue(e.getMessage().contains("fails"), e.getMessage());
     }
 
-    /** As before, and main waits for a task with a time limit, which alone ends as not supported. */
+    /** As before, and main waits for a pool with a time limit, which alone ends as not supported. */
     @ParameterizedTest
     @ValueSource(strings = {"random", "pct", "fair-pct"})
     void aFailureBeforeARefusedWaitIsReported(String strategy) {
@@ -923,19 +953,63 @@ public class DeadlockEndsExecutionTest {
                                         strategy,
                                         () -> {
                                             ExecutorService pool = Executors.newSingleThreadExecutor();
-                                            Future<?> waits =
-                                                    pool.submit(() -> waitOnce(new Object()));
+                                            pool.submit(() -> waitOnce(new Object()));
+                                            pool.shutdown();
                                             new Thread(
                                                             () -> {
                                                                 throw new AssertionError("fails");
                                                             })
                                                     .start();
                                             try {
-                                                waits.get(1, TimeUnit.SECONDS);
+                                                pool.awaitTermination(1, TimeUnit.SECONDS);
                                             } catch (Exception ended) {
                                                 throw new IllegalStateException(ended);
                                             }
                                         }));
         assertTrue(e.getMessage().contains("fails"), e.getMessage());
+    }
+
+    /** As before, in a deadlock on a lock, after calls that alone end as not supported. */
+    @ParameterizedTest
+    @CsvSource({
+        "trust, cancel", "trust, awaitTermination",
+        "trust-estimation, cancel", "wg-trust-estimation, cancel"
+    })
+    void aFailureBeforeARefusalUnderTrustIsReported(String strategy, String call) {
+        JmcCheckerException e =
+                assertThrows(JmcCheckerException.class, () -> run(strategy, () -> failsThenWaits(call)));
+        assertTrue(e.getMessage().contains("fails"), e.getMessage());
+    }
+
+    private static void failsThenWaits(String call) {
+        Thread other =
+                new Thread(
+                        () -> {
+                            throw new AssertionError("fails");
+                        });
+        other.start();
+        join(other);
+        ReentrantLock gate = new ReentrantLock();
+        gate.lock();
+        ExecutorService pool = Executors.newSingleThreadExecutor();
+        Future<?> future =
+                pool.submit(
+                        () -> {
+                            gate.lock();
+                            gate.unlock();
+                        });
+        if (call.equals("cancel")) {
+            future.cancel(true);
+        }
+        pool.shutdown();
+        if (call.equals("cancel")) {
+            get(future);
+        } else {
+            try {
+                pool.awaitTermination(1, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                throw new IllegalStateException(e);
+            }
+        }
     }
 }
