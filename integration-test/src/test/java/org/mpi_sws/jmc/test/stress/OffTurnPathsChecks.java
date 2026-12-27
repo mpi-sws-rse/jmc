@@ -6,6 +6,8 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import org.mpi_sws.jmc.annotations.JmcCheck;
 import org.mpi_sws.jmc.annotations.JmcCheckConfiguration;
+import org.mpi_sws.jmc.annotations.JmcIgnoreInstrumentation;
+import org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException;
 import org.mpi_sws.jmc.strategies.trust.TrustStrategy;
 
 /**
@@ -20,8 +22,9 @@ import org.mpi_sws.jmc.strategies.trust.TrustStrategy;
  * strategy main spins on an instrumented flag until the workers have started, so that the moment is
  * reached on most schedules; the trust (FIFO) variants do not spin (a started thread that was never
  * scheduled is parked in its start wait). Two of the programs end with a failed assertion on
- * purpose; the class name does not end in {@code Test}, so the CI test stage does not run it (run
- * by method name, through {@link StressMain} or Gradle).
+ * purpose, and {@link #programInterruptsParkedTask()} ends as not supported; the class name does
+ * not end in {@code Test}, so the CI test stage does not run it (run by method name, through
+ * {@link StressMain} or Gradle).
  */
 public class OffTurnPathsChecks {
 
@@ -168,21 +171,56 @@ public class OffTurnPathsChecks {
         StressMarks.count("afterShutdownDone");
     }
 
-    /** Main interrupts a parked worker, then returns (random). */
+    /** Reads the interrupt flag of the calling thread; not instrumented. */
+    @JmcIgnoreInstrumentation
+    static final class OwnFlag {
+
+        private OwnFlag() {}
+
+        /** Counts {@code workerInterrupted} if the calling thread is interrupted. */
+        static void countIfSet() {
+            if (Thread.currentThread().isInterrupted()) {
+                StressMarks.count("workerInterrupted");
+            }
+        }
+    }
+
+    /**
+     * Main interrupts a parked worker (random). JMC does not model the interrupt: on every run the
+     * call throws in main, which counts {@code refusedInMain}, and the check fails with "not
+     * supported: java.lang.Thread.interrupt()". The worker is not interrupted: it stays parked
+     * until the end of the check releases it ({@code leftoverWake}), and then its interrupt flag
+     * is not set (no {@code workerInterrupted}). The flag alone does not show this, since a wait
+     * that ends by an interrupt clears it.
+     */
     @JmcCheck
     @JmcCheckConfiguration(numIterations = 1, strategy = "random")
     public void programInterruptsParkedTask() {
         StressMarks.watchLeftoverWakes();
         StressMarks.iterationStart();
         Cell c = new Cell();
-        Thread t = new Thread(worker(c));
+        Runnable body = worker(c);
+        Thread t =
+                new Thread(
+                        () -> {
+                            try {
+                                body.run();
+                            } finally {
+                                OwnFlag.countIfSet();
+                            }
+                        });
         StressMarks.registerThread(t);
         t.start();
         while (!c.started) {
             // an instrumented read
         }
         StressMarks.mainEnd("parkedAtInterrupt");
-        t.interrupt();
+        try {
+            t.interrupt();
+        } catch (JmcUnsupportedFeatureException e) {
+            StressMarks.count("refusedInMain");
+            throw e;
+        }
     }
 
     /**

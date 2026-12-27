@@ -5,12 +5,25 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import org.mpi_sws.jmc.annotations.JmcIgnoreInstrumentation;
 
 /** Programs that join a thread before it is started, or that is never started. */
 final class JoinBeforeStartProgram {
 
     private int x = 0;
     private int flag = 0;
+
+    /** Interrupts the calling thread; not instrumented, so that JMC does not see the call. */
+    @JmcIgnoreInstrumentation
+    static final class CallingThread {
+
+        private CallingThread() {}
+
+        /** Sets the interrupt flag of the calling thread. */
+        static void interruptItself() {
+            Thread.currentThread().interrupt();
+        }
+    }
 
     private static void join(Thread thread) {
         try {
@@ -54,7 +67,7 @@ final class JoinBeforeStartProgram {
         Thread worker =
                 new Thread(
                         () -> {
-                            Thread.currentThread().interrupt();
+                            CallingThread.interruptItself();
                             join(thread);
                             x = Thread.interrupted() ? 1 : 0;
                         });

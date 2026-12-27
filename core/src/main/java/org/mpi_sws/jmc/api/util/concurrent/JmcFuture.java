@@ -3,6 +3,7 @@ package org.mpi_sws.jmc.api.util.concurrent;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.mpi_sws.jmc.runtime.Generation;
+import org.mpi_sws.jmc.runtime.JmcRefusal;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeUtils;
 import org.mpi_sws.jmc.runtime.ThreadExit;
@@ -34,6 +35,13 @@ public class JmcFuture<T> implements RunnableFuture<T> {
     private final JmcThread thread;
     /** Whether the executor has removed the task before it started; see {@link #remove()}. */
     private boolean removed;
+    /** Whether the function of the task was started. */
+    private boolean begun;
+    /**
+     * Decides between the start of the function and the removal of the task, which race; {@code null} if
+     * no task was submitted to the pool before this one, or if the strategy does not need to know.
+     */
+    private JmcReentrantLock beginOrRemove;
     /** Whether the program has run the task itself after its removal. */
     private boolean calledByProgram;
     /**
@@ -128,8 +136,8 @@ public class JmcFuture<T> implements RunnableFuture<T> {
     }
 
     /**
-     * Creates a future backed directly by an existing {@link JmcThread} (reusing its task id), which
-     * completes with the given result.
+     * Creates a future backed directly by an existing {@link JmcThread}, which completes with the
+     * given result. The first such future has the task id of the thread, each later one a new id.
      *
      * @param thread the JMC thread whose body to run
      * @param result the value to complete with
@@ -143,14 +151,13 @@ public class JmcFuture<T> implements RunnableFuture<T> {
                 this.future ,
                 false, "java/util/concurrent/CompletableFuture", "result", "Z");
         JmcRuntime.yield();
-        this.taskId = thread.getTaskId();
-        this.thread = thread;
+        this.thread = thread.givenToAPool();
+        this.taskId = this.thread.getTaskId();
         this.resultOfThread = result;
-        thread.givenToAPool();
     }
 
     /**
-     * Creates a future backed directly by an existing {@link JmcThread} (reusing its task id).
+     * Creates a future backed directly by an existing {@link JmcThread}; its result is null.
      *
      * @param thread the JMC thread to run
      * @throws IllegalStateException if {@code thread} was created in an earlier iteration or check
@@ -176,6 +183,51 @@ public class JmcFuture<T> implements RunnableFuture<T> {
      */
     final long taskGeneration() {
         return thread.carriedGeneration();
+    }
+
+    /**
+     * Reports the start of the task at its submission; see {@link JmcThread#reportStart}.
+     *
+     * @param previous the task that has to end before this one runs, or {@code null}
+     */
+    final void reportStart(Long previous) {
+        if (previous != null) {
+            beginOrRemove = new JmcReentrantLock(new Object());
+        }
+        thread.reportStart(previous);
+    }
+
+    /**
+     * Removes the task as {@link #remove()} does, if its start was reported at its submission and its
+     * function has not begun. The strategy sees the choice between the two.
+     *
+     * @return whether the task was removed now
+     */
+    final boolean removeIfNotBegun() {
+        if (beginOrRemove == null) {
+            return false;
+        }
+        beginOrRemove.lock();
+        try {
+            return !begun && remove();
+        } finally {
+            beginOrRemove.unlock();
+        }
+    }
+
+    /** Whether the worker is to call the function of the task, which it asks once. */
+    private boolean begin() {
+        if (beginOrRemove == null) {
+            begun = !removed;
+            return begun;
+        }
+        beginOrRemove.lock();
+        try {
+            begun = !removed;
+            return begun;
+        } finally {
+            beginOrRemove.unlock();
+        }
     }
 
     /**
@@ -210,7 +262,7 @@ public class JmcFuture<T> implements RunnableFuture<T> {
     }
 
     /**
-     * Waits until the task has ended, without a read of its result. For a wait with a time limit.
+     * Waits until the task has ended, without a read of its result. For {@code awaitTermination}.
      *
      * @throws InterruptedException if interrupted
      */
@@ -223,12 +275,11 @@ public class JmcFuture<T> implements RunnableFuture<T> {
      * program has run it.
      *
      * @param millis the timeout of the join (not modelled)
-     * @param limited whether the program waits with a time limit
      * @throws InterruptedException if interrupted
      */
-    private void awaitResult(long millis, boolean limited) throws InterruptedException {
+    private void awaitResult(long millis) throws InterruptedException {
         if (!calledByProgram) {
-            thread.joinTask(millis, limited ? JmcThread.LIMITED : null);
+            thread.joinTask(millis, null);
         }
         while (removed && !future.isDone()) {
             JmcRuntime.yield();
@@ -292,7 +343,7 @@ public class JmcFuture<T> implements RunnableFuture<T> {
     @Override
     public T get() throws InterruptedException, ExecutionException {
         LOGGER.debug("Waiting on future: {}", thread.getTaskId());
-        awaitResult(0L, false);
+        awaitResult(0L);
         JmcRuntimeUtils.readEventWithoutYield(
                 this.future, "java/util/concurrent/CompletableFuture", "result", "Z");
         T result = result();
@@ -301,12 +352,13 @@ public class JmcFuture<T> implements RunnableFuture<T> {
     }
 
     /**
-     * Waits for the task and returns its result. The timeout is accepted for API compatibility but is
-     * currently not enforced.
+     * Refused in a check, also for a task that has ended: JMC has no execution in which the time runs
+     * out and would miss what the program does then. Outside a check it waits without a limit.
      *
      * @param l the timeout magnitude (ignored)
      * @param timeUnit the timeout unit (ignored)
      * @return the computed result
+     * @throws org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException if a check is running
      * @throws InterruptedException if the join is interrupted
      * @throws ExecutionException if the task completed exceptionally
      * @throws TimeoutException declared for API compatibility
@@ -315,9 +367,9 @@ public class JmcFuture<T> implements RunnableFuture<T> {
     public T get(long l, TimeUnit timeUnit)
             throws InterruptedException, ExecutionException, TimeoutException {
         long waitTime = timeUnit.toMillis(l);
-        awaitResult(waitTime, true);
+        JmcRefusal.refuse("java.util.concurrent.Future.get with a time limit");
+        awaitResult(waitTime);
         LOGGER.debug("Waiting on future {} with timeout: {}ms", thread.getTaskId(), waitTime);
-        // Currently we do not support timeouts, therefore the timeout here is ignored
         JmcRuntimeUtils.readEventWithoutYield(
                 this.future, "java/util/concurrent/CompletableFuture", "result", "Z");
         T result = result();
@@ -373,15 +425,15 @@ public class JmcFuture<T> implements RunnableFuture<T> {
      * Runs the task on the calling worker. Whoever waits for the result gets one, however the task
      * ends.
      */
-    private void runAsTask(boolean withFunction) {
+    private void runAsTask() {
         JmcRuntime.noteNextTask();
-        Throwable end = thread.runWithoutJoin(withFunction);
+        Throwable end = thread.runWithoutJoin(this::begin);
         if (JmcRuntime.isTaskHalted()) {
             stopped = true;
         }
         if (end != null) {
             future.completeExceptionally(end);
-        } else if (withFunction) {
+        } else if (begun) {
             // For a thread that was given to the pool; any other task has its result.
             set(resultOfThread);
         }
@@ -424,12 +476,12 @@ public class JmcFuture<T> implements RunnableFuture<T> {
             return;
         }
         LOGGER.debug("Starting future: {}", thread.getTaskId());
-        runAsTask(true);
+        runAsTask();
     }
 
     /** Called by the worker: as {@link #run()}, but without the function if the task was removed. */
     final void runByWorker() {
         LOGGER.debug("Starting future: {}", thread.getTaskId());
-        runAsTask(!removed);
+        runAsTask();
     }
 }
