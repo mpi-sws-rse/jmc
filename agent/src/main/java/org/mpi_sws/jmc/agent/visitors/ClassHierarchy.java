@@ -194,6 +194,38 @@ final class ClassHierarchy {
         return false;
     }
 
+    /**
+     * Whether a class runs code of {@code java.util.concurrent} that JMC does not control, such as a
+     * class of a library that extends a thread pool: what it declares itself cannot be trusted either.
+     * An instrumented class that extends a class which JMC does not replace is not one of these; what
+     * it inherits is refused where it is called.
+     *
+     * @param type the internal name of a class
+     * @param creation whether an object is created; an instrumented class is not refused then, since
+     *     the constructor of its superclass is
+     * @return whether the use of the class has to be refused
+     */
+    boolean isUncontrolled(String type, boolean creation) {
+        if (type.startsWith("[") || isJmcOrJdk(type)) {
+            return false;
+        }
+        Set<String> seen = new HashSet<>();
+        String below = type;
+        String up = header(type).superName;
+        while (up != null && !isJmcOrJdk(up) && seen.add(up)) {
+            below = up;
+            up = header(up).superName;
+        }
+        return up != null
+                && ModelledClasses.isUncontrolled(up)
+                && (ModelledClasses.canBeOfTheJdk(up) || !isInstrumented(below))
+                && !(creation && isInstrumented(type));
+    }
+
+    private static boolean isJmcOrJdk(String type) {
+        return type.startsWith("java/") || type.startsWith("org/mpi_sws/jmc/api/");
+    }
+
     /** Whether values of the replacement can be used as values of the replaced type. */
     boolean extendsReplaced(String replacement, String replaced) {
         return isAssignable(replaced, replacement);

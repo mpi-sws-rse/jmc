@@ -55,8 +55,9 @@ import java.util.stream.Collectors;
  *       check and it is used in one; and a serializable method reference to {@code interrupt()};
  *   <li>an object of {@code java.util.concurrent} that a library creates and the program uses through
  *       another interface, such as {@code java.util.Map};
- *   <li>a class of a library that extends a class or implements an interface of {@code
- *       java.util.concurrent}, for the methods that it declares itself;
+ *   <li>a class of a library that implements an interface of {@code java.util.concurrent}, or that
+ *       extends a class of it which JMC does not replace, for the methods that it declares itself and
+ *       that the program calls through that interface or class;
  *   <li>a call of the program, or of a replacement, that the JDK makes while it holds a monitor, such
  *       as a function given to {@code Hashtable.computeIfAbsent}: if another thread needs the
  *       monitor, the check can hang. This includes a synchronized wrapper that was made outside the
@@ -83,6 +84,7 @@ public class JmcUnmodelledVisitor extends ClassVisitor {
     private final Map<Call, String> added = new LinkedHashMap<>();
 
     private final Set<String> declared = new HashSet<>();
+    private final ClassHierarchy hierarchy;
     private String className;
     private String superName;
     private boolean isInterface;
@@ -91,9 +93,11 @@ public class JmcUnmodelledVisitor extends ClassVisitor {
      * Creates the visitor.
      *
      * @param cv the next visitor
+     * @param hierarchy the superclasses of the classes that the transformed class refers to
      */
-    public JmcUnmodelledVisitor(ClassVisitor cv) {
+    JmcUnmodelledVisitor(ClassVisitor cv, ClassHierarchy hierarchy) {
         super(Opcodes.ASM9, cv);
+        this.hierarchy = hierarchy;
     }
 
     @Override
@@ -303,11 +307,23 @@ public class JmcUnmodelledVisitor extends ClassVisitor {
                         && name.startsWith("synchronized");
     }
 
-    private static boolean isRefused(
+    private boolean isRefused(
             int opcode, String owner, String name, String descriptor, boolean special) {
         return (opcode == Opcodes.INVOKEVIRTUAL || opcode == Opcodes.INVOKESPECIAL)
                         && isMonitorMethod(name, descriptor)
-                || !ModelledClasses.isModelled(owner, name, descriptor, special);
+                || !ModelledClasses.isModelled(owner, name, descriptor, special)
+                || opcode != Opcodes.INVOKESTATIC
+                        && !isMethodOfObject(name, descriptor)
+                        && hierarchy.isUncontrolled(owner, name.equals("<init>"));
+    }
+
+    /** The methods of Object that a class can override; a class of a library may be printed. */
+    private static boolean isMethodOfObject(String name, String descriptor) {
+        return switch (name + descriptor) {
+            case "toString()Ljava/lang/String;", "hashCode()I", "equals(Ljava/lang/Object;)Z" -> true;
+            case "getClass()Ljava/lang/Class;" -> true;
+            default -> false;
+        };
     }
 
     private final class UnmodelledMethodVisitor extends MethodVisitor {

@@ -191,7 +191,7 @@ public class JmcVisitor {
         }
 
         // sees what the visitors before it have not replaced
-        innermost = new JmcUnmodelledVisitor(innermost);
+        innermost = new JmcUnmodelledVisitor(innermost, hierarchy);
 
         JmcLambdaVisitor lambdas = new JmcLambdaVisitor(hierarchy);
         JmcLibraryMethodVisitor library = new JmcLibraryMethodVisitor(hierarchy, refusesStores);

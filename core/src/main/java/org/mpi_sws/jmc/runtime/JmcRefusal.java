@@ -4,10 +4,14 @@ import org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException;
 
 import java.lang.invoke.MethodType;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.ConcurrentSkipListMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
@@ -235,6 +239,20 @@ public final class JmcRefusal {
         return object;
     }
 
+    /**
+     * The classes of the JDK that JMC replaces and that can be extended. A subclass whose superclass is
+     * not JMC's runs the JDK's code, on threads or locks that JMC does not control.
+     */
+    private static final Set<Class<?>> EXTENSIBLE =
+            Set.of(
+                    ThreadPoolExecutor.class,
+                    ScheduledThreadPoolExecutor.class,
+                    FutureTask.class,
+                    ReentrantLock.class,
+                    ReentrantReadWriteLock.class,
+                    ConcurrentSkipListMap.class,
+                    CopyOnWriteArrayList.class);
+
     /** The classes of the JDK that JMC replaces and whose objects a library can make. */
     private static final List<Class<?>> REPLACED =
             List.of(
@@ -336,7 +354,7 @@ public final class JmcRefusal {
 
     /** Whether the method that an object of the class runs is written in the program. */
     private static boolean isDeclaredByProgram(Class<?> type, String method, String descriptor) {
-        if (declaredIn(type) != Origin.PROGRAM) {
+        if (declaredIn(type) != Origin.PROGRAM || extendsUncontrolled(type)) {
             return false;
         }
         try {
@@ -349,6 +367,18 @@ public final class JmcRefusal {
             // also if a class named in the declaration of some method does not exist
             return false;
         }
+    }
+
+    /**
+     * Whether a class extends one that JMC replaces, and not the replacement, such as a class of a
+     * library. What it declares itself may still use what it inherits.
+     */
+    private static boolean extendsUncontrolled(Class<?> type) {
+        Class<?> c = type;
+        while (c != null && declaredIn(c) == Origin.PROGRAM) {
+            c = c.getSuperclass();
+        }
+        return EXTENSIBLE.contains(c);
     }
 
     private enum Origin {

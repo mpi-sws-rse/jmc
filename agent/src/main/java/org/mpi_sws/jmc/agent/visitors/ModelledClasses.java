@@ -177,6 +177,11 @@ final class ModelledClasses {
         return SUBCLASSED.containsKey(owner);
     }
 
+    /** Whether a class is one of {@code java.util.concurrent} with shared state or threads of its own. */
+    static boolean isUncontrolled(String type) {
+        return type.startsWith(CONCURRENT) && !ALLOWED.contains(type);
+    }
+
     /**
      * The methods that a class would inherit from the class of the JDK in whose place it extends a
      * replacement, and that JMC does not model. None for the thread pools: their replacements extend
