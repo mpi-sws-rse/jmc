@@ -199,8 +199,9 @@ final class ClassHierarchy {
      * class that it names. That is so for every method of a class outside the agent's scope that extends
      * {@code Thread} or a class of {@code java.util.concurrent}: also a method that it declares itself can
      * use what it inherits. Of an instrumented class whose superclass JMC does not replace, it is so for
-     * the methods that it inherits. An instrumented class whose superclass is a replacement has no such
-     * method here.
+     * the methods that it inherits; if the superclass is a thread pool, for all methods. An instrumented
+     * class whose superclass is a replacement has no such method here, and neither has a class that
+     * extends a harmless one, such as an exception.
      *
      * @param type the internal name of the class that the call names
      * @param name the name of the method
@@ -228,7 +229,14 @@ final class ClassHierarchy {
         if (ModelledClasses.canBeOfTheJdk(up) || !isInstrumented(below)) {
             return true;
         }
-        String declaring = declaring(type, name, descriptor);
+        // the JVM looks in all superclasses before it looks in an interface
+        String declaring = type;
+        while (declaring != null && !declares(declaring, name, descriptor)) {
+            declaring = header(declaring).superName;
+        }
+        if (declaring == null) {
+            declaring = declaring(type, name, descriptor);
+        }
         return declaring != null && isJmcOrJdk(declaring);
     }
 

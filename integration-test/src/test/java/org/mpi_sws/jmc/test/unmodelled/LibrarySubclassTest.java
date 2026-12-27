@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mpi_sws.jmc.annotations.JmcIgnoreInstrumentation;
 import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
 import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
 import org.mpi_sws.jmc.checker.JmcModelChecker;
@@ -14,6 +15,7 @@ import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 import org.mpi_sws.jmc.uninstrumented.CountingLock;
 import org.mpi_sws.jmc.uninstrumented.CountingPool;
 import org.mpi_sws.jmc.uninstrumented.CountingReadLock;
+import org.mpi_sws.jmc.uninstrumented.CountingWriteLock;
 import org.mpi_sws.jmc.uninstrumented.Worker;
 
 import java.io.Serializable;
@@ -67,6 +69,8 @@ public class LibrarySubclassTest {
         final CountingPool pool = new CountingPool();
         final CountingLock lock = new CountingLock();
         final CountingReadLock readLock = new CountingReadLock();
+        final CountingWriteLock writeLock = new CountingWriteLock();
+        final Worker worker = new Worker(LibrarySubclassTest::fail);
     }
 
     @BeforeAll
@@ -90,6 +94,14 @@ public class LibrarySubclassTest {
         JmcCheckerException e =
                 assertThrows(JmcCheckerException.class, () -> check(strategy, program), call);
         assertEquals("not supported: " + call, e.getMessage());
+    }
+
+    private static void join(Worker worker) {
+        try {
+            worker.join();
+        } catch (InterruptedException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     private static void fail() {
@@ -172,6 +184,13 @@ public class LibrarySubclassTest {
                             (Supplier<CountingPool> & Serializable) CountingPool::new;
                     make.get();
                 });
+        refused(
+                strategy,
+                "java.lang.Object.notify()",
+                () -> {
+                    Object monitor = new Object();
+                    Runnable notify = (Runnable & Serializable) monitor::notify;
+                });
     }
 
     @ParameterizedTest
@@ -182,11 +201,28 @@ public class LibrarySubclassTest {
                 strategy,
                 LIBRARY + "CountingReadLock.lock()",
                 () -> Made.ONE.readLock.lock());
+        refused(strategy, JDK + "locks.Lock.lock()", () -> ((Lock) Made.ONE.writeLock).lock());
+    }
+
+    /** A class of the program that the agent leaves as it is. */
+    @JmcIgnoreInstrumentation
+    private static class LeftOutThread extends Thread {
+        @Override
+        public void run() {
+            fail();
+        }
     }
 
     @ParameterizedTest
     @ValueSource(strings = {"random", "pct", "trust"})
     public void thread(String strategy) {
+        refused(strategy, LIBRARY + "Worker.start()", () -> Made.ONE.worker.start());
+        refused(strategy, LIBRARY + "Worker.join()", () -> join(Made.ONE.worker));
+        refused(strategy, "java.lang.Thread.interrupt()", () -> Made.ONE.worker.interrupt());
+        refused(
+                strategy,
+                "new " + getClass().getName() + "$LeftOutThread()",
+                () -> new LeftOutThread().start());
         refused(
                 strategy,
                 "new " + LIBRARY + "Worker(Runnable)",
@@ -194,11 +230,15 @@ public class LibrarySubclassTest {
     }
 
     /** A class of the program that extends a class which JMC does not replace. */
-    private static class OwnQueue extends LinkedBlockingQueue<Integer> {
-        int seen;
+    private interface Sink {
+        boolean add(Object x);
+    }
+
+    private static class OwnQueue extends LinkedBlockingQueue<Object> implements Sink {
+        Object seen;
 
         @Override
-        public void put(Integer x) {
+        public void put(Object x) {
             seen = x;
         }
     }
@@ -211,11 +251,17 @@ public class LibrarySubclassTest {
         check(
                 strategy,
                 () -> {
-                    queue.seen = 0;
+                    queue.seen = null;
                     queue.put(1);
                     assertEquals(1, queue.seen);
                 });
-        refused(strategy, getClass().getName() + "$OwnQueue.poll()", () -> queue.poll());
+        String own = getClass().getName() + "$OwnQueue.";
+        refused(strategy, own + "poll()", () -> queue.poll());
+        refused(strategy, own + "removeIf(Predicate)", () -> queue.removeIf(x -> true));
+        // declared by a superclass of LinkedBlockingQueue, and also by the interface of the program
+        refused(strategy, own + "add(Object)", () -> queue.add(1));
+        // a default method of Collection
+        refused(strategy, own + "parallelStream()", () -> queue.parallelStream());
     }
 
     @ParameterizedTest

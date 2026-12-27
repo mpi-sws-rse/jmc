@@ -32,6 +32,11 @@ import java.util.stream.Collectors;
  *       asked when the program runs, right before the call in the calling method, since a class or
  *       an interface of the program can have a method of that name; the runtime then also says
  *       whether the call is made at all;
+ *   <li>a class of a library that extends {@code Thread} or a class of {@code java.util.concurrent}
+ *       with shared state: its creation, and every method of it except {@code getClass}. So does a
+ *       class of the program that the agent leaves as it is, because of an annotation or a finalizer;
+ *   <li>the methods that a class of the program inherits from a class of {@code java.util.concurrent}
+ *       that JMC does not replace;
  *   <li>{@code Collections.synchronizedList} and its likes for a collection that JMC replaces, also
  *       if only one thread uses the result. Such a call, for any collection, also goes through an
  *       added method, and a serializable reference to it cannot be read back.
@@ -54,7 +59,8 @@ import java.util.stream.Collectors;
  *   <li>a serializable method reference that is refused when it is created, if that is outside a
  *       check and it is used in one; and a serializable method reference to {@code interrupt()};
  *   <li>an object of {@code java.util.concurrent} that a library creates and the program uses through
- *       another interface, such as {@code java.util.Map};
+ *       another interface, such as {@code java.util.Map}; also one of a library's class that extends
+ *       {@code Thread} or such a class, used through an interface such as {@code Runnable};
  *   <li>a class of a library that implements an interface of {@code java.util.concurrent} without
  *       extending a class that JMC replaces, for the methods that it declares itself and that the
  *       program calls through that interface;
@@ -316,6 +322,7 @@ public class JmcUnmodelledVisitor extends ClassVisitor {
                 || !ModelledClasses.isModelled(owner, name, descriptor, special)
                 || opcode != Opcodes.INVOKESTATIC
                         && !(name.equals("getClass") && descriptor.equals("()Ljava/lang/Class;"))
+                        && !isInterrupt(opcode, owner, name, descriptor)
                         && hierarchy.isUncontrolled(owner, name, descriptor);
     }
 
