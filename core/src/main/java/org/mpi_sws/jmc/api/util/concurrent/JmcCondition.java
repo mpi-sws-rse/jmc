@@ -8,7 +8,6 @@ import org.mpi_sws.jmc.strategies.SchedulingStrategy;
 import org.mpi_sws.jmc.strategies.must.MustStrategy;
 import org.mpi_sws.jmc.strategies.state.StateStrategy;
 import org.mpi_sws.jmc.strategies.trust.MeasureGraphCoverageStrategy;
-import org.mpi_sws.jmc.strategies.trust.TrustStrategy;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -182,15 +181,17 @@ final class JmcCondition implements Condition {
         throw refused("awaitUntil(Date)");
     }
 
-    /** These strategies drop the events of a wait, and the thread would go on without a signal. */
+    /**
+     * These strategies drop the events of a wait, and the thread would go on without a signal. Trust
+     * refuses the waits that it does not explore itself.
+     */
     private static void refuseWithoutWaiting(String method) {
         SchedulingStrategy strategy = JmcRuntime.strategy();
         if (strategy == null
-                || strategy instanceof TrustStrategy
                 || strategy instanceof MeasureGraphCoverageStrategy
                 || strategy instanceof MustStrategy
                 || strategy instanceof StateStrategy) {
-            throw refused(method + " under this strategy; random, pct and jmt support it");
+            throw refused(method + " under this strategy; random, pct, trust and jmt support it");
         }
     }
 
