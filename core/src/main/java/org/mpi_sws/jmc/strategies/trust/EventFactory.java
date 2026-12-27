@@ -156,9 +156,8 @@ public class EventFactory {
 
     /** An event of the task at the location of the runtime event. */
     private static Event atLocation(JmcRuntimeEvent runtimeEvent, Event.Type type) {
-        Location location = Location.fromRuntimeEvent(runtimeEvent);
-        Event event = new Event(runtimeEvent.getTaskId() - 1, location.hashCode(), type);
-        event.setPlace(location);
+        Event event = new Event(runtimeEvent.getTaskId() - 1, null, type);
+        event.setAccess(Location.fromRuntimeEvent(runtimeEvent));
         return event;
     }
 }

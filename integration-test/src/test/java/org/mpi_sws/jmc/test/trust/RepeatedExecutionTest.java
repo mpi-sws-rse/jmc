@@ -14,6 +14,7 @@ import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mpi_sws.jmc.annotations.JmcIgnoreInstrumentation;
 import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
 import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
@@ -66,9 +67,13 @@ public class RepeatedExecutionTest {
     }
 
     private void isNotRepeated(String what, SchedulingPolicy policy, String... parts) {
+        ends(what, policy, "This is no result about the program: it did not repeat", parts);
+    }
+
+    private void ends(String what, SchedulingPolicy policy, String start, String... parts) {
         String message =
                 assertThrows(JmcCheckerException.class, () -> check(what, policy)).getMessage();
-        assertTrue(message.contains("did not repeat an execution"), message);
+        assertTrue(message.startsWith(start), message);
         for (String part : parts) {
             assertTrue(message.contains(part), message);
         }
@@ -96,18 +101,65 @@ public class RepeatedExecutionTest {
         isNotRepeated("pool, initialiser " + policy, policy, "now: write of the static field ");
     }
 
-    /** Trust records no operation for the random number, but a step is taken for it. */
+    /**
+     * Correct programs that trust cannot run again: it takes a step for which it records no
+     * operation, or none for one that it records.
+     */
     @Order(2)
     @ParameterizedTest
-    @EnumSource(SchedulingPolicy.class)
-    public void stepWithoutAnOperation(SchedulingPolicy policy) {
-        isNotRepeated("random number", policy, "now: a step without a recorded operation");
+    @CsvSource({
+        "random number, an operation of task 1, FIFO",
+        "random number, an operation of task 1, LIFO",
+        "random number, an operation of task 1, RANDOM",
+        "notification, an operation of task 1, FIFO",
+        "notification, an operation of task 1, LIFO",
+        "notification, an operation of task 1, RANDOM",
+        "access through null, two operations of task 1, FIFO",
+        "access through null, two operations of task 1, LIFO",
+        "access through null, two operations of task 1, RANDOM"
+    })
+    public void stepsAndOperationsDoNotMatch(String what, String why, SchedulingPolicy policy) {
+        ends(what, policy, "not supported: " + why);
     }
 
     /** The same field of the same class, but of the other object. */
     @Order(3)
+    @ParameterizedTest
+    @ValueSource(strings = {"other object", "other object, wrapped"})
+    public void otherObject(String what) {
+        isNotRepeated(
+                what, SchedulingPolicy.FIFO, "Cell.value by task 1; now: the same on another object");
+    }
+
+    /** The first execution writes where the next one goes on to the join. */
+    @Order(4)
     @Test
-    public void otherObject() {
-        isNotRepeated("other object", SchedulingPolicy.FIFO, "Cell.value by task 1");
+    public void joinInPlaceOfAWrite() {
+        isNotRepeated(
+                "write only once",
+                SchedulingPolicy.FIFO,
+                "before: write of ",
+                "Cell.value by task 1; now: request of a join by task 1");
+    }
+
+    /** An estimator runs executions again as well. */
+    @Order(5)
+    @ParameterizedTest
+    @ValueSource(strings = {"trust-estimation", "wg-trust-estimation", "testor"})
+    public void underAnEstimator(String estimator) throws Exception {
+        JmcModelChecker checker =
+                new JmcModelChecker(
+                        new JmcCheckerConfiguration.Builder()
+                                .strategyType(estimator)
+                                .numIterations(100)
+                                .seed(1L)
+                                .build());
+        JmcFunctionalTestTarget target =
+                new JmcFunctionalTestTarget(
+                        "repeated",
+                        () -> RepeatedExecutionProgram.run("other object", ends::add));
+        String message =
+                assertThrows(JmcCheckerException.class, () -> checker.check(target)).getMessage();
+        assertTrue(message.contains("the same on another object"), message);
     }
 }

@@ -1,103 +1,88 @@
 package org.mpi_sws.jmc.strategies.trust;
 
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.Map;
-import java.util.Set;
+import java.util.Objects;
 
 /**
- * A single class to store references to locations and to keep track of location aliases.
+ * Gives each location of the program a number, which stands for it in the execution graph.
  *
- * <p>Location objects are shared objects used in the program. Whenever a new iteration of the model
- * checker runs, we will replace the Location object associated with the old hashcode with the new
- * one and add an alias that points the new hash code to the old one.
- *
- * <p>LocationStore is accessed when events are accessed.
- *
- * <p>The lifetime of a location store is that of the algorithm.
+ * <p>A location is a member of an object. An execution that is run again makes new objects, so
+ * while the graph is run again its numbers are given to the locations of the new run, one by one as
+ * the events are repeated. After that, a location that has no number yet gets a new one. Objects
+ * are told apart by reference: hash codes can be equal for different objects.
  */
 public class LocationStore {
-    /** The set of known location hash codes (see {@link Location#hashCode()}). */
-    private final Set<Integer> locations;
-    /** Maps a new iteration's location hash code to the equivalent hash code from a prior one. */
-    private final Map<Integer, Integer> aliases;
+    /** The number of the location that thread start, finish and join events are on. */
+    public static final Integer ThreadLocation = "thread".hashCode();
 
-    /**
-     * The reserved location used to model thread events. Thread-start events are treated as writes
-     * on this location so that a total order can be maintained between them; its value is the hash
-     * of the string {@code "thread"}.
-     */
-    public static Integer ThreadLocation = "thread".hashCode();
+    /** The last number given. */
+    private int last;
 
-    /** Constructs a new location store. */
-    public LocationStore() {
-        locations = new HashSet<>();
-        locations.add(ThreadLocation);
-        aliases = new HashMap<>();
+    /** The number of each location of the current execution, and the reverse. */
+    private final Map<Key, Integer> numbers = new HashMap<>();
+    private final Map<Integer, Key> locations = new HashMap<>();
+
+    /** A location, equal to another one only if the object is the same. */
+    private record Key(Object instance, String member) {
+        @Override
+        public boolean equals(Object other) {
+            return other instanceof Key key
+                    && (instance == key.instance || isName(instance) && instance.equals(key.instance))
+                    && Objects.equals(member, key.member);
+        }
+
+        @Override
+        public int hashCode() {
+            int object = isName(instance) ? instance.hashCode() : System.identityHashCode(instance);
+            return 31 * object + Objects.hashCode(member);
+        }
+
+        /** Whether the object only names something: the class of a static field, or a monitor. */
+        private static boolean isName(Object instance) {
+            return instance instanceof String || instance instanceof Integer;
+        }
     }
 
-    /**
-     * Adds a location hash code to the store.
-     *
-     * @param location the location hash code to add.
-     */
-    public void addLocation(Integer location) {
-        locations.add(location);
-    }
-
-    /** Removes all locations from the store. */
-    public void clear() {
+    /** Forgets the objects of the last execution. Its numbers are not used again. */
+    public void startExecution() {
+        numbers.clear();
         locations.clear();
     }
 
     /**
-     * Removes all aliases from the store. Called by the algorithm at the start of a guiding
-     * iteration, once all locations in the graph have been mapped to the current iteration's hash
-     * codes.
+     * Returns the number of a location of the current execution, a new one if it has none.
+     *
+     * @param location the location
+     * @return its number
      */
-    public void clearAliases() {
-        aliases.clear();
+    public Integer numberOf(Location location) {
+        Key key = new Key(location.instance, location.param);
+        Integer number = numbers.get(key);
+        if (number == null) {
+            do {
+                last++;
+            } while (ThreadLocation.equals(last));
+            number = last;
+            numbers.put(key, number);
+            locations.put(number, key);
+        }
+        return number;
     }
 
     /**
-     * Returns whether the given hash code is known as either a location or an alias.
+     * Gives a number of the graph to the location that the current execution has at the same place.
      *
-     * @param hashCode the hash code to look up.
-     * @return true if it is a known location or alias.
+     * @param number the number in the graph
+     * @param location the location in the current execution
+     * @return {@code false} if the number belongs to another location, or the location has another
+     *     number
      */
-    public boolean contains(Integer hashCode) {
-        return locations.contains(hashCode) || aliases.containsKey(hashCode);
-    }
-
-    /**
-     * Returns whether the given hash code is registered as an alias.
-     *
-     * @param hashCode the hash code to look up.
-     * @return true if it is a known alias.
-     */
-    public boolean containsAlias(Integer hashCode) {
-        return aliases.containsKey(hashCode);
-    }
-
-    /**
-     * Records that a new iteration's location {@code newL} refers to the same variable as a prior
-     * iteration's location {@code oldL}.
-     *
-     * @param oldL the canonical (older) location hash code.
-     * @param newL the new hash code to alias onto {@code oldL}.
-     */
-    public void addAlias(Integer oldL, Integer newL) {
-        locations.add(oldL);
-        aliases.put(newL, oldL);
-    }
-
-    /**
-     * Returns the canonical location aliased by the given hash code, or {@code null} if none.
-     *
-     * @param hashCode the alias hash code.
-     * @return the canonical location hash code, or {@code null}.
-     */
-    public Integer getAlias(Integer hashCode) {
-        return aliases.get(hashCode);
+    public boolean assign(Integer number, Location location) {
+        Key key = new Key(location.instance, location.param);
+        Integer otherNumber = numbers.putIfAbsent(key, number);
+        Key otherLocation = locations.putIfAbsent(number, key);
+        return (otherNumber == null || otherNumber.equals(number))
+                && (otherLocation == null || otherLocation.equals(key));
     }
 }

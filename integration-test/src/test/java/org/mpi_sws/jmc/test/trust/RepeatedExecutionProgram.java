@@ -50,6 +50,18 @@ final class RepeatedExecutionProgram {
         }
     }
 
+    /** Whether an execution of the program that writes once has written. */
+    @JmcIgnoreInstrumentation
+    static final class WrittenOnce {
+        private static boolean done;
+
+        static boolean isFirst() {
+            boolean first = !done;
+            done = true;
+            return first;
+        }
+    }
+
     static final class Cell {
         int value;
     }
@@ -93,6 +105,14 @@ final class RepeatedExecutionProgram {
         RepeatedExecutionProgram p = new RepeatedExecutionProgram();
         ReentrantLock lock = new ReentrantLock();
         try {
+            if (what.endsWith(", wrapped")) {
+                try {
+                    run(what.replace(", wrapped", ""), end);
+                } catch (RuntimeException e) {
+                    throw new IllegalStateException("wrapped", e);
+                }
+                return;
+            }
             switch (what) {
                 case "nothing" -> p.addInTwoThreads(lock);
                 case "initialiser FIFO" -> {
@@ -122,6 +142,31 @@ final class RepeatedExecutionProgram {
                 }
                 case "random number" -> {
                     new JmcRandom().nextInt(2);
+                    p.addInTwoThreads(lock);
+                }
+                case "notification" -> {
+                    synchronized (lock) {
+                        lock.notifyAll();
+                    }
+                    p.addInTwoThreads(lock);
+                }
+                case "write only once" -> {
+                    Thread thread = new Thread(() -> p.add(lock));
+                    thread.start();
+                    if (WrittenOnce.isFirst()) {
+                        new Cell().value = 1;
+                    }
+                    thread.join();
+                    p.x = 0;
+                    p.addInTwoThreads(lock);
+                }
+                case "access through null" -> {
+                    Cell none = null;
+                    try {
+                        none.value = 1;
+                    } catch (NullPointerException e) {
+                        p.x = 0;
+                    }
                     p.addInTwoThreads(lock);
                 }
                 case "other object" -> {

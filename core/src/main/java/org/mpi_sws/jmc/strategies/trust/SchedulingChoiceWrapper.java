@@ -12,7 +12,7 @@ import org.mpi_sws.jmc.runtime.scheduling.SchedulingChoice;
  * thread scheduling or the end marker).
  *
  * @param choice the runtime scheduling choice.
- * @param location the associated location hash code, or {@code null} if none.
+ * @param location the location of the event {@code before}, or {@code null} if none; read by tests only.
  * @param before the event of the graph that the run reports before this choice is taken, or {@code
  *     null} if it reports none there (the request of a join).
  */
