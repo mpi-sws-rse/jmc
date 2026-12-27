@@ -7,6 +7,8 @@ import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.Label;
 import org.objectweb.asm.Handle;
 
+import java.util.HashMap;
+import java.util.Map;
 import java.util.HashSet;
 import java.util.Objects;
 import java.util.Set;
@@ -492,19 +494,29 @@ public class JmcReadWriteVisitor {
             super.visitLdcInsn(value);
         }
 
+        /** Whether the instruction before is followed by the next one. */
+        private boolean continues = true;
+
+        /** For a label to which the code before it jumps, whether each jump comes from such an array. */
+        private final Map<Label, Boolean> jumps = new HashMap<>();
+
         @Override
         public void visitJumpInsn(int opcode, Label label) {
+            jumps.merge(label, opcode == Opcodes.GOTO && fresh, Boolean::logicalAnd);
             fresh = false;
-            targets.add(label);
+            continues = opcode != Opcodes.GOTO;
             super.visitJumpInsn(opcode, label);
         }
 
-        /** Labels to which a jump before them leads; the array there can be another one. */
-        private final Set<Label> targets = new HashSet<>();
-
         @Override
         public void visitLabel(Label label) {
-            fresh &= !targets.contains(label);
+            Boolean jump = jumps.get(label);
+            if (!continues) {
+                fresh = jump != null && jump;
+            } else if (jump != null) {
+                fresh &= jump;
+            }
+            continues = true;
             super.visitLabel(label);
         }
 
@@ -538,6 +550,7 @@ public class JmcReadWriteVisitor {
         @Override
         public void visitInsn(int opcode) {
             fresh = opcode >= Opcodes.IASTORE && opcode <= Opcodes.SASTORE;
+            continues = opcode != Opcodes.ATHROW;
             if (!arrays) {
                 super.visitInsn(opcode);
                 return;

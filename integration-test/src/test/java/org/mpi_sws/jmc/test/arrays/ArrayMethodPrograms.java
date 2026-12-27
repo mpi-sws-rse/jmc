@@ -82,6 +82,9 @@ class ArrayMethodPrograms {
     /** The arrays of these calls are made for the call. */
     static void known() {
         Arrays.asList("a", "b");
+        List<String> none = List.of();
+        Arrays.asList(none.isEmpty() ? new String[] {"c"} : new String[] {"d", "e"});
+        Arrays.asList("a", none.isEmpty() ? "f" : "g");
         Arrays.asList(new String[0]);
         String.format(
                 "%s %s",
