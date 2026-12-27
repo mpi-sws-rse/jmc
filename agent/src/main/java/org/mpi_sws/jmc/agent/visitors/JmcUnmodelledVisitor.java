@@ -34,21 +34,31 @@ import java.util.stream.Collectors;
  *       whether the call is made at all.
  * </ul>
  *
- * <p>An interface call, a call to a map, read-write lock or thread pool that a library may have made, and a
- * method reference to one of these calls, goes through a method that
- * this visitor adds to the class: it refuses, or makes the call. So a method reference is refused
- * when it is used, not when it is created. A serializable one has to keep the method that it names, so
- * it is refused when it is created; one to a method of an interface, or of a map, read-write lock
- * or thread pool that a library may have made, is treated as the others, and cannot be read back. A serializable one to {@code interrupt()} is left as it is, also one to a
- * method of an interface of the program. A class that extends a replacement, except those of
- * the thread pools, also gets a
- * refusing method for each method of the JDK's class that the replacement does not model.
+ * <p>An interface call, a call to a map, read-write lock or thread pool that a library may have
+ * made, and a method reference to one of these calls, goes through a method that this visitor adds
+ * to the class: it refuses, or makes the call. So a method reference is refused when it is used, not
+ * when it is created. A serializable one has to keep the method that it names, so it is refused when
+ * it is created; one to a method of an interface, or of a map, read-write lock or thread pool that a
+ * library may have made, is treated as the others, and cannot be read back. A serializable one to
+ * {@code interrupt()} is left as it is, also one to a method of an interface of the program. A class
+ * that extends a replacement, except those of the thread pools, also gets a refusing method for each
+ * method of the JDK's class that the replacement does not model.
  *
- * <p>Not seen: calls by reflection or method handles; a serializable method reference that is refused
- * when it is created, if that is outside a check and it is used in one; a serializable method
- * reference to {@code interrupt()}; an object of {@code java.util.concurrent} that
- * a library creates and the program uses through another interface, such as {@code java.util.Map};
- * and classes that the agent leaves as they are, such as enums.
+ * <p>Not seen:
+ *
+ * <ul>
+ *   <li>calls by reflection or method handles;
+ *   <li>a serializable method reference that is refused when it is created, if that is outside a
+ *       check and it is used in one; and a serializable method reference to {@code interrupt()};
+ *   <li>an object of {@code java.util.concurrent} that a library creates and the program uses through
+ *       another interface, such as {@code java.util.Map};
+ *   <li>a class of a library that extends a class or implements an interface of {@code
+ *       java.util.concurrent}, for the methods that it declares itself;
+ *   <li>a call of the program, or of a replacement, that the JDK makes while it holds a monitor, such
+ *       as a function given to {@code Hashtable.computeIfAbsent}: if another thread needs the
+ *       monitor, the check can hang;
+ *   <li>classes that the agent leaves as they are, such as enums.
+ * </ul>
  */
 public class JmcUnmodelledVisitor extends ClassVisitor {
 

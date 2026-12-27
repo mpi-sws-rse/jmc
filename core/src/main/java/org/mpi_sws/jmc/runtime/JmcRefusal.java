@@ -173,9 +173,10 @@ public final class JmcRefusal {
     }
 
     /**
-     * Refuses a call to an interface of {@code java.util.concurrent}, or to a map, read-write lock
-     * or thread pool that a library may have made, unless it runs code of the program, or of one of JMC's replacements that model the method. A class of the program can
-     * inherit the method from a class of {@code java.util.concurrent}; the call is refused then.
+     * Refuses a call to an interface of {@code java.util.concurrent}, or to a map, read-write lock or
+     * thread pool that a library may have made, unless it runs code of the program, or of one of JMC's
+     * replacements that model the method. A class of the program can inherit the method from a class of
+     * {@code java.util.concurrent}; the call is refused then.
      *
      * @param object the object of the call; {@code null} is left to the call
      * @param modelled whether the replacements model the method

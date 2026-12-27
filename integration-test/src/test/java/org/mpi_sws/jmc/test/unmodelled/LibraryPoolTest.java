@@ -109,4 +109,25 @@ public class LibraryPoolTest {
             assertEquals(report.getTotalIterations(), ended[0], strategy);
         }
     }
+
+    /** A replacement that is held as its superclass; what it does not model is refused. */
+    @Test
+    public void scheduledPoolOfTheProgram() throws Exception {
+        for (String strategy : List.of("random", "pct", "trust")) {
+            check(
+                    strategy,
+                    () -> {
+                        ThreadPoolExecutor pool =
+                                (ThreadPoolExecutor) Executors.newScheduledThreadPool(1);
+                        pool.execute(() -> {});
+                        pool.shutdown();
+                    });
+            refused(
+                    strategy,
+                    "ThreadPoolExecutor.getActiveCount()",
+                    () ->
+                            ((ThreadPoolExecutor) Executors.newScheduledThreadPool(1))
+                                    .getActiveCount());
+        }
+    }
 }
