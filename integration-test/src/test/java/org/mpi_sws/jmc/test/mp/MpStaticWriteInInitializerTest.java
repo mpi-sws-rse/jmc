@@ -1,6 +1,7 @@
 package org.mpi_sws.jmc.test.mp;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
 import org.mpi_sws.jmc.annotations.JmcIgnoreInstrumentation;
@@ -23,8 +24,8 @@ public class MpStaticWriteInInitializerTest {
     /** The refusal of a write to a field, named as the write names it. */
     private static String refusal(String field) {
         return "not supported: a write to the static field org.mpi_sws.jmc.test.mp.MpStaticWriteInInitializerTest$"
-                + field + " under mp-state: the class has no static initializer, so the field would keep the value in"
-                + " the next execution";
+                + field + " under mp-state: the class has no static initializer that JMC runs again, so the field would"
+                + " keep the value in the next execution";
     }
 
     static class Target {
@@ -272,5 +273,80 @@ public class MpStaticWriteInInitializerTest {
                 .reportPath(REPORT_PATH).build())
                 .check(new JmcFunctionalTestTarget("first", () -> assertEquals(1, Writer3.own)));
         assertEquals("passed, 2", Checks.check(null, () -> MpProcess.runMain(MpStaticWriteRefusalTest::harmless)));
+    }
+
+    static class TargetFilled {
+        static int s;
+    }
+
+    static class Filler {
+        static int own = fill();
+
+        static int fill() {
+            TargetFilled.s = 7;
+            return 1;
+        }
+    }
+
+    /** A write in a method that an initializer calls is a write of that initializer. */
+    @Test
+    void methodCalledByAnInitializer_isAccepted() {
+        MpStaticWriteRefusalTest.expect("passed, 2", () -> {
+            MpStaticWriteRefusalTest.harmless();
+            assertEquals(1, Filler.own);
+            assertEquals(7, TargetFilled.s);
+        });
+    }
+
+    static class Held {
+        static int s = Integer.parseInt("0");
+    }
+
+    static class WriterFirst {
+        static int own = Integer.parseInt("1");
+
+        static {
+            Held.s = 5;
+        }
+    }
+
+    /**
+     * A documented limit, a failure that the program does not have. The initializers are run again in the order in
+     * which the classes were first used, and a class counts as used when its initializer begins: the writing class
+     * comes before the class of the field, whose own initializer then sets the field back to 0 in the second
+     * execution.
+     */
+    @Test
+    void initializerWritingAClassUsedAfterIt_isUndoneInTheNextExecution() {
+        String outcome = Checks.check(null, () -> MpProcess.runMain(() -> {
+            MpStaticWriteRefusalTest.harmless();
+            assertEquals(1, WriterFirst.own);
+            assertEquals(5, Held.s);
+        }));
+        assertTrue(!outcome.startsWith("passed") && !outcome.startsWith("not supported"), outcome);
+    }
+
+    static class CountedByInterface {
+        static int n;
+
+        static int next() {
+            return ++n;
+        }
+    }
+
+    interface Numbered {
+        int FIRST = CountedByInterface.next();
+    }
+
+    /**
+     * The initializer of an interface is not run again, so a write that it makes is not repeated and is refused like
+     * a write of the program.
+     */
+    @Test
+    void writeUnderTheInitializerOfAnInterface_isRefused() {
+        assertEquals(refusal("CountedByInterface.n"), Checks.check(null, () -> MpProcess.runMain(() -> {
+            MpStaticWriteRefusalTest.harmless();
+            assertEquals(1, Numbered.FIRST);
+        })));
     }
 }

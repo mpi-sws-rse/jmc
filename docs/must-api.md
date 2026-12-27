@@ -139,18 +139,30 @@ states.
   - *Static initialisers.* A static initialiser may compute and fill fields but must not call this API. The checker
     runs it again at the start of every later execution, so it must assign every static field it uses, not only
     add to it.
-  - *Static fields.* A write to a static field of a class that has no static initialiser (no static field with an
-    initial value, no static block) ends the run with "not supported": nothing would give the field its first
-    value back before the next execution. Give the class a static initialiser that assigns the field, or keep
-    the value in an object of the process. A write made inside a static initialiser is accepted, because the
-    checker runs the initialiser again. Known holes, where the run can pass or fail wrongly: in a class that has
-    a static initialiser, a static field that the initialiser does not assign (`static int x;` beside
-    `static int y = 1;`) keeps its value from one execution to the next, and so does an object that the
-    initialiser does not create anew; a write by code that still runs after the check has ended its process (a
-    `finally` block, say) is not looked at; and a write by an enum's own code, or by a class the agent does not
-    instrument, is not seen. More is refused than needed when the write names a subclass without an initialiser
-    for a field of its superclass. The refused write has happened: a later check in the same JVM finds the
-    value. The check is made under the agent only.
+  - *Static fields.* A write to a static field ends the run with "not supported" unless the class that declares
+    the field has a static initialiser that JMC runs again before each execution: nothing else would give the
+    field its first value back. A class has a static initialiser if it has a static block or a static field with
+    an initial value other than a compile-time constant (`static final int N = 3;` alone gives none; an `assert`
+    in the class gives one). Enums and classes that the agent does not instrument have none that JMC runs again,
+    so a write to their static fields from outside is refused too. Give the class a static initialiser that
+    assigns the field, or keep the value in an object of the process. A write made inside the static initialiser
+    of a class (not of an interface) is accepted, because the checker runs the initialiser again. Known holes,
+    where the run can pass or fail wrongly:
+      - in a class that has a static initialiser, a static field that the initialiser does not assign
+        (`static int x;` beside `static int y = 1;`) keeps its value from one execution to the next, and so does
+        an object that the initialiser does not create anew;
+      - initialisers are run again before the execution starts, in the order in which the classes were first
+        used: a write that an initialiser makes to a field of another class is undone if that class's own
+        initialiser runs after it, and it is already there in an execution that does not use the writing class
+        or reads the field before using it;
+      - the first execution of a check starts from what an earlier check in the same JVM left, for accepted and
+        refused writes alike (a refused write has happened);
+      - a write by code that still runs after the check has ended its process (a `finally` block, say) is not
+        looked at;
+      - a write that the agent does not report is not seen: by an enum's own code, by a class the agent does not
+        instrument, and in the arguments of a constructor's `this(...)` or `super(...)` call.
+    The check is made under the agent only, and not with the agent option `instrumentationLevel=sync_points_only`,
+    which reports no field access.
   - *Guards.* A guard runs on the checker's own thread. Under the agent it may read its argument through record
     accessors and use captured local values. A field access that the agent reports as an event (a non-final
     field, a static field that is not a compile-time constant, an enum constant) fails the run when it happens

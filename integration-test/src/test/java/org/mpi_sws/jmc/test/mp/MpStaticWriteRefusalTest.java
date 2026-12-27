@@ -91,7 +91,7 @@ public class MpStaticWriteRefusalTest {
     /** The refusal of a write to a field, named as the write names it. */
     private static String refusal(String field) {
         return "not supported: a write to the static field " + HERE + field + " under mp-state: the class has no static"
-                + " initializer, so the field would keep the value in the next execution";
+                + " initializer that JMC runs again, so the field would keep the value in the next execution";
     }
 
     /** {@code main} inside {@code runMain} has the given outcome, by name and in every mode. */
@@ -326,20 +326,91 @@ public class MpStaticWriteRefusalTest {
     }
 
     /**
-     * Stricter than needed. The field is declared in a class whose initializer assigns it, and the write names a
-     * subclass that has none. A write that names the declaring class is accepted.
+     * The field is declared in a class whose initializer assigns it, and the write names a subclass that has none:
+     * the class that declares the field decides, so the write is accepted like one that names the declaring class.
      */
     @Test
-    void inheritedFieldWrittenThroughSubclass_isRefused() {
-        expect(refusal("Heir.s"), () -> {
+    void inheritedFieldWrittenThroughSubclass_isAccepted() {
+        expect(PASSED, () -> {
             harmless();
             Heir.s = 2;
+            assertEquals(2, Parent.s);
         });
         expect(PASSED, () -> {
             harmless();
             DeclaresIt.s = 2;
             assertEquals(2, DeclaresIt.s);
         });
+    }
+
+    static class Base {
+        static boolean s;
+    }
+
+    static class Derived extends Base {
+        static int other = Integer.parseInt("1");
+
+        static void set() {
+            s = true;
+        }
+
+        static boolean get() {
+            return s;
+        }
+    }
+
+    /**
+     * The field belongs to a class without an initializer, and the write names a subclass that has one. The
+     * initializer of the subclass does not give the field of the superclass its value back, so the write is refused
+     * like a write that names the superclass. Accepted, the program below would pass although it fails.
+     */
+    @Test
+    void fieldOfAClassWithoutInitializerWrittenThroughRegisteredSubclass_isRefused() {
+        expect(refusal("Base.s"), () -> setsOrRequiresSet(Derived::set, Derived::get));
+    }
+
+    static class AfterMain {
+        static boolean s;
+    }
+
+    /** A write by main after {@code runMain} has returned is a write of the program like any other. */
+    @Test
+    void writeAfterRunMainReturned_isRefused() {
+        for (Options o : Checks.modes()) {
+            assertEquals(refusal("AfterMain.s"), Checks.check(o, () -> {
+                MpProcess.runMain(MpStaticWriteRefusalTest::harmless);
+                AfterMain.s = true;
+            }));
+        }
+    }
+
+    static class Node {
+        static int last;
+        final int id;
+
+        Node() {
+            this(++last);
+        }
+
+        Node(int id) {
+            this.id = id;
+        }
+    }
+
+    /**
+     * A documented limit, a failure that the program does not have. The agent reports no field access in the
+     * arguments of a constructor's call of {@code this(...)} or {@code super(...)}, so the write to the counter is
+     * not seen, the counter keeps its value, and the second execution finds 2 where every execution should find 1.
+     */
+    @Test
+    void writeInTheArgumentsOfThisCall_isNotNoticed() {
+        for (Options o : Checks.modes()) {
+            String outcome = Checks.check(o, () -> MpProcess.runMain(() -> {
+                harmless();
+                assertEquals(1, new Node().id);
+            }));
+            assertTrue(!outcome.startsWith("passed") && !outcome.startsWith("not supported"), outcome);
+        }
     }
 
     enum Counted {
