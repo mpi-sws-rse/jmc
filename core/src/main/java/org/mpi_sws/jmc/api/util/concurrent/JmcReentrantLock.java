@@ -121,7 +121,7 @@ public class JmcReentrantLock implements Lock {
     }
 
     /** What {@link #lock} does. A subclass can override that one, and not what the other methods do. */
-    private void acquire() {
+    void acquire() {
         if (isHeldByCaller()) {
             hold = new Hold(hold.generation(), hold.thread(), hold.times() + 1);
             JmcRuntime.countStep();
@@ -174,6 +174,11 @@ public class JmcReentrantLock implements Lock {
      */
     @Override
     public void unlock() {
+        release();
+    }
+
+    /** What {@link #unlock} does; see {@link #acquire}. */
+    void release() {
         if (Generation.isLeftover()) {
             token = 0;
             return;
@@ -281,7 +286,7 @@ public class JmcReentrantLock implements Lock {
         if (Thread.interrupted()) {
             throw new InterruptedException();
         }
-        lock();
+        acquire();
     }
 
     @Override
@@ -314,7 +319,7 @@ public class JmcReentrantLock implements Lock {
         if (!(condition instanceof JmcCondition own) || !own.isOf(this)) {
             throw new IllegalArgumentException("not owner");
         }
-        if (holdsOfCaller() == 0) {
+        if (!isHeldByCaller()) {
             throw new IllegalMonitorStateException();
         }
         return own.waiters();

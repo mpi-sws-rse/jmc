@@ -283,6 +283,51 @@ public class ConditionTest {
         Check.that(needsTheLock(condition::signal));
     }
 
+    /** A lock whose program counts its calls; the wait of a condition must not count, as in the JDK. */
+    private static class CountingLock extends ReentrantLock {
+        private int calls;
+
+        @Override
+        public void lock() {
+            calls++;
+            super.lock();
+        }
+
+        @Override
+        public void unlock() {
+            calls++;
+            super.unlock();
+        }
+    }
+
+    /** A wait gives up a lock that is held twice, and the thread holds it twice afterwards. */
+    @JmcCheck
+    @JmcCheckConfiguration(strategy = "random", numIterations = 500, seed = 1)
+    public void heldTwice() throws InterruptedException {
+        CountingLock lock = new CountingLock();
+        Condition opened = lock.newCondition();
+        boolean[] open = new boolean[1];
+        lock.lock();
+        lock.lock();
+        Thread other =
+                start(
+                        () -> {
+                            lock.lock();
+                            open[0] = true;
+                            opened.signal();
+                            lock.unlock();
+                        });
+        while (!open[0]) {
+            opened.await();
+        }
+        lock.unlock();
+        opened.signal();
+        lock.unlock();
+        Check.that(needsTheLock(opened::signal));
+        other.join();
+        Check.that(lock.calls == 6);
+    }
+
     /** As the lock of a pool that is written with its own subclass. */
     private static class OwnLock extends ReentrantLock {
         OwnLock(boolean fair) {

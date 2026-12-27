@@ -196,10 +196,6 @@ public class ReplacementRefusalTest {
                 "trust",
                 name + "awaitUninterruptibly()" + without,
                 waiting(1, Condition::awaitUninterruptibly));
-        refused(
-                "random",
-                name + "await() by a thread that holds the lock more than once",
-                waiting(2, Condition::await));
     }
 
     @Test

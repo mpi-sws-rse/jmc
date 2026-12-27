@@ -39,9 +39,11 @@ import java.util.concurrent.locks.Condition;
  * jmt reports this as a deadlock. Under random and pct such a check does not end, as for {@link
  * Object#wait()}.
  *
- * <p>Not modelled, and ends the check: a wait with a time limit, a wait by a thread that holds the
- * lock more than once, and a wait under a strategy that has no waiting. An interrupt does not end a
- * wait; the report of the check names this limit.
+ * <p>A thread that holds the lock more than once gives it up as often, and takes it as often after
+ * the wait.
+ *
+ * <p>Not modelled, and ends the check: a wait with a time limit, and a wait under a strategy that has
+ * no waiting. An interrupt does not end a wait; the report of the check names this limit.
  */
 final class JmcCondition implements Condition {
 
@@ -77,14 +79,14 @@ final class JmcCondition implements Condition {
         if (Thread.interrupted()) {
             throw new InterruptedException();
         }
-        enqueueAndWait("await()");
+        enqueueAndWait();
     }
 
     @Override
     public void awaitUninterruptibly() {
         refuseWithoutWaiting("awaitUninterruptibly()");
         try {
-            enqueueAndWait("awaitUninterruptibly()");
+            enqueueAndWait();
         } catch (InterruptedException e) {
             // Not only an interrupt: waitOn also turns a halt by the runtime into this exception.
             throw new IllegalStateException(
@@ -92,21 +94,26 @@ final class JmcCondition implements Condition {
         }
     }
 
-    private void enqueueAndWait(String method) throws InterruptedException {
+    private void enqueueAndWait() throws InterruptedException {
         int holds = lock.holdsOfCaller();
         if (holds == 0) {
             throw new IllegalMonitorStateException();
         }
-        if (holds > 1) {
-            throw refused(method + " by a thread that holds the lock more than once");
-        }
         JmcReentrantLock mine = new JmcReentrantLock(new Object());
         mine.lock();
         waiting.addLast(mine);
-        lock.unlock();
-        JmcObject.waitOn(mine, 0);
-        mine.unlock();
-        lock.lock();
+        for (int i = 0; i < holds; i++) {
+            lock.release();
+        }
+        try {
+            JmcObject.waitOn(mine);
+            mine.unlock();
+        } finally {
+            // Also if the wait ends by an exception: in Java the thread holds the lock then too.
+            for (int i = 0; i < holds; i++) {
+                lock.acquire();
+            }
+        }
     }
 
     @Override
@@ -133,7 +140,7 @@ final class JmcCondition implements Condition {
     }
 
     private void checkHeld() {
-        if (lock.holdsOfCaller() == 0) {
+        if (!lock.isHeldByCaller()) {
             throw new IllegalMonitorStateException();
         }
     }
