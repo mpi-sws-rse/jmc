@@ -34,6 +34,7 @@ public final class LifecycleChildMain {
                 LifecycleObs.obs(LifecycleObs.BAD + "debug-log-is-off");
             }
         }
+        LeftoverBeforeReset.prepare();
         long start = System.nanoTime();
         LifecycleCase.Result r;
         try {

@@ -40,6 +40,7 @@ import org.mpi_sws.jmc.runtime.scheduling.PrimitiveValue;
 import org.mpi_sws.jmc.runtime.scheduling.Scheduler;
 import org.mpi_sws.jmc.runtime.scheduling.SchedulingChoice;
 import org.mpi_sws.jmc.strategies.SchedulingStrategy;
+import org.mpi_sws.jmc.strategies.mp.ApiCallers;
 import org.mpi_sws.jmc.strategies.mp.AssertionSummariser;
 import org.mpi_sws.jmc.strategies.mp.CallMarks;
 import org.mpi_sws.jmc.strategies.mp.DeclaredState;
@@ -79,6 +80,14 @@ import java.util.function.BiFunction;
  * totalMillis} nothing is promised about the length of a run that makes progress. The caller interrupts nobody.
  *
  * <p>A cleanup of the program ({@code finally}) that does not end makes the run inconclusive.
+ *
+ * <p><b>Plain threads.</b> The program must not create a {@code java.lang.Thread} of its own. One that lives when an
+ * iteration or the run has ended makes the run UNKNOWN(REFUSED). One that calls an operation of {@code api.mp} or
+ * {@code JmcAssert.check} before the verdict is decided makes it UNKNOWN(CALLER), also if the operation raises no event
+ * or fails, or UNKNOWN(LATE_CALLBACK) if the reset comes during the call. Not seen: a thread that ends earlier without
+ * such a call, the calls that {@link RunControl#refusePlainThreads} names, and what {@link PlainThreads} names; for
+ * them, and for UNSAFE, assumption (B) is needed. A call after the verdict was given changes nothing; nor does
+ * one that begins before it and comes to its latch only after it.
  *
  * <p><b>The agent, and assumption (B)</b> of {@link #ASSUMPTIONS}. Without the JMC agent, calls to unmodelled {@code
  * java.util.concurrent} classes run uncontrolled, and a SAFE verdict does not cover them. With the agent ({@code
@@ -126,7 +135,8 @@ public final class CutoffRun {
             + " then. Guard reevaluation detects some violations only: passing the checks does not establish"
             + " purity or stable captures.\n"
             + "(B) The program is in the supported fragment and uses JMC only through the public operations of"
-            + " api.mp, without MpThread and MpHarnessAccess, and JmcAssert.check(boolean[, String]).\n"
+            + " api.mp, without MpThread and MpHarnessAccess, and JmcAssert.check(boolean[, String]). It creates no"
+            + " java.lang.Thread of its own, also not through a pool or a parallel stream.\n"
             + "(R) The program does not swallow or replace a VirtualMachineError, an asynchronous exception, or a"
             + " LinkageError that concerns a class of JMC. A LinkageError that ends a process makes the run"
             + " UNKNOWN.\n"
@@ -343,6 +353,8 @@ public final class CutoffRun {
         // With it, the threads it makes: a thread of the program that never ends does not keep the JVM alive.
         thread.setDaemon(true);
         long start = System.nanoTime();
+        control.watchPlainThreads(thread);
+        ApiCallers.watch(control);
         control.phase(RunControl.PhaseKind.SETUP);
         thread.start();
         return result.apply(control, supervise(control, options, check, thread, start));
@@ -464,7 +476,7 @@ public final class CutoffRun {
                     ThreadExit.class, LeftoverThreadExit.class, DeclaredState.class, AssertionSummariser.class,
                     Mutex.class, Notify.class, AtomicInteger.class, AtomicReference.class,
                     org.mpi_sws.jmc.api.mp.sync.AtomicBoolean.class, CallMarks.class,
-                    TrustedFailures.class, RunControl.class, Verdict.class, FailureRecord.class,
+                    ApiCallers.class, TrustedFailures.class, RunControl.class, Verdict.class, FailureRecord.class,
                     DeclarationCheck.class, SegmentTable.class)) {
                 initialise(c);
             }
@@ -548,6 +560,7 @@ public final class CutoffRun {
             if (!ended) {
                 control.latch(Verdict.unknown(Verdict.Reason.CLEANUP, "a thread did not end after the check"));
             }
+            control.refusePlainThreads();
         }
         Certificate certificate = control.certificate(done && thrown == null, ended);
         control.latch(decide(certificate, thrown));

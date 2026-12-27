@@ -72,6 +72,15 @@ public interface TrustedFailures extends CheckpointAware {
     boolean iterationEnded(long iteration);
 
     /**
+     * The calling thread begins an operation of {@code api.mp} or a {@code JmcAssert.check}; it may be one that raises
+     * no event. The run cannot end with a conclusive verdict if that thread is neither a process nor main in the
+     * initialiser, unless one was reached before. Returns normally in every case, and does nothing for a call in a
+     * computation that the strategy makes with code of the program: such a call is refused, or allowed, elsewhere.
+     * Does nothing by default.
+     */
+    default void noteCaller() {}
+
+    /**
      * Records a fault: the run cannot end with a conclusive verdict, unless one was reached before.
      *
      * @param fault the fault

@@ -1,0 +1,308 @@
+package org.mpi_sws.jmc.strategies.must;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import org.junit.jupiter.api.Test;
+import org.mpi_sws.jmc.api.mp.MpProcess;
+import org.mpi_sws.jmc.api.mp.Nondet;
+import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
+import org.mpi_sws.jmc.runtime.Generation;
+import org.mpi_sws.jmc.runtime.HaltCheckerException;
+import org.mpi_sws.jmc.runtime.JmcRuntime;
+import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
+
+import java.io.IOException;
+import java.lang.ref.Cleaner;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
+import java.util.stream.IntStream;
+
+/**
+ * Plain threads ({@code java.lang.Thread}) of a program in a cutoff run ({@link PlainThreads}): the run is refused if
+ * one lives at the end of an iteration or of the run, or calls JMC before the verdict is decided. Each case runs in a
+ * JVM of its own.
+ */
+class PlainThreadTest {
+
+    private static final String RESULT = "PLAIN ";
+    /** How often a case that depends on the schedule runs. */
+    private static final int RUNS = Integer.getInteger("jmc.test.plainThreadRuns", 5);
+
+    private static String run(String name) throws Exception {
+        return run(Child.class, RESULT, name);
+    }
+
+    /** Runs the main class in a JVM of its own, and gives its line that begins with {@code result}. */
+    static String run(Class<?> main, String result, String name) throws Exception {
+        Process p = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(), "-ea",
+                "-cp", System.getProperty("java.class.path"), main.getName(), name)
+                .redirectErrorStream(true).start();
+        try {
+            p.getOutputStream().close();
+            CompletableFuture<byte[]> read = new CompletableFuture<>();
+            Thread reader = new Thread(() -> {
+                try {
+                    read.complete(p.getInputStream().readAllBytes());
+                } catch (IOException e) {
+                    read.completeExceptionally(e);
+                }
+            }, "child-output");
+            reader.setDaemon(true);
+            reader.start();
+            assertTrue(p.waitFor(60, TimeUnit.SECONDS), name + ": the child does not end");
+            String out = new String(read.get(10, TimeUnit.SECONDS), StandardCharsets.UTF_8);
+            String line = out.lines().filter(l -> l.startsWith(result)).findFirst().orElse("no result\n" + out);
+            System.out.println(name + ": " + line);
+            return line;
+        } finally {
+            p.destroyForcibly();
+        }
+    }
+
+    private static void expect(String name, String result) throws Exception {
+        assertEquals(RESULT + result, run(name), name);
+    }
+
+    static final class Child {
+
+        /** What a thread found after the verdict; {@code null} for none. */
+        private static volatile CompletableFuture<String> afterwards;
+
+        public static void main(String[] args) {
+            String out;
+            try {
+                CutoffRun.Options options =
+                        CutoffRun.Options.defaults().withReportPath("build/test-results/cutoff-plain-threads");
+                if (args[0].equals("declarationCheck")) {
+                    DeclarationCheck c = CutoffRun.checkDeclarations(silent(), options, 2);
+                    out = c.outcome() + " " + c.stop().reason() + " " + c.stop().detail();
+                } else {
+                    Verdict v = switch (args[0]) {
+                        case "engineThread" -> engineThread(options, true);
+                        case "engineThreadNotNamed" -> engineThread(options, false);
+                        default -> CutoffRun.run(program(args[0]), options).verdict();
+                    };
+                    verdictGiven.countDown();
+                    out = v.kind() + (v.reason() == null ? "" : " " + v.reason() + " " + v.detail())
+                            + (afterwards == null ? "" : ", then " + afterwards.get(10, TimeUnit.SECONDS));
+                }
+            } catch (Throwable t) {
+                out = "threw " + t;
+            }
+            System.out.println("\n" + RESULT + out);
+            System.out.flush();
+            Runtime.getRuntime().halt(0);
+        }
+
+        private static final CountDownLatch verdictGiven = new CountDownLatch(1);
+
+        /** The engine of the cutoff mode, with a thread of its own, as a solver has one. */
+        private static Verdict engineThread(CutoffRun.Options options, boolean named) {
+            return CutoffRun.run(oneChoice(() -> { }), options, control -> new MustStrategy(control) {
+                private boolean made;
+
+                @Override
+                public void initIteration(int number, JmcModelCheckerReport report) throws HaltCheckerException {
+                    if (!made) {
+                        made = true;
+                        Thread t = new Thread(PlainThreadTest::sleepForEver, "engine");
+                        t.setDaemon(true);
+                        if (named) {
+                            control.threadOfTheTool(t);
+                        }
+                        t.start();
+                    }
+                    super.initIteration(number, report);
+                }
+            }).verdict();
+        }
+
+        private static Runnable program(String name) {
+            // These two threads live before the run.
+            ExecutorService pool = Executors.newFixedThreadPool(2, r -> {
+                Thread t = new Thread(r, "pool");
+                t.setDaemon(true);
+                return t;
+            });
+            for (int i = 0; i < 2; i++) {
+                pool.execute(() -> { });
+            }
+            return switch (name) {
+                case "ordinary" -> oneChoice(() -> { });
+                case "cleaner" -> oneChoice(Cleaner::create);
+                case "silent" -> silent();
+                case "silentOfTheInitialiser" -> () -> {
+                    start(PlainThreadTest::sleepForEver);
+                    oneChoice(() -> { }).run();
+                };
+                case "parallelStream" -> oneChoice(() -> IntStream.range(0, 1_000).parallel().forEach(i -> {
+                    try {
+                        Thread.sleep(0, 1_000);
+                    } catch (InterruptedException e) {
+                        throw new IllegalStateException(e);
+                    }
+                }));
+                case "endsEarly" -> oneChoice(() -> {
+                    try {
+                        start(() -> { }).join();
+                    } catch (InterruptedException e) {
+                        throw new IllegalStateException(e);
+                    }
+                });
+                case "call/1", "event/1", "call/2", "event/2" -> {
+                    // No choice: the thread calls after the last iteration.
+                    int moves = name.charAt(name.length() - 1) - '0';
+                    yield () -> MpProcess.create("p").start(() -> {
+                        long from = Generation.current();
+                        start(() -> {
+                            spinUntil(() -> Generation.current() >= from + moves);
+                            attempt(name.startsWith("call"));
+                        });
+                    });
+                }
+                case "event/closed" -> () -> MpProcess.create("p").start(() -> start(() -> {
+                    RunControl control = (RunControl) JmcRuntime.strategy();
+                    spinUntil(() -> !control.active());
+                    attempt(false);
+                }));
+                case "poolCallsInTheRun" -> oneChoice(() -> {
+                    try {
+                        pool.submit(() -> attempt(false)).get();
+                    } catch (Exception e) {
+                        throw new IllegalStateException(e);
+                    }
+                });
+                case "poolCallsAfterTheVerdict" -> {
+                    afterwards = new CompletableFuture<>();
+                    pool.execute(() -> {
+                        try {
+                            verdictGiven.await();
+                        } catch (InterruptedException e) {
+                            return;
+                        }
+                        afterwards.complete(attempt(false));
+                    });
+                    yield oneChoice(() -> { });
+                }
+                default -> throw new IllegalArgumentException(name);
+            };
+        }
+
+        private static Runnable silent() {
+            return oneChoice(() -> start(PlainThreadTest::sleepForEver));
+        }
+
+        private static Runnable oneChoice(Runnable before) {
+            return () -> MpProcess.create("p").start(() -> {
+                before.run();
+                Nondet.chooseIndex(2);
+            });
+        }
+    }
+
+    private static Thread start(Runnable code) {
+        Thread t = new Thread(code, "plain");
+        t.setDaemon(true);
+        t.start();
+        return t;
+    }
+
+    private static void sleepForEver() {
+        try {
+            Thread.sleep(Long.MAX_VALUE);
+        } catch (InterruptedException e) {
+            // the end
+        }
+    }
+
+    private static void spinUntil(BooleanSupplier condition) {
+        long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (!condition.getAsBoolean() && System.nanoTime() < end) {
+            Thread.onSpinWait();
+        }
+    }
+
+    /** A call of the API, or an event given to the runtime directly; the text of what it threw. */
+    private static String attempt(boolean api) {
+        try {
+            if (api) {
+                Nondet.chooseIndex(2);
+            } else {
+                JmcRuntime.updateEvent(new JmcRuntimeEvent.Builder().type(JmcRuntimeEvent.Type.ND_EVENT).taskId(2L)
+                        .param("optionCount", 2).build());
+            }
+            return "returned";
+        } catch (Throwable t) {
+            return t.getMessage();
+        }
+    }
+
+    /** Threads that lived before the run, those of the JVM, and one that the engine names. */
+    @Test
+    void otherThreads_areNotRefused() throws Exception {
+        expect("ordinary", "SAFE");
+        expect("cleaner", "SAFE");
+        expect("engineThread", "SAFE");
+    }
+
+    /** The control of the case above: without the name the engine's thread is found. */
+    @Test
+    void threadOfTheEngine_mustBeNamed() throws Exception {
+        expect("engineThreadNotNamed", "UNKNOWN REFUSED a plain thread of the program: engine");
+    }
+
+    @Test
+    void silentThread_isRefused() throws Exception {
+        expect("silent", "UNKNOWN REFUSED a plain thread of the program: plain");
+        expect("silentOfTheInitialiser", "UNKNOWN REFUSED a plain thread of the program: plain");
+        expect("declarationCheck", "INCOMPLETE REFUSED a plain thread of the program: plain");
+    }
+
+    @Test
+    void parallelStream_isRefused() throws Exception {
+        String line = run("parallelStream");
+        assertTrue(line.startsWith(RESULT + "UNKNOWN REFUSED a plain thread of the program: ForkJoinPool"), line);
+    }
+
+    /**
+     * The thread calls JMC after the last iteration: while the run is still open, after the tear-down began, and when
+     * the gate has closed. Which of the three reasons is given depends on the schedule; the verdict does not.
+     */
+    @Test
+    void callAfterTheLastIteration_isNeverSafe() throws Exception {
+        for (int i = 0; i < RUNS; i++) {
+            for (String name : new String[] {"call/1", "event/1", "call/2", "event/2", "event/closed"}) {
+                String line = run(name);
+                assertTrue(line.startsWith(RESULT + "UNKNOWN CALLER ")
+                        // the thread was inside the strategy at the reset
+                        || line.equals(RESULT + "UNKNOWN LATE_CALLBACK at the reset")
+                        || line.equals(RESULT + "UNKNOWN REFUSED a plain thread of the program: plain"), line);
+            }
+        }
+    }
+
+    /** A call in the run by a thread that lived before it. */
+    @Test
+    void callByAnOlderThread_isRefused() throws Exception {
+        expect("poolCallsInTheRun", "UNKNOWN CALLER ND_EVENT of task 2");
+    }
+
+    /** Known limit: a thread that starts and ends within an iteration and does not call JMC is not seen. */
+    @Test
+    void knownLimit_threadThatEndsEarly_isNotSeen() throws Exception {
+        expect("endsEarly", "SAFE");
+    }
+
+    /** Known limit: the verdict is given; the call fails and changes nothing. The thread lived before the run. */
+    @Test
+    void knownLimit_callAfterTheVerdict() throws Exception {
+        expect("poolCallsAfterTheVerdict", "SAFE, then the cutoff run is over");
+    }
+}

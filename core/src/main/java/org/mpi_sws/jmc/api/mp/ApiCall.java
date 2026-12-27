@@ -3,6 +3,7 @@ package org.mpi_sws.jmc.api.mp;
 import org.mpi_sws.jmc.runtime.HaltExecutionException;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
+import org.mpi_sws.jmc.strategies.mp.ApiCallers;
 import org.mpi_sws.jmc.strategies.mp.CallMarks;
 import org.mpi_sws.jmc.strategies.mp.CheckpointAware;
 import org.mpi_sws.jmc.strategies.mp.TrustedFailures;
@@ -26,6 +27,8 @@ import org.mpi_sws.jmc.strategies.mp.TrustedFailures;
  *       {@code Handle.await}; {@code checkpoint} did so before), in {@code runMain}, at each event, at the creation
  *       of a process, in the public constructors and methods of {@code MpThread} that only JMC may use, before the
  *       harness, and in the symbolic {@code JmcAssert.check}.
+ *   <li>{@link ApiCallers#note} reads one more field at the begin of each operation, and of {@code
+ *       JmcAssert.check(boolean)}.
  *   <li>A process object has a few more fields. No additional object is allocated for an operation or a process. Once
  *       in a JVM, this class and those it refers to are initialised, and {@code MpThread} makes one static field
  *       updater.
@@ -46,7 +49,12 @@ final class ApiCall {
      *     does not judge failures
      */
     static CallMarks enter(String operation) {
-        return JmcRuntime.strategy() instanceof TrustedFailures ? MpThread.enterCall(operation) : null;
+        if (JmcRuntime.strategy() instanceof TrustedFailures) {
+            return MpThread.enterCall(operation);
+        }
+        // A cutoff run may have begun and not yet have installed its strategy.
+        ApiCallers.note();
+        return null;
     }
 
     /** As {@link #enter}, for {@code checkpoint}, which asks every strategy that uses checkpoints for a refusal. */

@@ -11,6 +11,10 @@ import org.mpi_sws.jmc.runtime.Generation;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
 
+import java.util.Map;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.LinkedBlockingQueue;
+
 /**
  * Orders the threads so that process 2 finds itself left over after the end of its iteration was decided and before
  * the strategy's reset. It uses log statements of the runtime as {@link LifecycleOrder} does, and depends on two texts
@@ -55,10 +59,35 @@ final class LeftoverBeforeReset extends AbstractFilter {
         private static final long serialVersionUID = 1L;
     }
 
+    /** The code for the two helper threads. */
+    private static final Map<String, BlockingQueue<Runnable>> WORK =
+            Map.of("delivery", new LinkedBlockingQueue<>(), "waker", new LinkedBlockingQueue<>());
+
+    /**
+     * Starts the helper threads; to be called before the run, if the JVM is that of this case. A thread that began
+     * during the run would count as a plain thread of the program, and the run would be refused.
+     */
+    static void prepare() {
+        if (Long.getLong(WAIT, 0) != WAIT_MS) {
+            return;
+        }
+        WORK.forEach((name, work) -> {
+            Thread t = new Thread(() -> {
+                try {
+                    while (true) {
+                        work.take().run();
+                    }
+                } catch (InterruptedException e) {
+                    // the end
+                }
+            }, name);
+            t.setDaemon(true);
+            t.start();
+        });
+    }
+
     private static void daemon(String name, Runnable code) {
-        Thread t = new Thread(code, name);
-        t.setDaemon(true);
-        t.start();
+        WORK.get(name).add(code);
     }
 
     private void deliver() {

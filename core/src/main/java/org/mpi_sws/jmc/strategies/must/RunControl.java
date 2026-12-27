@@ -93,6 +93,8 @@ final class RunControl implements SchedulingStrategy, TrustedFailures {
     /** Set on the check thread when the checker makes its strategy. */
     private volatile SchedulingStrategy engine;
     private volatile Thread checkThread;
+    /** Finds plain threads of the program; {@code null} if this control is driven without a {@link CutoffRun}. */
+    private volatile PlainThreads plainThreads;
 
     /** How often the calling thread is inside an evaluation of program code. */
     private final ThreadLocal<int[]> evaluating = ThreadLocal.withInitial(() -> new int[1]);
@@ -509,6 +511,17 @@ final class RunControl implements SchedulingStrategy, TrustedFailures {
         return true;
     }
 
+    /**
+     * Latches CALLER for a plain thread of the program, with the gate open or closed. The checks come from the thread
+     * itself: not from the runtime's current task, which may be another one or none.
+     */
+    @Override
+    public void noteCaller() {
+        if (!latched() && evaluating.get()[0] == 0 && MpHarnessAccess.current() == null && mainMarks() == null) {
+            latch(Verdict.Reason.CALLER, "a call of JMC by a thread that is no process");
+        }
+    }
+
     @Override
     public long iteration() {
         return iteration;
@@ -645,6 +658,58 @@ final class RunControl implements SchedulingStrategy, TrustedFailures {
         }
         if (!drain(System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(options.drainMillis()))) {
             latch(Verdict.Reason.CLEANUP, "a process did not end after its iteration");
+        }
+        PlainThreads census = plainThreads;
+        if (census != null && !latched()) {
+            refusePlainThread(census.findByIds());
+        }
+    }
+
+    /** Begins to look for plain threads; to be called before the check thread is started. */
+    void watchPlainThreads(Thread check) {
+        PlainThreads census = new PlainThreads();
+        census.ofTheTool(check);
+        plainThreads = census;
+    }
+
+    /**
+     * An engine names here each thread that it makes, before it starts it. Otherwise the thread counts as a plain
+     * thread of the program, and the run is refused.
+     */
+    void threadOfTheTool(Thread t) {
+        PlainThreads census = plainThreads;
+        if (census != null) {
+            census.ofTheTool(t);
+        }
+    }
+
+    /**
+     * Refuses a run in which a plain thread of the program lives; to be called by the caller of the run when the gate
+     * is closed and the threads of the check and of the processes have ended, and before the verdict is decided.
+     *
+     * <p>It finds threads that call nothing. A call needs no comparison: an operation of {@code api.mp} or {@code
+     * JmcAssert.check} latches CALLER itself, before it does anything ({@link #noteCaller}), and so does an event
+     * ({@link #updateEvent}; LATE_CALLBACK if the reset comes first). So no such call is lost that comes to its latch
+     * before the verdict is given, whatever the schedule. A thread that a plain thread starts during the comparison,
+     * and that is not found by it, can live on; its calls latch as well.
+     *
+     * <p>Limit: a call that begins before the verdict and comes to its latch after it changes nothing, so the run can
+     * be SAFE. Only a thread that lived before the run, or that began during the comparison, can make such a call.
+     *
+     * <p>Lost are calls outside (B) that reach neither method: those of {@code JmcRuntime} without an event ({@code
+     * terminate}, {@code pause}, {@code yield}, {@code join}, {@code addNewTask}), of which some change nothing that
+     * the run sees, and operations of the API for shared memory that fail before their event because the runtime has no
+     * current task. So are the constructors and accessors of values, such as {@code Tid} and messages, a call of
+     * {@code api.mp.sync} that fails on a {@code null} argument, and the forms of {@code recv} and {@code tryRecv} that
+     * take a message class and no guard, if that class is {@code null}.
+     */
+    void refusePlainThreads() {
+        refusePlainThread(plainThreads.find());
+    }
+
+    private void refusePlainThread(Thread t) {
+        if (t != null) {
+            latch(Verdict.Reason.REFUSED, "a plain thread of the program: " + t.getName());
         }
     }
 
@@ -804,6 +869,10 @@ final class RunControl implements SchedulingStrategy, TrustedFailures {
             noted.add(new Noted(caller.iteration(), caller.taskId(), Thread.currentThread()));
         }
         if (!gate.enter()) {
+            if (caller == null) {
+                // The verdict may not be decided yet; no process and no thread of the check can come here then.
+                latch(Verdict.Reason.CALLER, event.getType() + " by a plain thread after the end");
+            }
             throw HaltExecutionException.error("the cutoff run is over");
         }
         boolean mustThrow;

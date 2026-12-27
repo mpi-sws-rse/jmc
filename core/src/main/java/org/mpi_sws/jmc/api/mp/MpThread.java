@@ -964,7 +964,10 @@ public final class MpThread extends Thread {
     static CallMarks mark(TrustedFailures strategy) {
         MpThread t = CURRENT.get();
         CallMarks marks = t != null ? t.marks : strategy.mainMarks();
-        if (marks != null) {
+        if (marks == null) {
+            // Here and not only at the event: a call may fail before it, for example because there is no current task.
+            strategy.noteCaller();
+        } else {
             marks.begin();
             if (t == null && marks.hasFailed()) {
                 strategy.toolFault(TrustedFailures.Fault.FAILED_CALL);

@@ -7,6 +7,7 @@ import org.mpi_sws.jmc.runtime.HaltExecutionException;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
 import org.mpi_sws.jmc.runtime.scheduling.MpFaultValue;
+import org.mpi_sws.jmc.strategies.mp.ApiCallers;
 import org.mpi_sws.jmc.strategies.mp.CallMarks;
 import org.mpi_sws.jmc.strategies.mp.CheckpointAware;
 import org.mpi_sws.jmc.strategies.mp.DeclaredState;
@@ -63,6 +64,7 @@ public final class MpProcess {
      * @throws HaltExecutionException if the strategy delivers a fault detected on another task
      */
     public static void runMain(Runnable body) {
+        ApiCallers.note();
         MpThread.refuseDirect();
         if (MpThread.current() != null) {
             // Main only: a process thread never runs a program's main body.
@@ -152,6 +154,7 @@ public final class MpProcess {
      * @throws HaltExecutionException if the strategy delivers a fault detected on another task
      */
     public static void assume(boolean cond) {
+        ApiCallers.note();
         if (cond) {
             return;
         }
@@ -203,6 +206,7 @@ public final class MpProcess {
      *     is computed
      */
     public static void checkpoint(Object state) {
+        ApiCallers.note();
         if (!(JmcRuntime.strategy() instanceof CheckpointAware c) || !c.usesCheckpoints()) {
             return;
         }
@@ -228,6 +232,7 @@ public final class MpProcess {
      * @return the current task's id
      */
     public static Tid self() {
+        ApiCallers.note();
         if (JmcRuntime.strategy() instanceof TrustedFailures s) {
             return trustedSelf(s);
         }
@@ -379,6 +384,7 @@ public final class MpProcess {
          * @return the id
          */
         public Tid tid() {
+            ApiCallers.note();
             return tid;
         }
 

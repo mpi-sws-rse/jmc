@@ -4,6 +4,7 @@ import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
 import org.mpi_sws.jmc.runtime.JmcUnsupportedEventException;
 import org.mpi_sws.jmc.runtime.scheduling.PrimitiveValue;
+import org.mpi_sws.jmc.strategies.mp.ApiCallers;
 import org.mpi_sws.jmc.strategies.mp.CallMarks;
 
 import java.util.List;
@@ -37,6 +38,7 @@ public final class Nondet {
      * @return the chosen option
      */
     public static <T> T choose(List<T> options) {
+        ApiCallers.note();
         Objects.requireNonNull(options, "options");
         if (options.isEmpty()) {
             throw new IllegalArgumentException("nondet() over an empty set of options");
@@ -60,6 +62,7 @@ public final class Nondet {
      * @return the chosen index
      */
     public static int chooseIndex(int bound) {
+        ApiCallers.note();
         if (bound < 1) {
             throw new IllegalArgumentException("bound must be >= 1, was " + bound);
         }

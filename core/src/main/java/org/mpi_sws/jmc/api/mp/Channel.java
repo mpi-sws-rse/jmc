@@ -11,6 +11,7 @@ import org.mpi_sws.jmc.runtime.JmcUnsupportedEventException;
 import org.mpi_sws.jmc.runtime.scheduling.MpDeliveryValue;
 import org.mpi_sws.jmc.runtime.scheduling.MpDeliveryValueAdapter;
 import org.mpi_sws.jmc.runtime.scheduling.MpFaultValue;
+import org.mpi_sws.jmc.strategies.mp.ApiCallers;
 import org.mpi_sws.jmc.strategies.mp.CallMarks;
 
 import java.util.Objects;
@@ -93,6 +94,7 @@ public final class Channel {
      * @param value the message (an immutable value; see {@link MpMessage})
      */
     public static void send(CommunicationModel model, Visibility visibility, Tid dst, MpMessage value) {
+        ApiCallers.note();
         Objects.requireNonNull(visibility, "visibility");
         send(model, annotation(visibility), dst, value);
     }
@@ -159,6 +161,7 @@ public final class Channel {
      * @return the message read
      */
     public static MpMessage recv(CommunicationModel model, Visibility visibility, Predicate<MpMessage> guard) {
+        ApiCallers.note();
         Objects.requireNonNull(visibility, "visibility");
         return recv(model, annotation(visibility), guard);
     }
@@ -274,6 +277,7 @@ public final class Channel {
      */
     public static Optional<MpMessage> tryRecv(
             CommunicationModel model, Visibility visibility, Predicate<MpMessage> guard) {
+        ApiCallers.note();
         Objects.requireNonNull(visibility, "visibility");
         return tryRecv(model, annotation(visibility), guard);
     }
