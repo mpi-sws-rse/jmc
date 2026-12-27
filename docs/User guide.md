@@ -99,6 +99,18 @@ the execution ends when none can go on.
 The strategies `random` and `pct` end an execution with main. What the other threads would do after
 that, a failure included, is not seen: let main join its threads.
 
+## Instrumented code outside a check
+
+A test can call instrumented code before a check, between two checks and after the last one, for example to prepare the
+input. That code runs as plain Java: its steps are no part of any execution, and no strategy chooses anything in it.
+`Random` gives random numbers there. Locks and `synchronized` exclude the threads of the test from each other.
+
+Starting an instrumented thread, giving a task to a thread pool, `Object.wait`, `join` and `tryLock` with a time limit
+need the scheduler. Outside a check they throw `JmcUnsupportedFeatureException` ("not supported outside a check").
+
+The atomic classes that JMC replaces are not atomic between threads of the machine. Use them outside a check from one
+thread only.
+
 ## Visualizing the execution graphs
 
 With the `trust` strategy and `debug = true`, JMC records the execution graphs in the report directory
