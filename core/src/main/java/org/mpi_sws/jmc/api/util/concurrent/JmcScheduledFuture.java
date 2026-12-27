@@ -234,7 +234,7 @@ public class JmcScheduledFuture<T> implements RunnableScheduledFuture<T> {
      * @throws InterruptedException if interrupted
      */
     final void awaitEnd() throws InterruptedException {
-        thread.joinTaskForTermination();
+        thread.joinTask(0L, JmcThread.LIMITED);
         waitedBy.add(JmcRuntime.currentTask());
     }
 
@@ -247,7 +247,7 @@ public class JmcScheduledFuture<T> implements RunnableScheduledFuture<T> {
      */
     private void awaitResult(long millis) throws InterruptedException {
         if (!calledByProgram) {
-            thread.joinTask(millis);
+            thread.joinTask(millis, null);
             waitedBy.add(JmcRuntime.currentTask());
         }
         while (removed && !future.isDone()) {
@@ -310,6 +310,7 @@ public class JmcScheduledFuture<T> implements RunnableScheduledFuture<T> {
         if (isDone()) {
             return false;
         }
+        JmcRuntime.noteMissingWakeUp("java.util.concurrent.Future.cancel");
         cancelled = true;
         future.cancel(mayInterruptIfRunning);
         return true;

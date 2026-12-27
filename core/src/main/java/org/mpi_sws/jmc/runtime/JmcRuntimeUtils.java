@@ -588,16 +588,13 @@ public class JmcRuntimeUtils {
     // of `JmcSyncLockStore`.
 
     // For synchronized methods,
-    // 1. In the constructor of the class or the static initializer
-    //      `registerSyncLock` is called
-    // 2. Then each method start is replaced with a
+    // 1. Each method start is replaced with a
     //      `try {lock() ... } finally {unlock()}
-    // 3. The lock is done using `syncMethodLock`
-    // 4. The unlock is done using `synchMethodUnlock`
-    // 5. The difference between a static sync method and an
-    //      instance sync method is in the parameters passed.
-    //      The object instance for the former and the classname
-    //      as string for the latter
+    // 2. The lock is done using `syncMethodLock`
+    // 3. The unlock is done using `syncMethodUnLock`
+    // 4. An instance method passes the object, a static one the
+    //      Class object, as a block `synchronized (C.class)` does.
+    // The lock of a monitor is made when it is first used.
 
     // For synchronized blocks
     // 1. The block is seen in the bytecode as a try catch with
@@ -607,19 +604,19 @@ public class JmcRuntimeUtils {
     /**
      * Locks the corresponding lock of the given instance.
      *
-     * <p>This method acquires a lock on the instance's hash code.
+     * <p>This method acquires a lock on the monitor of the instance.
      *
      * @param instance the instance to lock
      */
     public static void syncMethodLock(Object instance) {
         Generation.exitIfLeftover();
-        syncMethodLocksStore.getLock(handleHashCode(instance)).lock();
+        syncMethodLocksStore.getWithRegister(instance).lock();
     }
 
     /**
      * Unlocks the corresponding lock of the given instance.
      *
-     * <p>This method releases a lock on the instance's hash code.
+     * <p>This method releases a lock on the monitor of the instance.
      *
      * @param instance the instance to unlock
      */
@@ -627,73 +624,40 @@ public class JmcRuntimeUtils {
         if (Generation.isLeftover()) {
             return;
         }
-        syncMethodLocksStore.getLock(handleHashCode(instance)).unlock();
-    }
-
-    /**
-     * Locks the corresponding lock of the given class's static synchronized method.
-     *
-     * <p>This method acquires a lock on the class name's hash code.
-     *
-     * @param className the class name to lock
-     */
-    public static void syncMethodLock(String className) {
-        Generation.exitIfLeftover();
-        syncMethodLocksStore.getLock(handleHashCode(className)).lock();
-    }
-
-    /**
-     * Unlocks the corresponding lock of the given class's static synchronized method.
-     *
-     * <p>This method releases a lock on the class name's hash code.
-     *
-     * @param className the class name to unlock
-     */
-    public static void syncMethodUnLock(String className) {
-        if (Generation.isLeftover()) {
-            return;
-        }
-        syncMethodLocksStore.getLock(handleHashCode(className)).unlock();
-    }
-
-    /**
-     * Registers a synchronization lock for the given instance.
-     *
-     * <p>This method registers a lock based on the instance's hash code.
-     *
-     * @param instance the instance to register a lock for
-     */
-    public static void registerSyncLock(Object instance) {
-        syncMethodLocksStore.registerLock(handleHashCode(instance));
-    }
-
-    /**
-     * Registers a synchronization lock for the given class name.
-     *
-     * <p>This method registers a lock based on the class name's hash code.
-     *
-     * @param className the class name to register a lock for
-     */
-    public static void registerSyncLock(String className) {
-        syncMethodLocksStore.registerLock(handleHashCode(className));
+        leaveMonitor(instance);
     }
 
     /**
      * Locks the block for the given instance.
      *
-     * <p>This method acquires a lock on the instance's hash code for synchronized blocks.
+     * <p>This method acquires a lock on the monitor of the instance for synchronized blocks.
      *
      * @param instance the instance to lock
      */
     public static void syncBlockLock(Object instance) {
         Generation.exitIfLeftover();
-        syncMethodLocksStore.getWithRegister(handleHashCode(instance)).lock();
+        if (instance == null) {
+            JmcRuntime.countStep();
+            throw new NullPointerException();
+        }
+        syncMethodLocksStore.getWithRegister(instance).lock();
+    }
+
+    /**
+     * Leaves a monitor. A thread that does not hold it gets here only while it is stopped, for
+     * example in a wait that has given the monitor up, and must not free it for another one.
+     */
+    private static void leaveMonitor(Object instance) {
+        JmcReentrantLock lock = syncMethodLocksStore.getWithRegister(instance);
+        if (lock.isHeldByCaller()) {
+            lock.unlock();
+        }
     }
 
     /**
      * Unlocks the block for the given instance.
      *
-     * <p>This method releases a lock on the instance's hash code for synchronized blocks.
+     * <p>This method releases a lock on the monitor of the instance for synchronized blocks.
      *
      * @param instance the instance to unlock
      */
@@ -701,13 +665,13 @@ public class JmcRuntimeUtils {
         if (Generation.isLeftover()) {
             return;
         }
-        syncMethodLocksStore.getWithRegister(handleHashCode(instance)).unlock();
+        leaveMonitor(instance);
     }
 
     /**
      * Retrieves the synchronization lock for the given instance.
      *
-     * <p>This method returns the lock associated with the instance's hash code, null if none
+     * <p>This method returns the lock of the instance's monitor, null if none
      * exists.
      *
      * @param instance the instance to get the lock for
@@ -715,7 +679,7 @@ public class JmcRuntimeUtils {
      */
     public static JmcReentrantLock getSyncLock(Object instance) {
         Generation.exitIfLeftover();
-        return syncMethodLocksStore.getLock(handleHashCode(instance));
+        return syncMethodLocksStore.getLock(instance);
     }
 
     /**
@@ -734,7 +698,7 @@ public class JmcRuntimeUtils {
      * @return the number of locks in the store
      */
     static int syncLockStoreSizeForTest() {
-        return syncMethodLocksStore.lockMap.size();
+        return syncMethodLocksStore.locks.size();
     }
 
     /**
@@ -749,56 +713,51 @@ public class JmcRuntimeUtils {
     }
 
     /**
-     * Maps instance/class-name hash codes to the {@link JmcReentrantLock}s that back instrumented
-     * {@code synchronized} methods and blocks.
+     * The locks of the monitors that tasks have used in this execution.
+     *
+     * <p>An object is found by its identity, not by its {@code hashCode()}, which can be the same for
+     * two objects and can change while the monitor is held. The events of a lock carry a number for
+     * the object: its identity hash code or, if another monitor has that, the next free one.
      */
     private static class JmcSyncLocksStore {
-        /** The hash-code-to-lock map. */
-        private final Map<Integer, JmcReentrantLock> lockMap;
+        private final Map<Object, JmcReentrantLock> locks = new IdentityHashMap<>();
+        private final Set<Integer> numbers = new HashSet<>();
 
-        /** Constructs an empty lock store. */
-        public JmcSyncLocksStore() {
-            lockMap = new HashMap<>();
-        }
-
-        /** Removes all registered locks. */
+        /** Removes all locks. */
         public void clear() {
-            lockMap.clear();
+            locks.clear();
+            numbers.clear();
         }
 
         /**
-         * Returns a JmcReentrantLock for the given lockObject. If it does not exist, creates a new
-         * one and registers it.
+         * Returns the lock of a monitor. If it does not exist, it is made.
          *
          * <p>Note: the lock created does not call the initial write.
          *
-         * @param lockObject the object to lock on
-         * @return the JmcReentrantLock for the given lockObject
+         * @param object the object that has the monitor
+         * @return its lock
          */
-        public JmcReentrantLock getWithRegister(Object lockObject) {
-            if (!lockMap.containsKey(handleHashCode(lockObject))) {
-                lockMap.put(handleHashCode(lockObject), new JmcReentrantLock(lockObject));
+        public JmcReentrantLock getWithRegister(Object object) {
+            JmcReentrantLock lock = locks.get(object);
+            if (lock == null) {
+                int number = System.identityHashCode(object);
+                while (!numbers.add(number)) {
+                    number++;
+                }
+                lock = new JmcReentrantLock(number);
+                locks.put(object, lock);
             }
-            return lockMap.get(handleHashCode(lockObject));
+            return lock;
         }
 
         /**
-         * Returns the JmcReentrantLock for the given hashCode.
+         * Returns the lock of a monitor.
          *
-         * @param hashCode the hash code of the lock object
-         * @return the JmcReentrantLock for the given hashCode, or null if not found
+         * @param object the object that has the monitor
+         * @return its lock, or null if no task has used the monitor
          */
-        public JmcReentrantLock getLock(Integer hashCode) {
-            return lockMap.get(hashCode);
-        }
-
-        /**
-         * Registers a new JmcReentrantLock for the given hashCode.
-         *
-         * @param hashcode the hash code of the lock object
-         */
-        public void registerLock(int hashcode) {
-            lockMap.put(hashcode, new JmcReentrantLock());
+        public JmcReentrantLock getLock(Object object) {
+            return locks.get(object);
         }
     }
 

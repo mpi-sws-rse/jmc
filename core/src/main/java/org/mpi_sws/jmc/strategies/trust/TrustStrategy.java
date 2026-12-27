@@ -406,6 +406,11 @@ public class TrustStrategy extends TrackActiveTasksStrategy
         algoInstance.exploreLockWaiters();
     }
 
+    /** Whether this is a replay of a recorded trace, which does not track locks after the end of the trace. */
+    public boolean isReplay() {
+        return recordedTrace != null;
+    }
+
     @Override
     public boolean endedInDeadlock() {
         return deadlocked;
@@ -698,7 +703,8 @@ public class TrustStrategy extends TrackActiveTasksStrategy
         if (joinOfTheProgram) {
             joinsToCheck.put(event.getTaskId(), event.getParam("waitingTask"));
         } else if (event.getType() == JmcRuntimeEvent.Type.JOIN_REQUEST_EVENT) {
-            if (Boolean.TRUE.equals(event.getParam("awaitsTermination"))) {
+            if (event.getParam(TrackTasks.JOIN_ENDS) != null) {
+                // Trust refuses or ends at once every other wait that ends in Java by itself.
                 awaitingTermination.add(event.getTaskId());
             }
         } else if (event.getType() == JmcRuntimeEvent.Type.JOIN_COMPLETE_EVENT) {

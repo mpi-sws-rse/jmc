@@ -10,8 +10,10 @@ import org.mpi_sws.jmc.runtime.HaltTaskException;
 import org.mpi_sws.jmc.runtime.JmcRefusal;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
+import org.mpi_sws.jmc.runtime.JmcRuntimeUtils;
 import org.mpi_sws.jmc.runtime.LeftoverThreadExit;
 import org.mpi_sws.jmc.runtime.ThreadExit;
+import org.mpi_sws.jmc.strategies.tracker.TrackTasks;
 
 /**
  * This class is a wrapper around the Java Thread class - {@link java.lang.Thread}. It is used to
@@ -146,6 +148,18 @@ public class JmcThread extends Thread implements GenerationCarrier {
         } else {
             return new JmcThread(t, false);
         }
+    }
+
+    /**
+     * Interrupts the thread. An object made by {@link #currentThread()} for main or a worker of a pool
+     * does not pass the interrupt on to that thread, which is noted.
+     */
+    @Override
+    public void interrupt() {
+        if (jmcThreadId == null) {
+            JmcRuntime.noteMissingWakeUp("java.lang.Thread.interrupt() of main or of a pool's thread");
+        }
+        super.interrupt();
     }
 
     /**
@@ -538,6 +552,10 @@ public class JmcThread extends Thread implements GenerationCarrier {
         join1(0L);
     }
 
+    /** The name of a wait for a task that only its time limit ends. The other waits with one are refused. */
+    static final String LIMITED =
+            "java.util.concurrent.ExecutorService.awaitTermination that only its time limit ends";
+
     /**
      * Replacing the Thread join to intercept the join Event.
      *
@@ -546,6 +564,10 @@ public class JmcThread extends Thread implements GenerationCarrier {
      *
      * <p>A time of 0 waits without a limit, as in Java. Another time is refused in a check: JMC has no
      * execution in which it runs out.
+     *
+     * <p>Two joins are not supported. The object that {@link #currentThread()} makes for main or a
+     * worker of a pool does not know when that thread ends. And a join gives up the monitor of the
+     * joined thread in Java, which is not modelled, so the caller must not hold it.
      *
      * @param millis the maximum time to wait in milliseconds
      * @throws IllegalArgumentException if the time is negative
@@ -558,6 +580,13 @@ public class JmcThread extends Thread implements GenerationCarrier {
             throw new IllegalArgumentException("timeout value is negative");
         }
         JmcRefusal.refuseIfTimed(millis, "java.lang.Thread.join with a time limit");
+        if (jmcThreadId == null) {
+            JmcRefusal.refuse("java.lang.Thread.join() of main or of a pool's thread");
+        }
+        JmcReentrantLock monitor = JmcRuntimeUtils.getSyncLock(this);
+        if (monitor != null && monitor.isHeldByCaller()) {
+            JmcRefusal.refuse("java.lang.Thread.join() of a thread whose monitor the caller holds");
+        }
         if (getState() == State.NEW && JmcRuntime.strategy().joinReturnsBeforeStart()) {
             // Another task can start the thread before the join looks at it. A scheduling step is
             // skipped by an interrupted thread, and this join leaves the interrupt as it is.
@@ -570,7 +599,11 @@ public class JmcThread extends Thread implements GenerationCarrier {
                 return;
             }
         }
-        waitForTask(millis, true, false);
+        String ends = null;
+        if (getState() == State.NEW) {
+            ends = "java.lang.Thread.join() on a thread that is not started";
+        }
+        waitForTask(millis, true, ends);
     }
 
     /**
@@ -578,43 +611,37 @@ public class JmcThread extends Thread implements GenerationCarrier {
      * runs: their thread objects are never started.
      *
      * @param millis the timeout of the join (not modelled)
+     * @param ends why the wait would end in Java although the task has not, or {@code null}
      * @throws InterruptedException when the underlying join call fails
      */
-    final void joinTask(Long millis) throws InterruptedException {
-        waitForTask(millis, false, false);
+    final void joinTask(Long millis, String ends) throws InterruptedException {
+        waitForTask(millis, false, ends);
     }
 
     /**
-     * Waits as {@link #joinTask(Long)}, for {@code awaitTermination}. In Java the time can run out
-     * there, so the strategy is told: in a deadlock, the program would go on.
+     * The wait of {@link #join1(Long)}, a join of the program, and of {@link #joinTask}.
      *
-     * @throws InterruptedException when the underlying join call fails
+     * @param millis the limit of the join in the JDK once the task has ended
+     * @param joinOfTheProgram whether the program has called a join of this thread
+     * @param ends why the call would end in Java although this task has not, or {@code null}. JMC
+     *     waits; the event names the reason, because such a wait is no deadlock.
      */
-    final void joinTaskForTermination() throws InterruptedException {
-        waitForTask(0L, false, true);
-    }
-
-    /**
-     * The wait of the methods above.
-     *
-     * @param millis the timeout of the join (not modelled)
-     * @param joinOfTheProgram whether the program joins this thread itself
-     * @param awaitsTermination whether it is a wait of {@code awaitTermination}
-     */
-    private void waitForTask(Long millis, boolean joinOfTheProgram, boolean awaitsTermination)
+    private void waitForTask(Long millis, boolean joinOfTheProgram, String ends)
             throws InterruptedException {
         Generation.exitIfLeftover();
         requireCurrentGeneration();
         Long requestingTask = JmcRuntime.currentTask();
-        JmcRuntimeEvent requestEvent =
+        JmcRuntimeEvent.Builder request =
                 new JmcRuntimeEvent.Builder()
                         .type(JmcRuntimeEvent.Type.JOIN_REQUEST_EVENT)
                         .taskId(requestingTask)
                         .param("waitingTask", jmcThreadId)
                         .param("joinOfTheProgram", joinOfTheProgram)
-                        .param("awaitsTermination", awaitsTermination)
-                        .param("threadNotStarted", getState() == State.NEW)
-                        .build();
+                        .param("threadNotStarted", getState() == State.NEW);
+        if (ends != null) {
+            request.param(TrackTasks.JOIN_ENDS, ends);
+        }
+        JmcRuntimeEvent requestEvent = request.build();
         try {
             JmcRuntime.updateEventAndYield(requestEvent);
         } catch (HaltTaskException e) {
