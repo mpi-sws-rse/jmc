@@ -820,13 +820,13 @@ public class DeadlockEndsExecutionTest {
                 });
     }
 
-    /** In Java main is interrupted, and its wait ends by an exception. */
+    /** In Java main is interrupted, and its wait ends by an exception. The interrupt is refused. */
     @ParameterizedTest
     @ValueSource(strings = {"random", "pct", "fair-pct"})
     void aWaitOfMainAfterAnInterruptIsNoDeadlock(String strategy) {
         refused(
                 strategy,
-                "java.lang.Thread.interrupt() of main or of a pool's thread",
+                "java.lang.Thread.interrupt()",
                 () -> {
                     Thread main = Thread.currentThread();
                     Thread other = new Thread(() -> main.interrupt());
