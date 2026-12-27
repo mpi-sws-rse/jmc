@@ -3,13 +3,11 @@ package org.mpi_sws.jmc.strategies.trust;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
 import org.mpi_sws.jmc.strategies.StaticFields;
 
-import static org.mpi_sws.jmc.api.JmcObject.handleHashCode;
-
 /**
  * Identifies a shared-memory location accessed by an instrumented read or write.
  *
  * <p>A location is the pair (owning object instance, field name). Its {@link #hashCode()} combines
- * the instance's JMC identity hash with the field name, for the estimators that look at one
+ * the instance's identity hash with the field name, for the estimators that look at one
  * execution. For {@code trust}, {@link LocationStore} gives each location a number instead.
  */
 public class Location {
@@ -54,12 +52,20 @@ public class Location {
     }
 
     /**
-     * Returns a hash combining the instance's JMC identity hash and the field name.
+     * Returns a hash combining the identity hash of the instance and the field name. The {@code
+     * hashCode()} of the program is not asked: it can access fields itself, and equal objects are
+     * different locations.
      *
      * @return the location hash.
      */
     @Override
     public int hashCode() {
-        return (handleHashCode(instance) + param).hashCode();
+        int object = isName(instance) ? instance.hashCode() : System.identityHashCode(instance);
+        return (object + param).hashCode();
+    }
+
+    /** Whether the instance only names something: the class of a static field, or a monitor. */
+    static boolean isName(Object instance) {
+        return instance instanceof String || instance instanceof Integer;
     }
 }

@@ -28,19 +28,14 @@ public class LocationStore {
         @Override
         public boolean equals(Object other) {
             return other instanceof Key key
-                    && (instance == key.instance || isName(instance) && instance.equals(key.instance))
+                    && (instance == key.instance || Location.isName(instance) && instance.equals(key.instance))
                     && Objects.equals(member, key.member);
         }
 
         @Override
         public int hashCode() {
-            int object = isName(instance) ? instance.hashCode() : System.identityHashCode(instance);
+            int object = Location.isName(instance) ? instance.hashCode() : System.identityHashCode(instance);
             return 31 * object + Objects.hashCode(member);
-        }
-
-        /** Whether the object only names something: the class of a static field, or a monitor. */
-        private static boolean isName(Object instance) {
-            return instance instanceof String || instance instanceof Integer;
         }
     }
 
