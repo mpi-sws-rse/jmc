@@ -205,8 +205,8 @@ class EarlyFinalFieldsTest {
         }
     }
 
-    /** The constructor of the JDK's class calls a method that a subclass can override. */
-    static class OfAJdkClass extends java.util.ArrayList<String> {
+    /** The constructor of the superclass calls addAll, which a subclass can override. */
+    static class OfAJdkClass extends java.util.HashSet<String> {
         final int a;
 
         OfAJdkClass(java.util.Collection<String> all) {
