@@ -40,6 +40,12 @@ public class AbsDagEstimationStrategy extends RandomSchedulingStrategy implement
         this.est = est;
     }
 
+    /** The estimate has no factor for a choice between a start and a join. */
+    @Override
+    public boolean joinReturnsBeforeStart() {
+        return false;
+    }
+
     /**
      * @param event
      * @throws HaltTaskException
