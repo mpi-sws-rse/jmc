@@ -123,10 +123,9 @@ class ArrayMethodPrograms {
         }
     }
 
-    private static final VarHandle ELEMENT = MethodHandles.arrayElementVarHandle(int[].class);
-
     static void setByHandle() {
-        ELEMENT.setVolatile(new int[1], 0, 1);
+        VarHandle element = MethodHandles.arrayElementVarHandle(int[].class);
+        element.setVolatile(new int[1], 0, 1);
     }
 
     private static void join(Thread thread) {
