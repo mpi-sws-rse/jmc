@@ -2,6 +2,7 @@ package org.mpi_sws.jmc.agent.visitors;
 
 import org.objectweb.asm.ClassVisitor;
 import org.objectweb.asm.FieldVisitor;
+import org.objectweb.asm.Label;
 import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
 
@@ -58,9 +59,26 @@ public class JmcReadWriteVisitor {
          *     when the strategy supplies one
          */
         public ReadWriteClassVisitor(ClassVisitor cv, boolean readValues) {
+            this(cv, readValues, Set.of());
+        }
+
+        /**
+         * Constructor.
+         *
+         * @param cv the underlying ClassVisitor
+         * @param readValues whether a field read takes its value from the scheduling strategy
+         * @param earlyFinalFields the names of the final instance fields of the class that another
+         *     thread can read before they are written; see {@link EarlyFinalFields}
+         */
+        ReadWriteClassVisitor(
+                ClassVisitor cv, boolean readValues, Set<String> earlyFinalFields) {
             super(Opcodes.ASM9, cv);
             this.readValues = readValues;
+            this.earlyFinalFields = earlyFinalFields;
         }
+
+        /** Final instance fields whose accesses are reported. */
+        private final Set<String> earlyFinalFields;
 
         /** Whether a field read takes its value from the scheduling strategy. */
         private final boolean readValues;
@@ -104,8 +122,9 @@ public class JmcReadWriteVisitor {
         }
 
         /**
-         * Records final fields (as {@code "owner/name"}) so read/write instrumentation can skip them —
-         * final fields cannot race — then forwards the field declaration.
+         * Records final fields (as {@code "owner/name"}) so read/write instrumentation can skip them,
+         * then forwards the field declaration. A final field that no other thread can read before it is
+         * written cannot race; for the others see {@link EarlyFinalFields}.
          *
          * @param access the field access flags
          * @param name the field name
@@ -157,6 +176,7 @@ public class JmcReadWriteVisitor {
                     new ReadWriteMethodVisitor(
                             mv, access, descriptor, "<init>".equals(name), className, finalFields, readValues);
             method.syntheticFields = onlySyntheticBeforeSuper ? syntheticFields : null;
+            method.earlyFinalFields = earlyFinalFields;
             return method;
         }
     }
@@ -177,6 +197,9 @@ public class JmcReadWriteVisitor {
         private int newObjects = 0;
         /** The fields that the compiler has added, or {@code null} if others can be written before {@code super(...)}. */
         private Set<String> syntheticFields;
+
+        /** The final instance fields of the class whose accesses are reported. */
+        private Set<String> earlyFinalFields = Set.of();
 
         /** Internal name of the class being visited. */
         private final String className;
@@ -344,6 +367,11 @@ public class JmcReadWriteVisitor {
                     // Field should not be instrumented, just execute the instruction
                     super.visitFieldInsn(opcode, owner, name, descriptor);
                 }
+            } else if (shouldInstrument
+                    && owner.equals(className)
+                    && earlyFinalFields.contains(name)
+                    && !(isWrite && mayWriteNewObject(owner, name))) {
+                accessEarlyFinalField(opcode, owner, name, descriptor);
             } else if (shouldInstrument) {
                 // For instance fields: instrument first, then execute
                 insertUpdateEventCall(owner, false, isWrite, name, descriptor);
@@ -360,6 +388,37 @@ public class JmcReadWriteVisitor {
                 // No instrumentation needed
                 super.visitFieldInsn(opcode, owner, name, descriptor);
             }
+        }
+
+        /**
+         * An access to a final field that is reported if the strategy wants it: one for message passing
+         * does not, because the guard of a receive reads final fields while the runtime handles the
+         * event.
+         */
+        private void accessEarlyFinalField(
+                int opcode, String owner, String name, String descriptor) {
+            Label silent = new Label();
+            Label done = new Label();
+            mv.visitMethodInsn(
+                    Opcodes.INVOKESTATIC,
+                    "org/mpi_sws/jmc/runtime/JmcRuntimeUtils",
+                    "reportsFinalFields",
+                    "()Z",
+                    false);
+            mv.visitJumpInsn(Opcodes.IFEQ, silent);
+            if (opcode == Opcodes.PUTFIELD) {
+                VisitorHelper.insertWrite(mv, false, owner, name, descriptor);
+                super.visitFieldInsn(opcode, owner, name, descriptor);
+                VisitorHelper.insertYield(mv);
+            } else {
+                VisitorHelper.insertRead(mv, false, owner, name, descriptor);
+                super.visitFieldInsn(opcode, owner, name, descriptor);
+                insertYieldAfterRead(descriptor);
+            }
+            mv.visitJumpInsn(Opcodes.GOTO, done);
+            mv.visitLabel(silent);
+            super.visitFieldInsn(opcode, owner, name, descriptor);
+            mv.visitLabel(done);
         }
 
         /**

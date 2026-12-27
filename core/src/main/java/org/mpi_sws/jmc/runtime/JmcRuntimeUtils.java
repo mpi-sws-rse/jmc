@@ -7,6 +7,9 @@ import org.mpi_sws.jmc.api.util.concurrent.JmcReentrantLock;
 import org.mpi_sws.jmc.api.util.concurrent.JmcThread;
 import org.mpi_sws.jmc.runtime.scheduling.PrimitiveValue;
 import org.mpi_sws.jmc.runtime.scheduling.ReadValue;
+import org.mpi_sws.jmc.strategies.SchedulingStrategy;
+import org.mpi_sws.jmc.strategies.mp.MpAwareStrategy;
+import org.mpi_sws.jmc.strategies.must.MustStrategy;
 
 
 import java.lang.reflect.InvocationTargetException;
@@ -585,6 +588,24 @@ public class JmcRuntimeUtils {
      */
     public static boolean shouldInstrumentThreadCall(Object t) {
         return JmcThread.class.isAssignableFrom(t.getClass());
+    }
+
+    /**
+     * Whether the accesses to a final field that another thread can read before it is written are
+     * reported. Not outside a check, and not to a strategy for message passing: the guard of a receive
+     * reads final fields while the runtime handles the event, and the events of such a program do not
+     * depend on them.
+     *
+     * @return whether they are
+     */
+    public static boolean reportsFinalFields() {
+        if (!JmcRefusal.inACheck()) {
+            return false;
+        }
+        SchedulingStrategy strategy = JmcRuntime.strategy();
+        return strategy != null
+                && !(strategy instanceof MpAwareStrategy)
+                && !(strategy instanceof MustStrategy);
     }
 
     // Synchronized method and blocks calls are replaced with calls to

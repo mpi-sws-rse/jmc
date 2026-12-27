@@ -320,7 +320,7 @@ final class ClassHierarchy {
     }
 
     /** The class file, or null if there is none that ASM can read. */
-    private ClassReader reader(String type) {
+    ClassReader reader(String type) {
         String file = type + ".class";
         try (InputStream in =
                 loader == null

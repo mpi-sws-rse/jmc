@@ -186,7 +186,9 @@ public class JmcVisitor {
             // Skip JmcReadWriteVisitor — no field read/write instrumentation
             innermost = cw;
         } else {
-            innermost = new JmcReadWriteVisitor.ReadWriteClassVisitor(cw, readValues);
+            innermost =
+                    new JmcReadWriteVisitor.ReadWriteClassVisitor(
+                            cw, readValues, new EarlyFinalFields(hierarchy).of(cr));
         }
 
         // sees what the visitors before it have not replaced
