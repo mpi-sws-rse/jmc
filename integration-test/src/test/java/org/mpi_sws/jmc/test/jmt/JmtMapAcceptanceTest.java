@@ -103,4 +103,22 @@ public class JmtMapAcceptanceTest {
     public void weakOutcomeAfterThePutsIsReported() {
         reports("cached value: 0 returned", JmtMapAcceptanceProgram::lazyValueAfterThePuts);
     }
+
+    /**
+     * Two threads call putIfAbsent with keys that are equal and are different objects. The
+     * check either explores the program, and then exactly one call finds the key absent in
+     * every execution, or it ends because the model does not support such keys. It never ends
+     * with two calls that both found the key absent, or both found a value.
+     */
+    @Test
+    public void equalKeysThatAreDifferentObjectsAreOneKey() throws Exception {
+        try {
+            check(p -> JmtMapAcceptanceProgram.putIfAbsentWithEqualKeys());
+        } catch (JmcCheckerException refused) {
+            System.out.println("PROBE reported=" + refused.getMessage());
+            assertTrue(
+                    String.valueOf(refused.getMessage()).contains("not supported"),
+                    refused.toString());
+        }
+    }
 }

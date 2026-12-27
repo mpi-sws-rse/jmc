@@ -145,4 +145,59 @@ public class JmtMapAcceptanceProgram {
             throw new AssertionError("cached value: 0 returned");
         }
     }
+
+    /** A key with one number: two keys with the same number are equal and are two objects. */
+    public static final class Key {
+        private final int number;
+
+        public Key(int number) {
+            this.number = number;
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            return other instanceof Key && ((Key) other).number == number;
+        }
+
+        @Override
+        public int hashCode() {
+            return number;
+        }
+    }
+
+    /**
+     * Each thread makes its own key, equal to the key of the other, and calls
+     * {@code putIfAbsent} with it on a map of its own program.
+     *
+     * @throws AssertionError with a text that starts with "equal keys:" if not exactly one call
+     *     found the key absent; Java has no such execution
+     */
+    public static void putIfAbsentWithEqualKeys() {
+        ConcurrentHashMap<Key, String> byKey = new ConcurrentHashMap<>();
+        String[] got = new String[2];
+        boolean[] done = new boolean[2];
+        Thread a =
+                new Thread(
+                        () -> {
+                            got[0] = byKey.putIfAbsent(new Key(1), "a");
+                            done[0] = true;
+                        });
+        Thread b =
+                new Thread(
+                        () -> {
+                            got[1] = byKey.putIfAbsent(new Key(1), "b");
+                            done[1] = true;
+                        });
+        a.start();
+        b.start();
+        try {
+            a.join();
+            b.join();
+        } catch (InterruptedException e) {
+            throw new IllegalStateException(e);
+        }
+        if (!done[0] || !done[1] || (got[0] == null) == (got[1] == null)) {
+            throw new AssertionError("equal keys: got " + got[0] + " and " + got[1]);
+        }
+    }
 }
