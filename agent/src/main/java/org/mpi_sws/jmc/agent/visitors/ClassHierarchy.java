@@ -375,12 +375,7 @@ final class ClassHierarchy {
                         written[0] = superName;
                     }
                 };
-        // Every visitor of the chain of JmcVisitor that replaces a superclass.
-        new JmcScheduledExecutorVisitor.JmcScheduledExecutorClassVisitor(
-                        new JmcFutureVisitor.JmcExecutorsClassVisitor(
-                                new JmcAtomicVisitor(
-                                        new JmcReentrantLockVisitor(
-                                                new JmcThreadVisitor.ThreadClassVisitor(end)))))
+        JmcVisitor.replaceLibraryClasses(end)
                 .visit(Opcodes.V17, 0, "C", null, superName, null);
         return written[0];
     }

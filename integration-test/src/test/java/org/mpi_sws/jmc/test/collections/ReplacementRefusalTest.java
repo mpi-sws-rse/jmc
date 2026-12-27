@@ -1,0 +1,181 @@
+package org.mpi_sws.jmc.test.collections;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
+import org.junit.jupiter.api.Test;
+import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
+import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
+import org.mpi_sws.jmc.checker.JmcModelChecker;
+import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
+
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentSkipListMap;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.Lock;
+import java.util.concurrent.locks.ReentrantLock;
+import java.util.concurrent.locks.ReentrantReadWriteLock;
+
+/**
+ * A call that a replacement does not support ends the check, wherever the program makes it: an
+ * exception alone would be lost in a thread other than main, or if the program catches it.
+ */
+public class ReplacementRefusalTest {
+
+    /** Runs a call in a new thread and waits for its end. */
+    public static void inThread(Runnable call) {
+        Thread thread = new Thread(call);
+        thread.start();
+        try {
+            thread.join();
+        } catch (InterruptedException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static void caught(Runnable call) {
+        try {
+            call.run();
+        } catch (RuntimeException e) {
+            // the program goes on
+        }
+    }
+
+    /**
+     * Checks that a call ends the check, made by main or by a thread, caught or not.
+     *
+     * @param strategy the strategy
+     * @param name what the message names
+     * @param call the call
+     */
+    public static void refused(String strategy, String name, Runnable call) {
+        List<Runnable> programs =
+                List.of(
+                        call,
+                        () -> caught(call),
+                        () -> inThread(call),
+                        () -> inThread(() -> caught(call)));
+        for (int i = 0; i < programs.size(); i++) {
+            Runnable program = programs.get(i);
+            JmcCheckerException e =
+                    assertThrows(
+                            JmcCheckerException.class,
+                            () ->
+                                    new JmcModelChecker(
+                                                    new JmcCheckerConfiguration.Builder()
+                                                            .numIterations(20)
+                                                            .strategyType(strategy)
+                                                            .seed(1L)
+                                                            .reportPath(
+                                                                    "build/test-results/refusal")
+                                                            .build())
+                                            .check(
+                                                    new JmcFunctionalTestTarget(
+                                                            "refusal", program::run)),
+                            name + ", program " + i);
+            assertEquals("not supported: " + name, e.getMessage(), "program " + i);
+        }
+    }
+
+    private static final String LOCK = "java.util.concurrent.locks.ReentrantReadWriteLock.";
+    private static final String MAP = "java.util.concurrent.ConcurrentSkipListMap: ";
+
+    private static void upgrade() {
+        ReentrantReadWriteLock lock = new ReentrantReadWriteLock();
+        lock.readLock().lock();
+        try {
+            lock.writeLock().lock();
+        } finally {
+            lock.readLock().unlock();
+        }
+    }
+
+    @Test
+    public void lock() {
+        for (String strategy : List.of("trust", "random")) {
+            refused(
+                    strategy,
+                    LOCK + "ReadLock.tryLock",
+                    () -> new ReentrantReadWriteLock().readLock().tryLock());
+            refused(
+                    strategy,
+                    LOCK + "WriteLock.tryLock",
+                    () -> {
+                        Lock lock = new ReentrantReadWriteLock().writeLock();
+                        lock.tryLock();
+                    });
+            refused(
+                    strategy,
+                    LOCK + "WriteLock.newCondition",
+                    () -> new ReentrantReadWriteLock().writeLock().newCondition());
+            refused(
+                    strategy,
+                    LOCK + "isWriteLocked",
+                    () -> new ReentrantReadWriteLock().isWriteLocked());
+            refused(
+                    strategy,
+                    LOCK
+                            + "WriteLock.lock by a thread that holds only the read lock; this is a"
+                            + " deadlock of the program, the thread waits for itself",
+                    ReplacementRefusalTest::upgrade);
+        }
+    }
+
+    /** A ReentrantLock that the program holds as a Lock. */
+    @Test
+    public void reentrantLockAsLock() {
+        String name = "java.util.concurrent.locks.ReentrantLock.";
+        for (String strategy : List.of("trust", "random")) {
+            refused(
+                    strategy,
+                    name + "newCondition()",
+                    () -> {
+                        Lock lock = new ReentrantLock();
+                        lock.newCondition();
+                    });
+            refused(
+                    strategy,
+                    name + "tryLock(long, TimeUnit)",
+                    () -> {
+                        Lock lock = new ReentrantLock();
+                        try {
+                            lock.tryLock(1, TimeUnit.SECONDS);
+                        } catch (InterruptedException e) {
+                            throw new IllegalStateException(e);
+                        }
+                    });
+            refused(
+                    strategy,
+                    name + "lockInterruptibly()",
+                    () -> {
+                        Lock lock = new ReentrantLock();
+                        try {
+                            lock.lockInterruptibly();
+                        } catch (InterruptedException e) {
+                            throw new IllegalStateException(e);
+                        }
+                    });
+        }
+    }
+
+    @Test
+    public void map() {
+        Map<String, java.util.function.Consumer<ConcurrentSkipListMap<Integer, String>>> calls =
+                Map.of(
+                        "subMap", m -> m.subMap(1, 2),
+                        "headMap", m -> m.headMap(1),
+                        "tailMap", m -> m.tailMap(1, true),
+                        "descendingMap", m -> m.descendingMap(),
+                        "descendingKeySet", m -> m.descendingKeySet(),
+                        "clone", m -> m.clone(),
+                        "descendingIterator of a view", m -> m.keySet().descendingIterator(),
+                        "parallelStream of a view", m -> m.values().parallelStream());
+        calls.forEach(
+                (name, call) ->
+                        refused(
+                                "trust",
+                                MAP + name,
+                                () -> call.accept(new ConcurrentSkipListMap<>())));
+    }
+}

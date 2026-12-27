@@ -4,6 +4,7 @@ import org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException;
 
 import java.lang.invoke.MethodType;
 import java.util.List;
+import java.util.concurrent.ConcurrentSkipListMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -13,6 +14,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.atomic.AtomicReferenceArray;
 import java.util.concurrent.atomic.AtomicStampedReference;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.concurrent.locks.ReentrantReadWriteLock;
 
 /**
  * Ends a check whose program reaches a call that JMC does not model.
@@ -171,9 +173,10 @@ public final class JmcRefusal {
     }
 
     /**
-     * Refuses a call to an interface of {@code java.util.concurrent}, unless it runs code of the
-     * program, or of one of JMC's replacements that model the method. A class of the program can
-     * inherit the method from a class of {@code java.util.concurrent}; the call is refused then.
+     * Refuses a call to an interface of {@code java.util.concurrent}, or to a map, read-write lock or
+     * thread pool that a library may have made, unless it runs code of the program, or of one of JMC's
+     * replacements that model the method. A class of the program can inherit the method from a class of
+     * {@code java.util.concurrent}; the call is refused then.
      *
      * @param object the object of the call; {@code null} is left to the call
      * @param modelled whether the replacements model the method
@@ -227,6 +230,8 @@ public final class JmcRefusal {
                     AtomicReferenceArray.class,
                     AtomicStampedReference.class,
                     ExecutorService.class,
+                    ConcurrentSkipListMap.class,
+                    ReentrantReadWriteLock.class,
                     Future.class);
 
     /**
