@@ -32,7 +32,9 @@ import java.util.stream.Collectors;
  *       asked when the program runs, right before the call in the calling method, since a class or
  *       an interface of the program can have a method of that name; the runtime then also says
  *       whether the call is made at all;
- *   <li>{@code Collections.synchronizedList} and its likes for a collection that JMC replaces.
+ *   <li>{@code Collections.synchronizedList} and its likes for a collection that JMC replaces, also
+ *       if only one thread uses the result. Such a call, for any collection, also goes through an
+ *       added method, and a serializable reference to it cannot be read back.
  * </ul>
  *
  * <p>An interface call, a call to a list, map, read-write lock or thread pool that a library may have
@@ -57,7 +59,8 @@ import java.util.stream.Collectors;
  *       java.util.concurrent}, for the methods that it declares itself;
  *   <li>a call of the program, or of a replacement, that the JDK makes while it holds a monitor, such
  *       as a function given to {@code Hashtable.computeIfAbsent}: if another thread needs the
- *       monitor, the check can hang;
+ *       monitor, the check can hang. This includes a synchronized wrapper that was made outside the
+ *       check, and one around a collection of the JDK that holds or calls a replacement;
  *   <li>classes that the agent leaves as they are, such as enums.
  * </ul>
  */

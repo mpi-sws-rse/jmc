@@ -226,6 +226,10 @@ public class ReplacementRefusalTest {
                     () -> Collections.synchronizedNavigableMap(new ConcurrentSkipListMap<>()));
             refused(
                     strategy,
+                    collections + "SortedMap(SortedMap)" + of,
+                    () -> Collections.synchronizedSortedMap(new ConcurrentSkipListMap<>()));
+            refused(
+                    strategy,
                     collections + "Set(Set)" + of,
                     () -> Collections.synchronizedSet(new ConcurrentSkipListMap<>().keySet()));
             refused(
