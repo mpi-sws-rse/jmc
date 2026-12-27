@@ -12,6 +12,7 @@ import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeConfiguration;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
 import org.mpi_sws.jmc.runtime.RegionProfiler;
+import org.mpi_sws.jmc.runtime.ThreadExit;
 import org.mpi_sws.jmc.solver.SolverUtil;
 import org.mpi_sws.jmc.strategies.ExecutionReportingStrategy;
 import org.mpi_sws.jmc.util.ExceptionUtil;
@@ -616,10 +617,12 @@ public class JmcModelChecker {
      * block: how main ends is then of no importance.
      *
      * @param target the target
-     * @throws HaltCheckerException if the execution was ended for its number of events. What main has
-     *     thrown then follows from its halt.
+     * @throws HaltCheckerException if the execution was ended for its number of events, or because the
+     *     strategy does not support an operation. What main has thrown then may follow from its halt; it is
+     *     named in the message.
      */
     private static void runWithinTheBound(JmcTestTarget target) {
+        Throwable thrown = null;
         try {
             try {
                 target.invoke();
@@ -647,11 +650,28 @@ public class JmcModelChecker {
                 JmcRuntime.checkBound();
             }
             throw e;
+        } catch (RuntimeException | Error e) {
+            thrown = ExceptionUtil.withoutReflection(e);
+            throw e;
         } finally {
             String message = JmcRuntime.boundMessage();
             if (message != null) {
+                if (thrown != null && !isSignal(thrown)) {
+                    message +=
+                            " The program has also thrown "
+                                    + JmcRuntime.textOf(thrown)
+                                    + " after it was ended; this may be a failure or follow from the end.";
+                }
                 throw HaltCheckerException.error(message);
             }
         }
+    }
+
+    /** Whether JMC itself has thrown this to end the execution or one of its threads. */
+    private static boolean isSignal(Throwable thrown) {
+        return thrown instanceof HaltCheckerException
+                || thrown instanceof HaltExecutionException
+                || thrown instanceof HaltTaskException
+                || thrown instanceof ThreadExit;
     }
 }

@@ -98,4 +98,19 @@ public interface SchedulingStrategy {
     default boolean countsDeadlock() {
         return endedInDeadlock();
     }
+
+    /**
+     * Whether the strategy has to be told why a task of a thread pool runs after another one. The
+     * pools then report the start of a task at its submission and, with one worker, order the task
+     * after the one before it. A task that has to wait for one of several workers ends the check as
+     * not supported.
+     *
+     * <p>Needed by a strategy that reorders the events of an execution: without it, it takes the tasks
+     * of a pool as concurrent, also if there are more of them than workers.
+     *
+     * @return {@code true} if the pools report the order; {@code false} by default
+     */
+    default boolean needsOrderOfPoolTasks() {
+        return false;
+    }
 }

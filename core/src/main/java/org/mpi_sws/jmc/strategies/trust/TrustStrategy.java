@@ -739,6 +739,12 @@ public class TrustStrategy extends TrackActiveTasksStrategy
         }
     }
 
+    /** {@inheritDoc} */
+    @Override
+    public boolean needsOrderOfPoolTasks() {
+        return true;
+    }
+
     /**
      * Resets per-iteration state, verifying consistency of the explored graph when debugging.
      *

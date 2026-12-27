@@ -8,6 +8,8 @@ import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeUtils;
 import org.mpi_sws.jmc.runtime.ThreadExit;
 
+import java.util.HashSet;
+import java.util.Set;
 import java.util.concurrent.*;
 
 /**
@@ -41,6 +43,10 @@ public class JmcScheduledFuture<T> implements RunnableScheduledFuture<T> {
     private volatile boolean stopped;
     /** The result if the task is a thread that was given to the pool; {@code null} otherwise. */
     private T resultOfThread;
+    /** The tasks that have waited for the end of this one. */
+    private final Set<Long> waitedBy = new HashSet<>();
+    /** Whether the worker has called the function. */
+    private boolean begun;
     /** What the function has thrown, or {@code null}. */
     private Throwable thrown;
     /** Requested delay; stored for API compatibility but not used (JMC does not model timing). */
@@ -167,13 +173,12 @@ public class JmcScheduledFuture<T> implements RunnableScheduledFuture<T> {
                 this.future,
                 false, "java/util/concurrent/CompletableFuture", "result", "Z");
         JmcRuntime.yield();
-        this.taskId = thread.getTaskId();
+        this.thread = thread.givenToAPool();
+        this.taskId = this.thread.getTaskId();
         this.delay = delay;
         this.unit = unit;
         this.periodic = periodic;
-        this.thread = thread;
         this.resultOfThread = result;
-        thread.givenToAPool();
     }
 
     /**
@@ -230,6 +235,7 @@ public class JmcScheduledFuture<T> implements RunnableScheduledFuture<T> {
      */
     final void awaitEnd() throws InterruptedException {
         thread.joinTaskForTermination();
+        waitedBy.add(JmcRuntime.currentTask());
     }
 
     /**
@@ -242,6 +248,7 @@ public class JmcScheduledFuture<T> implements RunnableScheduledFuture<T> {
     private void awaitResult(long millis) throws InterruptedException {
         if (!calledByProgram) {
             thread.joinTask(millis);
+            waitedBy.add(JmcRuntime.currentTask());
         }
         while (removed && !future.isDone()) {
             JmcRuntime.yield();
@@ -287,9 +294,19 @@ public class JmcScheduledFuture<T> implements RunnableScheduledFuture<T> {
     /**
      * Cancel the future.
      * Currently, cancellation is limited in JMC - cannot stop running tasks.
+     *
+     * <p>What it does depends on whether the task has begun or ended. A strategy that needs the order
+     * does not see that, unless the calling task has waited for this one; the check ends then.
      */
     @Override
     public boolean cancel(boolean mayInterruptIfRunning) {
+        if (JmcExecutorService.needsOrder() && !waitedBy.contains(JmcRuntime.currentTask())) {
+            JmcRuntime.endCheck(
+                    "The check is incomplete: cancel() of a scheduled task is not supported by the"
+                            + " strategy, unless the same thread has waited for the task before. Use"
+                            + " the strategy random.");
+            JmcRuntime.yield();
+        }
         if (isDone()) {
             return false;
         }
@@ -418,18 +435,24 @@ public class JmcScheduledFuture<T> implements RunnableScheduledFuture<T> {
      * Runs the task on the calling worker. Whoever waits for the result gets one, however the task
      * ends.
      */
-    private void runAsTask(boolean withFunction) {
+    private void runAsTask() {
         JmcRuntime.noteNextTask();
-        Throwable end = thread.runWithoutJoin(withFunction);
+        Throwable end = thread.runWithoutJoin(this::begin);
         if (JmcRuntime.isTaskHalted()) {
             stopped = true;
         }
         if (end != null) {
             future.completeExceptionally(end);
-        } else if (withFunction) {
+        } else if (begun) {
             // For a thread that was given to the pool; any other task has its result.
             set(resultOfThread);
         }
+    }
+
+    /** Whether the worker is to call the function of the task, which it asks once. */
+    private boolean begin() {
+        begun = !cancelled && !removed;
+        return begun;
     }
 
     /** Runs the function as part of the calling task, which is halted with it. */
@@ -473,7 +496,7 @@ public class JmcScheduledFuture<T> implements RunnableScheduledFuture<T> {
             return;
         }
         LOGGER.debug("Starting scheduled future: {}", thread.getTaskId());
-        runAsTask(true);
+        runAsTask();
     }
 
     /**
@@ -482,6 +505,6 @@ public class JmcScheduledFuture<T> implements RunnableScheduledFuture<T> {
      */
     final void runByWorker() {
         LOGGER.debug("Starting scheduled future: {}", thread.getTaskId());
-        runAsTask(!cancelled && !removed);
+        runAsTask();
     }
 }
