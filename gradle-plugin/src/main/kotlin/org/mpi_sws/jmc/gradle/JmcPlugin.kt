@@ -216,7 +216,8 @@ open class JmcExtension {
      * Whether to instrument the classes of the Scala library (package `scala`) as well. Without it, JMC
      * does not see what the program does inside the library, for example in a mutable collection. A
      * program whose own package is in `scala` then has to name it in `instrumentingPackage`, for
-     * example `scala.concurrent.mytest`; `scala` and `scala.` alone have no effect.
+     * example `scala.concurrent.mytest`; `scala` and `scala.` alone do not turn the library on. `scala`
+     * still covers other packages, such as `scalax` and `scalatest`.
      */
     var scalaLibrary: Boolean = true
 }

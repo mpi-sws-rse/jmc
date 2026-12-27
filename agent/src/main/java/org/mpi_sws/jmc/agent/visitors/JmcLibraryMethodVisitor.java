@@ -90,6 +90,9 @@ final class JmcLibraryMethodVisitor {
 
     private static final String LAMBDAS = "java/lang/invoke/LambdaMetafactory";
 
+    private static final String UNSUPPORTED =
+            "org/mpi_sws/jmc/checker/exceptions/JmcUnsupportedFeatureException";
+
     private static final Type THREAD = Type.getObjectType("java/lang/Thread");
 
     private static final Type JMC_THREAD =
@@ -472,7 +475,7 @@ final class JmcLibraryMethodVisitor {
             for (int i = operands.size() - 1; i >= lowest; i--) {
                 Type type = operands.get(i);
                 if (type.equals(JMC_THREAD)) {
-                    cast(code, THREAD, JMC_THREAD, "a use as a thread in " + place);
+                    castThread(code);
                 }
                 if (i > lowest) {
                     locals[i] = local;
@@ -484,6 +487,34 @@ final class JmcLibraryMethodVisitor {
                 code.visitVarInsn(operands.get(i).getOpcode(Opcodes.ILOAD), locals[i]);
             }
             method.instructions.insertBefore(instruction, code.instructions);
+        }
+
+        /**
+         * Casts the thread on the stack to JMC's class. A check refuses another thread. Outside a
+         * check the program cannot go on with it either, and the exception says why.
+         */
+        private void castThread(MethodVisitor code) {
+            check(code, THREAD, JMC_THREAD, "a use as a thread in " + place);
+            Label fits = new Label();
+            code.visitInsn(Opcodes.DUP);
+            code.visitTypeInsn(Opcodes.INSTANCEOF, JMC_THREAD.getInternalName());
+            code.visitJumpInsn(Opcodes.IFNE, fits);
+            code.visitInsn(Opcodes.DUP);
+            code.visitJumpInsn(Opcodes.IFNULL, fits);
+            code.visitTypeInsn(Opcodes.NEW, UNSUPPORTED);
+            code.visitInsn(Opcodes.DUP);
+            code.visitLdcInsn(
+                    "A thread that JMC did not make, such as a ForkJoinWorkerThread, is used as a"
+                            + " java.lang.Thread in "
+                            + place
+                            + ". JMC replaces Thread in the classes that it instruments, so this"
+                            + " does not work outside a check either. Leave the class out with"
+                            + " excludedPackages.");
+            code.visitMethodInsn(
+                    Opcodes.INVOKESPECIAL, UNSUPPORTED, "<init>", "(Ljava/lang/String;)V", false);
+            code.visitInsn(Opcodes.ATHROW);
+            code.visitLabel(fits);
+            code.visitTypeInsn(Opcodes.CHECKCAST, JMC_THREAD.getInternalName());
         }
 
         /**

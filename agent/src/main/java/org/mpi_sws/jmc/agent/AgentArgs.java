@@ -57,7 +57,9 @@ public class AgentArgs {
      * Whether the classes of the Scala library are instrumented; defaults to {@code true}. If not, a
      * class in the package {@code scala} is instrumented only if {@link #instrumentingPackages} has a
      * prefix of its name that is longer than {@code scala.}, such as {@code scala.concurrent.mytest}
-     * for a program with that package. The prefixes {@code scala} and {@code scala.} have no effect.
+     * for a program with that package. The prefixes {@code scala} and {@code scala.} do not turn the
+     * library on; {@code scala} still covers other packages, such as {@code scalax} and {@code
+     * scalatest}.
      */
     private boolean scalaLibrary = true;
 
@@ -191,7 +193,8 @@ public class AgentArgs {
      * Checks whether the classes of the Scala library are instrumented. If not, a prefix in {@code
      * instrumentingPackages} that is longer than {@code scala.} still has the classes instrumented
      * whose names begin with it, for a program whose own package is in {@code scala}. The prefixes
-     * {@code scala} and {@code scala.} alone do not.
+     * {@code scala} and {@code scala.} alone do not turn the library on; {@code scala} still covers
+     * other packages, such as {@code scalax} and {@code scalatest}.
      *
      * @return false if the {@code scalaLibrary} option is false, true otherwise
      */

@@ -544,32 +544,38 @@ When using the agent directly (without the plugin):
 
 The classes of the Scala library (`scala.*`) are instrumented together with the program, so `instrumentingPackage` does not have to name them. `excludedPackages` can leave them out, and `scalaLibrary = false` (agent option `scalaLibrary=false`) turns this off. The agent logs the setting when a program uses the library.
 
-If your own package is in `scala`, for example `scala.concurrent.mytest`, and you turn the library off, `instrumentingPackage` has to name that package. A prefix that is longer than `scala.` is then instrumented, also if it covers classes of the library; `scala` and `scala.` alone have no effect. Without such a prefix no class of that package is instrumented.
+If your own package is in `scala`, for example `scala.concurrent.mytest`, and you turn the library off, `instrumentingPackage` has to name that package. A prefix that is longer than `scala.` is then instrumented, also if it covers classes of the library; `scala` and `scala.` alone do not turn the library on. As a plain prefix, `scala` still covers other packages, such as `scalax` and `scalatest`. Without such a prefix no class of that package is instrumented.
 
 With every setting a check ends with "not supported" if the program uses
 
 - `ExecutionContext.global`, or an `ExecutionContext` made from a `null` executor, which has the same pool;
 - a parallel collection (`.par`), its task supports, or their default pools (`ForkJoinTasks.defaultForkJoinPool`, `FutureThreadPoolTasks.defaultThreadPool`);
 - a Java future made from a Scala future (`asJava` of `scala.jdk.FutureConverters`);
-- `Await.result` or `Await.ready` on a future that is not completed yet. With the default setting, `Await` on a completed future works;
+- `Await.result` or `Await.ready` on a future that is not completed yet. With the default setting, `Await` on a completed future works, and with a time limit of zero or less it throws `TimeoutException` as usual;
 - `SyncVar.get` or `take` with a time limit above zero, if the variable is empty;
 - `scala.sys.process` with a pipe between processes, `lazyLines` or `lineStream`.
 
+With the default setting a check also ends with "not supported" if the program uses
+
+- `TrieMap`, which uses atomic field updaters and `ThreadLocalRandom`. Leave it out with `excludedPackages = listOf("scala.collection.concurrent")`. A check then does not see the operations on the map, and can miss a bug that needs another order of two of them;
+- `Symbol`, whose cache has a `ReentrantReadWriteLock`. Leave it out with `excludedPackages = listOf("scala.UniquenessCache")`. A check then does not see the accesses to the cache.
+
 If the library is not instrumented, a check also refuses
 
-- every `Await.result` and `Await.ready`, also on a completed future, and also if `excludedPackages` leaves out only `scala.concurrent.impl`;
+- every `Await.result` and `Await.ready`, also on a completed future, and also if `excludedPackages` leaves out only `scala.concurrent.impl`, and a wait for an unfinished future without `Await`;
 - the methods that wait: `SyncVar.get`, `take` and `put`, `Channel.read`, `SyncChannel.read` and `write`;
-- `scala.sys.process`, if it makes a thread.
+- `scala.sys.process`, if it makes a thread or waits for one.
 
 If the library is not instrumented, a check does not see, and does not report,
 
 - accesses to memory inside the library: races on a mutable collection, an iterator, a `TrieMap`, a `Promise` or a `Future`, and the orders of these accesses;
-- locks inside the library, such as the one under which `LazyList` and `Stream` compute an element. If another thread needs such a lock while the computation is suspended by JMC, the check can hang;
-- waits on an object of `scala.sys.process` that was made before the check.
+- locks inside the library, such as the one under which `LazyList` and `Stream` compute an element. If another thread needs such a lock while the computation is suspended by JMC, the check can hang.
+
+If `excludedPackages` leaves out only a part of the library, this holds for that part, and threads and waits in it can stay unseen.
 
 A shutdown hook (`scala.sys.addShutdownHook`, `scala.sys.ShutdownHookThread`) is not refused with any setting: its thread runs when the JVM ends, outside every check, as with Java's `Runtime.addShutdownHook`. A wait in `scala.ref.ReferenceQueue.remove` is not seen with any setting, as in a Java program.
 
-An instrumented library adds events to each execution, and the strategy `random` then finds a race less often if the threads start far apart. For a program that uses much of the library, use `pct` or `trust`.
+An instrumented library adds events to each execution, and the strategy `random` then finds a race less often if the threads start far apart. For a program that uses much of the library, use `pct`. `trust` can end without a result if a class of the library is first used after a thread was started.
 
 The refusals are written for Scala 2.13; Scala 2.11 and 2.12 build these classes differently, and some refusals can be missing there.
 

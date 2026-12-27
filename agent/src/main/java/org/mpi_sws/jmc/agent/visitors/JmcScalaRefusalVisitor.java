@@ -20,12 +20,14 @@ import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.ForkJoinTask;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * Puts a refusal into the methods of the Scala library that would run or stop a thread outside JMC.
  *
  * <p>It is applied to every class of the library, whether or not the agent instruments it, and changes
- * nothing else in the class. A refusal is at the start of a method. These are refused always:
+ * nothing else in the class. A refusal is at the start of a method, or before a call that waits. These
+ * are refused always:
  *
  * <ul>
  *   <li>{@code global} of {@code ExecutionContext} and of {@code ExecutionContext.Implicits}, and the
@@ -46,8 +48,11 @@ import java.util.stream.Collectors;
  * <ul>
  *   <li>{@code Await.result} and {@code Await.ready}, also if one of the classes in which they wait is
  *       not instrumented;
+ *   <li>the waits of a future, for a caller that does not use {@code Await}: the constructor of the
+ *       latch on which an unfinished one waits, and the calls that park in {@code Future.never};
  *   <li>the methods of {@code SyncVar}, {@code Channel} and {@code SyncChannel} that wait;
- *   <li>the constructors of the threads of {@code scala.sys.process}.
+ *   <li>the constructors of the threads of {@code scala.sys.process}, and, for an object made before
+ *       the check, the calls that wait for such a thread. Those that only such a thread makes are left.
  * </ul>
  *
  * <p>Outside a check nothing is refused.
@@ -83,11 +88,19 @@ public final class JmcScalaRefusalVisitor extends ClassVisitor {
 
     private static final String PROCESSES = "the threads of scala.sys.process";
 
+    private static final String PROCESS_WAIT = "a wait in scala.sys.process";
+
     private static final String AWAIT = "scala/concurrent/Await";
 
-    /** The classes in which {@code Await} makes a thread wait. */
-    private static final List<String> WAITING =
-            List.of("scala/concurrent/impl/CompletionLatch", "scala/concurrent/Future$never$");
+    private static final String LATCH = "scala/concurrent/impl/CompletionLatch";
+
+    private static final String NEVER = "scala/concurrent/Future$never$";
+
+    private static final String TAKE = "java/util/concurrent/LinkedBlockingQueue.take";
+
+    private static final String JOIN = "java/lang/Thread.join";
+
+    private static final String PARK = "java/util/concurrent/locks/LockSupport.park";
 
     /**
      * What is always refused, by the internal name of the class and the name of the method. Of an
@@ -152,16 +165,26 @@ public final class JmcScalaRefusalVisitor extends ClassVisitor {
                             "exceptionally",
                             "get"));
 
-    /** What is refused if the class is not instrumented; else JMC sees the thread or the wait. */
+    /**
+     * What is refused if the class is not instrumented; else JMC sees the thread or the wait. A name
+     * with a class in front is that of a method that the class calls.
+     */
     private static final Map<String, Map<String, String>> REFUSED_OUTSIDE =
             Map.ofEntries(
                     waits(AWAIT, "result", "ready"),
                     waits(AWAIT + "$", "result", "ready"),
+                    entry(LATCH, "a wait for a scala.concurrent.Future", "<init>"),
+                    entry(NEVER, "a wait for scala.concurrent.Future.never", PARK, PARK + "Nanos"),
                     waits("scala/concurrent/SyncVar", "get", "take", "put"),
                     waits("scala/concurrent/Channel", "read"),
                     waits("scala/concurrent/SyncChannel", "read", "write"),
                     entry(PROCESS + "Spawn$$anon$1", PROCESSES, "<init>"),
-                    entry(PROCESS + "PipeThread", PROCESSES, "<init>"));
+                    entry(PROCESS + "PipeThread", PROCESSES, "<init>"),
+                    entry(PROCESS + "SimpleProcess", PROCESS_WAIT, JOIN),
+                    entry(PROCESS + "ThreadProcess", PROCESS_WAIT, TAKE),
+                    entry(PROCESS + "Future$", PROCESS_WAIT, TAKE),
+                    entry("scala/sys/process/BasicIO$LazilyListed$", PROCESS_WAIT, TAKE),
+                    entry("scala/sys/process/BasicIO$Streamed$", PROCESS_WAIT, TAKE));
 
     private final Map<String, String> refused;
     private final boolean isPool;
@@ -204,11 +227,17 @@ public final class JmcScalaRefusalVisitor extends ClassVisitor {
 
     /** For methods that wait, each refused with its own name. */
     private static Map.Entry<String, Map<String, String>> waits(String type, String... methods) {
-        String shown = type.replace("$", "").replace('/', '.') + ".";
+        String shown = shown(type) + ".";
         return Map.entry(
                 type,
                 Arrays.stream(methods)
                         .collect(Collectors.toMap(method -> method, method -> shown + method)));
+    }
+
+    /** The name in Scala code, for example {@code scala.concurrent.Future.never}. */
+    private static String shown(String type) {
+        String name = type.endsWith("$") ? type.substring(0, type.length() - 1) : type;
+        return name.replace('$', '.').replace('/', '.');
     }
 
     /** What is refused in a class, by the name of the method. */
@@ -236,9 +265,9 @@ public final class JmcScalaRefusalVisitor extends ClassVisitor {
         if (!type.equals(AWAIT) && !type.equals(AWAIT + "$")) {
             return null;
         }
-        return WAITING.stream()
-                .map(waiting -> waiting.replace('/', '.'))
-                .filter(instrumented.negate())
+        return Stream.of(LATCH, NEVER)
+                .filter(waiting -> !instrumented.test(waiting.replace('/', '.')))
+                .map(JmcScalaRefusalVisitor::shown)
                 .findFirst()
                 .orElse(null);
     }
@@ -264,14 +293,23 @@ public final class JmcScalaRefusalVisitor extends ClassVisitor {
         MethodVisitor mv = super.visitMethod(access, name, descriptor, signature, exceptions);
         declared.add(name + descriptor);
         String what = isPool && isSubmitting(name, descriptor) ? THREADS : refused.get(name);
-        if (what == null) {
-            return mv;
-        }
         return new MethodVisitor(Opcodes.ASM9, mv) {
             @Override
             public void visitCode() {
                 super.visitCode();
-                JmcUnmodelledVisitor.refuse(mv, what);
+                if (what != null) {
+                    JmcUnmodelledVisitor.refuse(mv, what);
+                }
+            }
+
+            @Override
+            public void visitMethodInsn(
+                    int opcode, String owner, String name, String descriptor, boolean itf) {
+                String wait = refused.get(owner + "." + name);
+                if (wait != null) {
+                    JmcUnmodelledVisitor.refuse(mv, wait);
+                }
+                super.visitMethodInsn(opcode, owner, name, descriptor, itf);
             }
         };
     }

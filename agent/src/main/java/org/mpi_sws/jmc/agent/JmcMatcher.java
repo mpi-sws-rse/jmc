@@ -20,6 +20,18 @@ public class JmcMatcher {
     /** The prefix of the classes of the Scala library. */
     private static final String SCALA = "scala.";
 
+    /**
+     * The start of the names of the classes of the Scala library that are never instrumented. The
+     * factory of the global pool uses the pool's own threads as {@code Thread}, which an instrumented
+     * class cannot do; in a check the pool is refused, and outside of one it has to work. {@code
+     * BlockContext$} has to see the real current thread, so that the pool makes up for a thread that
+     * waits; its only state is one value per thread.
+     */
+    private static final List<String> SCALA_AS_IT_IS =
+            List.of(
+                    "scala.concurrent.impl.ExecutionContextImpl$DefaultThreadFactory",
+                    "scala.concurrent.BlockContext$");
+
     /** Package prefixes to instrument; when empty, every non-filtered class matches. */
     private final List<String> matchingPackages;
     /** Package prefixes to exclude; a class whose name starts with any of these never matches. */
@@ -69,7 +81,8 @@ public class JmcMatcher {
      *   <li><b>Scala library:</b> a class in the package {@code scala} matches if {@link
      *       #scalaLibrary} is set, whatever the next filter says. Else it matches only if {@link
      *       #matchingPackages} has a prefix of its name that is longer than {@code scala.}, for a
-     *       program whose own package is in {@code scala}.
+     *       program whose own package is in {@code scala}. A few classes never match (see {@link
+     *       #SCALA_AS_IT_IS}).
      *   <li><b>User scope:</b> if {@link #matchingPackages} is non-empty, the class matches only when
      *       its dotted name starts with one of those prefixes; if it is empty, any class surviving the
      *       previous filters matches.
@@ -111,6 +124,9 @@ public class JmcMatcher {
             }
         }
         if (isOfScalaLibrary(typeName)) {
+            if (SCALA_AS_IT_IS.stream().anyMatch(typeName::startsWith)) {
+                return false;
+            }
             return scalaLibrary
                     || matchingPackages.stream()
                             .anyMatch(
