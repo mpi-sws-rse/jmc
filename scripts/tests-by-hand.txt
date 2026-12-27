@@ -1,0 +1,7 @@
+# Classes of integration-test with tests that CI does not run. Their names do not end in Test. A class of this kind
+# that is not listed here fails the CI job, and so does a line here without such a class.
+# Records the scheduler's decisions of whole runs to compare two builds; asserts nothing about a program.
+org.mpi_sws.jmc.test.genmcbench.DecisionSequenceChecks
+# Stress programs for StressMain, which launches each one many times; some end with a failed check on purpose.
+org.mpi_sws.jmc.test.stress.LeftoverCrossingChecks
+org.mpi_sws.jmc.test.stress.OffTurnPathsChecks
