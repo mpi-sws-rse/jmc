@@ -2,6 +2,8 @@ package org.mpi_sws.jmc.test.threads;
 
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 import org.mpi_sws.jmc.api.mp.Nondet;
 
 /**
@@ -155,7 +157,21 @@ final class DirectRunProgram {
         runBody();
         pool.shutdown();
         try {
-            pool.awaitTermination(1, java.util.concurrent.TimeUnit.DAYS);
+            pool.awaitTermination(1, TimeUnit.DAYS);
+        } catch (InterruptedException e) {
+            throw new IllegalStateException(e);
+        }
+        return x;
+    }
+
+    /** A worker of a scheduled pool runs the body of a thread object, and main the body itself. */
+    int scheduled() {
+        ScheduledExecutorService pool = Executors.newScheduledThreadPool(1);
+        pool.schedule(direct ? new Thread(this::body) : (Runnable) this::body, 0, TimeUnit.SECONDS);
+        body();
+        pool.shutdown();
+        try {
+            pool.awaitTermination(1, TimeUnit.DAYS);
         } catch (InterruptedException e) {
             throw new IllegalStateException(e);
         }
