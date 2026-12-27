@@ -201,13 +201,12 @@ public class Algo {
                                 + "; now: request of a join by task "
                                 + actingTask(popped.before()));
             } else {
-                differs(
-                        true,
-                        "an operation of task "
-                                + actingTask(popped.before())
-                                + " that trust does not record, such as a number of JmcRandom, in an"
-                                + " execution that is run again");
+                unrecordedStep(actingTask(popped.before()));
             }
+        } else if (popped.before() == null
+                && unrecorded != JmcRuntimeEvent.Type.JOIN_REQUEST_EVENT) {
+            // The step of a join request, taken by something else.
+            unrecordedStep(out.getTaskId());
         }
         expectedSeen = false;
         unrecorded = null;
@@ -294,6 +293,16 @@ public class Algo {
      */
     void noteUnrecorded(JmcRuntimeEvent.Type type) {
         unrecorded = type;
+    }
+
+    /** Something without an event in the graph took a step that belongs to another operation. */
+    private void unrecordedStep(long task) {
+        differs(
+                true,
+                "an operation of task "
+                        + task
+                        + " that trust does not record, such as a number of JmcRandom, in an"
+                        + " execution that is run again");
     }
 
     /** The task that reports the event, counted from 1: a start is reported by the starter. */

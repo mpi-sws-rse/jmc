@@ -113,6 +113,9 @@ public class RepeatedExecutionTest {
         "random number, an operation of task 1, FIFO",
         "random number, an operation of task 1, LIFO",
         "random number, an operation of task 1, RANDOM",
+        "random number before a join, an operation of task 1, FIFO",
+        "random number before a join, an operation of task 1, LIFO",
+        "random number before a join, an operation of task 1, RANDOM",
         "access through null, two operations of task 1, FIFO",
         "access through null, two operations of task 1, LIFO",
         "access through null, two operations of task 1, RANDOM"
