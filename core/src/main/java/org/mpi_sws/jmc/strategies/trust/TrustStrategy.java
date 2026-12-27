@@ -21,6 +21,7 @@ import org.mpi_sws.jmc.util.FileUtil;
 
 import java.nio.file.Paths;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
@@ -95,6 +96,9 @@ public class TrustStrategy extends TrackActiveTasksStrategy
      * #checkStartsOfJoins()}: the joining and the joined task, by their runtime ids.
      */
     private final Map<Long, Long> joinsToCheck = new HashMap<>();
+
+    /** The tasks that wait in {@code awaitTermination}, by their runtime ids. */
+    private final Set<Long> awaitingTermination = new HashSet<>();
 
     /** The name of a join that this strategy refuses. */
     private static final String UNORDERED_JOIN =
@@ -222,6 +226,7 @@ public class TrustStrategy extends TrackActiveTasksStrategy
         runtimeIds.clear();
         startsMade.clear();
         joinsToCheck.clear();
+        awaitingTermination.clear();
         sameIds = true;
         idsChanged = false;
         deadlocked = false;
@@ -367,12 +372,20 @@ public class TrustStrategy extends TrackActiveTasksStrategy
      * Ends an execution in which no task can run and at least one waits for a lock. It is counted
      * as blocked, and the check goes on with the other executions. A task that waits for a lock it
      * holds itself is no deadlock in Java: the check ends with an error, because trust does not
-     * count how often a lock is held.
+     * count how often a lock is held. It ends with an error too if a task waits in {@code
+     * awaitTermination}: in Java the time runs out there and the program goes on. This holds also
+     * after a false assumption, which can depend on what the program does after the wait.
      */
     protected void endDeadlock() {
         if (algoInstance.isWaitingForItself()) {
             String name = "taking a lock or monitor again while holding it, under trust";
             // Recorded for the checker too: main can end by another exception when it is stopped.
+            JmcRefusal.record(name);
+            refuse("not supported: " + name);
+            return;
+        }
+        if (!awaitingTermination.isEmpty()) {
+            String name = "awaitTermination of a thread pool in a deadlock, under trust";
             JmcRefusal.record(name);
             refuse("not supported: " + name);
             return;
@@ -689,8 +702,14 @@ public class TrustStrategy extends TrackActiveTasksStrategy
         }
         if (joinOfTheProgram) {
             joinsToCheck.put(event.getTaskId(), event.getParam("waitingTask"));
+        } else if (event.getType() == JmcRuntimeEvent.Type.JOIN_REQUEST_EVENT) {
+            if (event.getParam(TrackTasks.JOIN_ENDS) != null) {
+                // Trust refuses or ends at once every other wait that ends in Java by itself.
+                awaitingTermination.add(event.getTaskId());
+            }
         } else if (event.getType() == JmcRuntimeEvent.Type.JOIN_COMPLETE_EVENT) {
             joinsToCheck.remove(event.getTaskId());
+            awaitingTermination.remove(event.getTaskId());
         }
         JmcRuntimeEvent named = inGraphIds(event);
         if (idsChanged && refusal == null && SYMBOLIC_EVENTS.contains(event.getType())) {

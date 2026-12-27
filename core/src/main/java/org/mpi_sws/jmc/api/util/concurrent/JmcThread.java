@@ -552,8 +552,9 @@ public class JmcThread extends Thread implements GenerationCarrier {
         join1(0L);
     }
 
-    /** The name of a wait for a task that only its time limit ends. */
-    static final String LIMITED = "a join, Future.get or awaitTermination that only its time limit ends";
+    /** The name of a wait for a task that only its time limit ends. The other waits with one are refused. */
+    static final String LIMITED =
+            "java.util.concurrent.ExecutorService.awaitTermination that only its time limit ends";
 
     /**
      * Replacing the Thread join to intercept the join Event.
@@ -561,13 +562,24 @@ public class JmcThread extends Thread implements GenerationCarrier {
      * <p>A join of a thread that is not started returns at once, as in Java, if the strategy allows
      * it ({@link org.mpi_sws.jmc.strategies.SchedulingStrategy#joinReturnsBeforeStart()}).
      *
+     * <p>A time of 0 waits without a limit, as in Java. Another time is refused in a check: JMC has no
+     * execution in which it runs out.
+     *
      * <p>Two joins are not supported. The object that {@link #currentThread()} makes for main or a
      * worker of a pool does not know when that thread ends. And a join gives up the monitor of the
      * joined thread in Java, which is not modelled, so the caller must not hold it.
+     *
+     * @param millis the maximum time to wait in milliseconds
+     * @throws IllegalArgumentException if the time is negative
+     * @throws InterruptedException when the underlying join call fails
      */
     public void join1(Long millis) throws InterruptedException {
         Generation.exitIfLeftover();
         requireCurrentGeneration();
+        if (millis < 0) {
+            throw new IllegalArgumentException("timeout value is negative");
+        }
+        JmcRefusal.refuseIfTimed(millis, "java.lang.Thread.join with a time limit");
         if (jmcThreadId == null) {
             JmcRefusal.refuse("java.lang.Thread.join() of main or of a pool's thread");
         }
@@ -576,9 +588,6 @@ public class JmcThread extends Thread implements GenerationCarrier {
             JmcRefusal.refuse("java.lang.Thread.join() of a thread whose monitor the caller holds");
         }
         if (getState() == State.NEW && JmcRuntime.strategy().joinReturnsBeforeStart()) {
-            if (millis < 0) {
-                throw new IllegalArgumentException("timeout value is negative");
-            }
             // Another task can start the thread before the join looks at it. A scheduling step is
             // skipped by an interrupted thread, and this join leaves the interrupt as it is.
             boolean interrupted = Thread.interrupted();
@@ -593,8 +602,6 @@ public class JmcThread extends Thread implements GenerationCarrier {
         String ends = null;
         if (getState() == State.NEW) {
             ends = "java.lang.Thread.join() on a thread that is not started";
-        } else if (millis != 0) {
-            ends = LIMITED;
         }
         waitForTask(millis, true, ends);
     }

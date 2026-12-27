@@ -243,6 +243,14 @@ public class PoolOrderTest {
         }
     }
 
+    /** In Java the time limit would end the wait: that is what is reported, not the question after it. */
+    @Test
+    public void deadlockInTermination() {
+        assertEquals(
+                "not supported: awaitTermination of a thread pool in a deadlock, under trust",
+                checkRefused("deadlockInTermination", PoolOrderProgram::deadlockInTermination));
+    }
+
     /** As {@link #deadlockThenAsks}: the failure of another execution is found under every policy. */
     @Test
     public void deadlockThenAsksAndFails() {

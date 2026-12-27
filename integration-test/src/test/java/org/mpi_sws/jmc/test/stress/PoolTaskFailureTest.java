@@ -237,23 +237,15 @@ public class PoolTaskFailureTest {
                             }
                         });
         for (Runnable task : tasks) {
-            passes(strategy, () -> waitForAHaltedTask(Executors.newFixedThreadPool(1), task, false));
-            passes(strategy, () -> waitForAHaltedTask(Executors.newFixedThreadPool(1), task, true));
-            passes(
-                    strategy,
-                    () -> waitForAHaltedTask(Executors.newScheduledThreadPool(1), task, false));
+            passes(strategy, () -> waitForAHaltedTask(Executors.newFixedThreadPool(1), task));
+            passes(strategy, () -> waitForAHaltedTask(Executors.newScheduledThreadPool(1), task));
         }
     }
 
-    private static void waitForAHaltedTask(ExecutorService pool, Runnable task, boolean timed)
-            throws Exception {
+    private static void waitForAHaltedTask(ExecutorService pool, Runnable task) throws Exception {
         Future<?> future = pool.submit(task);
         try {
-            if (timed) {
-                future.get(1, TimeUnit.SECONDS);
-            } else {
-                future.get();
-            }
+            future.get();
         } catch (ExecutionException | CancellationException e) {
             throw new AssertionError("no result of the program", e);
         }

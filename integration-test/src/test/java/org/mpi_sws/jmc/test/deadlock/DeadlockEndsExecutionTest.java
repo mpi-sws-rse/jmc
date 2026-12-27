@@ -528,10 +528,9 @@ public class DeadlockEndsExecutionTest {
     @ParameterizedTest
     @ValueSource(strings = {"random", "pct", "fair-pct"})
     void aWaitWithATimeLimitIsNoDeadlock(String strategy) {
-        String what = "a join, Future.get or awaitTermination that only its time limit ends";
         refused(
                 strategy,
-                what,
+                "java.util.concurrent.Future.get with a time limit",
                 () -> {
                     ExecutorService pool = Executors.newFixedThreadPool(1);
                     Object monitor = new Object();
@@ -544,7 +543,7 @@ public class DeadlockEndsExecutionTest {
                 });
         refused(
                 strategy,
-                what,
+                "java.util.concurrent.ExecutorService.awaitTermination that only its time limit ends",
                 () -> {
                     ExecutorService pool = Executors.newFixedThreadPool(1);
                     Object monitor = new Object();
@@ -911,7 +910,7 @@ public class DeadlockEndsExecutionTest {
         assertTrue(e.getMessage().contains("fails"), e.getMessage());
     }
 
-    /** As before, and main waits for a task with a time limit, which alone ends as not supported. */
+    /** As before, and main waits for a pool with a time limit, which alone ends as not supported. */
     @ParameterizedTest
     @ValueSource(strings = {"random", "pct", "fair-pct"})
     void aFailureBeforeARefusedWaitIsReported(String strategy) {
@@ -923,15 +922,15 @@ public class DeadlockEndsExecutionTest {
                                         strategy,
                                         () -> {
                                             ExecutorService pool = Executors.newSingleThreadExecutor();
-                                            Future<?> waits =
-                                                    pool.submit(() -> waitOnce(new Object()));
+                                            pool.submit(() -> waitOnce(new Object()));
+                                            pool.shutdown();
                                             new Thread(
                                                             () -> {
                                                                 throw new AssertionError("fails");
                                                             })
                                                     .start();
                                             try {
-                                                waits.get(1, TimeUnit.SECONDS);
+                                                pool.awaitTermination(1, TimeUnit.SECONDS);
                                             } catch (Exception ended) {
                                                 throw new IllegalStateException(ended);
                                             }
