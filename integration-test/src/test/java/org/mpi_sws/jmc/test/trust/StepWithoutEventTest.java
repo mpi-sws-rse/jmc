@@ -117,6 +117,31 @@ public class StepWithoutEventTest {
         assertTrue(e.getMessage().contains("has more than 80 events"), e.getMessage());
     }
 
+    /**
+     * Trust runs the second execution by the events of the first. It passes the bound before they are
+     * done, and the check reports the bound, not a step that differs from the first execution.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"FIFO", "LIFO", "RANDOM"})
+    @Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    void aRepeatedExecutionEndsWithTheBound(TrustStrategy.SchedulingPolicy policy)
+            throws Exception {
+        int[] executions = new int[1];
+        JmcModelChecker checker =
+                new JmcModelChecker(
+                        config("trust").schedulingPolicy(policy).maxEvents(80).build());
+        JmcFunctionalTestTarget target =
+                new JmcFunctionalTestTarget(
+                        "later",
+                        () ->
+                                StepWithoutEventProgram.notifiesForEverLater(
+                                        ++executions[0] == 1));
+        JmcCheckerException e =
+                assertThrows(JmcCheckerException.class, () -> checker.check(target));
+        assertTrue(e.getMessage().contains("has more than 80 events"), e.getMessage());
+        assertEquals(2, executions[0]);
+    }
+
     /** Main is stopped in the deadlock, also if it goes on to notify: one of two executions. */
     @ParameterizedTest
     @ValueSource(strings = {"FIFO", "LIFO", "RANDOM"})

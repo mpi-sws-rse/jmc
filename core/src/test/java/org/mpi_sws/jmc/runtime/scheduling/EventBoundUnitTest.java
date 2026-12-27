@@ -109,12 +109,13 @@ class EventBoundUnitTest {
     }
 
     /**
-     * The strategy fails in the step that passes the bound; main catches its halt and starts a thread.
-     * The first step of that thread must halt main again, although the scheduler has failed.
+     * The strategy would fail in the step that passes the bound, and is not asked there. Main catches
+     * its halt and starts a thread: the first step of that thread must halt main again.
      */
     @Test
     @Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
-    void aStartAfterAFailureOfTheStrategyDoesNotHang() {
+    void theStrategyIsNotAskedPastTheBoundAndAStartDoesNotHang() {
+        int[] asked = new int[1];
         class Fails extends RandomSchedulingStrategy {
             private int events;
 
@@ -131,6 +132,7 @@ class EventBoundUnitTest {
             @Override
             public SchedulingChoice<?> nextTask() {
                 if (events > 100) {
+                    asked[0]++;
                     throw new IllegalStateException("of the strategy");
                 }
                 return super.nextTask();
@@ -153,6 +155,7 @@ class EventBoundUnitTest {
                                                         EventBoundUnitTest
                                                                 ::catchesItsHaltAndStarts)));
         assertTrue(e.getMessage().startsWith("The check is incomplete"), e.getMessage());
+        assertEquals(0, asked[0], "steps past the bound in which the strategy was asked");
     }
 
     private static void catchesItsHaltAndStarts() {

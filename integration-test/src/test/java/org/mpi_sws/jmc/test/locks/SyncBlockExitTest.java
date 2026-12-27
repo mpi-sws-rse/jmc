@@ -78,6 +78,11 @@ public class SyncBlockExitTest {
         }
 
         @Override
+        public boolean needsAnEventInEachStep() {
+            return inner.needsAnEventInEachStep();
+        }
+
+        @Override
         public SchedulingChoice<?> nextTask() {
             return inner.nextTask();
         }

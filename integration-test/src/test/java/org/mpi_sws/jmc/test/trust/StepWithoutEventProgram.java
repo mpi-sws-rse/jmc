@@ -74,6 +74,15 @@ final class StepWithoutEventProgram {
         }
     }
 
+    /**
+     * Two threads take a monitor. Main notifies before it starts them, for ever if this is not the
+     * first execution.
+     */
+    static void notifiesForEverLater(boolean first) {
+        notifies(first ? 1 : -1);
+        run("none", true, read -> {});
+    }
+
     /** As {@link #notifies}, by a thread that main waits for, and for ever. */
     static void aThreadNotifies() {
         Thread thread = new Thread(() -> notifies(-1));
