@@ -34,11 +34,11 @@ import java.util.stream.Collectors;
  *       whether the call is made at all.
  * </ul>
  *
- * <p>An interface call, a call to a map, read-write lock or thread pool that a library may have
+ * <p>An interface call, a call to a list, map, read-write lock or thread pool that a library may have
  * made, and a method reference to one of these calls, goes through a method that this visitor adds
  * to the class: it refuses, or makes the call. So a method reference is refused when it is used, not
  * when it is created. A serializable one has to keep the method that it names, so it is refused when
- * it is created; one to a method of an interface, or of a map, read-write lock or thread pool that a
+ * it is created; one to a method of an interface, or of a list, map, read-write lock or thread pool that a
  * library may have made, is treated as the others, and cannot be read back. A serializable one to
  * {@code interrupt()} is left as it is, also one to a method of an interface of the program. A class
  * that extends a replacement, except those of the thread pools, also gets a refusing method for each

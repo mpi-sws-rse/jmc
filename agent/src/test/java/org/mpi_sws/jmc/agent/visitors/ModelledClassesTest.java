@@ -69,6 +69,7 @@ class ModelledClassesTest {
         assertTrue(modelled(C + "locks/Lock", "unlock", "()V"));
         assertTrue(modelled(C + "ConcurrentSkipListMap", "size", "()I"));
         assertTrue(modelled(C + "ConcurrentMap", "size", "()I"));
+        assertTrue(modelled(C + "CopyOnWriteArrayList", "size", "()I"));
         assertFalse(modelled(C + "ConcurrentHashMap", "size", "()I"));
     }
 

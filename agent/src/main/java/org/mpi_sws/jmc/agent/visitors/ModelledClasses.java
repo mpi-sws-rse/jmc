@@ -68,6 +68,7 @@ final class ModelledClasses {
                     REPLACEMENTS + "JmcExecutorService",
                     "java/util/concurrent/ScheduledThreadPoolExecutor",
                     REPLACEMENTS + "JmcScheduledExecutorService",
+                    CONCURRENT + "CopyOnWriteArrayList", REPLACEMENTS + "JmcCopyOnWriteArrayList",
                     CONCURRENT + "ConcurrentSkipListMap", REPLACEMENTS + "JmcConcurrentSkipListMap",
                     CONCURRENT + "locks/ReentrantReadWriteLock",
                             REPLACEMENTS + "JmcReentrantReadWriteLock",

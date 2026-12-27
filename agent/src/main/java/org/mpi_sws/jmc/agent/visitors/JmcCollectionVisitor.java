@@ -22,6 +22,8 @@ public class JmcCollectionVisitor extends ClassVisitor {
     /** Internal names of the JDK's classes and of their replacements. */
     private static final Map<String, String> REPLACEMENTS =
             Map.of(
+                    "java/util/concurrent/CopyOnWriteArrayList",
+                    "org/mpi_sws/jmc/api/util/concurrent/JmcCopyOnWriteArrayList",
                     "java/util/concurrent/ConcurrentSkipListMap",
                     "org/mpi_sws/jmc/api/util/concurrent/JmcConcurrentSkipListMap",
                     "java/util/concurrent/locks/ReentrantReadWriteLock",

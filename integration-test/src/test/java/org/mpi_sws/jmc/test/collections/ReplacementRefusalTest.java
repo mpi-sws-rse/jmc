@@ -9,9 +9,13 @@ import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
 import org.mpi_sws.jmc.checker.JmcModelChecker;
 import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.ObjectOutputStream;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentSkipListMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
@@ -80,6 +84,7 @@ public class ReplacementRefusalTest {
 
     private static final String LOCK = "java.util.concurrent.locks.ReentrantReadWriteLock.";
     private static final String MAP = "java.util.concurrent.ConcurrentSkipListMap: ";
+    private static final String LIST = "java.util.concurrent.CopyOnWriteArrayList.";
 
     private static void upgrade() {
         ReentrantReadWriteLock lock = new ReentrantReadWriteLock();
@@ -177,5 +182,22 @@ public class ReplacementRefusalTest {
                                 "trust",
                                 MAP + name,
                                 () -> call.accept(new ConcurrentSkipListMap<>())));
+    }
+
+    @Test
+    public void list() {
+        refused("trust", LIST + "subList", () -> new CopyOnWriteArrayList<>(List.of(1)).subList(0, 1));
+        refused("trust", LIST + "parallelStream", () -> new CopyOnWriteArrayList<>().parallelStream());
+        refused(
+                "trust",
+                LIST + "writeObject",
+                () -> {
+                    try {
+                        new ObjectOutputStream(new ByteArrayOutputStream())
+                                .writeObject(new CopyOnWriteArrayList<>());
+                    } catch (IOException e) {
+                        throw new IllegalStateException(e);
+                    }
+                });
     }
 }

@@ -5,6 +5,7 @@ import org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException;
 import java.lang.invoke.MethodType;
 import java.util.List;
 import java.util.concurrent.ConcurrentSkipListMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -173,7 +174,7 @@ public final class JmcRefusal {
     }
 
     /**
-     * Refuses a call to an interface of {@code java.util.concurrent}, or to a map, read-write lock or
+     * Refuses a call to an interface of {@code java.util.concurrent}, or to a list, map, read-write lock or
      * thread pool that a library may have made, unless it runs code of the program, or of one of JMC's
      * replacements that model the method. A class of the program can inherit the method from a class of
      * {@code java.util.concurrent}; the call is refused then.
@@ -230,6 +231,7 @@ public final class JmcRefusal {
                     AtomicReferenceArray.class,
                     AtomicStampedReference.class,
                     ExecutorService.class,
+                    CopyOnWriteArrayList.class,
                     ConcurrentSkipListMap.class,
                     ReentrantReadWriteLock.class,
                     Future.class);
