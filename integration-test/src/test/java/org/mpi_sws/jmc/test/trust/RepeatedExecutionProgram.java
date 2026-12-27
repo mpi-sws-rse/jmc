@@ -4,6 +4,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.IntConsumer;
 import org.mpi_sws.jmc.annotations.JmcIgnoreInstrumentation;
@@ -159,6 +160,14 @@ final class RepeatedExecutionProgram {
                     thread.join();
                     p.x = 0;
                     p.addInTwoThreads(lock);
+                }
+                case "early wait for a pool" -> {
+                    ExecutorService pool = Executors.newFixedThreadPool(2);
+                    if (pool.awaitTermination(1, TimeUnit.MILLISECONDS)) {
+                        throw new AssertionError("not shut down");
+                    }
+                    p.addInTwoThreads(lock);
+                    pool.shutdown();
                 }
                 case "access through null" -> {
                     Cell none = null;

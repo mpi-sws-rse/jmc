@@ -115,8 +115,7 @@ Not everything is noticed: a difference in values alone, as long as the program 
 difference after the part that is run again.
 
 A correct program is refused too, with "not supported", if a part that is run again contains an operation that `trust`
-does not record: `notify()`, `notifyAll()`, `awaitTermination()` of a pool that is not shut down, a number of
-`JmcRandom`, or an access through `null` whose exception the program catches.
+does not record: a number of `JmcRandom`, or an access through `null` whose exception the program catches.
 
 ## Visualizing the execution graphs
 

@@ -57,7 +57,9 @@ public class RepeatedExecutionTest {
     @ParameterizedTest
     @CsvSource({
         "nothing, FIFO", "nothing, LIFO", "nothing, RANDOM",
-        "pool, FIFO", "pool, LIFO", "pool, RANDOM"
+        "pool, FIFO", "pool, LIFO", "pool, RANDOM",
+        "notification, FIFO", "notification, LIFO", "notification, RANDOM",
+        "early wait for a pool, FIFO", "early wait for a pool, LIFO", "early wait for a pool, RANDOM"
     })
     public void repeats(String what, SchedulingPolicy policy) throws Exception {
         JmcModelCheckerReport report = check(what, policy);
@@ -111,9 +113,6 @@ public class RepeatedExecutionTest {
         "random number, an operation of task 1, FIFO",
         "random number, an operation of task 1, LIFO",
         "random number, an operation of task 1, RANDOM",
-        "notification, an operation of task 1, FIFO",
-        "notification, an operation of task 1, LIFO",
-        "notification, an operation of task 1, RANDOM",
         "access through null, two operations of task 1, FIFO",
         "access through null, two operations of task 1, LIFO",
         "access through null, two operations of task 1, RANDOM"
