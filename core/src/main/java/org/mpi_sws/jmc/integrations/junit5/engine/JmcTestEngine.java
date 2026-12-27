@@ -62,8 +62,8 @@ public class JmcTestEngine implements TestEngine {
      * methods that {@link JmcDescriptorUtil#isTestMethod} accepts. In a classpath root or a package it
      * looks only at classes that are annotated themselves with {@link JmcCheck} or {@link
      * JmcCheckConfiguration}. It creates a test descriptor for the JMC test engine and adds discovered
-     * tests as children of the engine descriptor. A selected method is added alone, and only if it is
-     * found as a test when its class is selected.
+     * tests as children of the engine descriptor. A selected method is added alone, and only if
+     * {@link JmcDescriptorUtil#isTestMethod} accepts it.
      *
      * @param request The discovery request containing selectors for classpath roots, packages,
      *     classes, and methods.

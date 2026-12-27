@@ -28,7 +28,8 @@ import java.time.Duration;
  * the class.
  *
  * <p>An inherited test runs on an object of the class that is run as the test, not of the class that
- * declares the method, so it must be possible to create that class without arguments.
+ * declares the method. As for every test, that class must be public and not abstract, and must have a
+ * public constructor without parameters.
  *
  * <p>A {@code @JmcTrustStrategy} is taken from the method, else from the class that is run as the test,
  * else, for an inherited method, from the class that declares it, unless the configuration names a
