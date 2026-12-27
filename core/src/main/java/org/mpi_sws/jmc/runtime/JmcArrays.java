@@ -39,7 +39,7 @@ public final class JmcArrays {
         needed = strategy.needsArrayElements();
         boolean switchedOff =
                 "false".equalsIgnoreCase(System.getProperty("jmc.agent.arrayElements"));
-        tracked = JmcRuntimeUtils.readValuesEnabled() || needed && !switchedOff;
+        tracked = Boolean.getBoolean("jmc.agent.readValues") || needed && !switchedOff;
     }
 
     /** Called when it has ended. */
