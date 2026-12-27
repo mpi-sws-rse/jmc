@@ -12,6 +12,8 @@ import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.ObjectOutputStream;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentSkipListMap;
@@ -20,6 +22,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
+import java.util.function.UnaryOperator;
 
 /**
  * A call that a replacement does not support ends the check, wherever the program makes it: an
@@ -199,5 +202,62 @@ public class ReplacementRefusalTest {
                         throw new IllegalStateException(e);
                     }
                 });
+    }
+
+    private static class OwnList extends CopyOnWriteArrayList<Integer> {}
+
+    /** The monitor of the wrapper is not JMC's, so a switch in a call of the collection would hang. */
+    @Test
+    public void synchronizedWrapperOfAReplacement() {
+        String collections = "java.util.Collections.synchronized";
+        String of = " of a collection that JMC replaces";
+        for (String strategy : List.of("trust", "random", "pct")) {
+            refused(
+                    strategy,
+                    collections + "List(List)" + of,
+                    () -> Collections.synchronizedList(new CopyOnWriteArrayList<>()));
+            refused(
+                    strategy,
+                    collections + "Collection(Collection)" + of,
+                    () -> Collections.synchronizedCollection(new OwnList()));
+            refused(
+                    strategy,
+                    collections + "NavigableMap(NavigableMap)" + of,
+                    () -> Collections.synchronizedNavigableMap(new ConcurrentSkipListMap<>()));
+            refused(
+                    strategy,
+                    collections + "Set(Set)" + of,
+                    () -> Collections.synchronizedSet(new ConcurrentSkipListMap<>().keySet()));
+            refused(
+                    strategy,
+                    collections + "Map(Map)" + of,
+                    () -> {
+                        UnaryOperator<Map<Integer, Integer>> wrap = Collections::synchronizedMap;
+                        wrap.apply(new ConcurrentSkipListMap<>());
+                    });
+        }
+    }
+
+    /** Around a collection of the JDK such a wrapper is allowed. */
+    @Test
+    public void synchronizedWrapperOfAnotherCollection() throws Exception {
+        for (String strategy : List.of("trust", "random", "pct")) {
+            new JmcModelChecker(
+                            new JmcCheckerConfiguration.Builder()
+                                    .numIterations(20)
+                                    .strategyType(strategy)
+                                    .seed(1L)
+                                    .reportPath("build/test-results/refusal")
+                                    .build())
+                    .check(
+                            new JmcFunctionalTestTarget(
+                                    "wrapper",
+                                    () -> {
+                                        List<Integer> list =
+                                                Collections.synchronizedList(new ArrayList<>());
+                                        inThread(() -> list.add(1));
+                                        assertEquals(List.of(1), new ArrayList<>(list));
+                                    }));
+        }
     }
 }

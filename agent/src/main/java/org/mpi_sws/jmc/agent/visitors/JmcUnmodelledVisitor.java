@@ -31,7 +31,8 @@ import java.util.stream.Collectors;
  *   <li>{@code interrupt()} on a thread or a group of threads. Whether the object is one is
  *       asked when the program runs, right before the call in the calling method, since a class or
  *       an interface of the program can have a method of that name; the runtime then also says
- *       whether the call is made at all.
+ *       whether the call is made at all;
+ *   <li>{@code Collections.synchronizedList} and its likes for a collection that JMC replaces.
  * </ul>
  *
  * <p>An interface call, a call to a list, map, read-write lock or thread pool that a library may have
@@ -157,21 +158,31 @@ public class JmcUnmodelledVisitor extends ClassVisitor {
                         null,
                         null);
         mv.visitCode();
-        if (dependsOnObject(call.opcode, call.owner)) {
+        if (dependsOnObject(call.opcode, call.owner, call.name)) {
             mv.visitVarInsn(Opcodes.ALOAD, 0);
-            mv.visitInsn(
-                    ModelledClasses.isModelled(call.owner, call.name, call.descriptor, false)
-                            ? Opcodes.ICONST_1
-                            : Opcodes.ICONST_0);
-            mv.visitLdcInsn(call.name);
-            mv.visitLdcInsn(call.descriptor);
-            mv.visitLdcInsn(display(call.owner, call.name, call.descriptor));
-            mv.visitMethodInsn(
-                    Opcodes.INVOKESTATIC,
-                    REFUSAL,
-                    "refuseUnlessOfProgram",
-                    "(Ljava/lang/Object;ZLjava/lang/String;Ljava/lang/String;Ljava/lang/String;)V",
-                    false);
+            if (call.opcode == Opcodes.INVOKESTATIC) {
+                mv.visitLdcInsn(display(call.owner, call.name, call.descriptor));
+                mv.visitMethodInsn(
+                        Opcodes.INVOKESTATIC,
+                        REFUSAL,
+                        "refuseReplacement",
+                        "(Ljava/lang/Object;Ljava/lang/String;)V",
+                        false);
+            } else {
+                mv.visitInsn(
+                        ModelledClasses.isModelled(call.owner, call.name, call.descriptor, false)
+                                ? Opcodes.ICONST_1
+                                : Opcodes.ICONST_0);
+                mv.visitLdcInsn(call.name);
+                mv.visitLdcInsn(call.descriptor);
+                mv.visitLdcInsn(display(call.owner, call.name, call.descriptor));
+                mv.visitMethodInsn(
+                        Opcodes.INVOKESTATIC,
+                        REFUSAL,
+                        "refuseUnlessOfProgram",
+                        "(Ljava/lang/Object;ZLjava/lang/String;Ljava/lang/String;Ljava/lang/String;)V",
+                        false);
+            }
         } else if (isInterrupt(call.opcode, call.owner, call.name, call.descriptor)) {
             Label make = new Label();
             mv.visitVarInsn(Opcodes.ALOAD, 0);
@@ -280,10 +291,13 @@ public class JmcUnmodelledVisitor extends ClassVisitor {
         };
     }
 
-    /** Whether the object of a call decides if the call is refused. */
-    private static boolean dependsOnObject(int opcode, String owner) {
+    /** Whether the object of a call, or its argument, decides if the call is refused. */
+    private static boolean dependsOnObject(int opcode, String owner, String name) {
         return opcode == Opcodes.INVOKEINTERFACE && ModelledClasses.dependsOnObject(owner)
-                || opcode == Opcodes.INVOKEVIRTUAL && ModelledClasses.canBeOfTheJdk(owner);
+                || opcode == Opcodes.INVOKEVIRTUAL && ModelledClasses.canBeOfTheJdk(owner)
+                || opcode == Opcodes.INVOKESTATIC
+                        && owner.equals("java/util/Collections")
+                        && name.startsWith("synchronized");
     }
 
     private static boolean isRefused(
@@ -302,7 +316,7 @@ public class JmcUnmodelledVisitor extends ClassVisitor {
         @Override
         public void visitMethodInsn(
                 int opcode, String owner, String name, String descriptor, boolean itf) {
-            if (dependsOnObject(opcode, owner)) {
+            if (dependsOnObject(opcode, owner, name)) {
                 Call call = new Call(opcode, owner, name, descriptor, itf, "L" + owner + ";");
                 super.visitMethodInsn(
                         Opcodes.INVOKESTATIC,
@@ -371,7 +385,7 @@ public class JmcUnmodelledVisitor extends ClassVisitor {
             boolean interrupt = isInterrupt(opcode, owner, handle.getName(), handle.getDesc());
             if (opcode == Opcodes.NOP
                     || !interrupt
-                            && !dependsOnObject(opcode, owner)
+                            && !dependsOnObject(opcode, owner, handle.getName())
                             && (opcode == Opcodes.INVOKEINTERFACE
                                     || !isRefused(
                                             opcode,
@@ -382,7 +396,7 @@ public class JmcUnmodelledVisitor extends ClassVisitor {
                 return handle;
             }
             // If it depends on the object, the call goes through an added method.
-            if (serializable && (interrupt || !dependsOnObject(opcode, owner))) {
+            if (serializable && (interrupt || !dependsOnObject(opcode, owner, handle.getName()))) {
                 if (!ModelledClasses.isModelled(
                         owner, handle.getName(), handle.getDesc(), opcode == Opcodes.NEW)) {
                     refuse(mv, display(owner, handle.getName(), handle.getDesc()));

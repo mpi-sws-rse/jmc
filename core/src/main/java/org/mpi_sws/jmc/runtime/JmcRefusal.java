@@ -200,6 +200,22 @@ public final class JmcRefusal {
     }
 
     /**
+     * Refuses to wrap a collection that JMC replaces in a synchronized one of the JDK. The wrapper
+     * calls the collection while it holds a monitor that JMC does not see. JMC can switch the thread
+     * in that call, and the next thread that waits for the monitor would stop the check for ever.
+     *
+     * @param object the collection
+     * @param name the name of the call
+     * @throws JmcUnsupportedFeatureException if JMC, or a class of the program that extends one of
+     *     JMC's, implements the collection and a check is running
+     */
+    public static void refuseReplacement(Object object, String name) {
+        if (run != null && object != null && ORIGIN.get(object.getClass()) == Origin.REPLACEMENT) {
+            refuse(name + " of a collection that JMC replaces");
+        }
+    }
+
+    /**
      * Refuses an object of a class that JMC replaces, if a library made it. The program would use it
      * as one of the replacement and fail with a {@code ClassCastException}, which only ends the thread.
      *
