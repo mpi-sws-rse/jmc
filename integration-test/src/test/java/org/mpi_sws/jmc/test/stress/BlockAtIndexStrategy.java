@@ -70,6 +70,11 @@ public final class BlockAtIndexStrategy implements SchedulingStrategy {
     }
 
     @Override
+    public boolean joinReturnsBeforeStart() {
+        return delegate.joinReturnsBeforeStart();
+    }
+
+    @Override
     public void updateEvent(JmcRuntimeEvent event)
             throws HaltTaskException, HaltExecutionException {
         delegate.updateEvent(event);

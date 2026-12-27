@@ -224,6 +224,12 @@ public final class GraphReplayStrategy extends MpRandomSchedulingStrategy {
         events++;
     }
 
+    /** As the search that recorded the graph. */
+    @Override
+    public boolean joinReturnsBeforeStart() {
+        return false;
+    }
+
     @Override
     public void updateEvent(JmcRuntimeEvent event) throws HaltTaskException, HaltExecutionException {
         if (deviation == null) {

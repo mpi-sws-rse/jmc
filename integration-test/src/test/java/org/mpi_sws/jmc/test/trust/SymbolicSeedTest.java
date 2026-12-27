@@ -40,7 +40,7 @@ public class SymbolicSeedTest {
 
     @Test
     public void theSameSeedGivesTheSameCheck() throws Exception {
-        for (long seed = 1; seed <= 3; seed++) {
+        for (long seed = 1; seed <= 20; seed++) {
             List<String> first = check(seed);
             // Two results for each condition; b reads the value of a or the first one.
             assertEquals(8, first.size());

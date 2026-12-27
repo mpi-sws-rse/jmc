@@ -2,9 +2,12 @@ package org.mpi_sws.jmc.agent.visitors;
 
 import org.objectweb.asm.ClassVisitor;
 import org.objectweb.asm.Handle;
+import org.objectweb.asm.Label;
 import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.Type;
+import org.objectweb.asm.tree.MethodNode;
+import org.objectweb.asm.tree.TryCatchBlockNode;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -32,11 +35,15 @@ import java.util.Map;
  * instanceof}. A {@code ClassCastException} would only end the thread, and the check could pass. For a
  * lambda this needs a method in between, so a serialized lambda of this kind cannot be read again.
  *
- * <p>Arrays are not checked. If code of a library stores a thread that JMC did not make in an array that
- * the program created, for example in {@code Thread.enumerate} or {@code toArray(new Thread[0])}, the
- * {@code ArrayStoreException} ends the thread, and the check can pass. The checks name classes as
- * constants, which class files before Java 5 cannot do: such a class with a cast of this kind does not
- * load.
+ * <p>The same holds for an array of a replaced class that a library made, and for a store of such an
+ * object in an array that the program made: the JVM's {@code ArrayStoreException} becomes a refusal at a
+ * store of the program and at a call of a library's method that takes an array, or a function that
+ * makes one. Not covered are an array that the library keeps and fills later, a method reference such as
+ * {@code list::toArray}, and a class with a method that becomes too large by it; {@link JmcVisitor}
+ * leaves these stores as they are then.
+ *
+ * <p>The checks name classes as constants, which class files before Java 5 cannot do: such a class with a
+ * cast of this kind does not load.
  *
  * <p>The first two are done only if JMC's class extends the one that it replaces, as {@code JmcThread} does. No
  * object fits both types otherwise, as with {@code AtomicInteger} and {@code ReentrantLock}: such a call
@@ -50,12 +57,30 @@ import java.util.Map;
  */
 final class JmcLibraryMethodVisitor {
 
+    private static final String STORE_EXCEPTION = "java/lang/ArrayStoreException";
+
+    /** Whether the method can store objects in an array of its caller. */
+    private static boolean canStore(Method method) {
+        if (method.owner().equals("java/lang/System") && method.name().equals("arraycopy")) {
+            return true;
+        }
+        for (Type type : Type.getArgumentTypes(method.descriptor())) {
+            if (type.getDescriptor().equals("Ljava/util/function/IntFunction;")
+                    || type.getSort() == Type.ARRAY
+                            && type.getElementType().getSort() == Type.OBJECT) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private static final String LAMBDAS = "java/lang/invoke/LambdaMetafactory";
 
     /** A method as an instruction or a class names it. */
     private record Method(String owner, String name, String descriptor) {}
 
     private final ClassHierarchy hierarchy;
+    private final boolean refusesStores;
 
     private String className;
     private boolean isInterface;
@@ -82,9 +107,11 @@ final class JmcLibraryMethodVisitor {
      * Creates the pair for one transformation.
      *
      * @param hierarchy knows which classes the agent rewrites
+     * @param refusesStores whether to add the code that refuses stores in arrays
      */
-    JmcLibraryMethodVisitor(ClassHierarchy hierarchy) {
+    JmcLibraryMethodVisitor(ClassHierarchy hierarchy, boolean refusesStores) {
         this.hierarchy = hierarchy;
+        this.refusesStores = refusesStores;
     }
 
     /**
@@ -163,8 +190,13 @@ final class JmcLibraryMethodVisitor {
                         && hierarchy.implementsLibrary(className, name, library)) {
                     implement(cv, access, name, library, descriptor, exceptions);
                 }
+                MethodVisitor mv =
+                        super.visitMethod(access, name, descriptor, signature, exceptions);
                 return new Calls(
-                        super.visitMethod(access, name, descriptor, signature, exceptions), name);
+                        new MethodNode(
+                                Opcodes.ASM9, access, name, descriptor, signature, exceptions),
+                        mv,
+                        name);
             }
 
             @Override
@@ -216,9 +248,7 @@ final class JmcLibraryMethodVisitor {
 
     /** Casts the object on the stack to the replacement, and refuses one of the replaced class. */
     private static void cast(MethodVisitor mv, Type replaced, Type replacement, String source) {
-        if (replaced.getSort() == Type.OBJECT) {
-            check(mv, replaced, replacement, source);
-        }
+        check(mv, replaced, replacement, source);
         mv.visitTypeInsn(Opcodes.CHECKCAST, replacement.getInternalName());
     }
 
@@ -292,7 +322,6 @@ final class JmcLibraryMethodVisitor {
         for (int i = 0; i < to.length; i++) {
             checked[i] =
                     !from[i].equals(to[i])
-                            && from[i].getSort() == Type.OBJECT
                             && of[i].equals(ofBefore[i]);
             any |= checked[i];
         }
@@ -371,16 +400,67 @@ final class JmcLibraryMethodVisitor {
         /** The class and the method that contain the instructions. */
         private final String place;
 
-        private Calls(MethodVisitor next, String method) {
-            super(Opcodes.ASM9, next);
-            this.place = className.replace('/', '.') + "." + method;
+        private final MethodNode method;
+        private final MethodVisitor next;
+        private final List<TryCatchBlockNode> stores = new ArrayList<>();
+
+        /**
+         * @param method collects the instructions, because the handlers added here have to come before
+         *     those of the program
+         * @param next receives the method at its end
+         */
+        private Calls(MethodNode method, MethodVisitor next, String name) {
+            super(Opcodes.ASM9, method);
+            this.method = method;
+            this.next = next;
+            this.place = className.replace('/', '.') + "." + name;
+        }
+
+        @Override
+        public void visitEnd() {
+            super.visitEnd();
+            method.tryCatchBlocks.removeAll(stores);
+            method.tryCatchBlocks.addAll(0, stores);
+            method.accept(next);
+        }
+
+        /** Emits the instruction and turns a store that fails because of JMC into a refusal. */
+        private void refuseStores(Runnable instruction) {
+            Label start = new Label();
+            Label end = new Label();
+            Label handler = new Label();
+            Label behind = new Label();
+            method.visitTryCatchBlock(start, end, handler, STORE_EXCEPTION);
+            stores.add(method.tryCatchBlocks.get(method.tryCatchBlocks.size() - 1));
+            mv.visitLabel(start);
+            instruction.run();
+            mv.visitLabel(end);
+            mv.visitJumpInsn(Opcodes.GOTO, behind);
+            mv.visitLabel(handler);
+            mv.visitLdcInsn(place);
+            mv.visitMethodInsn(
+                    Opcodes.INVOKESTATIC,
+                    "org/mpi_sws/jmc/runtime/JmcRefusal",
+                    "refuseStore",
+                    "(L" + STORE_EXCEPTION + ";Ljava/lang/String;)L" + STORE_EXCEPTION + ";",
+                    false);
+            mv.visitInsn(Opcodes.ATHROW);
+            mv.visitLabel(behind);
+        }
+
+        @Override
+        public void visitInsn(int opcode) {
+            if (opcode == Opcodes.AASTORE && refusesStores) {
+                refuseStores(() -> super.visitInsn(opcode));
+            } else {
+                super.visitInsn(opcode);
+            }
         }
 
         @Override
         public void visitTypeInsn(int opcode, String type) {
             if (named != null
                     && !named.equals(type)
-                    && !named.startsWith("[")
                     && (opcode == Opcodes.CHECKCAST || opcode == Opcodes.INSTANCEOF)) {
                 check(mv, Type.getObjectType(named), Type.getObjectType(type), "a cast in " + place);
             }
@@ -391,6 +471,21 @@ final class JmcLibraryMethodVisitor {
         public void visitMethodInsn(
                 int opcode, String owner, String name, String descriptor, boolean itf) {
             Method c = called;
+            if (refusesStores
+                    && c != null
+                    && c.name().equals(name)
+                    && !name.equals("<init>")
+                    && !c.owner().startsWith("[")
+                    && canStore(c)
+                    && hierarchy.isOfLibrary(c.owner(), name, c.descriptor())) {
+                refuseStores(() -> call(c, opcode, owner, name, descriptor, itf));
+            } else {
+                call(c, opcode, owner, name, descriptor, itf);
+            }
+        }
+
+        private void call(
+                Method c, int opcode, String owner, String name, String descriptor, boolean itf) {
             // The visitors in between also add calls of their own.
             if (c == null
                     || !c.owner().equals(owner)

@@ -172,9 +172,9 @@ void testRandomCounter() {
 }
 ```
 
-You can choose the solver used for concolic execution with the `solver` parameter. Supported SMT solvers include `z3`, `cvc5`, `cvc4`, `mathsat5`, `yices2`, `opensmt`, `smtinterpol`, `princess`, and `boolector`.
+You can choose the solver used for concolic execution with the `solver` parameter. Supported SMT solvers include `z3`, `cvc5`, `cvc4`, `mathsat5`, `yices2`, and `princess`. Only `z3` comes with JMC. The solver must support bit-vectors and several provers at a time, so `opensmt`, `smtinterpol`, and `boolector` cannot be used.
 
-The `ConDpor` API supports the boolean and integer theories, so you can define symbolic variables of these types and combine them into unquantified symbolic formulas, which are then evaluated to obtain concrete values for the symbolic variables.
+The `ConDpor` API supports booleans and integers, so you can define symbolic variables of these types and combine them into unquantified symbolic formulas, which are then evaluated to obtain concrete values for the symbolic variables. A symbolic integer is a Java `int` of 32 bits: arithmetic on it wraps around, and `/` and `%` are those of Java. A divisor that can be zero is not supported: the check can end with an error, and the solver takes a result that Java does not have.
 
 #### Must
 

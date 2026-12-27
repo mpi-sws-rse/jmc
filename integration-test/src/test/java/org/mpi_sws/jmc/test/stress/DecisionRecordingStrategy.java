@@ -72,6 +72,11 @@ public final class DecisionRecordingStrategy implements SchedulingStrategy {
     }
 
     @Override
+    public boolean joinReturnsBeforeStart() {
+        return delegate.joinReturnsBeforeStart();
+    }
+
+    @Override
     public void updateEvent(JmcRuntimeEvent event)
             throws HaltTaskException, HaltExecutionException {
         append("E " + event.getType() + " " + event.getTaskId());
