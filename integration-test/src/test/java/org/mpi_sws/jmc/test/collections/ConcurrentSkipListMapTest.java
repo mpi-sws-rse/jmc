@@ -355,8 +355,8 @@ public class ConcurrentSkipListMapTest {
     }
 
     /**
-     * In one thread every call gives the same result, or exception, as on the JDK's map. The results
-     * of the JDK are taken outside the check, because a check refuses its map.
+     * In one thread every call gives the same result, or exception, as on the JDK's map. The
+     * results of the JDK are taken outside the check, because a check refuses its map.
      */
     @Test
     public void sameResultsAsTheJdk() throws Exception {

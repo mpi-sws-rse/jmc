@@ -23,9 +23,9 @@ import java.util.concurrent.locks.ReentrantReadWriteLock;
 import java.util.function.Supplier;
 
 /**
- * Threads made by threads. The order in which two threads make theirs differs between executions, and
- * with it the numbers of the new threads. A replacement that keeps something for each thread must
- * know a thread by a name that is the same in every execution.
+ * Threads made by threads. The order in which two threads make theirs differs between executions,
+ * and with it the numbers of the new threads. A replacement that keeps something for each thread
+ * must know a thread by a name that is the same in every execution.
  */
 public class NestedThreadsTest {
 
@@ -221,8 +221,8 @@ public class NestedThreadsTest {
     }
 
     /**
-     * Two threads submit to a pool with a thread factory, and then each makes a thread. Which of them
-     * submits first must not change the names of the threads that they make.
+     * Two threads submit to a pool with a thread factory, and then each makes a thread. Which of
+     * them submits first must not change the names of the threads that they make.
      */
     private static Object threadsAfterSubmit() {
         ExecutorService pool = Executors.newFixedThreadPool(1, r -> new Thread(r));
@@ -256,20 +256,68 @@ public class NestedThreadsTest {
         static Thread made = new Thread(NestedThreadsTest::nothing);
     }
 
+    /** Their initializers run in the first execution only. */
+    private interface Constants {
+        int DRAWN = ThreadLocalRandom.current().nextInt(1000);
+    }
+
+    private enum Kind {
+        ONLY;
+
+        final int drawn = ThreadLocalRandom.current().nextInt(1000);
+    }
+
     private static Object initializer() {
-        int[] drawn = new int[3];
+        int[] drawn = new int[4];
         startAndJoin(
                 () -> {
-                    drawn[0] = Configuration.drawn;
+                    drawn[0] = Configuration.drawn + Constants.DRAWN + Kind.ONLY.drawn;
+                    drawn[3] = ThreadLocalRandom.current().nextInt(1000);
                     startAndJoin(() -> drawn[1] = ThreadLocalRandom.current().nextInt(1000));
                 });
         startAndJoin(() -> drawn[2] = ThreadLocalRandom.current().nextInt(1000));
-        return List.of(drawn[0], drawn[1], drawn[2]);
+        return List.of(drawn[0], drawn[1], drawn[2], drawn[3]);
     }
 
     @Test
     void staticInitializer() throws Exception {
         Set<String> found = outcomes("random", "RANDOM", NestedThreadsTest::initializer);
         assertEquals(1, found.size(), found.toString());
+    }
+
+    private static class Drawn {
+        static int number = ThreadLocalRandom.current().nextInt(1000);
+    }
+
+    /**
+     * Main draws a number before it uses the class. From the second execution on the initializer
+     * runs before that, and still both draw the same numbers.
+     */
+    private static Object initializerAfterADraw() {
+        int first = ThreadLocalRandom.current().nextInt(1000);
+        int second = Drawn.number;
+        Shared s = new Shared();
+        startAndJoin(
+                () -> {
+                    s.lock.readLock().lock();
+                    s.seen = s.x;
+                    s.lock.readLock().unlock();
+                },
+                () -> {
+                    s.lock.writeLock().lock();
+                    s.x = 1;
+                    s.lock.writeLock().unlock();
+                });
+        return s.seen + " " + first + " " + second;
+    }
+
+    /** One check only: a later check in the same JVM would run the initializer again. */
+    @Test
+    void staticInitializerTrust() throws Exception {
+        Set<String> found = outcomes("trust", "FIFO", NestedThreadsTest::initializerAfterADraw);
+        assertEquals(2, found.size(), found.toString());
+        Set<String> drawn = new TreeSet<>();
+        found.forEach(f -> drawn.add(f.substring(2)));
+        assertEquals(1, drawn.size(), found.toString());
     }
 }

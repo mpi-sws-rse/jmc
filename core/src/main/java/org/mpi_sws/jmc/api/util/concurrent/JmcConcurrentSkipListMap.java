@@ -44,18 +44,19 @@ import java.util.stream.Stream;
  * differ, so a strategy may explore executions that a finer model would not tell apart.
  *
  * <p>Calls that the JDK composes of several accesses are composed here in the same way: an iterator
- * raises a read event for each step, looks ahead by one entry and sees changes made meanwhile; {@code clear}, {@code putAll},
- * {@code containsValue}, {@code equals}, {@code forEach}, {@code replaceAll} and the calls of the
- * views go through the entries one by one; {@code compute}, {@code merge} and their relatives run
- * the function outside the critical section, and again if the entry has changed.
+ * raises a read event for each step, looks ahead by one entry and sees changes made meanwhile;
+ * {@code clear}, {@code putAll}, {@code containsValue}, {@code equals}, {@code forEach},
+ * {@code replaceAll} and the calls of the views go through the entries one by one; {@code compute},
+ * {@code merge} and their relatives run the function outside the critical section, and again if the
+ * entry has changed.
  *
- * <p>Three exceptions, which the report of a check that uses such a call names. {@code size} is exact
- * here; in the JDK it can miss modifications that other threads have not finished. Calls that poll
- * or return an entry, and iterators, take one step here; the JDK first finds the entry and then
- * takes its value, so another thread can change the map in between, and {@code pollFirstEntry} can
- * remove an entry that is no longer the first. A thread that goes through the map while the entry it
- * stands on is removed goes on with the entries that are there then; the JDK goes on from the removed
- * entry. A failure that needs one of these is not found.
+ * <p>Three exceptions, which the report of a check that uses such a call names. {@code size} is
+ * exact here; in the JDK it can miss modifications that other threads have not finished. Calls that
+ * poll or return an entry, and iterators, take one step here; the JDK first finds the entry and
+ * then takes its value, so another thread can change the map in between, and {@code pollFirstEntry}
+ * can remove an entry that is no longer the first. A thread that goes through the map while the
+ * entry it stands on is removed goes on with the entries that are there then; the JDK goes on from
+ * the removed entry. A failure that needs one of these is not found.
  *
  * <p>The comparator of the map, and {@code equals} of its values in {@code remove(key, value)} and
  * {@code replace(key, old, new)}, run inside the critical section; the JDK holds nothing there. If
@@ -236,7 +237,9 @@ public class JmcConcurrentSkipListMap<K, V> extends ConcurrentSkipListMap<K, V> 
                 });
     }
 
-    /** Ends the check, also if the program catches the exception or a thread other than main asks. */
+    /**
+     * Ends the check, also if the program catches the exception or a thread other than main asks.
+     */
     private static RuntimeException unsupported(String what) {
         String name = "java.util.concurrent.ConcurrentSkipListMap: " + what;
         JmcRefusal.refuse(name);
@@ -246,7 +249,7 @@ public class JmcConcurrentSkipListMap<K, V> extends ConcurrentSkipListMap<K, V> 
     /** The order of the entries: that of their keys. */
     @SuppressWarnings("unchecked")
     private Comparator<Map.Entry<K, V>> entryOrder() {
-        Comparator<? super K> order = comparator();
+        Comparator<? super K> order = super.comparator();
         return order != null
                 ? Map.Entry.comparingByKey(order)
                 : (a, b) -> ((Comparable<? super K>) a.getKey()).compareTo(b.getKey());
@@ -269,8 +272,8 @@ public class JmcConcurrentSkipListMap<K, V> extends ConcurrentSkipListMap<K, V> 
     }
 
     /**
-     * Goes through the entries as the bulk calls of the JDK do: the next entry is looked up when the
-     * action for the previous one has ended.
+     * Goes through the entries as the bulk calls of the JDK do: the next entry is looked up when
+     * the action for the previous one has ended.
      *
      * @param action returns whether to go on
      * @return whether the action has always returned true
@@ -816,8 +819,8 @@ public class JmcConcurrentSkipListMap<K, V> extends ConcurrentSkipListMap<K, V> 
     }
 
     /**
-     * Goes through the map as the JDK's spliterators do: a step keeps the next key, but the value is
-     * read when the entry is handed out, and an entry that has been removed by then is left out.
+     * Goes through the map as the JDK's spliterators do: a step keeps the next key, but the value
+     * is read when the entry is handed out, and an entry that has been removed by then is left out.
      */
     private class Parts<T> implements Spliterator<T> {
         private final Function<Map.Entry<K, V>, T> part;
@@ -1115,7 +1118,7 @@ public class JmcConcurrentSkipListMap<K, V> extends ConcurrentSkipListMap<K, V> 
                     Spliterator.ORDERED | Spliterator.SORTED | Spliterator.DISTINCT) {
                 @Override
                 public Comparator<? super K> getComparator() {
-                    return JmcConcurrentSkipListMap.this.comparator();
+                    return JmcConcurrentSkipListMap.super.comparator();
                 }
             };
         }

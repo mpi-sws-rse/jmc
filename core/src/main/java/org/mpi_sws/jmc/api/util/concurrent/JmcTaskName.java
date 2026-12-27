@@ -6,28 +6,31 @@ import org.mpi_sws.jmc.runtime.JmcRuntime;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Set;
 
 /**
- * A name of a task that is the same in every execution. For JMC's replacements only; it is not part of
- * the API for programs, and no strategy may depend on it.
+ * A name of a task that is the same in every execution. For JMC's replacements only; it is not part
+ * of the API for programs, and no strategy may depend on it.
  *
- * <p>The number of a task ({@link JmcRuntime#currentTask()}) counts the thread objects in the order in
- * which they are made, so it differs between executions in which two threads make threads in different
- * orders. The name of a task is the name of the task that made its thread object, with the number of
- * thread objects that this one had made in the execution before, also of those that are never started.
- * A task that does the same steps in two executions gives the same names. A strategy that repeats a
- * part of an execution repeats the steps of its tasks, so the names in that part are the same.
+ * <p>The number of a task ({@link JmcRuntime#currentTask()}) counts the thread objects in the order
+ * in which they are made, so it differs between executions in which two threads make threads in
+ * different orders. The name of a task is the name of the task that made its thread object, with
+ * the number of thread objects that this one had made in the execution before, also of those that
+ * are never started. A task that does the same steps in two executions gives the same names. A
+ * strategy that repeats a part of an execution repeats the steps of its tasks, so the names in that
+ * part are the same.
  *
- * <p>A task of a thread pool is named after the task that submits it; the worker that runs it plays no
- * part. If two tasks submit to one pool, the names do not depend on the order of the two.
+ * <p>A task of a thread pool is named after the task that submits it; the worker that runs it plays
+ * no part. If two tasks submit to one pool, the names do not depend on the order of the two.
  *
- * <p>A static initializer runs in the task that uses its class first, and from the second execution of a
- * check on in main, before the program. So while it runs, the calling task has the name of the
- * initializer, which is made of the class, and the threads made there are numbered on their own.
+ * <p>A static initializer runs in the task that uses its class first, and from the second execution
+ * of a check on in main, before the program; that of an interface or an enum runs only once. So
+ * while it runs, the calling task has the name of the initializer, which is made of the class, and
+ * the threads made there are numbered on their own.
  *
- * <p>The pools of JMC make their workers without a thread factory, so no thread object is made for a
- * worker. If a pool called a factory, the first task that submits would make one object more than in
- * an execution in which another task is first, and its later names would differ.
+ * <p>The pools of JMC make their workers without a thread factory, so no thread object is made for
+ * a worker. If a pool called a factory, the first task that submits would make one object more than
+ * in an execution in which another task is first, and its later names would differ.
  *
  * <p>Making and reading a name is no event and no scheduling point.
  *
@@ -39,10 +42,15 @@ public record JmcTaskName(JmcTaskName maker, int number, String initialized) {
 
     private static final JmcTaskName MAIN = new JmcTaskName(null, 1, null);
 
-    /** The method into which the agent moves the code of a static initializer. */
-    private static final String INITIALIZER = "$staticInitBody";
+    /**
+     * The methods with the code of a static initializer: the agent moves that of a class into the
+     * first; that of an interface or an enum stays in the second.
+     */
+    private static final Set<String> INITIALIZERS = Set.of("$staticInitBody", "<clinit>");
 
-    /** The names of one execution, by the task's number in it, and how many objects each task made. */
+    /**
+     * The names of one execution, by the task's number in it, and how many objects each task made.
+     */
     private static final Map<Long, JmcTaskName> NAMES = new HashMap<>();
 
     private static final Map<JmcTaskName, Integer> MADE = new HashMap<>();
@@ -53,7 +61,7 @@ public record JmcTaskName(JmcTaskName maker, int number, String initialized) {
         return StackWalker.getInstance()
                 .walk(
                         frames ->
-                                frames.filter(f -> f.getMethodName().equals(INITIALIZER))
+                                frames.filter(f -> INITIALIZERS.contains(f.getMethodName()))
                                         .findFirst()
                                         .map(f -> new JmcTaskName(null, 1, f.getClassName()))
                                         .orElse(null));
@@ -93,8 +101,8 @@ public record JmcTaskName(JmcTaskName maker, int number, String initialized) {
     }
 
     /**
-     * Returns the name of the calling task. Ends a thread left over from an earlier execution, and the
-     * check if the task was not made as a thread, a pool's task or a process.
+     * Returns the name of the calling task. Ends a thread left over from an earlier execution, and
+     * the check if the task was not made as a thread, a pool's task or a process.
      *
      * @return the name
      */

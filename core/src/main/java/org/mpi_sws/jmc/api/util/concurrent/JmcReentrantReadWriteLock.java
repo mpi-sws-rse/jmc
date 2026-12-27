@@ -30,13 +30,14 @@ import java.util.function.ToIntFunction;
  *
  * <p>Main and the first {@value #OF_MAIN} threads that main makes have their slots from the start.
  * Another task gets its slot when it first locks for reading, while it holds the gate, so that no
- * writer misses the slot. A task is known by its {@link JmcTaskName}, so it has the same slot in every
- * execution. Its number would not do: a strategy that repeats a part of an execution would meet the
- * locks of another task. A thread that a program's thread factory makes for a pool is not used: JMC's
- * pools make their workers themselves, and the lock goes by the submitted task. The first read locks of such tasks are ordered with each other: a strategy may explore
- * several executions that differ only in this order, but it misses none. The strategy {@code jmt}
- * would take the order as a synchronization of the readers and miss weak outcomes, so there it ends
- * the check with an error.
+ * writer misses the slot. A task is known by its {@link JmcTaskName}, so it has the same slot in
+ * every execution. Its number would not do: a strategy that repeats a part of an execution would
+ * meet the locks of another task. A thread that a program's thread factory makes for a pool is not
+ * used: JMC's pools make their workers themselves, and the lock goes by the submitted task. The
+ * first read locks of such tasks are ordered with each other: a strategy may explore several
+ * executions that differ only in this order, but it misses none. The strategy {@code jmt} would
+ * take the order as a synchronization of the readers and miss weak outcomes, so there it ends the
+ * check with an error.
  *
  * <p>A lock is reentrant, and a writer may lock for reading and then release the write lock. A
  * thread that asks for the write lock while it holds only the read lock would wait for itself
@@ -79,14 +80,19 @@ public class JmcReentrantReadWriteLock extends ReentrantReadWriteLock {
         private int reads;
         private int writes;
 
-        /** A lock operation was cut off because the execution ended; the thread's unlocks do nothing. */
+        /**
+         * A lock operation was cut off because the execution ended; the thread's unlocks do
+         * nothing.
+         */
         private boolean cutOff;
     }
 
     /** Orders the writers, and protects {@link #slots}. */
     private final transient JmcReentrantLock gate = new JmcReentrantLock();
 
-    /** All slots. Changed and iterated only by the holder of the gate, except for the fixed part. */
+    /**
+     * All slots. Changed and iterated only by the holder of the gate, except for the fixed part.
+     */
     private final transient List<Slot> slots = new ArrayList<>();
 
     /** The slots that are not there from the start. A task looks up only its own. */
@@ -121,8 +127,8 @@ public class JmcReentrantReadWriteLock extends ReentrantReadWriteLock {
     }
 
     /**
-     * The hold of the calling thread. The worker of a pool runs several tasks, so a thread that holds
-     * nothing takes the slot of the task that it runs now.
+     * The hold of the calling thread. The worker of a pool runs several tasks, so a thread that
+     * holds nothing takes the slot of the task that it runs now.
      */
     private Hold hold() {
         Hold hold = current();
@@ -258,7 +264,9 @@ public class JmcReentrantReadWriteLock extends ReentrantReadWriteLock {
         }
     }
 
-    /** Ends the check, also if the program catches the exception or a thread other than main asks. */
+    /**
+     * Ends the check, also if the program catches the exception or a thread other than main asks.
+     */
     private static RuntimeException unsupported(String method) {
         String name = "java.util.concurrent.locks.ReentrantReadWriteLock." + method;
         JmcRefusal.refuse(name);
