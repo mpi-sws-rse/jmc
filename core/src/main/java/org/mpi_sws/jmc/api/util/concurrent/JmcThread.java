@@ -8,6 +8,7 @@ import org.mpi_sws.jmc.runtime.HaltExecutionException;
 import org.mpi_sws.jmc.runtime.HaltTaskException;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
+import org.mpi_sws.jmc.runtime.JmcUnsupportedEventException;
 import org.mpi_sws.jmc.runtime.LeftoverThreadExit;
 import org.mpi_sws.jmc.runtime.ThreadExit;
 
@@ -50,6 +51,9 @@ public class JmcThread extends Thread implements GenerationCarrier {
      * it again. Read and written by this thread only: the JVM calls the handler on the dying thread.
      */
     private boolean haltReported;
+
+    /** Whether the JVM has called {@link #run()} on this thread. Read and written by this thread only. */
+    private boolean entered;
 
     /** The text of the first throwable told to the runtime; {@code null} if there was none. */
     private volatile String failureText;
@@ -188,15 +192,37 @@ public class JmcThread extends Thread implements GenerationCarrier {
      * to the runtime, which decides whether it fails the check ({@link JmcRuntime#taskFailed}).
      * If the report of the start fails, the body is not run and the task still ends and is
      * joined; a halt of the task as the answer to either report is logged only, and the body
-     * runs after such a start. When another thread calls this method inline, an error of the
-     * body and what the two reports throw go to that caller instead.
+     * runs after such a start.
      *
-     * <p>A {@link LeftoverThreadExit} ends the thread's own run silently. When this method is called
-     * inline by another thread, the exit is rethrown to that thread, and a current caller cannot run
-     * a thread object of an earlier iteration or check ({@link IllegalStateException}).
+     * <p>All of this is for the call that the JVM makes. A call by the program, by another thread or
+     * by the body itself, is an ordinary call, as in Java: the body runs as a part of the task of the
+     * caller, nothing is reported for the task of this object, and the caller gets what the body
+     * throws. If that is a refusal by the strategy or a halt for an error, the check fails also when
+     * the caller catches it. The object can still be started later.
+     *
+     * <p>A {@link LeftoverThreadExit} ends the thread's own run silently. A program's call passes it
+     * on, and cannot run a thread object of an earlier iteration or check ({@link
+     * IllegalStateException}).
      */
     @Override
     public void run() {
+        if (Thread.currentThread() != this || entered) {
+            Generation.exitIfLeftover();
+            requireCurrentGeneration();
+            Long caller = taskOfTheCaller();
+            try {
+                run1();
+            } catch (JmcUnsupportedEventException | HaltExecutionException e) {
+                // The caller can catch it, but what follows a refused operation is not explored:
+                // the check must not pass.
+                if (caller != null) {
+                    JmcRuntime.taskFailed(caller, e);
+                }
+                throw e;
+            }
+            return;
+        }
+        entered = true;
         try {
             Generation.exitIfLeftover();
             requireCurrentGeneration();
@@ -212,8 +238,7 @@ public class JmcThread extends Thread implements GenerationCarrier {
             } catch (RuntimeException | Error e) {
                 if (e.getClass() == HaltTaskException.class) {
                     LOGGER.error("Failed to start task: {}", JmcRuntime.textOf(e));
-                } else if (e instanceof ThreadExit || Thread.currentThread() != this) {
-                    // An inline caller gets what the start threw, and may catch it.
+                } else if (e instanceof ThreadExit) {
                     throw e;
                 } else {
                     // The body is not run; the task still ends below, so that a task waiting
@@ -229,8 +254,7 @@ public class JmcThread extends Thread implements GenerationCarrier {
                 }
             } catch (Exception e) {
                 // Whether it fails the check is decided by the runtime alone. An exception is
-                // not passed on from here, also not to a thread that calls this method inline:
-                // the record is then all that is left of it.
+                // not passed on from here: the record is then all that is left of it.
                 String text = recordFailure(e);
                 // A halt is one by its exact class: no method of a subclass is called.
                 if (e.getClass() == HaltExecutionException.class
@@ -243,13 +267,9 @@ public class JmcThread extends Thread implements GenerationCarrier {
                     LOGGER.error("Exception running the thread: {}", text);
                 }
             } catch (Throwable e) {
-                // When another thread calls this method inline, the error goes to that caller,
-                // which may catch it: it is not recorded here and this task is not halted.
-                if (Thread.currentThread() == this) {
-                    recordFailure(e);
-                    if (!(e instanceof LeftoverThreadExit)) {
-                        reportHalt();
-                    }
+                recordFailure(e);
+                if (!(e instanceof LeftoverThreadExit)) {
+                    reportHalt();
                 }
                 throw e;
             } finally {
@@ -263,7 +283,7 @@ public class JmcThread extends Thread implements GenerationCarrier {
                 } catch (RuntimeException | Error e) {
                     if (e.getClass() == HaltTaskException.class) {
                         LOGGER.error("Failed to finish task : {}", JmcRuntime.textOf(e));
-                    } else if (Thread.currentThread() != this || e instanceof ThreadExit) {
+                    } else if (e instanceof ThreadExit) {
                         throw e;
                     } else {
                         // Recorded; the task is still joined, so that the check can end.
@@ -273,15 +293,20 @@ public class JmcThread extends Thread implements GenerationCarrier {
                 JmcRuntime.join(jmcThreadId);
             }
         } catch (LeftoverThreadExit x) {
-            if (Thread.currentThread() != this) {
-                throw x;
-            }
+            // The thread is left over and ends here.
         } catch (RuntimeException e) {
             // Thrown outside the body and its end event: where the task was joined.
-            if (Thread.currentThread() == this) {
-                recordFailure(e);
-            }
+            recordFailure(e);
             throw e;
+        }
+    }
+
+    /** The task that makes a direct call of {@link #run()}, or {@code null} outside a check. */
+    private static Long taskOfTheCaller() {
+        try {
+            return JmcRuntime.currentTask();
+        } catch (RuntimeException e) {
+            return null;
         }
     }
 

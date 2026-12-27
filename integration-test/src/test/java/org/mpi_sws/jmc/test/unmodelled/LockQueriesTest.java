@@ -7,7 +7,6 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.mpi_sws.jmc.annotations.JmcIgnoreInstrumentation;
@@ -416,15 +415,8 @@ public class LockQueriesTest {
         refused("must", 0, "worker", directory);
     }
 
-    /**
-     * Main runs a thread object itself, whose body makes the call under must. The strategy must
-     * schedules no task after main calls {@code run()} of a thread object directly, so the program
-     * does not reach the call and the check does not end.
-     */
+    /** Main runs a thread object itself, whose body makes the call under must. */
     @Test
-    @Disabled(
-            "The strategy must schedules no task after main calls run() of a thread object"
-                    + " directly, so the program stops before the call and the check does not end.")
     void refusedInAnInlineRunUnderMust(@TempDir Path directory) throws Exception {
         refused("must", 0, "inline", directory);
     }

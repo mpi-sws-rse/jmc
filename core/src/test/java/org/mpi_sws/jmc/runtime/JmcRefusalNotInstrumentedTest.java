@@ -70,9 +70,12 @@ class JmcRefusalNotInstrumentedTest {
         notRefused();
         assertEquals("a.First", JmcRefusal.notInstrumented());
 
-        // A later check is refused from its start, also if a call is refused in it.
+        // A later check is refused from its start, also if a call or an event is refused in it.
         JmcRefusal.begin();
         try {
+            refusedForTheClass();
+            JmcRefusal.recorded(
+                    new JmcUnsupportedEventException(JmcRuntimeEvent.Type.ND_EVENT, "the test"));
             refusedForTheClass();
             refusedCall();
             refusedForTheClass();
