@@ -20,6 +20,7 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 
@@ -31,6 +32,8 @@ class ClassHierarchyTest {
     static class YourThread extends MyThread {}
 
     static class MyLock extends ReentrantLock {}
+
+    static class MyList extends CopyOnWriteArrayList<String> {}
 
     static class MyReadWriteLock extends ReentrantReadWriteLock {}
 
@@ -96,6 +99,8 @@ class ClassHierarchyTest {
         assertEquals(jmcThread, h.commonSuperClass(name(MyThread.class), jmcThread));
         assertEquals(jmcThread, h.commonSuperClass(jmcThread, name(YourThread.class)));
         assertEquals(jmcLock, h.commonSuperClass(name(MyLock.class), jmcLock));
+        String jmcList = "org/mpi_sws/jmc/api/util/concurrent/JmcCopyOnWriteArrayList";
+        assertEquals(jmcList, h.commonSuperClass(name(MyList.class), jmcList));
         String jmcReadWrite = "org/mpi_sws/jmc/api/util/concurrent/JmcReentrantReadWriteLock";
         assertEquals(
                 jmcReadWrite, h.commonSuperClass(name(MyReadWriteLock.class), jmcReadWrite));

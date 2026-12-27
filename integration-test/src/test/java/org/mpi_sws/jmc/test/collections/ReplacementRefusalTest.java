@@ -9,13 +9,23 @@ import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
 import org.mpi_sws.jmc.checker.JmcModelChecker;
 import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.ObjectOutputStream;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Date;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentSkipListMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
+import java.util.function.UnaryOperator;
 
 /**
  * A call that a replacement does not support ends the check, wherever the program makes it: an
@@ -80,6 +90,7 @@ public class ReplacementRefusalTest {
 
     private static final String LOCK = "java.util.concurrent.locks.ReentrantReadWriteLock.";
     private static final String MAP = "java.util.concurrent.ConcurrentSkipListMap: ";
+    private static final String LIST = "java.util.concurrent.CopyOnWriteArrayList.";
 
     private static void upgrade() {
         ReentrantReadWriteLock lock = new ReentrantReadWriteLock();
@@ -129,13 +140,6 @@ public class ReplacementRefusalTest {
         for (String strategy : List.of("trust", "random")) {
             refused(
                     strategy,
-                    name + "newCondition()",
-                    () -> {
-                        Lock lock = new ReentrantLock();
-                        lock.newCondition();
-                    });
-            refused(
-                    strategy,
                     name + "tryLock(long, TimeUnit)",
                     () -> {
                         Lock lock = new ReentrantLock();
@@ -145,18 +149,118 @@ public class ReplacementRefusalTest {
                             throw new IllegalStateException(e);
                         }
                     });
+        }
+    }
+
+    private interface Wait {
+        void at(Condition condition) throws InterruptedException;
+    }
+
+    /** Runs a wait by a thread that holds the lock. */
+    private static Runnable waiting(int holds, Wait wait) {
+        return () -> {
+            ReentrantLock lock = new ReentrantLock();
+            Condition condition = lock.newCondition();
+            for (int i = 0; i < holds; i++) {
+                lock.lock();
+            }
+            try {
+                wait.at(condition);
+            } catch (InterruptedException e) {
+                throw new IllegalStateException(e);
+            } finally {
+                for (int i = 0; i < holds; i++) {
+                    lock.unlock();
+                }
+            }
+        };
+    }
+
+    private static class InterruptibleLock extends ReentrantLock {
+        void interruptWaiters(Condition condition) {
+            getWaitingThreads(condition).forEach(Thread::interrupt);
+        }
+    }
+
+    /** A library ends the waits of others like this. An interrupt does not end a wait here, so the check ends. */
+    @Test
+    public void interruptOfAWaitingThread() {
+        for (String strategy : List.of("random", "pct")) {
             refused(
                     strategy,
-                    name + "lockInterruptibly()",
+                    "java.lang.Thread.interrupt()",
                     () -> {
-                        Lock lock = new ReentrantLock();
-                        try {
-                            lock.lockInterruptibly();
-                        } catch (InterruptedException e) {
-                            throw new IllegalStateException(e);
+                        InterruptibleLock lock = new InterruptibleLock();
+                        Condition never = lock.newCondition();
+                        Condition here = lock.newCondition();
+                        boolean[] waits = new boolean[1];
+                        Thread waiting =
+                                new Thread(
+                                        () -> {
+                                            lock.lock();
+                                            waits[0] = true;
+                                            here.signal();
+                                            never.awaitUninterruptibly();
+                                            lock.unlock();
+                                        });
+                        waiting.start();
+                        lock.lock();
+                        while (!waits[0]) {
+                            here.awaitUninterruptibly();
                         }
+                        lock.interruptWaiters(never);
+                        never.signal();
+                        lock.unlock();
                     });
         }
+    }
+
+    /** As above, when the thread that waits is main. */
+    @Test
+    public void interruptOfMainThatWaits() {
+        for (String strategy : List.of("random", "pct")) {
+            refused(
+                    strategy,
+                    "java.lang.Thread.interrupt()",
+                    () -> {
+                        InterruptibleLock lock = new InterruptibleLock();
+                        Condition never = lock.newCondition();
+                        lock.lock();
+                        new Thread(
+                                        () -> {
+                                            lock.lock();
+                                            lock.interruptWaiters(never);
+                                            never.signal();
+                                            lock.unlock();
+                                        })
+                                .start();
+                        never.awaitUninterruptibly();
+                        lock.unlock();
+                    });
+        }
+    }
+
+    /** Waits that are not modelled, and all waits under a strategy without waiting. */
+    @Test
+    public void condition() {
+        String name = "java.util.concurrent.locks.Condition.";
+        for (String strategy : List.of("trust", "random")) {
+            refused(strategy, name + "awaitNanos(long)", waiting(1, c -> c.awaitNanos(1)));
+            refused(
+                    strategy,
+                    name + "await(long, TimeUnit)",
+                    waiting(1, c -> c.await(1, TimeUnit.SECONDS)));
+            refused(
+                    strategy,
+                    name + "awaitUntil(Date)",
+                    waiting(1, c -> c.awaitUntil(new Date(0))));
+        }
+        String without = " under this strategy; random, pct and jmt support it";
+        refused("trust", name + "await()" + without, waiting(1, Condition::await));
+        refused(
+                "trust",
+                name + "awaitUninterruptibly()" + without,
+                waiting(1, Condition::awaitUninterruptibly));
     }
 
     @Test
@@ -177,5 +281,105 @@ public class ReplacementRefusalTest {
                                 "trust",
                                 MAP + name,
                                 () -> call.accept(new ConcurrentSkipListMap<>())));
+    }
+
+    @Test
+    public void hashMap() {
+        String name = "java.util.concurrent.ConcurrentHashMap";
+        for (String strategy : List.of("trust", "random")) {
+            refused(
+                    strategy,
+                    name + ".forEach(long, BiConsumer)",
+                    () -> new ConcurrentHashMap<>().forEach(1, (k, v) -> {}));
+            refused(
+                    strategy,
+                    name + ": parallelStream of a view",
+                    () -> new ConcurrentHashMap<>().keySet().parallelStream());
+            refused(
+                    strategy,
+                    name + ": modification by a function or equals that the map runs",
+                    () -> {
+                        ConcurrentHashMap<Integer, Integer> map = new ConcurrentHashMap<>();
+                        map.computeIfAbsent(1, k -> map.putIfAbsent(2, 2));
+                    });
+        }
+    }
+
+    @Test
+    public void list() {
+        refused("trust", LIST + "subList", () -> new CopyOnWriteArrayList<>(List.of(1)).subList(0, 1));
+        refused("trust", LIST + "parallelStream", () -> new CopyOnWriteArrayList<>().parallelStream());
+        refused(
+                "trust",
+                LIST + "writeObject",
+                () -> {
+                    try {
+                        new ObjectOutputStream(new ByteArrayOutputStream())
+                                .writeObject(new CopyOnWriteArrayList<>());
+                    } catch (IOException e) {
+                        throw new IllegalStateException(e);
+                    }
+                });
+    }
+
+    private static class OwnList extends CopyOnWriteArrayList<Integer> {}
+
+    /** The monitor of the wrapper is not JMC's, so a switch in a call of the collection would hang. */
+    @Test
+    public void synchronizedWrapperOfAReplacement() {
+        String collections = "java.util.Collections.synchronized";
+        String of = " of a collection that JMC replaces";
+        for (String strategy : List.of("trust", "random", "pct")) {
+            refused(
+                    strategy,
+                    collections + "List(List)" + of,
+                    () -> Collections.synchronizedList(new CopyOnWriteArrayList<>()));
+            refused(
+                    strategy,
+                    collections + "Collection(Collection)" + of,
+                    () -> Collections.synchronizedCollection(new OwnList()));
+            refused(
+                    strategy,
+                    collections + "NavigableMap(NavigableMap)" + of,
+                    () -> Collections.synchronizedNavigableMap(new ConcurrentSkipListMap<>()));
+            refused(
+                    strategy,
+                    collections + "SortedMap(SortedMap)" + of,
+                    () -> Collections.synchronizedSortedMap(new ConcurrentSkipListMap<>()));
+            refused(
+                    strategy,
+                    collections + "Set(Set)" + of,
+                    () -> Collections.synchronizedSet(new ConcurrentSkipListMap<>().keySet()));
+            refused(
+                    strategy,
+                    collections + "Map(Map)" + of,
+                    () -> {
+                        UnaryOperator<Map<Integer, Integer>> wrap = Collections::synchronizedMap;
+                        wrap.apply(new ConcurrentSkipListMap<>());
+                    });
+        }
+    }
+
+    /** Around a collection of the JDK such a wrapper is allowed. */
+    @Test
+    public void synchronizedWrapperOfAnotherCollection() throws Exception {
+        for (String strategy : List.of("trust", "random", "pct")) {
+            new JmcModelChecker(
+                            new JmcCheckerConfiguration.Builder()
+                                    .numIterations(20)
+                                    .strategyType(strategy)
+                                    .seed(1L)
+                                    .reportPath("build/test-results/refusal")
+                                    .build())
+                    .check(
+                            new JmcFunctionalTestTarget(
+                                    "wrapper",
+                                    () -> {
+                                        List<Integer> list =
+                                                Collections.synchronizedList(new ArrayList<>());
+                                        inThread(() -> list.add(1));
+                                        assertEquals(List.of(1), new ArrayList<>(list));
+                                    }));
+        }
     }
 }

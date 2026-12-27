@@ -4,9 +4,15 @@ import org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException;
 
 import java.lang.invoke.MethodType;
 import java.util.List;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentSkipListMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
@@ -173,7 +179,7 @@ public final class JmcRefusal {
     }
 
     /**
-     * Refuses a call to an interface of {@code java.util.concurrent}, or to a map, read-write lock or
+     * Refuses a call to an interface of {@code java.util.concurrent}, or to a list, map, read-write lock or
      * thread pool that a library may have made, unless it runs code of the program, or of one of JMC's
      * replacements that model the method. A class of the program can inherit the method from a class of
      * {@code java.util.concurrent}; the call is refused then.
@@ -199,6 +205,22 @@ public final class JmcRefusal {
     }
 
     /**
+     * Refuses to wrap a collection that JMC replaces in a synchronized one of the JDK. The wrapper
+     * calls the collection while it holds a monitor that JMC does not see. JMC can switch the thread
+     * in that call, and the next thread that waits for the monitor would stop the check for ever.
+     *
+     * @param object the collection
+     * @param name the name of the call
+     * @throws JmcUnsupportedFeatureException if JMC, or a class of the program that extends one of
+     *     JMC's, implements the collection and a check is running
+     */
+    public static void refuseReplacement(Object object, String name) {
+        if (run != null && object != null && ORIGIN.get(object.getClass()) == Origin.REPLACEMENT) {
+            refuse(name + " of a collection that JMC replaces");
+        }
+    }
+
+    /**
      * Refuses an object of a class that JMC replaces, if a library made it. The program would use it
      * as one of the replacement and fail with a {@code ClassCastException}, which only ends the thread.
      *
@@ -218,6 +240,23 @@ public final class JmcRefusal {
         return object;
     }
 
+    /**
+     * The classes of the JDK that JMC replaces, that can be extended, and whose objects a call can reach
+     * through an interface or a class of {@code java.util.concurrent}. A subclass whose superclass is not
+     * JMC's runs the JDK's code, on threads or locks that JMC does not control.
+     */
+    private static final Set<Class<?>> EXTENSIBLE =
+            Set.of(
+                    ThreadPoolExecutor.class,
+                    ScheduledThreadPoolExecutor.class,
+                    FutureTask.class,
+                    ReentrantLock.class,
+                    ReentrantReadWriteLock.class,
+                    ReentrantReadWriteLock.ReadLock.class,
+                    ReentrantReadWriteLock.WriteLock.class,
+                    ConcurrentSkipListMap.class,
+                    CopyOnWriteArrayList.class);
+
     /** The classes of the JDK that JMC replaces and whose objects a library can make. */
     private static final List<Class<?>> REPLACED =
             List.of(
@@ -230,8 +269,10 @@ public final class JmcRefusal {
                     AtomicReferenceArray.class,
                     AtomicStampedReference.class,
                     ExecutorService.class,
+                    CopyOnWriteArrayList.class,
                     ConcurrentSkipListMap.class,
                     ReentrantReadWriteLock.class,
+                    ConcurrentHashMap.class,
                     Future.class);
 
     /**
@@ -318,7 +359,7 @@ public final class JmcRefusal {
 
     /** Whether the method that an object of the class runs is written in the program. */
     private static boolean isDeclaredByProgram(Class<?> type, String method, String descriptor) {
-        if (declaredIn(type) != Origin.PROGRAM) {
+        if (declaredIn(type) != Origin.PROGRAM || extendsUncontrolled(type)) {
             return false;
         }
         try {
@@ -331,6 +372,18 @@ public final class JmcRefusal {
             // also if a class named in the declaration of some method does not exist
             return false;
         }
+    }
+
+    /**
+     * Whether a class extends one that JMC replaces, and not the replacement, such as a class of a
+     * library. What it declares itself may still use what it inherits.
+     */
+    private static boolean extendsUncontrolled(Class<?> type) {
+        Class<?> c = type;
+        while (c != null && declaredIn(c) == Origin.PROGRAM) {
+            c = c.getSuperclass();
+        }
+        return EXTENSIBLE.contains(c);
     }
 
     private enum Origin {

@@ -1,5 +1,6 @@
 package org.mpi_sws.jmc.api.util.concurrent;
 
+import org.mpi_sws.jmc.runtime.CheckLimits;
 import org.mpi_sws.jmc.runtime.Generation;
 import org.mpi_sws.jmc.runtime.JmcRefusal;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
@@ -8,6 +9,7 @@ import org.mpi_sws.jmc.strategies.SchedulingStrategy;
 import org.mpi_sws.jmc.strategies.must.MustStrategy;
 import org.mpi_sws.jmc.strategies.trust.MeasureGraphCoverageStrategy;
 import org.mpi_sws.jmc.strategies.trust.TrustStrategy;
+import java.util.Collection;
 import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.Condition;
@@ -19,8 +21,9 @@ import java.util.concurrent.locks.Lock;
  *
  * <p>Yields control to the runtime for lock and unlock.
  *
- * <p>A program can also use the lock as a {@link Lock}. What JMC does not model of that interface,
- * waiting with a time limit, interruptible locking and conditions, ends the check.
+ * <p>A program can also use the lock as a {@link Lock}. Waiting for the lock with a time limit is
+ * not modelled and ends the check. A lock that is fair is treated as one that is not: every order of
+ * the threads is possible.
  */
 public class JmcReentrantLock implements Lock {
 
@@ -28,6 +31,9 @@ public class JmcReentrantLock implements Lock {
     private int token = 0;
     /** The monitor object this lock stands in for (for {@code synchronized} blocks), or {@code null} when it is a standalone lock. */
     private final Object lockObj;
+
+    /** What {@link #isFair()} answers. */
+    private final boolean fair;
 
     /** Who holds the lock, or {@code null}. Only the thread that has control reads and writes it. */
     private Hold hold;
@@ -53,6 +59,16 @@ public class JmcReentrantLock implements Lock {
      * write of {@code token} and yields.
      */
     public JmcReentrantLock() {
+        this(false);
+    }
+
+    /**
+     * Creates a standalone lock, as {@link #JmcReentrantLock()}.
+     *
+     * @param fair the answer of {@link #isFair()}; it has no other effect
+     */
+    public JmcReentrantLock(boolean fair) {
+        this.fair = fair;
         JmcRuntimeUtils.writeEventWithoutYield(
                 this, 0, "org/mpi_sws/jmc/api/util/concurrent/JmcReentrantLock", "token", "I");
         token = 0;
@@ -67,6 +83,7 @@ public class JmcReentrantLock implements Lock {
      * @param lockObj the monitor object this lock represents
      */
     public JmcReentrantLock(Object lockObj) {
+        this.fair = false;
         this.lockObj = lockObj;
     }
 
@@ -105,7 +122,7 @@ public class JmcReentrantLock implements Lock {
     }
 
     /** What {@link #lock} does. A subclass can override that one, and not what the other methods do. */
-    private void acquire() {
+    void acquire() {
         if (isHeldByCaller()) {
             hold = new Hold(hold.generation(), hold.thread(), hold.times() + 1);
             JmcRuntime.countStep();
@@ -158,6 +175,11 @@ public class JmcReentrantLock implements Lock {
      */
     @Override
     public void unlock() {
+        release();
+    }
+
+    /** What {@link #unlock} does; see {@link #acquire}. */
+    void release() {
         if (Generation.isLeftover()) {
             token = 0;
             return;
@@ -255,16 +277,76 @@ public class JmcReentrantLock implements Lock {
         return false;
     }
 
+    /**
+     * Acquires the lock, unless the calling thread is interrupted before it asks for it. An
+     * interrupt while it waits for the lock is not modelled; the report of the check names this.
+     */
     @Override
-    public void lockInterruptibly() {
-        JmcRefusal.refuse("java.util.concurrent.locks.ReentrantLock.lockInterruptibly()");
-        throw new UnsupportedOperationException("lockInterruptibly");
+    public void lockInterruptibly() throws InterruptedException {
+        CheckLimits.note(JmcCondition.INTERRUPT_LIMIT);
+        if (Thread.interrupted()) {
+            throw new InterruptedException();
+        }
+        acquire();
     }
 
     @Override
     public Condition newCondition() {
-        JmcRefusal.refuse("java.util.concurrent.locks.ReentrantLock.newCondition()");
-        throw new UnsupportedOperationException("newCondition");
+        return new JmcCondition(this);
+    }
+
+    public final boolean isFair() {
+        return fair;
+    }
+
+    /**
+     * Whether a thread waits at a condition of this lock.
+     *
+     * @param condition a condition of this lock
+     * @return whether a thread waits at it
+     */
+    public boolean hasWaiters(Condition condition) {
+        return getWaitQueueLength(condition) > 0;
+    }
+
+    /**
+     * The number of threads that wait at a condition of this lock.
+     *
+     * @param condition a condition of this lock
+     * @return the number of threads
+     */
+    public int getWaitQueueLength(Condition condition) {
+        return ownCondition(condition).waiters();
+    }
+
+    /**
+     * The threads that wait at a condition of this lock, the longest wait first. For subclasses, as
+     * in the JDK. A thread that a signal has woken is not among them. For main and the threads of a
+     * pool the object is not {@code equal} to what {@code Thread.currentThread()} gives there, since
+     * each of the two makes a new one.
+     *
+     * @param condition a condition of this lock
+     * @return the threads, in a collection of the caller's own
+     */
+    protected Collection<Thread> getWaitingThreads(Condition condition) {
+        return ownCondition(condition).waitingThreads();
+    }
+
+    /** The condition, if it is one of this lock and the calling thread holds the lock. */
+    private JmcCondition ownCondition(Condition condition) {
+        Objects.requireNonNull(condition);
+        if (!(condition instanceof JmcCondition own) || !own.isOf(this)) {
+            throw new IllegalArgumentException("not owner");
+        }
+        if (!isHeldByCaller()) {
+            throw new IllegalMonitorStateException();
+        }
+        return own;
+    }
+
+    /** How often the calling thread holds this lock. */
+    int holdsOfCaller() {
+        return isHeldByCaller() ? hold.times() : 0;
     }
 
     /** Ends the check. Outside a check the time limit is ignored. */

@@ -9,12 +9,14 @@ import org.mpi_sws.jmc.uninstrumented.Library;
 import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.function.IntFunction;
 import java.util.function.Supplier;
@@ -47,6 +49,16 @@ public class LambdaSignatureTest {
 
     private static AtomicLong twice(AtomicInteger i) {
         return new AtomicLong(2L * i.get());
+    }
+
+    @JmcCheck
+    @JmcCheckConfiguration(numIterations = 20)
+    @JmcTrustStrategy
+    public void hashMap() throws Exception {
+        BiFunction<ConcurrentHashMap<Integer, Integer>, Integer, Integer> get = (m, k) -> m.get(k);
+        ConcurrentHashMap<Integer, Integer> map = new ConcurrentHashMap<>();
+        map.put(1, 2);
+        same(get.apply(map, 1), 2);
     }
 
     @JmcCheck

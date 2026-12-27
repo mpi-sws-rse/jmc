@@ -21,6 +21,7 @@ class ModelledClassesTest {
     private static final List<String> REPLACEMENTS =
             List.of(
                     "JmcReentrantLock",
+                    "JmcCondition",
                     "JmcReentrantReadWriteLock",
                     "JmcReentrantReadWriteLock$ReadLock",
                     "JmcReentrantReadWriteLock$WriteLock",
@@ -69,7 +70,14 @@ class ModelledClassesTest {
         assertTrue(modelled(C + "locks/Lock", "unlock", "()V"));
         assertTrue(modelled(C + "ConcurrentSkipListMap", "size", "()I"));
         assertTrue(modelled(C + "ConcurrentMap", "size", "()I"));
+        assertTrue(modelled(C + "CopyOnWriteArrayList", "size", "()I"));
         assertFalse(modelled(C + "ConcurrentHashMap", "size", "()I"));
+        assertTrue(modelled(R + "JmcConcurrentHashMap", "size", "()I"));
+        assertTrue(modelled(R + "JmcConcurrentHashMap$KeySetView", "retainAll", "(Ljava/util/Collection;)Z"));
+        assertFalse(modelled(R + "JmcConcurrentHashMap", "forEachKey", "(JLjava/util/function/Consumer;)V"));
+        assertEquals(
+                "java.util.concurrent.ConcurrentHashMap",
+                ModelledClasses.jdkName(R + "JmcConcurrentHashMap"));
     }
 
     private static boolean declares(Class<?> replacement, Method method) {
@@ -92,6 +100,7 @@ class ModelledClassesTest {
         for (String type :
                 List.of(
                         C + "locks/Lock",
+                        C + "locks/Condition",
                         C + "locks/ReadWriteLock",
                         C + "ConcurrentMap",
                         C + "ConcurrentNavigableMap")) {

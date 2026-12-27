@@ -19,6 +19,8 @@ import org.mpi_sws.jmc.runtime.LeftoverThreadExit;
 import org.mpi_sws.jmc.runtime.ThreadExit;
 import org.mpi_sws.jmc.strategies.tracker.TrackTasks;
 
+import java.util.Objects;
+
 /**
  * This class is a wrapper around the Java Thread class - {@link java.lang.Thread}. It is used to
  * intercept the start, finish, and interrupt events of a thread.
@@ -93,6 +95,29 @@ public class JmcThread extends Thread implements GenerationCarrier {
     }
 
     /**
+     * Constructs a new JmcThread object with the given name.
+     *
+     * @throws NullPointerException if the name is null; no task is created then
+     */
+    public JmcThread(String name) {
+        this(null, name);
+    }
+
+    /**
+     * Constructs a new JmcThread object with the given Runnable and name.
+     *
+     * @throws NullPointerException if the name is null; no task is created then
+     */
+    public JmcThread(Runnable r, String name) {
+        this(r, Objects.requireNonNull(name, "'name' cannot be null"), JmcRuntime.addNewTask());
+    }
+
+    private JmcThread(Runnable r, String name, Long jmcThreadId) {
+        this(r, jmcThreadId);
+        setName(name);
+    }
+
+    /**
      * Private constructor for wrapping an existing thread/runnable.
      *
      * <p>When {@code initialize} is {@code true} a new runtime task is allocated and the interrupt
@@ -110,10 +135,14 @@ public class JmcThread extends Thread implements GenerationCarrier {
             this.createdBy = JmcRuntime.currentTask();
             JmcTaskName.made(jmcThreadId, createdBy, generation);
             super.setUncaughtExceptionHandler(this::handleInterrupt);
+            nameAfterTask();
         } else {
             this.jmcThreadId = null;
             this.createdBy = null;
             this.generation = NONE;
+            if (r instanceof Thread) {
+                setName(isMainTask() ? "main" : ((Thread) r).getName());
+            }
         }
         this.startedBy = createdBy;
     }
@@ -129,6 +158,7 @@ public class JmcThread extends Thread implements GenerationCarrier {
         this.startedBy = createdBy;
         JmcTaskName.made(jmcThreadId, createdBy, generation);
         super.setUncaughtExceptionHandler(this::handleInterrupt);
+        nameAfterTask();
         LOGGER = LogManager.getLogger(JmcThread.class.getName() + " Task=" + jmcThreadId);
     }
 
@@ -143,6 +173,33 @@ public class JmcThread extends Thread implements GenerationCarrier {
         this.startedBy = createdBy;
         JmcTaskName.made(jmcThreadId, createdBy, generation);
         super.setUncaughtExceptionHandler(this::handleInterrupt);
+        nameAfterTask();
+    }
+
+    /**
+     * Names an unnamed thread after its task. The JDK's own numbers go on from one execution to the
+     * next, so that a program which uses such a name would not repeat itself.
+     *
+     * <p>The main thread is task 1, so the first unnamed thread is {@code Thread-2}, where a JVM that
+     * starts the program alone gives {@code Thread-0}.
+     */
+    private void nameAfterTask() {
+        setName("Thread-" + jmcThreadId);
+    }
+
+    /**
+     * Whether the calling thread, which is not a JmcThread, runs the main task of a check. The JVM's
+     * thread can have any name then, such as that of the build tool's worker.
+     */
+    private static boolean isMainTask() {
+        if (Generation.isLeftover()) {
+            return false;
+        }
+        try {
+            return JmcRuntime.currentTask() == 1L;
+        } catch (HaltExecutionException | NullPointerException e) {
+            return false; // no check is running
+        }
     }
 
     /**
