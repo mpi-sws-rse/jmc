@@ -5,6 +5,7 @@ import com.google.gson.JsonObject;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * A single action of the program under test, as seen by the Trust algorithm.
@@ -24,6 +25,10 @@ public class Event {
     private final Key key;
     /** The kind of action this event represents. */
     private final Type type;
+    /** The class of the object that the event touches, or the name of the class of a static field. */
+    private Object owner;
+    /** The member of the object that the event touches. */
+    private String member;
     /** Open-ended per-event data (read/written values, thread-start metadata, formulas, ...). */
     private final Map<String, Object> attributes;
 
@@ -48,6 +53,8 @@ public class Event {
      */
     public Event clone() {
         Event e = new Event(key.getTaskId(), location, type);
+        e.owner = owner;
+        e.member = member;
         e.key.setTimestamp(key.getTimestamp());
         e.key.setToStamp(key().getToStamp());
         e.attributes.putAll(attributes);
@@ -143,6 +150,28 @@ public class Event {
      */
     public Key key() {
         return key;
+    }
+
+    /**
+     * Notes the class and the member of the location. Unlike the hash code of the object, they are
+     * the same in every execution.
+     */
+    void setPlace(Location place) {
+        // A static field is named by its class already.
+        owner = place.instance == null || place.instance instanceof String
+                ? place.instance : place.instance.getClass();
+        member = place.param;
+    }
+
+    /** Takes over the place of an event at the same location. */
+    void setPlace(Event other) {
+        owner = other.owner;
+        member = other.member;
+    }
+
+    /** Returns whether this event and the given one touch the same member of the same class. */
+    boolean hasSamePlace(Event other) {
+        return Objects.equals(owner, other.owner) && Objects.equals(member, other.member);
     }
 
     /**
@@ -590,5 +619,29 @@ public class Event {
      */
     public Key getKey() {
         return key;
+    }
+
+    /** What the event is, for messages: the operation, what it touches, and the task. */
+    String describe() {
+        String operation =
+                switch (type) {
+                    case READ -> "read";
+                    case WRITE -> EventUtils.isLockReleaseWrite(this) ? "release" : "write";
+                    case READ_EX, WRITE_EX -> "acquire";
+                    case ASSUME -> "assumption";
+                    case SYMBOLIC -> "symbolic condition";
+                    default -> EventUtils.isThreadStart(this)
+                            ? "start"
+                            : EventUtils.isThreadFinish(this) ? "end" : "join";
+                };
+        String place = "";
+        if (owner instanceof Class<?> c) {
+            place = " of " + c.getName() + "." + member;
+        } else if (owner != null) {
+            // The class in its internal form, then the type of the field.
+            place = " of the static field " + owner.toString().split(" ")[0].replace('/', '.') + "." + member;
+        }
+        // The runtime counts tasks from 1.
+        return operation + place + " by task " + (getTaskId() + 1);
     }
 }

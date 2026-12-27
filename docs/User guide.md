@@ -99,6 +99,20 @@ the execution ends when none can go on.
 The strategies `random` and `pct` end an execution with main. What the other threads would do after
 that, a failure included, is not seen: let main join its threads.
 
+## Programs that do not repeat an execution
+
+`trust` runs an execution again to reach a point where it can go on differently, so what a program does may depend only
+on the order of its threads. If an execution that is run again does something else than before, the check ends with "it
+did not repeat an execution" and names the first difference. This says nothing about the program's correctness. Usual
+causes:
+
+- a static field that keeps its value from an earlier execution, for example a cache or a counter;
+- a static initialiser: the first execution runs it where the class is used first, later ones at their start. A class
+  that an earlier check in the same JVM has initialised has the same effect;
+- the clock, and random numbers.
+
+A difference in values alone is not noticed as long as the program reads, writes and locks the same.
+
 ## Visualizing the execution graphs
 
 With the `trust` strategy and `debug = true`, JMC records the execution graphs in the report directory

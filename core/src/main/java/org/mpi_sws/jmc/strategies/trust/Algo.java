@@ -48,6 +48,13 @@ public class Algo {
     private ExecutionGraph executionGraph;
     /** True while replaying a guiding schedule so the program reaches a revisited graph's state. */
     private boolean isGuiding;
+    /** While guiding: whether the event expected before the next scheduling step was reported. */
+    private boolean expectedSeen;
+    /** The first event of this execution that is not the one of the graph, or {@code null}. */
+    private String replayDifference;
+    /** While guiding: the location in this run of each location of the graph, and the reverse. */
+    private final Map<Integer, Integer> runLocations = new HashMap<>();
+    private final Map<Integer, Integer> graphLocations = new HashMap<>();
     /** The recursion tree of pending forward/backward revisits. */
     private final ExplorationStack explorationStack;
     /** Maps location hash codes across iterations so accesses alias consistently. */
@@ -183,7 +190,12 @@ public class Algo {
             return null;
         }
         // Otherwise, the next task must be the tail of trace sequence which Trust is going to explore its extension.
-        SchedulingChoice<?> out = guidingTaskSchedule.pop().choice();
+        SchedulingChoiceWrapper popped = guidingTaskSchedule.pop();
+        SchedulingChoice<?> out = popped.choice();
+        if (popped.before() != null && !expectedSeen) {
+            differs(popped.before(), null);
+        }
+        expectedSeen = false;
         if (guidingTaskSchedule.isEmpty()) {
             LOGGER.debug("End of guiding phase");
             isGuiding = false;
@@ -232,6 +244,57 @@ public class Algo {
     }
 
     /**
+     * Compares the event that a task reports with the one the graph has at this place. An execution
+     * that is run again has to repeat the events of the graph: if it does not, every later step
+     * would be given to the wrong task.
+     */
+    private void compareWithGraph(Event expected, Event event) {
+        if (EventUtils.isLockAcquireWrite(event)) {
+            // Reported together with the read of the acquire, which has been compared.
+            return;
+        }
+        if (expected == null || expectedSeen || !sameOperation(expected, event)) {
+            differs(expectedSeen ? null : expected, event);
+        }
+        expectedSeen = true;
+    }
+
+    private boolean sameOperation(Event expected, Event event) {
+        if (!Objects.equals(expected.getTaskId(), event.getTaskId())
+                || !EventUtils.isSameKind(expected, event)
+                || !expected.hasSamePlace(event)) {
+            return false;
+        }
+        if (expected.getLocation() == null) {
+            return true;
+        }
+        // One object of the graph is one object of the run.
+        Integer run = runLocations.putIfAbsent(expected.getLocation(), event.getLocation());
+        Integer graph = graphLocations.putIfAbsent(event.getLocation(), expected.getLocation());
+        return (run == null || run.equals(event.getLocation()))
+                && (graph == null || graph.equals(expected.getLocation()));
+    }
+
+    private void differs(Event expected, Event event) {
+        if (replayDifference == null) {
+            replayDifference =
+                    "before: "
+                            + (expected == null ? "no recorded operation" : expected.describe())
+                            + "; now: "
+                            + (event == null ? "a step without a recorded operation" : event.describe());
+        }
+    }
+
+    /**
+     * Where the current execution, which is run again, has not repeated its graph.
+     *
+     * @return both operations, or {@code null} if there is no difference so far
+     */
+    String getReplayDifference() {
+        return replayDifference;
+    }
+
+    /**
      * Consumes the next guiding-schedule entry as the program replays an event during guiding:
      * enforces block/end markers, re-maps the event's location onto the schedule's expected location
      * (via {@link LocationStore} aliases), and delivers symbolic results.
@@ -250,6 +313,10 @@ public class Algo {
         }
         SchedulingChoiceWrapper choiceW = guidingTaskSchedule.peek();
         SchedulingChoice<?> choice = choiceW.choice();
+        compareWithGraph(choiceW.before(), event);
+        if (replayDifference != null) {
+            return;
+        }
         if (choice.isBlockTask()) {
             throw HaltTaskException.blocked(choice.getTaskId());
         } else if (choice.isBlockExecution()) {
@@ -619,6 +686,10 @@ public class Algo {
 
         // We are guiding
         isGuiding = true;
+        expectedSeen = false;
+        replayDifference = null;
+        runLocations.clear();
+        graphLocations.clear();
 
         LOGGER.debug("Initializing the {}th iteration", iteration);
         findNextExplorationChoice();
@@ -1509,6 +1580,7 @@ public class Algo {
                             read.getEvent().getLocation(),
                             Event.Type.WRITE_EX);
             additionalWrite.setAttribute("lock_acquire", true);
+            additionalWrite.setPlace(read.getEvent());
             item.addAdditionalEvent(additionalWrite);
             explorationStack.push(item);
             logNewChild(item);
@@ -1541,6 +1613,7 @@ public class Algo {
                             acquire.setAttribute("lock_acquire", true);
                             ExecutionGraphNode read = graph.addEvent(acquire);
                             ExecutionGraphNode held = graph.getCoMax(location);
+                            acquire.setPlace(held.getEvent());
                             if (held.happensBefore(read)) {
                                 return;
                             }
@@ -1684,10 +1757,12 @@ public class Algo {
 
         Event readEvent = new Event(event.getTaskId(), event.getLocation(), Event.Type.READ_EX);
         readEvent.setAttribute("lock_acquire", true);
+        readEvent.setPlace(event);
         handleLockAcquireRead(readEvent);
 
         Event writeEvent = new Event(event.getTaskId(), event.getLocation(), Event.Type.WRITE_EX);
         writeEvent.setAttribute("lock_acquire", true);
+        writeEvent.setPlace(event);
         handleLockAcquireWrite(writeEvent);
     }
 
