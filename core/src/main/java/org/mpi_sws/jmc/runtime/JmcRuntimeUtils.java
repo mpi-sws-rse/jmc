@@ -493,33 +493,87 @@ public class JmcRuntimeUtils {
     /**
      * Joins the specified thread, waiting for it to finish for a specified time.
      *
-     * <p>This method updates the JMC runtime event and yields control to the scheduler.
+     * <p>A time of 0 waits without a limit, as in Java. Another time is refused: JMC has no execution in
+     * which it runs out.
      *
      * @param t the thread to join
      * @param millis the maximum time to wait in milliseconds
+     * @throws IllegalArgumentException if the time is negative
      * @throws InterruptedException if the current thread is interrupted while waiting
      */
     public static void join(Thread t, long millis) throws InterruptedException {
+        if (millis < 0) {
+            throw new IllegalArgumentException("timeout value is negative");
+        }
+        JmcRefusal.refuseIfTimed(millis, "java.lang.Thread.join with a time limit");
         JmcThread jmcThread = (JmcThread) t;
         jmcThread.join1(millis);
     }
 
     /**
-     * Joins the specified thread, waiting for it to finish for a specified time and nanoseconds.
-     *
-     * <p>This method updates the JMC runtime event and yields control to the scheduler.
+     * Joins the specified thread, waiting for it to finish for a specified time and nanoseconds; see
+     * {@link #join(Thread, long)}.
      *
      * @param t the thread to join
      * @param millis the maximum time to wait in milliseconds
      * @param nanos additional nanoseconds to wait
      * @throws InterruptedException if the current thread is interrupted while waiting
+     * @throws IllegalArgumentException if a time is out of range
      */
     public static void join(Thread t, long millis, int nanos) throws InterruptedException {
+        if (millis < 0) {
+            throw new IllegalArgumentException("timeout value is negative");
+        }
+        if (nanos < 0 || nanos > 999999) {
+            throw new IllegalArgumentException("nanosecond timeout value out of range");
+        }
         if (nanos > 0 && millis < Long.MAX_VALUE) {
             millis++;
         }
-        JmcThread jmcThread = (JmcThread) t;
-        jmcThread.join1(millis);
+        join(t, millis);
+    }
+
+    /**
+     * Joins the specified thread, waiting for it to finish for a duration. It is refused in a check,
+     * for every duration: one that is not positive only asks whether the thread has ended. This holds
+     * for a thread that is not started too, because the strategy does not know that the answer depends
+     * on the order of the join and the start.
+     *
+     * @param t the thread to join
+     * @param duration the maximum time to wait
+     * @return whether the thread has ended
+     * @throws InterruptedException if the current thread is interrupted while waiting
+     */
+    public static boolean join(Thread t, java.time.Duration duration) throws InterruptedException {
+        java.util.Objects.requireNonNull(duration);
+        JmcRefusal.refuse("java.lang.Thread.join with a time limit");
+        if (t.getState() == Thread.State.NEW) {
+            throw new IllegalThreadStateException("Thread not started");
+        }
+        if (duration.compareTo(java.time.Duration.ZERO) > 0) {
+            // Rounded up, and the largest long for a duration that does not fit.
+            long millis = java.util.concurrent.TimeUnit.MILLISECONDS.convert(duration);
+            if (millis < Long.MAX_VALUE && java.time.Duration.ofMillis(millis).compareTo(duration) < 0) {
+                millis++;
+            }
+            ((JmcThread) t).join1(millis);
+        }
+        return t.getState() == Thread.State.TERMINATED;
+    }
+
+    /** The two arguments of {@code join(long, int)} as one, for the instrumented code. */
+    public static Object packJoinTime(long millis, int nanos) {
+        return new long[] {millis, nanos};
+    }
+
+    /** The first argument of {@link #packJoinTime}. */
+    public static long joinMillis(Object time) {
+        return ((long[]) time)[0];
+    }
+
+    /** The second argument of {@link #packJoinTime}. */
+    public static int joinNanos(Object time) {
+        return (int) ((long[]) time)[1];
     }
 
     /**
@@ -709,6 +763,39 @@ public class JmcRuntimeUtils {
         public JmcReentrantLock getLock(Object object) {
             return locks.get(object);
         }
+    }
+
+    /**
+     * Whether a class is, at this moment, registered as one with a static initializer. This is
+     * membership in the registry and nothing more; a class without a static initializer, an enum
+     * and a class that is not instrumented are never registered.
+     *
+     * <p>What the runtime does with a registered class: it runs the class's initializer again at
+     * the start of every iteration of a check except the first one; a replay is a first
+     * iteration. So in the first iteration of a later check of the same JVM, and in a replay, a
+     * class registered earlier still has what an earlier iteration left.
+     *
+     * <p>Neither answer says whether a given static field has its initial value. The run of a
+     * class's own initializer assigns what that initializer assigns: a field that the class
+     * declares without an initial value and does not assign there keeps its value, as does an
+     * object that the initializer does not create anew; the run for an interface assigns
+     * nothing. In the other direction, the initializer of another class can assign a field of
+     * this class or change such an object, whether or not this class is registered.
+     *
+     * <p>The answer is a snapshot: {@code false} becomes {@code true} when the class registers,
+     * which is the first step of its own initialisation and never undone. An access to a static
+     * field can come before that. While a superclass is initialised it can use a field of a
+     * subclass whose initialisation has not begun; and for an inherited field the name is the
+     * class named at the access, which the access does not initialise and which need not be the
+     * class that declares the field. So {@code false} must not be remembered.
+     *
+     * <p>The name is the owner that a read or write event of a static field carries.
+     *
+     * @param owner the name of the class, with slashes or dots
+     * @return {@code true} if the class is registered
+     */
+    public static boolean isRegisteredWithStaticInitializer(String owner) {
+        return staticInitializedClasses.contains(owner.replace('/', '.'));
     }
 
     /**
