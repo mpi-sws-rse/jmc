@@ -144,6 +144,14 @@ final class RepeatedExecutionProgram {
                     new JmcRandom().nextInt(2);
                     p.addInTwoThreads(lock);
                 }
+                case "random number before a join" -> {
+                    Thread thread = new Thread(() -> p.add(lock));
+                    thread.start();
+                    new JmcRandom().nextInt(2);
+                    thread.join();
+                    p.x = 0;
+                    p.addInTwoThreads(lock);
+                }
                 case "notification" -> {
                     synchronized (lock) {
                         lock.notifyAll();
