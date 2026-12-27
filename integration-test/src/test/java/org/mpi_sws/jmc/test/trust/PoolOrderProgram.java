@@ -449,10 +449,13 @@ public class PoolOrderProgram {
         ReentrantLock a = new ReentrantLock();
         ReentrantLock b = new ReentrantLock();
         ExecutorService pool = Executors.newFixedThreadPool(2);
-        pool.execute(() -> both(a, b, c, 1, tasksAsk ? pool : null));
-        pool.execute(() -> both(b, a, c, 2, tasksAsk ? pool : null));
+        Future<?> first = pool.submit(() -> both(a, b, c, 1, tasksAsk ? pool : null));
+        Future<?> second = pool.submit(() -> both(b, a, c, 2, tasksAsk ? pool : null));
         pool.shutdown();
         try {
+            // A deadlock ends the execution here: awaitTermination() in a deadlock is refused.
+            first.get();
+            second.get();
             pool.awaitTermination(1, TimeUnit.SECONDS);
         } finally {
             if (!pool.isTerminated()) {
@@ -461,6 +464,27 @@ public class PoolOrderProgram {
         }
         if (fail && c.x == 1) {
             throw new AssertionError("the first task wrote last");
+        }
+        return "" + c.x;
+    }
+
+    /**
+     * As {@link #deadlockThenAsks}, but main waits for the end of the pool only.
+     */
+    public String deadlockInTermination() throws Exception {
+        Cell c = new Cell();
+        ReentrantLock a = new ReentrantLock();
+        ReentrantLock b = new ReentrantLock();
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        pool.execute(() -> both(a, b, c, 1, null));
+        pool.execute(() -> both(b, a, c, 2, null));
+        pool.shutdown();
+        try {
+            pool.awaitTermination(1, TimeUnit.SECONDS);
+        } finally {
+            if (!pool.isTerminated()) {
+                pool.shutdownNow();
+            }
         }
         return "" + c.x;
     }
