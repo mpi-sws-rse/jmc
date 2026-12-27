@@ -1,6 +1,7 @@
 package org.mpi_sws.jmc.test.outside;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.ReentrantLock;
@@ -51,6 +52,42 @@ public class OutsideStaticsPrograms {
         static List<Integer> buffer = new ArrayList<>();
     }
 
+    static class View {
+        static final List<String> ALL = new ArrayList<>();
+        static final List<String> VIEW = Collections.unmodifiableList(ALL);
+        static int size = 1;
+    }
+
+    static class User {
+        static final ThreadLocal<String> USER = new ThreadLocal<>();
+    }
+
+    static class Mark {
+        static final Object NONE = new Object();
+    }
+
+    static class Empty {
+        static final Object[] CELLS = {};
+    }
+
+    static class BeforeSuper {
+        static int limit = 1;
+    }
+
+    static class Worker extends Holder {
+        Worker() {
+            super(BeforeSuper.limit);
+        }
+    }
+
+    static class Holder {
+        final int value;
+
+        Holder(int value) {
+            this.value = value;
+        }
+    }
+
     record Point(int x, String name, List<Integer> more) {}
 
     static class Constants {
@@ -59,7 +96,6 @@ public class OutsideStaticsPrograms {
         static final Point POINT = new Point(1, "a", List.of(1, 2));
         static final Supplier<String> SUPPLIER = () -> "a";
         static final Object NOTHING = null;
-        static final int[] NO_CELLS = {};
         static int primitive = 3;
     }
 
@@ -106,6 +142,11 @@ public class OutsideStaticsPrograms {
             case "array" -> Cells.CELLS[0] = 3;
             case "inherited" -> Child.inherited.add("a");
             case "object" -> Single.INSTANCE.calls++;
+            case "view" -> View.ALL.add("a");
+            case "local" -> User.USER.set("a");
+            case "mark" -> new Holder(Mark.NONE.hashCode());
+            case "empty" -> new Holder(Empty.CELLS.length);
+            case "before super" -> BeforeSuper.limit = 3;
             case "constants" -> constants();
             case "log" -> Logs.LOG.isLoggable(Level.FINE);
             case "initializer" -> {
@@ -131,6 +172,11 @@ public class OutsideStaticsPrograms {
             case "array" -> require(Cells.CELLS[0] == 3);
             case "inherited" -> require(Parent.inherited.size() == 1);
             case "object" -> require(Single.INSTANCE.calls == 1);
+            case "view" -> require(View.size == 1 && View.VIEW.size() == 1);
+            case "local" -> require("a".equals(User.USER.get()));
+            case "mark" -> new Holder(Mark.NONE.hashCode());
+            case "empty" -> new Holder(Empty.CELLS.length);
+            case "before super" -> require(new Worker().value == 3);
             case "constants" -> constants();
             case "log" -> Logs.LOG.isLoggable(Level.FINE);
             case "initializer" -> require(Registered.NAMES.size() == 1);
@@ -143,7 +189,7 @@ public class OutsideStaticsPrograms {
     private static void constants() {
         require(Constants.TEXT.equals("1") && Constants.NUMBER == 1000 && Constants.POINT.x() == 1);
         require(Constants.SUPPLIER.get().equals("a") && Constants.NOTHING == null);
-        require(Constants.NO_CELLS.length == 0 && Constants.primitive == 3);
+        require(Constants.primitive == 3);
     }
 
     private static int number(Colour colour) {

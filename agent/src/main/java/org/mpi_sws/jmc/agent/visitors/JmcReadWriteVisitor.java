@@ -299,6 +299,9 @@ public class JmcReadWriteVisitor {
                 } else {
                     // Field should not be instrumented, just execute the instruction
                     super.visitFieldInsn(opcode, owner, name, descriptor);
+                    if (constructorNotInitialized() && !owner.startsWith("java/")) {
+                        insertUseOfStatic("written", owner, name);
+                    }
                 }
             } else if (shouldInstrument) {
                 // For instance fields: instrument first, then execute
@@ -327,7 +330,14 @@ public class JmcReadWriteVisitor {
          * @param descriptor the field descriptor
          */
         private void insertReadOfObject(String owner, String name, String descriptor) {
-            if (descriptor.length() == 1 || owner.startsWith("java/")) {
+            if (owner.startsWith("java/") || name.equals("$assertionsDisabled")) {
+                return;
+            }
+            if (descriptor.length() == 1) {
+                if (constructorNotInitialized()) {
+                    // Elsewhere the event of the read does it.
+                    insertUseOfStatic("readPrimitive", owner, name);
+                }
                 return;
             }
             mv.visitInsn(Opcodes.DUP);
@@ -338,6 +348,17 @@ public class JmcReadWriteVisitor {
                     "org/mpi_sws/jmc/runtime/OutsideStatics",
                     "read",
                     "(Ljava/lang/Object;Ljava/lang/String;Ljava/lang/String;)V",
+                    false);
+        }
+
+        private void insertUseOfStatic(String method, String owner, String name) {
+            mv.visitLdcInsn(owner);
+            mv.visitLdcInsn(name);
+            mv.visitMethodInsn(
+                    Opcodes.INVOKESTATIC,
+                    "org/mpi_sws/jmc/runtime/OutsideStatics",
+                    method,
+                    "(Ljava/lang/String;Ljava/lang/String;)V",
                     false);
         }
 

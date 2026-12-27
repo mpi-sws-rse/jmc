@@ -118,13 +118,16 @@ supported" and names the field if it reads a static field that
 
 - instrumented code outside a check has written, for example `Config.limit = 3` in a set-up, or
 - such code has read, if the object can change: `Registry.LISTENERS.add(...)`, a static lock, atomic or array, or the
-  state of a Kotlin or Scala `object`.
+  state of a Kotlin or Scala `object`; then also every other static field of that class whose object can change.
 
-Move such a set-up into the check. A field passes if its object cannot change (a string, a number, an enum constant, an
-object with only such final fields) or is the same object in every execution, such as a
-logger of log4j. The code of a static
-initializer that runs again does not count. JMC does not see accesses by code that it does not instrument, such as a test
-class that is not instrumented, or by reflection. Such a set-up is lost without a message.
+Move such a set-up into the check. An assertion after an earlier check counts like a set-up for the next one. A field
+passes if its object cannot change (a string, a number, an enum constant, an object with only such final fields) or is a
+logger. The code of a static initializer that runs again does not count.
+
+Lost without a message: a set-up by code that JMC does not instrument, such as a test class that is not instrumented, or by
+reflection; every such set-up with `instrumentationLevel=sync_points_only`; a level that the set-up gives a logger; an
+object that the initializer of one class puts into a static field of another; and the identity of an object that cannot
+change, if a program compares it or locks it.
 
 ## Visualizing the execution graphs
 

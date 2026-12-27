@@ -1,11 +1,12 @@
 package org.mpi_sws.jmc.runtime;
 
-import java.lang.reflect.Array;
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
 import java.time.Clock;
+import java.util.ArrayDeque;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Deque;
 import java.util.IdentityHashMap;
 import java.util.Map;
 import java.util.Set;
@@ -20,32 +21,35 @@ import java.util.concurrent.ConcurrentHashMap;
  * be lost without a word. So the check is refused when the program reads
  *
  * <ul>
- *   <li>a field that code outside a check has written, or
- *   <li>a field whose object such code has read, unless the object cannot change or is still the one in
- *       the field, as a logger is.
+ *   <li>a field that code outside a check has written,
+ *   <li>a field whose object such code has read, unless the object cannot change, or
+ *   <li>another field of that class with an object that can change: the initializer can have made it
+ *       from the first one, as a view of a list is.
  * </ul>
  *
  * <p>What an initializer does that runs again itself does not count. Only accesses in instrumented code
- * are seen.
+ * are seen. Not seen: an initializer that puts such an object into a static field of another class, and the
+ * identity of an object that cannot change.
  */
 public final class OutsideStatics {
 
     private static final StackWalker WALKER =
             StackWalker.getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE);
 
-    /** What code outside a check has done with a field. */
+    /** What code outside a check has done with the static fields of a class. */
     private static final class Use {
-        private volatile boolean written;
-        /** An object that was read and can change, or {@code null}. */
-        private volatile Object read;
+        private final Set<String> written = ConcurrentHashMap.newKeySet();
+        /** Fields with an object that was read and can change. */
+        private final Set<String> read = ConcurrentHashMap.newKeySet();
     }
 
-    /** By the class that declares the field and its name. */
-    private static final Map<Class<?>, Map<String, Use>> USED = new ConcurrentHashMap<>();
+    /** By the class that declares the fields. */
+    private static final Map<Class<?>, Use> USED = new ConcurrentHashMap<>();
 
-    /** The names of the fields in {@link #USED}; most programs have none. */
-    private static final Set<String> NAMES = ConcurrentHashMap.newKeySet();
+    /** The classes that declare the fields, by the class named at an access and the name of the field. */
+    private static final Map<String, Map<String, Class<?>>> DECLARING = new ConcurrentHashMap<>();
 
+    /** Whether {@link #USED} has an entry; most programs have none. */
     private static volatile boolean used;
 
     private OutsideStatics() {}
@@ -60,63 +64,89 @@ public final class OutsideStatics {
     public static void read(Object value, String owner, String name) {
         if (!JmcRuntime.isOutside()) {
             readInCheck(value, owner, name);
-        } else if (!isUnchangeable(value, Collections.newSetFromMap(new IdentityHashMap<>()))) {
+        } else if (value != null && !isRead(owner, name) && canChange(value)) {
             Use use = use(owner, name);
-            if (use != null && use.read == null) {
-                use.read = value;
+            if (use != null) {
+                use.read.add(name);
             }
         }
     }
 
-    /** Called for a read of a static field that holds a primitive value. */
-    static void readPrimitive(String owner, String name) {
+    /**
+     * Called for a read of a static field that holds a primitive value.
+     *
+     * @param owner the class named at the access, with slashes
+     * @param name the name of the field
+     */
+    public static void readPrimitive(String owner, String name) {
         if (used && !JmcRuntime.isOutside()) {
             readInCheck(null, owner, name);
         }
     }
 
-    /** Called after a write of a static field. */
-    static void written(String owner, String name) {
+    /**
+     * Called after a write of a static field.
+     *
+     * @param owner the class named at the access, with slashes
+     * @param name the name of the field
+     */
+    public static void written(String owner, String name) {
         if (JmcRuntime.isOutside()) {
             Use use = use(owner, name);
             if (use != null) {
-                use.written = true;
+                use.written.add(name);
             }
         }
     }
 
+    private static boolean isRead(String owner, String name) {
+        Class<?> declaring = used ? declaring(owner, name) : null;
+        Use use = declaring == null ? null : USED.get(declaring);
+        return use != null && use.read.contains(name);
+    }
+
     private static void readInCheck(Object value, String owner, String name) {
-        if (!used || !NAMES.contains(name)) {
+        if (!used) {
             return;
         }
         Class<?> declaring = declaring(owner, name);
-        Use use = USED.getOrDefault(declaring, Map.of()).get(name);
-        if (use == null
-                || !use.written && (use.read == null || use.read == value)
-                || !JmcRuntimeUtils.isRegisteredWithStaticInitializer(declaring.getName())
-                || inInitializerOf(declaring)) {
+        Use use = declaring == null ? null : USED.get(declaring);
+        if (use == null) {
             return;
         }
-        JmcRefusal.refuse(
-                "the static field "
-                        + declaring.getName()
-                        + "."
-                        + name
-                        + ", which instrumented code outside a check has "
-                        + (use.written ? "written" : "read")
-                        + ": every execution sets it again; move that code into the check");
+        String how;
+        if (use.written.contains(name)) {
+            how = ", which instrumented code outside a check has written";
+        } else if (use.read.contains(name)) {
+            how = ", which instrumented code outside a check has read";
+        } else if (!use.read.isEmpty() && value != null && canChange(value)) {
+            how =
+                    ", whose class has a field "
+                            + use.read.iterator().next()
+                            + " that instrumented code outside a check has read";
+        } else {
+            return;
+        }
+        if (JmcRuntimeUtils.isRegisteredWithStaticInitializer(declaring.getName())
+                && !inInitializerOf(declaring)) {
+            JmcRefusal.refuse(
+                    "the static field "
+                            + declaring.getName()
+                            + "."
+                            + name
+                            + how
+                            + ": every execution sets it again; move that code into the check (a set-up,"
+                            + " or an assertion after an earlier check)");
+        }
     }
 
-    /** The entry of the field, or {@code null} if the access does not count. */
+    /** The entry of the class, or {@code null} if the access does not count. */
     private static Use use(String owner, String name) {
         Class<?> declaring = declaring(owner, name);
         if (declaring == null || isSynthetic(declaring, name) || runsAgain()) {
             return null;
         }
-        Use use =
-                USED.computeIfAbsent(declaring, c -> new ConcurrentHashMap<>())
-                        .computeIfAbsent(name, n -> new Use());
-        NAMES.add(name);
+        Use use = USED.computeIfAbsent(declaring, c -> new Use());
         used = true;
         return use;
     }
@@ -155,6 +185,18 @@ public final class OutsideStatics {
 
     /** The class that declares the field, or the one named at the access if that cannot be told. */
     private static Class<?> declaring(String owner, String name) {
+        Map<String, Class<?>> known = DECLARING.computeIfAbsent(owner, o -> new ConcurrentHashMap<>());
+        Class<?> declaring = known.get(name);
+        if (declaring == null) {
+            declaring = find(owner, name);
+            if (declaring != null) {
+                known.put(name, declaring);
+            }
+        }
+        return declaring;
+    }
+
+    private static Class<?> find(String owner, String name) {
         ClassLoader loader =
                 WALKER.walk(
                         frames ->
@@ -193,7 +235,7 @@ public final class OutsideStatics {
         return declaring(clazz.getSuperclass(), name);
     }
 
-    /** Final classes of the JDK, or classes compared exactly, whose objects do not change. */
+    /** Classes of the JDK whose objects do not change; no subclass counts. */
     private static final Set<String> VALUES =
             Set.of(
                     "java.lang.Boolean",
@@ -213,56 +255,94 @@ public final class OutsideStatics {
                     "java.util.UUID",
                     "java.util.regex.Pattern");
 
-    /** Whether nothing that can be reached from the object can change; {@code false} if in doubt. */
-    private static boolean isUnchangeable(Object value, Set<Object> visited) {
-        if (value == null || value instanceof Enum || !visited.add(value)) {
-            return true;
-        }
-        Class<?> type = value.getClass();
-        if (type.isArray()) {
-            return Array.getLength(value) == 0;
-        }
-        if (VALUES.contains(type.getName())
-                || type.getPackageName().equals("java.time") && !(value instanceof Clock)) {
-            return true;
-        }
-        if (type.getName().startsWith("java.util.ImmutableCollections$")) {
-            // List.of and the like
-            if (value instanceof Map<?, ?> map) {
-                return areUnchangeable(map.keySet(), visited) && areUnchangeable(map.values(), visited);
-            }
-            return areUnchangeable((Collection<?>) value, visited);
-        }
+    /** Loggers: what a program changes in them, such as a level, is no part of what it computes. */
+    private static final Set<String> LOGGERS =
+            Set.of(
+                    "java.lang.System$Logger",
+                    "java.util.logging.Logger",
+                    "org.apache.commons.logging.Log",
+                    "org.apache.log4j.Category",
+                    "org.apache.logging.log4j.Logger",
+                    "org.slf4j.Logger");
+
+    /** Objects that are looked at from one object; a larger structure counts as one that can change. */
+    private static final int MOST_OBJECTS = 1_000;
+
+    /** Whether something that can be reached from the object can change; {@code true} if in doubt. */
+    private static boolean canChange(Object object) {
+        Set<Object> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+        Deque<Object> open = new ArrayDeque<>();
+        open.add(object);
         try {
-            for (Class<?> c = type; c != Object.class; c = c.getSuperclass()) {
-                for (Field field : c.getDeclaredFields()) {
-                    if (Modifier.isStatic(field.getModifiers())) {
-                        continue;
-                    }
-                    if (!Modifier.isFinal(field.getModifiers())) {
-                        return false;
-                    }
-                    if (!field.getType().isPrimitive()) {
-                        field.setAccessible(true);
-                        if (!isUnchangeable(field.get(value), visited)) {
-                            return false;
-                        }
-                    }
+            while (!open.isEmpty()) {
+                Object next = open.pop();
+                if (seen.add(next) && (seen.size() > MOST_OBJECTS || !isFixed(next, open))) {
+                    return true;
                 }
             }
-            return true;
-        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
-            // a class of a module that does not open its fields
             return false;
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+            return true;
         }
     }
 
-    private static boolean areUnchangeable(Collection<?> values, Set<Object> visited) {
-        for (Object value : values) {
-            if (!isUnchangeable(value, visited)) {
+    /** Whether the object itself is fixed; adds the objects that it refers to. */
+    private static boolean isFixed(Object value, Deque<Object> references)
+            throws ReflectiveOperationException {
+        Class<?> type = value.getClass();
+        String name = type.getName();
+        if (value instanceof Enum || VALUES.contains(name) || isLogger(type)) {
+            return true;
+        }
+        if (name.startsWith("java.util.ImmutableCollections$")) {
+            // List.of and the like
+            if (value instanceof Map<?, ?> map) {
+                references.addAll(map.keySet());
+                references.addAll(map.values());
+            } else {
+                references.addAll((Collection<?>) value);
+            }
+            return true;
+        }
+        if (type.isArray() || name.startsWith("java.")) {
+            // Object and an empty array too: they serve as locks and as marks, by their identity.
+            return type.getPackageName().equals("java.time") && !(value instanceof Clock);
+        }
+        for (Class<?> c = type; c != Object.class; c = c.getSuperclass()) {
+            if (c.getName().startsWith("java.") && c != Record.class) {
                 return false;
+            }
+            for (Field field : c.getDeclaredFields()) {
+                if (Modifier.isStatic(field.getModifiers())) {
+                    continue;
+                }
+                if (!Modifier.isFinal(field.getModifiers())) {
+                    return false;
+                }
+                if (!field.getType().isPrimitive()) {
+                    field.setAccessible(true);
+                    Object reference = field.get(value);
+                    if (reference != null) {
+                        references.add(reference);
+                    }
+                }
             }
         }
         return true;
+    }
+
+    private static boolean isLogger(Class<?> type) {
+        if (type == null) {
+            return false;
+        }
+        if (LOGGERS.contains(type.getName()) || isLogger(type.getSuperclass())) {
+            return true;
+        }
+        for (Class<?> parent : type.getInterfaces()) {
+            if (isLogger(parent)) {
+                return true;
+            }
+        }
+        return false;
     }
 }

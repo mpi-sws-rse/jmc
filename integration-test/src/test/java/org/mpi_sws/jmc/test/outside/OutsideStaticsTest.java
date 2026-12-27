@@ -39,9 +39,10 @@ class OutsideStaticsTest {
                             + OutsideStaticsPrograms.class.getName()
                             + "$"
                             + field
-                            + ", which instrumented code outside a check has "
+                            + (use.startsWith("whose") ? ", " : ", which instrumented code outside a check has ")
                             + use
-                            + ": every execution sets it again; move that code into the check",
+                            + ": every execution sets it again; move that code into the check (a"
+                            + " set-up, or an assertion after an earlier check)",
                     assertThrows(JmcCheckerException.class, () -> check(strategy, program))
                             .getMessage());
         }
@@ -52,7 +53,9 @@ class OutsideStaticsTest {
         "written, Written.limit, written", "written object, WrittenObject.name, written",
         "listeners, Listeners.ALL, read", "lock, Lock.LOCK, read", "atomic, Count.COUNT, read",
         "array, Cells.CELLS, read", "inherited, Parent.inherited, read",
-        "object, Single.INSTANCE, read"
+        "object, Single.INSTANCE, read", "local, User.USER, read", "mark, Mark.NONE, read",
+        "empty, Empty.CELLS, read", "before super, BeforeSuper.limit, written",
+        "view, View.VIEW, whose class has a field ALL that instrumented code outside a check has read"
     })
     void aLostSetUpIsRefused(String how, String field, String use) {
         OutsideStaticsPrograms.setUp(how);
