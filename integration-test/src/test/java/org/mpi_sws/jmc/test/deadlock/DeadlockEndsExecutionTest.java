@@ -559,15 +559,14 @@ public class DeadlockEndsExecutionTest {
     }
 
     /**
-     * The join of a thread that is not started returns at once in Java. So the first thread can end, then
-     * the second, and main fails.
+     * The join of a thread that is not started returns at once. So the first thread can end, then the
+     * second, then main. If the second one starts before that join, the two wait for each other.
      */
     @ParameterizedTest
     @ValueSource(strings = {"random", "pct", "fair-pct"})
-    void aJoinBeforeTheStartIsNoDeadlock(String strategy) {
-        refused(
+    void onlyAJoinAfterTheStartIsADeadlock(String strategy) throws Exception {
+        check(
                 strategy,
-                "java.lang.Thread.join() on a thread that is not started",
                 () -> {
                     Object monitor = new Object();
                     boolean[] joins = {false};

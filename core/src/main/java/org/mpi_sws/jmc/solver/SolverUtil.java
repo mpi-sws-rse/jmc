@@ -3,8 +3,8 @@ package org.mpi_sws.jmc.solver;
 import org.mpi_sws.jmc.api.symbolic.bool.SymBoolVariable;
 import org.mpi_sws.jmc.api.symbolic.integer.SymIntVariable;
 import org.mpi_sws.jmc.solver.incremental.IncrementalSolver;
+import org.sosy_lab.java_smt.api.BitvectorFormulaManager;
 import org.sosy_lab.java_smt.api.BooleanFormulaManager;
-import org.sosy_lab.java_smt.api.IntegerFormulaManager;
 
 /**
  * Static access to the current symbolic solver and its JavaSMT managers/variables.
@@ -97,19 +97,20 @@ public class SolverUtil {
     }
 
     /**
-     * Returns the JavaSMT integer formula manager of the current solver.
+     * Returns the JavaSMT bit-vector formula manager of the current solver, which represents
+     * the symbolic integers (see {@link SymbolicSolver#INT_BITS}).
      *
-     * @return the integer formula manager.
+     * @return the bit-vector formula manager.
      * @throws IllegalStateException if there is no current solver.
      */
-    public static IntegerFormulaManager getImgr() {
+    public static BitvectorFormulaManager getBvmgr() {
         SymbolicSolver solver = getSolver();
         if (solver == null) {
             throw new IllegalStateException("There is no current symbolic solver. Configure"
                     + " the trust strategy with a solver" +
-                    " before accessing the IntegerFormulaManager.");
+                    " before accessing the BitvectorFormulaManager.");
         }
-        return solver.getImgr();
+        return solver.getBvmgr();
     }
 
     /**

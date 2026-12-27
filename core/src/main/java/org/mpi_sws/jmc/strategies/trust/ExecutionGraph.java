@@ -567,6 +567,29 @@ public class ExecutionGraph {
     }
 
     /**
+     * Whether the start of a task is ordered before the event that another task adds next.
+     *
+     * @param started the id of the started task in the graph, counted from 0.
+     * @param next the id of the task that adds an event next, counted from 0.
+     * @return false also if the graph has no start of the task.
+     */
+    boolean isStartOrderedBeforeNextEvent(long started, long next) {
+        if (started >= taskEvents.size() || next >= taskEvents.size()) {
+            return false;
+        }
+        ExecutionGraphNode start = getFirstEventOfTask(started);
+        ExecutionGraphNode last = getPoMaxNode(next);
+        if (start == null || last == null || !EventUtils.isThreadStart(start.getEvent())) {
+            return false;
+        }
+        Long starter = EventUtils.getStartedBy(start.getEvent());
+        if (starter != null && starter == next && EventUtils.starterWaits(start.getEvent())) {
+            return true;
+        }
+        return start == last || start.happensBefore(last);
+    }
+
+    /**
      * Whether a start already has an edge that orders it before what its starter does next.
      *
      * <p>An edge to an event of the starter does, and so does an edge to a later start that
