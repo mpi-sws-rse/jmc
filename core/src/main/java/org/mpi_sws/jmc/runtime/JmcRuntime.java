@@ -907,10 +907,13 @@ public class JmcRuntime {
 
     /**
      * Yields after an event that the strategy may not order, such as a notification. Under a strategy
-     * that needs an event in each step, the task goes on instead. The event is counted already.
+     * that needs an event in each step, the task goes on instead, unless the execution has ended: main
+     * is then stopped at the yield. The event is counted already.
      */
     public static void yieldAfterUnorderedEvent() {
-        if (!strategy().needsAnEventInEachStep() || scheduler.isBoundPassed()) {
+        if (!strategy().needsAnEventInEachStep()
+                || scheduler.isBoundPassed()
+                || strategy().endedInDeadlock()) {
             JmcRuntime.yield();
         }
     }

@@ -103,6 +103,35 @@ public class StepWithoutEventTest {
         assertTrue(e.getMessage().contains("has more than 80 events"), e.getMessage());
     }
 
+    /** The same loop in a thread that main waits for. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "trust"})
+    @Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    void endlessNotificationsOfAThreadEndWithTheBound(String strategy) throws Exception {
+        JmcModelChecker checker =
+                new JmcModelChecker(config(strategy).numIterations(3).maxEvents(80).build());
+        JmcFunctionalTestTarget target =
+                new JmcFunctionalTestTarget("thread", StepWithoutEventProgram::aThreadNotifies);
+        JmcCheckerException e =
+                assertThrows(JmcCheckerException.class, () -> checker.check(target));
+        assertTrue(e.getMessage().contains("has more than 80 events"), e.getMessage());
+    }
+
+    /** Main is stopped in the deadlock, also if it goes on to notify: one of two executions. */
+    @ParameterizedTest
+    @ValueSource(strings = {"FIFO", "LIFO", "RANDOM"})
+    @Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    void notificationsAfterADeadlockEnd(TrustStrategy.SchedulingPolicy policy) throws Exception {
+        JmcModelCheckerReport report =
+                new JmcModelChecker(config("trust").schedulingPolicy(policy).build())
+                        .check(
+                                new JmcFunctionalTestTarget(
+                                        "deadlock",
+                                        StepWithoutEventProgram::notifiesAfterADeadlock));
+        assertEquals(2, report.getTotalIterations());
+        assertEquals(1, report.getBlockedIterations());
+    }
+
     /** The estimators run the graphs of trust again, too. */
     @ParameterizedTest
     @CsvSource({"trust-estimation", "wg-trust-estimation", "testor"})

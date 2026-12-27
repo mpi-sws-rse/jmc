@@ -74,6 +74,47 @@ final class StepWithoutEventProgram {
         }
     }
 
+    /** As {@link #notifies}, by a thread that main waits for, and for ever. */
+    static void aThreadNotifies() {
+        Thread thread = new Thread(() -> notifies(-1));
+        thread.start();
+        try {
+            thread.join();
+        } catch (InterruptedException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /**
+     * Main and a thread take two monitors in opposite orders. If main does not get its second one, it
+     * notifies for ever in a {@code finally} block.
+     */
+    static void notifiesAfterADeadlock() {
+        Object first = new Object();
+        Object second = new Object();
+        synchronized (first) {
+            new Thread(
+                            () -> {
+                                synchronized (second) {
+                                    synchronized (first) {
+                                        first.notify();
+                                    }
+                                }
+                            })
+                    .start();
+            boolean mine = false;
+            try {
+                synchronized (second) {
+                    mine = true;
+                }
+            } finally {
+                while (!mine) {
+                    first.notify();
+                }
+            }
+        }
+    }
+
     private static void call(String call, Object monitor, ExecutorService pool) {
         switch (call) {
             case "none" -> {}
