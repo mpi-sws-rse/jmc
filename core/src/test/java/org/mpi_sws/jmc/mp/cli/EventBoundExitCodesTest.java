@@ -27,6 +27,7 @@ class EventBoundExitCodesTest {
          *
          * @param args {@code main} main sends; {@code swallows} main sends and catches every
          *     exception; {@code wraps} main sends and makes a failure of what it catches; {@code
+         *     returns} main sends, catches its halt and returns while a process waits; {@code
          *     process} a process sends and main awaits it; {@code fails} main sends, but a process has
          *     failed before
          */
@@ -60,6 +61,16 @@ class EventBoundExitCodesTest {
                         throw new AssertionError(e);
                     }
                 }
+                case "returns" -> {
+                    MpProcess.spawn("waits", () -> Channel.recv(CommunicationModel.P2P));
+                    try {
+                        while (true) {
+                            send(main);
+                        }
+                    } catch (RuntimeException e) {
+                        // main returns, and the process has not ended
+                    }
+                }
                 case "process" -> MpProcess.spawn("endless", () -> {
                     while (true) {
                         send(main);
@@ -91,7 +102,7 @@ class EventBoundExitCodesTest {
     }
 
     private static void incomplete(String strategy) throws Exception {
-        for (String where : List.of("main", "swallows", "wraps", "process")) {
+        for (String where : List.of("main", "swallows", "wraps", "returns", "process")) {
             NamedCliTest.Out out = count(where, strategy);
             assertEquals(3, out.exit(), where + "\n" + out.text());
             assertTrue(out.stdout().contains("The check is incomplete: an execution has more than 300 events"),

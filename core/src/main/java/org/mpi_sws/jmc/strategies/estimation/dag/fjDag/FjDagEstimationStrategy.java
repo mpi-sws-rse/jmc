@@ -92,6 +92,12 @@ public class FjDagEstimationStrategy extends RandomSchedulingStrategy implements
         return makeSchedulingChoice(taskToSchedule);
     }
 
+    /** The main task runs until its first join request, so the other order would be missing. */
+    @Override
+    public boolean joinReturnsBeforeStart() {
+        return false;
+    }
+
     /**
      * Tracks the event with the random scheduler and forwards it to the fork-join estimator.
      *

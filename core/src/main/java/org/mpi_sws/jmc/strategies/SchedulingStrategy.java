@@ -53,6 +53,18 @@ public interface SchedulingStrategy {
     SchedulingChoice<?> nextTask();
 
     /**
+     * Whether a join of a thread that is not started returns at once, as in Java. If another task
+     * can start the thread, the result of the join depends on the order of the two, and nothing but
+     * the schedule tells the strategy about it: a strategy that does not choose among all runnable
+     * tasks at each step would miss executions. Without it, the join waits for the end of the thread.
+     *
+     * @return {@code false} unless the strategy overrides it
+     */
+    default boolean joinReturnsBeforeStart() {
+        return false;
+    }
+
+    /**
      * Resets the strategy's per-iteration state.
      *
      * @param iteration the number of the iteration being reset
@@ -65,4 +77,25 @@ public interface SchedulingStrategy {
      * @param report the model checker report for the run
      */
     void teardown(JmcModelCheckerReport report);
+
+    /**
+     * Whether the strategy stopped the current execution because of a deadlock. What the program
+     * does after that, for example in a {@code finally} block, is not part of the execution, and
+     * the strategy gets no event of it.
+     *
+     * @return whether the current execution has ended in a deadlock
+     */
+    default boolean endedInDeadlock() {
+        return false;
+    }
+
+    /**
+     * Whether the current execution ended in a deadlock and counts for the number of iterations. An
+     * estimator that goes on from the deadlock with another execution does not count it.
+     *
+     * @return whether the current execution is a deadlock that counts
+     */
+    default boolean countsDeadlock() {
+        return endedInDeadlock();
+    }
 }

@@ -522,10 +522,10 @@ public class PropositionalFormula {
      * @param map2 the second map of integer variables
      * @return a new map containing all entries from both input maps
      */
-    private Map<String, NumeralFormula.IntegerFormula> unionIntegerVariableMap(
-            Map<String, NumeralFormula.IntegerFormula> map1,
-            Map<String, NumeralFormula.IntegerFormula> map2) {
-        Map<String, NumeralFormula.IntegerFormula> unionMap = new HashMap<>();
+    private Map<String, BitvectorFormula> unionIntegerVariableMap(
+            Map<String, BitvectorFormula> map1,
+            Map<String, BitvectorFormula> map2) {
+        Map<String, BitvectorFormula> unionMap = new HashMap<>();
         unionMap.putAll(map1);
         unionMap.putAll(map2);
         return unionMap;

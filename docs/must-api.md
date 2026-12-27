@@ -21,11 +21,13 @@ Runnable example: [`examples/pingpong/PingPong.java`](examples/pingpong/PingPong
 | `MpProcess.assume(cond)` | `assume(false)` ends the calling process as *blocked*; the rest of the program continues |
 
 Rules the runtime enforces:
-- every spawned process must be awaited (or have ended) before main returns; JMC does not wait for spawned tasks;
+- every spawned process must be awaited (or have ended) before main returns; JMC does not wait for spawned tasks,
+  and an execution in which main returns before one has ended fails;
 - awaiting a process that ended blocked blocks the caller, and the execution ends blocked;
 - a program with daemons runs under `MpProcess.runMain`, which the launcher does for you: after main's body
   returns, main waits until no other task can move, so daemons finish their work; a task that still waits then
-  takes no further step;
+  takes no further step. When main returns, every daemon must have ended or be blocked, or the execution fails.
+  `runMain` does not wait for a daemon created after it has returned, so create daemons inside `runMain`;
 - a daemon that ends blocked on a receive does not make the execution blocked; blocked any other way (for example
   by `assume(false)`) it does;
 - no API method may be named `join` or `yield` (the instrumentation rewrites them).
@@ -239,6 +241,7 @@ An exported program has a fixed shape, which `must` checks (each violation fails
 | every process has a declared role, spawned once | `process X has no role; ...`, `process X has role R, which is not declared [..]`, `role R is spawned more than once`, `declared role R was never spawned` |
 
 Daemons are exempt from the spawn and await rules: any process may start a daemon, at any time.
+When main returns, every daemon must have ended or be blocked.
 
 ## Identities
 
