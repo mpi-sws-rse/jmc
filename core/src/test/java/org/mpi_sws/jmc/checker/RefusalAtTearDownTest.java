@@ -12,13 +12,14 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 import org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException;
+import org.mpi_sws.jmc.runtime.HaltCheckerException;
 import org.mpi_sws.jmc.runtime.JmcRefusal;
 import org.mpi_sws.jmc.strategies.RandomSchedulingStrategy;
 import org.mpi_sws.jmc.strategies.ReplayableSchedulingStrategy;
 
 /**
- * A refusal that is recorded after the last reset, while the runtime is torn down, ends the check as
- * any other: a scheduling step can still be in progress then.
+ * A refusal that is recorded after the last reset, while the runtime is torn down, or during a reset
+ * that fails, ends the check as any other: a scheduling step can still be in progress then.
  */
 class RefusalAtTearDownTest {
 
@@ -43,6 +44,47 @@ class RefusalAtTearDownTest {
 
         @Override
         public void replayRecordedTrace() {}
+    }
+
+    /** Records a refusal during the reset, as a delivery does that the reset waits for, and then fails. */
+    private static final class RefusesAtReset extends RandomSchedulingStrategy {
+
+        private final RuntimeException failure;
+
+        RefusesAtReset(Path reportPath, RuntimeException failure) {
+            super(1L, reportPath.toString());
+            this.failure = failure;
+        }
+
+        @Override
+        public void resetIteration(int iteration) {
+            super.resetIteration(iteration);
+            JmcRefusal.record("a late call");
+            throw failure;
+        }
+    }
+
+    private void refusedAtReset(RuntimeException failure) throws Exception {
+        JmcModelChecker checker =
+                new JmcModelChecker(
+                        new JmcCheckerConfiguration.Builder()
+                                .numIterations(3)
+                                .reportPath(reportPath.toString())
+                                .strategyConstructor(config -> new RefusesAtReset(reportPath, failure))
+                                .build());
+        assertRefused(
+                assertThrows(JmcCheckerException.class, () -> checker.check(target(() -> {}))));
+    }
+
+    @Test
+    void beforeTheResetFails() throws Exception {
+        refusedAtReset(new IllegalStateException("of the reset"));
+    }
+
+    @Test
+    void beforeTheStrategyEndsTheCheckingAtTheReset() throws Exception {
+        refusedAtReset(HaltCheckerException.ok());
+        refusedAtReset(HaltCheckerException.error("of the reset"));
     }
 
     private JmcModelChecker checker(JmcCheckerConfiguration.Builder configuration) throws Exception {

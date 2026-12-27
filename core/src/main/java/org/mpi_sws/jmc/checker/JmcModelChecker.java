@@ -364,7 +364,8 @@ public class JmcModelChecker {
                             // assertion, a halt): a failure of the reset, such as a debug-mode
                             // consistency check that requires every task to end with a finish event,
                             // which a thread stopped by that failure has not, must not replace it.
-                            if (successfulIteration) {
+                            // Nor does it replace a refusal, which can be recorded during the reset.
+                            if (successfulIteration && JmcRefusal.refused() == null) {
                                 throw resetFailure;
                             }
                             LOGGER.warn(
