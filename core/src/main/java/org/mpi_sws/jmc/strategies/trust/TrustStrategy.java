@@ -788,6 +788,9 @@ public class TrustStrategy extends TrackActiveTasksStrategy
         RegionProfiler.enter(region);
         try {
             List<Event> trustEvents = EventFactory.fromRuntimeEvent(named);
+            if (trustEvents.isEmpty()) {
+                algoInstance.noteUnrecorded(named.getType());
+            }
             for (Event e : trustEvents) {
                 LOGGER.debug("Received event: {}", e);
                 try {

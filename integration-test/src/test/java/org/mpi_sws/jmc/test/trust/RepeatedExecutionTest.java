@@ -8,6 +8,7 @@ import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Order;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestMethodOrder;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -128,5 +129,37 @@ public class RepeatedExecutionTest {
     public void otherObject(String what) {
         isNotRepeated(
                 what, SchedulingPolicy.FIFO, "Cell.value by task 1; now: the same on another object");
+    }
+
+    /** The first execution writes where the next one goes on to the join. */
+    @Order(4)
+    @Test
+    public void joinInPlaceOfAWrite() {
+        isNotRepeated(
+                "write only once",
+                SchedulingPolicy.FIFO,
+                "before: write of ",
+                "Cell.value by task 1; now: request of a join by task 1");
+    }
+
+    /** An estimator runs executions again as well. */
+    @Order(5)
+    @ParameterizedTest
+    @ValueSource(strings = {"trust-estimation", "wg-trust-estimation", "testor"})
+    public void underAnEstimator(String estimator) throws Exception {
+        JmcModelChecker checker =
+                new JmcModelChecker(
+                        new JmcCheckerConfiguration.Builder()
+                                .strategyType(estimator)
+                                .numIterations(100)
+                                .seed(1L)
+                                .build());
+        JmcFunctionalTestTarget target =
+                new JmcFunctionalTestTarget(
+                        "repeated",
+                        () -> RepeatedExecutionProgram.run("other object", ends::add));
+        String message =
+                assertThrows(JmcCheckerException.class, () -> checker.check(target)).getMessage();
+        assertTrue(message.contains("the same on another object"), message);
     }
 }

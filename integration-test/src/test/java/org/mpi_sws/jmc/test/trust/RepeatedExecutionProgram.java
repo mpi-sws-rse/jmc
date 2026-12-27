@@ -50,6 +50,18 @@ final class RepeatedExecutionProgram {
         }
     }
 
+    /** Whether an execution of the program that writes once has written. */
+    @JmcIgnoreInstrumentation
+    static final class WrittenOnce {
+        private static boolean done;
+
+        static boolean isFirst() {
+            boolean first = !done;
+            done = true;
+            return first;
+        }
+    }
+
     static final class Cell {
         int value;
     }
@@ -136,6 +148,16 @@ final class RepeatedExecutionProgram {
                     synchronized (lock) {
                         lock.notifyAll();
                     }
+                    p.addInTwoThreads(lock);
+                }
+                case "write only once" -> {
+                    Thread thread = new Thread(() -> p.add(lock));
+                    thread.start();
+                    if (WrittenOnce.isFirst()) {
+                        new Cell().value = 1;
+                    }
+                    thread.join();
+                    p.x = 0;
                     p.addInTwoThreads(lock);
                 }
                 case "access through null" -> {

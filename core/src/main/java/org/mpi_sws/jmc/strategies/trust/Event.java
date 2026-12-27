@@ -640,7 +640,7 @@ public class Event {
 
     /** What the event is, for messages: the operation, what it accesses, and the task. */
     String describe() {
-        // The runtime counts tasks from 1.
+        // Messages count tasks from 1, as the runtime does.
         String task = " by task " + (getTaskId() + 1);
         return switch (type) {
             case READ -> "read of " + accessed() + task;

@@ -8,6 +8,7 @@ import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 import org.mpi_sws.jmc.runtime.HaltCheckerException;
 import org.mpi_sws.jmc.runtime.HaltExecutionException;
 import org.mpi_sws.jmc.runtime.HaltTaskException;
+import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
 import org.mpi_sws.jmc.runtime.RegionProfiler;
 import org.mpi_sws.jmc.runtime.RegionProfiler.Counter;
 import org.mpi_sws.jmc.runtime.RegionProfiler.Region;
@@ -50,6 +51,8 @@ public class Algo {
     private boolean isGuiding;
     /** While guiding: whether the event expected before the next scheduling step was reported. */
     private boolean expectedSeen;
+    /** The operation since the last scheduling step that has no event in the graph, or {@code null}. */
+    private JmcRuntimeEvent.Type unrecorded;
     /** Why this execution, which is run again, cannot go on, or {@code null}. */
     private ReplayDifference replayDifference;
     /** The recursion tree of pending forward/backward revisits. */
@@ -190,14 +193,24 @@ public class Algo {
         SchedulingChoiceWrapper popped = guidingTaskSchedule.pop();
         SchedulingChoice<?> out = popped.choice();
         if (popped.before() != null && !expectedSeen) {
-            differs(
-                    true,
-                    "an operation of task "
-                            + actingTask(popped.before())
-                            + " that trust does not record, such as a notification or a number of"
-                            + " JmcRandom, in an execution that is run again");
+            if (unrecorded == JmcRuntimeEvent.Type.JOIN_REQUEST_EVENT) {
+                differs(
+                        false,
+                        "before: "
+                                + popped.before().describe()
+                                + "; now: request of a join by task "
+                                + actingTask(popped.before()));
+            } else {
+                differs(
+                        true,
+                        "an operation of task "
+                                + actingTask(popped.before())
+                                + " that trust does not record, such as a notification or a number"
+                                + " of JmcRandom, in an execution that is run again");
+            }
         }
         expectedSeen = false;
+        unrecorded = null;
         if (guidingTaskSchedule.isEmpty()) {
             LOGGER.debug("End of guiding phase");
             isGuiding = false;
@@ -275,7 +288,15 @@ public class Algo {
         expectedSeen = true;
     }
 
-    /** The task that reports the event, as the runtime counts: a start is reported by the starter. */
+    /**
+     * Notes an operation that has no event in the graph. If it takes a scheduling step, the step of a
+     * join request is one that the schedule can have.
+     */
+    void noteUnrecorded(JmcRuntimeEvent.Type type) {
+        unrecorded = type;
+    }
+
+    /** The task that reports the event, counted from 1: a start is reported by the starter. */
     private static long actingTask(Event event) {
         return 1 + (EventUtils.isThreadStart(event) ? EventUtils.getStartedBy(event) : event.getTaskId());
     }
@@ -674,6 +695,7 @@ public class Algo {
         // We are guiding
         isGuiding = true;
         expectedSeen = false;
+        unrecorded = null;
         replayDifference = null;
 
         LOGGER.debug("Initializing the {}th iteration", iteration);

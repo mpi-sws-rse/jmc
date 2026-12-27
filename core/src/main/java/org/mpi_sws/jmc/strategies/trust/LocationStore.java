@@ -40,7 +40,7 @@ public class LocationStore {
 
         /** Whether the object only names something: the class of a static field, or a monitor. */
         private static boolean isName(Object instance) {
-            return instance instanceof String || instance instanceof Number;
+            return instance instanceof String || instance instanceof Integer;
         }
     }
 
