@@ -225,40 +225,6 @@ final class LockDeadlockProgram {
     }
 
     /**
-     * A thread waits until main has set x, and main notifies it.
-     *
-     * @param swallow whether the thread catches the exceptions of the wait, and goes on
-     * @return the value that the thread sees
-     */
-    static String waitAndNotify(boolean swallow) {
-        LockDeadlockProgram program = new LockDeadlockProgram();
-        int[] seen = new int[1];
-        Thread waiting =
-                new Thread(
-                        () -> {
-                            synchronized (program) {
-                                while (program.x == 0) {
-                                    try {
-                                        program.wait();
-                                    } catch (InterruptedException e) {
-                                        if (!swallow) {
-                                            throw new IllegalStateException(e);
-                                        }
-                                    }
-                                }
-                                seen[0] = program.x;
-                            }
-                        });
-        waiting.start();
-        synchronized (program) {
-            program.x = 1;
-            program.notify();
-        }
-        joinAll(List.of(waiting));
-        return "" + seen[0];
-    }
-
-    /**
      * A thread takes a lock that it holds.
      *
      * @return a constant

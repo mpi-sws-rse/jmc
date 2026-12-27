@@ -134,7 +134,7 @@ public class StepWithoutEventTest {
                 new JmcFunctionalTestTarget(
                         "later",
                         () ->
-                                StepWithoutEventProgram.notifiesForEverLater(
+                                StepWithoutEventProgram.entersForEverLater(
                                         ++executions[0] == 1));
         JmcCheckerException e =
                 assertThrows(JmcCheckerException.class, () -> checker.check(target));

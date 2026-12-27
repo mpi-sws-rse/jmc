@@ -286,6 +286,47 @@ public class EventUtils {
     }
 
     /**
+     * Returns true if the event is the release of a monitor by {@code Object.wait}.
+     *
+     * @param event the event to test.
+     * @return true if the task waits for a notification after the event.
+     */
+    public static boolean isWait(Event event) {
+        return isLockReleaseWrite(event) && event.hasAttribute("wait");
+    }
+
+    /**
+     * Returns true if the event is a call of {@code notify} or {@code notifyAll}.
+     *
+     * @param event the event to test.
+     * @return true if it is a notification.
+     */
+    public static boolean isNotification(Event event) {
+        return isNoop(event) && event.hasAttribute("notify_all");
+    }
+
+    /**
+     * Returns true if the event is a call of {@code notify}, which wakes one thread only.
+     *
+     * @param event the event to test.
+     * @return true if it is a notification of one thread.
+     */
+    public static boolean isNotificationOfOne(Event event) {
+        return isNoop(event) && Boolean.FALSE.equals(event.getAttribute("notify_all"));
+    }
+
+    /**
+     * Returns true if the event is the end of a call of {@code Object.wait}, after the task has taken
+     * the monitor again.
+     *
+     * @param event the event to test.
+     * @return true if it is the end of a wait.
+     */
+    public static boolean isEndOfWait(Event event) {
+        return isNoop(event) && event.hasAttribute("wait_end");
+    }
+
+    /**
      * Returns true if both events are the same operation on a thread, a lock or a field, whatever
      * object it is on.
      *
@@ -301,8 +342,10 @@ public class EventUtils {
             return isThreadStart(a) == isThreadStart(b)
                     && isThreadFinish(a) == isThreadFinish(b)
                     && isThreadJoin(a) == isThreadJoin(b)
-                    && Objects.equals(a.<Object>getAttribute("joined_task"), b.<Object>getAttribute("joined_task"));
+                    && Objects.equals(a.<Object>getAttribute("joined_task"), b.<Object>getAttribute("joined_task"))
+                    && Objects.equals(a.<Object>getAttribute("notify_all"), b.<Object>getAttribute("notify_all"))
+                    && isEndOfWait(a) == isEndOfWait(b);
         }
-        return isLockReleaseWrite(a) == isLockReleaseWrite(b);
+        return isLockReleaseWrite(a) == isLockReleaseWrite(b) && isWait(a) == isWait(b);
     }
 }

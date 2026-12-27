@@ -168,13 +168,13 @@ public class JmcObject {
     }
 
     /**
-     * Reports the event, and yields unless the strategy needs an event in each step. Neither an interrupt
-     * meanwhile nor a halt without an error is the matter of notify.
+     * Reports the event, and yields. Neither an interrupt meanwhile nor a halt without an error is the
+     * matter of notify.
      */
     private static void reportNotification(JmcRuntimeEvent event) {
         try {
             JmcRuntime.updateEvent(event);
-            JmcRuntime.yieldAfterUnorderedEvent();
+            JmcRuntime.yield();
         } catch (HaltExecutionException e) {
             if (!(e.givenCause() instanceof InterruptedException)
                     && e.getType() != HaltExecutionException.Type.ALL_OK) {

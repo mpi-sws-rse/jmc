@@ -75,11 +75,19 @@ final class StepWithoutEventProgram {
     }
 
     /**
-     * Two threads take a monitor. Main notifies before it starts them, for ever if this is not the
-     * first execution.
+     * Two threads take a monitor. Main enters a monitor twice before it starts them, for ever if this
+     * is not the first execution. The second time is no event.
      */
-    static void notifiesForEverLater(boolean first) {
-        notifies(first ? 1 : -1);
+    static void entersForEverLater(boolean first) {
+        Object monitor = new Object();
+        synchronized (monitor) {
+            boolean again;
+            do {
+                synchronized (monitor) {
+                    again = !first;
+                }
+            } while (again);
+        }
         run("none", true, read -> {});
     }
 

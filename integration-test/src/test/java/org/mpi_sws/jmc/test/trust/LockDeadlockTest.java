@@ -1,7 +1,6 @@
 package org.mpi_sws.jmc.test.trust;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -26,7 +25,6 @@ import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
 import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
 import org.mpi_sws.jmc.checker.JmcModelChecker;
 import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
-import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 import org.mpi_sws.jmc.strategies.SchedulingStrategyConfiguration;
 import org.mpi_sws.jmc.strategies.estimation.trust.TrustEstimationStrategy;
 import org.mpi_sws.jmc.strategies.estimation.trust.testor.TestorStrategy;
@@ -304,27 +302,7 @@ public class LockDeadlockTest {
         assertEquals(1, blocked[0], "deadlocked executions");
     }
 
-    private static void refused(Supplier<String> program, String text) throws Exception {
-        for (SchedulingPolicy policy : SchedulingPolicy.values()) {
-            // Without a bound on the events, which would end a thread that goes on for ever.
-            JmcCheckerConfiguration config = configuration(policy).maxEvents(0).build();
-            JmcCheckerException e =
-                    assertThrows(
-                            JmcCheckerException.class,
-                            () -> results(config, program, new int[1]),
-                            "the check must not pass with " + policy);
-            assertTrue(e.toString().contains(text), e.toString());
-        }
-    }
-
-    /** Tasks that wait for a notification are not in a deadlock; trust does not model them. */
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void waitIsNotSupported(boolean swallow) throws Exception {
-        refused(() -> LockDeadlockProgram.waitAndNotify(swallow), "java.lang.Object.wait()");
-    }
-
-    /** Nor is a task that takes a lock again: it gets it. */
+    /** A task that takes a lock again is not in a deadlock: it gets it. */
     @ParameterizedTest
     @EnumSource(SchedulingPolicy.class)
     void takingALockTwiceIsNoDeadlock(SchedulingPolicy policy) throws Exception {
