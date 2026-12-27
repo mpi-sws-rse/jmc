@@ -1,19 +1,30 @@
 package org.mpi_sws.jmc.runtime;
 
 import org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException;
-import org.mpi_sws.jmc.strategies.SchedulingStrategy;
 
 import java.lang.invoke.MethodType;
+import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.atomic.AtomicReferenceArray;
+import java.util.concurrent.atomic.AtomicStampedReference;
+import java.util.concurrent.locks.ReentrantLock;
 
 /**
  * Ends a check whose program reaches a call that JMC does not model.
  *
- * <p>Such a call would run without the scheduling strategy, and the check would miss executions or
- * report failures that do not exist. The agent puts a call to {@link #refuse} before it. The refusal
- * is recorded and thrown: the exception ends the task, and the record ends the check, because an
- * exception in a task other than main does not reach the checker, and the program can catch it. The
- * checker asks for the record at the end of every iteration.
+ * <p>The same holds for an event that the strategy cannot handle, for example a message under the
+ * strategy trust: see {@link #recorded}.
+ *
+ * <p>A call that is not modelled would run without the scheduling strategy, and the check would miss
+ * executions or report failures that do not exist. The agent puts a call to {@link #refuse} before
+ * it. The refusal is recorded and thrown: the exception ends the task, and the record ends the check,
+ * because the program can catch the exception, or a future can keep it. The checker asks for the
+ * record at the end of every iteration.
  *
  * <p>Outside a check nothing is refused. A thread left over from an earlier iteration is ended.
  *
@@ -32,9 +43,18 @@ import java.util.concurrent.atomic.AtomicReference;
  */
 public final class JmcRefusal {
 
+    /**
+     * A refusal. It has no exception that the program can reach and change.
+     *
+     * @param message the text the check ends with
+     * @param event the type of the refused event, or {@code null} for a call
+     * @param by who has refused the event, or {@code null} for a call
+     */
+    private record Refusal(String message, JmcRuntimeEvent.Type event, String by) {}
+
     /** One check or replay and its first refusal. */
     private static final class Run {
-        final AtomicReference<String> refused = new AtomicReference<>();
+        final AtomicReference<Refusal> refused = new AtomicReference<>();
     }
 
     /** The running check, or null. */
@@ -76,7 +96,7 @@ public final class JmcRefusal {
     }
 
     /**
-     * Refuses a call.
+     * Refuses a call. Nothing is recorded for a task that was told to stop, as in {@link #recorded}.
      *
      * @param name the name of what is not supported
      * @throws JmcUnsupportedFeatureException if a check is running
@@ -90,12 +110,29 @@ public final class JmcRefusal {
         }
         Generation.exitIfLeftover();
         String message = "not supported: " + name;
-        SchedulingStrategy strategy = JmcRuntime.strategy();
-        if (strategy == null || !strategy.endedInDeadlock()) {
-            // What main reaches when it is stopped after a deadlock is not part of the execution.
-            current.refused.compareAndSet(null, message);
+        if (!JmcRuntime.isToldToStop()) {
+            current.refused.compareAndSet(null, new Refusal(message, null, null));
         }
         throw new JmcUnsupportedFeatureException(message);
+    }
+
+    /**
+     * Records that a strategy refuses an event of the program that it cannot handle. The strategy
+     * throws the exception; the record ends the check also if the program catches it. Nothing is
+     * recorded for a task that was told to stop: what it does after that is no part of an execution.
+     * The next task of its worker counts: in Java a free worker of the pool could run it. Limit: if
+     * the pool has no other worker, that task never runs in Java, and its refusal is reported too.
+     *
+     * @param refusal the exception that the strategy throws
+     * @return {@code refusal}
+     */
+    public static JmcUnsupportedEventException recorded(JmcUnsupportedEventException refusal) {
+        Run current = run;
+        if (current != null && !JmcRuntime.isToldToStop()) {
+            Generation.exitIfLeftover();
+            current.refused.compareAndSet(null, new Refusal(refusal.getMessage(), refusal.type(), refusal.by()));
+        }
+        return refusal;
     }
 
     /**
@@ -107,7 +144,7 @@ public final class JmcRefusal {
     public static void record(String name) {
         Run current = run;
         if (current != null) {
-            current.refused.compareAndSet(null, "not supported: " + name);
+            current.refused.compareAndSet(null, new Refusal("not supported: " + name, null, null));
         }
     }
 
@@ -164,10 +201,106 @@ public final class JmcRefusal {
     public static Object refuseUnlessReplacement(
             Object object, Class<?> replacement, Class<?> replaced, String source) {
         if (replaced.isInstance(object) && !replacement.isInstance(object)) {
-            refuse("a " + replaced.getName() + " that JMC did not make, from " + source);
+            refuse("a " + replaced.getTypeName() + " that JMC did not make, from " + source);
         }
         return object;
     }
+
+    /** The classes of the JDK that JMC replaces and whose objects a library can make. */
+    private static final List<Class<?>> REPLACED =
+            List.of(
+                    Thread.class,
+                    ReentrantLock.class,
+                    AtomicBoolean.class,
+                    AtomicInteger.class,
+                    AtomicLong.class,
+                    AtomicReference.class,
+                    AtomicReferenceArray.class,
+                    AtomicStampedReference.class,
+                    ExecutorService.class,
+                    Future.class);
+
+    /**
+     * Refuses a store of an object that JMC did not make in an array of the replacement. The
+     * exception of the JVM would only end the thread.
+     *
+     * @param e the exception of the store
+     * @param source where the program made the store or the call that made it
+     * @return {@code e}, if the program would get it without JMC too, or if no check is running
+     * @throws JmcUnsupportedFeatureException if JMC is the reason for the exception
+     */
+    public static ArrayStoreException refuseStore(ArrayStoreException e, String source) {
+        String message = e.getMessage();
+        if (message == null) {
+            // Compiled code that has thrown often throws an exception without a message.
+            refuse("an ArrayStoreException without a message in " + source);
+            return e;
+        }
+        String object = foreignObjectOf(message);
+        if (object != null) {
+            refuse(object + " that JMC did not make, stored in an array in " + source);
+        }
+        return e;
+    }
+
+    /**
+     * The JVM's message is the class of the object, or, for a copy of an array, a sentence that ends
+     * with the class of the elements of the target. The sentence does not name the object, so a copy
+     * into an array of a replacement is always refused, also if Java throws there too.
+     */
+    private static String foreignObjectOf(String message) {
+        String last = message.substring(message.lastIndexOf(' ') + 1);
+        if (!last.equals(message)) {
+            // An array in the target is named as by Class.getName: [Lpackage.Name; or [I
+            int dimensions = last.lastIndexOf('[') + 1;
+            if (dimensions > 0 && !last.endsWith(";")) {
+                return null;
+            }
+            String element =
+                    dimensions == 0 ? last : last.substring(dimensions + 1, last.length() - 1);
+            for (Class<?> replaced : REPLACED) {
+                if (element.equals(REPLACEMENTS + replaced.getSimpleName())) {
+                    return "a " + replaced.getName() + "[]".repeat(dimensions);
+                }
+            }
+            return null;
+        }
+        Class<?> stored = classOf(message);
+        if (stored == null) {
+            return "an object of the unknown class " + message;
+        }
+        String dimensions = "";
+        for (; stored.isArray(); stored = stored.getComponentType()) {
+            dimensions += "[]";
+        }
+        for (Class<?> c = stored; c != null; c = c.getSuperclass()) {
+            if (c.getName().startsWith(REPLACEMENTS)) {
+                return null;
+            }
+        }
+        for (Class<?> replaced : REPLACED) {
+            if (replaced.isAssignableFrom(stored)) {
+                return "a " + replaced.getName() + dimensions;
+            }
+        }
+        return null;
+    }
+
+    private static Class<?> classOf(String name) {
+        ClassLoader[] loaders = {
+            Thread.currentThread().getContextClassLoader(), ClassLoader.getSystemClassLoader()
+        };
+        for (ClassLoader loader : loaders) {
+            try {
+                return Class.forName(name, false, loader);
+            } catch (ClassNotFoundException | LinkageError ignored) {
+                // the next one
+            }
+        }
+        return null;
+    }
+
+    private static final String REPLACEMENTS = "org.mpi_sws.jmc.api.util.concurrent.Jmc";
 
     /** Whether the method that an object of the class runs is written in the program. */
     private static boolean isDeclaredByProgram(Class<?> type, String method, String descriptor) {
@@ -221,6 +354,14 @@ public final class JmcRefusal {
                 }
             };
 
+    /** The message for a class that could not be instrumented, or {@code null} if none. */
+    private static String notInstrumentedMessage() {
+        String className = NOT_INSTRUMENTED.get();
+        return className == null
+                ? null
+                : "not supported: class " + className + " could not be instrumented";
+    }
+
     /**
      * Returns the refusal of the running check: a class that could not be instrumented, or else
      * the first refused call. The class comes first because code that runs without the strategy
@@ -233,11 +374,12 @@ public final class JmcRefusal {
         if (current == null) {
             return null;
         }
-        String className = NOT_INSTRUMENTED.get();
-        if (className != null) {
-            return "not supported: class " + className + " could not be instrumented";
+        String notInstrumented = notInstrumentedMessage();
+        if (notInstrumented != null) {
+            return notInstrumented;
         }
-        return current.refused.get();
+        Refusal first = current.refused.get();
+        return first == null ? null : first.message();
     }
 
     /**
@@ -246,9 +388,22 @@ public final class JmcRefusal {
      * @throws JmcUnsupportedFeatureException the refusal
      */
     public static void throwIfRefused() {
-        String message = refused();
-        if (message != null) {
-            throw new JmcUnsupportedFeatureException(message);
+        Run current = run;
+        if (current == null) {
+            return;
         }
+        String notInstrumented = notInstrumentedMessage();
+        if (notInstrumented != null) {
+            throw new JmcUnsupportedFeatureException(notInstrumented);
+        }
+        Refusal first = current.refused.get();
+        if (first == null) {
+            return;
+        }
+        if (first.event() == null) {
+            throw new JmcUnsupportedFeatureException(first.message());
+        }
+        throw new JmcUnsupportedFeatureException(
+                first.message(), new JmcUnsupportedEventException(first.event(), first.by()));
     }
 }
