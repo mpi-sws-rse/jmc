@@ -8,7 +8,8 @@ import org.mpi_sws.jmc.strategies.SchedulingStrategy;
 import org.mpi_sws.jmc.strategies.must.MustStrategy;
 import org.mpi_sws.jmc.strategies.trust.MeasureGraphCoverageStrategy;
 import org.mpi_sws.jmc.strategies.trust.TrustStrategy;
-import java.util.HashSet;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
@@ -59,7 +60,8 @@ public class JmcReentrantLock {
      * check can take one between two executions; it is not held any more when the generation has moved.
      * Guarded by {@link #OUTSIDE}.
      */
-    private static final Set<JmcReentrantLock> TAKEN_OUTSIDE = new HashSet<>();
+    private static final Set<JmcReentrantLock> TAKEN_OUTSIDE =
+            Collections.newSetFromMap(new IdentityHashMap<>());
 
     /**
      * A thread that holds a lock or a monitor that it has taken outside a check. The caller has {@link
