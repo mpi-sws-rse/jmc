@@ -48,16 +48,15 @@ import java.util.regex.Pattern;
 
 /**
  * A task that is parked inside its own delivery when the iteration ends, with a {@link
- * RandomSchedulingStrategy} (seed 42; in case (a) its subclass {@link ParkingStrategy}) in a real
+ * RandomSchedulingStrategy} (seed 42; where a task parks, its subclass {@link ParkingStrategy}) in a real
  * check, and the bounded wait of the reset set to {@value #LIMIT_MS} ms.
  *
  * <p>Program of every iteration: main takes lock {@code held} and never releases it; it creates a
  * {@link Probe} and a lock {@code target} that stands for the probe, starts task t, and yields
  * until the probe reports that t is inside it. Task t calls {@code target.lock()}. In the delivery
- * of that acquisition the probe is called on t: (a) by {@link ParkingStrategy#updateEvent}, before
+ * of that acquisition the probe is called on t by {@link ParkingStrategy#updateEvent}, before
  * it hands the event to the random strategy, so that t holds no lock of the strategy or of its
- * trackers, or (b) by the debug log line of {@link JmcRuntime#updateEvent}, with that logger at
- * DEBUG, which calls its {@code jmcToString}. The probe then calls {@code held.lock()}, so t
+ * trackers. The probe then calls {@code held.lock()}, so t
  * enters the runtime again and parks, blocked, inside the delivery of the acquisition. Only main
  * can run; it waits until t waits for its future ({@link #awaitParked}) and ends, and the checker
  * ends the iteration while t is parked.
@@ -235,21 +234,18 @@ class ParkedDeliveryAtResetTest {
     enum Mode {
         /** The probe, called by {@link ParkingStrategy#updateEvent}, parks the task. */
         STRATEGY,
-        /** The probe's {@code jmcToString}, called by the debug log line, parks the task. */
-        LOG,
         /** Nothing parks: the task takes and releases {@code target} and ends. */
         PLAIN
     }
 
     /**
      * The object a lock stands for. The first call of {@link #strategyCalled} (mode {@code
-     * STRATEGY}) or of {@link #jmcToString} (mode {@code LOG}) on {@link #task} records the caller
-     * and calls {@code held.lock()}, which parks the task; every other call returns at once.
+     * STRATEGY}) on {@link #task} records the caller and calls {@code held.lock()}, which parks the task; every other call returns at once.
      */
     public static final class Probe {
         /** The lock main holds for the whole iteration. */
         private final JmcReentrantLock held;
-        /** Whether {@link #strategyCalled} ({@code true}) or {@link #jmcToString} acts. */
+        /** Whether {@link #strategyCalled} acts. */
         private final boolean viaStrategy;
         /** Cleared by the call that acts. */
         private final AtomicBoolean armed = new AtomicBoolean(true);
@@ -264,8 +260,7 @@ class ParkedDeliveryAtResetTest {
          * Creates a probe.
          *
          * @param held the lock main holds
-         * @param viaStrategy whether {@code strategyCalled} acts; otherwise {@code jmcToString}
-         *     acts
+         * @param viaStrategy whether {@code strategyCalled} acts
          */
         Probe(JmcReentrantLock held, boolean viaStrategy) {
             this.held = held;
@@ -280,21 +275,19 @@ class ParkedDeliveryAtResetTest {
         }
 
         /**
-         * The name {@code JmcObject.handleToString} looks up to print a lock's instance.
+         * The name {@code JmcObject.handleToString} looks up to print an object. Notes the call.
          *
          * @return a fixed name
          */
         public String jmcToString() {
-            if (!viaStrategy) {
-                act();
-            }
+            notes.add("jmcToString called");
             return "probe";
         }
 
         /**
          * On the first call on {@link #task}: records whether a class of the package of
-         * the trackers and of the tracking strategy (whose methods hold the strategy's lock) and
-         * the event formatter are on the stack, then takes {@code held} and records how that
+         * the trackers and of the tracking strategy (whose methods hold the strategy's lock) is
+         * on the stack, then takes {@code held} and records how that
          * ended and whether the task is left over then. Rethrows what {@code held.lock()} threw.
          */
         private void act() {
@@ -302,12 +295,10 @@ class ParkedDeliveryAtResetTest {
                 return;
             }
             boolean tracker = false;
-            boolean log = false;
             for (StackTraceElement f : new Throwable().getStackTrace()) {
                 tracker |= f.getClassName().startsWith(TRACKER_PACKAGE);
-                log |= f.getMethodName().equals("handleToString");
             }
-            notes.add("tracker: " + tracker + ", log: " + log);
+            notes.add("tracker: " + tracker);
             inside = true;
             try {
                 held.lock();
@@ -602,8 +593,7 @@ class ParkedDeliveryAtResetTest {
      * JVM does not meet a check that is still active. Main ends with an exception at its next step
      * ({@link #stopIf}), so no further iteration starts a task. Every task that waits is
      * interrupted, again and again: a task parked inside its delivery then leaves its wait with an
-     * exception and ends the delivery (in mode {@code LOG} after the call of the strategy, since
-     * the logging library catches the exception), which lets a reset that waits for it without a
+     * exception and ends the delivery, which lets a reset that waits for it without a
      * bound go on, and the checker thread tears the runtime down itself. Only if the
      * checker thread is still alive after half of the time is it interrupted too; its tear-down
      * can then fail to stop the scheduler thread, which is reported.
@@ -766,9 +756,7 @@ class ParkedDeliveryAtResetTest {
     /**
      * Asserts that {@code observed} is one of the two allowed descriptions: the inner {@code
      * held.lock()} of the released task either returns (it ends at its next runtime entry) or
-     * throws the exit itself; in both cases the task is left over when it resumes. In mode {@code
-     * LOG} an exit thrown there does not end the task: see {@link
-     * #toStringInTheDebugLogParksInsideTheDelivery}.
+     * throws the exit itself; in both cases the task is left over when it resumes.
      *
      * @param path the first probe note
      * @param observed the description of the run
@@ -782,7 +770,7 @@ class ParkedDeliveryAtResetTest {
     }
 
     /**
-     * (a) The strategy parks the task inside its delivery, outside every lock of the strategy and
+     * The strategy parks the task inside its delivery, outside every lock of the strategy and
      * its trackers; every reset's wait runs out; the check passes, runs every iteration, and the
      * tear-down logs one warning with a count in {@link #EXPIRED_COUNTS}. The logger of {@link
      * JmcRuntime} is at INFO so that the log line does not format the event.
@@ -807,28 +795,7 @@ class ParkedDeliveryAtResetTest {
     @Test
     @Timeout(120)
     void strategyParksTheTaskInsideItsDelivery() throws Exception {
-        assertRun("tracker: false, log: false", runProgram(Mode.STRATEGY, Level.INFO));
-    }
-
-    /**
-     * (b) With the logger of {@link JmcRuntime} at DEBUG, the debug log line of {@code
-     * updateEvent} formats the event and calls the probe's {@code jmcToString}, which parks the
-     * task inside its delivery before the strategy is called. The logging library catches whatever
-     * the {@code toString()} of a parameter throws. So an exit thrown while the event is formatted
-     * does not leave the delivery: the event of the released task is still handed on to the
-     * strategy, after the reset of the strategy, the delivery returns, and the task ends at the
-     * yield that follows. Otherwise as (a).
-     *
-     * <p>Fails if the log line is written outside the delivery, and for the reasons given at (a)
-     * ({@link #strategyParksTheTaskInsideItsDelivery}) except two. If only the call of the strategy
-     * is not part of the delivery, this test passes, since the task parks in the log line, which
-     * is still inside the delivery. If a delivery is not ended only when it is left with an
-     * exception, this test passes, since the delivery of the released task returns normally.
-     */
-    @Test
-    @Timeout(120)
-    void toStringInTheDebugLogParksInsideTheDelivery() throws Exception {
-        assertRun("tracker: false, log: true", runProgram(Mode.LOG, Level.DEBUG));
+        assertRun("tracker: false", runProgram(Mode.STRATEGY, Level.INFO));
     }
 
     /**
@@ -853,6 +820,17 @@ class ParkedDeliveryAtResetTest {
                         + AFTER_RUN,
                 runProgram(Mode.PLAIN, Level.INFO), "a run without a delivery that outlasts the"
                         + " limit");
+    }
+
+    /**
+     * The debug log line of {@code updateEvent} calls no method of the object that an event names: with
+     * that logger at DEBUG the run is the same, and the probe notes no call. A method called there
+     * could enter the runtime again.
+     */
+    @Test
+    @Timeout(120)
+    void theDebugLogCallsNoMethodOfTheProgram() throws Exception {
+        assertEquals(runProgram(Mode.PLAIN, Level.INFO), runProgram(Mode.PLAIN, Level.DEBUG));
     }
 
     /**
@@ -996,24 +974,24 @@ class ParkedDeliveryAtResetTest {
     }
 
     /**
-     * Two runs of (a) with the same seed are each one of the allowed descriptions and give the
+     * Two runs of {@link #strategyParksTheTaskInsideItsDelivery} with the same seed are each one of the allowed descriptions and give the
      * same description, warnings included. The description states whether the count lies in
      * {@link #EXPIRED_COUNTS}, not the count itself, since whether the tear-down's own wait runs
      * out depends on the load of the machine, not on the seed.
      *
-     * <p>Fails, beyond what makes (a) fail, if the first run changes the description of the second
+     * <p>Fails, beyond what makes that test fail, if the first run changes the description of the second
      * in the same JVM, or if the way the released task ends differs between the runs. Not detected:
      * a difference that the description does not show, such as another count within {@link
      * #EXPIRED_COUNTS} or another schedule. A delivery or a count left behind is no such
-     * difference; each run looks for both at its end, so (a) finds them as well.
+     * difference; each run looks for both at its end, so that test finds them as well.
      */
     @Test
     @Timeout(240)
     void sameSeedSameRun() throws Exception {
         String first = runProgram(Mode.STRATEGY, Level.INFO);
-        assertRun("tracker: false, log: false", first);
+        assertRun("tracker: false", first);
         String second = runProgram(Mode.STRATEGY, Level.INFO);
-        assertRun("tracker: false, log: false", second);
+        assertRun("tracker: false", second);
         assertEquals(first, second, "two runs with seed " + SEED);
     }
 }
