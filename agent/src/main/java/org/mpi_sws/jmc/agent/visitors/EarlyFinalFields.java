@@ -29,8 +29,7 @@ import org.objectweb.asm.tree.analysis.BasicValue;
  * that uses the object, stores the object somewhere, or passes it to a method. Such a field is shared
  * like any other. Every other final field is written before anyone else has the object, so its reads
  * have one possible value, and neither they nor the write have to be reported. Most classes have only
- * such fields. This matters beyond the cost: JMC calls {@code hashCode()} of an object while it handles
- * an access to it, and the method of an immutable class reads its final fields.
+ * such fields.
  *
  * <p>The answer errs to the side of too many fields. Every use of the object in a constructor counts as
  * letting it out, except accesses to its own fields, comparisons and {@code synchronized}. The

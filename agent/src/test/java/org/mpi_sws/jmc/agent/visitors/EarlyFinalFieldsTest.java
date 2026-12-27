@@ -7,6 +7,9 @@ import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.objectweb.asm.ClassReader;
+import org.objectweb.asm.ClassWriter;
+import org.objectweb.asm.MethodVisitor;
+import org.objectweb.asm.Opcodes;
 
 /** Which final fields can be read before they are written; by hand for each class. */
 class EarlyFinalFieldsTest {
@@ -202,6 +205,59 @@ class EarlyFinalFieldsTest {
         }
     }
 
+    /** The constructor of the JDK's class calls a method that a subclass can override. */
+    static class OfAJdkClass extends java.util.ArrayList<String> {
+        final int a;
+
+        OfAJdkClass(java.util.Collection<String> all) {
+            super(all);
+            a = 1;
+        }
+    }
+
+    interface Trait {
+        static void init(Trait trait) {}
+    }
+
+    /** As scalac compiles a class with a trait. */
+    static class WithTrait implements Trait {
+        final int a;
+
+        WithTrait() {
+            Trait.init(this);
+            a = 1;
+        }
+    }
+
+    /** As scalac compiles {@code class C(val a: Int)}: the write comes before super(). */
+    @Test
+    void writtenBeforeTheConstructorOfTheSuperclass() {
+        ClassWriter writer = new ClassWriter(ClassWriter.COMPUTE_MAXS);
+        String superclass = Out.class.getName().replace('.', '/');
+        writer.visit(Opcodes.V1_8, 0, "Parameter", null, superclass, null);
+        writer.visitField(Opcodes.ACC_FINAL, "a", "I", null, null).visitEnd();
+        writer.visitField(Opcodes.ACC_FINAL, "b", "I", null, null).visitEnd();
+        MethodVisitor init = writer.visitMethod(0, "<init>", "(I)V", null, null);
+        init.visitCode();
+        init.visitVarInsn(Opcodes.ALOAD, 0);
+        init.visitVarInsn(Opcodes.ILOAD, 1);
+        init.visitFieldInsn(Opcodes.PUTFIELD, "Parameter", "a", "I");
+        init.visitVarInsn(Opcodes.ALOAD, 0);
+        init.visitMethodInsn(Opcodes.INVOKESPECIAL, superclass, "<init>", "()V", false);
+        init.visitVarInsn(Opcodes.ALOAD, 0);
+        init.visitVarInsn(Opcodes.ILOAD, 1);
+        init.visitFieldInsn(Opcodes.PUTFIELD, "Parameter", "b", "I");
+        init.visitInsn(Opcodes.RETURN);
+        init.visitMaxs(0, 0);
+        init.visitEnd();
+        writer.visitEnd();
+        ClassReader reader = new ClassReader(writer.toByteArray());
+        ClassHierarchy hierarchy =
+                new ClassHierarchy(
+                        reader, getClass().getClassLoader(), name -> true, name -> null);
+        assertEquals(Set.of("b"), new EarlyFinalFields(hierarchy).of(reader));
+    }
+
     @Test
     void writtenBeforeAnyoneElseHasTheObject() throws IOException {
         for (Class<?> type :
@@ -228,6 +284,8 @@ class EarlyFinalFieldsTest {
                         InAnArray.class,
                         InTheHandler.class,
                         OfSuper.class,
+                        WithTrait.class,
+                        OfAJdkClass.class,
                         Inner.class)) {
             assertEquals(Set.of("a"), early(type), type.getSimpleName());
         }
