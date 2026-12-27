@@ -1,17 +1,21 @@
 package org.mpi_sws.jmc.test.trust;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mpi_sws.jmc.annotations.JmcIgnoreInstrumentation;
 import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
 import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
 import org.mpi_sws.jmc.checker.JmcModelChecker;
 import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
+import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 import org.mpi_sws.jmc.strategies.trust.TrustStrategy;
 
 /** A call that takes a step, but for which the execution graph has no event, does not confuse trust. */
@@ -72,6 +76,31 @@ public class StepWithoutEventTest {
                 check(config("trust").schedulingPolicy(policy), call, false, ends);
         assertEquals(List.of(0, 0, 0, 1, 1, 1), ends.stream().sorted().toList());
         assertEquals(6, report.getTotalIterations());
+    }
+
+    private static void notifies(String strategy, int times) throws Exception {
+        new JmcModelChecker(config(strategy).numIterations(3).maxEvents(80).build())
+                .check(
+                        new JmcFunctionalTestTarget(
+                                "notifies", () -> StepWithoutEventProgram.notifies(times)));
+    }
+
+    /** A notification is one event for the bound: 50 of them and the few others are below 80. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "trust"})
+    @Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    void aNotificationIsCountedOnce(String strategy) throws Exception {
+        notifies(strategy, 50);
+    }
+
+    /** A loop of notifications ends with the bound, also if they take no step. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "trust"})
+    @Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    void endlessNotificationsEndWithTheBound(String strategy) {
+        JmcCheckerException e =
+                assertThrows(JmcCheckerException.class, () -> notifies(strategy, -1));
+        assertTrue(e.getMessage().contains("has more than 80 events"), e.getMessage());
     }
 
     /** The estimators run the graphs of trust again, too. */

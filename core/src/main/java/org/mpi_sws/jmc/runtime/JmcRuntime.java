@@ -906,10 +906,19 @@ public class JmcRuntime {
     }
 
     /**
-     * Yields after an operation that reports no event which orders it, such as a notification that
-     * wakes nobody. Under a strategy that needs an event in each step ({@link
-     * org.mpi_sws.jmc.strategies.SchedulingStrategy#needsAnEventInEachStep}), the task goes on
-     * instead, and the operation is only counted.
+     * Yields after an event that the strategy may not order, such as a notification. Under a strategy
+     * that needs an event in each step, the task goes on instead. The event is counted already.
+     */
+    public static void yieldAfterUnorderedEvent() {
+        if (!strategy().needsAnEventInEachStep() || scheduler.isBoundPassed()) {
+            JmcRuntime.yield();
+        }
+    }
+
+    /**
+     * Yields after an operation that reports no event. Under a strategy that needs an event in each
+     * step ({@link org.mpi_sws.jmc.strategies.SchedulingStrategy#needsAnEventInEachStep}), the task
+     * goes on instead, and the operation is only counted.
      */
     public static void yieldWithoutEvent() {
         if (strategy().needsAnEventInEachStep()) {

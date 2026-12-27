@@ -339,6 +339,11 @@ public class Scheduler {
         return task != null && !isInStopAllMode() && bound.countStep(task);
     }
 
+    /** Whether the current task has to yield, because the execution has passed the bound of the events. */
+    public boolean isBoundPassed() {
+        return currentTask() != null && !isInStopAllMode() && bound.passed();
+    }
+
     /**
      * Forwards an event to the scheduling strategy.
      *

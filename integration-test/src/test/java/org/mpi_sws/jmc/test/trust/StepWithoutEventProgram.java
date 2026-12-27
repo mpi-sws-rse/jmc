@@ -60,6 +60,20 @@ final class StepWithoutEventProgram {
         end.accept(read[0]);
     }
 
+    /**
+     * Main notifies again and again, and nobody waits.
+     *
+     * @param times how often, or -1 for ever
+     */
+    static void notifies(int times) {
+        Object monitor = new Object();
+        synchronized (monitor) {
+            for (int i = 0; i != times; i++) {
+                monitor.notify();
+            }
+        }
+    }
+
     private static void call(String call, Object monitor, ExecutorService pool) {
         switch (call) {
             case "none" -> {}
