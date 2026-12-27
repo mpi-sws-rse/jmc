@@ -62,9 +62,10 @@ Optional<MpMessage> r = Channel.tryRecv(M);           // non-blocking
   in the exploration, is fixed by the call before a receive reads, and must be the same when an event is replayed
   (a change is reported as nondeterminism). Graph files mark a hidden event with `"hidden":true`.
 - **Guards** must be pure and deterministic, read only their argument and captured locals or final fields (under
-  `mp-state` captured locals only, see [its restrictions](#the-mp-state-strategy)), never call
-  the JMC API (not even `MpProcess.self()`; capture the id before the receive) and never throw. A guard that throws
-  fails the receiver.
+  `mp-state` captured locals only, see [its restrictions](#the-mp-state-strategy)), never call the JMC API (not even
+  `MpProcess.self()`; capture the id before the receive) and never throw. A guard that throws fails the receiver. A
+  final field must have been written before the constructor gives its object to anyone, for example to a process that
+  it spawns; copy the value into a local variable otherwise.
 - **Control flow.** The API's exceptions are JMC control flow. Never catch them: catch nothing broader than your own
   types around a send, receive or choice.
 

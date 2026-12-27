@@ -10,6 +10,7 @@ import java.util.Map;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.function.Supplier;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -48,7 +49,8 @@ class FinalFieldTest {
         METHOD(FinalFieldPrograms::startsThreadInAMethod, "0", "1"),
         AT_THE_END(FinalFieldPrograms::startsThreadAtTheEnd, "1"),
         BY_A_RACE(FinalFieldPrograms::publishedByARace, "none", "1"),
-        HASH_CODE(FinalFieldPrograms::immutableWithHashCode, "1k1");
+        HASH_CODE(FinalFieldPrograms::immutableWithHashCode, "1k1"),
+        INHERITED_HASH_CODE(FinalFieldPrograms::earlyWithInheritedHashCode, "0 1", "1 1");
 
         final Supplier<String> body;
         final List<String> results;
@@ -106,6 +108,33 @@ class FinalFieldTest {
                         new JmcFunctionalTestTarget(
                                 "final-fields", () -> seen.add(program.body.get())));
         assertEquals(new TreeSet<>(program.results), new TreeSet<>(seen));
+    }
+
+    /** trust does not see the write by reflection: it shows one of the two results, and the report says so. */
+    @Test
+    void aWriteByReflectionIsNamedInTheReport() throws Exception {
+        List<String> seen = new ArrayList<>();
+        JmcModelCheckerReport report =
+                check(
+                        new TrustStrategy(
+                                1L, TrustStrategy.SchedulingPolicy.FIFO, false, reports.toString()),
+                        100,
+                        () -> seen.add(FinalFieldPrograms.writtenByReflection()));
+        assertEquals(1, seen.size(), seen.toString());
+        assertTrue(
+                report.getLimits().toString().contains("by reflection or deserialization"),
+                report.getLimits().toString());
+        assertEquals(
+                List.of(),
+                check(
+                                new TrustStrategy(
+                                        1L,
+                                        TrustStrategy.SchedulingPolicy.FIFO,
+                                        false,
+                                        reports.toString()),
+                                100,
+                                FinalFieldPrograms::publishedByARace)
+                        .getLimits());
     }
 
     /** Counts the events of a check by type, and those that name the field of a message. */

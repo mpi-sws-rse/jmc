@@ -10,6 +10,7 @@ import org.mpi_sws.jmc.runtime.scheduling.ReadValue;
 import org.mpi_sws.jmc.strategies.SchedulingStrategy;
 import org.mpi_sws.jmc.strategies.mp.MpAwareStrategy;
 import org.mpi_sws.jmc.strategies.must.MustStrategy;
+import org.mpi_sws.jmc.strategies.trust.MeasureGraphCoverageStrategy;
 
 
 import java.lang.reflect.InvocationTargetException;
@@ -588,9 +589,9 @@ public class JmcRuntimeUtils {
 
     /**
      * Whether the accesses to a final field that another thread can read before it is written are
-     * reported. Not outside a check, and not to a strategy for message passing: the guard of a receive
-     * reads final fields while the runtime handles the event, and the events of such a program do not
-     * depend on them.
+     * reported. Not outside a check, and not to a strategy that explores messages only: the guard of a
+     * receive reads final fields while the runtime handles the event. {@code must} with shared memory explores
+     * the accesses to fields and gets them; a guard must not read such a field then, as any other shared one.
      *
      * @return whether they are
      */
@@ -599,9 +600,24 @@ public class JmcRuntimeUtils {
             return false;
         }
         SchedulingStrategy strategy = JmcRuntime.strategy();
-        return strategy != null
-                && !(strategy instanceof MpAwareStrategy)
-                && !(strategy instanceof MustStrategy);
+        if (strategy instanceof MeasureGraphCoverageStrategy coverage) {
+            strategy = coverage.measured();
+        }
+        if (strategy instanceof MustStrategy must) {
+            return must.exploresFields();
+        }
+        return strategy != null && !(strategy instanceof MpAwareStrategy);
+    }
+
+    private static final String UNSEEN_WRITES =
+            "JMC does not see a write of a field by reflection or deserialization: that another thread reads the"
+                    + " field before such a write is not covered.";
+
+    /** Called before the program writes fields by reflection or deserialization. */
+    public static void noteUnseenWrites() {
+        if (JmcRefusal.inACheck()) {
+            CheckLimits.note(UNSEEN_WRITES);
+        }
     }
 
     // Synchronized method and blocks calls are replaced with calls to

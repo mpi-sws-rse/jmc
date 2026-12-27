@@ -34,10 +34,11 @@ import org.objectweb.asm.tree.analysis.BasicValue;
  * <p>The answer errs to the side of too many fields. Every use of the object in a constructor counts as
  * letting it out, except accesses to its own fields, comparisons and {@code synchronized}. The
  * constructor of the superclass is examined in the same way, and counts if its class file is not
- * found. The constructors of {@code Object}, {@code Record}, {@code Enum}, {@code Thread} and the
- * throwables of the JDK do not count, although some call methods that a subclass can override.
+ * found. The constructors of {@code Object}, {@code Record}, {@code Enum} and {@code Thread} do not count.
+ * Those of the throwables do: they call {@code fillInStackTrace()}, which a subclass can override.
  *
- * <p>Not found: a write by reflection, or by deserialization.
+ * <p>Not found: a write by reflection, or by deserialization. The report of a check names these when the
+ * program makes such a call.
  */
 final class EarlyFinalFields {
 
@@ -66,8 +67,7 @@ final class EarlyFinalFields {
                     "java/lang/Object",
                     "java/lang/Record",
                     "java/lang/Enum",
-                    "java/lang/Thread",
-                    "java/lang/Throwable");
+                    "java/lang/Thread");
 
     private final ClassHierarchy hierarchy;
 
@@ -84,8 +84,8 @@ final class EarlyFinalFields {
      * The final instance fields of a class that can be read before they are written.
      *
      * @param reader the class
-     * @return the names of the fields; those that the compiler has added are left out, since it writes
-     *     them before the superclass's constructor
+     * @return the names of the fields. Those that a compiler has added are treated as the others: javac
+     *     writes them before the superclass's constructor, Kotlin some of them after it
      */
     Set<String> of(ClassReader reader) {
         ClassNode node = new ClassNode();
@@ -94,7 +94,7 @@ final class EarlyFinalFields {
         Set<String> candidates = new HashSet<>();
         for (FieldNode field : node.fields) {
             if ((field.access & Opcodes.ACC_FINAL) != 0
-                    && (field.access & (Opcodes.ACC_STATIC | Opcodes.ACC_SYNTHETIC)) == 0) {
+                    && (field.access & Opcodes.ACC_STATIC) == 0) {
                 candidates.add(field.name);
             }
         }
@@ -141,7 +141,7 @@ final class EarlyFinalFields {
 
     /** Whether the object can be in other hands when the constructor returns. */
     private boolean letsOut(String type, String descriptor) {
-        if (isHarmless(type)) {
+        if (HARMLESS.contains(type)) {
             return false;
         }
         String key = type + descriptor;
@@ -162,13 +162,6 @@ final class EarlyFinalFields {
         }
         letsOut.put(key, result);
         return result;
-    }
-
-    private boolean isHarmless(String type) {
-        return HARMLESS.contains(type)
-                || type.startsWith("java/")
-                        && hierarchy.commonSuperClass(type, "java/lang/Throwable")
-                                .equals("java/lang/Throwable");
     }
 
     private ClassNode read(String type) {

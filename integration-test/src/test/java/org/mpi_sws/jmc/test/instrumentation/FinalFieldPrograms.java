@@ -1,5 +1,8 @@
 package org.mpi_sws.jmc.test.instrumentation;
 
+import java.lang.reflect.Field;
+import java.util.ArrayList;
+import java.util.List;
 import org.mpi_sws.jmc.api.mp.Channel;
 import org.mpi_sws.jmc.api.mp.MpProcess;
 import org.mpi_sws.jmc.mp.events.CommunicationModel;
@@ -258,6 +261,58 @@ final class FinalFieldPrograms {
         public int hashCode() {
             return 31 * a + b.hashCode();
         }
+    }
+
+    private abstract static class Node {
+        final int id;
+
+        Node(List<Node> all, int id) {
+            all.add(this);
+            this.id = id;
+        }
+
+        @Override
+        public int hashCode() {
+            return id;
+        }
+    }
+
+    private static final class Leaf extends Node {
+        int x;
+
+        Leaf(List<Node> all) {
+            super(all, 1);
+        }
+    }
+
+    /** The inherited hashCode() reads a final field that is reported. */
+    static String earlyWithInheritedHashCode() {
+        Leaf leaf = new Leaf(new ArrayList<>());
+        Thread writer = new Thread(() -> leaf.x = 1);
+        writer.start();
+        String result = leaf.x + " " + leaf.hashCode();
+        join(writer);
+        return result;
+    }
+
+    /** Another thread writes the final field of a shared object by reflection. */
+    static String writtenByReflection() {
+        Immutable object = new Immutable(1);
+        Thread writer =
+                new Thread(
+                        () -> {
+                            try {
+                                Field field = Immutable.class.getDeclaredField("v");
+                                field.setAccessible(true);
+                                field.setInt(object, 2);
+                            } catch (ReflectiveOperationException e) {
+                                throw new IllegalStateException(e);
+                            }
+                        });
+        writer.start();
+        String result = "" + object.v;
+        join(writer);
+        return result;
     }
 
     static String immutableWithHashCode() {

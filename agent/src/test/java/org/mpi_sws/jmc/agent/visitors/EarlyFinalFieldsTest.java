@@ -229,14 +229,17 @@ class EarlyFinalFieldsTest {
         }
     }
 
-    /** As scalac compiles {@code class C(val a: Int)}: the write comes before super(). */
+    /**
+     * As scalac compiles {@code class C(val a: Int)}: the write of a comes before super(). As kotlinc compiles
+     * {@code class C(b: B) : B by b}: the compiler's own field is written after it.
+     */
     @Test
     void writtenBeforeTheConstructorOfTheSuperclass() {
         ClassWriter writer = new ClassWriter(ClassWriter.COMPUTE_MAXS);
         String superclass = Out.class.getName().replace('.', '/');
         writer.visit(Opcodes.V1_8, 0, "Parameter", null, superclass, null);
         writer.visitField(Opcodes.ACC_FINAL, "a", "I", null, null).visitEnd();
-        writer.visitField(Opcodes.ACC_FINAL, "b", "I", null, null).visitEnd();
+        writer.visitField(Opcodes.ACC_FINAL | Opcodes.ACC_SYNTHETIC, "b", "I", null, null).visitEnd();
         MethodVisitor init = writer.visitMethod(0, "<init>", "(I)V", null, null);
         init.visitCode();
         init.visitVarInsn(Opcodes.ALOAD, 0);
@@ -268,7 +271,6 @@ class EarlyFinalFieldsTest {
                         OnlyLocks.class,
                         OfQuietSuper.class,
                         Delegates.class,
-                        Failure.class,
                         Worker.class)) {
             assertEquals(Set.of(), early(type), type.getSimpleName());
         }
@@ -290,6 +292,8 @@ class EarlyFinalFieldsTest {
             assertEquals(Set.of("a"), early(type), type.getSimpleName());
         }
         assertEquals(Set.of("b"), early(ByTwoSteps.class));
+        // A subclass can override fillInStackTrace(), which the constructor of Throwable calls.
+        assertEquals(Set.of("code"), early(Failure.class));
         // The lambda has the object when it is made, before it is stored.
         assertEquals(Set.of("first", "a"), early(InALambda.class));
     }

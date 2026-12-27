@@ -504,8 +504,25 @@ public class JmcReadWriteVisitor {
                     }
                 }
             }
+            if (writesFieldsUnseen(owner, name)) {
+                super.visitMethodInsn(
+                        Opcodes.INVOKESTATIC,
+                        "org/mpi_sws/jmc/runtime/JmcRuntimeUtils",
+                        "noteUnseenWrites",
+                        "()V",
+                        false);
+            }
             // We do not instrument method calls in this visit method
             super.visitMethodInsn(opcode, owner, name, descriptor, isInterface);
+        }
+
+        /** Whether the method of the JDK writes fields of objects of the program, which JMC does not see. */
+        private static boolean writesFieldsUnseen(String owner, String name) {
+            return owner.equals("java/lang/reflect/Field")
+                            && name.startsWith("set")
+                            && !name.equals("setAccessible")
+                    || owner.equals("java/io/ObjectInputStream")
+                            && (name.equals("readObject") || name.equals("readUnshared"));
         }
 
         @Override

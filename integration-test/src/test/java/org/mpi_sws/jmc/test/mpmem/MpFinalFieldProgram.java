@@ -1,6 +1,7 @@
 package org.mpi_sws.jmc.test.mpmem;
 
 import java.awt.Point;
+import java.util.Arrays;
 import java.util.List;
 import org.mpi_sws.jmc.api.mp.MpProcess;
 
@@ -46,6 +47,14 @@ final class MpFinalFieldProgram {
         Point point = new Point(3, 4);
         MpProcess.Handle reader = MpProcess.spawn("reader", () -> seen.add("" + point.x));
         point.x = 7;
+        reader.await();
+    }
+
+    static void anArrayFilledByTheJdk(List<String> seen) {
+        int[] numbers = new int[2];
+        Arrays.fill(numbers, 3);
+        MpProcess.Handle reader = MpProcess.spawn("reader", () -> seen.add("" + numbers[1]));
+        numbers[1] = 7;
         reader.await();
     }
 }

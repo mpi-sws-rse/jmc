@@ -67,4 +67,10 @@ class MpFinalFieldTest {
     void writtenByTheJdk() throws Exception {
         shows(List.of("3", "7"), MpFinalFieldProgram::writtenByTheJdk);
     }
+
+    /** The elements are written by the JDK, one of them again by main. */
+    @Test
+    void anArrayFilledByTheJdk() throws Exception {
+        shows(List.of("3", "7"), MpFinalFieldProgram::anArrayFilledByTheJdk);
+    }
 }
