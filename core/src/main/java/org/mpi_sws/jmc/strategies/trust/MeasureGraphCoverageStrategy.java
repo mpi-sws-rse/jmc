@@ -186,6 +186,12 @@ public class MeasureGraphCoverageStrategy implements SchedulingStrategy {
 
     /** {@inheritDoc} */
     @Override
+    public boolean knowsUpdateEvents() {
+        return this.schedulingStrategy.knowsUpdateEvents();
+    }
+
+    /** {@inheritDoc} */
+    @Override
     public boolean needsOrderOfPoolTasks() {
         return this.schedulingStrategy.needsOrderOfPoolTasks();
     }
