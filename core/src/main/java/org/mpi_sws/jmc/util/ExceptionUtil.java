@@ -1,5 +1,7 @@
 package org.mpi_sws.jmc.util;
 
+import java.lang.reflect.InvocationTargetException;
+
 /**
  * Utility class for exception handling.
  *
@@ -27,5 +29,24 @@ public class ExceptionUtil {
             }
         }
         return false;
+    }
+
+    /**
+     * Returns what was thrown behind the wrappers of a reflective call. Only the platform's own
+     * wrappers are opened: the {@code getCause} of a subclass is code of the program.
+     *
+     * @param thrown a {@code Throwable}, wrapped or not
+     * @return the {@code Throwable} without such wrappers
+     */
+    public static Throwable withoutReflection(Throwable thrown) {
+        if (thrown.getClass() == InvocationTargetException.class && thrown.getCause() != null) {
+            return thrown.getCause();
+        }
+        if (thrown.getClass() == RuntimeException.class
+                && thrown.getCause() != null
+                && thrown.getCause().getClass() == InvocationTargetException.class) {
+            return withoutReflection(thrown.getCause());
+        }
+        return thrown;
     }
 }

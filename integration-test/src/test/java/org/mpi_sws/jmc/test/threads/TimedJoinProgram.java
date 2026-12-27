@@ -1,5 +1,8 @@
 package org.mpi_sws.jmc.test.threads;
 
+import java.util.concurrent.locks.ReentrantLock;
+import org.mpi_sws.jmc.api.util.concurrent.JmcThread;
+
 /** Programs that join a thread with a time limit, and one that calls other methods named join. */
 final class TimedJoinProgram {
 
@@ -36,6 +39,24 @@ final class TimedJoinProgram {
         worker.start();
         worker.join();
         return x;
+    }
+
+    /**
+     * Calls the join of JMC's thread class itself. The thread waits for a lock that the caller holds,
+     * so in Java only the time ends the join.
+     */
+    int millisOnJmcThread() throws InterruptedException {
+        ReentrantLock lock = new ReentrantLock();
+        lock.lock();
+        JmcThread thread =
+                new JmcThread(
+                        () -> {
+                            lock.lock();
+                            lock.unlock();
+                        });
+        thread.start();
+        thread.join1(10L);
+        throw new AssertionError("the time ran out");
     }
 
     /** A time of 0 is no limit. */

@@ -502,10 +502,6 @@ public class JmcRuntimeUtils {
      * @throws InterruptedException if the current thread is interrupted while waiting
      */
     public static void join(Thread t, long millis) throws InterruptedException {
-        if (millis < 0) {
-            throw new IllegalArgumentException("timeout value is negative");
-        }
-        JmcRefusal.refuseIfTimed(millis, "java.lang.Thread.join with a time limit");
         JmcThread jmcThread = (JmcThread) t;
         jmcThread.join1(millis);
     }

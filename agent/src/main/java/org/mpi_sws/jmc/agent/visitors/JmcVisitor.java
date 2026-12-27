@@ -57,8 +57,9 @@ public class JmcVisitor {
      *       JmcExecutorsClassVisitor} → {@link JmcAtomicVisitor} → {@link JmcReentrantLockVisitor} →
      *       {@code ThreadClassVisitor} → {@code ThreadCallReplacerClassVisitor} → {@link
      *       JmcNativeMethodVisitor} → {@link JmcCollectionVisitor} → {@link
-     *       JmcThreadLocalRandomVisitor} → {@link JmcUnmodelledVisitor} → {@code
-     *       ReadWriteClassVisitor} → the {@link org.objectweb.asm.ClassWriter} that emits the result.
+     *       JmcThreadLocalRandomVisitor} → {@link JmcThreadSubclassVisitor} → {@link
+     *       JmcUnmodelledVisitor} → {@code ReadWriteClassVisitor} → the {@link
+     *       org.objectweb.asm.ClassWriter} that emits the result.
      * </ol>
      *
      * <p>With {@link InstrumentationLevel#SYNC_POINTS_ONLY}, the read/write visitor is omitted;
@@ -198,7 +199,9 @@ public class JmcVisitor {
         ClassVisitor replacing =
                 library.before(
                         lambdas.before(
-                                replaceLibraryClasses(lambdas.after(library.after(innermost)))));
+                                replaceLibraryClasses(
+                                        new JmcThreadSubclassVisitor(
+                                                lambdas.after(library.after(innermost)), hierarchy))));
 
         ClassVisitor cv =
                 new JmcWaitNotifyVisitor(

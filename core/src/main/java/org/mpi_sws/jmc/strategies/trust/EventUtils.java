@@ -158,6 +158,17 @@ public class EventUtils {
     }
 
     /**
+     * Returns true if the event marks a thread join whose request was reported with the start of the
+     * joining task: such a join is one step of the task, any other one is two.
+     *
+     * @param event the event to test.
+     * @return true if it carries the attribute.
+     */
+    public static boolean isRequestedAtStart(Event event) {
+        return event.hasAttribute("requested_at_start");
+    }
+
+    /**
      * Returns true if the event marks a join request.
      *
      * @param event the event to test.
