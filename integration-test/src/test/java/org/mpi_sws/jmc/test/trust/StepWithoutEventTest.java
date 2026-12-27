@@ -93,7 +93,7 @@ public class StepWithoutEventTest {
         notifies(strategy, 50);
     }
 
-    /** A loop of notifications ends with the bound, also if they take no step. */
+    /** A loop of notifications ends with the bound. */
     @ParameterizedTest
     @ValueSource(strings = {"random", "pct", "trust"})
     @Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)

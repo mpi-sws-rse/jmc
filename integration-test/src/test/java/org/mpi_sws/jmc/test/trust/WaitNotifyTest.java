@@ -245,6 +245,8 @@ public class WaitNotifyTest {
                 // a third thread takes the monitor before the woken one
                 "l0 t0 r u0|l0 N0 u0|l0 w u0",
                 "l0 t0 u0|l0 N0 w u0 l0 r u0|l0 u0",
+                // two woken threads and another one compete for the monitor
+                "l0 t0 u0|l0 t0 u0|l0 N0 u0|l0 u0",
                 // two notifications, of which one, both or none finds the thread
                 "l0 t0 u0 l0 t0 u0|l0 n0 u0 l0 n0 u0",
                 "l0 t0 t0 r u0|l0 N0 u0|l0 N0 w u0",
@@ -379,6 +381,70 @@ public class WaitNotifyTest {
         assertEquals(List.of("the thread did wait"), ends);
     }
 
+    /** A task of a pool waits, or it sees the write. */
+    @ParameterizedTest
+    @EnumSource(SchedulingPolicy.class)
+    void inAPool(SchedulingPolicy policy) throws Exception {
+        int[] blocked = new int[1];
+        assertEquals(
+                List.of("false", "true"),
+                results(configuration(policy).build(), WaitNotifyProgram::waitsInAPool, blocked));
+        assertEquals(0, blocked[0]);
+    }
+
+    /** A failure that came first is reported in place of what is not supported. */
+    @ParameterizedTest
+    @EnumSource(SchedulingPolicy.class)
+    void failureBeforeTheRefusal(SchedulingPolicy policy) throws Exception {
+        failsInTheThread(policy, WaitNotifyProgram::failsBeforeNotifyOfSeveral);
+        failsInTheThread(policy, WaitNotifyProgram::failsBeforeAnUnorderedJoin);
+    }
+
+    /** The notification of a halted thread wakes nobody, and is not refused. */
+    @ParameterizedTest
+    @EnumSource(SchedulingPolicy.class)
+    void notificationOfAHaltedThread(SchedulingPolicy policy) throws Exception {
+        int[] blocked = new int[1];
+        assertEquals(
+                List.of(),
+                results(
+                        configuration(policy).build(),
+                        WaitNotifyProgram::notifiesAfterAnAssumption,
+                        blocked));
+        assertTrue(blocked[0] > 0);
+    }
+
+    /** In the replay of the failure, the waiting thread is not woken after the end of the trace. */
+    @ParameterizedTest
+    @EnumSource(SchedulingPolicy.class)
+    void replayWhileAThreadWaits(SchedulingPolicy policy) throws Exception {
+        List<String> ends = Collections.synchronizedList(new ArrayList<>());
+        JmcCheckerConfiguration config =
+                failsInTheThread(
+                        policy,
+                        () -> {
+                            WaitNotifyProgram.failsWhileAThreadWaits(ends);
+                            return "complete";
+                        });
+        ends.clear();
+        JmcFunctionalTestTarget target =
+                new JmcFunctionalTestTarget(
+                        "wait", () -> WaitNotifyProgram.failsWhileAThreadWaits(ends));
+        assertTimeoutPreemptively(
+                Duration.ofSeconds(60), () -> new JmcModelChecker(config).replay(target));
+        assertEquals(List.of("failed"), ends);
+    }
+
+    private static JmcCheckerConfiguration failsInTheThread(
+            SchedulingPolicy policy, Supplier<String> program) throws Exception {
+        JmcCheckerConfiguration config = configuration(policy).build();
+        JmcCheckerException e =
+                assertThrows(
+                        JmcCheckerException.class, () -> results(config, program, new int[1]));
+        assertTrue(String.valueOf(e.getMessage()).contains("the thread fails"), e.getMessage());
+        return config;
+    }
+
     /** An estimate of a program that waits has not been checked. */
     @ParameterizedTest
     @ValueSource(strings = {"trust-estimation", "wg-trust-estimation", "testor"})
@@ -407,6 +473,11 @@ public class WaitNotifyTest {
                     WaitNotifyProgram::onAThread,
                     "java.lang.Object.wait() on a thread, under trust",
                     "thread");
+            refused(
+                    policy,
+                    WaitNotifyProgram::onAThreadInALoop,
+                    "java.lang.Object.wait() on a thread, under trust",
+                    "thread, in a loop");
         }
     }
 }

@@ -4,6 +4,11 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import org.mpi_sws.jmc.api.util.statements.JmcAssume;
 
 /**
  * Programs that wait for notifications. The result of an execution names the threads that got each
@@ -206,6 +211,155 @@ final class WaitNotifyProgram {
             }
         }
         return "complete";
+    }
+
+    /**
+     * As {@link #onAThread}, in a loop that ignores the interrupt.
+     *
+     * @return never
+     */
+    static String onAThreadInALoop() {
+        Thread thread = new Thread(() -> {});
+        synchronized (thread) {
+            while (true) {
+                try {
+                    thread.wait();
+                } catch (InterruptedException e) {
+                    // goes on
+                }
+            }
+        }
+    }
+
+    /** Starts a thread that waits on the object once. */
+    private static Thread waitsOnce(Object monitor) {
+        Thread waiting =
+                new Thread(
+                        () -> {
+                            synchronized (monitor) {
+                                try {
+                                    monitor.wait();
+                                } catch (InterruptedException e) {
+                                    throw new IllegalStateException(e);
+                                }
+                            }
+                        });
+        waiting.start();
+        return waiting;
+    }
+
+    /**
+     * Two threads wait. A thread fails, and after its end main notifies one of them.
+     *
+     * @return a constant
+     */
+    static String failsBeforeNotifyOfSeveral() {
+        Object monitor = new Object();
+        List<Thread> waiting = List.of(waitsOnce(monitor), waitsOnce(monitor));
+        Thread fails =
+                new Thread(
+                        () -> {
+                            throw new AssertionError("the thread fails");
+                        });
+        fails.start();
+        joinAll(List.of(fails));
+        synchronized (monitor) {
+            monitor.notify();
+        }
+        joinAll(waiting);
+        return "complete";
+    }
+
+    /**
+     * A thread fails, and after its end main joins a thread that nobody starts.
+     *
+     * @return a constant
+     */
+    static String failsBeforeAnUnorderedJoin() {
+        Thread fails =
+                new Thread(
+                        () -> {
+                            throw new AssertionError("the thread fails");
+                        });
+        fails.start();
+        joinAll(List.of(fails, new Thread(() -> {})));
+        return "complete";
+    }
+
+    /**
+     * Two threads wait. A third one is halted by an assumption, and calls notify in a finally block.
+     *
+     * @return a constant
+     */
+    static String notifiesAfterAnAssumption() {
+        Object monitor = new Object();
+        List<Thread> threads = new ArrayList<>(List.of(waitsOnce(monitor), waitsOnce(monitor)));
+        Thread halted =
+                new Thread(
+                        () -> {
+                            synchronized (monitor) {
+                                try {
+                                    JmcAssume.assume(false);
+                                } finally {
+                                    monitor.notify();
+                                }
+                            }
+                        });
+        halted.start();
+        threads.add(halted);
+        joinAll(threads);
+        return "complete";
+    }
+
+    /**
+     * A thread waits for ever, and another one fails.
+     *
+     * @param ends gets a line where the thread fails, and one where main has joined both
+     */
+    static void failsWhileAThreadWaits(List<String> ends) {
+        Thread waiting = waitsOnce(new Object());
+        Thread fails =
+                new Thread(
+                        () -> {
+                            ends.add("failed");
+                            throw new AssertionError("the thread fails");
+                        });
+        fails.start();
+        joinAll(List.of(waiting, fails));
+        ends.add("joined");
+    }
+
+    /**
+     * The task of a pool waits until main has written.
+     *
+     * @return whether the task did wait
+     */
+    static String waitsInAPool() {
+        WaitNotifyProgram program = new WaitNotifyProgram();
+        ExecutorService pool = Executors.newFixedThreadPool(1);
+        Future<Boolean> task =
+                pool.submit(
+                        () -> {
+                            boolean waited = false;
+                            synchronized (program) {
+                                while (program.x == 0) {
+                                    waited = true;
+                                    program.wait();
+                                }
+                            }
+                            return waited;
+                        });
+        synchronized (program) {
+            program.x = 1;
+            program.notify();
+        }
+        try {
+            return "" + task.get();
+        } catch (InterruptedException | ExecutionException e) {
+            throw new IllegalStateException(e);
+        } finally {
+            pool.shutdown();
+        }
     }
 
     private static void joinAll(List<Thread> threads) {
