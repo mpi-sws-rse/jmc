@@ -158,7 +158,8 @@ states.
         left (today it is run again before that class's own initialiser if its class was used first), or the
         initial value where the program had already changed the field;
       - the initialiser of an interface, an enum or a class the agent does not instrument runs once in the JVM:
-        the objects it creates and what it does to other classes are not renewed;
+        the objects it creates and what it does to other classes are not renewed; an initialiser that failed
+        with an exception is not run again either, and what it wrote before stays;
       - initialisers are run again before the execution starts, in the order in which the classes were first
         used: a write that an initialiser makes to a field of another class is undone if that class's own
         initialiser runs after it, and it is already there in an execution that does not use the writing class

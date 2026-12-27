@@ -1134,6 +1134,8 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
      *       program would have changed the field before the first use of the class.
      *   <li>The initializer of an interface, an enum or a class that is not instrumented runs once in the
      *       JVM: the objects it creates and what it does to other classes are not renewed.
+     *   <li>An initializer that failed with an exception is not run again: what it wrote before it failed
+     *       was accepted and stays.
      *   <li>A write accepted because an initializer makes it is repeated only as that initializer is run
      *       again: in the order in which the classes were first used, not in the order of this execution,
      *       so an initializer that writes a field of a class used after it is followed by that class's own
@@ -1223,9 +1225,10 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
 
     /**
      * Whether this thread is running a static initializer that the runtime runs again. The agent moves the
-     * initializer of a class it instruments into methods named {@code $staticInit...} (or {@code
-     * $jmc$staticInit...}); the runtime calls them at the first use of the class and again in later
-     * executions. So the innermost initializer on the
+     * initializer of a class it instruments into methods named {@code $staticInit...} (the name {@code
+     * $jmc$staticInit...} is accepted as well, for a class whose static state the runtime manages itself);
+     * the class's own {@code <clinit>} calls them at the first use of the class, and the runtime again in
+     * later executions, unless the initializer failed. So the innermost initializer on the
      * stack decides, since a write is repeated only if the initializer that makes it is run again: it must
      * be such a method of a class. A frame {@code <clinit>} innermost is the initializer of an interface, an
      * enum or a class that is not instrumented, which runs once in the JVM; the method of that name which the
