@@ -36,12 +36,12 @@ class ScalaDirectWaitTest {
     /** What is not instrumented, as the message names it. */
     private static final String LIBRARY = "the Scala library";
 
+    private static final String LATCH = "scala.concurrent.impl.CompletionLatch";
+    private static final String NEVER_ENDS = "scala.concurrent.Future.never";
+
     /** The message names the wait, and what is not instrumented. */
     private static void names(String wait, String missing, String message) {
-        assertTrue(message.startsWith(wait), message);
-        assertTrue(message.endsWith(" is not instrumented"), message);
-        assertTrue(message.substring(wait.length()).contains(missing), message);
-        assertEquals(missing.equals(LIBRARY), message.contains(LIBRARY), message);
+        assertEquals(wait + missing + " is not instrumented", message);
     }
 
     /** The message of the refusal; the code after the wait must not run. */
@@ -119,13 +119,23 @@ class ScalaDirectWaitTest {
                 "instrumentingPackages=com.example,scalaLibrary=false",
                 "scalaLibrary=false",
                 "instrumentingPackages=com.example,excludedPackages=scala",
-                "instrumentingPackages=com.example,scalaLibrary=false,excludedPackages=scala",
-                "instrumentingPackages=com.example,excludedPackages=scala.concurrent."
+                "instrumentingPackages=com.example,excludedPackages=scala.",
+                "instrumentingPackages=com.example,scalaLibrary=false,excludedPackages=scala"
             })
     void futuresIfTheLibraryIsNotInstrumented(String options) throws Exception {
         ScalaClassFiles library = new ScalaClassFiles(options);
         futureRefused(library, LIBRARY);
         neverRefused(library, LIBRARY);
+    }
+
+    /** The library as a whole is instrumented, so the message names the class that is not. */
+    @Test
+    void futuresIfTheirPackageIsNotInstrumented() throws Exception {
+        ScalaClassFiles library =
+                new ScalaClassFiles(
+                        "instrumentingPackages=com.example,excludedPackages=scala.concurrent.");
+        futureRefused(library, LATCH);
+        neverRefused(library, NEVER_ENDS);
     }
 
     /** The future that never ends is not in the package {@code scala.concurrent.impl}. */
@@ -138,7 +148,7 @@ class ScalaDirectWaitTest {
             })
     void futuresIfOnlyTheLatchIsNotInstrumented(String options) throws Exception {
         ScalaClassFiles library = new ScalaClassFiles(options);
-        futureRefused(library, "scala.concurrent.impl.CompletionLatch");
+        futureRefused(library, LATCH);
         neverRefusedAsInAProgram(library);
     }
 
@@ -148,7 +158,7 @@ class ScalaDirectWaitTest {
                 new ScalaClassFiles(
                         "instrumentingPackages=com.example,"
                                 + "excludedPackages=scala.concurrent.Future$never$");
-        neverRefused(library, "never");
+        neverRefused(library, NEVER_ENDS);
         futureNotRefused(library);
     }
 

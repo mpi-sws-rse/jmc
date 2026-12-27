@@ -53,6 +53,22 @@ class ScalaWaitRefusalTest {
         void of(String construct, List<Callable<?>> calls) throws Exception;
     }
 
+    /** Refused, and the message names the library, or else the class of the method. */
+    private static Expectation refused(boolean wholeLibrary) {
+        return (construct, calls) -> {
+            refused(construct, calls);
+            String missing =
+                    wholeLibrary
+                            ? "the Scala library"
+                            : construct.substring(0, construct.lastIndexOf('.'));
+            for (Callable<?> call : calls) {
+                assertEquals(
+                        "not supported: " + construct + " when " + missing + " is not instrumented",
+                        ScalaClassFiles.thrownInACheck(call).getMessage());
+            }
+        };
+    }
+
     private static void waits(ScalaClassFiles library, Expectation expected) throws Exception {
         Object variable = library.make(ScalaClassFiles.SYNC_VAR);
         // With and without a time.
@@ -97,13 +113,14 @@ class ScalaWaitRefusalTest {
                 "instrumentingPackages=com.example,scalaLibrary=false",
                 "scalaLibrary=false",
                 "instrumentingPackages=com.example,excludedPackages=scala",
+                "instrumentingPackages=com.example,excludedPackages=scala.",
                 "instrumentingPackages=com.example,scalaLibrary=false,excludedPackages=scala",
                 "instrumentingPackages=scala,scalaLibrary=false",
                 "instrumentingPackages=scala.concurrent.mytest,scalaLibrary=false"
             })
     void refusedIfTheLibraryIsNotInstrumented(String options) throws Exception {
         ScalaClassFiles library = new ScalaClassFiles(options);
-        waits(library, ScalaWaitRefusalTest::refused);
+        waits(library, refused(true));
         processes(library);
         othersAreNotRefused(library);
     }
@@ -134,7 +151,13 @@ class ScalaWaitRefusalTest {
         ScalaClassFiles withoutConcurrent =
                 new ScalaClassFiles(
                         "instrumentingPackages=com.example,excludedPackages=scala.concurrent.");
-        waits(withoutConcurrent, ScalaWaitRefusalTest::refused);
+        waits(withoutConcurrent, refused(false));
         processes(withoutConcurrent);
+
+        ScalaClassFiles withoutTheClasses =
+                new ScalaClassFiles(
+                        "instrumentingPackages=com.example,excludedPackages=scala.concurrent.SyncVar;"
+                                + "scala.concurrent.Channel;scala.concurrent.SyncChannel");
+        waits(withoutTheClasses, refused(false));
     }
 }

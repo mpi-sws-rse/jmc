@@ -3,13 +3,13 @@ package org.mpi_sws.jmc.agent.test;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.function.BiFunction;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException;
 
@@ -53,17 +53,25 @@ class ScalaAwaitTest {
         assertEquals(before + 1, ScalaClassFiles.count(), place);
     }
 
+    /** The message names the class that is left out, or the library if none of it is instrumented. */
     @ParameterizedTest
-    @ValueSource(
-            strings = {
-                "instrumentingPackages=com.example,scalaLibrary=false",
-                "scalaLibrary=false",
-                "instrumentingPackages=com.example,excludedPackages=scala",
-                "instrumentingPackages=com.example,scalaLibrary=false,excludedPackages=scala",
-                "instrumentingPackages=com.example,excludedPackages=scala.concurrent.impl.",
+    @CsvSource(
+            delimiter = '|',
+            value = {
+                "instrumentingPackages=com.example,scalaLibrary=false | the Scala library",
+                "scalaLibrary=false | the Scala library",
+                "instrumentingPackages=com.example,excludedPackages=scala | the Scala library",
+                "instrumentingPackages=com.example,excludedPackages=scala. | the Scala library",
+                "instrumentingPackages=scala.concurrent.Await,scalaLibrary=false | the Scala library",
+                "instrumentingPackages=com.example,scalaLibrary=false,excludedPackages=scala | the Scala library",
+                "instrumentingPackages=com.example,excludedPackages=scala.concurrent. | scala.concurrent.Await",
+                "instrumentingPackages=com.example,excludedPackages=scala.concurrent.Await | scala.concurrent.Await",
+                "instrumentingPackages=com.example,excludedPackages=scala.concurrent.impl."
+                        + " | scala.concurrent.impl.CompletionLatch",
                 "instrumentingPackages=com.example,excludedPackages=scala.concurrent.Future$never$"
+                        + " | scala.concurrent.Future.never"
             })
-    void refusedIfTheLibraryIsNotInstrumented(String options) throws Exception {
+    void refusedIfAWaitIsNotInstrumented(String options, String missing) throws Exception {
         for (Map.Entry<String, Callable<?>> entry : calls(options).entrySet()) {
             String place = entry.getKey();
             int before = ScalaClassFiles.count();
@@ -75,8 +83,13 @@ class ScalaAwaitTest {
                     place + ": " + thrown);
             String message = thrown.getMessage();
             String method = place.substring(0, place.indexOf(' '));
-            assertTrue(
-                    message.startsWith("not supported: scala.concurrent.Await." + method), message);
+            assertEquals(
+                    "not supported: scala.concurrent.Await."
+                            + method
+                            + " when "
+                            + missing
+                            + " is not instrumented",
+                    message);
             assertEquals(before, ScalaClassFiles.count(), place + ": the library was called");
             reachesTheLibrary(place, entry.getValue());
         }
