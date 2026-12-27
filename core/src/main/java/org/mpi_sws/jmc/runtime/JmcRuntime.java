@@ -381,8 +381,19 @@ public class JmcRuntime {
      */
     private static final ThreadLocal<CutShort> CUT_SHORT = new ThreadLocal<>();
 
-    /** Notes that an operation of the calling thread ends by a throwable that Java does not have there. */
+    /**
+     * Notes that an operation of the calling thread ends by a throwable that Java does not have there. A
+     * stop of the task stays the reason: what ends an operation of its clean-up is only a consequence.
+     */
     public static void noteCutShort(Throwable reason) {
+        CutShort first = CUT_SHORT.get();
+        if (first != null
+                && first.generation() == Generation.ofCallingThread()
+                && (first.reason().getClass() == HaltTaskException.class
+                        || first.reason().getClass() == HaltExecutionException.class
+                                && ((HaltExecutionException) first.reason()).isReexecutionNeeded())) {
+            return;
+        }
         CUT_SHORT.set(new CutShort(Generation.ofCallingThread(), reason));
     }
 

@@ -627,6 +627,11 @@ public class JmcModelChecker {
                 target.invoke();
             } catch (Throwable e) {
                 if (!JmcRuntime.strategy().endedInDeadlock()) {
+                    if (JmcRuntime.isTaskHalted() && !(e instanceof HaltCheckerException)) {
+                        // JMC had stopped main, by an assumption that does not hold for example. What
+                        // a finally block throws after that is not a behaviour of the program.
+                        JmcRuntime.rethrowIfCutShort();
+                    }
                     throw e;
                 }
                 LOGGER.debug("Main ended after a deadlock by {}", e.getClass().getName());

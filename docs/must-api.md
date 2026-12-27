@@ -113,8 +113,8 @@ states.
   - *Exceptions.* The checker ends a process by an exception thrown from a call of this API (a receive, a choice,
     an await, also a send). Code of the process that still runs after that (a `finally` block, a handler) is no
     part of an execution: what it throws is not reported, and its sends, receives, choices and awaits have no
-    effect and end it again (a process it starts runs up to its first such call). In main such code is not told
-    apart, and what it throws is reported. If that code returns or throws something else and main awaits the
+    effect and end it again (a process it starts runs up to its first such call). The same holds
+    for what such code in main throws. If that code returns or throws something else and main awaits the
     process, the execution ends with main blocked and is not counted against `numIterations`. Such code must
     not write memory that another process or main reads: the write would be seen, although the code is no part
     of an execution (see *Memory* above). A process
