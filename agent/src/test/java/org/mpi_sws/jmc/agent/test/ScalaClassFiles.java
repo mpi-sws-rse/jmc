@@ -25,8 +25,8 @@ import org.objectweb.asm.Type;
  * defines them as the agent transforms them. There is no Scala library on the class path of these
  * tests.
  *
- * <p>Each method calls {@link #reached} and does nothing else, so a test sees whether the method's own
- * code has run. The classes have no fields: an access to a field is an event, and needs a running
+ * <p>Each method calls {@link #reached}, and most do nothing else, so a test sees whether the method's
+ * own code has run. The classes have no fields: an access to a field is an event, and needs a running
  * program. Some of them extend a class of the JDK in the library and extend Object here, because the
  * agent replaces that class by one that needs a running program too.
  */
@@ -82,6 +82,35 @@ public final class ScalaClassFiles extends ClassLoader {
     static final String SPAWNED_THREAD = "scala/sys/process/ProcessImpl$Spawn$$anon$1";
     static final String PIPE_THREAD = "scala/sys/process/ProcessImpl$PipeThread";
 
+    static final String THREAD_POOL_TASKS_OBJECT =
+            "scala/collection/parallel/FutureThreadPoolTasks$";
+    static final String FUTURE_TASKS = "scala/collection/parallel/FutureTasks";
+
+    /** The future of every promise. */
+    static final String PROMISE = "scala/concurrent/impl/Promise$DefaultPromise";
+
+    /** The future that never ends; it parks the thread itself. */
+    static final String NEVER = "scala/concurrent/Future$never$";
+
+    /** On its object an unfinished future waits; to make one is to begin the wait. */
+    static final String LATCH = "scala/concurrent/impl/CompletionLatch";
+
+    static final String REFERENCE_QUEUE = "scala/ref/ReferenceQueue";
+
+    /** The thread that the factory of the global pool makes. */
+    static final String POOL_THREAD = FACTORY + "$$anon$2";
+
+    /** The class of a process that waits for a thread. */
+    static final String JOINING_PROCESS = "scala/sys/process/ProcessImpl$SimpleProcess";
+
+    /** The classes of processes that take from a queue which a thread fills. */
+    static final List<String> TAKING_PROCESSES =
+            List.of(
+                    "scala/sys/process/ProcessImpl$ThreadProcess",
+                    "scala/sys/process/ProcessImpl$Future$",
+                    "scala/sys/process/BasicIO$LazilyListed$",
+                    "scala/sys/process/BasicIO$Streamed$");
+
     /** A class of the program that calls the methods of Await. */
     static final String CALLER = "com/example/Caller";
 
@@ -91,10 +120,15 @@ public final class ScalaClassFiles extends ClassLoader {
     private static final String FUTURE = "scala/concurrent/Future";
     private static final String FUNCTION = "scala/Function0";
     private static final String FORK_JOIN_POOL = "java/util/concurrent/ForkJoinPool";
+    private static final String POOL_THREAD_SUPER = "java/util/concurrent/ForkJoinWorkerThread";
     private static final String CONTEXT_TRAIT = "scala/concurrent/ExecutionContext";
     private static final String CONTEXT_EXECUTOR = "scala/concurrent/ExecutionContextExecutor";
     private static final String AWAITABLE = "scala/concurrent/Awaitable";
     private static final String DURATION = "scala/concurrent/duration/Duration";
+    private static final String LOCK_SUPPORT = "java/util/concurrent/locks/LockSupport";
+    private static final String OPTION = "scala/Option";
+    private static final String CAN_AWAIT = "scala/concurrent/CanAwait";
+    private static final String NOTHING = "scala/runtime/Nothing$";
     private static final String TASK_SUPPORT = "scala/collection/parallel/TaskSupport";
 
     private static final String RESULT = "(L" + AWAITABLE + ";L" + DURATION + ";)L" + OBJECT + ";";
@@ -118,7 +152,7 @@ public final class ScalaClassFiles extends ClassLoader {
         agent = new PremainInstrumentor(new AgentArgs(options));
     }
 
-    /** Called by every method of the classes. */
+    /** Called by the methods of the classes. */
     public static void reached() {
         count++;
     }
@@ -211,9 +245,11 @@ public final class ScalaClassFiles extends ClassLoader {
         pools(files);
         parallelCollections(files);
         await(files);
+        futures(files);
         javaFutures(files);
         waits(files);
         processes(files);
+        waitsOfProcesses(files);
         files.put(CALLER, caller());
         return files;
     }
@@ -237,7 +273,25 @@ public final class ScalaClassFiles extends ClassLoader {
     }
 
     private static void pools(Map<String, byte[]> files) {
-        ClassWriter factory = type(FACTORY, OBJECT);
+        ClassWriter thread = type(POOL_THREAD, POOL_THREAD_SUPER);
+        MethodVisitor init =
+                thread.visitMethod(
+                        Opcodes.ACC_PUBLIC, "<init>", "(L" + FORK_JOIN_POOL + ";)V", null, null);
+        init.visitCode();
+        init.visitVarInsn(Opcodes.ALOAD, 0);
+        init.visitVarInsn(Opcodes.ALOAD, 1);
+        call(
+                init,
+                Opcodes.INVOKESPECIAL,
+                POOL_THREAD_SUPER,
+                "<init>",
+                "(L" + FORK_JOIN_POOL + ";)V");
+        finish(init, Opcodes.RETURN);
+        files.put(POOL_THREAD, end(thread));
+
+        ClassWriter factory =
+                type(FACTORY, OBJECT, FORK_JOIN_POOL + "$ForkJoinWorkerThreadFactory");
+        wiring(factory);
         constructor(
                 factory,
                 "(ZILjava/lang/String;Ljava/lang/Thread$UncaughtExceptionHandler;)V",
@@ -253,6 +307,36 @@ public final class ScalaClassFiles extends ClassLoader {
         constructor(own, "()V", FORK_JOIN_POOL, "(I)V");
         method(own, Opcodes.ACC_PUBLIC, "execute", "(Ljava/lang/Runnable;)V");
         files.put(POOL_WITH_EXECUTE, end(own));
+    }
+
+    /** The factory passes a new thread to a method that takes and returns a Thread. */
+    private static void wiring(ClassWriter factory) {
+        String wired = "(Ljava/lang/Thread;)Ljava/lang/Thread;";
+        MethodVisitor make =
+                begin(
+                        factory,
+                        "newThread",
+                        "(L" + FORK_JOIN_POOL + ";)L" + POOL_THREAD_SUPER + ";");
+        make.visitVarInsn(Opcodes.ALOAD, 0);
+        make.visitTypeInsn(Opcodes.NEW, POOL_THREAD);
+        make.visitInsn(Opcodes.DUP);
+        make.visitVarInsn(Opcodes.ALOAD, 1);
+        call(
+                make,
+                Opcodes.INVOKESPECIAL,
+                POOL_THREAD,
+                "<init>",
+                "(L" + FORK_JOIN_POOL + ";)V");
+        call(make, Opcodes.INVOKEVIRTUAL, FACTORY, "wire", wired);
+        make.visitTypeInsn(Opcodes.CHECKCAST, POOL_THREAD_SUPER);
+        finish(make, Opcodes.ARETURN);
+
+        MethodVisitor wire = begin(factory, "wire", wired);
+        wire.visitVarInsn(Opcodes.ALOAD, 1);
+        wire.visitLdcInsn("wired");
+        call(wire, Opcodes.INVOKEVIRTUAL, "java/lang/Thread", "setName", "(Ljava/lang/String;)V");
+        wire.visitVarInsn(Opcodes.ALOAD, 1);
+        finish(wire, Opcodes.ARETURN);
     }
 
     private static void parallelCollections(Map<String, byte[]> files) {
@@ -287,6 +371,24 @@ public final class ScalaClassFiles extends ClassLoader {
         constructor(pools, "()V", OBJECT, "()V");
         method(pools, Opcodes.ACC_PUBLIC, "defaultForkJoinPool", "()L" + FORK_JOIN_POOL + ";");
         files.put(FORK_JOIN_TASKS_OBJECT, end(pools));
+
+        ClassWriter futureTasks = type(FUTURE_TASKS, OBJECT, TASKS);
+        constructor(futureTasks, "(L" + CONTEXT_TRAIT + ";)V", OBJECT, "()V");
+        method(futureTasks, Opcodes.ACC_PUBLIC, "execute", "(L" + TASK + ";)L" + FUNCTION + ";");
+        method(
+                futureTasks,
+                Opcodes.ACC_PUBLIC,
+                "executeAndWaitResult",
+                "(L" + TASK + ";)L" + OBJECT + ";");
+        files.put(FUTURE_TASKS, end(futureTasks));
+        ClassWriter threadPool = type(THREAD_POOL_TASKS_OBJECT, OBJECT);
+        constructor(threadPool, "()V", OBJECT, "()V");
+        method(
+                threadPool,
+                Opcodes.ACC_PUBLIC,
+                "defaultThreadPool",
+                "()Ljava/util/concurrent/ExecutorService;");
+        files.put(THREAD_POOL_TASKS_OBJECT, end(threadPool));
 
         ClassWriter combiner = trait(COMBINER);
         method(combiner, STATIC, "$init$", "(L" + COMBINER + ";)V");
@@ -328,6 +430,14 @@ public final class ScalaClassFiles extends ClassLoader {
         method(variable, Opcodes.ACC_PUBLIC, "unset", "()V");
         files.put(SYNC_VAR, end(variable));
 
+        files.put(OPTION, end(type(OPTION, OBJECT)));
+        ClassWriter queue = type(REFERENCE_QUEUE, OBJECT);
+        constructor(queue, "()V", OBJECT, "()V");
+        method(queue, Opcodes.ACC_PUBLIC, "poll", "()L" + OPTION + ";");
+        method(queue, Opcodes.ACC_PUBLIC, "remove", "()L" + OPTION + ";");
+        method(queue, Opcodes.ACC_PUBLIC, "remove", "(J)L" + OPTION + ";");
+        files.put(REFERENCE_QUEUE, end(queue));
+
         for (String name : new String[] {CHANNEL, SYNC_CHANNEL}) {
             ClassWriter channel = type(name, OBJECT);
             constructor(channel, "()V", OBJECT, "()V");
@@ -361,6 +471,101 @@ public final class ScalaClassFiles extends ClassLoader {
         method(forwarders, STATIC, "result", RESULT);
         method(forwarders, STATIC, "ready", READY);
         files.put(AWAIT, end(forwarders));
+    }
+
+    /**
+     * The futures with the methods that {@code Await} calls, and a program can call itself. The promise
+     * is never finished, so it makes a latch. Of the other future, {@code ready} parks without a limit
+     * and {@code result} with one.
+     */
+    private static void futures(Map<String, byte[]> files) {
+        files.put(CAN_AWAIT, end(trait(CAN_AWAIT)));
+        files.put(NOTHING, end(type(NOTHING, OBJECT)));
+        String parameters = "(L" + DURATION + ";L" + CAN_AWAIT + ";)L";
+
+        ClassWriter latch = type(LATCH, OBJECT);
+        constructor(latch, "()V", OBJECT, "()V");
+        files.put(LATCH, end(latch));
+
+        ClassWriter promise = type(PROMISE, OBJECT);
+        constructor(promise, "()V", OBJECT, "()V");
+        for (String descriptor :
+                new String[] {"ready" + parameters + PROMISE, "result" + parameters + OBJECT}) {
+            int start = descriptor.indexOf('(');
+            MethodVisitor mv =
+                    begin(promise, descriptor.substring(0, start), descriptor.substring(start) + ";");
+            make(mv, LATCH);
+            mv.visitInsn(Opcodes.POP);
+            endWithNull(mv);
+        }
+        files.put(PROMISE, end(promise));
+
+        ClassWriter never = type(NEVER, OBJECT);
+        constructor(never, "()V", OBJECT, "()V");
+        MethodVisitor ready = begin(never, "ready", parameters + NEVER + ";");
+        ready.visitVarInsn(Opcodes.ALOAD, 0);
+        call(ready, Opcodes.INVOKESTATIC, LOCK_SUPPORT, "park", "(L" + OBJECT + ";)V");
+        endWithNull(ready);
+        MethodVisitor result = begin(never, "result", parameters + NOTHING + ";");
+        result.visitVarInsn(Opcodes.ALOAD, 0);
+        result.visitInsn(Opcodes.LCONST_1);
+        call(result, Opcodes.INVOKESTATIC, LOCK_SUPPORT, "parkNanos", "(L" + OBJECT + ";J)V");
+        endWithNull(result);
+        files.put(NEVER, end(never));
+    }
+
+    /** The calls that wait for a thread of a process return at once here, each in a method {@code waits}. */
+    private static void waitsOfProcesses(Map<String, byte[]> files) {
+        ClassWriter joining = type(JOINING_PROCESS, OBJECT);
+        constructor(joining, "()V", OBJECT, "()V");
+        MethodVisitor join = begin(joining, "waits", "()L" + OBJECT + ";");
+        make(join, "java/lang/Thread");
+        call(join, Opcodes.INVOKEVIRTUAL, "java/lang/Thread", "join", "()V");
+        endWithNull(join);
+        files.put(JOINING_PROCESS, end(joining));
+
+        String queue = "java/util/concurrent/LinkedBlockingQueue";
+        for (String name : TAKING_PROCESSES) {
+            ClassWriter taking = type(name, OBJECT);
+            constructor(taking, "()V", OBJECT, "()V");
+            MethodVisitor take = begin(taking, "waits", "()L" + OBJECT + ";");
+            make(take, queue);
+            take.visitVarInsn(Opcodes.ASTORE, 1);
+            take.visitVarInsn(Opcodes.ALOAD, 1);
+            take.visitLdcInsn("an element");
+            call(take, Opcodes.INVOKEVIRTUAL, queue, "add", "(L" + OBJECT + ";)Z");
+            take.visitInsn(Opcodes.POP);
+            take.visitVarInsn(Opcodes.ALOAD, 1);
+            call(take, Opcodes.INVOKEVIRTUAL, queue, "take", "()L" + OBJECT + ";");
+            take.visitInsn(Opcodes.POP);
+            endWithNull(take);
+            files.put(name, end(taking));
+        }
+    }
+
+    private static MethodVisitor begin(ClassWriter w, String name, String descriptor) {
+        MethodVisitor mv = w.visitMethod(Opcodes.ACC_PUBLIC, name, descriptor, null, null);
+        mv.visitCode();
+        return mv;
+    }
+
+    private static void call(
+            MethodVisitor mv, int opcode, String owner, String name, String descriptor) {
+        mv.visitMethodInsn(opcode, owner, name, descriptor, false);
+    }
+
+    /** Leaves a new object on the stack. */
+    private static void make(MethodVisitor mv, String type) {
+        mv.visitTypeInsn(Opcodes.NEW, type);
+        mv.visitInsn(Opcodes.DUP);
+        call(mv, Opcodes.INVOKESPECIAL, type, "<init>", "()V");
+    }
+
+    /** Calls {@link #reached}, after what the method has done, and returns null. */
+    private static void endWithNull(MethodVisitor mv) {
+        callReached(mv);
+        mv.visitInsn(Opcodes.ACONST_NULL);
+        finish(mv, Opcodes.ARETURN);
     }
 
     /**

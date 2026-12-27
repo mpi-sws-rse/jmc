@@ -108,6 +108,41 @@ class ScalaRefusalTest {
         refused("ExecutionContext.global", () -> factory.newInstance(true, 1, "pool", null));
     }
 
+    /** The factory uses the pool's own thread as a Thread, which has to work outside a check. */
+    @ParameterizedTest
+    @MethodSource("settings")
+    void factoryOfThePoolOutsideACheck(String options) throws Exception {
+        ScalaClassFiles library = new ScalaClassFiles(options);
+        Constructor<?> constructor = library.type(ScalaClassFiles.FACTORY).getConstructors()[0];
+        ForkJoinPool pool =
+                new ForkJoinPool(
+                        1,
+                        (ForkJoinPool.ForkJoinWorkerThreadFactory)
+                                constructor.newInstance(true, 1, "pool", null),
+                        null,
+                        false);
+        try {
+            Callable<String> task = () -> Thread.currentThread().getName();
+            assertEquals("wired", pool.submit(task).get(30, TimeUnit.SECONDS));
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    /** It waits for the garbage collector; {@code poll} does not. */
+    @ParameterizedTest
+    @MethodSource("settings")
+    void referenceQueue(String options) throws Exception {
+        ScalaClassFiles library = new ScalaClassFiles(options);
+        Object queue = library.make(ScalaClassFiles.REFERENCE_QUEUE);
+        refusedEach("scala.ref.ReferenceQueue.remove", queue, "remove", 2);
+        Callable<?> poll = ScalaClassFiles.calls(queue, "poll").get(0);
+        int before = ScalaClassFiles.count();
+        assertNull(ScalaClassFiles.thrownInACheck(poll));
+        poll.call();
+        assertEquals(before + 2, ScalaClassFiles.count());
+    }
+
     /** The pool was made before the check, and is used in it. */
     @ParameterizedTest
     @MethodSource("settings")
@@ -204,6 +239,27 @@ class ScalaRefusalTest {
         Object tasks = library.make(ScalaClassFiles.FORK_JOIN_TASKS_OBJECT);
         Method pool = tasks.getClass().getMethod("defaultForkJoinPool");
         refused("defaultForkJoinPool", () -> pool.invoke(tasks));
+    }
+
+    /** The other pool of the parallel collections. */
+    @ParameterizedTest
+    @MethodSource("settings")
+    void defaultThreadPoolOfTheParallelCollections(String options) throws Exception {
+        ScalaClassFiles library = new ScalaClassFiles(options);
+        Object tasks = library.make(ScalaClassFiles.THREAD_POOL_TASKS_OBJECT);
+        Method pool = tasks.getClass().getMethod("defaultThreadPool");
+        refused("defaultThreadPool", () -> pool.invoke(tasks));
+    }
+
+    /** The tasks of an execution context, made before the check and given a task in it. */
+    @ParameterizedTest
+    @MethodSource("settings")
+    void futureTasksMadeBeforeTheCheck(String options) throws Exception {
+        ScalaClassFiles library = new ScalaClassFiles(options);
+        Object tasks = library.makeWithArguments(ScalaClassFiles.FUTURE_TASKS);
+        for (String name : new String[] {"execute", "executeAndWaitResult"}) {
+            refusedEach(PARALLEL, tasks, name, 1);
+        }
     }
 
     /** A support for tasks that was made before the check, and is given a task in it. */

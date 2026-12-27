@@ -1,13 +1,16 @@
 package org.mpi_sws.jmc.agent.test;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 
 import java.util.Arrays;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mpi_sws.jmc.agent.AgentArgs;
 import org.mpi_sws.jmc.agent.PremainInstrumentor;
+import org.mpi_sws.jmc.agent.visitors.JmcScalaRefusalVisitor;
 
 /** Which classes the agent instruments, with the packages of a program and the Scala library. */
 class ScalaLibraryScopeTest {
@@ -34,6 +37,9 @@ class ScalaLibraryScopeTest {
                 "instrumentingPackages=com.example,excludedPackages=scala | com/example/Main",
                 "instrumentingPackages=com.example,excludedPackages=scala.collection | scala/Option",
                 "scalaLibrary=true | scala/Option",
+                "instrumentingPackages=com.example | scala/concurrent/BlockContext",
+                "instrumentingPackages=com.example | scala/concurrent/impl/ExecutionContextImpl",
+                "instrumentingPackages=com.example | scala/concurrent/impl/ExecutionContextImpl$",
                 "instrumentingPackages=scala.concurrent.mytest,scalaLibrary=false | scala/concurrent/mytest/Main",
                 "instrumentingPackages=scala.concurrent.mytest.,scalaLibrary=false | scala/concurrent/mytest/Main",
                 "instrumentingPackages=com.example;scala.concurrent.mytest,scalaLibrary=false | com/example/Main",
@@ -44,6 +50,34 @@ class ScalaLibraryScopeTest {
     void instrumented(String options, String name) throws Exception {
         byte[] file = ScalaClassFiles.plainClass(name);
         assertFalse(Arrays.equals(file, transformed(options, name, file)));
+    }
+
+    /** The global pool has to work outside a check. Only the refusals are added to these classes. */
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "instrumentingPackages=com.example",
+                "instrumentingPackages=com.example,scalaLibrary=true",
+                "scalaLibrary=true",
+                "instrumentingPackages=com.example,scalaLibrary=false",
+                "instrumentingPackages=com.example,excludedPackages=scala",
+                "instrumentingPackages=scala.concurrent.",
+                "instrumentingPackages=scala.concurrent.,scalaLibrary=false"
+            })
+    void neverInstrumented(String options) throws Exception {
+        for (String name :
+                new String[] {
+                    ScalaClassFiles.FACTORY,
+                    ScalaClassFiles.FACTORY + "$$anon$1",
+                    ScalaClassFiles.POOL_THREAD,
+                    "scala/concurrent/BlockContext$"
+                }) {
+            byte[] file = ScalaClassFiles.plainClass(name);
+            byte[] expected = JmcScalaRefusalVisitor.transform(file, type -> false);
+            assertEquals(
+                    name.equals(ScalaClassFiles.FACTORY), !Arrays.equals(file, expected), name);
+            assertArrayEquals(expected, transformed(options, name, file), name);
+        }
     }
 
     @ParameterizedTest

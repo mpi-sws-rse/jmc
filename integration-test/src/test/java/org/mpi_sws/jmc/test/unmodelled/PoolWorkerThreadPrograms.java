@@ -19,6 +19,25 @@ final class PoolWorkerThreadPrograms {
         }
     }
 
+    /**
+     * Makes the threads of a pool, and passes each to a method that takes and returns a Thread, as the
+     * factory of Scala's global pool does.
+     */
+    static final class WiringFactory implements ForkJoinPool.ForkJoinWorkerThreadFactory {
+        @Override
+        public ForkJoinWorkerThread newThread(ForkJoinPool pool) {
+            ForkJoinWorkerThread thread = new Worker(pool);
+            return wire(thread);
+        }
+
+        private static <T extends Thread> T wire(T thread) {
+            thread.setDaemon(true);
+            thread.setUncaughtExceptionHandler(null);
+            thread.setName("wired-" + thread.getId());
+            return thread;
+        }
+    }
+
     /** The thread is an argument, with a long after it. */
     static final class Argument {
         static void run(ForkJoinPool pool) {
@@ -170,6 +189,20 @@ final class PoolWorkerThreadPrograms {
 
         private static Thread same(ForkJoinPool pool, Thread thread, boolean ofThePool) {
             return ofThePool ? new Worker(pool) : thread;
+        }
+    }
+
+    /** The program names a thread of a pool, and passes another thread or null through the same call. */
+    static final class Given {
+        static void run(ForkJoinPool pool, boolean ofThePool, Object given) {
+            Thread thread = ofThePool ? new Worker(pool) : (Thread) given;
+            if (same(thread) != given) {
+                throw new AssertionError("another thread");
+            }
+        }
+
+        private static Object same(Thread thread) {
+            return thread;
         }
     }
 

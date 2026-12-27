@@ -4,12 +4,15 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.concurrent.Callable;
 import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.ForkJoinWorkerThread;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.mpi_sws.jmc.api.util.concurrent.JmcThread;
 import org.mpi_sws.jmc.annotations.JmcIgnoreInstrumentation;
 import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
 import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
@@ -142,6 +145,90 @@ public class PoolWorkerThreadTest {
         for (String strategy : STRATEGIES) {
             check(strategy, () -> PoolWorkerThreadPrograms.NeverMade.run(pool, false));
         }
+    }
+
+    /** The name of the thread that runs a task of a new pool, whose threads the program's factory makes. */
+    private static String nameOfAWiredThread() throws Exception {
+        ForkJoinPool wired =
+                new ForkJoinPool(1, new PoolWorkerThreadPrograms.WiringFactory(), null, false);
+        try {
+            Callable<String> task = () -> Thread.currentThread().getName();
+            return wired.submit(task).get(30, TimeUnit.SECONDS);
+        } finally {
+            wired.shutdownNow();
+        }
+    }
+
+    /** The exception names the class and the method that use the thread as a Thread. */
+    private static void endsOutsideACheck(Class<?> place, String method, Program program) {
+        JmcUnsupportedFeatureException e =
+                assertThrows(JmcUnsupportedFeatureException.class, program::run, place.getName());
+        String message = String.valueOf(e.getMessage());
+        assertTrue(message.contains(place.getName()), message);
+        assertTrue(message.contains(method), message);
+    }
+
+    @Test
+    void outsideACheckAsAnArgument() {
+        endsOutsideACheck(
+                PoolWorkerThreadPrograms.Argument.class,
+                "run",
+                () -> PoolWorkerThreadPrograms.Argument.run(pool));
+    }
+
+    @Test
+    void outsideACheckAsTheReceiver() {
+        endsOutsideACheck(
+                PoolWorkerThreadPrograms.Receiver.class,
+                "run",
+                () -> PoolWorkerThreadPrograms.Receiver.run(pool));
+    }
+
+    @Test
+    void outsideACheckInAField() {
+        endsOutsideACheck(
+                PoolWorkerThreadPrograms.InstanceField.class,
+                "run",
+                () -> PoolWorkerThreadPrograms.InstanceField.run(pool));
+    }
+
+    @Test
+    void outsideACheckReturned() {
+        endsOutsideACheck(
+                PoolWorkerThreadPrograms.Returned.class,
+                "make",
+                () -> PoolWorkerThreadPrograms.Returned.run(pool));
+    }
+
+    @Test
+    void outsideACheckCapturedByALambda() {
+        endsOutsideACheck(
+                PoolWorkerThreadPrograms.Captured.class,
+                "run",
+                () -> PoolWorkerThreadPrograms.Captured.run(pool));
+    }
+
+    /** The pool passes the exception of its factory on to the one who submits the task. */
+    @Test
+    void outsideACheckInTheFactoryOfAPool() {
+        endsOutsideACheck(
+                PoolWorkerThreadPrograms.WiringFactory.class,
+                "newThread",
+                PoolWorkerThreadTest::nameOfAWiredThread);
+    }
+
+    /** Null and a thread that JMC controls pass through the same calls. */
+    @Test
+    void outsideACheckOtherThreadsPass() throws Exception {
+        PoolWorkerThreadPrograms.Given.run(pool, false, null);
+        Thread[] made = new Thread[1];
+        check("random", () -> made[0] = new JmcThread(() -> {}));
+        PoolWorkerThreadPrograms.Given.run(pool, false, made[0]);
+    }
+
+    @Test
+    void factoryOfAPoolInACheck() {
+        refusedAtItsCreation(PoolWorkerThreadTest::nameOfAWiredThread);
     }
 
     /** There is no creation to refuse in the check, so the use is refused. */
