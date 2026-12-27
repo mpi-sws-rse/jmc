@@ -10,7 +10,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.atomic.AtomicLong;
 
 /** Calls of methods of the JDK that use the elements of an array of the program. */
 class ArrayMethodPrograms {
@@ -359,13 +358,13 @@ class ArrayMethodPrograms {
         int[] ints = new int[3];
         long[] longs = new long[3];
         double[] doubles = new double[3];
-        AtomicLong[] objects = new AtomicLong[3];
+        String[] objects = new String[3];
         Arrays.setAll(ints, i -> 2 * i);
         Arrays.setAll(longs, i -> 3L * i);
         Arrays.setAll(doubles, i -> i / 2.0);
-        Arrays.setAll(objects, AtomicLong::new);
+        Arrays.setAll(objects, i -> "s" + i);
         r.put("setAll", Arrays.toString(ints) + Arrays.toString(longs) + Arrays.toString(doubles));
-        r.put("setAll of objects", objects[0].get() + " " + objects[2].get());
+        r.put("setAll of objects", objects[0] + " " + objects[2]);
         r.put("setAll store", thrown(() -> Arrays.setAll((Object[]) new String[1], i -> i)));
         r.put("setAll null", thrown(() -> Arrays.setAll(ints, null)));
         List<String> list = new ArrayList<>(List.of("x", "y"));
