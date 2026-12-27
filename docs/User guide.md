@@ -79,7 +79,8 @@ JMC does not model time. In a check, `Thread.join` and `Future.get` with a time 
 has no execution in which the time runs out, and would miss what the program does then. `awaitTermination` of a thread
 pool never times out: after a shutdown it waits until all tasks have ended and returns `true`; without a shutdown it
 returns `false` at once. A failure that needs the time to run out after the shutdown, while tasks still run, is not
-found. `invokeAll` and `invokeAny` ignore their time limit.
+found. If the tasks can never end because of a deadlock on locks, the strategy `trust` and the estimators built on it end
+the check with "not supported". `invokeAll` and `invokeAny` ignore their time limit.
 
 ## Visualizing the execution graphs
 

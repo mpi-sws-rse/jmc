@@ -501,7 +501,7 @@ public class JmcThread extends Thread implements GenerationCarrier {
                 return;
             }
         }
-        waitForTask(millis, true);
+        waitForTask(millis, true, false);
     }
 
     /**
@@ -512,11 +512,28 @@ public class JmcThread extends Thread implements GenerationCarrier {
      * @throws InterruptedException when the underlying join call fails
      */
     final void joinTask(Long millis) throws InterruptedException {
-        waitForTask(millis, false);
+        waitForTask(millis, false, false);
     }
 
-    /** The wait of {@link #join1(Long)}, a join of the program, and of {@link #joinTask(Long)}. */
-    private void waitForTask(Long millis, boolean joinOfTheProgram) throws InterruptedException {
+    /**
+     * Waits as {@link #joinTask(Long)}, for {@code awaitTermination}. In Java the time can run out
+     * there, so the strategy is told: in a deadlock, the program would go on.
+     *
+     * @throws InterruptedException when the underlying join call fails
+     */
+    final void joinTaskForTermination() throws InterruptedException {
+        waitForTask(0L, false, true);
+    }
+
+    /**
+     * The wait of the methods above.
+     *
+     * @param millis the timeout of the join (not modelled)
+     * @param joinOfTheProgram whether the program joins this thread itself
+     * @param awaitsTermination whether it is a wait of {@code awaitTermination}
+     */
+    private void waitForTask(Long millis, boolean joinOfTheProgram, boolean awaitsTermination)
+            throws InterruptedException {
         Generation.exitIfLeftover();
         requireCurrentGeneration();
         Long requestingTask = JmcRuntime.currentTask();
@@ -526,6 +543,7 @@ public class JmcThread extends Thread implements GenerationCarrier {
                         .taskId(requestingTask)
                         .param("waitingTask", jmcThreadId)
                         .param("joinOfTheProgram", joinOfTheProgram)
+                        .param("awaitsTermination", awaitsTermination)
                         .param("threadNotStarted", getState() == State.NEW)
                         .build();
         try {

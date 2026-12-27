@@ -224,12 +224,12 @@ public class JmcScheduledFuture<T> implements RunnableScheduledFuture<T> {
     }
 
     /**
-     * Waits until the task has ended, without a read of its result.
+     * Waits until the task has ended, without a read of its result. For {@code awaitTermination}.
      *
      * @throws InterruptedException if interrupted
      */
     final void awaitEnd() throws InterruptedException {
-        thread.joinTask(0L);
+        thread.joinTaskForTermination();
     }
 
     /**
