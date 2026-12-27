@@ -21,6 +21,11 @@ import java.util.Objects;
 public class Event {
     /** The memory location this event accesses, or {@code null} for non-memory events. */
     private Integer location;
+    /**
+     * The object and the member that the event accesses, until the location is asked for or set. Not
+     * kept longer: the graphs would keep the objects of all executions.
+     */
+    private Location access;
     /** Identifies this event within the graph (task id + program-order index). */
     private final Key key;
     /** The kind of action this event represents. */
@@ -52,7 +57,7 @@ public class Event {
      * @return A clone of the event.
      */
     public Event clone() {
-        Event e = new Event(key.getTaskId(), location, type);
+        Event e = new Event(key.getTaskId(), getLocation(), type);
         e.owner = owner;
         e.member = member;
         e.key.setTimestamp(key.getTimestamp());
@@ -70,7 +75,7 @@ public class Event {
     public JsonElement toJson() {
         JsonObject json = new JsonObject();
         json.add("key", key.toJson());
-        if (location != null) {
+        if (getLocation() != null) {
             json.addProperty("location", location);
         }
         json.addProperty("type", type.toString());
@@ -153,14 +158,21 @@ public class Event {
     }
 
     /**
-     * Notes the class and the member of the location. Unlike the hash code of the object, they are
-     * the same in every execution.
+     * Sets what the event accesses. The class and the member stay with the event: unlike the object
+     * they are the same in every execution.
      */
-    void setPlace(Location place) {
+    void setAccess(Location access) {
+        this.access = access;
         // A static field is named by its class already.
-        owner = place.instance == null || place.instance instanceof String
-                ? place.instance : place.instance.getClass();
-        member = place.param;
+        owner = access.instance == null || access.instance instanceof String
+                ? access.instance
+                : access.instance.getClass();
+        member = access.param;
+    }
+
+    /** What the event accesses, or {@code null} if it accesses nothing or has its location. */
+    Location getAccess() {
+        return access;
     }
 
     /** Takes over the place of an event at the same location. */
@@ -175,21 +187,26 @@ public class Event {
     }
 
     /**
-     * Returns the location of the event.
+     * Returns the location of the event: the number that was set, or else a hash code of what it
+     * accesses.
      *
      * @return The location of the event.
      */
     public Integer getLocation() {
+        if (access != null) {
+            setLocation(access.hashCode());
+        }
         return location;
     }
 
     /**
-     * Sets the memory location of the event. Used when locations are re-mapped across iterations.
+     * Sets the memory location of the event.
      *
-     * @param location the location hash code.
+     * @param location the number of the location
      */
     public void setLocation(Integer location) {
         this.location = location;
+        this.access = null;
     }
 
     /**
@@ -621,27 +638,31 @@ public class Event {
         return key;
     }
 
-    /** What the event is, for messages: the operation, what it touches, and the task. */
+    /** What the event is, for messages: the operation, what it accesses, and the task. */
     String describe() {
-        String operation =
-                switch (type) {
-                    case READ -> "read";
-                    case WRITE -> EventUtils.isLockReleaseWrite(this) ? "release" : "write";
-                    case READ_EX, WRITE_EX -> "acquire";
-                    case ASSUME -> "assumption";
-                    case SYMBOLIC -> "symbolic condition";
-                    default -> EventUtils.isThreadStart(this)
-                            ? "start"
-                            : EventUtils.isThreadFinish(this) ? "end" : "join";
-                };
-        String place = "";
-        if (owner instanceof Class<?> c) {
-            place = " of " + c.getName() + "." + member;
-        } else if (owner != null) {
-            // The class in its internal form, then the type of the field.
-            place = " of the static field " + owner.toString().split(" ")[0].replace('/', '.') + "." + member;
-        }
         // The runtime counts tasks from 1.
-        return operation + place + " by task " + (getTaskId() + 1);
+        String task = " by task " + (getTaskId() + 1);
+        return switch (type) {
+            case READ -> "read of " + accessed() + task;
+            case WRITE -> (EventUtils.isLockReleaseWrite(this) ? "release of " : "write of ") + accessed() + task;
+            case READ_EX, WRITE_EX -> "acquire of " + accessed() + task;
+            case ASSUME -> "assumption" + task;
+            case SYMBOLIC -> "symbolic condition" + task;
+            default -> EventUtils.isThreadJoin(this)
+                    ? "join of task " + (EventUtils.getJoinedTask(this) + 1) + task
+                    : (EventUtils.isThreadStart(this) ? "start" : "end") + " of task " + (getTaskId() + 1);
+        };
+    }
+
+    private String accessed() {
+        if (owner == Integer.class) {
+            // The runtime names a monitor by a number.
+            return "a monitor";
+        }
+        if (owner instanceof Class<?> c) {
+            return c.getName() + "." + member;
+        }
+        // The class in its internal form, then the type of the field.
+        return "the static field " + String.valueOf(owner).split(" ")[0].replace('/', '.') + "." + member;
     }
 }

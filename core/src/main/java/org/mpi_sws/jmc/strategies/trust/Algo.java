@@ -50,14 +50,11 @@ public class Algo {
     private boolean isGuiding;
     /** While guiding: whether the event expected before the next scheduling step was reported. */
     private boolean expectedSeen;
-    /** The first event of this execution that is not the one of the graph, or {@code null}. */
-    private String replayDifference;
-    /** While guiding: the location in this run of each location of the graph, and the reverse. */
-    private final Map<Integer, Integer> runLocations = new HashMap<>();
-    private final Map<Integer, Integer> graphLocations = new HashMap<>();
+    /** Why this execution, which is run again, cannot go on, or {@code null}. */
+    private ReplayDifference replayDifference;
     /** The recursion tree of pending forward/backward revisits. */
     private final ExplorationStack explorationStack;
-    /** Maps location hash codes across iterations so accesses alias consistently. */
+    /** The numbers of the locations of the current execution. */
     private final LocationStore locationStore;
     /** Optional diagnostic renderer of the exploration tree ({@code null} when disabled). */
     private final TreeLogger tLogger;
@@ -193,7 +190,12 @@ public class Algo {
         SchedulingChoiceWrapper popped = guidingTaskSchedule.pop();
         SchedulingChoice<?> out = popped.choice();
         if (popped.before() != null && !expectedSeen) {
-            differs(popped.before(), null);
+            differs(
+                    true,
+                    "an operation of task "
+                            + actingTask(popped.before())
+                            + " that trust does not record, such as a notification or a number of"
+                            + " JmcRandom, in an execution that is run again");
         }
         expectedSeen = false;
         if (guidingTaskSchedule.isEmpty()) {
@@ -253,51 +255,59 @@ public class Algo {
             // Reported together with the read of the acquire, which has been compared.
             return;
         }
-        if (expected == null || expectedSeen || !sameOperation(expected, event)) {
-            differs(expectedSeen ? null : expected, event);
+        if (expectedSeen) {
+            differs(
+                    true,
+                    "two operations of task "
+                            + actingTask(event)
+                            + " in one step, as after an access through null whose exception is"
+                            + " caught, in an execution that is run again");
+        } else if (expected == null) {
+            differs(false, "before: request of a join; now: " + event.describe());
+        } else if (!Objects.equals(expected.getTaskId(), event.getTaskId())
+                || !EventUtils.isSameKind(expected, event)
+                || !expected.hasSamePlace(event)) {
+            differs(false, "before: " + expected.describe() + "; now: " + event.describe());
+        } else if (event.getAccess() != null
+                && !locationStore.assign(expected.getLocation(), event.getAccess())) {
+            differs(false, "before: " + expected.describe() + "; now: the same on another object");
         }
         expectedSeen = true;
     }
 
-    private boolean sameOperation(Event expected, Event event) {
-        if (!Objects.equals(expected.getTaskId(), event.getTaskId())
-                || !EventUtils.isSameKind(expected, event)
-                || !expected.hasSamePlace(event)) {
-            return false;
-        }
-        if (expected.getLocation() == null) {
-            return true;
-        }
-        // One object of the graph is one object of the run.
-        Integer run = runLocations.putIfAbsent(expected.getLocation(), event.getLocation());
-        Integer graph = graphLocations.putIfAbsent(event.getLocation(), expected.getLocation());
-        return (run == null || run.equals(event.getLocation()))
-                && (graph == null || graph.equals(expected.getLocation()));
+    /** The task that reports the event, as the runtime counts: a start is reported by the starter. */
+    private static long actingTask(Event event) {
+        return 1 + (EventUtils.isThreadStart(event) ? EventUtils.getStartedBy(event) : event.getTaskId());
     }
 
-    private void differs(Event expected, Event event) {
+    private void differs(boolean unsupported, String what) {
         if (replayDifference == null) {
-            replayDifference =
-                    "before: "
-                            + (expected == null ? "no recorded operation" : expected.describe())
-                            + "; now: "
-                            + (event == null ? "a step without a recorded operation" : event.describe());
+            replayDifference = new ReplayDifference(unsupported, what);
         }
     }
 
     /**
-     * Where the current execution, which is run again, has not repeated its graph.
+     * Why an execution that is run again cannot go on.
      *
-     * @return both operations, or {@code null} if there is no difference so far
+     * @param unsupported whether trust cannot follow an operation of the program; else the program
+     *     has done something else than before
+     * @param what the operation that is not supported, or the operations before and now
      */
-    String getReplayDifference() {
+    record ReplayDifference(boolean unsupported, String what) {}
+
+    /**
+     * Why the current execution, which is run again, cannot go on.
+     *
+     * @return the first difference, or {@code null} if there is none so far
+     */
+    ReplayDifference getReplayDifference() {
         return replayDifference;
     }
 
     /**
      * Consumes the next guiding-schedule entry as the program replays an event during guiding:
-     * enforces block/end markers, re-maps the event's location onto the schedule's expected location
-     * (via {@link LocationStore} aliases), and delivers symbolic results.
+     * compares the event with the one of the graph, enforces block/end markers, and delivers symbolic
+     * results.
      *
      * @param event the event just replayed by the program.
      */
@@ -330,20 +340,6 @@ public class Algo {
                 LOGGER.debug("The guiding task schedule is empty");
             }
         }
-        if (choiceW.hasLocation()) {
-            Integer location = choiceW.location();
-            if (event.getLocation() == null) {
-                throw HaltExecutionException.error(
-                        "Expected location with event but it contains none");
-            }
-            if (Objects.equals(event.getLocation(), location)) {
-                return;
-            }
-            if (!locationStore.containsAlias(event.getLocation())) {
-                locationStore.addAlias(location, event.getLocation());
-            }
-        }
-
         if (event.isSymbolic()) {
             handleGuidedSymEvent(event);
         }
@@ -483,14 +479,8 @@ public class Algo {
         }
         RegionProfiler.countKind(Counter.EV_FRESH, event.getType().ordinal());
 
-        // Need to assign the right location value to the event. Check aliases and update the event
-        // location accordingly.
-        if (event.getLocation() != null) {
-            if (locationStore.containsAlias(event.getLocation())) {
-                event.setLocation(locationStore.getAlias(event.getLocation()));
-            } else {
-                locationStore.addLocation(event.getLocation());
-            }
+        if (event.getAccess() != null) {
+            event.setLocation(locationStore.numberOf(event.getAccess()));
         }
 
         ExecutionGraph graphBefore = RegionProfiler.ON ? executionGraph : null;
@@ -679,17 +669,12 @@ public class Algo {
             throw HaltCheckerException.ok();
         }
 
-        // Clear location aliases. By this point, we have replaced all the locations in the
-        // execution graph with the latest ones.
-        // TODO: need to check this properly
-        locationStore.clearAliases();
+        locationStore.startExecution();
 
         // We are guiding
         isGuiding = true;
         expectedSeen = false;
         replayDifference = null;
-        runLocations.clear();
-        graphLocations.clear();
 
         LOGGER.debug("Initializing the {}th iteration", iteration);
         findNextExplorationChoice();
@@ -1251,8 +1236,7 @@ public class Algo {
         logLastGraphSize();
         this.executionGraph.clear();
         this.explorationStack.clear();
-        this.locationStore.clearAliases();
-        this.locationStore.clear();
+        this.locationStore.startExecution();
         reportInconsistentGraphLogs();
         reportBlockedGraphLogs();
         report.setBlockedIterations(Math.toIntExact(numOfBlockedGraphs));
@@ -1829,7 +1813,7 @@ public class Algo {
         this.isGuiding = false;
         this.executionGraph.clear();
         this.explorationStack.clear();
-        this.locationStore.clear();
+        this.locationStore.startExecution();
         this.executionGraph.addEvent(Event.init());
     }
 

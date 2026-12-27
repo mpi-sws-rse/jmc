@@ -9,10 +9,8 @@ import static org.mpi_sws.jmc.api.JmcObject.handleHashCode;
  * Identifies a shared-memory location accessed by an instrumented read or write.
  *
  * <p>A location is the pair (owning object instance, field name). Its {@link #hashCode()} combines
- * the instance's JMC identity hash with the field name, giving a value that is stable across the
- * many re-executions of a model-checking run. {@link LocationStore} maps that hash to the compact
- * integer location id stored on {@link Event}s, so that accesses to the "same" variable alias to the
- * same location in the execution graph.
+ * the instance's JMC identity hash with the field name, for the estimators that look at one
+ * execution. For {@code trust}, {@link LocationStore} gives each location a number instead.
  */
 public class Location {
     /** The object whose field is being accessed (the class owner for static fields). */
@@ -56,8 +54,7 @@ public class Location {
     }
 
     /**
-     * Returns a re-execution-stable hash combining the instance's JMC identity hash and the field
-     * name. This value is what {@link LocationStore} keys location ids on.
+     * Returns a hash combining the instance's JMC identity hash and the field name.
      *
      * @return the location hash.
      */
