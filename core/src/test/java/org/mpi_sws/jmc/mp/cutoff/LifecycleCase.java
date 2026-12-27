@@ -59,6 +59,9 @@ final class LifecycleCase {
     boolean debugLog;
     /** In the verdict SAFE every iteration is counted as blocked; if not set, as complete (4.3). */
     boolean stuck;
+    /** See {@link #safeUnless}; {@code null} for none. */
+    String unknownIfSeen;
+    String elseSeen;
     /** Names of conditions that the certificate must miss; {@link #missingExactly}: these and no other. */
     List<String> missing = List.of();
     boolean missingExactly;
@@ -126,6 +129,18 @@ final class LifecycleCase {
     /** Observations the program must have made: shows that the case was reached. */
     LifecycleCase observes(String... observations) {
         this.required = List.of(observations);
+        return this;
+    }
+
+    /**
+     * The verdict follows from what the program saw: UNKNOWN with the reason if it made the first observation, else
+     * SAFE, and then it made the second one once in each iteration.
+     */
+    LifecycleCase safeUnless(String fault, String instead, String reason) {
+        accepts(V.SAFE, V.UNKNOWN);
+        this.reasons = Set.of(reason);
+        this.unknownIfSeen = fault;
+        this.elseSeen = instead;
         return this;
     }
 

@@ -64,12 +64,20 @@ public final class LifecycleBridge {
         return LifecycleEngine.problem;
     }
 
-    /** Milliseconds from the begin of the engine's watched stall, and from the latch, to the return; -1 for none. */
+    /**
+     * Milliseconds from the begin of the engine's watched stall, and from the moment at which the stalled thread saw
+     * the latch, to the return; -1 for none. The run does not wait for that thread, which may be off its processor when the
+     * run returns; so this waits until it has looked, at most 10 s. If it looked after the return, the number is 0.
+     */
     public static long[] stall() {
         long stalled = LifecycleEngine.stalledAt;
+        long deadline = System.nanoTime() + 10_000_000_000L;
+        while (stalled != 0 && LifecycleEngine.latchSeenAt == 0 && System.nanoTime() - deadline < 0) {
+            Thread.onSpinWait();
+        }
         long latched = LifecycleEngine.latchSeenAt;
         return new long[] {stalled == 0 ? -1 : (returnedAt - stalled) / 1_000_000,
-            latched == 0 ? -1 : (returnedAt - latched) / 1_000_000};
+            latched == 0 ? -1 : Math.max(0, (returnedAt - latched) / 1_000_000)};
     }
 
     /** The number of iterations that the engine has reset. */

@@ -74,7 +74,7 @@ class C6EndTest {
         while (m.find()) {
             labels.add(m.group(1).replace(",", ""));
         }
-        assertEquals(List.of("A-det", "A-enum part C", "B", "E", "Effectiveness", "Engine", "O-D", "O-iso", "O-val",
-                "P", "R", "S"), labels.stream().sorted().toList());
+        assertEquals(List.of("A-det", "A-enum part C", "B", "Clean-up", "E", "Effectiveness", "Engine", "O-D", "O-iso",
+                "O-val", "P", "R", "S"), labels.stream().sorted().toList());
     }
 }

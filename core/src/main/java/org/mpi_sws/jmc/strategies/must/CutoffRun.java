@@ -79,7 +79,8 @@ import java.util.function.BiFunction;
  * check thread starts (initialisation of JMC's classes) is not included. Without {@code
  * totalMillis} nothing is promised about the length of a run that makes progress. The caller interrupts nobody.
  *
- * <p>A cleanup of the program ({@code finally}) that does not end makes the run inconclusive.
+ * <p>A run in which a cleanup of the program ({@code finally}) does not end is not SAFE: it is UNKNOWN, unless a
+ * failure was found before.
  *
  * <p><b>Plain threads.</b> The program must not create a {@code java.lang.Thread} of its own. One that lives when an
  * iteration or the run has ended makes the run UNKNOWN(REFUSED). One that calls an operation of {@code api.mp} or
@@ -121,6 +122,10 @@ public final class CutoffRun {
             + "(E) No checkpoint comes after a failure, that is, a throwable that leaves the body of the process,"
             + " or after a failed assume. A checkpoint before it is allowed, as in checkpoint(s); check(inv(s))."
             + " Cleanup code that runs while JMC unwinds a process is not meant.\n"
+            + "(Clean-up) JMC stops a process at a failed assume, at a cut, or at a receive at which it still waits"
+            + " when the execution ends. The code that the process runs while JMC then unwinds it is no part of an"
+            + " execution: what it does or asks of JMC is not examined. If that code does not end, or leaves a"
+            + " thread behind, the run is not SAFE.\n"
             + "(Effectiveness) On every possible message and answer, not only on those seen in this run, local"
             + " code and the computations of (P) terminate, so that receive membership and equality of values are"
             + " decidable (T0 4.4).\n"

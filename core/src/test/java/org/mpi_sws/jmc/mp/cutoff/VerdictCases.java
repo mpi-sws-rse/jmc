@@ -681,9 +681,11 @@ final class VerdictCases {
             // the receive has no message: each iteration ends as blocked, as without the fault
             late.stuck();
         } else if (interrupt) {
-            // the wait throws, whatever was committed meanwhile
-            late.accepts(LifecycleCase.V.UNKNOWN).observes("call-failed");
-            late.reasons = java.util.Set.of("TOOL");
+            // Two orders, which the hook cannot tell apart since it runs after the wait. If the victim looks before the
+            // answer is committed, the wait throws. If the answer comes first, CompletableFuture.get returns it and
+            // leaves the interrupt flag set: the call returned the committed answer to its request, as without the
+            // fault, so SAFE is right.
+            late.safeUnless("call-failed", "call-returned", "TOOL");
         }
         if (send && interrupt) {
             LifecycleCase c = unknown("wait/interrupted-send/scheduler-lost", "SCHEDULER").observes("call-failed")
@@ -692,6 +694,17 @@ final class VerdictCases {
             c.bound = 1_500 + 50 + 2 * SHORT_DRAIN.drain();
             c.maxMs = c.bound + LifecycleCase.SLACK_MS;
             l.add(c);
+            // The second order of the case above, forced for virtual threads: they have one carrier, and the breaker
+            // keeps it from the interrupt to the commit, so the victim looks after the answer has come.
+            LifecycleCase first = safe("wait/interrupted-send/answered-first");
+            if (Boolean.getBoolean(LifecycleJvm.VIRTUAL)) {
+                first.observes("call-returned", "call-returned");
+            } else {
+                first.safeUnless("call-failed", "call-returned", "TOOL");
+            }
+            l.add(shortDrain(first.iterations(2).init(wait(true, true, Then.ASSERT, true))
+                    .jvmArgs("-Djdk.virtualThreadScheduler.parallelism=1",
+                            "-Djdk.virtualThreadScheduler.maxPoolSize=1")));
         } else if (send) {
             LifecycleCase c = unknown("wait/completed-send/late-fails-anyway").iterations(2)
                     .init(wait(true, false, Then.FAIL, true));

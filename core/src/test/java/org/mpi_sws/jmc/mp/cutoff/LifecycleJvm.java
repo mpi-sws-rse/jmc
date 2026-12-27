@@ -188,6 +188,15 @@ public final class LifecycleJvm {
             seen.stream().filter(s -> s.startsWith(LifecycleObs.TOUCHED)).distinct()
                     .forEach(s -> d.add("verdict " + v + " although " + s));
         }
+        if (c.unknownIfSeen != null) {
+            LifecycleCase.V due = seen.contains(c.unknownIfSeen) ? LifecycleCase.V.UNKNOWN : LifecycleCase.V.SAFE;
+            if (v != due) {
+                d.add("verdict " + v + ", expected " + due + " after " + seen);
+            }
+            if (due == LifecycleCase.V.SAFE && Collections.frequency(seen, c.elseSeen) != c.iterations) {
+                d.add("not observed once in each iteration: " + c.elseSeen);
+            }
+        }
         for (String r : c.required) {
             if (Collections.frequency(seen, r) < Collections.frequency(c.required, r)) {
                 d.add("not observed often enough: " + r);
