@@ -112,6 +112,26 @@ class ArrayElementsByDefaultTest {
         assertEquals(strategy.equals("trust") ? 1 : 50, seen.size());
     }
 
+    /** What a library does with an array is not seen; the check names the method. */
+    @ParameterizedTest
+    @CsvSource({
+        "asList, java.util.Arrays.asList", "read, java.io.ByteArrayInputStream",
+        "format, java.lang.String.format", "reflection, java.lang.reflect.Array.get",
+        "reference, java.util.Arrays.asList", "choice, java.util.Arrays.asList"
+    })
+    void anUnknownMethodMakesTheCheckIncomplete(String how, String method) throws Exception {
+        JmcFunctionalTestTarget.Target program = () -> ArrayMethodPrograms.unknown(how);
+        assertEquals(
+                "array elements not tracked in " + method,
+                check("trust", "FIFO", program).getIncomplete());
+        assertNull(check("random", null, program).getIncomplete());
+    }
+
+    @Test
+    void anArrayMadeForTheCallDoesNotCount() throws Exception {
+        assertNull(check("trust", "FIFO", ArrayMethodPrograms::known).getIncomplete());
+    }
+
     /** Switched off: the check says so if the program uses an array, and only then. */
     @Test
     void switchedOff() throws Exception {

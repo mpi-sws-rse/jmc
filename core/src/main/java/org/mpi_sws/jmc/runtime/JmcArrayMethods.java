@@ -17,8 +17,10 @@ import java.util.Comparator;
  * the first element to the last. A method that throws an exception after it has written some elements has
  * written none here.
  *
- * <p>Not covered: every other method of a library that uses the elements of an array of its caller, an
- * array that a library keeps, such as that of {@code Arrays.asList}, and method references.
+ * <p>Not covered: every other method of a library that gets an array of the program, and references to
+ * methods. A check whose strategy needs the accesses then says that it is incomplete, and names the
+ * method. An array that the program makes in the call itself, as for a method with a variable number of
+ * arguments, does not count. An array that a library returns and still uses is not noticed.
  */
 public final class JmcArrayMethods {
 

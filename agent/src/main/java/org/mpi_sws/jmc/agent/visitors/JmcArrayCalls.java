@@ -2,6 +2,7 @@ package org.mpi_sws.jmc.agent.visitors;
 
 import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
+import org.objectweb.asm.Type;
 
 import java.util.HashSet;
 import java.util.Set;
@@ -99,6 +100,38 @@ final class JmcArrayCalls {
             return true;
         }
         return false;
+    }
+
+    /**
+     * Whether a call can give the elements of an array of the program to code that reports no accesses.
+     *
+     * @param hierarchy knows which classes are of a library, or {@code null}
+     * @param freshLast whether the last argument is an array that the instructions just before the call
+     *     have made, as for a method with a variable number of arguments; no other code has it
+     */
+    static boolean isUnknown(
+            ClassHierarchy hierarchy,
+            String owner,
+            String name,
+            String descriptor,
+            boolean freshLast) {
+        if (owner.startsWith("[") || owner.startsWith("org/mpi_sws/jmc/")) {
+            return false;
+        }
+        boolean takesArray =
+                owner.equals("java/lang/reflect/Array")
+                        && (name.startsWith("get") && !name.equals("getLength")
+                                || name.startsWith("set"));
+        Type[] arguments = Type.getArgumentTypes(descriptor);
+        for (int i = 0; i < arguments.length; i++) {
+            takesArray |=
+                    arguments[i].getSort() == Type.ARRAY
+                            && !(freshLast && i == arguments.length - 1);
+        }
+        return takesArray
+                && (hierarchy == null
+                        ? owner.startsWith("java/")
+                        : hierarchy.isOfLibrary(owner, name, descriptor));
     }
 
     private static void call(MethodVisitor mv, String name, String descriptor) {

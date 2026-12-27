@@ -4,6 +4,8 @@ import org.objectweb.asm.ClassVisitor;
 import org.objectweb.asm.FieldVisitor;
 import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
+import org.objectweb.asm.Label;
+import org.objectweb.asm.Handle;
 
 import java.util.HashSet;
 import java.util.Objects;
@@ -281,6 +283,7 @@ public class JmcReadWriteVisitor {
          */
         @Override
         public void visitFieldInsn(int opcode, String owner, String name, String descriptor) {
+            fresh = false;
             boolean shouldInstrument = false;
             boolean isWrite = false;
             boolean isStatic = false;
@@ -421,9 +424,88 @@ public class JmcReadWriteVisitor {
                 }
             }
             if (arrays && JmcArrayCalls.replace(mv, hierarchy, opcode, owner, name, descriptor)) {
+                fresh = false;
                 return;
             }
+            if (JmcArrayCalls.isUnknown(hierarchy, owner, name, descriptor, fresh)) {
+                noteUnknown(owner, name);
+            }
+            fresh = false;
             super.visitMethodInsn(opcode, owner, name, descriptor, isInterface);
+        }
+
+        private void noteUnknown(String owner, String name) {
+            mv.visitLdcInsn(
+                    owner.replace('/', '.') + (name.equals("<init>") ? "" : "." + name));
+            mv.visitMethodInsn(
+                    Opcodes.INVOKESTATIC, ARRAYS, "notTrackedIn", "(Ljava/lang/String;)V", false);
+        }
+
+        /** A reference to a method is noted where it is made, not where it is called. */
+        @Override
+        public void visitInvokeDynamicInsn(
+                String name, String descriptor, Handle bootstrap, Object... arguments) {
+            for (Object argument : arguments) {
+                if (argument instanceof Handle handle
+                        && handle.getTag() >= Opcodes.H_INVOKEVIRTUAL
+                        && (handle.getOwner().startsWith("[")
+                                || JmcArrayCalls.isUnknown(
+                                        hierarchy,
+                                        handle.getOwner(),
+                                        handle.getName(),
+                                        handle.getDesc(),
+                                        false))) {
+                    noteUnknown(handle.getOwner(), handle.getName());
+                }
+            }
+            fresh = false;
+            super.visitInvokeDynamicInsn(name, descriptor, bootstrap, arguments);
+        }
+
+        /**
+         * Whether the last instruction has made an array or stored an element. If a call follows, the
+         * compiler has made the array for this call.
+         */
+        private boolean fresh;
+
+        @Override
+        public void visitVarInsn(int opcode, int index) {
+            fresh = false;
+            super.visitVarInsn(opcode, index);
+        }
+
+        @Override
+        public void visitTypeInsn(int opcode, String type) {
+            fresh = opcode == Opcodes.ANEWARRAY;
+            super.visitTypeInsn(opcode, type);
+        }
+
+        @Override
+        public void visitIntInsn(int opcode, int operand) {
+            fresh = opcode == Opcodes.NEWARRAY;
+            super.visitIntInsn(opcode, operand);
+        }
+
+        @Override
+        public void visitLdcInsn(Object value) {
+            fresh = false;
+            super.visitLdcInsn(value);
+        }
+
+        @Override
+        public void visitJumpInsn(int opcode, Label label) {
+            fresh = false;
+            targets.add(label);
+            super.visitJumpInsn(opcode, label);
+        }
+
+        /** Labels to which a jump before them leads; the array there can be another one. */
+        private final Set<Label> targets = new HashSet<>();
+
+        @Override
+        public void visitLabel(Label label) {
+            fresh &= !targets.contains(label);
+            super.visitLabel(label);
         }
 
         /** Whether the array instructions are replaced. */
@@ -455,6 +537,7 @@ public class JmcReadWriteVisitor {
          */
         @Override
         public void visitInsn(int opcode) {
+            fresh = opcode >= Opcodes.IASTORE && opcode <= Opcodes.SASTORE;
             if (!arrays) {
                 super.visitInsn(opcode);
                 return;

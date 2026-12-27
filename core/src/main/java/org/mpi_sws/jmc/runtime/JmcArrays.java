@@ -64,6 +64,18 @@ public final class JmcArrays {
         }
     }
 
+    /**
+     * Notes the call of a method of a library that can use the elements of an array of the program. The
+     * agent calls it before the calls that {@link JmcArrayMethods} does not replace.
+     *
+     * @param method the class and the name of the method
+     */
+    public static void notTrackedIn(String method) {
+        if (needed) {
+            JmcRuntime.noteIncomplete(NOT_TRACKED + " in " + method);
+        }
+    }
+
     private static Object read(Object array, int index, Object value, String descriptor) {
         JmcRuntimeUtils.readEventWithoutYield(array, OWNER, Integer.toString(index), descriptor);
         return JmcRuntimeUtils.yieldRead(value);

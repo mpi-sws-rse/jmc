@@ -62,6 +62,35 @@ class ArrayMethodPrograms {
         }
     }
 
+    /** Calls of methods that JMC does not know; the array is one that other code can have. */
+    static void unknown(String how) {
+        String[] words = {"b", "a"};
+        byte[] bytes = {1, 2};
+        switch (how) {
+            case "asList" -> Arrays.asList(words);
+            case "read" -> new java.io.ByteArrayInputStream(bytes);
+            case "format" -> String.format("%s %s", (Object[]) words);
+            case "reflection" -> java.lang.reflect.Array.get(words, 0);
+            case "reference" -> {
+                java.util.function.Function<String[], List<String>> f = Arrays::asList;
+            }
+            case "choice" -> Arrays.asList(bytes[0] == 1 ? words : new String[] {"c"});
+            default -> throw new IllegalArgumentException(how);
+        }
+    }
+
+    /** The arrays of these calls are made for the call. */
+    static void known() {
+        Arrays.asList("a", "b");
+        Arrays.asList(new String[0]);
+        String.format(
+                "%s %s",
+                "a",
+                1);
+        List.of("a", "b").toArray(new String[0]);
+        String.valueOf(new char[] {'a'});
+    }
+
     /** What the calls return and leave in the arrays, by name. */
     static Map<String, String> results() {
         Map<String, String> r = new LinkedHashMap<>();
