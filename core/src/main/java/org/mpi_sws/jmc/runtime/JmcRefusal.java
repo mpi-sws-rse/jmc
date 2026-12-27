@@ -240,8 +240,9 @@ public final class JmcRefusal {
     }
 
     /**
-     * The classes of the JDK that JMC replaces and that can be extended. A subclass whose superclass is
-     * not JMC's runs the JDK's code, on threads or locks that JMC does not control.
+     * The classes of the JDK that JMC replaces, that can be extended, and whose objects a call can reach
+     * through an interface or a class of {@code java.util.concurrent}. A subclass whose superclass is not
+     * JMC's runs the JDK's code, on threads or locks that JMC does not control.
      */
     private static final Set<Class<?>> EXTENSIBLE =
             Set.of(
@@ -250,6 +251,8 @@ public final class JmcRefusal {
                     FutureTask.class,
                     ReentrantLock.class,
                     ReentrantReadWriteLock.class,
+                    ReentrantReadWriteLock.ReadLock.class,
+                    ReentrantReadWriteLock.WriteLock.class,
                     ConcurrentSkipListMap.class,
                     CopyOnWriteArrayList.class);
 

@@ -177,9 +177,10 @@ final class ModelledClasses {
         return SUBCLASSED.containsKey(owner);
     }
 
-    /** Whether a class is one of {@code java.util.concurrent} with shared state or threads of its own. */
+    /** Whether a class of the JDK has threads, or shared state that JMC would have to see. */
     static boolean isUncontrolled(String type) {
-        return type.startsWith(CONCURRENT) && !ALLOWED.contains(type);
+        return type.equals("java/lang/Thread")
+                || type.startsWith(CONCURRENT) && !ALLOWED.contains(type);
     }
 
     /**

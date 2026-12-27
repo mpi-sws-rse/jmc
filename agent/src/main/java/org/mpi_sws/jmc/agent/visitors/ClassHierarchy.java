@@ -195,17 +195,20 @@ final class ClassHierarchy {
     }
 
     /**
-     * Whether a class runs code of {@code java.util.concurrent} that JMC does not control, such as a
-     * class of a library that extends a thread pool: what it declares itself cannot be trusted either.
-     * An instrumented class that extends a class which JMC does not replace is not one of these; what
-     * it inherits is refused where it is called.
+     * Whether a call runs code of the JDK that JMC does not control, because of the superclasses of the
+     * class that it names. That is so for every method of a class outside the agent's scope that extends
+     * {@code Thread} or a class of {@code java.util.concurrent}: also a method that it declares itself can
+     * use what it inherits. Of an instrumented class whose superclass JMC does not replace, it is so for
+     * the methods that it inherits. An instrumented class whose superclass is a replacement has no such
+     * method here.
      *
-     * @param type the internal name of a class
-     * @param creation whether an object is created; an instrumented class is not refused then, since
-     *     the constructor of its superclass is
-     * @return whether the use of the class has to be refused
+     * @param type the internal name of the class that the call names
+     * @param name the name of the method
+     * @param descriptor its descriptor
+     * @return whether the call has to be refused; false for the constructor of an instrumented class,
+     *     which calls the one of the superclass, where the refusal is
      */
-    boolean isUncontrolled(String type, boolean creation) {
+    boolean isUncontrolled(String type, String name, String descriptor) {
         if (type.startsWith("[") || isJmcOrJdk(type)) {
             return false;
         }
@@ -216,10 +219,17 @@ final class ClassHierarchy {
             below = up;
             up = header(up).superName;
         }
-        return up != null
-                && ModelledClasses.isUncontrolled(up)
-                && (ModelledClasses.canBeOfTheJdk(up) || !isInstrumented(below))
-                && !(creation && isInstrumented(type));
+        if (up == null || !ModelledClasses.isUncontrolled(up)) {
+            return false;
+        }
+        if (name.equals("<init>")) {
+            return !isInstrumented(type);
+        }
+        if (ModelledClasses.canBeOfTheJdk(up) || !isInstrumented(below)) {
+            return true;
+        }
+        String declaring = declaring(type, name, descriptor);
+        return declaring != null && isJmcOrJdk(declaring);
     }
 
     private static boolean isJmcOrJdk(String type) {

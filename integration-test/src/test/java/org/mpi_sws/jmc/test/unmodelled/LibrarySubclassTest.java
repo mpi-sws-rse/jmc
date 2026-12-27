@@ -13,11 +13,16 @@ import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
 import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 import org.mpi_sws.jmc.uninstrumented.CountingLock;
 import org.mpi_sws.jmc.uninstrumented.CountingPool;
+import org.mpi_sws.jmc.uninstrumented.CountingReadLock;
+import org.mpi_sws.jmc.uninstrumented.Worker;
 
+import java.io.Serializable;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
@@ -61,6 +66,7 @@ public class LibrarySubclassTest {
 
         final CountingPool pool = new CountingPool();
         final CountingLock lock = new CountingLock();
+        final CountingReadLock readLock = new CountingReadLock();
     }
 
     @BeforeAll
@@ -146,11 +152,76 @@ public class LibrarySubclassTest {
                 () -> new OwnCountingPool().execute(LibrarySubclassTest::fail));
     }
 
-    /** What the JDK's class has nothing to do with stays allowed. */
+    /** Such a reference keeps the method that it names, so it is refused when it is created. */
     @ParameterizedTest
     @ValueSource(strings = {"random", "pct", "trust"})
-    public void printed(String strategy) throws Exception {
-        check(strategy, () -> assertEquals("pool ", Made.ONE.pool.toString().substring(0, 5)));
+    public void serializableReference(String strategy) {
+        refused(
+                strategy,
+                LIBRARY + "CountingPool.execute(Runnable)",
+                () -> {
+                    Consumer<Runnable> execute =
+                            (Consumer<Runnable> & Serializable) Made.ONE.pool::execute;
+                    execute.accept(LibrarySubclassTest::fail);
+                });
+        refused(
+                strategy,
+                "new " + LIBRARY + "CountingPool()",
+                () -> {
+                    Supplier<CountingPool> make =
+                            (Supplier<CountingPool> & Serializable) CountingPool::new;
+                    make.get();
+                });
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "trust"})
+    public void readLock(String strategy) {
+        refused(strategy, JDK + "locks.Lock.lock()", () -> ((Lock) Made.ONE.readLock).lock());
+        refused(
+                strategy,
+                LIBRARY + "CountingReadLock.lock()",
+                () -> Made.ONE.readLock.lock());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "trust"})
+    public void thread(String strategy) {
+        refused(
+                strategy,
+                "new " + LIBRARY + "Worker(Runnable)",
+                () -> new Worker(LibrarySubclassTest::fail).start());
+    }
+
+    /** A class of the program that extends a class which JMC does not replace. */
+    private static class OwnQueue extends LinkedBlockingQueue<Integer> {
+        int seen;
+
+        @Override
+        public void put(Integer x) {
+            seen = x;
+        }
+    }
+
+    /** What the class declares itself is the program's; what it inherits is the JDK's. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "trust"})
+    public void inheritedThroughTheProgramsType(String strategy) throws Exception {
+        OwnQueue queue = new OwnQueue();
+        check(
+                strategy,
+                () -> {
+                    queue.seen = 0;
+                    queue.put(1);
+                    assertEquals(1, queue.seen);
+                });
+        refused(strategy, getClass().getName() + "$OwnQueue.poll()", () -> queue.poll());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "trust"})
+    public void classOfTheObject(String strategy) throws Exception {
+        check(strategy, () -> assertEquals(CountingPool.class, Made.ONE.pool.getClass()));
     }
 
     @ParameterizedTest

@@ -55,9 +55,11 @@ import java.util.stream.Collectors;
  *       check and it is used in one; and a serializable method reference to {@code interrupt()};
  *   <li>an object of {@code java.util.concurrent} that a library creates and the program uses through
  *       another interface, such as {@code java.util.Map};
- *   <li>a class of a library that implements an interface of {@code java.util.concurrent}, or that
- *       extends a class of it which JMC does not replace, for the methods that it declares itself and
- *       that the program calls through that interface or class;
+ *   <li>a class of a library that implements an interface of {@code java.util.concurrent} without
+ *       extending a class that JMC replaces, for the methods that it declares itself and that the
+ *       program calls through that interface;
+ *   <li>a call through an interface of the program or of a library that extends one of {@code
+ *       java.util.concurrent};
  *   <li>a call of the program, or of a replacement, that the JDK makes while it holds a monitor, such
  *       as a function given to {@code Hashtable.computeIfAbsent}: if another thread needs the
  *       monitor, the check can hang. This includes a synchronized wrapper that was made outside the
@@ -313,17 +315,8 @@ public class JmcUnmodelledVisitor extends ClassVisitor {
                         && isMonitorMethod(name, descriptor)
                 || !ModelledClasses.isModelled(owner, name, descriptor, special)
                 || opcode != Opcodes.INVOKESTATIC
-                        && !isMethodOfObject(name, descriptor)
-                        && hierarchy.isUncontrolled(owner, name.equals("<init>"));
-    }
-
-    /** The methods of Object that a class can override; a class of a library may be printed. */
-    private static boolean isMethodOfObject(String name, String descriptor) {
-        return switch (name + descriptor) {
-            case "toString()Ljava/lang/String;", "hashCode()I", "equals(Ljava/lang/Object;)Z" -> true;
-            case "getClass()Ljava/lang/Class;" -> true;
-            default -> false;
-        };
+                        && !(name.equals("getClass") && descriptor.equals("()Ljava/lang/Class;"))
+                        && hierarchy.isUncontrolled(owner, name, descriptor);
     }
 
     private final class UnmodelledMethodVisitor extends MethodVisitor {
@@ -416,8 +409,8 @@ public class JmcUnmodelledVisitor extends ClassVisitor {
             }
             // If it depends on the object, the call goes through an added method.
             if (serializable && (interrupt || !dependsOnObject(opcode, owner, handle.getName()))) {
-                if (!ModelledClasses.isModelled(
-                        owner, handle.getName(), handle.getDesc(), opcode == Opcodes.NEW)) {
+                if (isRefused(
+                        opcode, owner, handle.getName(), handle.getDesc(), opcode == Opcodes.NEW)) {
                     refuse(mv, display(owner, handle.getName(), handle.getDesc()));
                 }
                 return handle;
