@@ -128,6 +128,16 @@ public class TrustStrategy extends TrackActiveTasksStrategy
      */
     private HaltCheckerException refusal;
 
+    /** How the message starts that ends a check whose program does not repeat an execution. */
+    private static final String NOT_REPEATED =
+            "This is no result about the program: it did not repeat an execution that trust ran"
+                    + " again. Under trust, what the program does must depend on the order of its"
+                    + " threads only. Usual causes are a static field that keeps its value from an"
+                    + " earlier execution, the clock, random numbers, and static initialisers: JMC"
+                    + " runs those of all classes used so far, also by an earlier check in the"
+                    + " same JVM, at the start of every execution but the first. The first"
+                    + " difference is, ";
+
     /** Whether the current execution has ended in a deadlock; see {@link #endDeadlock()}. */
     private boolean deadlocked = false;
 
@@ -276,6 +286,9 @@ public class TrustStrategy extends TrackActiveTasksStrategy
         Set<Long> activeTasks = getActiveTasks();
         // If the algorithm has a task to execute, return it
         SchedulingChoice<?> guided = algoInstance.nextTask();
+        if (endsAtReplayDifference()) {
+            return SchedulingChoice.blockExecution();
+        }
         if (guided != null) {
             SchedulingChoice<?> nextTask = inRuntimeIds(guided);
             if (!activeTasks.contains(nextTask.getTaskId())) {
@@ -374,6 +387,30 @@ public class TrustStrategy extends TrackActiveTasksStrategy
         // Recorded for the checker too: main can end by another exception when it is stopped.
         JmcRefusal.record(UNORDERED_JOIN);
         refuse("not supported: " + UNORDERED_JOIN);
+    }
+
+    /**
+     * Ends the check if the execution, which is run again, has not repeated what it did before. A
+     * failure of a task that came first is reported instead.
+     */
+    private boolean endsAtReplayDifference() {
+        Algo.ReplayDifference difference = algoInstance.getReplayDifference();
+        if (difference == null) {
+            return false;
+        }
+        if (JmcRuntime.hasTaskFailure()) {
+            // Only this execution ends.
+            deadlocked = true;
+        } else {
+            String message =
+                    difference.unsupported()
+                            ? "not supported: " + difference.what()
+                            : NOT_REPEATED + difference.what();
+            // Recorded for the checker too: main can end by another exception when it is stopped.
+            JmcRefusal.recordMessage(message);
+            refuse(message);
+        }
+        return true;
     }
 
     /** Why a program would go on in Java where no task can run here, or {@code null}. */
@@ -751,6 +788,9 @@ public class TrustStrategy extends TrackActiveTasksStrategy
         RegionProfiler.enter(region);
         try {
             List<Event> trustEvents = EventFactory.fromRuntimeEvent(named);
+            if (trustEvents.isEmpty()) {
+                algoInstance.noteUnrecorded(named.getType());
+            }
             for (Event e : trustEvents) {
                 LOGGER.debug("Received event: {}", e);
                 try {
@@ -758,6 +798,9 @@ public class TrustStrategy extends TrackActiveTasksStrategy
                 } catch (Exception ex) {
                     LOGGER.error("Failed to update event: {}", e, ex);
                     throw new RuntimeException(ex);
+                }
+                if (endsAtReplayDifference()) {
+                    return;
                 }
             }
         } finally {

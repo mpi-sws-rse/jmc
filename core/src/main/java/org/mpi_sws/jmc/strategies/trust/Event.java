@@ -5,6 +5,7 @@ import com.google.gson.JsonObject;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * A single action of the program under test, as seen by the Trust algorithm.
@@ -20,10 +21,19 @@ import java.util.Map;
 public class Event {
     /** The memory location this event accesses, or {@code null} for non-memory events. */
     private Integer location;
+    /**
+     * The object and the member that the event accesses, until the location is asked for or set. Not
+     * kept longer: the graphs would keep the objects of all executions.
+     */
+    private Location access;
     /** Identifies this event within the graph (task id + program-order index). */
     private final Key key;
     /** The kind of action this event represents. */
     private final Type type;
+    /** The class of the object that the event touches, or the name of the class of a static field. */
+    private Object owner;
+    /** The member of the object that the event touches. */
+    private String member;
     /** Open-ended per-event data (read/written values, thread-start metadata, formulas, ...). */
     private final Map<String, Object> attributes;
 
@@ -47,7 +57,9 @@ public class Event {
      * @return A clone of the event.
      */
     public Event clone() {
-        Event e = new Event(key.getTaskId(), location, type);
+        Event e = new Event(key.getTaskId(), getLocation(), type);
+        e.owner = owner;
+        e.member = member;
         e.key.setTimestamp(key.getTimestamp());
         e.key.setToStamp(key().getToStamp());
         e.attributes.putAll(attributes);
@@ -63,7 +75,7 @@ public class Event {
     public JsonElement toJson() {
         JsonObject json = new JsonObject();
         json.add("key", key.toJson());
-        if (location != null) {
+        if (getLocation() != null) {
             json.addProperty("location", location);
         }
         json.addProperty("type", type.toString());
@@ -146,21 +158,55 @@ public class Event {
     }
 
     /**
-     * Returns the location of the event.
+     * Sets what the event accesses. The class and the member stay with the event: unlike the object
+     * they are the same in every execution.
+     */
+    void setAccess(Location access) {
+        this.access = access;
+        // A static field is named by its class already.
+        owner = access.instance == null || access.instance instanceof String
+                ? access.instance
+                : access.instance.getClass();
+        member = access.param;
+    }
+
+    /** What the event accesses, or {@code null} if it accesses nothing or has its location. */
+    Location getAccess() {
+        return access;
+    }
+
+    /** Takes over the place of an event at the same location. */
+    void setPlace(Event other) {
+        owner = other.owner;
+        member = other.member;
+    }
+
+    /** Returns whether this event and the given one touch the same member of the same class. */
+    boolean hasSamePlace(Event other) {
+        return Objects.equals(owner, other.owner) && Objects.equals(member, other.member);
+    }
+
+    /**
+     * Returns the location of the event: the number that was set, or else a hash code of what it
+     * accesses.
      *
      * @return The location of the event.
      */
     public Integer getLocation() {
+        if (access != null) {
+            setLocation(access.hashCode());
+        }
         return location;
     }
 
     /**
-     * Sets the memory location of the event. Used when locations are re-mapped across iterations.
+     * Sets the memory location of the event.
      *
-     * @param location the location hash code.
+     * @param location the number of the location
      */
     public void setLocation(Integer location) {
         this.location = location;
+        this.access = null;
     }
 
     /**
@@ -590,5 +636,36 @@ public class Event {
      */
     public Key getKey() {
         return key;
+    }
+
+    /**
+     * What the event is, for messages: the operation, what it accesses, and the task. The task has
+     * its number in the graph, which can differ from the one that the runtime gave it.
+     */
+    String describe() {
+        // Messages count tasks from 1, as the runtime does.
+        String task = " by task " + (getTaskId() + 1);
+        return switch (type) {
+            case READ -> "read of " + accessed() + task;
+            case WRITE -> (EventUtils.isLockReleaseWrite(this) ? "release of " : "write of ") + accessed() + task;
+            case READ_EX, WRITE_EX -> "acquire of " + accessed() + task;
+            case ASSUME -> "assumption" + task;
+            case SYMBOLIC -> "symbolic condition" + task;
+            default -> EventUtils.isThreadJoin(this)
+                    ? "join of task " + (EventUtils.getJoinedTask(this) + 1) + task
+                    : (EventUtils.isThreadStart(this) ? "start" : "end") + " of task " + (getTaskId() + 1);
+        };
+    }
+
+    private String accessed() {
+        if (owner == Integer.class) {
+            // The runtime names a monitor by a number.
+            return "a monitor";
+        }
+        if (owner instanceof Class<?> c) {
+            return c.getName() + "." + member;
+        }
+        // The class in its internal form, then the type of the field.
+        return "the static field " + String.valueOf(owner).split(" ")[0].replace('/', '.') + "." + member;
     }
 }
