@@ -3,16 +3,15 @@ package org.mpi_sws.jmc.strategies.trust;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
 import org.mpi_sws.jmc.strategies.StaticFields;
 
-import static org.mpi_sws.jmc.api.JmcObject.handleHashCode;
-
 /**
  * Identifies a shared-memory location accessed by an instrumented read or write.
  *
  * <p>A location is the pair (owning object instance, field name). Its {@link #hashCode()} combines
- * the instance's JMC identity hash with the field name, giving a value that is stable across the
- * many re-executions of a model-checking run. {@link LocationStore} maps that hash to the compact
- * integer location id stored on {@link Event}s, so that accesses to the "same" variable alias to the
- * same location in the execution graph.
+ * the identity of the instance (for a static field: the name of the class; for a monitor: its
+ * number) with the field name. The value is fixed within one run of the program; across runs a
+ * guided replay maps the locations of the new run to those of the graph. {@link LocationStore}
+ * maps that hash to the compact integer location id stored on {@link Event}s, so that accesses to
+ * the "same" variable alias to the same location in the execution graph.
  */
 public class Location {
     /** The object whose field is being accessed (the class owner for static fields). */
@@ -56,13 +55,22 @@ public class Location {
     }
 
     /**
-     * Returns a re-execution-stable hash combining the instance's JMC identity hash and the field
-     * name. This value is what {@link LocationStore} keys location ids on.
+     * Returns a hash combining the identity of the instance (for a static field: the name of
+     * the class; for a monitor: its number) and the field name. This value is what {@link
+     * LocationStore} keys location ids on.
      *
      * @return the location hash.
      */
     @Override
     public int hashCode() {
-        return (handleHashCode(instance) + param).hashCode();
+        // A class name stands for the class whose static field is accessed, and a number for a
+        // monitor: both are compared by value. Every other object is itself: its own hashCode()
+        // is code of the program, which can depend on its contents and must not run inside the
+        // strategy.
+        int owner =
+                instance instanceof String || instance instanceof Integer
+                        ? instance.hashCode()
+                        : System.identityHashCode(instance);
+        return (owner + param).hashCode();
     }
 }
