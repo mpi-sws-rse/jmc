@@ -1112,12 +1112,12 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
      * supported". The class asked about is the one that declares the field, also where the write names a
      * subclass: the initializer of a subclass does not give a field of its superclass its value back.
      *
-     * <p>A write made while the static initializer of a registered class runs is not refused, whichever
+     * <p>A write made while the static initializer of an instrumented class runs is not refused, whichever
      * class the field belongs to: the runtime repeats that initializer, and with it the write, in later
      * executions. This also keeps a check apart from classes that an earlier check of the same JVM
      * registered, whose initializers the runtime runs again whether or not the program uses them. Of
-     * several initializers on the stack the innermost decides, and the initializer of an interface or of a
-     * class that is not registered does not count: the runtime does not run its code again.
+     * several initializers on the stack the innermost decides, and the initializer of an interface, an enum
+     * or a class that is not instrumented does not count: the runtime does not run its code again.
      *
      * <p>The answer is asked at each write. Limits, where a check can still pass or fail wrongly:
      *
@@ -1175,7 +1175,7 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
         String name = String.valueOf((Object) event.getParam("name"));
         String type = staticFieldOwner(owner.replace('/', '.'), name);
         if (type.isEmpty() || JmcRuntimeUtils.isRegisteredWithStaticInitializer(type)
-                || inInitializerOfRegisteredClass()) {
+                || inInitializerThatIsRunAgain()) {
             return;
         }
         String message;
@@ -1222,21 +1222,36 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
     }
 
     /**
-     * Whether this thread is running the static initializer of a registered class: the initializer itself
-     * at the first use of the class, or the copy of its body that the runtime calls to run it again. The
-     * innermost initializer on the stack decides, since a write is repeated only if the initializer that
-     * makes it is run again. An interface is left out, because the copy made for an interface does not run
-     * the interface's code.
+     * Whether this thread is running a static initializer that the runtime runs again. The agent moves the
+     * initializer of a class it instruments into methods named {@code $staticInit...} (or {@code
+     * $jmc$staticInit...}); the runtime calls them at the first use of the class and again in later
+     * executions. So the innermost initializer on the
+     * stack decides, since a write is repeated only if the initializer that makes it is run again: it must
+     * be such a method of a class. A frame {@code <clinit>} innermost is the initializer of an interface, an
+     * enum or a class that is not instrumented, which runs once in the JVM; the method of that name which the
+     * agent makes for an interface does not run the interface's code. The registry of classes is not asked:
+     * the frame says the same, also while the class's first initialization is still running.
      *
-     * @return whether the innermost initializer on the stack of this thread is such a method
+     * @return whether the innermost initializer on the stack of this thread is one that is run again
      */
-    private static boolean inInitializerOfRegisteredClass() {
+    private static boolean inInitializerThatIsRunAgain() {
         return StackWalker.getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE).walk(frames -> frames
-                .filter(f -> f.getMethodName().equals("<clinit>") || f.getMethodName().startsWith("$staticInit"))
+                .filter(f -> f.getMethodName().equals("<clinit>") || isInitializerRunAgain(f.getMethodName()))
                 .findFirst()
-                .map(f -> !f.getDeclaringClass().isInterface()
-                        && JmcRuntimeUtils.isRegisteredWithStaticInitializer(f.getClassName()))
+                .map(f -> isInitializerRunAgain(f.getMethodName()) && !f.getDeclaringClass().isInterface())
                 .orElse(false));
+    }
+
+    /**
+     * Whether a method name is one of those under which the agent keeps the body of a static initializer so
+     * that the runtime can run it again: {@code $staticInit...}, or {@code $jmc$staticInit...} for a class
+     * whose static state the runtime manages itself.
+     *
+     * @param method the name of a method
+     * @return whether it is such a name
+     */
+    private static boolean isInitializerRunAgain(String method) {
+        return method.startsWith("$staticInit") || method.startsWith("$jmc$staticInit");
     }
 
     /**
