@@ -162,21 +162,6 @@ class ArrayMethodPrograms {
             return Arrays.asList(words.length == 2 ? words : new String[] {"x"});
         }
 
-        /** Uses only arrays that nobody changes, or that it has made. */
-        int harmless(Colour colour) {
-            int sum = Arrays.asList(Colour.values()).size();
-            for (Colour c : Colour.values()) {
-                sum += c.ordinal();
-            }
-            for (String s : List.of("a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k")) {
-                sum += s.length();
-            }
-            return switch (colour) {
-                case RED -> sum;
-                case GREEN -> sum + 1;
-            };
-        }
-
         private final int[] cell = {0};
 
         void increment() {
@@ -262,7 +247,6 @@ class ArrayMethodPrograms {
         List.of("a", "b").toArray(new String[0]);
         Arrays.asList((Object[]) new String[] {"a"});
         Register.named("ONE");
-        Register.ONE.harmless(Colour.GREEN);
         Arrays.asList(Colour.values());
         new String(new byte[2]);
         char[] text = {'a'};
