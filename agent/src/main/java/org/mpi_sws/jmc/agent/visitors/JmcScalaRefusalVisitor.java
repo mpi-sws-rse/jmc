@@ -18,24 +18,36 @@ import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.ForkJoinTask;
+import java.util.function.Predicate;
+import java.util.stream.Collectors;
 
 /**
- * Puts a refusal into the methods of the Scala library that give the program the global execution
- * context or a parallel collection. Both run on a pool of the library, whose threads JMC does not
- * control.
+ * Puts a refusal into the methods of the Scala library that would run or stop a thread outside JMC.
  *
- * <p>It is applied whether or not the agent instruments the library, also to a class that the user
- * excludes, and changes nothing else in the classes. The refusals are at the start of
+ * <p>It is applied to every class of the library, whether or not the agent instruments it, and changes
+ * nothing else in the class. A refusal is at the start of a method. These are refused always:
  *
  * <ul>
- *   <li>{@code global} of {@code ExecutionContext} and of {@code ExecutionContext.Implicits};
- *   <li>the constructor of the pool's thread factory, which every way to make the pool calls first;
- *   <li>every method that hands work to the pool, for a pool that was made before the check; the
+ *   <li>{@code global} of {@code ExecutionContext} and of {@code ExecutionContext.Implicits}, and the
+ *       constructor of the pool's thread factory, which every way to make the pool calls first;
+ *   <li>every method that hands work to that pool, for a pool that was made before the check; the
  *       pool inherits most of them, and gets a method that overrides each;
  *   <li>the initialisers of the traits that every parallel collection, every builder of one and every
- *       {@code TaskSupport} extends;
- *   <li>the methods with which collections and builders made before the check get their {@code
- *       TaskSupport}.
+ *       {@code TaskSupport} extends; for objects made before the check, the methods with which a
+ *       collection or builder gets its {@code TaskSupport}, and those that run a task;
+ *   <li>the methods that give the default pools of the parallel collections;
+ *   <li>the constructor of the Java future that {@code scala.jdk.FutureConverters} makes, and, for one
+ *       made before the check, the methods that run on the common pool of the JDK or wait.
+ * </ul>
+ *
+ * <p>These are refused only if the agent does not instrument the class, since JMC then sees neither
+ * the thread nor the wait:
+ *
+ * <ul>
+ *   <li>{@code Await.result} and {@code Await.ready}, also if one of the classes in which they wait is
+ *       not instrumented;
+ *   <li>the methods of {@code SyncVar}, {@code Channel} and {@code SyncChannel} that wait;
+ *   <li>the constructors of the threads of {@code scala.sys.process}.
  * </ul>
  *
  * <p>Outside a check nothing is refused.
@@ -64,19 +76,92 @@ public final class JmcScalaRefusalVisitor extends ClassVisitor {
 
     private static final String PARALLEL = "parallel collections (.par, scala.collection.parallel)";
 
-    /** What is refused, by the internal name of the class and the name of the method. */
+    private static final String FUTURE =
+            "a Java future made from a Scala future (asJava, scala.jdk.FutureConverters)";
+
+    private static final String PROCESS = "scala/sys/process/ProcessImpl$";
+
+    private static final String PROCESSES = "the threads of scala.sys.process";
+
+    private static final String AWAIT = "scala/concurrent/Await";
+
+    /** The classes in which {@code Await} makes a thread wait. */
+    private static final List<String> WAITING =
+            List.of("scala/concurrent/impl/CompletionLatch", "scala/concurrent/Future$never$");
+
+    /**
+     * What is always refused, by the internal name of the class and the name of the method. Of an
+     * object, such as {@code ExecutionContext$}, the static methods for Java code call these.
+     */
     private static final Map<String, Map<String, String>> REFUSED =
-            Map.of(
-                    "scala/concurrent/ExecutionContext$",
-                            Map.of("global", "scala.concurrent.ExecutionContext.global"),
-                    "scala/concurrent/ExecutionContext$Implicits$",
-                            Map.of("global", "scala.concurrent.ExecutionContext.Implicits.global"),
-                    IMPLEMENTATION + "DefaultThreadFactory", Map.of("<init>", THREADS),
-                    "scala/collection/parallel/ParIterableLike",
-                            Map.of("$init$", PARALLEL, "tasksupport", PARALLEL),
-                    "scala/collection/parallel/Combiner",
-                            Map.of("$init$", PARALLEL, "combinerTaskSupport", PARALLEL),
-                    "scala/collection/parallel/Tasks", Map.of("$init$", PARALLEL));
+            Map.ofEntries(
+                    entry(
+                            "scala/concurrent/ExecutionContext$",
+                            "scala.concurrent.ExecutionContext.global",
+                            "global"),
+                    entry(
+                            "scala/concurrent/ExecutionContext$Implicits$",
+                            "scala.concurrent.ExecutionContext.Implicits.global",
+                            "global"),
+                    entry(IMPLEMENTATION + "DefaultThreadFactory", THREADS, "<init>"),
+                    entry(
+                            "scala/collection/parallel/ParIterableLike",
+                            PARALLEL,
+                            "$init$",
+                            "tasksupport"),
+                    entry(
+                            "scala/collection/parallel/Combiner",
+                            PARALLEL,
+                            "$init$",
+                            "combinerTaskSupport"),
+                    entry("scala/collection/parallel/Tasks", PARALLEL, "$init$"),
+                    entry(
+                            "scala/collection/parallel/ForkJoinTasks",
+                            PARALLEL,
+                            "execute",
+                            "executeAndWaitResult"),
+                    entry(
+                            "scala/collection/parallel/FutureTasks",
+                            PARALLEL,
+                            "execute",
+                            "executeAndWaitResult"),
+                    entry(
+                            "scala/collection/parallel/ForkJoinTasks$",
+                            "scala.collection.parallel.ForkJoinTasks.defaultForkJoinPool",
+                            "defaultForkJoinPool"),
+                    entry(
+                            "scala/collection/parallel/FutureThreadPoolTasks$",
+                            "scala.collection.parallel.FutureThreadPoolTasks.defaultThreadPool",
+                            "defaultThreadPool"),
+                    entry(
+                            "scala/concurrent/impl/FutureConvertersImpl$CF",
+                            FUTURE,
+                            "<init>",
+                            "thenApply",
+                            "thenAccept",
+                            "thenRun",
+                            "thenCombine",
+                            "thenAcceptBoth",
+                            "runAfterBoth",
+                            "applyToEither",
+                            "acceptEither",
+                            "runAfterEither",
+                            "thenCompose",
+                            "whenComplete",
+                            "handle",
+                            "exceptionally",
+                            "get"));
+
+    /** What is refused if the class is not instrumented; else JMC sees the thread or the wait. */
+    private static final Map<String, Map<String, String>> REFUSED_OUTSIDE =
+            Map.ofEntries(
+                    waits(AWAIT, "result", "ready"),
+                    waits(AWAIT + "$", "result", "ready"),
+                    waits("scala/concurrent/SyncVar", "get", "take", "put"),
+                    waits("scala/concurrent/Channel", "read"),
+                    waits("scala/concurrent/SyncChannel", "read", "write"),
+                    entry(PROCESS + "Spawn$$anon$1", PROCESSES, "<init>"),
+                    entry(PROCESS + "PipeThread", PROCESSES, "<init>"));
 
     private final Map<String, String> refused;
     private final boolean isPool;
@@ -93,12 +178,13 @@ public final class JmcScalaRefusalVisitor extends ClassVisitor {
      * Adds the refusals to a class of the Scala library.
      *
      * @param classFile the class file
+     * @param instrumented whether the agent instruments the class with a given name (with dots)
      * @return the class file with the refusals, or {@code classFile} itself if the class has none
      */
-    public static byte[] transform(byte[] classFile) {
+    public static byte[] transform(byte[] classFile, Predicate<String> instrumented) {
         ClassReader reader = new ClassReader(classFile);
         String name = reader.getClassName();
-        Map<String, String> refused = REFUSED.getOrDefault(name, Map.of());
+        Map<String, String> refused = refused(name, instrumented);
         boolean isPool = name.startsWith(IMPLEMENTATION) && POOL.equals(reader.getSuperName());
         if (refused.isEmpty() && !isPool) {
             return classFile;
@@ -107,6 +193,54 @@ public final class JmcScalaRefusalVisitor extends ClassVisitor {
         ClassWriter writer = new ClassWriter(reader, ClassWriter.COMPUTE_MAXS);
         reader.accept(new JmcScalaRefusalVisitor(writer, refused, isPool), 0);
         return writer.toByteArray();
+    }
+
+    private static Map.Entry<String, Map<String, String>> entry(
+            String type, String what, String... methods) {
+        return Map.entry(
+                type,
+                Arrays.stream(methods).collect(Collectors.toMap(method -> method, method -> what)));
+    }
+
+    /** For methods that wait, each refused with its own name. */
+    private static Map.Entry<String, Map<String, String>> waits(String type, String... methods) {
+        String shown = type.replace("$", "").replace('/', '.') + ".";
+        return Map.entry(
+                type,
+                Arrays.stream(methods)
+                        .collect(Collectors.toMap(method -> method, method -> shown + method)));
+    }
+
+    /** What is refused in a class, by the name of the method. */
+    private static Map<String, String> refused(String type, Predicate<String> instrumented) {
+        Map<String, String> outside = REFUSED_OUTSIDE.get(type);
+        if (outside == null) {
+            return REFUSED.getOrDefault(type, Map.of());
+        }
+        String missing = notInstrumented(type, instrumented);
+        if (missing == null) {
+            return Map.of();
+        }
+        return outside.entrySet().stream()
+                .collect(
+                        Collectors.toMap(
+                                Map.Entry::getKey,
+                                e -> e.getValue() + " when " + missing + " is not instrumented"));
+    }
+
+    /** What has to be instrumented for the methods of the class and is not, or null. */
+    private static String notInstrumented(String type, Predicate<String> instrumented) {
+        if (!instrumented.test(type.replace('/', '.'))) {
+            return "the Scala library";
+        }
+        if (!type.equals(AWAIT) && !type.equals(AWAIT + "$")) {
+            return null;
+        }
+        return WAITING.stream()
+                .map(waiting -> waiting.replace('/', '.'))
+                .filter(instrumented.negate())
+                .findFirst()
+                .orElse(null);
     }
 
     /** Not for a bridge: it calls the method that is overridden. */

@@ -24,7 +24,7 @@ public class JmcMatcher {
     private final List<String> matchingPackages;
     /** Package prefixes to exclude; a class whose name starts with any of these never matches. */
     private final List<String> excludedPackages;
-    /** Whether the classes of the Scala library match. */
+    /** Whether all classes in the package {@code scala} match. */
     private final boolean scalaLibrary;
 
     /**
@@ -32,7 +32,8 @@ public class JmcMatcher {
      *
      * @param matchingPackages the list of packages to match
      * @param excludedPackages the list of packages to exclude
-     * @param scalaLibrary whether the classes of the Scala library match
+     * @param scalaLibrary whether all classes in the package {@code scala} match; if not, only
+     *     those match for which {@code matchingPackages} has a prefix longer than {@code scala.}
      */
     public JmcMatcher(
             List<String> matchingPackages, List<String> excludedPackages, boolean scalaLibrary) {
@@ -66,7 +67,9 @@ public class JmcMatcher {
      *   <li><b>User exclusion:</b> a class whose dotted name starts with any prefix in {@link
      *       #excludedPackages} never matches.
      *   <li><b>Scala library:</b> a class in the package {@code scala} matches if {@link
-     *       #scalaLibrary} is set, whatever the next filter says, and else never.
+     *       #scalaLibrary} is set, whatever the next filter says. Else it matches only if {@link
+     *       #matchingPackages} has a prefix of its name that is longer than {@code scala.}, for a
+     *       program whose own package is in {@code scala}.
      *   <li><b>User scope:</b> if {@link #matchingPackages} is non-empty, the class matches only when
      *       its dotted name starts with one of those prefixes; if it is empty, any class surviving the
      *       previous filters matches.
@@ -108,7 +111,12 @@ public class JmcMatcher {
             }
         }
         if (isOfScalaLibrary(typeName)) {
-            return scalaLibrary;
+            return scalaLibrary
+                    || matchingPackages.stream()
+                            .anyMatch(
+                                    prefix ->
+                                            prefix.length() > SCALA.length()
+                                                    && typeName.startsWith(prefix));
         }
         if (!matchingPackages.isEmpty()) {
             return matchingPackages.stream().anyMatch(typeName::startsWith);

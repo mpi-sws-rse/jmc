@@ -135,12 +135,15 @@ public class PremainInstrumentor implements ClassFileTransformer {
                 if (scalaSeen.compareAndSet(false, true)) {
                     LOGGER.info(
                             "The program uses the Scala library: scalaLibrary={},"
-                                    + " excludedPackages={}",
+                                    + " excludedPackages={}, instrumentingPackages={}",
                             agentArgs.isScalaLibrary(),
-                            agentArgs.getExcludedPackages());
+                            agentArgs.getExcludedPackages(),
+                            agentArgs.getInstrumentingPackages());
                 }
-                // Also for an excluded class: the threads of its pool would run outside JMC.
-                copiedClassBuffer = JmcScalaRefusalVisitor.transform(copiedClassBuffer);
+                // Also for an excluded class: its threads would run or wait outside JMC.
+                copiedClassBuffer =
+                        JmcScalaRefusalVisitor.transform(
+                                copiedClassBuffer, name -> this.matcher.matches(name, loader));
             }
 
             if (!this.matcher.matches(finalClassName, loader)) {

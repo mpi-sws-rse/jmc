@@ -542,9 +542,34 @@ When using the agent directly (without the plugin):
 
 ### Scala Library
 
-The classes of the Scala library (`scala.*`) are instrumented together with the program, so `instrumentingPackage` does not have to name them. `excludedPackages` can leave them out, and `scalaLibrary = false` (agent option `scalaLibrary=false`) turns this off. JMC then does not see races inside the library, for example in a mutable collection, and refuses `Await.result` and `Await.ready`. The agent logs the setting when a program uses the library.
+The classes of the Scala library (`scala.*`) are instrumented together with the program, so `instrumentingPackage` does not have to name them. `excludedPackages` can leave them out, and `scalaLibrary = false` (agent option `scalaLibrary=false`) turns this off. The agent logs the setting when a program uses the library.
 
-With any of these settings a check ends with "not supported" if the program uses `ExecutionContext.global` or a parallel collection. This also holds if `excludedPackages` leaves the library out. The refusals are written for Scala 2.13; Scala 2.11 and 2.12 build these classes differently, and some refusals can be missing there.
+If your own package is in `scala`, for example `scala.concurrent.mytest`, and you turn the library off, `instrumentingPackage` has to name that package. A prefix that is longer than `scala.` is then instrumented, also if it covers classes of the library; `scala` and `scala.` alone have no effect. Without such a prefix no class of that package is instrumented.
+
+With every setting a check ends with "not supported" if the program uses
+
+- `ExecutionContext.global`, or an `ExecutionContext` made from a `null` executor, which has the same pool;
+- a parallel collection (`.par`), its task supports, or their default pools (`ForkJoinTasks.defaultForkJoinPool`, `FutureThreadPoolTasks.defaultThreadPool`);
+- a Java future made from a Scala future (`asJava` of `scala.jdk.FutureConverters`);
+- `Await.result` or `Await.ready` on a future that is not completed yet. With the default setting, `Await` on a completed future works;
+- `SyncVar.get` or `take` with a time limit above zero, if the variable is empty;
+- `scala.sys.process` with a pipe between processes, `lazyLines` or `lineStream`.
+
+If the library is not instrumented, a check also refuses
+
+- every `Await.result` and `Await.ready`, also on a completed future, and also if `excludedPackages` leaves out only `scala.concurrent.impl`;
+- the methods that wait: `SyncVar.get`, `take` and `put`, `Channel.read`, `SyncChannel.read` and `write`;
+- `scala.sys.process`, if it makes a thread.
+
+If the library is not instrumented, a check does not see, and does not report,
+
+- accesses to memory inside the library: races on a mutable collection, an iterator, a `TrieMap`, a `Promise` or a `Future`, and the orders of these accesses;
+- locks inside the library, such as the one under which `LazyList` and `Stream` compute an element. If another thread needs such a lock while the computation is suspended by JMC, the check can hang;
+- waits on an object of `scala.sys.process` that was made before the check.
+
+As in a Java program, a check does not see a shutdown hook (`scala.sys.addShutdownHook`) or a wait in `scala.ref.ReferenceQueue.remove`, with any setting.
+
+The refusals are written for Scala 2.13; Scala 2.11 and 2.12 build these classes differently, and some refusals can be missing there.
 
 ## Documentation
 
