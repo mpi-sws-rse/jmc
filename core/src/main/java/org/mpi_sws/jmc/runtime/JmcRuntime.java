@@ -270,8 +270,9 @@ public class JmcRuntime {
      * <p>When debug logging is enabled, redirects logs to a per-iteration file. Initializes the
      * strategy for the iteration, creates the main task (marking it {@link
      * TaskManager.TaskState#BLOCKED}), binds the scheduler to the task manager, emits the {@link
-     * JmcRuntimeEvent.Type#START_EVENT} for the main task, and yields control to the scheduler. From
-     * the second iteration onward, re-invokes the static initializers of instrumented classes.
+     * JmcRuntimeEvent.Type#START_EVENT} for the main task, and yields control to the scheduler. Then
+     * re-invokes the static initializers of the instrumented classes that the JVM has initialized
+     * so far, in this check or an earlier one.
      *
      * @param iteration the iteration number
      * @param report the model checker report, forwarded to the strategy via the scheduler
@@ -302,13 +303,13 @@ public class JmcRuntime {
                 LOGGER.error("Failed to start main thread.");
             }
             JmcRuntime.yield();
-            if (iteration != 0) {
-                RegionProfiler.enter(RegionProfiler.Region.RESET_STATICS);
-                try {
-                    JmcRuntimeUtils.invokeStaticInitializedClasses(iteration);
-                } finally {
-                    RegionProfiler.exit(RegionProfiler.Region.RESET_STATICS);
-                }
+            // In the first iteration too: an earlier check in this JVM can have initialized classes,
+            // and all iterations have to begin with the same steps.
+            RegionProfiler.enter(RegionProfiler.Region.RESET_STATICS);
+            try {
+                JmcRuntimeUtils.invokeStaticInitializedClasses(iteration);
+            } finally {
+                RegionProfiler.exit(RegionProfiler.Region.RESET_STATICS);
             }
         } finally {
             RegionProfiler.exit(RegionProfiler.Region.RESET_INIT);
