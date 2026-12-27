@@ -97,7 +97,8 @@ class ArrayMethodPrograms {
     }
 
     static void view() {
-        Thread other = new Thread(() -> View.LIST.set(0, 1));
+        List<Integer> list = View.LIST;
+        Thread other = new Thread(() -> list.set(0, 1));
         other.start();
         Integer seen = View.CELL[0];
         join(other);
