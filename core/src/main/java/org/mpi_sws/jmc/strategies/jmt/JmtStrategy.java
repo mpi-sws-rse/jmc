@@ -119,6 +119,10 @@ import java.util.function.UnaryOperator;
  * returns. A pinned read of a field of reference type can only take the object written in
  * the current run: its task waits until the write has been executed. If the write cannot be
  * executed while the task waits, the run is abandoned and counted ({@link #unsupportedPins}).
+ * When the exploration is complete, or the number of iterations or the time ends the check
+ * before that, the check warns with the number of such runs, and with one line for every state
+ * in which a run was abandoned: what each task waited for, and the number of runs. A check
+ * that ends with an error prints them only if the error is one that the exploration reports.
  *
  * <p>A run has to end. One case is bounded: after an assertion failure of the main task that the
  * strategy has taken over, the other tasks go on, and if they raise more events than the bound
@@ -376,6 +380,15 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
     /** The number of runs abandoned because a pin needed an object of another run. */
     private int unsupportedPins;
 
+    /**
+     * The runs counted by {@link #unsupportedPins}, by what their tasks waited for when the run
+     * was abandoned ({@link #waitingTasks()}), with the number of runs of each kind.
+     */
+    private final Map<String, Integer> unsupportedPinRuns = new TreeMap<>();
+
+    /** Whether {@link #warnOfUnsupportedPins()} has printed its lines. */
+    private boolean unsupportedPinsWarned;
+
     private int wellBehavedExecutions;
 
     /** Whether a run is in progress: its iteration was initialized and not yet reset. */
@@ -470,12 +483,7 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
             }
             Message next = fromExplorer.take();
             if (next.request == null) {
-                if (unsupportedPins > 0) {
-                    LOGGER.warn(
-                            "The strategy jmt abandoned {} runs in which a pinned read needed an"
-                                    + " object of another run; executions may be missing",
-                            unsupportedPins);
-                }
+                warnOfUnsupportedPins();
                 if (blockedRuns > 0) {
                     LOGGER.warn(
                             "The strategy jmt dropped {} runs with pinned reads in which tasks"
@@ -492,6 +500,27 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw HaltCheckerException.error("the strategy jmt was interrupted");
+        }
+    }
+
+    /**
+     * Warns once of the runs abandoned because a pin needed an object of another run: their
+     * number, and for every state in which one was abandoned the number of runs.
+     */
+    private void warnOfUnsupportedPins() {
+        if (unsupportedPins == 0 || unsupportedPinsWarned) {
+            return;
+        }
+        unsupportedPinsWarned = true;
+        LOGGER.warn(
+                "The strategy jmt abandoned {} runs in which a pinned read needed an"
+                        + " object of another run; executions may be missing",
+                unsupportedPins);
+        for (Map.Entry<String, Integer> runs : unsupportedPinRuns.entrySet()) {
+            LOGGER.warn(
+                    "The strategy jmt abandoned {} of these runs in this state: {}",
+                    runs.getValue(),
+                    runs.getKey());
         }
     }
 
@@ -699,6 +728,7 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
             throw HaltCheckerException.error(end.error, end.cause);
         }
         if (wellBehavedOnly || !resultOwed) {
+            warnOfUnsupportedPins();
             return;
         }
         try {
@@ -711,6 +741,7 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
             return;
         }
         // The explorer asks for another run, which is not performed.
+        warnOfUnsupportedPins();
         if (failedRuns > 0) {
             LOGGER.warn(
                     "The checking ended before the exploration of the strategy jmt was complete;"
@@ -1315,6 +1346,74 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
     }
 
     /**
+     * The state of every task that has not finished, in the order of the tasks: for a task at a
+     * pinned read the field, the write that the read has to take, and the state of the task of
+     * that write. A field is named by its class and its name, a write by its key in the run, and
+     * a monitor by its number in the run; a key can contain the task that used the object first
+     * in the run, so two runs abandoned in the same state can have different texts.
+     */
+    private String waitingTasks() {
+        StringBuilder text = new StringBuilder();
+        for (Long task : new TreeSet<>(status.keySet())) {
+            Status state = status.get(task);
+            if (state == Status.FINISHED) {
+                continue;
+            }
+            if (text.length() > 0) {
+                text.append("; ");
+            }
+            text.append("task ").append(task).append(' ');
+            PendingRead read = pendingRead.get(task);
+            if (state == Status.AT_PINNED_READ && read != null) {
+                long writer = read.pin.source.task;
+                text.append("waits to read ")
+                        .append(read.location)
+                        .append(" from the write ")
+                        .append(read.pin.source)
+                        .append(" of task ")
+                        .append(writer)
+                        .append(", which ")
+                        .append(stateText(writer));
+            } else {
+                text.append(stateText(task));
+            }
+        }
+        return text.toString();
+    }
+
+    /** The state of a task, with the monitor or the task that it waits for. */
+    private String stateText(Long task) {
+        Status state = status.get(task);
+        if (state == null) {
+            return "has not started";
+        }
+        switch (state) {
+            case FREE:
+                return "may run";
+            case AT_VOLATILE_ACCESS:
+                return "stands before a volatile access";
+            case AT_LOCK:
+                Object monitor = pendingLock.get(task);
+                String name = execution.monitorName(monitor);
+                if (relocking.containsKey(task) && !canLockAgain(task)) {
+                    return "waits for a notification on " + name;
+                }
+                Long holding = holder.get(monitor);
+                return holding == null
+                        ? "stands before the lock of " + name
+                        : "waits for " + name + ", which task " + holding + " holds";
+            case AT_JOIN:
+                return "waits at a join of task " + joining.get(task);
+            case AT_PINNED_READ:
+                return "waits at a pinned read";
+            case FAILED:
+                return "has ended with a failure";
+            default:
+                return "has finished";
+        }
+    }
+
+    /**
      * A pin with a value that can be read in this run: the pin itself if its value means the
      * same in every run; otherwise a pin with the object its write has written in this run, or
      * {@code null} if that write has not been executed yet.
@@ -1405,6 +1504,7 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
             if (atRead && !waiting) {
                 // A pinned read waits for an object that no task can write any more.
                 unsupportedPins++;
+                unsupportedPinRuns.merge(waitingTasks(), 1, Integer::sum);
                 abandoned = true;
                 return endRun();
             }
