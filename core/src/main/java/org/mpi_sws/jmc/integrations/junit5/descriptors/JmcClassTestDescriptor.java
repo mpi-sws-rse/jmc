@@ -15,7 +15,7 @@ import static org.junit.platform.commons.util.ReflectionUtils.HierarchyTraversal
  *
  * <p>The engine creates one of these per discovered JMC test class, as a child of the {@link
  * JmcEngineDescriptor}; its own children are the {@link JmcMethodTestDescriptor}s for the class's
- * test methods. It captures the class-level {@link JmcCheckConfiguration} (exposed via {@link
+ * test methods, or a single {@link JmcNoTestsDescriptor} if it finds none. It captures the class-level {@link JmcCheckConfiguration} (exposed via {@link
  * #getConfigAnnotation()}) so each child method can fall back to it, and — when constructed with
  * self-discovery — enumerates those method children itself. Its {@link #getType() type} is {@link
  * Type#CONTAINER_AND_TEST}.
@@ -75,28 +75,32 @@ public class JmcClassTestDescriptor extends AbstractTestDescriptor {
     }
 
     /**
+     * @return the test class; it can inherit test methods from its superclasses
+     */
+    Class<?> getTestClass() {
+        return testClass;
+    }
+
+    /**
      * Enumerates this class's test methods and adds a {@link JmcMethodTestDescriptor} child for each.
      *
-     * <p>Using a top-down search, it selects methods annotated with {@link JmcCheckConfiguration} or
-     * {@link JmcCheck} — or, if the class itself carries {@link JmcCheckConfiguration}, <em>every</em>
-     * method. Called from the constructor when self-discovery is requested.
+     * <p>Using a top-down search, it selects the methods that {@link JmcDescriptorUtil#isTestMethod}
+     * accepts. If there is none, it adds a {@link JmcNoTestsDescriptor}, which fails, so that an
+     * annotated class without tests does not count as a success. Called from the constructor when
+     * self-discovery is requested.
      */
     private void discoverChildren() {
-        JmcCheckConfiguration classAnnotation =
-                testClass.getAnnotation(JmcCheckConfiguration.class);
-        boolean classHasAnnotation = classAnnotation != null;
-
         ReflectionUtils.findMethods(
                         testClass,
-                        method ->
-                                method.isAnnotationPresent(JmcCheckConfiguration.class)
-                                        || method.isAnnotationPresent(JmcCheck.class)
-                                        || classHasAnnotation,
+                        method -> JmcDescriptorUtil.isTestMethod(testClass, method),
                         TOP_DOWN)
                 .forEach(
                         method -> {
                             addChild(new JmcMethodTestDescriptor(method, this));
                         });
+        if (getChildren().isEmpty()) {
+            addChild(new JmcNoTestsDescriptor(testClass, this));
+        }
     }
 
     /**

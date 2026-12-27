@@ -5,6 +5,7 @@ import org.apache.logging.log4j.Logger;
 import org.junit.platform.engine.support.descriptor.AbstractTestDescriptor;
 import org.junit.platform.engine.support.descriptor.MethodSource;
 import org.mpi_sws.jmc.annotations.*;
+import org.mpi_sws.jmc.annotations.strategies.JmcTrustStrategy;
 import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
 import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
 import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
@@ -12,10 +13,11 @@ import org.mpi_sws.jmc.integrations.junit5.engine.JmcTestExecutor;
 import org.mpi_sws.jmc.util.ExceptionUtil;
 
 import java.lang.reflect.Constructor;
-import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.time.Duration;
+import java.util.Arrays;
+import java.util.stream.Collectors;
 
 /**
  * A JUnit 5 test descriptor for a JMC method test.
@@ -31,6 +33,8 @@ public class JmcMethodTestDescriptor extends AbstractTestDescriptor
 
     /** The test method this descriptor runs through the model checker. */
     private final Method testMethod;
+    /** The class of the test object: the declaring class of the method or a subclass of it. */
+    private final Class<?> testClass;
     /** Whether the method is annotated with {@link JmcReplay} (replay a trace instead of exploring). */
     private final boolean isReplayTest;
     /** The enclosing class's {@link JmcCheckConfiguration} (from the parent), used as a fallback config. */
@@ -39,7 +43,8 @@ public class JmcMethodTestDescriptor extends AbstractTestDescriptor
     /**
      * Builds a method descriptor for {@code testMethod} under its class descriptor.
      *
-     * <p>Sets the unique id (parent's id + {@code ("method", methodName)}), the method name as the
+     * <p>Sets the unique id (parent's id + {@code ("method", methodName)}, with the parameter types
+     * after the name if there are any, so that overloaded methods differ), the method name as the
      * display name, and a {@link MethodSource}. Records whether the method is a {@link JmcReplay} test
      * and captures the parent's class-level configuration for use as a fallback in {@link #execute()}.
      *
@@ -48,12 +53,23 @@ public class JmcMethodTestDescriptor extends AbstractTestDescriptor
      */
     public JmcMethodTestDescriptor(Method testMethod, JmcClassTestDescriptor parent) {
         super(
-                parent.getUniqueId().append("method", testMethod.getName()),
+                parent.getUniqueId().append("method", idOf(testMethod)),
                 testMethod.getName(),
                 MethodSource.from(testMethod));
         this.testMethod = testMethod;
+        this.testClass = parent.getTestClass();
         this.isReplayTest = testMethod.getAnnotation(JmcReplay.class) != null;
         this.parentConfigAnnotation = parent.getConfigAnnotation();
+    }
+
+    /** The name of the method, followed by its parameter types if it has any. */
+    private static String idOf(Method method) {
+        if (method.getParameterCount() == 0) {
+            return method.getName();
+        }
+        return Arrays.stream(method.getParameterTypes())
+                .map(Class::getName)
+                .collect(Collectors.joining(", ", method.getName() + "(", ")"));
     }
 
     /**
@@ -99,10 +115,32 @@ public class JmcMethodTestDescriptor extends AbstractTestDescriptor
     }
 
     /**
+     * The class whose strategy annotations hold if the method has none of its own.
+     *
+     * <p>This is the test class, but the declaring class of an inherited method if the test class has
+     * no {@link JmcTrustStrategy} and the configuration names no strategy other than the default. So
+     * a {@link JmcTrustStrategy} of the superclass is not silently replaced by the default strategy.
+     * An explicit {@code "random"} cannot be told from the default.
+     */
+    private Class<?> strategyClass() {
+        JmcCheckConfiguration ofMethod = testMethod.getAnnotation(JmcCheckConfiguration.class);
+        JmcCheckConfiguration config = ofMethod != null ? ofMethod : parentConfigAnnotation;
+        boolean namesStrategy = config != null && !config.strategy().equals("random");
+        return namesStrategy || testClass.isAnnotationPresent(JmcTrustStrategy.class)
+                ? testClass
+                : testMethod.getDeclaringClass();
+    }
+
+    /**
      * Executes the JMC test method.
      *
+     * <p>A static method or a method with parameters cannot run and fails here with a message that
+     * says so.
+     *
      * <p>This method creates an instance of the test class, configures the JMC checker based on
-     * annotations, and executes the test method using the JMC Model Checker.
+     * annotations, and executes the test method using the JMC Model Checker. For an inherited test
+     * method the instance and the class-level configuration are those of the test class, not those of
+     * the class that declares the method; for the strategy annotations see {@link #strategyClass}.
      *
      * <p>Configuration is resolved with precedence method ▷ class ▷ defaults: a method-level {@link
      * JmcCheckConfiguration} is used if present, otherwise the class-level one (via {@link
@@ -125,13 +163,20 @@ public class JmcMethodTestDescriptor extends AbstractTestDescriptor
      */
     public void execute() throws JmcCheckerException {
         LOGGER.debug("JmcMethodTestDescriptor execute() called");
-        // Only the constructor is resolved here. For an instance test method the instance itself is
-        // created by the target inside every iteration (see JmcTestExecutor), so no iteration gets
-        // the object of a previous one, and the constructor runs under the JMC runtime. Objects
-        // that a field shares with the rest of the JVM are not reset by this.
+        if (Modifier.isStatic(testMethod.getModifiers())) {
+            throw new JmcCheckerException(
+                    "Test method " + testMethod + " cannot run: it is static.");
+        }
+        if (testMethod.getParameterCount() != 0) {
+            throw new JmcCheckerException(
+                    "Test method " + testMethod + " cannot run: it has parameters.");
+        }
+        // Only the constructor is resolved here. The instance itself is created by the target
+        // inside every iteration (see JmcTestExecutor), so no iteration gets the object of a
+        // previous one, and the constructor runs under the JMC runtime. Objects that a field
+        // shares with the rest of the JVM are not reset by this.
         Constructor<?> testConstructor;
         try {
-            Class<?> testClass = testMethod.getDeclaringClass();
             if (Modifier.isAbstract(testClass.getModifiers())) {
                 throw new InstantiationException(testClass.getName() + " is abstract");
             }
@@ -155,31 +200,11 @@ public class JmcMethodTestDescriptor extends AbstractTestDescriptor
                  | RuntimeException e) {
             LOGGER.error(
                     "Error creating instance of test class: {}",
-                    testMethod.getDeclaringClass().getName(),
+                    testClass.getName(),
                     e);
             throw new JmcCheckerException("Error creating instance of test class", e);
         }
-        JmcTestExecutor.InstanceSource instanceSource;
-        if (Modifier.isStatic(testMethod.getModifiers())) {
-            // A static test method has no receiver, so there is no per-iteration instance state to
-            // reset. Keep the former behaviour exactly: one instance, created eagerly before the
-            // run, with the former error handling.
-            Object onceOnlyInstance;
-            try {
-                onceOnlyInstance = testConstructor.newInstance();
-            } catch (InstantiationException
-                     | IllegalAccessException
-                     | InvocationTargetException e) {
-                LOGGER.error(
-                        "Error creating instance of test class: {}",
-                        testMethod.getDeclaringClass().getName(),
-                        e);
-                throw new JmcCheckerException("Error creating instance of test class", e);
-            }
-            instanceSource = () -> onceOnlyInstance;
-        } else {
-            instanceSource = testConstructor::newInstance;
-        }
+        JmcTestExecutor.InstanceSource instanceSource = testConstructor::newInstance;
         testMethod.setAccessible(true);
 
         // A test's report directory is the test framework's own, with or without a configuration annotation: cleaned
@@ -193,10 +218,8 @@ public class JmcMethodTestDescriptor extends AbstractTestDescriptor
             configBuilder = buildFromAnnotation(configBuilder, annotation);
         } else if (parentConfigAnnotation != null) {
             // Class has JmcCheckConfiguration annotation use that
-            JmcCheckConfiguration annotation =
-                    testMethod.getDeclaringClass().getAnnotation(JmcCheckConfiguration.class);
             LOGGER.debug("JmcCheckConfiguration annotation found in class");
-            configBuilder = buildFromAnnotation(configBuilder, annotation);
+            configBuilder = buildFromAnnotation(configBuilder, parentConfigAnnotation);
         } else {
             LOGGER.debug("No JmcCheckConfiguration annotation found");
             // Use default values
@@ -210,7 +233,7 @@ public class JmcMethodTestDescriptor extends AbstractTestDescriptor
 
         configBuilder =
                 JmcDescriptorUtil.checkStrategyConfig(
-                        configBuilder, testMethod.getDeclaringClass(), testMethod);
+                        configBuilder, strategyClass(), testMethod);
 
         boolean expectFailure = testMethod.getAnnotation(JmcExpectAssertionFailure.class) != null;
         boolean failed = false;

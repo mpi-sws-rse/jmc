@@ -66,7 +66,8 @@ public class JmcSyncMethodVisitor extends ClassVisitor {
      * <ul>
      *   <li>A {@code synchronized} method is recorded (as a {@link VisitorHelper.MethodInfo}) and
      *       emitted <em>without</em> the {@code ACC_SYNCHRONIZED} flag under the name {@code
-     *       name$unsynchronized}, wrapped in a {@link JmcRecordMethodVisitor} to capture its parameters
+     *       name$unsynchronized} and marked synthetic, so that a test engine does not take the copy
+     *       for a test, wrapped in a {@link JmcRecordMethodVisitor} to capture its parameters
      *       and annotations; the public lock/unlock wrapper is generated later in {@link #visitEnd}.
      *   <li>If the class has synchronized blocks, the method body is additionally wrapped in a {@link
      *       JmcSyncBlockMethodVisitor} to rewrite {@code MONITORENTER}/{@code MONITOREXIT}, with an
@@ -95,7 +96,7 @@ public class JmcSyncMethodVisitor extends ClassVisitor {
             mv =
                     new JmcRecordMethodVisitor(
                             super.visitMethod(
-                                    access & ~Opcodes.ACC_SYNCHRONIZED,
+                                    access & ~Opcodes.ACC_SYNCHRONIZED | Opcodes.ACC_SYNTHETIC,
                                     methodInfo.getUnsyncName(),
                                     desc,
                                     signature,

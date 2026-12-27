@@ -1,5 +1,7 @@
 package org.mpi_sws.jmc.integrations.junit5.descriptors;
 
+import org.mpi_sws.jmc.annotations.JmcCheck;
+import org.mpi_sws.jmc.annotations.JmcCheckConfiguration;
 import org.mpi_sws.jmc.annotations.strategies.JmcMeasureGraphCoverage;
 import org.mpi_sws.jmc.annotations.strategies.JmcTrustStrategy;
 import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
@@ -10,15 +12,44 @@ import org.mpi_sws.jmc.strategies.trust.MeasureGraphCoverageStrategyConfig;
 import org.mpi_sws.jmc.strategies.trust.TrustStrategy;
 
 import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 import java.time.Duration;
 
 /**
  * Utility class for handling JMC descriptor configurations.
  *
  * <p>This class provides methods to check and update JMC checker configurations based on
- * annotations present on classes or methods.
+ * annotations present on classes or methods, and decides which methods are tests.
  */
 public class JmcDescriptorUtil {
+
+    /**
+     * Decides whether a method is a JMC test of a class.
+     *
+     * <p>A method with its own {@link JmcCheck} or {@link JmcCheckConfiguration} always is, also if
+     * it cannot run: {@link JmcMethodTestDescriptor#execute()} then reports why. If the class has
+     * {@link JmcCheckConfiguration}, every other method that can be a test is one too: it is not
+     * private and not static, has no parameters and returns {@code void}. Synthetic methods, which
+     * include bridge methods, are never tests; the compiler copies annotations to bridge methods.
+     *
+     * @param testClass the class that is searched for tests; the method can be an inherited one
+     * @param method    the method
+     * @return {@code true} if the method is a test
+     */
+    public static boolean isTestMethod(Class<?> testClass, Method method) {
+        if (method.isSynthetic()) {
+            return false;
+        }
+        if (method.isAnnotationPresent(JmcCheckConfiguration.class)
+                || method.isAnnotationPresent(JmcCheck.class)) {
+            return true;
+        }
+        return testClass.isAnnotationPresent(JmcCheckConfiguration.class)
+                && !Modifier.isPrivate(method.getModifiers())
+                && !Modifier.isStatic(method.getModifiers())
+                && method.getParameterCount() == 0
+                && method.getReturnType() == void.class;
+    }
 
     /**
      * Checks the provided class and method for JMC trust strategy annotations and updates the JMC
