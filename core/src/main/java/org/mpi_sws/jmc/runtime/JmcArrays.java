@@ -82,19 +82,39 @@ public final class JmcArrays {
         return (Byte) read(array, index, value, "B");
     }
 
+    /** An element that holds the value of a read for a moment, and what it held before. */
+    private record Displaced(Object[] array, int index, Object value) {}
+
+    private static final ThreadLocal<Displaced> DISPLACED = new ThreadLocal<>();
+
     /**
-     * Precedes {@code aaload}: reports the read and stores the value the strategy supplies for
-     * it in the element, so that the instruction, which follows this call, loads it. The
-     * supplied value is one that was written to this element, so the store cannot fail.
+     * Precedes {@code aaload}: reports the read and leaves the value of the read in the element, so
+     * that the instruction, which follows this call, loads it. That is the value the strategy
+     * supplies or, if it supplies none, the one before the event: the element can have changed since,
+     * because other tasks run before this call returns. {@link #restoreRef} then has to put back
+     * what the element holds now. No other task runs in between.
+     *
+     * <p>The value was in this element before, so the store cannot fail.
      *
      * @param array the array
      * @param index the index
      */
     public static void readRef(Object[] array, int index) {
         Object value = array[index];
-        Object supplied = read(array, index, value, "Ljava/lang/Object;");
-        if (supplied != value) {
-            array[index] = supplied;
+        Object read = read(array, index, value, "Ljava/lang/Object;");
+        Object now = array[index];
+        if (read != now) {
+            DISPLACED.set(new Displaced(array, index, now));
+            array[index] = read;
+        }
+    }
+
+    /** Follows {@code aaload}: gives the element back what {@link #readRef} has displaced. */
+    public static void restoreRef() {
+        Displaced displaced = DISPLACED.get();
+        if (displaced != null) {
+            DISPLACED.remove();
+            displaced.array()[displaced.index()] = displaced.value();
         }
     }
 
