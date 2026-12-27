@@ -308,9 +308,9 @@ public class JmcRuntime {
     }
 
     /**
-     * What ended the body of a task other than main and fails the check: an {@link Error} that
-     * the program did not catch, an operation that the strategy refused, or an error of the
-     * strategy while it handled an event of the task.
+     * What ended the body of a task other than main, or a direct call of a run method, and
+     * fails the check: an {@link Error} that the program did not catch, an operation that the
+     * strategy refused, or an error of the strategy while it handled an event of the task.
      *
      * @param taskId the task whose body threw
      * @param error what it threw; for a refused operation the {@link

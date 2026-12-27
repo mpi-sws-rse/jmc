@@ -190,6 +190,12 @@ public class MeasureGraphCoverageStrategy implements SchedulingStrategy {
         return this.schedulingStrategy.needsOrderOfPoolTasks();
     }
 
+    /** {@inheritDoc} */
+    @Override
+    public boolean runsTasksAfterMain() {
+        return this.schedulingStrategy.runsTasksAfterMain();
+    }
+
     /**
      * At the end of an iteration, hashes the reconstructed execution and coverage graphs to update
      * the distinct-graph counters (optionally dumping new graphs when debugging).

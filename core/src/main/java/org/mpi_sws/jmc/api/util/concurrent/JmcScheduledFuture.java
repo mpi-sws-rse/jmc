@@ -251,6 +251,12 @@ public class JmcScheduledFuture<T> implements RunnableScheduledFuture<T> {
             waitedBy.add(JmcRuntime.currentTask());
         }
         while (removed && !future.isDone()) {
+            if (JmcRuntime.isToldToStop()) {
+                // Neither the count nor the yield would end the loop.
+                JmcRuntime.rethrowIfCutShort();
+            }
+            // No event: counted, or the bound on the events would not end a wait for ever.
+            JmcRuntime.countStep();
             JmcRuntime.yield();
         }
     }

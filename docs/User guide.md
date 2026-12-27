@@ -80,7 +80,24 @@ has no execution in which the time runs out, and would miss what the program doe
 pool never times out: after a shutdown it waits until all tasks have ended and returns `true`; without a shutdown it
 returns `false` at once. A failure that needs the time to run out after the shutdown, while tasks still run, is not
 found. If the tasks can never end because of a deadlock, the check ends with "not supported": under `trust` and the
-estimators built on it for a deadlock on locks, under `random`, `pct` and `fair-pct` for every deadlock that they find. `invokeAll` and `invokeAny` ignore their time limit.
+estimators built on it for a deadlock on locks, under `random`, `pct` and `fair-pct` for every deadlock
+that they find. The same holds for a deadlock after a call that can end a wait in Java but not in JMC, wherever it was in
+the execution: `Future.cancel`, `shutdownNow`, `invokeAll`, `invokeAny`, a periodic task, or an interrupt of main or of
+a pool's thread. The failure of a thread or task that came before is reported instead. `invokeAll` and `invokeAny` ignore their time limit.
+
+## Threads that main does not join
+
+With the strategy `trust` and the estimators built on it, the other threads run on after main has ended, as in Java, and
+the execution ends when none can go on.
+
+- A thread that never ends keeps the execution going until it has more events than `maxEvents`; the
+  check is then reported as incomplete. This holds for daemon threads too, which Java stops when the
+  other threads have ended. Let the program end such threads, or join them.
+- Threads or pool tasks that wait for each other at a join or `get()` after the end of main are not reported: the
+  execution counts as completed. While main itself waits, such a deadlock without a lock hangs the check.
+
+The strategies `random` and `pct` end an execution with main. What the other threads would do after
+that, a failure included, is not seen: let main join its threads.
 
 ## Visualizing the execution graphs
 
