@@ -14,9 +14,10 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException;
 
 /**
- * The waits and the threads of the Scala library that JMC sees only if the agent instruments the
- * library. They are refused by name if it does not, and left alone if it does. The strategy does not
- * matter: the refusal comes before any event. The classes are those of {@link ScalaClassFiles}.
+ * The waits of the Scala library that JMC sees only if the agent instruments the library. They are
+ * refused by name if it does not, and left alone if it does. The threads of {@code scala.sys.process}
+ * are always refused. The strategy does not matter: the refusal comes before any event. The classes
+ * are those of {@link ScalaClassFiles}.
  */
 class ScalaWaitRefusalTest {
 
@@ -68,10 +69,15 @@ class ScalaWaitRefusalTest {
         }
     }
 
-    private static void processes(ScalaClassFiles library, Expectation expected) throws Exception {
+    /** The threads of a process are refused with every setting. */
+    private static void processes(ScalaClassFiles library) throws Exception {
         for (String name :
                 new String[] {ScalaClassFiles.SPAWNED_THREAD, ScalaClassFiles.PIPE_THREAD}) {
-            expected.of("scala.sys.process", List.of(() -> library.makeWithArguments(name)));
+            Callable<?> make = () -> library.makeWithArguments(name);
+            refused("the threads of scala.sys.process", List.of(make));
+            assertEquals(
+                    "not supported: the threads of scala.sys.process",
+                    ScalaClassFiles.thrownInACheck(make).getMessage());
         }
     }
 
@@ -98,7 +104,7 @@ class ScalaWaitRefusalTest {
     void refusedIfTheLibraryIsNotInstrumented(String options) throws Exception {
         ScalaClassFiles library = new ScalaClassFiles(options);
         waits(library, ScalaWaitRefusalTest::refused);
-        processes(library, ScalaWaitRefusalTest::refused);
+        processes(library);
         othersAreNotRefused(library);
     }
 
@@ -113,22 +119,22 @@ class ScalaWaitRefusalTest {
     void notRefusedIfTheLibraryIsInstrumented(String options) throws Exception {
         ScalaClassFiles library = new ScalaClassFiles(options);
         waits(library, ScalaWaitRefusalTest::notRefused);
-        processes(library, ScalaWaitRefusalTest::notRefused);
+        processes(library);
         othersAreNotRefused(library);
     }
 
-    /** What counts is whether the class with the wait or the thread is instrumented. */
+    /** What counts is whether the class with the wait is instrumented. */
     @Test
     void aPartOfTheLibrary() throws Exception {
         ScalaClassFiles concurrentOnly =
                 new ScalaClassFiles("instrumentingPackages=scala.concurrent,scalaLibrary=false");
         waits(concurrentOnly, ScalaWaitRefusalTest::notRefused);
-        processes(concurrentOnly, ScalaWaitRefusalTest::refused);
+        processes(concurrentOnly);
 
         ScalaClassFiles withoutConcurrent =
                 new ScalaClassFiles(
                         "instrumentingPackages=com.example,excludedPackages=scala.concurrent.");
         waits(withoutConcurrent, ScalaWaitRefusalTest::refused);
-        processes(withoutConcurrent, ScalaWaitRefusalTest::notRefused);
+        processes(withoutConcurrent);
     }
 }

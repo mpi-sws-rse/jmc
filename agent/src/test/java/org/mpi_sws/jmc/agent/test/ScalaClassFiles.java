@@ -97,11 +97,17 @@ public final class ScalaClassFiles extends ClassLoader {
 
     static final String REFERENCE_QUEUE = "scala/ref/ReferenceQueue";
 
+    /** The object that makes the global pool. */
+    static final String POOLS_OBJECT = "scala/concurrent/impl/ExecutionContextImpl$";
+
     /** The thread that the factory of the global pool makes. */
     static final String POOL_THREAD = FACTORY + "$$anon$2";
 
-    /** The class of a process that waits for a thread. */
-    static final String JOINING_PROCESS = "scala/sys/process/ProcessImpl$SimpleProcess";
+    /** The class that starts a process of the operating system. */
+    static final String STARTING_PROCESS = "scala/sys/process/ProcessBuilderImpl$Simple";
+
+    /** The class that waits for a process of the operating system, and for the threads that read from it. */
+    static final String SIMPLE_PROCESS = "scala/sys/process/ProcessImpl$SimpleProcess";
 
     /** The classes of processes that take from a queue which a thread fills. */
     static final List<String> TAKING_PROCESSES =
@@ -134,6 +140,18 @@ public final class ScalaClassFiles extends ClassLoader {
     private static final String RESULT = "(L" + AWAITABLE + ";L" + DURATION + ";)L" + OBJECT + ";";
     private static final String READY =
             "(L" + AWAITABLE + ";L" + DURATION + ";)L" + AWAITABLE + ";";
+
+    /** Makes the object of a lambda or of a method reference. */
+    private static final Handle LAMBDAS =
+            new Handle(
+                    Opcodes.H_INVOKESTATIC,
+                    "java/lang/invoke/LambdaMetafactory",
+                    "metafactory",
+                    "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;"
+                            + "Ljava/lang/invoke/MethodType;Ljava/lang/invoke/MethodType;"
+                            + "Ljava/lang/invoke/MethodHandle;Ljava/lang/invoke/MethodType;)"
+                            + "Ljava/lang/invoke/CallSite;",
+                    false);
 
     private static final int STATIC = Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC;
 
@@ -249,7 +267,7 @@ public final class ScalaClassFiles extends ClassLoader {
         javaFutures(files);
         waits(files);
         processes(files);
-        waitsOfProcesses(files);
+        callsOfProcesses(files);
         files.put(CALLER, caller());
         return files;
     }
@@ -298,6 +316,7 @@ public final class ScalaClassFiles extends ClassLoader {
                 OBJECT,
                 "()V");
         files.put(FACTORY, end(factory));
+        files.put(POOLS_OBJECT, handlers());
 
         ClassWriter pool = type(POOL, FORK_JOIN_POOL, CONTEXT_EXECUTOR);
         constructor(pool, "()V", FORK_JOIN_POOL, "(I)V");
@@ -307,6 +326,44 @@ public final class ScalaClassFiles extends ClassLoader {
         constructor(own, "()V", FORK_JOIN_POOL, "(I)V");
         method(own, Opcodes.ACC_PUBLIC, "execute", "(Ljava/lang/Runnable;)V");
         files.put(POOL_WITH_EXECUTE, end(own));
+    }
+
+    /**
+     * The method {@code handler} makes the handler for a task of the pool that throws: a lambda with a
+     * Thread as parameter, which gives the exception to a reporter.
+     */
+    private static byte[] handlers() {
+        String parameters = "Ljava/lang/Thread;Ljava/lang/Throwable;)V";
+        String reporter = "java/util/function/Consumer";
+        String handler = "Ljava/lang/Thread$UncaughtExceptionHandler;";
+        ClassWriter w = type(POOLS_OBJECT, OBJECT);
+        constructor(w, "()V", OBJECT, "()V");
+        MethodVisitor make = begin(w, "handler", "(L" + reporter + ";)" + handler);
+        make.visitVarInsn(Opcodes.ALOAD, 1);
+        Type type = Type.getMethodType("(" + parameters);
+        make.visitInvokeDynamicInsn(
+                "uncaughtException",
+                "(L" + reporter + ";)" + handler,
+                LAMBDAS,
+                type,
+                new Handle(
+                        Opcodes.H_INVOKESTATIC,
+                        POOLS_OBJECT,
+                        "report",
+                        "(L" + reporter + ";" + parameters,
+                        false),
+                type);
+        finish(make, Opcodes.ARETURN);
+
+        MethodVisitor report =
+                w.visitMethod(STATIC, "report", "(L" + reporter + ";" + parameters, null, null);
+        report.visitCode();
+        report.visitVarInsn(Opcodes.ALOAD, 0);
+        report.visitVarInsn(Opcodes.ALOAD, 2);
+        report.visitMethodInsn(
+                Opcodes.INVOKEINTERFACE, reporter, "accept", "(L" + OBJECT + ";)V", true);
+        finish(report, Opcodes.RETURN);
+        return end(w);
     }
 
     /** The factory passes a new thread to a method that takes and returns a Thread. */
@@ -514,33 +571,40 @@ public final class ScalaClassFiles extends ClassLoader {
         files.put(NEVER, end(never));
     }
 
-    /** The calls that wait for a thread of a process return at once here, each in a method {@code waits}. */
-    private static void waitsOfProcesses(Map<String, byte[]> files) {
-        ClassWriter joining = type(JOINING_PROCESS, OBJECT);
-        constructor(joining, "()V", OBJECT, "()V");
-        MethodVisitor join = begin(joining, "waits", "()L" + OBJECT + ";");
-        make(join, "java/lang/Thread");
-        call(join, Opcodes.INVOKEVIRTUAL, "java/lang/Thread", "join", "()V");
-        endWithNull(join);
-        files.put(JOINING_PROCESS, end(joining));
+    /** Each class has a method with the name of each call that is refused; it makes the call on its argument. */
+    private static void callsOfProcesses(Map<String, byte[]> files) {
+        ClassWriter starting = type(STARTING_PROCESS, OBJECT);
+        constructor(starting, "()V", OBJECT, "()V");
+        calling(starting, "java/lang/ProcessBuilder", "start", "()Ljava/lang/Process;");
+        files.put(STARTING_PROCESS, end(starting));
 
-        String queue = "java/util/concurrent/LinkedBlockingQueue";
+        ClassWriter simple = type(SIMPLE_PROCESS, OBJECT);
+        constructor(simple, "()V", OBJECT, "()V");
+        calling(simple, "java/lang/Process", "waitFor", "()I");
+        calling(simple, "java/lang/Thread", "join", "()V");
+        files.put(SIMPLE_PROCESS, end(simple));
+
         for (String name : TAKING_PROCESSES) {
-            ClassWriter taking = type(name, OBJECT);
-            constructor(taking, "()V", OBJECT, "()V");
-            MethodVisitor take = begin(taking, "waits", "()L" + OBJECT + ";");
-            make(take, queue);
-            take.visitVarInsn(Opcodes.ASTORE, 1);
-            take.visitVarInsn(Opcodes.ALOAD, 1);
-            take.visitLdcInsn("an element");
-            call(take, Opcodes.INVOKEVIRTUAL, queue, "add", "(L" + OBJECT + ";)Z");
-            take.visitInsn(Opcodes.POP);
-            take.visitVarInsn(Opcodes.ALOAD, 1);
-            call(take, Opcodes.INVOKEVIRTUAL, queue, "take", "()L" + OBJECT + ";");
-            take.visitInsn(Opcodes.POP);
-            endWithNull(take);
-            files.put(name, end(taking));
+            ClassWriter w = type(name, OBJECT);
+            constructor(w, "()V", OBJECT, "()V");
+            calling(
+                    w,
+                    "java/util/concurrent/LinkedBlockingQueue",
+                    "take",
+                    "()L" + OBJECT + ";");
+            files.put(name, end(w));
         }
+    }
+
+    private static void calling(ClassWriter w, String owner, String name, String descriptor) {
+        MethodVisitor mv = begin(w, name, "(L" + OBJECT + ";)L" + OBJECT + ";");
+        mv.visitVarInsn(Opcodes.ALOAD, 1);
+        mv.visitTypeInsn(Opcodes.CHECKCAST, owner);
+        call(mv, Opcodes.INVOKEVIRTUAL, owner, name, descriptor);
+        if (!descriptor.endsWith(")V")) {
+            mv.visitInsn(Opcodes.POP);
+        }
+        endWithNull(mv);
     }
 
     private static MethodVisitor begin(ClassWriter w, String name, String descriptor) {
@@ -611,15 +675,7 @@ public final class ScalaClassFiles extends ClassLoader {
             reference.visitInvokeDynamicInsn(
                     "apply",
                     "()Ljava/util/function/BiFunction;",
-                    new Handle(
-                            Opcodes.H_INVOKESTATIC,
-                            "java/lang/invoke/LambdaMetafactory",
-                            "metafactory",
-                            "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;"
-                                    + "Ljava/lang/invoke/MethodType;Ljava/lang/invoke/MethodType;"
-                                    + "Ljava/lang/invoke/MethodHandle;Ljava/lang/invoke/MethodType;)"
-                                    + "Ljava/lang/invoke/CallSite;",
-                            false),
+                    LAMBDAS,
                     Type.getType("(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;"),
                     new Handle(Opcodes.H_INVOKESTATIC, AWAIT, name, descriptor, false),
                     Type.getType(descriptor));

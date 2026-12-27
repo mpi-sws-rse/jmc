@@ -3,6 +3,7 @@ package org.mpi_sws.jmc.agent.test;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.lang.reflect.Constructor;
@@ -11,6 +12,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
@@ -18,6 +20,7 @@ import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.ForkJoinTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 import java.util.stream.Stream;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -124,6 +127,40 @@ class ScalaRefusalTest {
         try {
             Callable<String> task = () -> Thread.currentThread().getName();
             assertEquals("wired", pool.submit(task).get(30, TimeUnit.SECONDS));
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    /** The pool gives the thread and the exception to the handler, which takes the thread as a Thread. */
+    @ParameterizedTest
+    @MethodSource("settings")
+    void taskThatThrowsOutsideACheck(String options) throws Exception {
+        ScalaClassFiles library = new ScalaClassFiles(options);
+        Object pools = library.make(ScalaClassFiles.POOLS_OBJECT);
+        CompletableFuture<Object> reported = new CompletableFuture<>();
+        Consumer<Object> reporter = reported::complete;
+        Thread.UncaughtExceptionHandler handler =
+                (Thread.UncaughtExceptionHandler)
+                        pools.getClass()
+                                .getMethod("handler", Consumer.class)
+                                .invoke(pools, reporter);
+        Constructor<?> factory = library.type(ScalaClassFiles.FACTORY).getConstructors()[0];
+        ForkJoinPool pool =
+                new ForkJoinPool(
+                        1,
+                        (ForkJoinPool.ForkJoinWorkerThreadFactory)
+                                factory.newInstance(true, 1, "pool", handler),
+                        handler,
+                        false);
+        try {
+            RuntimeException boom = new RuntimeException("boom");
+            Runnable task =
+                    () -> {
+                        throw boom;
+                    };
+            pool.execute(task);
+            assertSame(boom, reported.get(10, TimeUnit.SECONDS));
         } finally {
             pool.shutdownNow();
         }

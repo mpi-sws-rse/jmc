@@ -3,10 +3,16 @@ package org.mpi_sws.jmc.agent.test;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.lang.reflect.InvocationTargetException;
 import java.util.List;
 import java.util.concurrent.Callable;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.locks.LockSupport;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -16,17 +22,27 @@ import org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException;
 /**
  * The places in the Scala library where a thread waits. A program can reach them without {@code Await},
  * for example with {@code ready} of a future and null for the permit, or with a process made before
- * the check. They are refused by name if the class that waits is not instrumented. The strategy does
- * not matter: the refusal comes before any event. The classes are those of {@link ScalaClassFiles}.
+ * the check. The waits of a future are refused by name if the class that waits is not instrumented,
+ * those of a process always. The strategy does not matter: the refusal comes before any event. The
+ * classes are those of {@link ScalaClassFiles}.
  */
 class ScalaDirectWaitTest {
 
-    private static final String OUTSIDE = " when the Scala library is not instrumented";
-    private static final String FUTURE =
-            "not supported: a wait for a scala.concurrent.Future" + OUTSIDE;
+    private static final String FUTURE = "not supported: a wait for a scala.concurrent.Future when ";
     private static final String NEVER =
-            "not supported: a wait for scala.concurrent.Future.never" + OUTSIDE;
-    private static final String PROCESS = "not supported: a wait in scala.sys.process" + OUTSIDE;
+            "not supported: a wait for scala.concurrent.Future.never when ";
+    private static final String PROCESS = "not supported: a wait in scala.sys.process";
+
+    /** What is not instrumented, as the message names it. */
+    private static final String LIBRARY = "the Scala library";
+
+    /** The message names the wait, and what is not instrumented. */
+    private static void names(String wait, String missing, String message) {
+        assertTrue(message.startsWith(wait), message);
+        assertTrue(message.endsWith(" is not instrumented"), message);
+        assertTrue(message.substring(wait.length()).contains(missing), message);
+        assertEquals(missing.equals(LIBRARY), message.contains(LIBRARY), message);
+    }
 
     /** The message of the refusal; the code after the wait must not run. */
     private static String refusal(String place, Callable<?> call) {
@@ -55,13 +71,14 @@ class ScalaDirectWaitTest {
         assertEquals(before + reached, ScalaClassFiles.count(), place + " outside a check");
     }
 
-    private static void futureRefused(ScalaClassFiles library) throws Exception {
+    private static void futureRefused(ScalaClassFiles library, String missing)
+            throws Exception {
         Callable<?> latch = () -> library.make(ScalaClassFiles.LATCH);
-        assertEquals(FUTURE, refusal("the latch", latch));
+        names(FUTURE, missing, refusal("the latch", latch));
         outsideACheck("the latch", latch, 1);
         for (String name : new String[] {"ready", "result"}) {
             Callable<?> call = call(library, ScalaClassFiles.PROMISE, name);
-            assertEquals(FUTURE, refusal(name, call));
+            names(FUTURE, missing, refusal(name, call));
             // The latch and the method.
             outsideACheck(name, call, 2);
         }
@@ -78,10 +95,11 @@ class ScalaDirectWaitTest {
     }
 
     /** One of the methods parks without a limit, the other one with a limit. */
-    private static void neverRefused(ScalaClassFiles library) throws Exception {
+    private static void neverRefused(ScalaClassFiles library, String missing)
+            throws Exception {
         for (String name : new String[] {"ready", "result"}) {
             Callable<?> call = call(library, ScalaClassFiles.NEVER, name);
-            assertEquals(NEVER, refusal(name, call));
+            names(NEVER, missing, refusal(name, call));
             outsideACheck(name, call, 1);
         }
     }
@@ -106,8 +124,8 @@ class ScalaDirectWaitTest {
             })
     void futuresIfTheLibraryIsNotInstrumented(String options) throws Exception {
         ScalaClassFiles library = new ScalaClassFiles(options);
-        futureRefused(library);
-        neverRefused(library);
+        futureRefused(library, LIBRARY);
+        neverRefused(library, LIBRARY);
     }
 
     /** The future that never ends is not in the package {@code scala.concurrent.impl}. */
@@ -120,7 +138,7 @@ class ScalaDirectWaitTest {
             })
     void futuresIfOnlyTheLatchIsNotInstrumented(String options) throws Exception {
         ScalaClassFiles library = new ScalaClassFiles(options);
-        futureRefused(library);
+        futureRefused(library, "scala.concurrent.impl.CompletionLatch");
         neverRefusedAsInAProgram(library);
     }
 
@@ -130,7 +148,7 @@ class ScalaDirectWaitTest {
                 new ScalaClassFiles(
                         "instrumentingPackages=com.example,"
                                 + "excludedPackages=scala.concurrent.Future$never$");
-        neverRefused(library);
+        neverRefused(library, "never");
         futureNotRefused(library);
     }
 
@@ -147,39 +165,111 @@ class ScalaDirectWaitTest {
         neverRefusedAsInAProgram(library);
     }
 
+    /** Calls the method that makes the call with this name on the thing. */
+    private static Object use(Object process, String call, Object thing) throws Exception {
+        return process.getClass().getMethod(call, Object.class).invoke(process, thing);
+    }
+
+    /** With null the call itself would throw, so a refusal shows that it was not reached. */
+    private static void refusedBefore(String message, Object process, String call) {
+        String place = process.getClass().getName() + ", " + call;
+        assertEquals(message, refusal(place, () -> use(process, call, null)));
+    }
+
+    /** With every setting. */
     @ParameterizedTest
     @ValueSource(
             strings = {
+                "instrumentingPackages=com.example",
+                "instrumentingPackages=com.example,scalaLibrary=true",
+                "scalaLibrary=true",
+                "instrumentingPackages=com.example,scalaLibrary=false",
+                "scalaLibrary=false",
+                "instrumentingPackages=com.example,excludedPackages=scala",
+                "instrumentingPackages=com.example,excludedPackages=scala.sys.",
+                "instrumentingPackages=com.example,excludedPackages=scala.concurrent."
+            })
+    void processes(String options) throws Exception {
+        ScalaClassFiles library = new ScalaClassFiles(options);
+        Object simple = library.make(ScalaClassFiles.SIMPLE_PROCESS);
+        refusedBefore(PROCESS, simple, "waitFor");
+        refusedBefore(PROCESS, simple, "join");
+        outsideACheck("waitFor", () -> use(simple, "waitFor", new EndedProcess()), 1);
+        for (String type : ScalaClassFiles.TAKING_PROCESSES) {
+            Object taking = library.make(type);
+            refusedBefore(PROCESS, taking, "take");
+            LinkedBlockingQueue<String> queue = new LinkedBlockingQueue<>(List.of("an element"));
+            outsideACheck(type, () -> use(taking, "take", queue), 1);
+            assertEquals(0, queue.size(), type);
+        }
+    }
+
+    /** With every setting; else the process would be there after the check. */
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "instrumentingPackages=com.example",
+                "instrumentingPackages=com.example,scalaLibrary=true",
+                "scalaLibrary=true",
                 "instrumentingPackages=com.example,scalaLibrary=false",
                 "scalaLibrary=false",
                 "instrumentingPackages=com.example,excludedPackages=scala",
                 "instrumentingPackages=com.example,excludedPackages=scala.sys."
             })
-    void processesIfTheLibraryIsNotInstrumented(String options) throws Exception {
-        ScalaClassFiles library = new ScalaClassFiles(options);
-        Callable<?> join = call(library, ScalaClassFiles.JOINING_PROCESS, "waits");
-        assertEquals(PROCESS, refusal(ScalaClassFiles.JOINING_PROCESS, join));
-        outsideACheck(ScalaClassFiles.JOINING_PROCESS, join, 1);
-        for (String type : ScalaClassFiles.TAKING_PROCESSES) {
-            Callable<?> take = call(library, type, "waits");
-            assertEquals(PROCESS, refusal(type, take));
-            outsideACheck(type, take, 1);
-        }
+    void startOfAProcess(String options) throws Exception {
+        Object starting =
+                new ScalaClassFiles(options).make(ScalaClassFiles.STARTING_PROCESS);
+        refusedBefore("not supported: the threads of scala.sys.process", starting, "start");
+
+        // Outside a check the call is reached; there is no such command.
+        ProcessBuilder builder = new ProcessBuilder("jmc-test-no-such-command");
+        InvocationTargetException e =
+                assertThrows(
+                        InvocationTargetException.class, () -> use(starting, "start", builder));
+        assertEquals(IOException.class, e.getCause().getClass());
     }
 
-    /** The queue is refused as in a program then, not the process. */
+    /** An instrumented class cannot use the thread that this test makes. */
     @ParameterizedTest
     @ValueSource(
             strings = {
-                "instrumentingPackages=com.example",
-                "instrumentingPackages=com.example,excludedPackages=scala.concurrent."
+                "instrumentingPackages=com.example,scalaLibrary=false",
+                "instrumentingPackages=com.example,excludedPackages=scala"
             })
-    void processesIfTheLibraryIsInstrumented(String options) throws Exception {
-        ScalaClassFiles library = new ScalaClassFiles(options);
-        for (String type : ScalaClassFiles.TAKING_PROCESSES) {
-            String message = refusal(type, call(library, type, "waits"));
-            assertTrue(message.startsWith("not supported: "), message);
-            assertTrue(message.contains("java.util.concurrent.LinkedBlockingQueue"), message);
+    void processThatJoinsOutsideACheck(String options) throws Exception {
+        Object simple = new ScalaClassFiles(options).make(ScalaClassFiles.SIMPLE_PROCESS);
+        // A thread that was not started is not waited for.
+        outsideACheck("SimpleProcess", () -> use(simple, "join", new Thread(() -> {})), 1);
+    }
+
+    /** A process that has ended; there is none of the operating system. */
+    private static final class EndedProcess extends Process {
+        @Override
+        public OutputStream getOutputStream() {
+            return OutputStream.nullOutputStream();
         }
+
+        @Override
+        public InputStream getInputStream() {
+            return InputStream.nullInputStream();
+        }
+
+        @Override
+        public InputStream getErrorStream() {
+            return InputStream.nullInputStream();
+        }
+
+        @Override
+        public int waitFor() {
+            return 0;
+        }
+
+        @Override
+        public int exitValue() {
+            return 0;
+        }
+
+        @Override
+        public void destroy() {}
     }
 }

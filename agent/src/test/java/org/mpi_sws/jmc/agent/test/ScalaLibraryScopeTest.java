@@ -38,8 +38,10 @@ class ScalaLibraryScopeTest {
                 "instrumentingPackages=com.example,excludedPackages=scala.collection | scala/Option",
                 "scalaLibrary=true | scala/Option",
                 "instrumentingPackages=com.example | scala/concurrent/BlockContext",
+                "instrumentingPackages=com.example | scala/concurrent/BlockContext$DefaultBlockContext$",
                 "instrumentingPackages=com.example | scala/concurrent/impl/ExecutionContextImpl",
-                "instrumentingPackages=com.example | scala/concurrent/impl/ExecutionContextImpl$",
+                "instrumentingPackages=com.example | scala/concurrent/impl/ExecutionContextImpl$$anon$3",
+                "instrumentingPackages=com.example | scala/concurrent/impl/ExecutionContextImpl$$anon$4",
                 "instrumentingPackages=scala.concurrent.mytest,scalaLibrary=false | scala/concurrent/mytest/Main",
                 "instrumentingPackages=scala.concurrent.mytest.,scalaLibrary=false | scala/concurrent/mytest/Main",
                 "instrumentingPackages=com.example;scala.concurrent.mytest,scalaLibrary=false | com/example/Main",
@@ -70,6 +72,7 @@ class ScalaLibraryScopeTest {
                     ScalaClassFiles.FACTORY,
                     ScalaClassFiles.FACTORY + "$$anon$1",
                     ScalaClassFiles.POOL_THREAD,
+                    ScalaClassFiles.POOLS_OBJECT,
                     "scala/concurrent/BlockContext$"
                 }) {
             byte[] file = ScalaClassFiles.plainClass(name);
