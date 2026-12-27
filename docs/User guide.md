@@ -55,6 +55,20 @@ before JMC's runtime starts and fails with `ExceptionInInitializerError`. Run it
 `./gradlew test --tests com.example.CounterTest`. JMC's own integration tests are examples:
 `integration-test/src/test/java/org/mpi_sws/jmc/test/CounterTest.java`.
 
+## Threads that main does not join
+
+With the strategy `trust` the other threads run on after main has ended, as in Java, and the execution
+ends when none can go on.
+
+- A thread that never ends keeps the execution going until it has more events than `maxEvents`; the
+  check is then reported as incomplete. This holds for daemon threads too, which Java stops when the
+  other threads have ended. Let the program end such threads, or join them.
+- Threads that wait for each other at a join after the end of main are not reported: the execution
+  counts as completed.
+
+The strategies `random` and `pct` end an execution with main. What the other threads would do after
+that, a failure included, is not seen: let main join its threads.
+
 ## Visualizing the execution graphs
 
 With the `trust` strategy and `debug = true`, JMC records the execution graphs in the report directory
