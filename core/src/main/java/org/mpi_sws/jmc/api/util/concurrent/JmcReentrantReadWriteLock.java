@@ -1,0 +1,390 @@
+package org.mpi_sws.jmc.api.util.concurrent;
+
+import org.mpi_sws.jmc.runtime.HaltCheckerException;
+import org.mpi_sws.jmc.runtime.JmcRuntime;
+
+import java.io.IOException;
+import java.io.ObjectOutputStream;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.Condition;
+import java.util.concurrent.locks.ReentrantReadWriteLock;
+
+/**
+ * Replacement of {@link ReentrantReadWriteLock} whose lock operations are visible to the strategy.
+ *
+ * <p>Every thread has a lock of its own here, its slot. A reader locks its slot; a writer locks the
+ * gate, which orders the writers, and then all slots. Two readers therefore have no operation in
+ * common and are independent for a strategy, while a reader and a writer always have the reader's
+ * slot in common.
+ *
+ * <p>The first {@value #FIXED} tasks of an execution have their slots from the start. A later task
+ * gets its slot when it first locks for reading, while it holds the gate, so that no writer misses
+ * the slot. The first read locks of such tasks are ordered with each other: a strategy may explore
+ * several executions that differ only in this order, but it misses none.
+ *
+ * <p>A lock is reentrant, and a writer may lock for reading and then release the write lock. A
+ * thread that asks for the write lock while it holds only the read lock would wait for itself
+ * forever; this ends the check with an error.
+ *
+ * <p>The class extends the JDK's class, so only instance creations have to be rewritten; the lock
+ * inherited from the superclass is never locked. Attempts without waiting, interruptible locking,
+ * conditions, serialization and the queries about other threads are not supported and throw an
+ * error. The final queries about the queue cannot be overridden and see an empty queue.
+ *
+ * <p>A fair lock is treated as a lock that is not fair. In both, a reader can have to wait because a
+ * writer is waiting. That is not always modelled, so a deadlock that needs it can be missed.
+ */
+public class JmcReentrantReadWriteLock extends ReentrantReadWriteLock {
+
+    /** The number of tasks whose slots exist from the start. */
+    static final int FIXED = 8;
+
+    /** What one thread holds. Only that thread uses it. */
+    private static final class Hold {
+        /** The thread's slot, or null as long as it has none. */
+        private JmcReentrantLock slot;
+
+        private int reads;
+        private int writes;
+
+        /** A lock operation was cut off because the execution ended; the thread's unlocks do nothing. */
+        private boolean cutOff;
+    }
+
+    /** Orders the writers, and protects {@link #slots}. */
+    private final transient JmcReentrantLock gate = new JmcReentrantLock();
+
+    /** All slots. Changed and iterated only by the holder of the gate, except for the fixed part. */
+    private final transient List<JmcReentrantLock> slots = new ArrayList<>();
+
+    private final transient Map<Thread, Hold> holds = new ConcurrentHashMap<>();
+
+    private final transient ReadLock reader;
+    private final transient WriteLock writer;
+
+    /** Creates a lock that is not fair. */
+    public JmcReentrantReadWriteLock() {
+        this(false);
+    }
+
+    /**
+     * Creates a lock.
+     *
+     * @param fair the answer of {@link #isFair()}; it has no other effect
+     */
+    public JmcReentrantReadWriteLock(boolean fair) {
+        super(fair);
+        for (int i = 0; i < FIXED; i++) {
+            slots.add(new JmcReentrantLock());
+        }
+        reader = new ReadLock(this);
+        writer = new WriteLock(this);
+    }
+
+    private Hold hold() {
+        return holds.computeIfAbsent(
+                Thread.currentThread(),
+                thread -> {
+                    Hold hold = new Hold();
+                    long task = JmcRuntime.currentTask();
+                    if (task >= 1 && task <= FIXED) {
+                        hold.slot = slots.get((int) task - 1);
+                    }
+                    return hold;
+                });
+    }
+
+    /** Gives the calling thread a slot. The caller holds the gate. */
+    private void addSlot(Hold hold) {
+        hold.slot = new JmcReentrantLock();
+        slots.add(hold.slot);
+    }
+
+    // The two lock methods have no finally blocks: an exception of a strategy ends the task or the
+    // execution, and a lock that is released then would let other tasks go on in a state that the
+    // program cannot reach.
+
+    private void lockRead() {
+        Hold hold = hold();
+        if (hold.reads == 0) {
+            hold.cutOff = true;
+            if (hold.writes > 0) {
+                // The writer has locked every slot, but it may not have one itself.
+                if (hold.slot == null) {
+                    addSlot(hold);
+                    hold.slot.lock();
+                }
+            } else if (hold.slot != null) {
+                hold.slot.lock();
+            } else {
+                gate.lock();
+                addSlot(hold);
+                hold.slot.lock();
+                gate.unlock();
+            }
+            hold.cutOff = false;
+        }
+        hold.reads++;
+    }
+
+    private void unlockRead() {
+        Hold hold = hold();
+        if (hold.cutOff) {
+            return;
+        }
+        if (hold.reads == 0) {
+            throw new IllegalMonitorStateException(
+                    "attempt to unlock read lock, not locked by current thread");
+        }
+        if (--hold.reads == 0 && hold.writes == 0) {
+            hold.slot.unlock();
+        }
+    }
+
+    private void lockWrite() {
+        Hold hold = hold();
+        if (hold.writes == 0) {
+            hold.cutOff = true;
+            if (hold.reads > 0) {
+                throw HaltCheckerException.error(
+                        "A thread that holds the read lock of a ReentrantReadWriteLock asks for its"
+                                + " write lock and would wait for itself forever");
+            }
+            gate.lock();
+            for (JmcReentrantLock slot : slots) {
+                slot.lock();
+            }
+            hold.cutOff = false;
+        }
+        hold.writes++;
+    }
+
+    private void unlockWrite() {
+        Hold hold = hold();
+        if (hold.cutOff) {
+            return;
+        }
+        if (hold.writes == 0) {
+            throw new IllegalMonitorStateException();
+        }
+        if (--hold.writes == 0) {
+            for (JmcReentrantLock slot : slots) {
+                if (slot != hold.slot || hold.reads == 0) {
+                    slot.unlock();
+                }
+            }
+            gate.unlock();
+        }
+    }
+
+    private static RuntimeException unsupported(String method) {
+        return HaltCheckerException.error(
+                "JMC does not support ReentrantReadWriteLock." + method);
+    }
+
+    @Override
+    public ReentrantReadWriteLock.ReadLock readLock() {
+        return reader;
+    }
+
+    @Override
+    public ReentrantReadWriteLock.WriteLock writeLock() {
+        return writer;
+    }
+
+    @Override
+    public int getReadHoldCount() {
+        return hold().reads;
+    }
+
+    @Override
+    public int getWriteHoldCount() {
+        return hold().writes;
+    }
+
+    @Override
+    public boolean isWriteLockedByCurrentThread() {
+        return hold().writes > 0;
+    }
+
+    @Override
+    public int getReadLockCount() {
+        throw unsupported("getReadLockCount");
+    }
+
+    @Override
+    public boolean isWriteLocked() {
+        throw unsupported("isWriteLocked");
+    }
+
+    @Override
+    protected Thread getOwner() {
+        throw unsupported("getOwner");
+    }
+
+    @Override
+    protected Collection<Thread> getQueuedWriterThreads() {
+        throw unsupported("getQueuedWriterThreads");
+    }
+
+    @Override
+    protected Collection<Thread> getQueuedReaderThreads() {
+        throw unsupported("getQueuedReaderThreads");
+    }
+
+    @Override
+    protected Collection<Thread> getQueuedThreads() {
+        throw unsupported("getQueuedThreads");
+    }
+
+    @Override
+    public boolean hasWaiters(Condition condition) {
+        throw unsupported("hasWaiters");
+    }
+
+    @Override
+    public int getWaitQueueLength(Condition condition) {
+        throw unsupported("getWaitQueueLength");
+    }
+
+    @Override
+    protected Collection<Thread> getWaitingThreads(Condition condition) {
+        throw unsupported("getWaitingThreads");
+    }
+
+    /** Names the lock without its state, which would be an access to it. */
+    @Override
+    public String toString() {
+        return getClass().getName() + "@" + Integer.toHexString(System.identityHashCode(this));
+    }
+
+    private void writeObject(ObjectOutputStream out) throws IOException {
+        throw unsupported("writeObject");
+    }
+
+    /** The read lock. */
+    public static class ReadLock extends ReentrantReadWriteLock.ReadLock {
+
+        private final transient JmcReentrantReadWriteLock lock;
+
+        /**
+         * Creates the read lock of a lock.
+         *
+         * @param lock the lock
+         */
+        protected ReadLock(JmcReentrantReadWriteLock lock) {
+            super(lock);
+            this.lock = lock;
+        }
+
+        @Override
+        public void lock() {
+            lock.lockRead();
+        }
+
+        @Override
+        public void unlock() {
+            lock.unlockRead();
+        }
+
+        @Override
+        public void lockInterruptibly() {
+            throw unsupported("ReadLock.lockInterruptibly");
+        }
+
+        @Override
+        public boolean tryLock() {
+            throw unsupported("ReadLock.tryLock");
+        }
+
+        @Override
+        public boolean tryLock(long timeout, TimeUnit unit) {
+            throw unsupported("ReadLock.tryLock");
+        }
+
+        @Override
+        public Condition newCondition() {
+            // As in the JDK.
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public String toString() {
+            return lock + "[Read lock]";
+        }
+
+        private void writeObject(ObjectOutputStream out) throws IOException {
+            throw unsupported("writeObject");
+        }
+    }
+
+    /** The write lock. */
+    public static class WriteLock extends ReentrantReadWriteLock.WriteLock {
+
+        private final transient JmcReentrantReadWriteLock lock;
+
+        /**
+         * Creates the write lock of a lock.
+         *
+         * @param lock the lock
+         */
+        protected WriteLock(JmcReentrantReadWriteLock lock) {
+            super(lock);
+            this.lock = lock;
+        }
+
+        @Override
+        public void lock() {
+            lock.lockWrite();
+        }
+
+        @Override
+        public void unlock() {
+            lock.unlockWrite();
+        }
+
+        @Override
+        public boolean isHeldByCurrentThread() {
+            return lock.isWriteLockedByCurrentThread();
+        }
+
+        @Override
+        public int getHoldCount() {
+            return lock.getWriteHoldCount();
+        }
+
+        @Override
+        public void lockInterruptibly() {
+            throw unsupported("WriteLock.lockInterruptibly");
+        }
+
+        @Override
+        public boolean tryLock() {
+            throw unsupported("WriteLock.tryLock");
+        }
+
+        @Override
+        public boolean tryLock(long timeout, TimeUnit unit) {
+            throw unsupported("WriteLock.tryLock");
+        }
+
+        @Override
+        public Condition newCondition() {
+            throw unsupported("WriteLock.newCondition");
+        }
+
+        @Override
+        public String toString() {
+            return lock + "[Write lock]";
+        }
+
+        private void writeObject(ObjectOutputStream out) throws IOException {
+            throw unsupported("writeObject");
+        }
+    }
+}

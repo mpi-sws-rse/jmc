@@ -21,6 +21,7 @@ import java.lang.reflect.Proxy;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.concurrent.locks.ReentrantReadWriteLock;
 
 /** The common superclass of two types, taken from loaded classes and class files. */
 class ClassHierarchyTest {
@@ -30,6 +31,8 @@ class ClassHierarchyTest {
     static class YourThread extends MyThread {}
 
     static class MyLock extends ReentrantLock {}
+
+    static class MyReadWriteLock extends ReentrantReadWriteLock {}
 
     static class FinalizedThread extends Thread {
         @Override
@@ -93,6 +96,9 @@ class ClassHierarchyTest {
         assertEquals(jmcThread, h.commonSuperClass(name(MyThread.class), jmcThread));
         assertEquals(jmcThread, h.commonSuperClass(jmcThread, name(YourThread.class)));
         assertEquals(jmcLock, h.commonSuperClass(name(MyLock.class), jmcLock));
+        String jmcReadWrite = "org/mpi_sws/jmc/api/util/concurrent/JmcReentrantReadWriteLock";
+        assertEquals(
+                jmcReadWrite, h.commonSuperClass(name(MyReadWriteLock.class), jmcReadWrite));
         // left as it is by the agent, because of its finalizer
         assertEquals(
                 "java/lang/Thread", h.commonSuperClass(name(FinalizedThread.class), jmcThread));

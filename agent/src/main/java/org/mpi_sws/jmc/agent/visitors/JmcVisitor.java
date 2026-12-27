@@ -56,8 +56,9 @@ public class JmcVisitor {
      *       JmcScheduledExecutorClassVisitor} → {@code JmcFutureTaskClassVisitor} → {@code
      *       JmcExecutorsClassVisitor} → {@link JmcAtomicVisitor} → {@link JmcReentrantLockVisitor} →
      *       {@code ThreadClassVisitor} → {@code ThreadCallReplacerClassVisitor} → {@link
-     *       JmcNativeMethodVisitor} → {@link JmcUnmodelledVisitor} → {@code ReadWriteClassVisitor}
-     *       → the {@link org.objectweb.asm.ClassWriter} that emits the result.
+     *       JmcNativeMethodVisitor} → {@link JmcCollectionVisitor} →
+     *       {@link JmcUnmodelledVisitor} → {@code ReadWriteClassVisitor} → the {@link org.objectweb.asm.ClassWriter} that emits
+     *       the result.
      * </ol>
      *
      * <p>With {@link InstrumentationLevel#SYNC_POINTS_ONLY}, the read/write visitor is omitted;
@@ -217,13 +218,15 @@ public class JmcVisitor {
 
     /**
      * The part of the chain that replaces classes of the JDK by those of JMC, in front of {@code
-     * next}.
+     * next}. {@link ClassHierarchy} uses it too, to know which superclass an instrumented class
+     * gets; a new visitor that replaces a superclass belongs here.
      *
      * @param next the visitor that receives the result
      * @return the outermost visitor of the part
      */
     static ClassVisitor replaceLibraryClasses(ClassVisitor next) {
-        ClassVisitor cv = new JmcNativeMethodVisitor(next);
+        ClassVisitor cv = new JmcCollectionVisitor(next);
+        cv = new JmcNativeMethodVisitor(cv);
         cv = new JmcThreadVisitor.ThreadCallReplacerClassVisitor(cv);
         cv = new JmcThreadVisitor.ThreadClassVisitor(cv);
         cv = new JmcReentrantLockVisitor(cv);
