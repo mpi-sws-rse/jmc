@@ -29,7 +29,8 @@ import java.util.stream.Collectors;
  *   <li>{@code wait} and {@code notify} that have not been replaced.
  * </ul>
  *
- * <p>An interface call, and a method reference to one of these calls, goes through a method that
+ * <p>An interface call, a call to a map or read-write lock that a library may have made, and a
+ * method reference to one of these calls, goes through a method that
  * this visitor adds to the class: it refuses, or makes the call. So a method reference is refused
  * when it is used, not when it is created. A serializable one has to keep the method that it names, so
  * it is refused when it is created; one to a method of an interface is treated as the others, and
@@ -39,7 +40,7 @@ import java.util.stream.Collectors;
  * <p>Not seen: calls by reflection or method handles; a serializable method reference, not to a method
  * of an interface, that is created outside a check and used in one; an object of {@code java.util.concurrent} that
  * a library creates and the program uses through another interface, such as {@code java.util.Map},
- * or through a class; and classes that the agent leaves as they are, such as enums.
+ * or a thread pool that it uses through its class; and classes that the agent leaves as they are, such as enums.
  */
 public class JmcUnmodelledVisitor extends ClassVisitor {
 
@@ -136,7 +137,7 @@ public class JmcUnmodelledVisitor extends ClassVisitor {
                         null,
                         null);
         mv.visitCode();
-        if (call.opcode == Opcodes.INVOKEINTERFACE) {
+        if (dependsOnObject(call.opcode, call.owner)) {
             mv.visitVarInsn(Opcodes.ALOAD, 0);
             mv.visitInsn(
                     ModelledClasses.isModelled(call.owner, call.name, call.descriptor, false)
@@ -226,6 +227,12 @@ public class JmcUnmodelledVisitor extends ClassVisitor {
         };
     }
 
+    /** Whether the object of a call decides if the call is refused. */
+    private static boolean dependsOnObject(int opcode, String owner) {
+        return opcode == Opcodes.INVOKEINTERFACE && ModelledClasses.dependsOnObject(owner)
+                || opcode == Opcodes.INVOKEVIRTUAL && ModelledClasses.canBeOfTheJdk(owner);
+    }
+
     private static boolean isRefused(
             int opcode, String owner, String name, String descriptor, boolean special) {
         return (opcode == Opcodes.INVOKEVIRTUAL || opcode == Opcodes.INVOKESPECIAL)
@@ -242,7 +249,7 @@ public class JmcUnmodelledVisitor extends ClassVisitor {
         @Override
         public void visitMethodInsn(
                 int opcode, String owner, String name, String descriptor, boolean itf) {
-            if (opcode == Opcodes.INVOKEINTERFACE && ModelledClasses.dependsOnObject(owner)) {
+            if (dependsOnObject(opcode, owner)) {
                 Call call = new Call(opcode, owner, name, descriptor, itf, "L" + owner + ";");
                 super.visitMethodInsn(
                         Opcodes.INVOKESTATIC,
@@ -297,18 +304,18 @@ public class JmcUnmodelledVisitor extends ClassVisitor {
                     };
             String owner = handle.getOwner();
             if (opcode == Opcodes.NOP
-                    || !(opcode == Opcodes.INVOKEINTERFACE
-                            ? ModelledClasses.dependsOnObject(owner)
-                            : isRefused(
-                                    opcode,
-                                    owner,
-                                    handle.getName(),
-                                    handle.getDesc(),
-                                    opcode == Opcodes.NEW))) {
+                    || !dependsOnObject(opcode, owner)
+                            && (opcode == Opcodes.INVOKEINTERFACE
+                                    || !isRefused(
+                                            opcode,
+                                            owner,
+                                            handle.getName(),
+                                            handle.getDesc(),
+                                            opcode == Opcodes.NEW))) {
                 return handle;
             }
-            // For an interface it depends on the object, so the call goes through an added method.
-            if (serializable && opcode != Opcodes.INVOKEINTERFACE) {
+            // If it depends on the object, the call goes through an added method.
+            if (serializable && !dependsOnObject(opcode, owner)) {
                 if (!ModelledClasses.isModelled(
                         owner, handle.getName(), handle.getDesc(), opcode == Opcodes.NEW)) {
                     refuse(mv, display(owner, handle.getName(), handle.getDesc()));

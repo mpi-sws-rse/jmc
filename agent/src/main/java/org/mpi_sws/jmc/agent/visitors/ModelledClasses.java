@@ -166,6 +166,20 @@ final class ModelledClasses {
     }
 
     /**
+     * Whether a call that names a class of the JDK can meet an object of that class, made by code
+     * that is not transformed, in place of one of JMC's subclass.
+     *
+     * @param owner the internal name of the class
+     * @return whether the object has to be looked at
+     */
+    static boolean canBeOfTheJdk(String owner) {
+        String subclass = SUBCLASSED.get(owner);
+        return subclass != null
+                && (subclass.startsWith(REPLACEMENTS + "JmcConcurrentSkipListMap")
+                        || subclass.startsWith(REPLACEMENTS + "JmcReentrantReadWriteLock"));
+    }
+
+    /**
      * The methods that a class would inherit from the class of the JDK in whose place it extends a
      * replacement, and that JMC does not model. None for the thread pools: their replacements extend
      * the classes of the JDK, whose code calls such methods itself.

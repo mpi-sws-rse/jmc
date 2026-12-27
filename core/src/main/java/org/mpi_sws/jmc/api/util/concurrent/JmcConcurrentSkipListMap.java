@@ -24,12 +24,12 @@ import java.util.Set;
 import java.util.SortedMap;
 import java.util.SortedSet;
 import java.util.Spliterator;
-import java.util.Spliterators;
 import java.util.TreeMap;
 import java.util.concurrent.ConcurrentNavigableMap;
 import java.util.concurrent.ConcurrentSkipListMap;
 import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.stream.Stream;
@@ -88,6 +88,12 @@ public class JmcConcurrentSkipListMap<K, V> extends ConcurrentSkipListMap<K, V> 
                     + " returns an entry or iterates; behaviour that needs a change of the map"
                     + " between the two is not covered.";
 
+    /** What a check of a map with a comparator does not cover. */
+    static final String ORDER_LIMIT =
+            "ConcurrentSkipListMap holds a lock while it calls the comparator or compareTo of the"
+                    + " keys in a modification; if these take a lock themselves, a deadlock can be"
+                    + " found that the JDK does not have.";
+
     /** What a check that goes through the map does not cover. */
     static final String REMOVED_LIMIT =
             "ConcurrentSkipListMap: a thread that goes through the map while the entry it stands on"
@@ -145,6 +151,9 @@ public class JmcConcurrentSkipListMap<K, V> extends ConcurrentSkipListMap<K, V> 
         if (JmcRuntime.strategy() instanceof JmtStrategy) {
             throw unsupported("use under jmt");
         }
+        if (content.comparator() != null) {
+            CheckLimits.note(ORDER_LIMIT);
+        }
         lock = new JmcReentrantLock();
         store(content);
     }
@@ -179,7 +188,7 @@ public class JmcConcurrentSkipListMap<K, V> extends ConcurrentSkipListMap<K, V> 
      */
     private <R> R modify(Function<Change<K, V>, R> change) {
         if (owner == Thread.currentThread()) {
-            throw unsupported("modification from a comparator or equals of its keys or values");
+            throw unsupported("modification from the comparator or compareTo of its keys");
         }
         lock.lock();
         owner = Thread.currentThread();
@@ -284,32 +293,28 @@ public class JmcConcurrentSkipListMap<K, V> extends ConcurrentSkipListMap<K, V> 
 
     @Override
     public boolean containsKey(Object key) {
-        return get(key) != null;
+        return lookup(key) != null;
     }
 
-    @Override
-    public V get(Object key) {
+    // As in the JDK, the calls below do not use each other's public methods, which a subclass can
+    // override; they share these private ones.
+
+    /** The value of a key. As in the JDK, an empty map does not look at the class of the key. */
+    private V lookup(Object key) {
         Objects.requireNonNull(key);
-        return load().get(key);
+        TreeMap<K, V> content = load();
+        return content.isEmpty() ? null : content.get(key);
     }
 
-    @Override
-    public V getOrDefault(Object key, V defaultValue) {
-        V v = get(key);
-        return v == null ? defaultValue : v;
+    /** Names the limit for keys whose {@code compareTo} is not the JDK's. */
+    private static void noteOrder(Object key) {
+        if (key.getClass().getClassLoader() != null) {
+            CheckLimits.note(ORDER_LIMIT);
+        }
     }
 
-    @Override
-    public V put(K key, V value) {
-        Objects.requireNonNull(key);
-        Objects.requireNonNull(value);
-        return modify(c -> c.after().put(key, value));
-    }
-
-    @Override
-    public V putIfAbsent(K key, V value) {
-        Objects.requireNonNull(key);
-        Objects.requireNonNull(value);
+    private V addIfAbsent(K key, V value) {
+        noteOrder(key);
         return modify(
                 c -> {
                     V old = c.before.get(key);
@@ -320,25 +325,73 @@ public class JmcConcurrentSkipListMap<K, V> extends ConcurrentSkipListMap<K, V> 
                 });
     }
 
+    /** Removes an entry whose value equals the given one. */
+    private boolean removeEqual(Object key, Object value) {
+        for (V old = lookup(key); old != null && value.equals(old); old = lookup(key)) {
+            if (removeSame(key, old)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Removes an entry if its value is still the same object. */
+    private boolean removeSame(Object key, V old) {
+        return modify(
+                c -> {
+                    if (c.before.isEmpty() || c.before.get(key) != old) {
+                        return false;
+                    }
+                    c.after().remove(key);
+                    return true;
+                });
+    }
+
+    private Map.Entry<K, V> pollFirst() {
+        CheckLimits.note(ENTRY_LIMIT);
+        return modify(c -> c.before.isEmpty() ? null : snapshot(c.after().pollFirstEntry()));
+    }
+
+    @Override
+    public V get(Object key) {
+        return lookup(key);
+    }
+
+    @Override
+    public V getOrDefault(Object key, V defaultValue) {
+        V v = lookup(key);
+        return v == null ? defaultValue : v;
+    }
+
+    @Override
+    public V put(K key, V value) {
+        Objects.requireNonNull(key);
+        Objects.requireNonNull(value);
+        noteOrder(key);
+        return modify(c -> c.after().put(key, value));
+    }
+
+    @Override
+    public V putIfAbsent(K key, V value) {
+        Objects.requireNonNull(key);
+        Objects.requireNonNull(value);
+        return addIfAbsent(key, value);
+    }
+
     @Override
     public V remove(Object key) {
         Objects.requireNonNull(key);
-        return modify(c -> c.before.get(key) == null ? null : c.after().remove(key));
+        return modify(
+                c ->
+                        c.before.isEmpty() || c.before.get(key) == null
+                                ? null
+                                : c.after().remove(key));
     }
 
     @Override
     public boolean remove(Object key, Object value) {
         Objects.requireNonNull(key);
-        return value != null
-                && modify(
-                        c -> {
-                            V old = c.before.get(key);
-                            if (old == null || !value.equals(old)) {
-                                return false;
-                            }
-                            c.after().remove(key);
-                            return true;
-                        });
+        return value != null && removeEqual(key, value);
     }
 
     @Override
@@ -346,15 +399,12 @@ public class JmcConcurrentSkipListMap<K, V> extends ConcurrentSkipListMap<K, V> 
         Objects.requireNonNull(key);
         Objects.requireNonNull(oldValue);
         Objects.requireNonNull(newValue);
-        return modify(
-                c -> {
-                    V old = c.before.get(key);
-                    if (old == null || !oldValue.equals(old)) {
-                        return false;
-                    }
-                    c.after().put(key, newValue);
-                    return true;
-                });
+        for (V old = lookup(key); old != null && oldValue.equals(old); old = lookup(key)) {
+            if (replaceSame(key, old, newValue)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     @Override
@@ -383,7 +433,7 @@ public class JmcConcurrentSkipListMap<K, V> extends ConcurrentSkipListMap<K, V> 
 
     @Override
     public void clear() {
-        while (pollFirstEntry() != null) {
+        while (pollFirst() != null) {
             // one entry after the other, as in the JDK
         }
     }
@@ -399,11 +449,11 @@ public class JmcConcurrentSkipListMap<K, V> extends ConcurrentSkipListMap<K, V> 
     public V computeIfAbsent(K key, Function<? super K, ? extends V> f) {
         Objects.requireNonNull(key);
         Objects.requireNonNull(f);
-        V v = get(key);
+        V v = lookup(key);
         if (v == null) {
             V r = f.apply(key);
             if (r != null) {
-                V other = putIfAbsent(key, r);
+                V other = addIfAbsent(key, r);
                 v = other == null ? r : other;
             }
         }
@@ -414,13 +464,13 @@ public class JmcConcurrentSkipListMap<K, V> extends ConcurrentSkipListMap<K, V> 
     public V computeIfPresent(K key, BiFunction<? super K, ? super V, ? extends V> f) {
         Objects.requireNonNull(key);
         Objects.requireNonNull(f);
-        for (V v = get(key); v != null; v = get(key)) {
+        for (V v = lookup(key); v != null; v = lookup(key)) {
             V r = f.apply(key, v);
             if (r != null) {
                 if (replaceSame(key, v, r)) {
                     return r;
                 }
-            } else if (remove(key, v)) {
+            } else if (removeSame(key, v)) {
                 break;
             }
         }
@@ -432,17 +482,17 @@ public class JmcConcurrentSkipListMap<K, V> extends ConcurrentSkipListMap<K, V> 
         Objects.requireNonNull(key);
         Objects.requireNonNull(f);
         while (true) {
-            V v = get(key);
+            V v = lookup(key);
             V r = f.apply(key, v);
             if (v == null) {
-                if (r == null || putIfAbsent(key, r) == null) {
+                if (r == null || addIfAbsent(key, r) == null) {
                     return r;
                 }
             } else if (r != null) {
                 if (replaceSame(key, v, r)) {
                     return r;
                 }
-            } else if (remove(key, v)) {
+            } else if (removeSame(key, v)) {
                 return null;
             }
         }
@@ -454,9 +504,9 @@ public class JmcConcurrentSkipListMap<K, V> extends ConcurrentSkipListMap<K, V> 
         Objects.requireNonNull(value);
         Objects.requireNonNull(f);
         while (true) {
-            V v = get(key);
+            V v = lookup(key);
             if (v == null) {
-                if (putIfAbsent(key, value) == null) {
+                if (addIfAbsent(key, value) == null) {
                     return value;
                 }
                 continue;
@@ -466,7 +516,7 @@ public class JmcConcurrentSkipListMap<K, V> extends ConcurrentSkipListMap<K, V> 
                 if (replaceSame(key, v, r)) {
                     return r;
                 }
-            } else if (remove(key, v)) {
+            } else if (removeSame(key, v)) {
                 return null;
             }
         }
@@ -491,7 +541,7 @@ public class JmcConcurrentSkipListMap<K, V> extends ConcurrentSkipListMap<K, V> 
                     V v = e.getValue();
                     while (v != null
                             && !replaceSame(key, v, Objects.requireNonNull(f.apply(key, v)))) {
-                        v = get(key);
+                        v = lookup(key);
                     }
                     return true;
                 });
@@ -623,9 +673,7 @@ public class JmcConcurrentSkipListMap<K, V> extends ConcurrentSkipListMap<K, V> 
 
     @Override
     public Map.Entry<K, V> pollFirstEntry() {
-        CheckLimits.note(ENTRY_LIMIT);
-        return modify(
-                c -> c.before.isEmpty() ? null : snapshot(c.after().pollFirstEntry()));
+        return pollFirst();
     }
 
     @Override
@@ -754,6 +802,65 @@ public class JmcConcurrentSkipListMap<K, V> extends ConcurrentSkipListMap<K, V> 
         };
     }
 
+    /**
+     * Goes through the map as the JDK's spliterators do: a step keeps the next key, but the value is
+     * read when the entry is handed out, and an entry that has been removed by then is left out.
+     */
+    private final class Parts<T> implements Spliterator<T> {
+        private final Function<Map.Entry<K, V>, T> part;
+        private final int characteristics;
+        private K next = keyOrNull(load().firstEntry());
+
+        private Parts(Function<Map.Entry<K, V>, T> part, int characteristics) {
+            CheckLimits.note(REMOVED_LIMIT);
+            this.part = part;
+            this.characteristics = CONCURRENT | NONNULL | characteristics;
+        }
+
+        /** The entry of the next key, or the one after it if that has been removed. */
+        private Map.Entry<K, V> current() {
+            CheckLimits.note(ENTRY_LIMIT);
+            return next == null ? null : snapshot(load().ceilingEntry(next));
+        }
+
+        @Override
+        public boolean tryAdvance(Consumer<? super T> action) {
+            Objects.requireNonNull(action);
+            Map.Entry<K, V> e = current();
+            next = e == null ? null : keyOrNull(load().higherEntry(e.getKey()));
+            if (e == null) {
+                return false;
+            }
+            action.accept(part.apply(e));
+            return true;
+        }
+
+        @Override
+        public void forEachRemaining(Consumer<? super T> action) {
+            Objects.requireNonNull(action);
+            Map.Entry<K, V> e = current();
+            next = null;
+            for (; e != null; e = after(e.getKey())) {
+                action.accept(part.apply(e));
+            }
+        }
+
+        @Override
+        public Spliterator<T> trySplit() {
+            return null;
+        }
+
+        @Override
+        public long estimateSize() {
+            return Long.MAX_VALUE;
+        }
+
+        @Override
+        public int characteristics() {
+            return characteristics;
+        }
+    }
+
     private static <T> List<T> list(Iterator<T> elements) {
         List<T> list = new ArrayList<>();
         elements.forEachRemaining(list::add);
@@ -822,8 +929,7 @@ public class JmcConcurrentSkipListMap<K, V> extends ConcurrentSkipListMap<K, V> 
 
         @Override
         public Spliterator<V> spliterator() {
-            return Spliterators.spliteratorUnknownSize(
-                    iterator(), Spliterator.CONCURRENT | Spliterator.NONNULL);
+            return new Parts<>(Map.Entry::getValue, 0);
         }
 
         @Override
@@ -887,9 +993,7 @@ public class JmcConcurrentSkipListMap<K, V> extends ConcurrentSkipListMap<K, V> 
 
         @Override
         public Spliterator<Map.Entry<K, V>> spliterator() {
-            return Spliterators.spliteratorUnknownSize(
-                    iterator(),
-                    Spliterator.CONCURRENT | Spliterator.NONNULL | Spliterator.DISTINCT);
+            return new Parts<>(e -> e, Spliterator.DISTINCT);
         }
 
         @Override
@@ -987,9 +1091,7 @@ public class JmcConcurrentSkipListMap<K, V> extends ConcurrentSkipListMap<K, V> 
 
         @Override
         public Spliterator<K> spliterator() {
-            return Spliterators.spliteratorUnknownSize(
-                    iterator(),
-                    Spliterator.CONCURRENT | Spliterator.NONNULL | Spliterator.DISTINCT);
+            return new Parts<>(Map.Entry::getKey, Spliterator.DISTINCT);
         }
 
         @Override

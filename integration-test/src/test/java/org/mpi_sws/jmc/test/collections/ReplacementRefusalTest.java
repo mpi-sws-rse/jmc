@@ -178,8 +178,4 @@ public class ReplacementRefusalTest {
                                 MAP + name,
                                 () -> call.accept(new ConcurrentSkipListMap<>())));
     }
-
-    @Test
-    public void list() {
-    }
 }

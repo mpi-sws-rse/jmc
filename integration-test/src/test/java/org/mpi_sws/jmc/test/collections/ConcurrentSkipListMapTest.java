@@ -1,10 +1,20 @@
 package org.mpi_sws.jmc.test.collections;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import org.junit.jupiter.api.Test;
 import org.mpi_sws.jmc.annotations.JmcCheck;
 import org.mpi_sws.jmc.annotations.JmcCheckConfiguration;
 import org.mpi_sws.jmc.annotations.JmcExpectAssertionFailure;
 import org.mpi_sws.jmc.annotations.JmcExpectExecutions;
 import org.mpi_sws.jmc.annotations.strategies.JmcTrustStrategy;
+import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
+import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
+import org.mpi_sws.jmc.checker.JmcModelChecker;
+import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
+import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -14,6 +24,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Random;
+import java.util.Spliterator;
 import java.util.TreeMap;
 import java.util.concurrent.ConcurrentSkipListMap;
 import java.util.function.Function;
@@ -323,29 +334,66 @@ public class ConcurrentSkipListMapTest {
         }
     }
 
-    /** In one thread every call gives the same result, or exception, as on the JDK's map. */
-    @JmcCheck
-    @JmcCheckConfiguration(strategy = "random", numIterations = 20, seed = 1)
-    public void sameResultsAsTheJdk() {
-        ConcurrentSkipListMap<Integer, Integer> jdk = jdkMap();
-        ConcurrentSkipListMap<Integer, Integer> jmc = new ConcurrentSkipListMap<>();
-        if (jdk.getClass() == jmc.getClass()) {
-            throw new AssertionError("both are " + jdk.getClass());
-        }
+    /** Runs the same calls on a map and returns every result, with the content after the call. */
+    private static List<Object> results(ConcurrentSkipListMap<Integer, Integer> map) {
+        List<Object> results = new ArrayList<>();
         Random random = new Random(42);
         for (int i = 0; i < 1500; i++) {
             Integer k = random.nextInt(40) == 0 ? null : (Integer) random.nextInt(6);
             Integer v = random.nextInt(40) == 0 ? null : (Integer) random.nextInt(4);
             int op = random.nextInt(43);
             var call = call(op, k, v, random.nextInt(4));
-            Object expected = result(() -> call.apply(jdk));
-            Object found = result(() -> call.apply(jmc));
-            if (!Objects.equals(expected, found)
-                    || !new ArrayList<>(jdk.entrySet()).equals(new ArrayList<>(jmc.entrySet()))) {
-                throw new AssertionError(
-                        "call " + i + ", op " + op + "(" + k + ", " + v + "): " + found
-                                + ", the JDK " + expected + "; " + jmc + ", the JDK " + jdk);
-            }
+            Object result = result(() -> call.apply(map));
+            results.add(
+                    Arrays.asList(
+                            "call " + i + ", op " + op + "(" + k + ", " + v + ")",
+                            result,
+                            new ArrayList<>(map.entrySet())));
+        }
+        return results;
+    }
+
+    /**
+     * In one thread every call gives the same result, or exception, as on the JDK's map. The results
+     * of the JDK are taken outside the check, because a check refuses its map.
+     */
+    @Test
+    public void sameResultsAsTheJdk() throws Exception {
+        List<Object> expected = results(jdkMap());
+        check(
+                "random",
+                () -> {
+                    ConcurrentSkipListMap<Integer, Integer> map = new ConcurrentSkipListMap<>();
+                    if (map.getClass() == ConcurrentSkipListMap.class) {
+                        throw new AssertionError("not replaced");
+                    }
+                    List<Object> found = results(map);
+                    for (int i = 0; i < expected.size(); i++) {
+                        same(found.get(i), expected.get(i));
+                    }
+                });
+    }
+
+    private static void check(String strategy, Runnable program) throws JmcCheckerException {
+        new JmcModelChecker(
+                        new JmcCheckerConfiguration.Builder()
+                                .numIterations(20)
+                                .strategyType(strategy)
+                                .seed(1L)
+                                .reportPath("build/test-results/skip-list")
+                                .build())
+                .check(new JmcFunctionalTestTarget("map", program::run));
+    }
+
+    /** A map that a library has made has no events, so its use ends the check. */
+    @Test
+    public void mapOfALibrary() {
+        ConcurrentSkipListMap<Integer, Integer> map = jdkMap();
+        List<Runnable> calls = List.of(() -> map.get(1), () -> List.of(1).forEach(map::remove));
+        for (Runnable call : calls) {
+            JmcCheckerException e =
+                    assertThrows(JmcCheckerException.class, () -> check("trust", call));
+            assertTrue(e.getMessage().contains("ConcurrentSkipListMap."), e.getMessage());
         }
     }
 
@@ -407,6 +455,165 @@ public class ConcurrentSkipListMapTest {
             iterated.remove(k + 1);
         }
         same(seen, List.of(1, 2, 3));
+
+        ConcurrentSkipListMap<Integer, Integer> keys =
+                new ConcurrentSkipListMap<>(Map.of(1, 10, 2, 20, 3, 30));
+        seen.clear();
+        keys.keySet().stream()
+                .forEach(
+                        k -> {
+                            seen.add(k);
+                            keys.remove(k + 1);
+                        });
+        same(seen, List.of(1, 3));
+
+        ConcurrentSkipListMap<Integer, Integer> values =
+                new ConcurrentSkipListMap<>(Map.of(1, 10, 2, 20, 3, 30));
+        seen.clear();
+        values.values().stream()
+                .forEach(
+                        v -> {
+                            seen.add(v);
+                            values.put(2, 99);
+                        });
+        same(seen, List.of(10, 99, 30));
+
+        // One step at a time: the next key is known before the action runs.
+        ConcurrentSkipListMap<Integer, Integer> steps =
+                new ConcurrentSkipListMap<>(Map.of(1, 10, 3, 30, 5, 50));
+        seen.clear();
+        Spliterator<Integer> each = steps.keySet().spliterator();
+        boolean more = true;
+        while (more) {
+            more =
+                    each.tryAdvance(
+                            k -> {
+                                seen.add(k);
+                                steps.put(k + 1, 0);
+                                if (k == 1) {
+                                    steps.remove(3);
+                                }
+                            });
+        }
+        same(seen, List.of(1, 5));
+    }
+
+    /** As in the JDK, no call uses a public method that a subclass can override. */
+    @JmcCheck
+    @JmcCheckConfiguration(numIterations = 1000)
+    @JmcTrustStrategy
+    @JmcExpectExecutions(1)
+    public void subclassOverridesTheSimpleCalls() {
+        Cache cache = new Cache();
+        same(cache.get(1), 2);
+        same(cache.containsKey(5), false);
+        same(cache.getOrDefault(5, 7), 7);
+        same(cache.compute(1, (k, v) -> v + 1), 3);
+        same(cache.merge(1, 4, Integer::sum), 7);
+        same(cache.computeIfPresent(1, (k, v) -> null) == null, true);
+        same(cache.size(), 0);
+        cache.put(1, 1);
+        cache.clear();
+        same(cache.size(), 0);
+    }
+
+    /** Computes a missing value in {@code get}; the other calls fail. */
+    private static class Cache extends ConcurrentSkipListMap<Integer, Integer> {
+        @Override
+        public Integer get(Object key) {
+            return computeIfAbsent((Integer) key, k -> k + 1);
+        }
+
+        @Override
+        public Integer putIfAbsent(Integer key, Integer value) {
+            throw new AssertionError("called by another method of the map");
+        }
+
+        @Override
+        public boolean remove(Object key, Object value) {
+            throw new AssertionError("called by another method of the map");
+        }
+
+        @Override
+        public Map.Entry<Integer, Integer> pollFirstEntry() {
+            throw new AssertionError("called by another method of the map");
+        }
+    }
+
+    /** {@code equals} takes a monitor. */
+    private record Guarded(Object monitor) {
+        @Override
+        public boolean equals(Object o) {
+            synchronized (monitor) {
+                return this == o;
+            }
+        }
+
+        @Override
+        public int hashCode() {
+            return 1;
+        }
+    }
+
+    /**
+     * The map holds no lock while it compares values, so a thread that puts inside the monitor of
+     * their {@code equals} cannot deadlock with one that removes. An execution that ends in a
+     * deadlock would not count as completed.
+     */
+    @Test
+    public void equalsTakesALock() throws Exception {
+        for (String strategy : List.of("random", "pct", "trust")) {
+            int[] ended = new int[1];
+            JmcModelCheckerReport report =
+                    new JmcModelChecker(
+                                    new JmcCheckerConfiguration.Builder()
+                                            .numIterations(200)
+                                            .strategyType(strategy)
+                                            .seed(1L)
+                                            .reportPath("build/test-results/skip-list")
+                                            .build())
+                            .check(
+                                    new JmcFunctionalTestTarget(
+                                            "equals",
+                                            () -> {
+                                                removeWhilePutting();
+                                                ended[0]++;
+                                            }));
+            assertEquals(0, report.getBlockedIterations(), strategy);
+            assertEquals(report.getTotalIterations(), ended[0], strategy);
+        }
+    }
+
+    private static void removeWhilePutting() {
+        Object monitor = new Object();
+        ConcurrentSkipListMap<Integer, Guarded> map = new ConcurrentSkipListMap<>();
+        Guarded v = new Guarded(monitor);
+        map.put(1, v);
+        Thread t = new Thread(() -> map.remove(1, v));
+        t.start();
+        synchronized (monitor) {
+            map.put(2, v);
+        }
+        try {
+            t.join();
+        } catch (InterruptedException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** As in the JDK, an empty map does not look at the class of a key that it is asked for. */
+    @JmcCheck
+    @JmcCheckConfiguration(numIterations = 10)
+    @JmcTrustStrategy
+    @JmcExpectExecutions(1)
+    public void emptyMapAndAKeyWithoutOrder() {
+        ConcurrentSkipListMap<Object, Integer> map = new ConcurrentSkipListMap<>();
+        Object key = new Object();
+        same(map.get(key) == null, true);
+        same(map.containsKey(key), false);
+        same(map.remove(key) == null, true);
+        same(map.remove(key, 1), false);
+        same(result(() -> map.put(key, 1)), ClassCastException.class);
     }
 
     /** Iterating runs no code of a subclass. */
