@@ -274,8 +274,7 @@ public class JmcUnmodelledVisitor extends ClassVisitor {
 
     private static boolean isRefused(
             int opcode, String owner, String name, String descriptor, boolean special) {
-        return (opcode == Opcodes.INVOKEVIRTUAL || opcode == Opcodes.INVOKESPECIAL)
-                        && isMonitorMethod(name, descriptor)
+        return opcode != Opcodes.INVOKESTATIC && isMonitorMethod(name, descriptor)
                 || !ModelledClasses.isModelled(owner, name, descriptor, special);
     }
 

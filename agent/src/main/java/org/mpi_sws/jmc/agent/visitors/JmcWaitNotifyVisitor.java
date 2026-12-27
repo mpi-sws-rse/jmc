@@ -14,7 +14,7 @@ import org.objectweb.asm.Opcodes;
  *
  * <p>o.notify() -> JmcObject.objectNotify(o)
  *
- * <p>o.notifyAll() -> JmcObject.objectNotifyAll(o) check thread visitor for reference
+ * <p>o.notifyAll() -> JmcObject.objectNotifyAll(o)
  */
 public class JmcWaitNotifyVisitor extends ClassVisitor {
 
@@ -59,12 +59,17 @@ public class JmcWaitNotifyVisitor extends ClassVisitor {
         /**
          * Redirects monitor-signalling calls to {@code JmcObject}, leaving all other calls unchanged.
          *
-         * <p>Only virtual calls on {@code java/lang/Object} are considered. A matching call is replaced
-         * by a static {@code JmcObject} call taking the receiver as its first argument: {@code o.wait()}
-         * → {@code JmcObject.objectWait(o)}, {@code o.wait(J)} → {@code JmcObject.objectWait(o, J)},
-         * {@code o.notify()} → {@code JmcObject.objectNotify(o)}, {@code o.notifyAll()} → {@code
-         * JmcObject.objectNotifyAll(o)}. These {@code JmcObject} helpers emit the wait/notify events the
-         * runtime's wait/notify tracker interprets.
+         * <p>The methods are final in {@code Object}, so a call with the name and the descriptor of one
+         * is a call of it, whatever class it names: {@code javac} names {@code Object}, {@code scalac}
+         * the class of the receiver. A method of the program with other parameters is left alone, and
+         * so are {@code wait(long, int)} and calls by {@code super}, which {@link
+         * JmcUnmodelledVisitor} refuses.
+         *
+         * <p>A matching call is replaced by a static {@code JmcObject} call taking the receiver as its
+         * first argument: {@code o.wait()} → {@code JmcObject.objectWait(o)}, {@code o.wait(J)} →
+         * {@code JmcObject.objectWait(o, J)}, {@code o.notify()} → {@code JmcObject.objectNotify(o)},
+         * {@code o.notifyAll()} → {@code JmcObject.objectNotifyAll(o)}. These {@code JmcObject} helpers
+         * emit the wait/notify events the runtime's wait/notify tracker interprets.
          *
          * @param opcode the invocation opcode
          * @param owner the internal name of the method's owner
@@ -75,53 +80,30 @@ public class JmcWaitNotifyVisitor extends ClassVisitor {
         @Override
         public void visitMethodInsn(
                 int opcode, String owner, String name, String descriptor, boolean isInterface) {
-            // Only instrument wait/notify/notifyAll if they're being called on java.lang.Object
-            // TODO reevaluate the second check on Object
-            if (opcode != Opcodes.INVOKEVIRTUAL || !owner.equals("java/lang/Object")) {
+            String replacement =
+                    opcode == Opcodes.INVOKEVIRTUAL || opcode == Opcodes.INVOKEINTERFACE
+                            ? replacement(name + descriptor)
+                            : null;
+            if (replacement == null) {
                 super.visitMethodInsn(opcode, owner, name, descriptor, isInterface);
                 return;
             }
-            switch (name) {
-                case "wait":
-                    if (descriptor.equals("()V")) {
-                        super.visitMethodInsn(
-                                Opcodes.INVOKESTATIC,
-                                "org/mpi_sws/jmc/api/JmcObject",
-                                "objectWait",
-                                "(Ljava/lang/Object;)V",
-                                false);
-                        return;
-                    } else if (descriptor.equals("(J)V")) {
-                        super.visitMethodInsn(
-                                Opcodes.INVOKESTATIC,
-                                "org/mpi_sws/jmc/api/JmcObject",
-                                "objectWait",
-                                "(Ljava/lang/Object;J)V",
-                                false);
-                        return;
-                    }
-                    // wait(long, int), which JmcUnmodelledVisitor refuses
-                    super.visitMethodInsn(opcode, owner, name, descriptor, isInterface);
-                    return;
-                case "notify":
-                    super.visitMethodInsn(
-                            Opcodes.INVOKESTATIC,
-                            "org/mpi_sws/jmc/api/JmcObject",
-                            "objectNotify",
-                            "(Ljava/lang/Object;)V",
-                            false);
-                    return;
-                case "notifyAll":
-                    super.visitMethodInsn(
-                            Opcodes.INVOKESTATIC,
-                            "org/mpi_sws/jmc/api/JmcObject",
-                            "objectNotifyAll",
-                            "(Ljava/lang/Object;)V",
-                            false);
-                    return;
-                default:
-                    super.visitMethodInsn(opcode, owner, name, descriptor, isInterface);
-            }
+            super.visitMethodInsn(
+                    Opcodes.INVOKESTATIC,
+                    "org/mpi_sws/jmc/api/JmcObject",
+                    replacement,
+                    "(Ljava/lang/Object;" + descriptor.substring(1),
+                    false);
+        }
+
+        /** The method of {@code JmcObject} for a method of {@code Object}, or null. */
+        private static String replacement(String method) {
+            return switch (method) {
+                case "wait()V", "wait(J)V" -> "objectWait";
+                case "notify()V" -> "objectNotify";
+                case "notifyAll()V" -> "objectNotifyAll";
+                default -> null;
+            };
         }
     }
 }
