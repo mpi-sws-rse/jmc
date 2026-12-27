@@ -1,5 +1,6 @@
 package org.mpi_sws.jmc.api.util.concurrent;
 
+import java.util.function.BooleanSupplier;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.mpi_sws.jmc.runtime.Generation;
@@ -40,8 +41,8 @@ public class JmcThread extends Thread implements GenerationCarrier {
     /**
      * Task id of the task that started this thread, recorded as {@code startedBy} in the start
      * event. It is the creator until {@link #start()} sets it to the starting task, or {@link
-     * #givenToAPool()} to the task that gives the thread to a pool; a thread that is run otherwise
-     * ({@link #runWithoutJoin()}) reports its creator.
+     * #givenToAPool()} and {@link #reportStart} to the task that gives the thread to a pool; a thread
+     * that is run otherwise ({@link #runWithoutJoin()}) reports its creator.
      */
     private Long startedBy;
     /**
@@ -54,6 +55,12 @@ public class JmcThread extends Thread implements GenerationCarrier {
      * it again. Read and written by this thread only: the JVM calls the handler on the dying thread.
      */
     private boolean haltReported;
+    /** Whether {@link #reportStart} has reported the start of this thread before it runs. */
+    private boolean startReported;
+    /** The task that has to end before this one runs, or {@code null}; set by {@link #reportStart}. */
+    private Long previousTask;
+    /** Whether this thread was given to a pool. */
+    private boolean inAPool;
 
     /** The text of the first throwable told to the runtime; {@code null} if there was none. */
     private volatile String failureText;
@@ -327,7 +334,56 @@ public class JmcThread extends Thread implements GenerationCarrier {
      * thread object of an earlier iteration or check ({@link IllegalStateException}).
      */
     public void runWithoutJoin() {
-        runWithoutJoin(true);
+        runWithoutJoin(() -> true);
+    }
+
+    /**
+     * Reports the start of this thread, on the thread that submits it to a pool, before a worker calls
+     * {@link #runWithoutJoin()}.
+     *
+     * @param previous the task that has to end before this one runs, or {@code null}: this task then
+     *     joins it before its body
+     */
+    final void reportStart(Long previous) {
+        Generation.exitIfLeftover();
+        requireCurrentGeneration();
+        startedBy = JmcRuntime.currentTask();
+        try {
+            report(JmcRuntimeEvent.Type.START_EVENT);
+        } catch (HaltTaskException e) {
+            LOGGER.error("Failed to start task: {}", e.getMessage());
+        }
+        if (previous != null) {
+            JmcRuntimeEvent request =
+                    new JmcRuntimeEvent.Builder()
+                            .type(JmcRuntimeEvent.Type.JOIN_REQUEST_EVENT)
+                            .taskId(jmcThreadId)
+                            .param("waitingTask", previous)
+                            .build();
+            try {
+                JmcRuntime.updateEvent(request);
+            } catch (HaltTaskException e) {
+                LOGGER.error("Failed to order task after the previous one: {}", e.getMessage());
+            }
+        }
+        previousTask = previous;
+        startReported = true;
+    }
+
+    /** Completes the join of the previous task, which {@link #reportStart} has requested. */
+    private void joinPreviousTask() throws HaltTaskException {
+        if (previousTask == null) {
+            return;
+        }
+        JmcRuntime.updateEvent(
+                new JmcRuntimeEvent.Builder()
+                        .type(JmcRuntimeEvent.Type.JOIN_COMPLETE_EVENT)
+                        .taskId(jmcThreadId)
+                        .param("joinedTask", previousTask)
+                        .param("requestedAtStart", true)
+                        .build());
+        previousTask = null;
+        JmcRuntime.yield(jmcThreadId);
     }
 
     /**
@@ -337,29 +393,34 @@ public class JmcThread extends Thread implements GenerationCarrier {
      * told to the runtime ({@link JmcRuntime#taskFailed}) and returned. Only an exit of the thread
      * itself ({@link ThreadExit}) is thrown.
      *
-     * @param runBody whether to run the body; if not, the thread only reports its start and its end
+     * @param runBody asked when the body would run: whether to run it. If not, the thread reports its
+     *     start, its join of the previous task if there is one, and its end
      * @return what ended the task, or {@code null} if it has run to its end; a failure of the strategy at
      *     the end of the task is only told to the runtime
      */
-    final Throwable runWithoutJoin(boolean runBody) {
+    final Throwable runWithoutJoin(BooleanSupplier runBody) {
         Generation.exitIfLeftover();
         requireCurrentGeneration();
         Throwable end = null;
-        try {
-            report(JmcRuntimeEvent.Type.START_EVENT);
-        } catch (Throwable e) {
-            if (e instanceof ThreadExit) {
-                throw e;
-            }
-            LOGGER.error("Failed to start task: {}", recordFailure(e));
-            if (e.getClass() != HaltTaskException.class) {
-                end = e;
+        if (!startReported) {
+            try {
+                report(JmcRuntimeEvent.Type.START_EVENT);
+            } catch (Throwable e) {
+                if (e instanceof ThreadExit) {
+                    throw e;
+                }
+                LOGGER.error("Failed to start task: {}", recordFailure(e));
+                if (e.getClass() != HaltTaskException.class) {
+                    end = e;
+                }
             }
         }
+        startReported = false;
         try {
             if (end == null) {
                 JmcRuntime.yield(jmcThreadId);
-                if (runBody) {
+                joinPreviousTask();
+                if (runBody.getAsBoolean()) {
                     run1();
                 }
             }
@@ -427,9 +488,17 @@ public class JmcThread extends Thread implements GenerationCarrier {
     /**
      * Records that the calling task gives this thread to a pool, which runs it: what this task has
      * done before happens before the body, as with a start.
+     *
+     * @return the thread to run: this one the first time, a new one with the same body, and an id of
+     *     its own, when the program gives the same object to a pool again
      */
-    final void givenToAPool() {
+    final JmcThread givenToAPool() {
+        if (inAPool) {
+            return new JmcThread(this::run1, JmcRuntime.addNewTask());
+        }
+        inAPool = true;
         startedBy = JmcRuntime.currentTask();
+        return this;
     }
 
     /**
