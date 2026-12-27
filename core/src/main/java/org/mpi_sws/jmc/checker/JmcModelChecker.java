@@ -4,6 +4,7 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 import org.mpi_sws.jmc.runtime.CheckLimits;
+import org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException;
 import org.mpi_sws.jmc.runtime.HaltCheckerException;
 import org.mpi_sws.jmc.runtime.HaltExecutionException;
 import org.mpi_sws.jmc.runtime.HaltTaskException;
@@ -610,7 +611,8 @@ public class JmcModelChecker {
             dummyReport.setTotalTimeMillis(endTime - startTime);
             if (refused != null) {
                 dummyReport.setErrorMessage(refused);
-                throw new JmcCheckerException(refused);
+                throw new JmcCheckerException(
+                        refused, new JmcUnsupportedFeatureException(refused));
             }
         }
     }
