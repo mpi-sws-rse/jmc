@@ -92,18 +92,20 @@ final class StepWithoutEventProgram {
     static void notifiesAfterADeadlock() {
         Object first = new Object();
         Object second = new Object();
-        synchronized (first) {
-            new Thread(
-                            () -> {
-                                synchronized (second) {
-                                    synchronized (first) {
-                                        first.notify();
-                                    }
+        Thread thread =
+                new Thread(
+                        () -> {
+                            synchronized (second) {
+                                synchronized (first) {
+                                    first.notify();
                                 }
-                            })
-                    .start();
+                            }
+                        });
+        synchronized (first) {
             boolean mine = false;
             try {
+                // Main can be stopped in start() too, before it asks for its second monitor.
+                thread.start();
                 synchronized (second) {
                     mine = true;
                 }
