@@ -618,8 +618,11 @@ class TaskFailureOutcomeTest {
     // other, no stop. Each method of the subclasses here counts its calls and throws, so a count
     // of zero also covers methods that do not return.
 
-    /** The strategy answers the read of the worker; its {@code finally} block throws an error. */
-    private static void errorAfterAnswerIsReported(RuntimeException answer) {
+    /**
+     * The strategy answers the read of the worker; its {@code finally} block throws an error. The
+     * failure of the strategy comes first, so it is the one reported.
+     */
+    private static void answerIsReportedBeforeAnError(RuntimeException answer) {
         AssertionError error = new AssertionError("of the finally block");
         Prescribed s = new Prescribed();
         answer(s, JmcRuntimeEvent.Type.READ_EVENT, WORKER, answer);
@@ -637,22 +640,24 @@ class TaskFailureOutcomeTest {
                                                         .<RuntimeException>sneakyThrow(error);
                                             }
                                         }));
-        assertSame(error, failureOfWorker(result, 0));
+        Throwable reported = failureOfWorker(result, 0);
+        assertEquals(HaltExecutionException.class, reported.getClass());
+        assertSame(answer, reported.getCause());
     }
 
-    /** The worker is not marked as stopped by a subclass of the halt of a task. */
+    /** A subclass of the halt of a task does not stop the worker, it is a failure. */
     @Test
     void errorAfterASubclassOfATaskHaltFailsTheCheck() {
         OwnTaskHalt answer = new OwnTaskHalt();
-        errorAfterAnswerIsReported(answer);
+        answerIsReportedBeforeAnError(answer);
         assertEquals(0, answer.calls.get(), "calls of its methods");
     }
 
-    /** The worker is not marked as stopped by a subclass of the halt of the execution. */
+    /** A subclass of the halt of the execution does not stop the worker, it is a failure. */
     @Test
     void errorAfterASubclassOfAnExecutionHaltFailsTheCheck() {
         OwnExecutionHalt answer = new OwnExecutionHalt();
-        errorAfterAnswerIsReported(answer);
+        answerIsReportedBeforeAnError(answer);
         assertEquals(0, answer.calls.get(), "calls of its methods");
     }
 
@@ -1262,12 +1267,13 @@ class TaskFailureOutcomeTest {
 
     /**
      * Main runs a thread object inline, the strategy throws {@code ofStrategy} on this event of
-     * that task, and main catches what it gets. The check passes: nothing is recorded.
+     * that task, and main catches what it gets.
      *
+     * @param fails whether the check fails nevertheless
      * @return what main caught
      */
     private static Throwable caughtOnEventOfAnInlineRun(
-            JmcRuntimeEvent.Type type, Throwable ofStrategy) {
+            JmcRuntimeEvent.Type type, Throwable ofStrategy, boolean fails) {
         AtomicReference<Throwable> caught = new AtomicReference<>();
         Prescribed s = new Prescribed();
         answer(s, type, WORKER, ofStrategy);
@@ -1282,8 +1288,12 @@ class TaskFailureOutcomeTest {
                                 caught.set(e);
                             }
                         });
-        assertNull(result, "the check failed");
         assertNotNull(caught.get(), "main caught nothing");
+        if (fails) {
+            assertSame(caught.get(), failureOfWorker(result, 0));
+        } else {
+            assertNull(result, "the check failed");
+        }
         return caught.get();
     }
 
@@ -1291,32 +1301,32 @@ class TaskFailureOutcomeTest {
     @Test
     void caughtErrorOnTheStartOfAnInlineRunPasses() {
         Throwable error = new AssertionError("of the strategy");
-        assertSame(error, caughtOnEventOfAnInlineRun(JmcRuntimeEvent.Type.START_EVENT, error));
+        assertSame(error, caughtOnEventOfAnInlineRun(JmcRuntimeEvent.Type.START_EVENT, error, false));
     }
 
     /** The caller gets the very error thrown on the end of the task. */
     @Test
     void caughtErrorOnTheEndOfAnInlineRunPasses() {
         Throwable error = new AssertionError("of the strategy");
-        assertSame(error, caughtOnEventOfAnInlineRun(JmcRuntimeEvent.Type.FINISH_EVENT, error));
+        assertSame(error, caughtOnEventOfAnInlineRun(JmcRuntimeEvent.Type.FINISH_EVENT, error, false));
     }
 
-    /** An exception on the start of the task reaches the caller as the cause of a halt. */
+    /** The caller gets an exception on the start of the task in a halt. The check fails with it. */
     @Test
-    void caughtExceptionOnTheStartOfAnInlineRunPasses() {
+    void caughtExceptionOnTheStartOfAnInlineRunFailsTheCheck() {
         Throwable ofStrategy = new IllegalStateException("of the strategy");
         Throwable caught =
-                caughtOnEventOfAnInlineRun(JmcRuntimeEvent.Type.START_EVENT, ofStrategy);
+                caughtOnEventOfAnInlineRun(JmcRuntimeEvent.Type.START_EVENT, ofStrategy, true);
         assertEquals(HaltExecutionException.class, caught.getClass());
         assertSame(ofStrategy, caught.getCause());
     }
 
-    /** An exception on the end of the task reaches the caller as the cause of a halt. */
+    /** The caller gets an exception on the end of the task in a halt. The check fails with it. */
     @Test
-    void caughtExceptionOnTheEndOfAnInlineRunPasses() {
+    void caughtExceptionOnTheEndOfAnInlineRunFailsTheCheck() {
         Throwable ofStrategy = new IllegalStateException("of the strategy");
         Throwable caught =
-                caughtOnEventOfAnInlineRun(JmcRuntimeEvent.Type.FINISH_EVENT, ofStrategy);
+                caughtOnEventOfAnInlineRun(JmcRuntimeEvent.Type.FINISH_EVENT, ofStrategy, true);
         assertEquals(HaltExecutionException.class, caught.getClass());
         assertSame(ofStrategy, caught.getCause());
     }

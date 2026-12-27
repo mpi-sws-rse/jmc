@@ -308,7 +308,7 @@ public class JmcRuntime {
     }
 
     /**
-     * What ended the body of a task other than main and fails the check: an {@link Error} that
+     * What a task did or met that fails the check, main included if its strategy fails: an {@link Error} that
      * the program did not catch, an operation that the strategy refused, or an error of the
      * strategy while it handled an event of the task.
      *
@@ -865,6 +865,9 @@ public class JmcRuntime {
      * gets no event of a thread that carries an iteration's generation during or after its reset
      * for that iteration.
      *
+     * <p>If the strategy fails, the caller gets the failure as a halt of the execution, and the check
+     * fails with it, even if the program catches the halt.
+     *
      * @param event to be added
      */
     public static void updateEvent(JmcRuntimeEvent event) throws HaltTaskException {
@@ -875,6 +878,10 @@ public class JmcRuntime {
             deliver(event);
         } catch (Throwable t) {
             noteCutShort(t);
+            if (t instanceof HaltExecutionException) {
+                // The program can catch it, and then nobody else learns that the strategy has failed.
+                taskFailed(event.getTaskId(), t);
+            }
             throw t;
         } finally {
             Generation.endDelivery();

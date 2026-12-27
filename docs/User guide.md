@@ -55,6 +55,9 @@ before JMC's runtime starts and fails with `ExceptionInInitializerError`. Run it
 `./gradlew test --tests com.example.CounterTest`. JMC's own integration tests are examples:
 `integration-test/src/test/java/org/mpi_sws/jmc/test/CounterTest.java`.
 
+A strategy that fails with an exception on an operation of the program ends that operation by an exception. The check fails with it,
+even if the program catches it: the strategy has lost an event, so the rest of the exploration cannot be trusted.
+
 ## Visualizing the execution graphs
 
 With the `trust` strategy and `debug = true`, JMC records the execution graphs in the report directory
