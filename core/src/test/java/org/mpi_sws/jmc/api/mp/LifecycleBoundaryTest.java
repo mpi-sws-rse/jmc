@@ -12,6 +12,8 @@ import org.mpi_sws.jmc.checker.JmcModelChecker;
 import org.mpi_sws.jmc.mp.events.CommunicationModel;
 import org.mpi_sws.jmc.mp.events.MpMessage;
 import org.mpi_sws.jmc.mp.events.Tid;
+import org.mpi_sws.jmc.mp.symbolic.SymBool;
+import org.mpi_sws.jmc.mp.symbolic.SymInt;
 import org.mpi_sws.jmc.runtime.HaltExecutionException;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
 import org.mpi_sws.jmc.runtime.scheduling.SchedulingChoice;
@@ -82,6 +84,7 @@ class LifecycleBoundaryTest {
         assertEquals(new TreeMap<>(Map.of("send", 2, "recv", 8, "tryRecv", 8)), publicMethods(Channel.class));
         assertEquals(new TreeMap<>(Map.of("choose", 1, "chooseBoolean", 1, "chooseIndex", 1)),
                 publicMethods(Nondet.class));
+        assertEquals(new TreeMap<>(Map.of("eval", 1, "check", 2, "assume", 1)), publicMethods(Symbolic.class));
         assertEquals(new TreeMap<>(Map.of("runMain", 1, "spawnDaemon", 1, "create", 1, "createDaemon", 1,
                 "assume", 1, "checkpoint", 1, "self", 1, "spawn", 2)), publicMethods(MpProcess.class));
         assertEquals(new TreeMap<>(Map.of("tid", 1, "start", 1)), publicMethods(MpProcess.Pending.class));
@@ -98,8 +101,8 @@ class LifecycleBoundaryTest {
         List<Integer> constructors = Stream.of(MpThread.class.getDeclaredConstructors())
                 .filter(c -> Modifier.isPublic(c.getModifiers())).map(Constructor::getParameterCount).sorted().toList();
         assertEquals(List.of(1, 2, 2), constructors, "public constructors of MpThread");
-        for (Class<?> c : List.of(Channel.class, Nondet.class, MpProcess.class, MpProcess.Pending.class,
-                MpProcess.Handle.class, MpHarnessAccess.class)) {
+        for (Class<?> c : List.of(Channel.class, Nondet.class, Symbolic.class, MpProcess.class,
+                MpProcess.Pending.class, MpProcess.Handle.class, MpHarnessAccess.class)) {
             assertEquals(0, c.getConstructors().length, "public constructors of " + c.getSimpleName());
         }
     }
@@ -122,7 +125,7 @@ class LifecycleBoundaryTest {
             }
         }
         assertEquals(new TreeSet<>(List.of("Channel", "Monitors", "MpHarnessAccess", "MpProcess", "MpThread", "Nondet",
-                "Visibility")), found);
+                "Symbolic", "Visibility")), found);
     }
 
     /** The public classes of a package, nested ones included, as in "Mutex$Lock"; and the class objects. */
@@ -154,7 +157,7 @@ class LifecycleBoundaryTest {
         assertEquals(new TreeSet<>(List.of("Channel", "Monitors", "Monitors$Notification",
                 "Monitors$Notification$Recv", "Monitors$Notification$Send", "MpHarnessAccess",
                 "MpHarnessAccess$BodyEnd", "MpHarnessAccess$Snapshot", "MpProcess", "MpProcess$Handle",
-                "MpProcess$Pending", "MpThread", "Nondet", "Visibility")),
+                "MpProcess$Pending", "MpThread", "Nondet", "Symbolic", "Visibility")),
                 new TreeSet<>(publicClasses("org.mpi_sws.jmc.api.mp").keySet()));
         Map<String, Integer> snapshot = new TreeMap<>();
         for (String n : List.of("taskId", "iteration", "callOpen", "callFailed", "end", "thrown", "toString")) {
@@ -275,6 +278,9 @@ class LifecycleBoundaryTest {
             calls.put("chooseIndex-1", () -> Nondet.chooseIndex(1));
             calls.put("choose", () -> Nondet.choose(List.of(1, 2)));
             calls.put("assume-true", () -> MpProcess.assume(true));
+            calls.put("eval-constant", () -> Symbolic.eval(SymBool.of(false)));
+            calls.put("check-constant", () -> Symbolic.check(SymBool.of(true)));
+            calls.put("assume-constant", () -> Symbolic.assume(SymBool.of(true)));
             calls.put("checkpoint", () -> MpProcess.checkpoint(1));
             calls.put("create", () -> pending[0] = MpProcess.create("c"));
             calls.put("pending-tid", () -> pending[0].tid());
@@ -361,6 +367,9 @@ class LifecycleBoundaryTest {
         put(expected, calls, false, "chooseIndex 0", () -> Nondet.chooseIndex(0));
         put(expected, calls, false, "choose null", () -> Nondet.choose(null));
         put(expected, calls, false, "choose empty", () -> Nondet.choose(List.of()));
+        put(expected, calls, false, "eval null", () -> Symbolic.eval(null));
+        put(expected, calls, false, "check null", () -> Symbolic.check(null));
+        put(expected, calls, false, "assume null", () -> Symbolic.assume(null));
         Map<String, Boolean> seen = Collections.synchronizedMap(new LinkedHashMap<>());
         // one process for each call, one after the other: every process starts with clear marks
         check(new Evaluating(), 1, () -> calls.forEach((name, call) ->
@@ -521,6 +530,9 @@ class LifecycleBoundaryTest {
             s.calls.put("tryRecv", () -> Channel.tryRecv(M));
             s.calls.put("chooseIndex", () -> Nondet.chooseIndex(2));
             s.calls.put("assume", () -> MpProcess.assume(false));
+            s.calls.put("eval", () -> Symbolic.eval(SymInt.variable("x").lt(1)));
+            s.calls.put("symbolic-check", () -> Symbolic.check(SymInt.variable("x").lt(1)));
+            s.calls.put("symbolic-assume", () -> Symbolic.assume(SymInt.variable("x").lt(1)));
             s.calls.put("self", MpProcess::self);
             s.calls.put("checkpoint", () -> MpProcess.checkpoint(1));
             s.calls.put("spawn", () -> MpProcess.spawn(() -> { }));
@@ -536,7 +548,7 @@ class LifecycleBoundaryTest {
         });
         Map<String, String> expected = new LinkedHashMap<>();
         s.calls.keySet().forEach(n -> expected.put(n, "refused asked 1"));
-        assertEquals(14, expected.size(), "operations tried");
+        assertEquals(17, expected.size(), "operations tried");
         assertEquals(expected, new LinkedHashMap<>(s.seen));
     }
 
@@ -559,6 +571,9 @@ class LifecycleBoundaryTest {
             calls.put("tryRecv", () -> Channel.tryRecv(M));
             calls.put("chooseIndex", () -> Nondet.chooseIndex(2));
             calls.put("assume", () -> MpProcess.assume(false));
+            calls.put("eval", () -> Symbolic.eval(SymInt.variable("x").lt(1)));
+            calls.put("symbolic-check", () -> Symbolic.check(SymInt.variable("x").lt(1)));
+            calls.put("symbolic-assume", () -> Symbolic.assume(SymInt.variable("x").lt(1)));
             calls.put("self", MpProcess::self);
             calls.put("checkpoint", () -> MpProcess.checkpoint(1));
             calls.put("spawn", () -> MpProcess.spawn(() -> { }));
@@ -586,7 +601,7 @@ class LifecycleBoundaryTest {
             p.start(() -> { }).await();
             h.await();
         });
-        assertEquals(14, expected.size(), "operations tried");
+        assertEquals(17, expected.size(), "operations tried");
         assertEquals(expected, new LinkedHashMap<>(seen));
     }
 }

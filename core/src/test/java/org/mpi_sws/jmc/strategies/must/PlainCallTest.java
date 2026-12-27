@@ -7,12 +7,15 @@ import org.junit.jupiter.api.Test;
 import org.mpi_sws.jmc.api.mp.Channel;
 import org.mpi_sws.jmc.api.mp.MpProcess;
 import org.mpi_sws.jmc.api.mp.Nondet;
+import org.mpi_sws.jmc.api.mp.Symbolic;
 import org.mpi_sws.jmc.api.mp.Visibility;
 import org.mpi_sws.jmc.api.mp.sync.AtomicInteger;
 import org.mpi_sws.jmc.api.util.statements.JmcAssert;
 import org.mpi_sws.jmc.mp.events.CommunicationModel;
 import org.mpi_sws.jmc.mp.events.MpMessage;
 import org.mpi_sws.jmc.mp.events.Tid;
+import org.mpi_sws.jmc.mp.symbolic.SymBool;
+import org.mpi_sws.jmc.mp.symbolic.SymInt;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.scheduling.SchedulingChoice;
 
@@ -51,6 +54,7 @@ class PlainCallTest {
 
     private static final Tid SELF = Tid.of(2);
     private static final Msg MESSAGE = new Msg(1);
+    private static final SymBool CONDITION = SymInt.variable("x").lt(0);
 
     /** The operations that raise no event, or none if they succeed. */
     private static final Map<String, Runnable> SILENT = new LinkedHashMap<>();
@@ -68,6 +72,8 @@ class PlainCallTest {
         SILENT.put("assumeOfTrue", () -> MpProcess.assume(true));
         SILENT.put("chooseOfOne", () -> Nondet.chooseIndex(1));
         SILENT.put("chooseOfNone", () -> Nondet.choose(List.of()));
+        SILENT.put("evalOfConstant", () -> Symbolic.eval(SymBool.of(true)));
+        CALLS.put("eval", () -> Symbolic.eval(CONDITION));
         CALLS.put("send", () -> Channel.send(CommunicationModel.ASYN, SELF, MESSAGE));
         CALLS.put("recv", () -> Channel.recv(CommunicationModel.ASYN));
         CALLS.put("tryRecv", () -> Channel.tryRecv(CommunicationModel.ASYN));

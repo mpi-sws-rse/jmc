@@ -9,6 +9,7 @@ import org.mpi_sws.jmc.runtime.HaltExecutionException;
 import org.mpi_sws.jmc.runtime.HaltTaskException;
 import org.mpi_sws.jmc.runtime.JmcRefusal;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
+import org.mpi_sws.jmc.runtime.JmcUnsupportedEventException;
 import org.mpi_sws.jmc.runtime.RegionProfiler;
 import org.mpi_sws.jmc.runtime.RegionProfiler.Counter;
 import org.mpi_sws.jmc.runtime.RegionProfiler.Region;
@@ -647,7 +648,8 @@ public class TrustStrategy extends TrackActiveTasksStrategy
 
     /**
      * Updates the active-task trackers and feeds the event to the algorithm (translated via {@link
-     * EventFactory}). While replaying a recorded trace, the algorithm is not updated.
+     * EventFactory}). While replaying a recorded trace, the algorithm is not updated. A symbolic condition of the
+     * message-passing API is refused in both cases.
      *
      * @param event the runtime event.
      * @throws HaltTaskException if the current task must halt.
@@ -676,6 +678,10 @@ public class TrustStrategy extends TrackActiveTasksStrategy
             super.updateEvent(event);
         } finally {
             RegionProfiler.exit(Region.SCHED);
+        }
+        if (event.getType() == JmcRuntimeEvent.Type.MP_CONSTRAINT_EVENT) {
+            // Here and not only in the EventFactory: a replay does not reach that.
+            throw JmcRefusal.recorded(new JmcUnsupportedEventException(event.getType(), "trust"));
         }
         if (recordedTrace != null) {
             // If we are replaying a recorded trace, we do not update the algorithm with new events

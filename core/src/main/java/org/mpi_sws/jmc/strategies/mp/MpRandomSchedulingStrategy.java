@@ -16,12 +16,14 @@ import org.mpi_sws.jmc.mp.semantics.Pending;
 import org.mpi_sws.jmc.runtime.HaltExecutionException;
 import org.mpi_sws.jmc.runtime.HaltTaskException;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
+import org.mpi_sws.jmc.runtime.JmcUnsupportedEventException;
 import org.mpi_sws.jmc.runtime.scheduling.MpDeliveryValue;
 import org.mpi_sws.jmc.runtime.scheduling.MpFaultValue;
 import org.mpi_sws.jmc.runtime.scheduling.PrimitiveValue;
 import org.mpi_sws.jmc.runtime.scheduling.SchedulingChoice;
 import org.mpi_sws.jmc.runtime.scheduling.SchedulingChoiceValue;
 import org.mpi_sws.jmc.strategies.RandomSchedulingStrategy;
+import org.mpi_sws.jmc.strategies.must.MustStrategy;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -71,6 +73,8 @@ import java.util.function.Predicate;
  *       first time this happens ({@link JmcModelCheckerReport#setBlockedIterations}), which is
  *       what {@code @JmcExpectExecutions} subtracts.</li>
  *   <li>{@code ND_EVENT}: a uniformly random index, as a {@link PrimitiveValue}.</li>
+ *   <li>{@code MP_CONSTRAINT_EVENT} and the symbolic events of {@code api.symbolic}: refused with a {@link
+ *       JmcUnsupportedEventException}; there are no symbolic values here.</li>
  * </ul>
  *
  * <p><b>After a block.</b> A blocked task counts as finished under JMC's conventions: whoever
@@ -234,6 +238,7 @@ public class MpRandomSchedulingStrategy extends RandomSchedulingStrategy
      *
      * @param event the event
      * @throws HaltTaskException never from this class; propagated from the superclass
+     * @throws JmcUnsupportedEventException on a symbolic event
      * @throws HaltExecutionException on a re-entrant guard; on main's next event after a fault
      *     detected on another task's thread; or on main's {@code FINISH_EVENT} or
      *     {@code ASSUME_EVENT(false)} while a spawned process is still live
@@ -246,6 +251,9 @@ public class MpRandomSchedulingStrategy extends RandomSchedulingStrategy
             fail("a receive guard performed an instrumented access (" + type + " from task " + task
                     + " while a guard was being evaluated); a guard may read only its argument and "
                     + "captured locals or final fields", task == 1L);
+        }
+        if (type == JmcRuntimeEvent.Type.MP_CONSTRAINT_EVENT || MustStrategy.isLegacySymbolic(type)) {
+            throw refusal(type);
         }
         if (type == JmcRuntimeEvent.Type.MP_ASSERT_FAILED_EVENT) {
             // Raised only when summarising is on and outside a receive guard (see MpThread.reportAssertion).
@@ -471,6 +479,19 @@ public class MpRandomSchedulingStrategy extends RandomSchedulingStrategy
         }
         LOGGER.error("mp-random fault: {}", message);
         throw f;
+    }
+
+    /**
+     * Records the refusal of an event as this iteration's fault, so that the run fails also if the program catches the
+     * exception, and as a broken rule, not a failure of the process.
+     *
+     * @param type the type of the refused event
+     * @return the exception for the caller to throw
+     */
+    private JmcUnsupportedEventException refusal(JmcRuntimeEvent.Type type) {
+        JmcUnsupportedEventException e = new JmcUnsupportedEventException(type, getClass().getSimpleName());
+        latch(e.getMessage());
+        return e;
     }
 
     /**

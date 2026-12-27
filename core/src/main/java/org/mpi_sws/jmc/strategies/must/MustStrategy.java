@@ -180,7 +180,10 @@ public class MustStrategy extends TrackActiveTasksStrategy
      */
     private final Map<Long, String> asserted = new LinkedHashMap<>();
 
-    /** Whether a receive guard is being evaluated: an assertion it raises is the guard's fault, never a process's. */
+    /**
+     * Whether a receive guard is being evaluated: an assertion it raises is the guard's fault, never a process's, and a
+     * symbolic condition is refused in it.
+     */
     private boolean inGuard;
 
     /** The iterations, explored without another fault, in which at least one process's assertion failed. */
@@ -1202,6 +1205,12 @@ public class MustStrategy extends TrackActiveTasksStrategy
             cutoff.updateEvent(event);
             return;
         }
+        if (!collided && (event.getType() == JmcRuntimeEvent.Type.MP_CONSTRAINT_EVENT
+                || isLegacySymbolic(event.getType()))) {
+            // First, before anything of the iteration changes; a guard on the scheduler thread has no task either.
+            // After a collision the iteration is no execution of the program, and the event is ignored like any other.
+            throw halt(symbolicRefusal(event));
+        }
         if (event.getType() == JmcRuntimeEvent.Type.MP_ASSERT_FAILED_EVENT) {
             if (!collided) {
                 onAssertFailed(event);
@@ -1420,6 +1429,44 @@ public class MustStrategy extends TrackActiveTasksStrategy
                     + " ended before main returns, and MpProcess.runMain waits only for the daemons created before it"
                     + " returns");
         }
+    }
+
+    /**
+     * Whether a type is one of the events of the symbolic values of {@code org.mpi_sws.jmc.api.symbolic}, which only
+     * the strategy {@code trust} answers. They are not the constraint events of {@code api.mp.Symbolic}.
+     *
+     * @param type the type of an event
+     * @return whether it is a legacy symbolic event
+     */
+    public static boolean isLegacySymbolic(JmcRuntimeEvent.Type type) {
+        return switch (type) {
+            case SYMBOLIC_EVENT, SYMB_ASSERT_EVENT, SYMB_ASSUME_EVENT, SYMB_ARTH_EVENT -> true;
+            default -> false;
+        };
+    }
+
+    /**
+     * Why a symbolic event is refused. A place or a mode that excludes symbolic conditions is named first. Whether a
+     * program has such conditions is not known before it raises one, so the modes cannot refuse it earlier.
+     */
+    private String symbolicRefusal(JmcRuntimeEvent event) {
+        if (isLegacySymbolic(event.getType())) {
+            return "the legacy symbolic event " + event.getType() + " (package org.mpi_sws.jmc.api.symbolic) is not"
+                    + " supported by must";
+        }
+        String where = inGuard ? "inside a receive guard"
+                : Long.valueOf(1L).equals(event.getTaskId()) ? "evaluated by main"
+                : split != null ? "in a split run"
+                : witnessSink != null ? "in a run that writes witnesses"
+                : graphSink != null ? "in a run that writes the graph store"
+                : spec != null ? "in a run with the online check"
+                : rolesInSpawnOrder != null ? "in an export"
+                : memory ? "with shared memory (jmc.must.memory, jmc.agent.readValues)"
+                : ownership ? "with the ownership check (jmc.must.ownership)"
+                : segments != null ? "with recorded declared states"
+                : null;
+        return "a symbolic condition (" + event.getType() + ") "
+                + (where == null ? "is not supported yet by must" : where + " is not supported by must");
     }
 
     /**
@@ -2144,16 +2191,7 @@ public class MustStrategy extends TrackActiveTasksStrategy
                     deleted.add(e.key);
                 }
             }
-            boolean ok = revisitCondition(r, w);
-            for (Graph.Node e : graph.nodesByStamp()) {
-                if (!ok) {
-                    break;
-                }
-                if (deleted.contains(e.key)) {
-                    ok = revisitCondition(e, w);
-                }
-            }
-            if (!ok) {
+            if (!revisitConditions(r, deleted, w)) {
                 continue;
             }
             Set<EventKey> keep = new HashSet<>();
@@ -2563,16 +2601,7 @@ public class MustStrategy extends TrackActiveTasksStrategy
                     deleted.add(e.key);
                 }
             }
-            boolean ok = revisitCondition(r, s);
-            for (Graph.Node e : graph.nodesByStamp()) {
-                if (!ok) {
-                    break;
-                }
-                if (deleted.contains(e.key)) {
-                    ok = revisitCondition(e, s);
-                }
-            }
-            if (!ok) {
+            if (!revisitConditions(r, deleted, s)) {
                 continue;
             }
             Set<EventKey> keep = new HashSet<>();
@@ -2590,14 +2619,46 @@ public class MustStrategy extends TrackActiveTasksStrategy
     }
 
     /**
+     * Whether {@code r} and every event of {@code deleted} satisfy the revisit condition for {@code s}. The constraints
+     * among them come last: they end the run, but not for a revisit that another event rules out.
+     */
+    private boolean revisitConditions(Graph.Node r, Set<EventKey> deleted, Graph.Node s) {
+        if (!revisitCondition(r, s)) {
+            return false;
+        }
+        List<Graph.Node> constraints = new ArrayList<>();
+        for (Graph.Node e : graph.nodesByStamp()) {
+            if (!deleted.contains(e.key)) {
+                continue;
+            }
+            if (e.label instanceof MpLabel.Constraint) {
+                constraints.add(e);
+            } else if (!revisitCondition(e, s)) {
+                return false;
+            }
+        }
+        for (Graph.Node e : constraints) {
+            if (!revisitCondition(e, s)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
      * Lines 17–22 for {@code e} and the revisiting send {@code s}, on the current graph: whether
      * {@code e} is maximal, i.e. exploring it differently now would not duplicate another
      * execution. A non-blocking receive must read ⊥, a nondet must have chosen index 0, a send
      * must not be read by an event kept in the previous graph, and a blocking receive must read
      * the least of its options among the events inserted no later than it or in the prefix of
-     * {@code s}.
+     * {@code s}. Whether a constraint is maximal depends on the constraints before it and is not decided here: the run
+     * ends, since either answer could be wrong without a message.
      */
     private boolean revisitCondition(Graph.Node e, Graph.Node s) {
+        if (e.label instanceof MpLabel.Constraint) {
+            throw halt("a backward revisit that deletes a symbolic condition (event " + e.key + ") is not supported"
+                    + " yet by must");
+        }
         if (e.label instanceof MpLabel.Recv r && !r.blocking()) {
             return e.bottom;
         }
@@ -3092,14 +3153,13 @@ public class MustStrategy extends TrackActiveTasksStrategy
 
     /**
      * The receiver's guard, evaluated in a guard context wherever it is evaluated (on a process thread or the
-     * scheduler's) when failed assertions are summarised: an assertion it raises is not a process's failed assertion,
-     * and anything it throws is recorded as the receiver's guard fault before it propagates. Without summarising, the
-     * guard itself.
+     * scheduler's), so that a symbolic condition in it is refused as such. When failed assertions are summarised, an
+     * assertion it raises is not a process's failed assertion, and anything it throws is recorded as the receiver's
+     * guard fault before it propagates. Without summarising, a throw is not recorded here.
      */
     private Predicate<MpMessage> inGuardContext(long receiver, Predicate<MpMessage> guard) {
-        if (guard == null || !assertionsAsErr) {
-            // Without summarising, a guard's throw is handled exactly as before.
-            return guard;
+        if (guard == null) {
+            return null;
         }
         return m -> {
             boolean outer = inGuard;
@@ -3107,9 +3167,11 @@ public class MustStrategy extends TrackActiveTasksStrategy
             try {
                 return guard.test(m);
             } catch (Throwable t) {
-                fail("the receive guard of process " + nameOfId.get(receiver) + " (task "
-                        + runtimeOfStable.get(receiver) + ") threw " + describe(t)
-                        + "; a guard must not throw or call the JMC API", MpFailureKind.PROCESS);
+                if (assertionsAsErr) {
+                    fail("the receive guard of process " + nameOfId.get(receiver) + " (task "
+                            + runtimeOfStable.get(receiver) + ") threw " + describe(t)
+                            + "; a guard must not throw or call the JMC API", MpFailureKind.PROCESS);
+                }
                 throw t;
             } finally {
                 inGuard = outer;

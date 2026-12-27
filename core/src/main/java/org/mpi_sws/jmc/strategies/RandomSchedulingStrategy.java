@@ -205,7 +205,8 @@ public class RandomSchedulingStrategy extends TrackActiveTasksStrategy
         JmcRuntimeEvent.Type type = event.getType();
         boolean messagePassing = type == JmcRuntimeEvent.Type.MP_SEND_EVENT
                 || type == JmcRuntimeEvent.Type.MP_RECV_REQUEST_EVENT
-                || type == JmcRuntimeEvent.Type.ND_EVENT;
+                || type == JmcRuntimeEvent.Type.ND_EVENT
+                || type == JmcRuntimeEvent.Type.MP_CONSTRAINT_EVENT;
         if (messagePassing && !(this instanceof MpAwareStrategy)) {
             throw JmcRefusal.recorded(
                     new JmcUnsupportedEventException(type, getClass().getSimpleName()));

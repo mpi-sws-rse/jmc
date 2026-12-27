@@ -22,10 +22,11 @@ import org.mpi_sws.jmc.strategies.mp.TrustedFailures;
  *   <li>{@link JmcRuntime} is initialised before the arguments of an operation are checked, not after.
  *       {@link MpThread} is not: a failure of its initialisation does not replace that of an argument check.
  *   <li>The installed strategy is looked up (two field reads and a type test) at the begin of each operation ({@code
- *       send}, {@code recv}, {@code tryRecv}, a choice of at least two, {@code assume(false)}, {@code self}, {@code
- *       spawn}, {@code spawnDaemon}, {@code create}, {@code createDaemon}, {@code Pending.tid}, {@code Pending.start},
- *       {@code Handle.await}; {@code checkpoint} did so before), in {@code runMain}, at each event, at the creation
- *       of a process, in the public constructors and methods of {@code MpThread} that only JMC may use, before the
+ *       send}, {@code recv}, {@code tryRecv}, a choice of at least two, {@code Symbolic.eval} of a condition that is
+ *       no constant, {@code assume(false)}, {@code self}, {@code spawn}, {@code spawnDaemon}, {@code create},
+ *       {@code createDaemon}, {@code Pending.tid}, {@code Pending.start}, {@code Handle.await}; {@code
+ *       checkpoint} did so before), in {@code runMain}, at each event, at the creation of a process, in
+ *       the public constructors and methods of {@code MpThread} that only JMC may use, before the
  *       harness, and in the symbolic {@code JmcAssert.check}.
  *   <li>{@link ApiCallers#note} reads one more field at the begin of each operation, and of {@code
  *       JmcAssert.check(boolean)}.

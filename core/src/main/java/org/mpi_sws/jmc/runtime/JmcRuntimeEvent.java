@@ -379,5 +379,12 @@ public class JmcRuntimeEvent {
          * {@code org.mpi_sws.jmc.strategies.mp.CheckpointAware} and uses checkpoints; the strategy returns no answer.
          */
         MP_CHECKPOINT_EVENT,
+        /**
+         * A branch on a symbolic condition ({@code api.mp.Symbolic}). Parameter: {@code formula}, the condition, a
+         * {@code org.mpi_sws.jmc.mp.symbolic.SymBool} that is not a constant. To be answered with the outcome, a
+         * boolean {@code PrimitiveValue}; a strategy that does not support it must refuse it. Not to be confused with
+         * SYMBOLIC_EVENT and the SYMB_ events above, which belong to {@code api.symbolic}.
+         */
+        MP_CONSTRAINT_EVENT,
     }
 }

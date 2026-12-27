@@ -8,6 +8,7 @@ import org.mpi_sws.jmc.api.mp.MpHarnessAccess;
 import org.mpi_sws.jmc.api.mp.MpProcess;
 import org.mpi_sws.jmc.api.mp.MpThread;
 import org.mpi_sws.jmc.api.mp.Nondet;
+import org.mpi_sws.jmc.api.mp.Symbolic;
 import org.mpi_sws.jmc.api.mp.Visibility;
 import org.mpi_sws.jmc.api.mp.sync.AtomicInteger;
 import org.mpi_sws.jmc.api.mp.sync.AtomicReference;
@@ -19,8 +20,11 @@ import org.mpi_sws.jmc.checker.JmcModelChecker;
 import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 import org.mpi_sws.jmc.mp.events.Annotation;
 import org.mpi_sws.jmc.mp.events.CommunicationModel;
+import org.mpi_sws.jmc.mp.events.MpLabel;
 import org.mpi_sws.jmc.mp.events.MpMessage;
 import org.mpi_sws.jmc.mp.events.Tid;
+import org.mpi_sws.jmc.mp.symbolic.SymBool;
+import org.mpi_sws.jmc.mp.symbolic.SymInt;
 import org.mpi_sws.jmc.runtime.Generation;
 import org.mpi_sws.jmc.runtime.HaltCheckerException;
 import org.mpi_sws.jmc.runtime.HaltExecutionException;
@@ -447,7 +451,7 @@ public final class CutoffRun {
      *
      * <p><b>What this does not cover.</b> Some code is linked only at its first use ({@code invokedynamic}: lambdas,
      * method references, record methods, string concatenation), outside a bracket. For it assumption (R) is needed: the
-     * program does not swallow or replace a {@code LinkageError} that concerns a class of JMC. The full list, 63 items:
+     * program does not swallow or replace a {@code LinkageError} that concerns a class of JMC. The full list, 67 items:
      *
      * <ul>
      *   <li>10 in {@link Channel}: the guard {@code m -> true} of {@code recv} and of {@code tryRecv} without a guard;
@@ -458,7 +462,10 @@ public final class CutoffRun {
      *   <li>5: the outer lambda in {@code create} of {@code Mutex}, {@code Notify}, {@code AtomicInteger}, {@code
      *       AtomicBoolean} and {@code AtomicReference}; a cutoff run refuses these objects anyway;
      *   <li>2: {@code Tid.toString}, with and without a role;
-     *   <li>1: the text of the refusal in {@code Nondet.chooseIndex(0)}.
+     *   <li>1: the text of the refusal in {@code Nondet.chooseIndex(0)};
+     *   <li>4: the texts of the refusals in {@link SymInt} (a product that is not linear; an accessor of the wrong
+     *       kind) and in {@link SymBool} ({@code constantValue} of a formula that is no constant; an accessor of the
+     *       wrong kind).
      * </ul>
      *
      * <p>If such a linkage fails and the program swallows the error, the run can say SAFE, and UNSAFE if the program
@@ -484,6 +491,15 @@ public final class CutoffRun {
                     ApiCallers.class, TrustedFailures.class, RunControl.class, Verdict.class, FailureRecord.class,
                     DeclarationCheck.class, SegmentTable.class)) {
                 initialise(c);
+            }
+            for (Class<?> c : List.of(Symbolic.class, SymInt.class, SymBool.class, MpLabel.Constraint.class)) {
+                // Fails if a member class cannot be loaded; getNestMembers leaves such a class out.
+                initialise(c);
+                // All classes of the source file, by the list in the class file: also those that only the compiler
+                // names, such as that of a switch over an enum, which getDeclaredClasses leaves out.
+                for (Class<?> member : c.getNestMembers()) {
+                    Class.forName(member.getName(), true, member.getClassLoader());
+                }
             }
         } catch (ClassNotFoundException | LinkageError e) {
             throw new IllegalStateException("a class of JMC cannot be initialised", e);
