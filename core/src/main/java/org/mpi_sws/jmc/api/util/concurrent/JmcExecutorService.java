@@ -141,6 +141,10 @@ public class JmcExecutorService extends ThreadPoolExecutor {
         accepted.clear();
         for (int i = 0; i < capacity; i++) {
             JmcExecutorWorker worker = new JmcExecutorWorker(i, queue, counter);
+            if (JmcRuntime.isOutside()) {
+                // No execution ends this worker, and it never gets a task: the JVM may exit.
+                worker.setDaemon(true);
+            }
             workers.add(worker);
             worker.start();
         }

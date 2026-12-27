@@ -61,8 +61,10 @@ class OutsideACheckTest {
         oneThread();
     }
 
-    private static void oneThread() {
+    private static void oneThread() throws InterruptedException {
         assertEquals("7 2 true true false true false", OutsidePrograms.oneThread());
+        assertEquals(1, OutsidePrograms.unmodelled());
+        assertTrue(OutsidePrograms.poolWithoutATask());
         assertThrows(IllegalMonitorStateException.class, OutsidePrograms::unlockWithoutLock);
         assertThrows(IllegalMonitorStateException.class, OutsidePrograms::notifyWithoutMonitor);
     }
@@ -81,7 +83,10 @@ class OutsideACheckTest {
     /** Threads that JMC does not control share a lock and a monitor. */
     private static void excludes() throws Exception {
         List<Consumer<OutsidePrograms.Counter>> programs =
-                List.of(counter -> counter.lock(20_000), counter -> counter.block(20_000));
+                List.of(
+                        counter -> counter.lock(20_000),
+                        counter -> counter.block(20_000),
+                        counter -> counter.add(20_000));
         for (Consumer<OutsidePrograms.Counter> program : programs) {
             OutsidePrograms.Counter counter = new OutsidePrograms.Counter();
             List<Thread> threads = new ArrayList<>();
@@ -93,7 +98,7 @@ class OutsideACheckTest {
             for (Thread thread : threads) {
                 thread.join();
             }
-            assertEquals(80_000, counter.count);
+            assertEquals(80_000, counter.count + counter.added());
         }
     }
 }

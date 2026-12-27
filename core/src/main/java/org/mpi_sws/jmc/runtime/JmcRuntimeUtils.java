@@ -114,12 +114,12 @@ public class JmcRuntimeUtils {
     /**
      * Whether the agent runs with its {@code readValues} option. Then the scheduling strategy
      * may supply the value of a read, and code that reports reads itself has to take the value
-     * from {@link #yieldRead}.
+     * from {@link #yieldRead}. Outside a check there is no strategy that supplies one.
      *
-     * @return whether the option is enabled
+     * @return whether the option is enabled and an execution is under way
      */
     public static boolean readValuesEnabled() {
-        return Boolean.getBoolean("jmc.agent.readValues");
+        return Boolean.getBoolean("jmc.agent.readValues") && !JmcRuntime.isOutside();
     }
 
     /**

@@ -3,11 +3,14 @@ package org.mpi_sws.jmc.test.outside;
 import java.util.Random;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.locks.LockSupport;
 import java.util.concurrent.locks.ReentrantLock;
 
 /** Instrumented code that the test calls outside a check. */
-class OutsidePrograms {
+public class OutsidePrograms {
 
     static class Early {
         static int size = 3;
@@ -42,7 +45,7 @@ class OutsidePrograms {
         return between.used;
     }
 
-    static class Counter {
+    public static class Counter {
         final ReentrantLock lock = new ReentrantLock();
         final AtomicInteger atomic = new AtomicInteger();
         int count;
@@ -56,6 +59,25 @@ class OutsidePrograms {
                 } finally {
                     lock.unlock();
                     lock.unlock();
+                }
+            }
+        }
+
+        public int added() {
+            return atomic.get();
+        }
+
+        public void add(int times) {
+            for (int i = 0; i < times; i++) {
+                switch (i % 3) {
+                    case 0 -> atomic.incrementAndGet();
+                    case 1 -> atomic.getAndAdd(1);
+                    default -> {
+                        int old = atomic.get();
+                        while (!atomic.compareAndSet(old, old + 1)) {
+                            old = atomic.get();
+                        }
+                    }
                 }
             }
         }
@@ -74,7 +96,7 @@ class OutsidePrograms {
     }
 
     /** What one thread can do with the replaced classes. */
-    static String oneThread() {
+    public static String oneThread() {
         Counter counter = new Counter();
         counter.atomic.incrementAndGet();
         counter.atomic.compareAndSet(1, 7);
@@ -117,6 +139,21 @@ class OutsidePrograms {
     static void pool() {
         ExecutorService pool = Executors.newFixedThreadPool(1);
         pool.submit(() -> {});
+    }
+
+    /** A pool without a task. */
+    static boolean poolWithoutATask() throws InterruptedException {
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        pool.shutdown();
+        return pool.isShutdown() && pool.awaitTermination(1, TimeUnit.SECONDS);
+    }
+
+    /** What JMC refuses in a check is plain Java too. */
+    static int unmodelled() {
+        LockSupport.parkNanos(1);
+        Semaphore semaphore = new Semaphore(2);
+        semaphore.acquireUninterruptibly();
+        return semaphore.availablePermits();
     }
 
     static void waits() throws InterruptedException {
