@@ -87,13 +87,13 @@ a pool's thread. `invokeAll` and `invokeAny` ignore their time limit.
 
 ## Threads that main does not join
 
-With the strategy `trust` the other threads run on after main has ended, as in Java, and the execution
+With the strategy `trust` and the estimators built on it, the other threads run on after main has ended, as in Java, and the execution
 ends when none can go on.
 
 - A thread that never ends keeps the execution going until it has more events than `maxEvents`; the
   check is then reported as incomplete. This holds for daemon threads too, which Java stops when the
   other threads have ended. Let the program end such threads, or join them.
-- Threads that wait for each other at a join after the end of main are not reported: the execution
+- Threads or pool tasks that wait for each other at a join or `get()` after the end of main are not reported: the execution
   counts as completed.
 
 The strategies `random` and `pct` end an execution with main. What the other threads would do after

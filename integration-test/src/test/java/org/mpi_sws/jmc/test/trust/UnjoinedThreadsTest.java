@@ -71,6 +71,17 @@ public class UnjoinedThreadsTest {
         counts(0, 2, policy, UnjoinedThreadsProgram::mainHaltedWithTheLock);
     }
 
+    /** A wait that never ends is stopped by the bound on the events. */
+    @ParameterizedTest
+    @EnumSource(SchedulingPolicy.class)
+    public void waitsForARemovedTask(SchedulingPolicy policy) {
+        JmcCheckerException thrown =
+                assertThrows(
+                        JmcCheckerException.class,
+                        () -> check(policy, UnjoinedThreadsProgram::waitsForARemovedTask));
+        assertTrue(thrown.getMessage().startsWith("The check is incomplete"), thrown.getMessage());
+    }
+
     /** What trust refuses in a thread ends the check, also after the end of main. */
     @ParameterizedTest
     @EnumSource(SchedulingPolicy.class)

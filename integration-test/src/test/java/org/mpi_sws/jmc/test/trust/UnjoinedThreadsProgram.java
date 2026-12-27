@@ -1,5 +1,9 @@
 package org.mpi_sws.jmc.test.trust;
 
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.locks.ReentrantLock;
 import org.mpi_sws.jmc.api.util.statements.JmcAssume;
 
@@ -55,6 +59,32 @@ public class UnjoinedThreadsProgram {
         lock.lock();
         JmcAssume.assume(false);
         lock.unlock();
+    }
+
+    /**
+     * The thread waits for a task that its pool gives up before it starts: the first task keeps the
+     * only worker until main has shut the pool down. In Java too, nobody ends this wait.
+     */
+    public void waitsForARemovedTask() {
+        ReentrantLock gate = new ReentrantLock();
+        ExecutorService pool = Executors.newSingleThreadExecutor();
+        gate.lock();
+        pool.submit(
+                () -> {
+                    gate.lock();
+                    gate.unlock();
+                });
+        Future<?> removed = pool.submit(() -> {});
+        start(
+                () -> {
+                    try {
+                        removed.get();
+                    } catch (InterruptedException | ExecutionException e) {
+                        throw new IllegalStateException(e);
+                    }
+                });
+        pool.shutdownNow();
+        gate.unlock();
     }
 
     /** The thread calls a method that trust refuses. */

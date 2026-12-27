@@ -282,6 +282,8 @@ public class JmcFuture<T> implements RunnableFuture<T> {
             thread.joinTask(millis, null);
         }
         while (removed && !future.isDone()) {
+            // No event: counted, or the bound on the events would not end a wait for ever.
+            JmcRuntime.countStep();
             JmcRuntime.yield();
         }
     }
