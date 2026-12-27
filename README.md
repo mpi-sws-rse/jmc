@@ -553,6 +553,7 @@ With every setting a check ends with "not supported" if the program uses
 - a Java future made from a Scala future (`asJava` of `scala.jdk.FutureConverters`);
 - `Await.result` or `Await.ready` on a future that is not completed yet. With the default setting, `Await` on a completed future works, and with a time limit of zero or less it throws `TimeoutException` as usual;
 - `SyncVar.get` or `take` with a time limit above zero, if the variable is empty;
+- `scala.ref.ReferenceQueue.remove`, with or without a time limit; `poll` works;
 - `scala.sys.process` with a pipe between processes, `lazyLines` or `lineStream`.
 
 With the default setting a check also ends with "not supported" if the program uses
@@ -573,7 +574,7 @@ If the library is not instrumented, a check does not see, and does not report,
 
 If `excludedPackages` leaves out only a part of the library, this holds for that part, and threads and waits in it can stay unseen.
 
-A shutdown hook (`scala.sys.addShutdownHook`, `scala.sys.ShutdownHookThread`) is not refused with any setting: its thread runs when the JVM ends, outside every check, as with Java's `Runtime.addShutdownHook`. A wait in `scala.ref.ReferenceQueue.remove` is not seen with any setting, as in a Java program.
+A shutdown hook (`scala.sys.addShutdownHook`, `scala.sys.ShutdownHookThread`) is not refused with any setting: its thread runs when the JVM ends, outside every check, as with Java's `Runtime.addShutdownHook`.
 
 An instrumented library adds events to each execution, and the strategy `random` then finds a race less often if the threads start far apart. For a program that uses much of the library, use `pct`. `trust` can end without a result if a class of the library is first used after a thread was started.
 

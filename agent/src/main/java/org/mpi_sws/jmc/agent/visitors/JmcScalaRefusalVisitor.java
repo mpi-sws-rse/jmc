@@ -39,7 +39,8 @@ import java.util.stream.Stream;
  *       collection or builder gets its {@code TaskSupport}, and those that run a task;
  *   <li>the methods that give the default pools of the parallel collections;
  *   <li>the constructor of the Java future that {@code scala.jdk.FutureConverters} makes, and, for one
- *       made before the check, the methods that run on the common pool of the JDK or wait.
+ *       made before the check, the methods that run on the common pool of the JDK or wait;
+ *   <li>{@code remove} of {@code scala.ref.ReferenceQueue}, which waits for the garbage collector.
  * </ul>
  *
  * <p>These are refused only if the agent does not instrument the class, since JMC then sees neither
@@ -163,7 +164,8 @@ public final class JmcScalaRefusalVisitor extends ClassVisitor {
                             "whenComplete",
                             "handle",
                             "exceptionally",
-                            "get"));
+                            "get"),
+                    waits("scala/ref/ReferenceQueue", "remove"));
 
     /**
      * What is refused if the class is not instrumented; else JMC sees the thread or the wait. A name
