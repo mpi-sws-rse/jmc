@@ -331,11 +331,13 @@ public class MpStaticWriteRefusalTest {
      */
     @Test
     void inheritedFieldWrittenThroughSubclass_isAccepted() {
-        expect(PASSED, () -> {
+        // One check only: every execution of it, also the second, must find the initial value again.
+        assertEquals(PASSED, Checks.check(null, () -> MpProcess.runMain(() -> {
             harmless();
+            assertEquals(1, Parent.s);
             Heir.s = 2;
             assertEquals(2, Parent.s);
-        });
+        })));
         expect(PASSED, () -> {
             harmless();
             DeclaresIt.s = 2;
@@ -404,13 +406,12 @@ public class MpStaticWriteRefusalTest {
      */
     @Test
     void writeInTheArgumentsOfThisCall_isNotNoticed() {
-        for (Options o : Checks.modes()) {
-            String outcome = Checks.check(o, () -> MpProcess.runMain(() -> {
-                harmless();
-                assertEquals(1, new Node().id);
-            }));
-            assertTrue(!outcome.startsWith("passed") && !outcome.startsWith("not supported"), outcome);
-        }
+        // One check only: a later check of the JVM would start from the counter that this one left.
+        assertEquals("Assertion error in iteration 1: expected: <1> but was: <2>",
+                Checks.check(null, () -> MpProcess.runMain(() -> {
+                    harmless();
+                    assertEquals(1, new Node().id);
+                })));
     }
 
     enum Counted {

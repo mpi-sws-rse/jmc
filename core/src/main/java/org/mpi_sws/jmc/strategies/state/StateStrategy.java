@@ -1115,8 +1115,9 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
      * <p>A write made while the static initializer of a registered class runs is not refused, whichever
      * class the field belongs to: the runtime repeats that initializer, and with it the write, in later
      * executions. This also keeps a check apart from classes that an earlier check of the same JVM
-     * registered, whose initializers the runtime runs again whether or not the program uses them. The
-     * initializer of an interface does not count: the runtime does not run its code again.
+     * registered, whose initializers the runtime runs again whether or not the program uses them. Of
+     * several initializers on the stack the innermost decides, and the initializer of an interface or of a
+     * class that is not registered does not count: the runtime does not run its code again.
      *
      * <p>The answer is asked at each write. Limits, where a check can still pass or fail wrongly:
      *
@@ -1124,7 +1125,15 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
      *   <li>A registered class is not refused, although its initializer gives back only what it assigns: a
      *       static field declared without an initial value and not assigned in the initializer keeps its
      *       value between executions, as does an object that the initializer does not create anew. The
-     *       same holds for a write that an initializer makes on some of its runs only.
+     *       same holds for a write that an initializer makes on some of its runs only, and for one whose
+     *       value depends on what was there before (a counter of another class that the initializer
+     *       advances gives 1 in the first execution and 2 in the second).
+     *   <li>An initializer that reads a static field of another class is run again before that class's own
+     *       initializer if its class was used first: it then copies the value that the previous execution
+     *       left. And it is run before the execution starts, so it reads the initial value where the
+     *       program would have changed the field before the first use of the class.
+     *   <li>The initializer of an interface, an enum or a class that is not instrumented runs once in the
+     *       JVM: the objects it creates and what it does to other classes are not renewed.
      *   <li>A write accepted because an initializer makes it is repeated only as that initializer is run
      *       again: in the order in which the classes were first used, not in the order of this execution,
      *       so an initializer that writes a field of a class used after it is followed by that class's own
@@ -1139,9 +1148,13 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
      *   <li>Changes to an object that a static field of any class refers to are writes to that object, not
      *       to the field, and are not seen here.
      *   <li>Only writes that instrumented code reports are seen: not those of an enum's own code or of a
-     *       class that is not instrumented, not a write in the arguments of a constructor's call of {@code
-     *       this(...)} or {@code super(...)}, and none at all where the agent is told to report
-     *       synchronisation points only.
+     *       class that is not instrumented, not a write by reflection or through a {@code VarHandle}, not
+     *       a write in the arguments of a constructor's call of {@code this(...)} or {@code super(...)},
+     *       and none at all where the agent is told to report synchronisation points only.
+     *   <li>The declaring class is looked up through the context class loader of the writing thread. Where
+     *       that loader does not find the class named at the write, the named class decides: a write
+     *       through a registered subclass to a field of a superclass without an initializer is then
+     *       accepted.
      *   <li>A write by a process that was halted, or while the execution is being ended, is not looked at:
      *       such code does not run in turn with the other tasks, and the registry of classes must be asked
      *       only by the task whose turn it is. The value it writes is there in the next execution as well.
@@ -1210,16 +1223,20 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
 
     /**
      * Whether this thread is running the static initializer of a registered class: the initializer itself
-     * at the first use of the class, or the copy of its body that the runtime calls to run it again. An
-     * interface is left out, because the copy made for an interface does not run the interface's code.
+     * at the first use of the class, or the copy of its body that the runtime calls to run it again. The
+     * innermost initializer on the stack decides, since a write is repeated only if the initializer that
+     * makes it is run again. An interface is left out, because the copy made for an interface does not run
+     * the interface's code.
      *
-     * @return whether such a method is on the stack of this thread
+     * @return whether the innermost initializer on the stack of this thread is such a method
      */
     private static boolean inInitializerOfRegisteredClass() {
-        return StackWalker.getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE).walk(frames -> frames.anyMatch(f ->
-                (f.getMethodName().equals("<clinit>") || f.getMethodName().startsWith("$staticInit"))
-                        && !f.getDeclaringClass().isInterface()
-                        && JmcRuntimeUtils.isRegisteredWithStaticInitializer(f.getClassName())));
+        return StackWalker.getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE).walk(frames -> frames
+                .filter(f -> f.getMethodName().equals("<clinit>") || f.getMethodName().startsWith("$staticInit"))
+                .findFirst()
+                .map(f -> !f.getDeclaringClass().isInterface()
+                        && JmcRuntimeUtils.isRegisteredWithStaticInitializer(f.getClassName()))
+                .orElse(false));
     }
 
     /**

@@ -1,7 +1,6 @@
 package org.mpi_sws.jmc.test.mp;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
 import org.mpi_sws.jmc.annotations.JmcIgnoreInstrumentation;
@@ -318,12 +317,12 @@ public class MpStaticWriteInInitializerTest {
      */
     @Test
     void initializerWritingAClassUsedAfterIt_isUndoneInTheNextExecution() {
-        String outcome = Checks.check(null, () -> MpProcess.runMain(() -> {
-            MpStaticWriteRefusalTest.harmless();
-            assertEquals(1, WriterFirst.own);
-            assertEquals(5, Held.s);
-        }));
-        assertTrue(!outcome.startsWith("passed") && !outcome.startsWith("not supported"), outcome);
+        assertEquals("Assertion error in iteration 1: expected: <5> but was: <0>",
+                Checks.check(null, () -> MpProcess.runMain(() -> {
+                    MpStaticWriteRefusalTest.harmless();
+                    assertEquals(1, WriterFirst.own);
+                    assertEquals(5, Held.s);
+                })));
     }
 
     static class CountedByInterface {
@@ -347,6 +346,59 @@ public class MpStaticWriteInInitializerTest {
         assertEquals(refusal("CountedByInterface.n"), Checks.check(null, () -> MpProcess.runMain(() -> {
             MpStaticWriteRefusalTest.harmless();
             assertEquals(1, Numbered.FIRST);
+        })));
+    }
+
+    static class Source {
+        static boolean done = Boolean.parseBoolean("false");
+    }
+
+    static class Copy {
+        static boolean seen = Source.done;
+    }
+
+    /**
+     * A documented limit, a failure that the program does not have. The initializer of one class reads a field of
+     * another. Its class is used first, so it is run again first and copies what the first execution left in the
+     * field, before the field's own class sets it back: the second execution finds the copy set, which no execution
+     * of the program does. The limit is one of the order in which the runtime runs initializers again; once that
+     * order is the one in which the initializers finished, this program passes and the test must expect it.
+     */
+    @Test
+    void initializerReadingAnotherClass_copiesTheValueOfTheExecutionBefore() {
+        assertEquals("Assertion error in iteration 1: expected: <false> but was: <true>",
+                Checks.check(null, () -> MpProcess.runMain(() -> {
+                    MpStaticWriteRefusalTest.harmless();
+                    assertEquals(false, Copy.seen);
+                    Source.done = true;
+                })));
+    }
+
+    static class CountedBelowAClass {
+        static int n;
+
+        static int next() {
+            return ++n;
+        }
+    }
+
+    interface NumberedBelow {
+        int FIRST = CountedBelowAClass.next();
+    }
+
+    static class UsesTheInterface {
+        static int own = NumberedBelow.FIRST;
+    }
+
+    /**
+     * The innermost initializer decides: the write is made under the initializer of an interface, which is not run
+     * again, although the initializer of a registered class that uses the interface is further out on the stack.
+     */
+    @Test
+    void writeUnderAnInterfaceInitializerBelowAClassInitializer_isRefused() {
+        assertEquals(refusal("CountedBelowAClass.n"), Checks.check(null, () -> MpProcess.runMain(() -> {
+            MpStaticWriteRefusalTest.harmless();
+            assertEquals(1, UsesTheInterface.own);
         })));
     }
 }
