@@ -68,10 +68,11 @@ final class InitialisedByAnEarlierCheckProgram {
     /** The initialiser makes a pool that nobody shuts down. */
     static final class WithAPool {
         static int number = 1;
-        static ExecutorService pool = Executors.newFixedThreadPool(1);
+        static ExecutorService pool;
 
         static {
             if (Boolean.getBoolean(ACTIVE)) {
+                pool = Executors.newFixedThreadPool(1);
                 pool.submit(() -> {});
             }
         }

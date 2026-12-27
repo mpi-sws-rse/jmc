@@ -36,8 +36,8 @@ paused, failed wait. Set "step": no task, failed wait, completed 0, lock not acq
 bound expired), re-entry skipped, scheduler-thread failure, step failure, shut-down wait. Set "all":
 the eight of "leftover", then those of "step" without its failed wait.
 
-Excluded "no task" lines: in executorShutdownWithParkedWorker only (the shutdown
-interrupts a parked managed worker, and the worker's own end step can find no task), a launch's
+Excluded "no task" lines: in executorShutdownWithParkedWorker only (the end of the
+iteration interrupts a parked managed worker, and the worker's own end step can find no task), a launch's
 "no task" lines are left out of the column, and the launch is counted in "no task excluded" and listed
 below the table with its out.txt, only if all hold: the outcome is pass and not a hang; the scheduler-thread
 failure and step failure columns are 0 (no failure flag); the expiry column is 0 (the shut-down wait stayed
