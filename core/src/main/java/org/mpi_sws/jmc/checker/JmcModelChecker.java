@@ -11,7 +11,9 @@ import org.mpi_sws.jmc.runtime.JmcRefusal;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeConfiguration;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
+import org.mpi_sws.jmc.runtime.JmcUnsupportedEventException;
 import org.mpi_sws.jmc.runtime.RegionProfiler;
+import org.mpi_sws.jmc.runtime.ThreadExit;
 import org.mpi_sws.jmc.solver.SolverUtil;
 import org.mpi_sws.jmc.strategies.ExecutionReportingStrategy;
 import org.mpi_sws.jmc.util.ExceptionUtil;
@@ -624,16 +626,9 @@ public class JmcModelChecker {
     private static void runWithinTheBound(JmcTestTarget target) {
         try {
             try {
-                target.invoke();
+                invoke(target);
             } catch (Throwable e) {
                 if (!JmcRuntime.strategy().endedInDeadlock()) {
-                    if (JmcRuntime.isTaskHalted() && !(e instanceof HaltCheckerException)) {
-                        // JMC had stopped main, by an assumption that does not hold for example. What
-                        // a finally block throws after that is not a behaviour of the program. Nor
-                        // is a failure from before the stop that has not left main: if main waits
-                        // for ever in close() or a finally block, the failure never gets out.
-                        JmcRuntime.rethrowIfCutShort();
-                    }
                     throw e;
                 }
                 LOGGER.debug("Main ended after a deadlock by {}", e.getClass().getName());
@@ -666,5 +661,33 @@ public class JmcModelChecker {
                 throw HaltTaskException.blocked(1L);
             }
         }
+    }
+
+    /**
+     * Runs the target. If JMC had stopped main, by an assumption that does not hold for example, what a
+     * {@code finally} block throws after that is not a behaviour of the program, and the reason of the stop
+     * is thrown in its place. Nor is a failure from before the stop that has not left main a behaviour: if
+     * main waits for ever in {@code close()} or a {@code finally} block, the failure never gets out. What JMC
+     * itself throws to end the execution is kept, also an error of the strategy on an operation of the
+     * clean-up, which must not be lost. If the execution was ended for its number of events, what main has
+     * thrown is kept as well.
+     */
+    private static void invoke(JmcTestTarget target) {
+        try {
+            target.invoke();
+        } catch (Throwable e) {
+            if (JmcRuntime.isTaskHalted() && JmcRuntime.boundMessage() == null && !endsTheExecution(e)) {
+                JmcRuntime.rethrowIfCutShort();
+            }
+            throw e;
+        }
+    }
+
+    /** Whether JMC has thrown this for the execution as a whole; a refused operation is not meant. */
+    private static boolean endsTheExecution(Throwable e) {
+        if (e.getClass() == HaltExecutionException.class) {
+            return !(((HaltExecutionException) e).givenCause() instanceof JmcUnsupportedEventException);
+        }
+        return e instanceof HaltCheckerException || e instanceof ThreadExit;
     }
 }

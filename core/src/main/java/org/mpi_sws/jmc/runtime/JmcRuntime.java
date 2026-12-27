@@ -383,18 +383,23 @@ public class JmcRuntime {
 
     /**
      * Notes that an operation of the calling thread ends by a throwable that Java does not have there. A
-     * stop of the task stays the reason: what ends an operation of its clean-up is only a consequence.
+     * stop of the task stays the reason: what ends an operation of its clean-up is only a consequence. Only
+     * a request to run the execution again takes its place, since it is about the whole execution.
      */
     public static void noteCutShort(Throwable reason) {
         CutShort first = CUT_SHORT.get();
         if (first != null
                 && first.generation() == Generation.ofCallingThread()
-                && (first.reason().getClass() == HaltTaskException.class
-                        || first.reason().getClass() == HaltExecutionException.class
-                                && ((HaltExecutionException) first.reason()).isReexecutionNeeded())) {
+                && (isReexecution(first.reason())
+                        || first.reason().getClass() == HaltTaskException.class && !isReexecution(reason))) {
             return;
         }
         CUT_SHORT.set(new CutShort(Generation.ofCallingThread(), reason));
+    }
+
+    private static boolean isReexecution(Throwable reason) {
+        return reason.getClass() == HaltExecutionException.class
+                && ((HaltExecutionException) reason).isReexecutionNeeded();
     }
 
     private static HaltExecutionException stopped(HaltExecutionException reason) {
