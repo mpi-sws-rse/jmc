@@ -368,15 +368,12 @@ public class JmcModelChecker {
                             if (successfulIteration && JmcRefusal.refused() == null) {
                                 throw resetFailure;
                             }
-                            LOGGER.warn(
-                                    "Iteration {} failed; the reset after it also failed, "
-                                            + "not reported in its place: {}",
-                                    iteration,
-                                    resetFailure.getMessage());
+                            logResetFailure(iteration, resetFailure);
                         } catch (Error resetFailure) {
                             if (JmcRefusal.refused() == null) {
                                 throw resetFailure;
                             }
+                            logResetFailure(iteration, resetFailure);
                         }
                         RegionProfiler.iterationCommit(started);
                         if (iteration % 50000 == 0) {
@@ -479,6 +476,14 @@ public class JmcModelChecker {
             LOGGER.info("Model checking explored: {} blocked iterations", report.getBlockedIterations());
         }
         return report;
+    }
+
+    private static void logResetFailure(int iteration, Throwable resetFailure) {
+        LOGGER.warn(
+                "The reset after iteration {} ended with an exception, which is not reported in place"
+                        + " of the failure or refusal before it: {}",
+                iteration,
+                resetFailure.getMessage());
     }
 
     /** The exception for an unexpected end of the checking, which is put into the report as well. */

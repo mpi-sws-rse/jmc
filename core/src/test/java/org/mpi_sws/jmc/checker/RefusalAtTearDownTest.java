@@ -65,6 +65,7 @@ class RefusalAtTearDownTest {
     }
 
     private void refusedAtReset(RuntimeException failure) throws Exception {
+        int[] runs = {0};
         JmcModelChecker checker =
                 new JmcModelChecker(
                         new JmcCheckerConfiguration.Builder()
@@ -73,7 +74,8 @@ class RefusalAtTearDownTest {
                                 .strategyConstructor(config -> new RefusesAtReset(reportPath, failure))
                                 .build());
         assertRefused(
-                assertThrows(JmcCheckerException.class, () -> checker.check(target(() -> {}))));
+                assertThrows(JmcCheckerException.class, () -> checker.check(target(() -> runs[0]++))));
+        assertEquals(1, runs[0], "no further iteration");
     }
 
     @Test
