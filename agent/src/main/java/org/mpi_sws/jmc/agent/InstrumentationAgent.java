@@ -39,7 +39,8 @@ public class InstrumentationAgent {
      * system class loader's search path via {@link Instrumentation#appendToSystemClassLoaderSearch}.
      * This must happen before any class is transformed, because the instrumentation inserts
      * references to JMC runtime types that would otherwise fail to resolve. The copy is deleted when
-     * the JVM ends; if the JVM is killed, it stays.
+     * the JVM ends normally. It stays after a kill, a halt or a crash, and on a system that does not
+     * delete an open file.
      *
      * @param inst the {@link Instrumentation} instance supplied by the JVM to the agent
      * @param jmcRuntimeJarPath the filesystem path to the JMC runtime jar (see {@link
