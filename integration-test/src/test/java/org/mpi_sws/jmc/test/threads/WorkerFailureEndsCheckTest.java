@@ -39,9 +39,9 @@ import org.mpi_sws.jmc.strategies.trust.TrustStrategy;
  * <ul>
  *   <li>an {@link Error} that ends the worker fails the check: {@link JmcCheckerException} with
  *       the message {@code "Task <id> failed in iteration <n>: ..."} and the error as its cause;
- *   <li>an operation that the strategy refuses, if the refusal ends the worker, fails the check
- *       in the same way, with the {@link JmcUnsupportedEventException} as the cause;
  *   <li>so does an error of the strategy on an event of the worker;
+ *   <li>a choice that the strategy refuses fails the check with the message of the strategy, also if
+ *       the program catches what the choice throws;
  *   <li>a call that JMC does not model is refused before it is made, under every strategy: the
  *       check fails with the message {@code "not supported: <call>"} and a {@link
  *       JmcUnsupportedFeatureException} as the cause;
@@ -49,12 +49,12 @@ import org.mpi_sws.jmc.strategies.trust.TrustStrategy;
  *       of a lock in the same way, with {@code " under trust"} at the end of the message, also if
  *       the program catches what the call throws;
  *   <li>any other exception ends the worker as in Java: the other threads go on and the check
- *       passes, also when an error or the refusal of an operation by the strategy is the cause
- *       of the exception;
+ *       passes, also when an error is the cause of the exception;
  *   <li>a halt by the runtime is no failure, nor is anything the worker throws after it.
  * </ul>
  *
- * <p>A failure of main in the same iteration is reported in place of the worker's.
+ * <p>A failure of main in the same iteration is reported in place of the worker's, but not in place of
+ * a refusal.
  */
 @JmcIgnoreInstrumentation
 public class WorkerFailureEndsCheckTest {
@@ -221,14 +221,14 @@ public class WorkerFailureEndsCheckTest {
         assertEquals(JmcUnsupportedFeatureException.class, thrown.getCause().getClass());
     }
 
-    /** The check fails with the refusal of the event by the strategy as the cause. */
-    private static void reportsRefusal(
-            String strategy,
-            JmcRuntimeEvent.Type event,
-            Consumer<WorkerFailureEndsCheckProgram> body) {
-        Throwable cause = failureOfWorker(strategy, body);
-        assertEquals(JmcUnsupportedEventException.class, cause.getClass());
-        assertEquals(event, ((JmcUnsupportedEventException) cause).type());
+    /** The check fails with the refusal of a choice by the strategy trust, and nothing else. */
+    private static void refusesChoice(Executable check) {
+        JmcCheckerException thrown = assertThrows(JmcCheckerException.class, check);
+        assertEquals("ND_EVENT is not supported by trust", thrown.getMessage());
+        Throwable ofStrategy = thrown.getCause();
+        assertEquals(JmcUnsupportedEventException.class, ofStrategy.getClass());
+        assertEquals(
+                JmcRuntimeEvent.Type.ND_EVENT, ((JmcUnsupportedEventException) ofStrategy).type());
     }
 
     // An assertion of the worker, which main joins.
@@ -529,45 +529,32 @@ public class WorkerFailureEndsCheckTest {
     /** Trust refuses the choice of the worker: the check fails with that. */
     @Test
     public void choiceTrust() {
-        reportsRefusal(
-                "trust",
-                JmcRuntimeEvent.Type.ND_EVENT,
-                WorkerFailureEndsCheckProgram::workerChooses);
+        refusesChoice(() -> check("trust", WorkerFailureEndsCheckProgram::workerChooses));
     }
 
-    /** Trust refuses the choice of main: the check fails with that as an exception of main. */
+    /** Trust refuses the choice of main: the check fails with that. */
     @Test
     public void choiceOfMainTrust() {
-        JmcCheckerException thrown =
-                assertThrows(
-                        JmcCheckerException.class,
-                        () -> check("trust", WorkerFailureEndsCheckProgram::mainChooses));
-        assertEquals(JmcUnsupportedEventException.class, thrown.getCause().getClass());
-        assertEquals(
-                JmcRuntimeEvent.Type.ND_EVENT,
-                ((JmcUnsupportedEventException) thrown.getCause()).type());
+        refusesChoice(() -> check("trust", WorkerFailureEndsCheckProgram::mainChooses));
     }
 
     /**
      * The worker catches what the refused choice throws and ends by an exception of its own: the
-     * check passes, as the refusal of an event counts only if the worker ends by it.
+     * check fails with the refusal all the same.
      */
     @Test
-    public void wrappedRefusalOfAChoicePassesTrust() throws Exception {
-        passes("trust", WorkerFailureEndsCheckProgram::workerWrapsWhatChoiceThrows);
+    public void wrappedRefusalOfAChoiceTrust() {
+        refusesChoice(
+                () -> check("trust", WorkerFailureEndsCheckProgram::workerWrapsWhatChoiceThrows));
     }
 
-    /**
-     * Limit: the refusal of an event is an exception like any other for the program. A worker
-     * that catches it does not end by it, so the check passes, although the strategy has not
-     * explored what follows a choice that is answered.
-     */
+    /** The worker catches what the refused choice throws: the check still fails with it. */
     @Test
-    public void caughtRefusalOfAChoicePassesTrust() throws Exception {
+    public void caughtRefusalOfAChoiceTrust() {
         int[] caught = new int[1];
-        JmcModelCheckerReport report =
-                passes("trust", p -> p.workerCatchesWhatChoiceThrows(() -> caught[0]++));
-        assertEquals(report.getTotalIterations(), caught[0], "refusals caught");
+        refusesChoice(
+                () -> check("trust", p -> p.workerCatchesWhatChoiceThrows(() -> caught[0]++)));
+        assertEquals(1, caught[0], "refusals caught");
     }
 
     // Main calls the run method of a thread object itself. The policy LIFO runs the task of that
@@ -591,22 +578,12 @@ public class WorkerFailureEndsCheckTest {
     }
 
     /**
-     * Main runs the thread object itself, whose choice trust refuses. The run method passes no
-     * exception on to main; the refusal is reported as the failure of the task of that object.
+     * Main runs the thread object itself, whose choice trust refuses: the check fails with that.
      */
     @Test
     public void refusedChoiceInAnInlineRunTrust() throws Exception {
         JmcModelChecker checker = lifo();
-        Throwable cause =
-                failureOfWorker(
-                                () ->
-                                        check(
-                                                checker,
-                                                WorkerFailureEndsCheckProgram::inlineRunChooses))
-                        .getCause();
-        assertEquals(JmcUnsupportedEventException.class, cause.getClass());
-        assertEquals(
-                JmcRuntimeEvent.Type.ND_EVENT, ((JmcUnsupportedEventException) cause).type());
+        refusesChoice(() -> check(checker, WorkerFailureEndsCheckProgram::inlineRunChooses));
     }
 
     /** Main runs the thread object itself and catches its error. */
