@@ -61,11 +61,8 @@ public class UnjoinedThreadsProgram {
         lock.unlock();
     }
 
-    /**
-     * The thread waits for a task that its pool gives up before it starts: the first task keeps the
-     * only worker until main has shut the pool down. In Java too, nobody ends this wait.
-     */
-    public void waitsForARemovedTask() {
+    /** A task that its pool has given up: another one kept the only worker until the shutdown. */
+    private static Future<?> removedTask() {
         ReentrantLock gate = new ReentrantLock();
         ExecutorService pool = Executors.newSingleThreadExecutor();
         gate.lock();
@@ -75,16 +72,45 @@ public class UnjoinedThreadsProgram {
                     gate.unlock();
                 });
         Future<?> removed = pool.submit(() -> {});
-        start(
-                () -> {
-                    try {
-                        removed.get();
-                    } catch (InterruptedException | ExecutionException e) {
-                        throw new IllegalStateException(e);
-                    }
-                });
         pool.shutdownNow();
         gate.unlock();
+        return removed;
+    }
+
+    private static void get(Future<?> future) {
+        try {
+            future.get();
+        } catch (InterruptedException | ExecutionException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** The thread waits for a task that never runs. In Java too, nobody ends this wait. */
+    public void waitsForARemovedTask() {
+        Future<?> removed = removedTask();
+        start(() -> get(removed));
+    }
+
+    /** The thread waits for the lock of main, which waits for it; when stopped, it waits once more. */
+    public void stoppedThenWaitsForARemovedTask() {
+        Future<?> removed = removedTask();
+        ReentrantLock lock = new ReentrantLock();
+        lock.lock();
+        Thread thread =
+                new Thread(
+                        () -> {
+                            try {
+                                lock.lock();
+                            } finally {
+                                get(removed);
+                            }
+                        });
+        thread.start();
+        try {
+            thread.join();
+        } catch (InterruptedException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     /** The thread calls a method that trust refuses. */

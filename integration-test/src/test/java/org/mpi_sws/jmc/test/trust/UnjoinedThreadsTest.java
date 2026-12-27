@@ -82,6 +82,20 @@ public class UnjoinedThreadsTest {
         assertTrue(thrown.getMessage().startsWith("The check is incomplete"), thrown.getMessage());
     }
 
+    /** The same wait does not keep a thread that is stopped at a deadlock. */
+    @ParameterizedTest
+    @EnumSource(SchedulingPolicy.class)
+    public void stoppedThenWaitsForARemovedTask(SchedulingPolicy policy) {
+        JmcCheckerException thrown =
+                assertThrows(
+                        JmcCheckerException.class,
+                        () -> check(policy, UnjoinedThreadsProgram::stoppedThenWaitsForARemovedTask));
+        assertTrue(
+                thrown.getMessage()
+                        .startsWith("not supported: java.util.concurrent.ExecutorService.shutdownNow"),
+                thrown.getMessage());
+    }
+
     /** What trust refuses in a thread ends the check, also after the end of main. */
     @ParameterizedTest
     @EnumSource(SchedulingPolicy.class)
