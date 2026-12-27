@@ -53,6 +53,18 @@ public interface SchedulingStrategy {
     SchedulingChoice<?> nextTask();
 
     /**
+     * Whether a join of a thread that is not started returns at once, as in Java. If another task
+     * can start the thread, the result of the join depends on the order of the two, and nothing but
+     * the schedule tells the strategy about it: a strategy that does not choose among all runnable
+     * tasks at each step would miss executions. Without it, the join waits for the end of the thread.
+     *
+     * @return {@code false} unless the strategy overrides it
+     */
+    default boolean joinReturnsBeforeStart() {
+        return false;
+    }
+
+    /**
      * Resets the strategy's per-iteration state.
      *
      * @param iteration the number of the iteration being reset

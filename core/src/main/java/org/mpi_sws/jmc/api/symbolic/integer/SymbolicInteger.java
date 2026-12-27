@@ -8,6 +8,9 @@ import org.mpi_sws.jmc.solver.SolverUtil;
  * The {@link SymbolicInteger} class represents a symbolic integer variable.
  * It extends the {@link AbstractInteger} class and provides methods to read and write
  * the symbolic integer value, as well as to assign expressions or other symbolic integers.
+ * It stands for a Java {@code int}: arithmetic wraps around at 32 bits, and the division and the
+ * remainder are those of Java. A divisor must not be zero: the solver has a result for it, and Java
+ * does not.
  */
 public class SymbolicInteger extends AbstractInteger {
     /**
