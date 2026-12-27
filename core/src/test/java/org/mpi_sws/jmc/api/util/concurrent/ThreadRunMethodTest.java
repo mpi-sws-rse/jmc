@@ -11,6 +11,7 @@ import java.io.InputStream;
 import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
 import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
@@ -23,7 +24,7 @@ public class ThreadRunMethodTest {
 
     /** As the agent writes a class that extends {@code Thread}. */
     public static class Instrumented extends JmcThread {
-        static int runs;
+        public static int runs;
 
         @Override
         public void run1() {
@@ -54,13 +55,32 @@ public class ThreadRunMethodTest {
         }
     }
 
-    /** Defines one class itself and does not find {@link Missing}. */
-    private static final class WithoutMissing extends ClassLoader {
-        private final String own;
+    /** Not public, so the compiler gives {@link WithBridge} a method {@code run()} that calls this one. */
+    static class Hidden extends JmcThread {
+        @Override
+        public void run() {
+            super.run();
+        }
 
-        WithoutMissing(Class<?> own) {
+        @Override
+        public void run1() {
+            Instrumented.runs++;
+        }
+    }
+
+    public static class WithBridge extends Hidden {
+        public Missing other(Missing missing) {
+            return missing;
+        }
+    }
+
+    /** Defines the given classes itself and does not find {@link Missing}. */
+    private static final class WithoutMissing extends ClassLoader {
+        private final List<String> own;
+
+        WithoutMissing(Class<?>... own) {
             super(ThreadRunMethodTest.class.getClassLoader());
-            this.own = own.getName();
+            this.own = Stream.of(own).map(Class::getName).toList();
         }
 
         @Override
@@ -68,7 +88,7 @@ public class ThreadRunMethodTest {
             if (name.equals(Missing.class.getName())) {
                 throw new ClassNotFoundException(name);
             }
-            if (!name.equals(own)) {
+            if (!own.contains(name)) {
                 return super.loadClass(name, resolve);
             }
             Class<?> loaded = findLoadedClass(name);
@@ -84,8 +104,9 @@ public class ThreadRunMethodTest {
         }
     }
 
-    private static Class<?> withoutMissing(Class<?> type) throws Exception {
-        Class<?> loaded = new WithoutMissing(type).loadClass(type.getName());
+    private static Class<?> withoutMissing(Class<?> type, Class<?>... more) throws Exception {
+        Class<?>[] own = Stream.concat(Stream.of(type), Stream.of(more)).toArray(Class<?>[]::new);
+        Class<?> loaded = new WithoutMissing(own).loadClass(type.getName());
         assertThrows(NoClassDefFoundError.class, () -> loaded.getDeclaredMethod("run"));
         return loaded;
     }
@@ -125,7 +146,11 @@ public class ThreadRunMethodTest {
 
     @Test
     public void runsIfOnlyAnotherMethodNamesAMissingClass() throws Exception {
-        Class<?> type = withoutMissing(LeftOutWithoutRun.class);
+        runs(withoutMissing(LeftOutWithoutRun.class));
+        runs(withoutMissing(WithBridge.class, Hidden.class));
+    }
+
+    private static void runs(Class<?> type) throws Exception {
         Runnable program =
                 () -> {
                     Instrumented.runs = 0;

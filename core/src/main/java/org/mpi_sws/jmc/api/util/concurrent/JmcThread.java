@@ -298,8 +298,9 @@ public class JmcThread extends Thread implements GenerationCarrier {
      * it leaves out below one of them keeps the name. After {@link #start()} that method would run outside
      * the task: the check would wait for ever or miss a failure.
      *
-     * <p>A class that extends this one in its source can have such a method and is accepted. The agent
-     * never makes the superclass of a class that it leaves out this one, so that tells them apart.
+     * <p>A class that extends this one in its source can have such a method and is accepted; the
+     * method then has to do what {@link #run()} does. The agent never makes the superclass of a class that
+     * it leaves out this one, so that tells them apart.
      */
     private void refuseOwnRunMethodAtStart() {
         Class<?> owner = ownerOfRun();
@@ -356,7 +357,7 @@ public class JmcThread extends Thread implements GenerationCarrier {
                     lookup.revealDirect(
                             lookup.findVirtual(type, "run", MethodType.methodType(void.class)));
             return run.getDeclaringClass() == type && (run.getModifiers() & ACC_BRIDGE) == 0;
-        } catch (ReflectiveOperationException e) {
+        } catch (ReflectiveOperationException | IllegalArgumentException e) {
             // Not known: the thread is refused rather than a failure missed.
             return true;
         }
