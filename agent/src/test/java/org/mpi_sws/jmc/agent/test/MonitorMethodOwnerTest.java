@@ -32,6 +32,9 @@ class MonitorMethodOwnerTest {
 
     private static final String MONITOR = "com/example/Monitor";
 
+    /** An interface; a call that names it is another instruction. */
+    private static final String SIGNAL = "com/example/Signal";
+
     private static final String BELL = "com/example/Bell";
 
     private static final String JMC_OBJECT = "org/mpi_sws/jmc/api/JmcObject.";
@@ -69,6 +72,7 @@ class MonitorMethodOwnerTest {
 
     private static void call(
             ClassWriter w, String method, String owner, String name, String descriptor) {
+        boolean isInterface = owner.equals(SIGNAL);
         MethodVisitor mv = w.visitMethod(Opcodes.ACC_PUBLIC, method, "()V", null, null);
         mv.visitCode();
         mv.visitVarInsn(Opcodes.ALOAD, 0);
@@ -81,7 +85,12 @@ class MonitorMethodOwnerTest {
         if (descriptor.startsWith("(L")) {
             mv.visitInsn(Opcodes.ACONST_NULL);
         }
-        mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, owner, name, descriptor, false);
+        mv.visitMethodInsn(
+                isInterface ? Opcodes.INVOKEINTERFACE : Opcodes.INVOKEVIRTUAL,
+                owner,
+                name,
+                descriptor,
+                isInterface);
         mv.visitInsn(Opcodes.RETURN);
         mv.visitMaxs(0, 0);
         mv.visitEnd();
@@ -121,8 +130,23 @@ class MonitorMethodOwnerTest {
                 "instrumentingPackages=com.example,instrumentationLevel=sync_points_only"
             })
     void theOwnerDoesNotMatter(String options) throws Exception {
+        sameAsWithObject(options, MONITOR);
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "instrumentingPackages=com.example",
+                "instrumentingPackages=com.example,readValues=true",
+                "instrumentingPackages=com.example,instrumentationLevel=sync_points_only"
+            })
+    void anInterfaceAsOwner(String options) throws Exception {
+        sameAsWithObject(options, SIGNAL);
+    }
+
+    private static void sameAsWithObject(String options, String owner) throws Exception {
         Map<String, List<String>> object = transformed(options, MONITOR, monitor(OBJECT));
-        Map<String, List<String>> own = transformed(options, MONITOR, monitor(MONITOR));
+        Map<String, List<String>> own = transformed(options, MONITOR, monitor(owner));
 
         String replaced = Opcodes.INVOKESTATIC + " " + JMC_OBJECT;
         Map<String, String> expected =
