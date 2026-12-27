@@ -28,7 +28,11 @@ import org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException;
 import org.mpi_sws.jmc.runtime.HaltExecutionException;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
 import org.mpi_sws.jmc.runtime.JmcUnsupportedEventException;
+import org.mpi_sws.jmc.strategies.JmcInvalidStrategyException;
 import org.mpi_sws.jmc.strategies.RandomSchedulingStrategy;
+import org.mpi_sws.jmc.strategies.SchedulingStrategy;
+import org.mpi_sws.jmc.strategies.SchedulingStrategyConfiguration;
+import org.mpi_sws.jmc.strategies.SchedulingStrategyFactory;
 import org.mpi_sws.jmc.strategies.trust.MeasureGraphCoverageStrategy;
 import org.mpi_sws.jmc.strategies.trust.MeasureGraphCoverageStrategyConfig;
 import org.mpi_sws.jmc.strategies.trust.TrustStrategy;
@@ -1217,11 +1221,35 @@ public class WorkerFailureEndsCheckTest {
 
     // The failing schedule is stored for a replay, as for a failure of main.
 
+    /** The strategy, with the directory it stores the schedule in. */
+    private static SchedulingStrategy strategy(String name, String reports)
+            throws JmcInvalidStrategyException {
+        return SchedulingStrategyFactory.createSchedulingStrategy(
+                name,
+                new SchedulingStrategyConfiguration.Builder()
+                        .seed(1L)
+                        .trustSchedulingPolicy(TrustStrategy.SchedulingPolicy.FIFO)
+                        .reportPath(reports)
+                        .build());
+    }
+
     /** The check fails with an assertion of the worker and stores its schedule. */
     private static void storesTheTrace(String strategy) throws Exception {
-        Path trace = Path.of("build/test-results/jmc-report", "replay_trace.json");
+        // A directory of its own: other classes that run at the same time clear the default one. The
+        // strategy gets it from here, because a check without debug mode does not pass it on.
+        String reports = "build/test-results/worker-failure-trace-" + strategy;
+        Path trace = Path.of(reports, "replay_trace.json");
         Files.deleteIfExists(trace);
-        reportsAssertion(strategy, true);
+        SchedulingStrategy storing = strategy(strategy, reports);
+        JmcModelChecker checker =
+                new JmcModelChecker(
+                        configuration(strategy)
+                                .reportPath(reports)
+                                .strategyConstructor(c -> storing)
+                                .build());
+        Throwable cause =
+                failureOfWorker(() -> check(checker, p -> p.workerAssertionFails(true))).getCause();
+        assertEquals("worker assertion", cause.getMessage());
         assertTrue(Files.isRegularFile(trace), "no trace");
         assertTrue(Files.size(trace) > 2, "the trace is empty");
     }
