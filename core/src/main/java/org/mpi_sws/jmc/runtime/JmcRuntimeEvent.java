@@ -148,8 +148,8 @@ public class JmcRuntimeEvent {
     /**
      * Renders the parameter map into a human-readable string for {@link #toString()}.
      *
-     * <p>Strings, numbers and the like are written as such, a constant of an enum as its name, every other object as its class and its
-     * identity.
+     * <p>Strings, numbers and the like are written as such, a constant of an enum as its name,
+     * every other object as its class and its identity.
      *
      * @param params the parameter map to render (may be {@code null})
      * @return a comma-separated string of the parameter values, or an empty string if {@code null}
