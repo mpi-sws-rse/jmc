@@ -1,6 +1,7 @@
 package org.mpi_sws.jmc.strategies.trust;
 
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
+import org.mpi_sws.jmc.strategies.StaticFields;
 
 import static org.mpi_sws.jmc.api.JmcObject.handleHashCode;
 
@@ -33,19 +34,24 @@ public class Location {
     /**
      * Builds a {@code Location} from a runtime read/write event.
      *
-     * <p>Uses the event's {@code instance} parameter, falling back to {@code owner} for static
-     * field accesses, together with the field {@code name}.
+     * <p>Uses the event's {@code instance} parameter, falling back to the declaring class
+     * and the type for static field accesses, together with the field {@code name}.
      *
      * @param runtimeEvent the runtime event describing the access.
      * @return the corresponding location.
      */
     public static Location fromRuntimeEvent(JmcRuntimeEvent runtimeEvent) {
         Object instance = runtimeEvent.getParam("instance");
-        if (instance == null) {
-            // This is because the call is a static method call
-            instance = runtimeEvent.getParam("owner");
-        }
         String param = runtimeEvent.getParam("name");
+        if (instance == null) {
+            // An access without an object is taken as one to a static field, named by the class
+            // that declares it and by its type.
+            instance = runtimeEvent.getParam("owner");
+            if (instance instanceof String owner && param != null
+                    && runtimeEvent.getParam("descriptor") instanceof String descriptor) {
+                instance = StaticFields.declaringClass(owner, param, descriptor) + " " + descriptor;
+            }
+        }
         return new Location(instance, param);
     }
 
