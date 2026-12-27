@@ -10,6 +10,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -30,6 +32,16 @@ import org.mpi_sws.jmc.strategies.trust.TrustStrategy.SchedulingPolicy;
 @JmcIgnoreInstrumentation
 @Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
 public class InitialisedByAnEarlierCheckTest {
+
+    @BeforeEach
+    void activate() {
+        System.setProperty(InitialisedByAnEarlierCheckProgram.ACTIVE, "true");
+    }
+
+    @AfterEach
+    void deactivate() {
+        System.clearProperty(InitialisedByAnEarlierCheckProgram.ACTIVE);
+    }
 
     private static JmcModelCheckerReport check(
             JmcCheckerConfiguration.Builder configuration, String use, List<Integer> results)

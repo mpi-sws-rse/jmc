@@ -7,6 +7,12 @@ import java.util.concurrent.locks.ReentrantLock;
 /** Two threads add 1 under a lock that main makes before it uses a class with an initialiser. */
 final class InitialisedByAnEarlierCheckProgram {
 
+    /**
+     * The property that the test sets while it runs. Without it the initialisers do nothing that lasts:
+     * they run at the start of every later check in this JVM, those of other tests included.
+     */
+    static final String ACTIVE = "jmc.test.initialisedByAnEarlierCheck";
+
     /** One class per test: the JVM initialises a class once. */
     static final class ByFifo {
         static int number = Integer.parseInt("1");
@@ -25,10 +31,12 @@ final class InitialisedByAnEarlierCheckProgram {
         static int number;
 
         static {
-            ReentrantLock lock = new ReentrantLock();
-            lock.lock();
-            number = 1;
-            lock.unlock();
+            if (Boolean.getBoolean(ACTIVE)) {
+                ReentrantLock lock = new ReentrantLock();
+                lock.lock();
+                number = 1;
+                lock.unlock();
+            }
         }
     }
 
@@ -38,8 +46,10 @@ final class InitialisedByAnEarlierCheckProgram {
         static ReentrantLock lock = new ReentrantLock();
 
         static {
-            lock.lock();
-            number = 1;
+            if (Boolean.getBoolean(ACTIVE)) {
+                lock.lock();
+                number = 1;
+            }
         }
     }
 
@@ -49,7 +59,9 @@ final class InitialisedByAnEarlierCheckProgram {
         static int written;
 
         static {
-            new Thread(() -> written = 1).start();
+            if (Boolean.getBoolean(ACTIVE)) {
+                new Thread(() -> written = 1).start();
+            }
         }
     }
 
@@ -59,7 +71,9 @@ final class InitialisedByAnEarlierCheckProgram {
         static ExecutorService pool = Executors.newFixedThreadPool(1);
 
         static {
-            pool.submit(() -> {});
+            if (Boolean.getBoolean(ACTIVE)) {
+                pool.submit(() -> {});
+            }
         }
     }
 
