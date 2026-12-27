@@ -253,6 +253,8 @@ public class JmcModelChecker {
         // Number of iterations for which initIteration returned, i.e. that actually ran. The loop
         // counter alone cannot give this, because a strategy may end the run from initIteration.
         int completedIterations = 0;
+        // Whether the checking ended without a failure.
+        boolean passed = false;
         RegionProfiler.begin();
         JmcRefusal.begin();
         try {
@@ -430,9 +432,11 @@ public class JmcModelChecker {
                             ((ExecutionReportingStrategy) JmcRuntime.strategy())
                                     .exploredExecutions();
                 }
+                passed = true;
                 report.setTotalIterations(completedIterations);
                 LOGGER.info("Model checking completed covering: {} iterations", completedIterations);
             } else if (e.isTimeout()) {
+                passed = true;
                 report.setTotalIterations(
                         JmcRuntime.strategy() instanceof ExecutionReportingStrategy
                                 ? ((ExecutionReportingStrategy) JmcRuntime.strategy())
@@ -450,22 +454,20 @@ public class JmcModelChecker {
                 }
             }
         } catch (Exception e) {
-            report.setErrorIteration(-1);
-            report.setErrorMessage(
-                    String.format(
-                            "Model checking failed with unexpected exception: %s", e.getMessage()));
-            LOGGER.error("Model checking failed with unexpected exception: {}", e.getMessage());
-            if (e.getCause() != null) {
-                throw new JmcCheckerException(e.getMessage(), e.getCause());
-            } else {
-                throw new JmcCheckerException(e.getMessage(), e);
-            }
+            throw unexpected(e, report);
         } finally {
             RegionProfiler.end(runtimeConfig.getReportPath());
             // The duration runs from startTime to the end of teardown, and is recorded even when
             // teardown throws.
             try {
                 tearDown(report);
+                if (passed) {
+                    // A scheduling step or a delivery that outlasted the last reset can record a
+                    // refusal after it. A thread of the program that is left over records none.
+                    JmcRefusal.throwIfRefused();
+                }
+            } catch (JmcUnsupportedFeatureException e) {
+                throw unexpected(e, report);
             } finally {
                 JmcRefusal.end();
                 report.setTotalTimeMillis(System.currentTimeMillis() - startTime);
@@ -476,6 +478,15 @@ public class JmcModelChecker {
             LOGGER.info("Model checking explored: {} blocked iterations", report.getBlockedIterations());
         }
         return report;
+    }
+
+    /** The exception for an unexpected end of the checking, which is put into the report as well. */
+    private static JmcCheckerException unexpected(Exception e, JmcModelCheckerReport report) {
+        report.setErrorIteration(-1);
+        report.setErrorMessage(
+                String.format("Model checking failed with unexpected exception: %s", e.getMessage()));
+        LOGGER.error("Model checking failed with unexpected exception: {}", e.getMessage());
+        return new JmcCheckerException(e.getMessage(), e.getCause() != null ? e.getCause() : e);
     }
 
     /** Tears the runtime down. A failure of that does not replace a refusal. */
@@ -524,6 +535,8 @@ public class JmcModelChecker {
      * with which the strategy ends the replay when the iteration is reset takes the place of
      * that failure in the report. If the run made a call that JMC does not support, that
      * refusal is thrown at the end and is the text of the report, in place of everything else.
+     * That includes one recorded during the tear-down after main has failed; {@link #check} reports
+     * the failure of main then.
      *
      * @param target the test target to replay
      * @throws JmcCheckerException if an error occurs during replay (e.g. deriving the runtime
@@ -595,10 +608,11 @@ public class JmcModelChecker {
             throw e;
         } finally {
             long endTime = System.currentTimeMillis();
-            String refused = JmcRefusal.refused();
+            String refused;
             try {
                 tearDown(dummyReport);
             } finally {
+                refused = JmcRefusal.refused();
                 JmcRefusal.end();
             }
             dummyReport.setTotalTimeMillis(endTime - startTime);
