@@ -10,7 +10,6 @@ import org.objectweb.asm.tree.VarInsnNode;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 
 /**
  * JmcSyncMethodVisitor is a ClassVisitor that instruments synchronized methods and blocks in a
@@ -60,15 +59,11 @@ public class JmcSyncMethodVisitor extends ClassVisitor {
     }
 
     /**
-     * Instruments synchronized methods and blocks, and inserts lock registration where needed.
+     * Instruments synchronized methods and blocks.
      *
      * <p>Behavior by case:
      *
      * <ul>
-     *   <li>When the class has synchronized instance methods, a constructor ({@code <init>}) is wrapped
-     *       in a {@link JmcSyncMethodConstMethodVisitor} that registers the instance's sync lock.
-     *   <li>When the class has synchronized static methods, {@code <clinit>} is likewise wrapped to
-     *       register the class's sync lock.
      *   <li>A {@code synchronized} method is recorded (as a {@link VisitorHelper.MethodInfo}) and
      *       emitted <em>without</em> the {@code ACC_SYNCHRONIZED} flag under the name {@code
      *       name$unsynchronized}, wrapped in a {@link JmcRecordMethodVisitor} to capture its parameters
@@ -89,16 +84,6 @@ public class JmcSyncMethodVisitor extends ClassVisitor {
     @Override
     public MethodVisitor visitMethod(
             int access, String name, String desc, String signature, String[] exceptions) {
-        if (jmcSyncScanData.hasSyncMethods() && Objects.equals(name, "<init>")) {
-            MethodVisitor mv = super.visitMethod(access, name, desc, signature, exceptions);
-            return new JmcSyncMethodConstMethodVisitor(mv, true, "");
-        }
-
-        if (jmcSyncScanData.hasSyncStaticMethods() && Objects.equals(name, "<clinit>")) {
-            MethodVisitor mv = super.visitMethod(access, name, desc, signature, exceptions);
-            return new JmcSyncMethodConstMethodVisitor(mv, false, name);
-        }
-
         MethodVisitor mv;
         if ((access & Opcodes.ACC_SYNCHRONIZED) != 0) {
             VisitorHelper.MethodInfo methodInfo =
@@ -192,8 +177,8 @@ public class JmcSyncMethodVisitor extends ClassVisitor {
      *
      * <p>The wrapper carries the method's original name, descriptor, parameters, and annotations (all
      * captured in {@code methodInfo}), but without {@code ACC_SYNCHRONIZED}. Its body: acquires the JMC
-     * lock ({@code JmcRuntimeUtils.syncMethodLock} — preceded by {@code registerSyncLock} and locking
-     * on the class name for static methods, or on {@code this} for instance methods), invokes the
+     * lock ({@code JmcRuntimeUtils.syncMethodLock} on the {@code Class} object for static methods, or on
+     * {@code this} for instance methods), invokes the
      * corresponding {@code name$unsynchronized} copy inside a try/catch, releases the lock ({@code
      * syncMethodUnLock}) on both the normal and exceptional paths, and rethrows any {@link Throwable}.
      * Stack frames and try/catch ranges are emitted explicitly and max stack/locals are auto-computed.
@@ -241,17 +226,7 @@ public class JmcSyncMethodVisitor extends ClassVisitor {
         newMv.visitLabel(l0);
 
         if (methodInfo.isStatic()) {
-            newMv.visitLdcInsn(className);
-            newMv.visitMethodInsn(
-                    Opcodes.INVOKESTATIC,
-                    "org/mpi_sws/jmc/runtime/JmcRuntimeUtils",
-                    "registerSyncLock",
-                    "(Ljava/lang/String;)V",
-                    false
-            );
-        }
-        if (methodInfo.isStatic()) {
-            newMv.visitLdcInsn(className);
+            newMv.visitLdcInsn(Type.getObjectType(className));
         } else {
             newMv.visitIntInsn(Opcodes.ALOAD, 0);
         }
@@ -259,7 +234,7 @@ public class JmcSyncMethodVisitor extends ClassVisitor {
                 Opcodes.INVOKESTATIC,
                 "org/mpi_sws/jmc/runtime/JmcRuntimeUtils",
                 "syncMethodLock",
-                methodInfo.isStatic() ? "(Ljava/lang/String;)V" : "(Ljava/lang/Object;)V",
+                "(Ljava/lang/Object;)V",
                 false);
 
         // Load all the parameters
@@ -298,7 +273,7 @@ public class JmcSyncMethodVisitor extends ClassVisitor {
 
         // No error unlock
         if (methodInfo.isStatic()) {
-            newMv.visitLdcInsn(className);
+            newMv.visitLdcInsn(Type.getObjectType(className));
         } else {
             newMv.visitIntInsn(Opcodes.ALOAD, 0);
         }
@@ -306,7 +281,7 @@ public class JmcSyncMethodVisitor extends ClassVisitor {
                 Opcodes.INVOKESTATIC,
                 "org/mpi_sws/jmc/runtime/JmcRuntimeUtils",
                 "syncMethodUnLock",
-                methodInfo.isStatic() ? "(Ljava/lang/String;)V" : "(Ljava/lang/Object;)V",
+                "(Ljava/lang/Object;)V",
                 false);
         newMv.visitLabel(l3);
         newMv.visitJumpInsn(Opcodes.GOTO, l4);
@@ -321,7 +296,7 @@ public class JmcSyncMethodVisitor extends ClassVisitor {
         newMv.visitVarInsn(Opcodes.ASTORE, slot);
         // Unlock
         if (methodInfo.isStatic()) {
-            newMv.visitLdcInsn(className);
+            newMv.visitLdcInsn(Type.getObjectType(className));
         } else {
             newMv.visitIntInsn(Opcodes.ALOAD, 0);
         }
@@ -329,7 +304,7 @@ public class JmcSyncMethodVisitor extends ClassVisitor {
                 Opcodes.INVOKESTATIC,
                 "org/mpi_sws/jmc/runtime/JmcRuntimeUtils",
                 "syncMethodUnLock",
-                methodInfo.isStatic() ? "(Ljava/lang/String;)V" : "(Ljava/lang/Object;)V",
+                "(Ljava/lang/Object;)V",
                 false);
         newMv.visitLabel(l5);
         newMv.visitVarInsn(Opcodes.ALOAD, slot);
@@ -348,60 +323,6 @@ public class JmcSyncMethodVisitor extends ClassVisitor {
         newMv.visitLocalVariable("e", "Ljava/lang/Throwable;", null, l2, l4, slot);
         newMv.visitMaxs(-1, -1); // Auto-compute stack size and locals
         newMv.visitEnd();
-    }
-
-    /**
-     * Per-method visitor for a constructor or {@code <clinit>} that registers a sync lock before
-     * returning, so the backing {@code JmcReentrantLock} exists before any synchronized method runs.
-     */
-    private static class JmcSyncMethodConstMethodVisitor extends MethodVisitor {
-
-        /** {@code true} to register the lock on the instance ({@code this}); {@code false} on the class name. */
-        private final boolean useInstance;
-        /** Internal name of the class, used when registering a class-level (static) sync lock. */
-        private final String className;
-
-        /**
-         * @param mv the downstream {@link MethodVisitor} to delegate to
-         * @param useInstance whether to register the lock on {@code this} rather than the class name
-         * @param className the internal class name, used for the static-lock case
-         */
-        public JmcSyncMethodConstMethodVisitor(
-                MethodVisitor mv, boolean useInstance, String className) {
-            super(Opcodes.ASM5, mv);
-            this.useInstance = useInstance;
-            this.className = className;
-        }
-
-        /**
-         * Before each {@code RETURN}, emits a {@code JmcRuntimeUtils.registerSyncLock} call — on {@code
-         * this} when {@link #useInstance}, otherwise on the class name — then forwards the instruction.
-         *
-         * @param opcode the instruction opcode
-         */
-        @Override
-        public void visitInsn(int opcode) {
-            if (opcode == Opcodes.RETURN) {
-                if (useInstance) {
-                    mv.visitIntInsn(Opcodes.ALOAD, 0);
-                    mv.visitMethodInsn(
-                            Opcodes.INVOKESTATIC,
-                            "org/mpi_sws/jmc/runtime/JmcRuntimeUtils",
-                            "registerSyncLock",
-                            "(Ljava/lang/Object;)V",
-                            false);
-                } else {
-                    mv.visitLdcInsn(className);
-                    mv.visitMethodInsn(
-                            Opcodes.INVOKESTATIC,
-                            "org/mpi_sws/jmc/runtime/JmcRuntimeUtils",
-                            "registerSyncLock",
-                            "(Ljava/lang/String;)V",
-                            false);
-                }
-            }
-            super.visitInsn(opcode);
-        }
     }
 
     /**

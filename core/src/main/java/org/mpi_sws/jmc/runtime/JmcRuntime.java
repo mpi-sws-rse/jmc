@@ -18,6 +18,7 @@ import org.mpi_sws.jmc.strategies.tracker.TrackExecutors;
 
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 
@@ -343,6 +344,7 @@ public class JmcRuntime {
     /** Called by the worker of a pool before it runs a task. */
     public static void noteNextTask() {
         NEXT_TASK_BEGUN.set(Boolean.TRUE);
+        CUT_SHORT.remove();
     }
 
     /**
@@ -367,6 +369,53 @@ public class JmcRuntime {
     public static void noteStop() {
         TOLD_TO_STOP.set(Generation.ofCallingThread());
         NEXT_TASK_BEGUN.remove();
+    }
+
+    /** By what JMC has ended an operation of a thread, and the generation of that. */
+    private record CutShort(long generation, Throwable reason) {}
+
+    /**
+     * Set if an event, a wait for a turn or an acquire of a lock of the calling thread has ended by a
+     * throwable. A wait that was interrupted is not noted here, unless it was for a lock: the program
+     * can handle that.
+     */
+    private static final ThreadLocal<CutShort> CUT_SHORT = new ThreadLocal<>();
+
+    /** Notes that an operation of the calling thread ends by a throwable that Java does not have there. */
+    public static void noteCutShort(Throwable reason) {
+        CUT_SHORT.set(new CutShort(Generation.ofCallingThread(), reason));
+    }
+
+    private static HaltExecutionException stopped(HaltExecutionException reason) {
+        noteStop();
+        noteCutShort(reason);
+        return reason;
+    }
+
+    /**
+     * Throws the reason again if JMC has ended an operation of the calling thread in this execution.
+     * The thread is then on its way out. Called where the thread misses something, such as a lock,
+     * which it would have in Java: an exception for that would take the place of the reason.
+     */
+    public static void rethrowIfCutShort() {
+        CutShort cut = CUT_SHORT.get();
+        if (cut == null || cut.generation() != Generation.ofCallingThread()) {
+            if (isToldToStop()) {
+                Long task = scheduler.currentTask();
+                throw HaltTaskException.blocked(task == null ? 1L : task);
+            }
+            return;
+        }
+        // A new exception: a try with resources cannot add one to itself.
+        Throwable reason = cut.reason();
+        if (reason.getClass() == HaltTaskException.class) {
+            throw HaltTaskException.blocked(((HaltTaskException) reason).getTaskId());
+        }
+        if (reason.getClass() == HaltExecutionException.class) {
+            HaltExecutionException halt = (HaltExecutionException) reason;
+            throw new HaltExecutionException(halt.getType(), halt.getMessage(), halt.givenCause());
+        }
+        throw HaltExecutionException.error(textOf(reason), reason);
     }
 
     /**
@@ -397,12 +446,18 @@ public class JmcRuntime {
         return stopping != null
                 && (stopping.isInStopAllMode()
                         || stopping.boundMessage() != null
-                        || strategy().endedInDeadlock());
+                        || endsForDeadlock());
     }
 
-    /** Forgets the records of all generations: called where no iteration is under way. */
+    /** Forgets the records of all generations, also of {@link #noteMissingWakeUp}: called where no iteration is under way. */
     private static void forgetTaskFailures() {
         TASK_FAILURES.clear();
+        MISSING_WAKE_UP.set(null);
+    }
+
+    /** Whether the failure of a task is recorded for the iteration under way; does not read it. */
+    public static boolean hasTaskFailure() {
+        return TASK_FAILURES.containsKey(Generation.current());
     }
 
     /**
@@ -579,6 +634,47 @@ public class JmcRuntime {
         return failed == null || failed == NO_FAILURE ? null : failed;
     }
 
+    /** An operation of {@link #noteMissingWakeUp} and the generation of the work that called it. */
+    private record MissingWakeUp(long generation, String operation) {}
+
+    /** The first one of the latest generation that has any. */
+    private static final AtomicReference<MissingWakeUp> MISSING_WAKE_UP = new AtomicReference<>();
+
+    /**
+     * Notes that the program has called an operation that can end the wait of a task in Java, but not
+     * in JMC, for example by an interrupt. If all tasks wait later in this execution, that is no
+     * deadlock of the program. A thread left over from an earlier execution cannot note anything for
+     * the current one.
+     *
+     * @param operation the operation, for the message
+     */
+    public static void noteMissingWakeUp(String operation) {
+        MissingWakeUp noted = new MissingWakeUp(Generation.ofCallingThread(), operation);
+        MISSING_WAKE_UP.accumulateAndGet(
+                noted, (old, now) -> old == null || old.generation() < now.generation() ? now : old);
+    }
+
+    /**
+     * The first operation of {@link #noteMissingWakeUp} in the execution under way.
+     *
+     * @return what to say of it, or {@code null} if there was none
+     */
+    public static String missingWakeUp() {
+        MissingWakeUp noted = MISSING_WAKE_UP.get();
+        return noted == null || noted.generation() != Generation.current() ? null : noted.operation();
+    }
+
+    /**
+     * Whether the execution under way ends because of a deadlock, found by the scheduler or by the
+     * strategy ({@link org.mpi_sws.jmc.strategies.SchedulingStrategy#endedInDeadlock}). What the
+     * program throws then is no failure.
+     */
+    public static boolean endsForDeadlock() {
+        Scheduler current = scheduler;
+        return current != null
+                && (current.endsForDeadlock() || current.getStrategy().endedInDeadlock());
+    }
+
     /**
      * What to report if the current execution, or the last one after the end of a check, was ended
      * for its number of events.
@@ -690,22 +786,21 @@ public class JmcRuntime {
             return taskManager.wait(taskId);
         } catch (HaltTaskException e) {
             noteStop();
+            noteCutShort(e);
             throw e;
         } catch (HaltExecutionException e) {
-            noteStop();
             if (e.isReexecutionNeeded()) {
                 LOGGER.debug("Re-execution needed, throwing HaltExecutionException");
-                throw HaltExecutionException.reexecutionNeeded();
+                throw stopped(HaltExecutionException.reexecutionNeeded());
             } else {
                 LOGGER.error("Failed to wait for task: {}", taskId);
                 Throwable cause = e.getCause();
-                throw HaltExecutionException.error(cause.getMessage());
+                throw stopped(HaltExecutionException.error(cause.getMessage()));
             }
         } catch (ExecutionException e) {
-            noteStop();
             LOGGER.error("Failed to wait for task: {}", taskId);
             Throwable cause = e.getCause();
-            throw HaltExecutionException.error(cause.getMessage());
+            throw stopped(HaltExecutionException.error(cause.getMessage()));
         } catch (InterruptedException e) {
             // Not a stop by the runtime: the thread was interrupted from outside while it
             // waited for its turn, and the runtime no longer controls when it runs.
@@ -744,6 +839,24 @@ public class JmcRuntime {
     }
 
     /**
+     * Counts a step of the calling task that is no event and no scheduling point, such as taking a
+     * lock again that it holds. A loop of such steps then ends with the bound of the events. Ends a
+     * thread that is left over from an earlier execution, as an event does.
+     */
+    public static void countStep() {
+        boolean passed;
+        Generation.beginDelivery();
+        try {
+            passed = scheduler.countStep();
+        } finally {
+            Generation.endDelivery();
+        }
+        if (passed) {
+            JmcRuntime.yield();
+        }
+    }
+
+    /**
      * Returns the current task id.
      *
      * @return the current task id
@@ -776,6 +889,9 @@ public class JmcRuntime {
         try {
             StartedThreads.note(event);
             deliver(event);
+        } catch (Throwable t) {
+            noteCutShort(t);
+            throw t;
         } finally {
             Generation.endDelivery();
         }

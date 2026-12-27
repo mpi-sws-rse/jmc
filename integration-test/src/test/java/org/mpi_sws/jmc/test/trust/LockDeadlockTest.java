@@ -324,11 +324,17 @@ public class LockDeadlockTest {
         refused(() -> LockDeadlockProgram.waitAndNotify(swallow), "java.lang.Object.wait()");
     }
 
-    /** Nor is a task that takes a lock again. */
-    @Test
-    void takingALockTwiceIsNotSupported() throws Exception {
-        refused(LockDeadlockProgram::sameLockTwice, "taking a lock or monitor again");
-        refused(LockDeadlockProgram::sameLockTwiceInMain, "taking a lock or monitor again");
+    /** Nor is a task that takes a lock again: it gets it. */
+    @ParameterizedTest
+    @EnumSource(SchedulingPolicy.class)
+    void takingALockTwiceIsNoDeadlock(SchedulingPolicy policy) throws Exception {
+        for (Supplier<String> program :
+                List.<Supplier<String>>of(
+                        LockDeadlockProgram::sameLockTwice, LockDeadlockProgram::sameLockTwiceInMain)) {
+            int[] blocked = new int[1];
+            assertEquals(List.of("complete"), results(configuration(policy).build(), program, blocked));
+            assertEquals(0, blocked[0]);
+        }
     }
 
     @ParameterizedTest
