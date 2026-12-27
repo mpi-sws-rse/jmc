@@ -126,10 +126,12 @@ public class JmcRuntime {
      */
     private static void leaveOutside() {
         synchronized (JmcReentrantLock.OUTSIDE) {
-            if (JmcReentrantLock.isAnyHeldOutside()) {
+            Thread holder = JmcReentrantLock.holderOutside();
+            if (holder != null) {
                 throw new JmcUnsupportedFeatureException(
                         "not supported: a check that starts while a thread holds a lock or a monitor"
-                                + " that instrumented code has taken before the check");
+                                + " that instrumented code has taken before the check; the thread is "
+                                + holder.getName());
             }
             Generation.advance();
             JmcRuntimeUtils.clearSyncLocks();

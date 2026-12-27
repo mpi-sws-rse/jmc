@@ -8,7 +8,9 @@ import org.mpi_sws.jmc.strategies.SchedulingStrategy;
 import org.mpi_sws.jmc.strategies.must.MustStrategy;
 import org.mpi_sws.jmc.strategies.trust.MeasureGraphCoverageStrategy;
 import org.mpi_sws.jmc.strategies.trust.TrustStrategy;
+import java.util.HashSet;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -52,17 +54,22 @@ public class JmcReentrantLock {
      */
     public static final Object OUTSIDE = new Object();
 
-    /** How many locks and monitors are held outside a check. Guarded by {@link #OUTSIDE}. */
-    private static int heldOutside;
+    /**
+     * The locks that were taken outside a check and not released there. A thread that is not of the
+     * check can take one between two executions; it is not held any more when the generation has moved.
+     * Guarded by {@link #OUTSIDE}.
+     */
+    private static final Set<JmcReentrantLock> TAKEN_OUTSIDE = new HashSet<>();
 
     /**
-     * Whether a thread holds a lock or a monitor that it has taken outside a check. The caller has
-     * {@link #OUTSIDE}.
+     * A thread that holds a lock or a monitor that it has taken outside a check. The caller has {@link
+     * #OUTSIDE}.
      *
-     * @return whether one is held
+     * @return one of them, or {@code null}
      */
-    public static boolean isAnyHeldOutside() {
-        return heldOutside > 0;
+    public static Thread holderOutside() {
+        TAKEN_OUTSIDE.removeIf(lock -> !lock.isHeldOutside());
+        return TAKEN_OUTSIDE.isEmpty() ? null : TAKEN_OUTSIDE.iterator().next().hold.thread();
     }
 
     /** The threads that wait for this lock outside a check. Guarded by {@link #OUTSIDE}. */
@@ -97,9 +104,7 @@ public class JmcReentrantLock {
                     }
                 }
                 int times = isHeldOutside() ? hold.times() + 1 : 1;
-                if (times == 1) {
-                    heldOutside++;
-                }
+                TAKEN_OUTSIDE.add(this);
                 hold = new Hold(Generation.current(), Thread.currentThread(), times);
                 token = 1;
                 return true;
@@ -122,7 +127,7 @@ public class JmcReentrantLock {
             }
             hold = null;
             token = 0;
-            heldOutside--;
+            TAKEN_OUTSIDE.remove(this);
             OUTSIDE.notifyAll();
         }
     }

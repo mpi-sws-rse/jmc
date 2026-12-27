@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.function.Consumer;
 import org.junit.jupiter.api.MethodOrderer;
@@ -81,6 +82,7 @@ class OutsideACheckTest {
                                 assertThrows(JmcCheckerException.class, () -> check(strategy))
                                         .getMessage();
                         assertTrue(message.contains("holds a lock or a monitor"), message);
+                        assertTrue(message.contains(Thread.currentThread().getName()), message);
                     };
             OutsidePrograms.holding(monitor, refused);
             check(strategy);
@@ -130,6 +132,19 @@ class OutsideACheckTest {
         assertEquals(results.get(0), results.get(1));
         assertEquals(results.get(0), results.get(2));
         assertTrue(new HashSet<>(results.get(0)).size() > 1);
+    }
+
+    /** After a check under trust, which keeps the workers, a check under random still ends them. */
+    @ParameterizedTest
+    @Order(5)
+    @ValueSource(booleans = {false, true})
+    void aPoolFromOutsideInTwoChecks(boolean scheduled) throws Exception {
+        ExecutorService pool = OutsidePrograms.newPool(scheduled);
+        for (String strategy : List.of("trust", "random")) {
+            Set<Integer> seen = new HashSet<>();
+            check(strategy, () -> seen.add(OutsidePrograms.unfinishedTask(pool)));
+            assertTrue(seen.size() > 1, strategy + " " + seen);
+        }
     }
 
     private static void oneThread() throws InterruptedException {

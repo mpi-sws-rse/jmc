@@ -14,6 +14,7 @@ import java.lang.reflect.Method;
 import java.net.URL;
 import java.net.URLClassLoader;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Predicate;
 import java.util.function.UnaryOperator;
 
@@ -50,7 +51,7 @@ public class JmcRuntimeUtils {
      */
     private static final List<Class<?>> staticInitializedClassesList = new ArrayList<>();
     /** Names of the registered static-initialized classes, used to deduplicate registrations. */
-    private static final Set<String> staticInitializedClasses = new HashSet<>();
+    private static final Set<String> staticInitializedClasses = ConcurrentHashMap.newKeySet();
 
     /** Private constructor to prevent instantiation of this utility class. */
     private JmcRuntimeUtils() {
