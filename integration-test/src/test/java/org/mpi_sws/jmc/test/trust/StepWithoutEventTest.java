@@ -79,18 +79,18 @@ public class StepWithoutEventTest {
     }
 
     private static void notifies(String strategy, int times) throws Exception {
-        new JmcModelChecker(config(strategy).numIterations(3).maxEvents(80).build())
+        new JmcModelChecker(config(strategy).numIterations(3).maxEvents(800).build())
                 .check(
                         new JmcFunctionalTestTarget(
                                 "notifies", () -> StepWithoutEventProgram.notifies(times)));
     }
 
-    /** A notification is one event for the bound: 50 of them and the few others are below 80. */
+    /** A notification is one event for the bound: 500 of them and the few others are below 800. */
     @ParameterizedTest
     @ValueSource(strings = {"random", "pct", "trust"})
     @Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
     void aNotificationIsCountedOnce(String strategy) throws Exception {
-        notifies(strategy, 50);
+        notifies(strategy, 500);
     }
 
     /** A loop of notifications ends with the bound, also if they take no step. */
@@ -100,7 +100,7 @@ public class StepWithoutEventTest {
     void endlessNotificationsEndWithTheBound(String strategy) {
         JmcCheckerException e =
                 assertThrows(JmcCheckerException.class, () -> notifies(strategy, -1));
-        assertTrue(e.getMessage().contains("has more than 80 events"), e.getMessage());
+        assertTrue(e.getMessage().contains("has more than 800 events"), e.getMessage());
     }
 
     /** The same loop in a thread that main waits for. */
@@ -109,12 +109,12 @@ public class StepWithoutEventTest {
     @Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
     void endlessNotificationsOfAThreadEndWithTheBound(String strategy) throws Exception {
         JmcModelChecker checker =
-                new JmcModelChecker(config(strategy).numIterations(3).maxEvents(80).build());
+                new JmcModelChecker(config(strategy).numIterations(3).maxEvents(800).build());
         JmcFunctionalTestTarget target =
                 new JmcFunctionalTestTarget("thread", StepWithoutEventProgram::aThreadNotifies);
         JmcCheckerException e =
                 assertThrows(JmcCheckerException.class, () -> checker.check(target));
-        assertTrue(e.getMessage().contains("has more than 80 events"), e.getMessage());
+        assertTrue(e.getMessage().contains("has more than 800 events"), e.getMessage());
     }
 
     /**
@@ -129,7 +129,7 @@ public class StepWithoutEventTest {
         int[] executions = new int[1];
         JmcModelChecker checker =
                 new JmcModelChecker(
-                        config("trust").schedulingPolicy(policy).maxEvents(80).build());
+                        config("trust").schedulingPolicy(policy).maxEvents(800).build());
         JmcFunctionalTestTarget target =
                 new JmcFunctionalTestTarget(
                         "later",
@@ -138,7 +138,7 @@ public class StepWithoutEventTest {
                                         ++executions[0] == 1));
         JmcCheckerException e =
                 assertThrows(JmcCheckerException.class, () -> checker.check(target));
-        assertTrue(e.getMessage().contains("has more than 80 events"), e.getMessage());
+        assertTrue(e.getMessage().contains("has more than 800 events"), e.getMessage());
         assertEquals(2, executions[0]);
     }
 
