@@ -9,6 +9,7 @@ import org.mpi_sws.jmc.strategies.SchedulingStrategy;
 import org.mpi_sws.jmc.strategies.must.MustStrategy;
 import org.mpi_sws.jmc.strategies.trust.MeasureGraphCoverageStrategy;
 import org.mpi_sws.jmc.strategies.trust.TrustStrategy;
+import java.util.Collection;
 import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.Condition;
@@ -315,6 +316,22 @@ public class JmcReentrantLock implements Lock {
      * @return the number of threads
      */
     public int getWaitQueueLength(Condition condition) {
+        return ownCondition(condition).waiters();
+    }
+
+    /**
+     * The threads that wait at a condition of this lock, the longest wait first. For subclasses, as
+     * in the JDK. A thread that a signal has woken is not among them.
+     *
+     * @param condition a condition of this lock
+     * @return the threads, in a collection of the caller's own
+     */
+    protected Collection<Thread> getWaitingThreads(Condition condition) {
+        return ownCondition(condition).waitingThreads();
+    }
+
+    /** The condition, if it is one of this lock and the calling thread holds the lock. */
+    private JmcCondition ownCondition(Condition condition) {
         Objects.requireNonNull(condition);
         if (!(condition instanceof JmcCondition own) || !own.isOf(this)) {
             throw new IllegalArgumentException("not owner");
@@ -322,7 +339,7 @@ public class JmcReentrantLock implements Lock {
         if (!isHeldByCaller()) {
             throw new IllegalMonitorStateException();
         }
-        return own.waiters();
+        return own;
     }
 
     /** How often the calling thread holds this lock. */

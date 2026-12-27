@@ -214,6 +214,73 @@ public class ConditionTest {
         Check.that(woken.equals(arrived));
     }
 
+    /** A lock that shows its waiting threads, as libraries write it. */
+    private static class OpenLock extends ReentrantLock {
+        List<Thread> waiting(Condition condition) {
+            return new ArrayList<>(getWaitingThreads(condition));
+        }
+    }
+
+    /** The waiting threads are known by name, the longest wait first, and a woken one is not among them. */
+    @JmcCheck
+    @JmcCheckConfiguration(strategy = "random", numIterations = 500, seed = 1)
+    public void waitingThreads() throws InterruptedException {
+        OpenLock lock = new OpenLock();
+        Condition go = lock.newCondition();
+        Condition changed = lock.newCondition();
+        List<Thread> arrived = new ArrayList<>();
+        Thread[] threads = new Thread[2];
+        for (int i = 0; i < 2; i++) {
+            threads[i] =
+                    start(
+                            () -> {
+                                lock.lock();
+                                arrived.add(Thread.currentThread());
+                                changed.signal();
+                                go.await();
+                                lock.unlock();
+                            });
+        }
+        lock.lock();
+        Check.that(lock.waiting(go).equals(arrived));
+        while (arrived.size() < 2) {
+            changed.await();
+        }
+        Check.that(lock.waiting(go).equals(arrived) && lock.waiting(changed).isEmpty());
+        Check.that(arrived.contains(threads[0]) && arrived.contains(threads[1]));
+        go.signal();
+        Check.that(lock.waiting(go).equals(arrived.subList(1, 2)));
+        go.signal();
+        lock.unlock();
+        threads[0].join();
+        threads[1].join();
+    }
+
+    /** As in the JDK, only the holder of the lock can ask, and only about a condition of this lock. */
+    @JmcCheck
+    @JmcTrustStrategy
+    @JmcExpectExecutions(1)
+    public void waitingThreadsOfAnotherLock() {
+        OpenLock lock = new OpenLock();
+        Condition own = lock.newCondition();
+        Condition other = new ReentrantLock().newCondition();
+        boolean notHeld = false;
+        try {
+            lock.waiting(own);
+        } catch (IllegalMonitorStateException e) {
+            notHeld = true;
+        }
+        lock.lock();
+        boolean notOwner = false;
+        try {
+            lock.waiting(other);
+        } catch (IllegalArgumentException e) {
+            notOwner = true;
+        }
+        Check.that(notHeld && notOwner && lock.waiting(own).isEmpty());
+        lock.unlock();
+    }
+
     /** One call wakes all, also a wait that cannot be interrupted. */
     @JmcCheck
     @JmcCheckConfiguration(strategy = "random", numIterations = 500, seed = 1)

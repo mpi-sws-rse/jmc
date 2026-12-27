@@ -176,6 +176,45 @@ public class ReplacementRefusalTest {
     }
 
     /** Waits that are not modelled, and all waits under a strategy without waiting. */
+    private static class InterruptibleLock extends ReentrantLock {
+        void interruptWaiters(Condition condition) {
+            getWaitingThreads(condition).forEach(Thread::interrupt);
+        }
+    }
+
+    /** A library ends the waits of others like this. An interrupt does not end a wait here, so the check ends. */
+    @Test
+    public void interruptOfAWaitingThread() {
+        for (String strategy : List.of("random", "pct")) {
+            refused(
+                    strategy,
+                    "java.lang.Thread.interrupt()",
+                    () -> {
+                        InterruptibleLock lock = new InterruptibleLock();
+                        Condition never = lock.newCondition();
+                        Condition here = lock.newCondition();
+                        boolean[] waits = new boolean[1];
+                        Thread waiting =
+                                new Thread(
+                                        () -> {
+                                            lock.lock();
+                                            waits[0] = true;
+                                            here.signal();
+                                            never.awaitUninterruptibly();
+                                            lock.unlock();
+                                        });
+                        waiting.start();
+                        lock.lock();
+                        while (!waits[0]) {
+                            here.awaitUninterruptibly();
+                        }
+                        lock.interruptWaiters(never);
+                        never.signal();
+                        lock.unlock();
+                    });
+        }
+    }
+
     @Test
     public void condition() {
         String name = "java.util.concurrent.locks.Condition.";

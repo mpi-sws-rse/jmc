@@ -11,8 +11,10 @@ import org.mpi_sws.jmc.strategies.trust.MeasureGraphCoverageStrategy;
 import org.mpi_sws.jmc.strategies.trust.TrustStrategy;
 
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Date;
 import java.util.Deque;
+import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.Condition;
 
@@ -55,8 +57,11 @@ final class JmcCondition implements Condition {
 
     private final JmcReentrantLock lock;
 
-    /** The monitors of the waiting threads, the longest wait first; guarded by {@link #lock}. */
-    private final Deque<JmcReentrantLock> waiting = new ArrayDeque<>();
+    /** A waiting thread and the monitor it waits on. */
+    private record Waiter(Thread thread, JmcReentrantLock monitor) {}
+
+    /** The waiting threads, the longest wait first; guarded by {@link #lock}. */
+    private final Deque<Waiter> waiting = new ArrayDeque<>();
 
     JmcCondition(JmcReentrantLock lock) {
         this.lock = lock;
@@ -70,6 +75,15 @@ final class JmcCondition implements Condition {
     /** The number of waiting threads. The caller holds the lock. */
     int waiters() {
         return waiting.size();
+    }
+
+    /** The waiting threads, the longest wait first. The caller holds the lock. */
+    List<Thread> waitingThreads() {
+        List<Thread> threads = new ArrayList<>();
+        for (Waiter waiter : waiting) {
+            threads.add(waiter.thread());
+        }
+        return threads;
     }
 
     @Override
@@ -101,7 +115,7 @@ final class JmcCondition implements Condition {
         }
         JmcReentrantLock mine = new JmcReentrantLock(new Object());
         mine.lock();
-        waiting.addLast(mine);
+        waiting.addLast(new Waiter(Thread.currentThread(), mine));
         for (int i = 0; i < holds; i++) {
             lock.release();
         }
@@ -131,11 +145,12 @@ final class JmcCondition implements Condition {
     }
 
     private void wakeFirst() {
-        JmcReentrantLock first = waiting.pollFirst();
+        Waiter first = waiting.pollFirst();
         if (first != null) {
-            first.lock();
-            JmcObject.notifyOn(first);
-            first.unlock();
+            JmcReentrantLock monitor = first.monitor();
+            monitor.lock();
+            JmcObject.notifyOn(monitor);
+            monitor.unlock();
         }
     }
 
