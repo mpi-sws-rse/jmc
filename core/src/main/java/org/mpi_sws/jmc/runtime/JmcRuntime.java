@@ -8,6 +8,7 @@ import org.apache.logging.log4j.core.config.Configurator;
 import org.apache.logging.log4j.core.config.builder.api.ConfigurationBuilder;
 import org.apache.logging.log4j.core.config.builder.api.ConfigurationBuilderFactory;
 import org.apache.logging.log4j.core.config.builder.impl.BuiltConfiguration;
+import org.mpi_sws.jmc.api.util.concurrent.JmcReentrantLock;
 import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
 import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 import org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException;
@@ -118,12 +119,32 @@ public class JmcRuntime {
     }
 
     /**
+     * Ends the time outside a check: what the code before it has left in the runtime does not belong
+     * to the first execution.
+     *
+     * @throws JmcUnsupportedFeatureException if a thread holds a lock or a monitor
+     */
+    private static void leaveOutside() {
+        synchronized (JmcReentrantLock.OUTSIDE) {
+            if (JmcReentrantLock.isAnyHeldOutside()) {
+                throw new JmcUnsupportedFeatureException(
+                        "not supported: a check that starts while a thread holds a lock or a monitor"
+                                + " that instrumented code has taken before the check");
+            }
+            Generation.advance();
+            JmcRuntimeUtils.clearSyncLocks();
+        }
+    }
+
+    /**
      * Sets up the runtime with the given configuration.
      *
      * @param config the configuration (instance of {@link JmcRuntimeConfiguration})
+     * @throws JmcUnsupportedFeatureException if a thread holds a lock that it has taken before
      */
     public static void setup(JmcRuntimeConfiguration config) {
         LOGGER.debug("Setting up!");
+        leaveOutside();
         Generation.takeExpiredWaits();
         forgetTaskFailures();
         JmcRuntime.config = config;
@@ -150,6 +171,7 @@ public class JmcRuntime {
      */
     public static void setupReplay(JmcRuntimeConfiguration config) throws JmcCheckerException {
         LOGGER.debug("Setting up for replay!");
+        leaveOutside();
         Generation.takeExpiredWaits();
         forgetTaskFailures();
         JmcRuntime.config = config;
@@ -191,9 +213,12 @@ public class JmcRuntime {
         Generation.advance();
         forgetTaskFailures();
         LOGGER.debug("Tearing down!");
-        taskManager.reset();
-        Generation.awaitDeliveries();
-        running = false;
+        try {
+            taskManager.reset();
+            Generation.awaitDeliveries();
+        } finally {
+            running = false;
+        }
         long expired = Generation.takeExpiredWaits();
         if (expired > 0) {
             LOGGER.warn(

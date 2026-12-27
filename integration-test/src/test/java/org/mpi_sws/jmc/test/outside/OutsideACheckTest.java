@@ -5,7 +5,9 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.concurrent.ExecutorService;
 import java.util.function.Consumer;
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Order;
@@ -20,6 +22,7 @@ import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
 import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
 import org.mpi_sws.jmc.checker.JmcModelChecker;
 import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
+import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 import org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException;
 
 /** Instrumented code runs as plain Java before, between and after checks. */
@@ -28,13 +31,18 @@ import org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException;
 @Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
 class OutsideACheckTest {
 
-    private static JmcModelCheckerReport check(String strategy) throws Exception {
+    private static JmcModelCheckerReport check(String strategy) throws JmcCheckerException {
+        return check(strategy, OutsidePrograms::twoThreads);
+    }
+
+    private static JmcModelCheckerReport check(
+            String strategy, JmcFunctionalTestTarget.Target program) throws JmcCheckerException {
         return new JmcModelChecker(
                         new JmcCheckerConfiguration.Builder()
                                 .strategyType(strategy)
                                 .numIterations(20)
                                 .build())
-                .check(new JmcFunctionalTestTarget("outside", OutsidePrograms::twoThreads));
+                .check(new JmcFunctionalTestTarget("outside", program));
     }
 
     /** The first test of the class, so there has been no check in this JVM if the class runs alone. */
@@ -59,6 +67,69 @@ class OutsideACheckTest {
         assertEquals(executions, check(strategy).getTotalIterations());
         assertEquals(5, OutsidePrograms.between());
         oneThread();
+    }
+
+    /** Java would block the program's threads there. */
+    @ParameterizedTest
+    @Order(3)
+    @ValueSource(booleans = {false, true})
+    void aCheckDoesNotStartWhileALockIsHeld(boolean monitor) throws Exception {
+        for (String strategy : List.of("random", "trust")) {
+            Runnable refused =
+                    () -> {
+                        String message =
+                                assertThrows(JmcCheckerException.class, () -> check(strategy))
+                                        .getMessage();
+                        assertTrue(message.contains("holds a lock or a monitor"), message);
+                    };
+            OutsidePrograms.holding(monitor, refused);
+            check(strategy);
+        }
+    }
+
+    /** That call can end a wait, so a deadlock after it is refused; it was not in the execution. */
+    @Test
+    @Order(4)
+    void aShutdownBeforeTheCheckIsNoPartOfIt() throws Exception {
+        for (String strategy : List.of("random", "pct")) {
+            OutsidePrograms.shutdownNow();
+            JmcModelCheckerReport report =
+                    check(
+                            strategy,
+                            () -> {
+                                try {
+                                    OutsidePrograms.waitsForEver();
+                                } catch (InterruptedException e) {
+                                    throw new IllegalStateException(e);
+                                }
+                            });
+            assertEquals(20, report.getBlockedIterations());
+        }
+    }
+
+    /** The workers belong to the executions, so the same seed gives the same results. */
+    @ParameterizedTest
+    @Order(5)
+    @ValueSource(booleans = {false, true})
+    void aPoolFromOutside(boolean scheduled) throws Exception {
+        List<List<Integer>> results = new ArrayList<>();
+        for (int i = 0; i < 3; i++) {
+            ExecutorService pool = OutsidePrograms.newPool(scheduled);
+            List<Integer> seen = new ArrayList<>();
+            new JmcModelChecker(
+                            new JmcCheckerConfiguration.Builder()
+                                    .strategyType("random")
+                                    .numIterations(500)
+                                    .seed(3L)
+                                    .build())
+                    .check(
+                            new JmcFunctionalTestTarget(
+                                    "pool", () -> seen.add(OutsidePrograms.unfinishedTask(pool))));
+            results.add(seen);
+        }
+        assertEquals(results.get(0), results.get(1));
+        assertEquals(results.get(0), results.get(2));
+        assertTrue(new HashSet<>(results.get(0)).size() > 1);
     }
 
     private static void oneThread() throws InterruptedException {

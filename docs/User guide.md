@@ -104,10 +104,13 @@ that, a failure included, is not seen: let main join its threads.
 A test can call instrumented code before a check, between two checks and after the last one, for example to prepare the
 input. That code runs as plain Java: its steps are no part of any execution, and no strategy chooses anything in it.
 `Random` gives random numbers there. Locks and `synchronized` exclude the threads of the test from each other, and the
-operations of the atomic classes are atomic.
+operations of the atomic classes are atomic. What JMC refuses in a check, such as `Semaphore` or `LockSupport`, works too.
 
-Starting an instrumented thread, giving a task to a thread pool, `Object.wait`, `join` and `tryLock` with a time limit
+Creating or starting an instrumented thread, giving a task to a thread pool, `Object.wait`, `join` and `tryLock` with a time limit
 need the scheduler. Outside a check they throw `JmcUnsupportedFeatureException` ("not supported outside a check").
+
+No thread may hold a lock or a monitor that instrumented code has taken when a check starts: the check is refused then.
+This section does not cover a thread of the test that runs instrumented code while a check runs.
 
 ## Visualizing the execution graphs
 

@@ -163,6 +163,55 @@ public class OutsidePrograms {
         }
     }
 
+    /** Holds a lock, or a monitor, while the action runs. */
+    static void holding(boolean monitor, Runnable action) {
+        Counter counter = new Counter();
+        if (monitor) {
+            synchronized (counter) {
+                action.run();
+            }
+        } else {
+            counter.lock.lock();
+            try {
+                action.run();
+            } finally {
+                counter.lock.unlock();
+            }
+        }
+    }
+
+    static ExecutorService newPool(boolean scheduled) {
+        return scheduled ? Executors.newScheduledThreadPool(1) : Executors.newFixedThreadPool(1);
+    }
+
+    static void shutdownNow() {
+        Executors.newFixedThreadPool(1).shutdownNow();
+    }
+
+    /** Ends in a deadlock. */
+    static void waitsForEver() throws InterruptedException {
+        Object object = new Object();
+        synchronized (object) {
+            object.wait();
+        }
+    }
+
+    static class Steps {
+        int count;
+    }
+
+    /** Main ends before the task or in the middle of it, and tells what it has seen. */
+    static int unfinishedTask(ExecutorService pool) {
+        Steps steps = new Steps();
+        pool.submit(
+                () -> {
+                    for (int i = 0; i < 5; i++) {
+                        steps.count++;
+                    }
+                });
+        return steps.count * 10 + steps.count;
+    }
+
     /** The program of a check. */
     static void twoThreads() {
         Counter counter = new Counter();

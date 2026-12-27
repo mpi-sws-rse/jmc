@@ -24,7 +24,10 @@ public class JmcReentrantLock {
     /** The monitor object this lock stands in for (for {@code synchronized} blocks), or {@code null} when it is a standalone lock. */
     private final Object lockObj;
 
-    /** Who holds the lock, or {@code null}. Only the thread that has control reads and writes it. */
+    /**
+     * Who holds the lock, or {@code null}. In an execution only the thread that has control reads and
+     * writes it; outside a check it is guarded by {@link #OUTSIDE}.
+     */
     private Hold hold;
 
     /**
@@ -48,6 +51,19 @@ public class JmcReentrantLock {
      * keeps threads apart, so a lock is a real one.
      */
     public static final Object OUTSIDE = new Object();
+
+    /** How many locks and monitors are held outside a check. Guarded by {@link #OUTSIDE}. */
+    private static int heldOutside;
+
+    /**
+     * Whether a thread holds a lock or a monitor that it has taken outside a check. The caller has
+     * {@link #OUTSIDE}.
+     *
+     * @return whether one is held
+     */
+    public static boolean isAnyHeldOutside() {
+        return heldOutside > 0;
+    }
 
     /** The threads that wait for this lock outside a check. Guarded by {@link #OUTSIDE}. */
     private int waitingOutside;
@@ -81,6 +97,9 @@ public class JmcReentrantLock {
                     }
                 }
                 int times = isHeldOutside() ? hold.times() + 1 : 1;
+                if (times == 1) {
+                    heldOutside++;
+                }
                 hold = new Hold(Generation.current(), Thread.currentThread(), times);
                 token = 1;
                 return true;
@@ -103,6 +122,7 @@ public class JmcReentrantLock {
             }
             hold = null;
             token = 0;
+            heldOutside--;
             OUTSIDE.notifyAll();
         }
     }

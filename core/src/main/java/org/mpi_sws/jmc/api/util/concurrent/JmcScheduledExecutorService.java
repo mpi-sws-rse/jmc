@@ -322,12 +322,13 @@ public class JmcScheduledExecutorService  extends ScheduledThreadPoolExecutor {
         queue = new LinkedBlockingQueue<>();
         workers.clear();
         accepted.clear();
+        if (JmcRuntime.isOutside()) {
+            // The first task starts them, in the execution that ends them.
+            workersStopped = true;
+            return;
+        }
         for (int i = 0; i < capacity; i++) {
             JmcScheduledExecutorWorker worker = new JmcScheduledExecutorWorker(i, queue, counter);
-            if (JmcRuntime.isOutside()) {
-                // No execution ends this worker, and it never gets a task: the JVM may exit.
-                worker.setDaemon(true);
-            }
             workers.add(worker);
             worker.start();
         }

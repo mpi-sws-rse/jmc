@@ -26,7 +26,8 @@ import java.util.concurrent.locks.ReentrantLock;
  * because the program can catch the exception, or a future can keep it. The checker asks for the
  * record at the end of every iteration.
  *
- * <p>Outside a check nothing is refused. A thread left over from an earlier iteration is ended.
+ * <p>Outside a check no call is refused here; what needs the scheduler is refused there by {@link
+ * JmcRuntime#refuseOutside}. A thread left over from an earlier iteration is ended.
  *
  * <p>A class that the agent could not instrument is loaded as the compiler wrote it, and its code
  * runs without the scheduling strategy as well. The agent reports it with {@link

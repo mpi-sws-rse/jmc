@@ -717,7 +717,9 @@ public class JmcRuntimeUtils {
      * <p>This method clears the internal store of synchronization locks.
      */
     public static void clearSyncLocks() {
-        syncMethodLocksStore.clear();
+        synchronized (JmcReentrantLock.OUTSIDE) {
+            syncMethodLocksStore.clear();
+        }
     }
 
     /**
@@ -840,11 +842,12 @@ public class JmcRuntimeUtils {
      */
     public static void registerStaticInitializedClass(Class<?> clazz) {
         Generation.exitIfLeftover();
-        if (!staticInitializedClasses.contains(clazz.getName())) {
-            LOGGER.debug("Static classes registered are : {}", clazz.getName());
-            staticInitializedClasses.add(clazz.getName());
-            staticInitializedClassesList.add(clazz);
-
+        // Outside a check, threads can initialize classes at the same time.
+        synchronized (staticInitializedClassesList) {
+            if (staticInitializedClasses.add(clazz.getName())) {
+                LOGGER.debug("Static classes registered are : {}", clazz.getName());
+                staticInitializedClassesList.add(clazz);
+            }
         }
     }
 
@@ -911,7 +914,10 @@ public class JmcRuntimeUtils {
             LOGGER.debug("No static initialized classes to invoke.");
             return;
         }
-        List<Class<?>> snapshot = new ArrayList<>(staticInitializedClassesList);
+        List<Class<?>> snapshot;
+        synchronized (staticInitializedClassesList) {
+            snapshot = new ArrayList<>(staticInitializedClassesList);
+        }
 
         // Determine which method to call based on iteration
         String methodName = "$staticInitExplicit";
@@ -925,7 +931,9 @@ public class JmcRuntimeUtils {
                 } catch (NoClassDefFoundError e) {
                     // Not from the method, whose errors come as an InvocationTargetException: the
                     // initialization of the class has failed, and no program can use it any more.
-                    staticInitializedClassesList.remove(clazz);
+                    synchronized (staticInitializedClassesList) {
+                        staticInitializedClassesList.remove(clazz);
+                    }
                     LOGGER.warn(
                             "The initialization of {} has failed in this JVM: its static fields"
                                     + " are not set again",
