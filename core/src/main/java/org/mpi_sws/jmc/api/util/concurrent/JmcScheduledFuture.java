@@ -3,6 +3,7 @@ package org.mpi_sws.jmc.api.util.concurrent;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.mpi_sws.jmc.runtime.Generation;
+import org.mpi_sws.jmc.runtime.JmcRefusal;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeUtils;
 import org.mpi_sws.jmc.runtime.ThreadExit;
@@ -349,12 +350,13 @@ public class JmcScheduledFuture<T> implements RunnableScheduledFuture<T> {
     }
 
     /**
-     * Waits for the scheduled task and returns its result. The timeout is accepted for API
-     * compatibility but is currently not enforced.
+     * Refused in a check, also for a task that has ended: JMC has no execution in which the time runs
+     * out and would miss what the program does then. Outside a check it waits without a limit.
      *
      * @param timeout the timeout magnitude (ignored)
      * @param unit the timeout unit (ignored)
      * @return the computed result
+     * @throws org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException if a check is running
      * @throws InterruptedException if the join is interrupted
      * @throws ExecutionException if the task completed exceptionally
      * @throws TimeoutException declared for API compatibility
@@ -363,9 +365,9 @@ public class JmcScheduledFuture<T> implements RunnableScheduledFuture<T> {
     public T get(long timeout, TimeUnit unit)
             throws InterruptedException, ExecutionException, TimeoutException {
         long waitTime = unit.toMillis(timeout);
+        JmcRefusal.refuse("java.util.concurrent.Future.get with a time limit");
         awaitResult(waitTime);
         LOGGER.debug("Waiting on scheduled future {} with timeout: {}ms", thread.getTaskId(), waitTime);
-        // Currently we do not support timeouts, therefore the timeout here is ignored
         JmcRuntimeUtils.readEventWithoutYield(
                 this.future, "java/util/concurrent/CompletableFuture", "result", "Z");
         T result = result();

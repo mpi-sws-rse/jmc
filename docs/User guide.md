@@ -73,6 +73,14 @@ does not hold (`JmcAssume`) is no failure: it halts its thread or task, and whoe
 the other threads do still counts. The processes of the message-passing API have
 [their own rules](must-api.md#failures-finally-assertions).
 
+## Time limits
+
+JMC does not model time. In a check, `Future.get` with a time limit is refused ("not supported"): JMC has no execution
+in which the time runs out, and would miss what the program does then. `awaitTermination` of a thread pool never times
+out: after a shutdown it waits until all tasks have ended and returns `true`; without a shutdown it returns `false` at
+once. A failure that needs the time to run out after the shutdown, while tasks still run, is not found. `invokeAll` and
+`invokeAny` ignore their time limit.
+
 ## Visualizing the execution graphs
 
 With the `trust` strategy and `debug = true`, JMC records the execution graphs in the report directory
