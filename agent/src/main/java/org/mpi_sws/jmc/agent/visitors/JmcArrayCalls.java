@@ -162,10 +162,39 @@ final class JmcArrayCalls {
     }
 
     /** Whether a call gives a new array of the constants of an enum. */
-    static boolean isValues(int opcode, String owner, String name, String descriptor) {
+    static boolean isValues(
+            ClassHierarchy hierarchy, int opcode, String owner, String name, String descriptor) {
         return opcode == Opcodes.INVOKESTATIC
                 && name.equals("values")
-                && descriptor.equals("()[L" + owner + ";");
+                && descriptor.equals("()[L" + owner + ";")
+                && hierarchy != null
+                && hierarchy.extendsReplaced(owner, "java/lang/Enum");
+    }
+
+    /** Whether a call gives an array that no other code has. */
+    static boolean makesArray(
+            ClassHierarchy hierarchy, int opcode, String owner, String name, String descriptor) {
+        return switch (owner) {
+            case "java/util/Arrays" -> name.equals("copyOf") || name.equals("copyOfRange");
+            case "java/lang/String" ->
+                    name.equals("getBytes") && descriptor.endsWith("[B")
+                            || name.equals("toCharArray")
+                            || name.equals("split");
+            default ->
+                    owner.startsWith("[") && name.equals("clone")
+                            || isValues(hierarchy, opcode, owner, name, descriptor);
+        };
+    }
+
+    /** Whether a method that gets an array can still have it when it has returned; if in doubt, it can. */
+    static boolean keepsArray(String owner, String name) {
+        return switch (owner) {
+            case "java/util/List", "java/util/Set" -> !name.equals("of");
+            case "java/util/Map" -> !name.equals("ofEntries");
+            case "java/lang/String", "java/lang/System", "java/lang/reflect/Array" -> false;
+            case "java/util/Arrays" -> name.equals("asList") || name.equals("stream");
+            default -> true;
+        };
     }
 
     /** Whether the method uses the elements of an array that it gets as an object, or in another array. */

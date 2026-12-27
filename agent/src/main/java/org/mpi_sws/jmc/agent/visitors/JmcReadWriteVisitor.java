@@ -426,13 +426,13 @@ public class JmcReadWriteVisitor {
                 }
             }
             if (arrays && JmcArrayCalls.replace(mv, hierarchy, opcode, owner, name, descriptor)) {
-                fresh = false;
+                fresh = JmcArrayCalls.makesArray(hierarchy, opcode, owner, name, descriptor);
                 return;
             }
             if (JmcArrayCalls.isUnknown(hierarchy, owner, name, descriptor, arrays, fresh)) {
                 noteUnknown(owner, name);
             }
-            fresh = JmcArrayCalls.isValues(opcode, owner, name, descriptor);
+            fresh = JmcArrayCalls.makesArray(hierarchy, opcode, owner, name, descriptor);
             super.visitMethodInsn(opcode, owner, name, descriptor, isInterface);
         }
 
@@ -440,7 +440,11 @@ public class JmcReadWriteVisitor {
             mv.visitLdcInsn(
                     owner.replace('/', '.') + (name.equals("<init>") ? "" : "." + name));
             mv.visitMethodInsn(
-                    Opcodes.INVOKESTATIC, ARRAYS, "notTrackedIn", "(Ljava/lang/String;)V", false);
+                    Opcodes.INVOKESTATIC,
+                    ARRAYS,
+                    JmcArrayCalls.keepsArray(owner, name) ? "notTrackedIn" : "notTrackedNow",
+                    "(Ljava/lang/String;)V",
+                    false);
         }
 
         /** A reference to a method is noted where it is made, not where it is called. */

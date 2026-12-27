@@ -142,6 +142,7 @@ class ArrayElementsByDefaultTest {
         "enum reference, org.mpi_sws.jmc.test.arrays.ArrayMethodPrograms$Register.reference",
         "enum alias, org.mpi_sws.jmc.test.arrays.ArrayMethodPrograms$Register.alias",
         "enum choice, org.mpi_sws.jmc.test.arrays.ArrayMethodPrograms$Register.choice",
+        "enum constructor, org.mpi_sws.jmc.test.arrays.ArrayMethodPrograms$Copied.<init>",
         "enum initializer, org.mpi_sws.jmc.test.arrays.ArrayMethodPrograms$Kept.<clinit>",
         "enum, org.mpi_sws.jmc.test.arrays.ArrayMethodPrograms$Register.increment"
     })
@@ -162,6 +163,14 @@ class ArrayElementsByDefaultTest {
         assertEquals(
                 note + ", called outside a check or in a static initializer",
                 check("trust", "FIFO", ArrayMethodPrograms::view).getIncomplete());
+    }
+
+    /** Only the check in which a library copies the elements can miss something. */
+    @Test
+    void aCopyCountsForItsCheckOnly() throws Exception {
+        check("trust", "FIFO", () -> ArrayMethodPrograms.unknown("format"));
+        check("trust", "FIFO", () -> ArrayMethodPrograms.unknown("enum constructor"));
+        assertNull(check("trust", "FIFO", ArrayMethodPrograms::known).getIncomplete());
     }
 
     /** No failure that Java does not have. */

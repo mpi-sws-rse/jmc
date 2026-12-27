@@ -97,6 +97,7 @@ class ArrayMethodPrograms {
             case "enum alias" -> Register.ONE.alias();
             case "enum choice" -> Register.ONE.choice();
             case "enum initializer" -> Kept.X.name();
+            case "enum constructor" -> Copied.X.name();
             case "choice" -> Arrays.asList(bytes[0] == 1 ? words : new String[] {"c"});
             default -> throw new IllegalArgumentException(how);
         }
@@ -126,6 +127,17 @@ class ArrayMethodPrograms {
 
         static final Integer[] CELL = {0};
         static final List<Integer> LIST = Arrays.asList(CELL);
+    }
+
+    /** The library copies the elements and forgets the array. */
+    enum Copied {
+        X("a", "b");
+
+        final List<String> names;
+
+        Copied(String... names) {
+            this.names = List.of(names);
+        }
     }
 
     enum Colour {
@@ -248,6 +260,9 @@ class ArrayMethodPrograms {
         Arrays.asList((Object[]) new String[] {"a"});
         Register.named("ONE");
         Arrays.asList(Colour.values());
+        Arrays.asList("a,b".split(","));
+        new java.io.ByteArrayInputStream("a".getBytes());
+        String.format("%s", Arrays.copyOf(new Object[] {"a"}, 1));
         new String(new byte[2]);
         char[] text = {'a'};
         new String(text);

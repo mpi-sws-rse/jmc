@@ -78,6 +78,18 @@ public final class JmcArrays {
     }
 
     /**
+     * Notes accesses that are no events but give the array to nobody who keeps it, so that later checks do
+     * not miss anything by them.
+     *
+     * @param method the class and the name of the method
+     */
+    public static void notTrackedNow(String method) {
+        if (needed) {
+            JmcRuntime.noteIncomplete(NOT_TRACKED + " in " + method);
+        }
+    }
+
+    /**
      * Notes the call of a method of a library that can use the elements of an array of the program. The
      * agent calls it before the calls that {@link JmcArrayMethods} does not replace.
      *

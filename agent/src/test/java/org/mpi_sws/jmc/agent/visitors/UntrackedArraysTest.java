@@ -3,12 +3,14 @@ package org.mpi_sws.jmc.agent.visitors;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.Arrays;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.mpi_sws.jmc.agent.InstrumentationLevel;
+import org.objectweb.asm.ClassReader;
 
 /** An enum is marked only for arrays that another thread can have. */
 class UntrackedArraysTest {
@@ -19,6 +21,8 @@ class UntrackedArraysTest {
 
         int sum() {
             int sum = Arrays.asList(values()).size() + Arrays.asList("a").size();
+            sum += Arrays.asList("a,b".split(",")).size();
+            sum += new ByteArrayInputStream("a".getBytes()).available();
             for (Harmless c : values()) {
                 sum += c.ordinal();
             }
@@ -55,6 +59,70 @@ class UntrackedArraysTest {
         }
     }
 
+    enum StoreAfterPublication {
+        ONE;
+
+        static int[] cell;
+
+        void set() {
+            (cell = new int[1])[0] = 5;
+        }
+    }
+
+    enum StoredAndCast {
+        ONE;
+
+        static String[] cell;
+
+        Object keep() {
+            return Arrays.asList((Object[]) (cell = new String[1]));
+        }
+    }
+
+    enum StoredInOneBranch {
+        ONE;
+
+        static Object[] cell;
+
+        Object keep(boolean c) {
+            return Arrays.asList(c ? (cell = new Object[1]) : new Object[1]);
+        }
+    }
+
+    /** An enum written by hand gives everybody the same array. */
+    static final class Level {
+        static final Level[] ALL = {new Level()};
+
+        static Level[] values() {
+            return ALL;
+        }
+    }
+
+    enum UsesLevels {
+        ONE;
+
+        Object keep() {
+            return Arrays.asList(Level.values());
+        }
+    }
+
+    static class Cache {
+        Object[] cells = {};
+
+        Object[] values() {
+            return Arrays.copyOf(cells, 1);
+        }
+
+        @Override
+        protected void finalize() {}
+    }
+
+    enum ReadsAnother {
+        ONE;
+
+        static final Level FIRST = Level.ALL[0];
+    }
+
     private static byte[] classFile(Class<?> type) throws IOException {
         String name = type.getName();
         try (InputStream in =
@@ -64,7 +132,13 @@ class UntrackedArraysTest {
     }
 
     private static byte[] note(byte[] file) {
-        return JmcUntrackedArrays.note(file, InstrumentationLevel.FULL, null);
+        ClassHierarchy hierarchy =
+                new ClassHierarchy(
+                        new ClassReader(file),
+                        UntrackedArraysTest.class.getClassLoader(),
+                        name -> false,
+                        name -> null);
+        return JmcUntrackedArrays.note(file, InstrumentationLevel.FULL, hierarchy);
     }
 
     @Test
@@ -75,7 +149,16 @@ class UntrackedArraysTest {
 
     @Test
     void othersAreMarked() throws IOException {
-        for (Class<?> type : List.of(Stored.class, Alias.class)) {
+        for (Class<?> type :
+                List.of(
+                        Stored.class,
+                        Alias.class,
+                        StoreAfterPublication.class,
+                        StoredAndCast.class,
+                        StoredInOneBranch.class,
+                        UsesLevels.class,
+                        Cache.class,
+                        ReadsAnother.class)) {
             byte[] file = classFile(type);
             assertNotSame(file, note(file), type.getName());
         }
