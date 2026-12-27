@@ -567,7 +567,9 @@ If the library is not instrumented, a check does not see, and does not report,
 - locks inside the library, such as the one under which `LazyList` and `Stream` compute an element. If another thread needs such a lock while the computation is suspended by JMC, the check can hang;
 - waits on an object of `scala.sys.process` that was made before the check.
 
-As in a Java program, a check does not see a shutdown hook (`scala.sys.addShutdownHook`) or a wait in `scala.ref.ReferenceQueue.remove`, with any setting.
+A shutdown hook (`scala.sys.addShutdownHook`, `scala.sys.ShutdownHookThread`) is not refused with any setting: its thread runs when the JVM ends, outside every check, as with Java's `Runtime.addShutdownHook`. A wait in `scala.ref.ReferenceQueue.remove` is not seen with any setting, as in a Java program.
+
+An instrumented library adds events to each execution, and the strategy `random` then finds a race less often if the threads start far apart. For a program that uses much of the library, use `pct` or `trust`.
 
 The refusals are written for Scala 2.13; Scala 2.11 and 2.12 build these classes differently, and some refusals can be missing there.
 
