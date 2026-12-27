@@ -14,6 +14,8 @@ import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
 import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 
 import java.util.ArrayList;
+import java.util.Map;
+import java.util.TreeMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -129,6 +131,39 @@ class MonitorRulesTest {
                     Shared object = new Shared();
                     both(() -> Shared.inStaticMethod(room), () -> object.inInstanceMethod(room));
                 });
+    }
+
+    private static void countInsideAChangingMap() {
+        Map<Integer, Integer> map = new TreeMap<>();
+        int[] count = new int[1];
+        Thread[] threads = new Thread[2];
+        for (int i = 0; i < 2; i++) {
+            int k = i;
+            threads[i] =
+                    new Thread(
+                            () -> {
+                                synchronized (map) {
+                                    map.put(k, k + 7);
+                                    int c = count[0];
+                                    count[0] = c + 1;
+                                }
+                            });
+            threads[i].start();
+        }
+        join(threads[0]);
+        join(threads[1]);
+        assertEquals(2, count[0]);
+    }
+
+    /** The hash code of a map changes with its content. The monitor stays the same one. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "fair-pct", "trust"})
+    void monitorOfAMapThatChangesInside(String strategy) throws Exception {
+        JmcModelCheckerReport report =
+                run(strategy, MonitorRulesTest::countInsideAChangingMap);
+        // Under trust one execution for each order of the two threads: a check that stops after
+        // the first one reports no failure either.
+        assertEquals(strategy.equals("trust") ? 2 : ITERATIONS, report.getTotalIterations());
     }
 
     /** Two objects that are equal have two monitors. */
