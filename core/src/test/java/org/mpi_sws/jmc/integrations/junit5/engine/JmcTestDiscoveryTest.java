@@ -60,6 +60,17 @@ class JmcTestDiscoveryTest {
             "@org.mpi_sws.jmc.annotations.strategies.JmcTrustStrategy ";
     private static final int TRUST_EXECUTIONS = 2;
 
+    /** The annotations for test methods, other than the two that make a test on their own. */
+    private static final List<String> MARKS =
+            List.of(
+                    EXPECT_FAILURE,
+                    "@JmcExpectExecutions(1) ",
+                    "@JmcTimeout(20) ",
+                    "@JmcReplay ",
+                    TRUST,
+                    "@org.mpi_sws.jmc.annotations.strategies.JmcEstimationStrategy ",
+                    "@org.mpi_sws.jmc.annotations.strategies.JmcMeasureGraphCoverage ");
+
     @TempDir Path dir;
 
     private URLClassLoader samples;
@@ -133,6 +144,69 @@ class JmcTestDiscoveryTest {
             assertEquals(tests, run.found);
             assertEquals(allSuccessful(tests), run.resultsByMethod());
             assertTrue(log(sample).containsAll(List.of("intTest", "privateTest")));
+        }
+    }
+
+    // Method with another annotation of JMC
+
+    @Test
+    void markedMethodOfAnnotatedClass_isFoundAlsoIfItIsPrivateOrReturnsAValue() throws Exception {
+        for (String mark : MARKS) {
+            Class<?> sample =
+                    compile(
+                            CONFIG,
+                            mark + "private void privateTest() {}",
+                            mark + "public int intTest() { return 1; }",
+                            "private void privateMethod() {}",
+                            "public int returnsInt() { return 1; }");
+
+            TestPlan plan = discover(launcher(), DiscoverySelectors.selectClass(sample));
+
+            assertEquals(List.of("intTest()", "privateTest()"), found(plan), mark);
+        }
+    }
+
+    @Test
+    void markedMethodOfAnnotatedClass_isRunAlsoIfItIsPrivateOrReturnsAValue() throws Exception {
+        Class<?> sample =
+                compile(
+                        CONFIG,
+                        EXPECT_FAILURE + "private void failing() { throw new AssertionError(); }",
+                        "@JmcTimeout(20) private void timed() { LOG.add(\"timed\"); }",
+                        "@JmcExpectExecutions(1) public int counted() { LOG.add(\"counted\"); return 1; }",
+                        "private void privateMethod() { LOG.add(\"privateMethod\"); }");
+
+        Run run = run(DiscoverySelectors.selectClass(sample));
+
+        assertEquals(List.of("counted()", "failing()", "timed()"), run.found);
+        assertEquals(allSuccessful(run.found), run.resultsByMethod());
+        assertTrue(log(sample).containsAll(List.of("counted", "timed")));
+        assertSameAsInTheClass(sample, sample.getDeclaredMethod("failing"));
+        assertSameAsInTheClass(sample, sample.getDeclaredMethod("counted"));
+    }
+
+    @Test
+    void markedStaticMethodOfAnnotatedClass_fails() throws Exception {
+        for (String mark : MARKS) {
+            assertFailsWithoutRunning(CONFIG, mark, "static void target()", "static");
+        }
+    }
+
+    @Test
+    void markedMethodWithParameterOfAnnotatedClass_fails() throws Exception {
+        for (String mark : MARKS) {
+            assertFailsWithoutRunning(CONFIG, mark, "void target(int x)", "parameter");
+        }
+    }
+
+    @Test
+    void markedMethodOfAClassWithoutAnnotation_isNotFound() throws Exception {
+        for (String mark : MARKS) {
+            Class<?> sample = compile(NO_ANNOTATION, mark + "public void method() {}");
+            assertEquals(
+                    List.of(),
+                    found(discover(launcher(), DiscoverySelectors.selectClass(sample))),
+                    mark);
         }
     }
 
@@ -224,6 +298,11 @@ class JmcTestDiscoveryTest {
         assertOneFailureThatNamesTheClass(compile(CONFIG));
     }
 
+    @Test
+    void classWithJmcCheckAndNoAnnotatedMethod_isOneFailedTest() throws Exception {
+        assertOneFailureThatNamesTheClass(compile(CHECK, "public void helper() {}"));
+    }
+
     private void assertOneFailureThatNamesTheClass(Class<?> sample) {
         Run run = run(DiscoverySelectors.selectClass(sample));
 
@@ -281,6 +360,28 @@ class JmcTestDiscoveryTest {
         Class<?> sample =
                 compile(NO_ANNOTATION, CONFIG + "public void realTest() {}", "public void helper() {}");
         assertNotFound(sample, sample.getDeclaredMethod("helper"));
+    }
+
+    /** The compiler copies the annotations of the method to its bridge. */
+    @Test
+    void selectedBridgeMethod_isNotFound() throws Exception {
+        for (String onClass : List.of(CONFIG, NO_ANNOTATION)) {
+            Class<?> sample =
+                    compileWithSuperclass(
+                            onClass,
+                            "Base",
+                            "class Base { " + CONFIG + "public void inherited() {} }");
+            Method bridge = sample.getDeclaredMethod("inherited");
+            assertTrue(bridge.isBridge(), "the sample has no bridge");
+            assertTrue(
+                    bridge.isAnnotationPresent(JmcCheckConfiguration.class),
+                    "the bridge has no annotation");
+
+            Run run = run(DiscoverySelectors.selectMethod(sample, bridge));
+
+            assertEquals(List.of(), run.found);
+            assertEquals(Map.of(), run.results);
+        }
     }
 
     @Test
@@ -363,6 +464,78 @@ class JmcTestDiscoveryTest {
 
         assertEquals(List.of(), selected.found);
         assertEquals(Map.of(), selected.results);
+    }
+
+    // Inherited methods
+
+    @Test
+    void defaultMethodOfAnInterface_runsOnTheSelectedClass() throws Exception {
+        Class<?> sample =
+                compileWithSuperclass(
+                        CONFIG,
+                        "Object implements Base",
+                        "public interface Base {\n"
+                                + "    default void inherited() { hook(); }\n"
+                                + "    int hook();\n"
+                                + "}",
+                        "@Override public int hook() {",
+                        "    LOG.add(\"hook of \" + getClass().getSimpleName());",
+                        "    return 0;",
+                        "}");
+
+        Run run = run(DiscoverySelectors.selectClass(sample));
+
+        assertEquals(List.of("inherited()"), run.found);
+        assertAllSuccessful(run);
+        assertEquals(List.of("new", "hook of Sample"), log(sample));
+    }
+
+    @Test
+    void overrideWithoutAnnotationInAClassWithoutAnnotation_isNotFound() throws Exception {
+        Class<?> sample =
+                compileWithSuperclass(
+                        NO_ANNOTATION,
+                        "Base",
+                        "public class Base { " + CONFIG + "public void inherited() {} }",
+                        "@Override public void inherited() { LOG.add(\"override\"); }");
+        for (DiscoverySelector selector :
+                List.of(
+                        DiscoverySelectors.selectClass(sample),
+                        DiscoverySelectors.selectMethod(
+                                sample, sample.getDeclaredMethod("inherited")))) {
+            Run run = run(selector);
+            assertEquals(List.of(), run.found, selector.toString());
+            assertEquals(Map.of(), run.results, selector.toString());
+        }
+        assertEquals(List.of(), log(sample));
+    }
+
+    @Test
+    void sourceOfAnInheritedTest_namesTheSelectedClass() throws Exception {
+        for (String onClass : List.of(CONFIG, NO_ANNOTATION)) {
+            Class<?> sample =
+                    compileWithSuperclass(
+                            onClass,
+                            "Base",
+                            "public class Base { " + CONFIG + "public void inherited() {} }");
+            for (DiscoverySelector selector :
+                    List.of(
+                            DiscoverySelectors.selectClass(sample),
+                            DiscoverySelectors.selectMethod(
+                                    sample, sample.getMethod("inherited")))) {
+                TestPlan plan = discover(launcher(), selector);
+                List<String> sources =
+                        plan.getRoots().stream()
+                                .flatMap(root -> plan.getDescendants(root).stream())
+                                .map(test -> test.getSource().orElse(null))
+                                .filter(MethodSource.class::isInstance)
+                                .map(MethodSource.class::cast)
+                                .map(source -> source.getClassName() + "#" + source.getMethodName())
+                                .toList();
+                assertEquals(
+                        List.of(sample.getName() + "#inherited"), sources, selector.toString());
+            }
+        }
     }
 
     // Configuration of an inherited method

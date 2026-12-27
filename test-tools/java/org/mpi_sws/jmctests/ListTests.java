@@ -38,7 +38,8 @@ import org.junit.platform.launcher.core.LauncherFactory;
  *
  * <p>The class is the one that JUnit runs, not a superclass that declares the method. Two tests with one
  * name are an error, such as overloaded methods or a method that two engines run: the record of the
- * tests that ran could not tell them apart.
+ * tests that ran could not tell them apart. A test that is a class and not a method is an error too: the
+ * engine of JMC reports a class without test methods in this way.
  *
  * <p>Arguments: the file, and the directories of the compiled tests.
  */
@@ -69,6 +70,13 @@ public final class ListTests {
         Map<String, String> ids = new HashMap<>();
         for (TestIdentifier root : plan.getRoots()) {
             for (TestIdentifier test : plan.getDescendants(root)) {
+                // The class of a JMC test is a container and a test, so only a leaf is such a report.
+                if (test.isTest()
+                        && plan.getChildren(test).isEmpty()
+                        && test.getSource().orElse(null) instanceof ClassSource empty) {
+                    throw new IllegalStateException(
+                            "a class without test methods: " + empty.getClassName());
+                }
                 if (test.getSource().orElse(null) instanceof MethodSource method) {
                     String name = nameOf(plan, test).orElseThrow();
                     String other = ids.put(name, test.getUniqueId());

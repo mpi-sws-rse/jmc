@@ -15,9 +15,10 @@ import static org.junit.platform.commons.util.ReflectionUtils.HierarchyTraversal
  *
  * <p>The engine creates one of these per discovered JMC test class, as a child of the {@link
  * JmcEngineDescriptor}; its own children are the {@link JmcMethodTestDescriptor}s for the class's
- * test methods, or a single {@link JmcNoTestsDescriptor} if it finds none. It captures the class-level {@link JmcCheckConfiguration} (exposed via {@link
- * #getConfigAnnotation()}) so each child method can fall back to it, and — when constructed with
- * self-discovery — enumerates those method children itself. Its {@link #getType() type} is {@link
+ * test methods, or a single {@link JmcNoTestsDescriptor} if it finds none. It captures the
+ * class-level {@link JmcCheckConfiguration} (exposed via {@link #getConfigAnnotation()}) so
+ * each child method can fall back to it, and — when constructed with self-discovery —
+ * enumerates those method children itself. Its {@link #getType() type} is {@link
  * Type#CONTAINER_AND_TEST}.
  */
 public class JmcClassTestDescriptor extends AbstractTestDescriptor {

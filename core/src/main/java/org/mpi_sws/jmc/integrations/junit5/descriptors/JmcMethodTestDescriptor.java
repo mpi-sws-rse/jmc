@@ -45,8 +45,9 @@ public class JmcMethodTestDescriptor extends AbstractTestDescriptor
      *
      * <p>Sets the unique id (parent's id + {@code ("method", methodName)}, with the parameter types
      * after the name if there are any, so that overloaded methods differ), the method name as the
-     * display name, and a {@link MethodSource}. Records whether the method is a {@link JmcReplay} test
-     * and captures the parent's class-level configuration for use as a fallback in {@link #execute()}.
+     * display name, and a {@link MethodSource} that names the test class, also for an inherited method.
+     * Records whether the method is a {@link JmcReplay} test and captures the parent's
+     * class-level configuration for use as a fallback in {@link #execute()}.
      *
      * @param testMethod the test method to describe
      * @param parent the enclosing {@link JmcClassTestDescriptor}
@@ -55,7 +56,7 @@ public class JmcMethodTestDescriptor extends AbstractTestDescriptor
         super(
                 parent.getUniqueId().append("method", idOf(testMethod)),
                 testMethod.getName(),
-                MethodSource.from(testMethod));
+                MethodSource.from(parent.getTestClass(), testMethod));
         this.testMethod = testMethod;
         this.testClass = parent.getTestClass();
         this.isReplayTest = testMethod.getAnnotation(JmcReplay.class) != null;
