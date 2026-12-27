@@ -8,6 +8,7 @@ import org.mpi_sws.jmc.runtime.HaltCheckerException;
 import org.mpi_sws.jmc.runtime.HaltExecutionException;
 import org.mpi_sws.jmc.runtime.HaltTaskException;
 import org.mpi_sws.jmc.runtime.JmcRefusal;
+import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
 import org.mpi_sws.jmc.runtime.RegionProfiler;
 import org.mpi_sws.jmc.runtime.RegionProfiler.Counter;
@@ -373,7 +374,9 @@ public class TrustStrategy extends TrackActiveTasksStrategy
      * as blocked, and the check goes on with the other executions. A task that waits for a lock it
      * holds itself is no deadlock in Java: the check ends with an error, because trust does not
      * count how often a lock is held. It ends with an error too if a task waits in {@code
-     * awaitTermination}: in Java the time runs out there and the program goes on. This holds also
+     * awaitTermination}: in Java the time runs out there and the program goes on. The same holds
+     * after an operation that ends a wait in Java but not here, such as {@code Future.cancel}. This
+     * holds also
      * after a false assumption, which can depend on what the program does after the wait.
      */
     protected void endDeadlock() {
@@ -388,6 +391,12 @@ public class TrustStrategy extends TrackActiveTasksStrategy
             String name = "awaitTermination of a thread pool in a deadlock, under trust";
             JmcRefusal.record(name);
             refuse("not supported: " + name);
+            return;
+        }
+        String missing = JmcRuntime.missingWakeUp();
+        if (missing != null) {
+            JmcRefusal.record(missing);
+            refuse("not supported: " + missing);
             return;
         }
         deadlocked = true;

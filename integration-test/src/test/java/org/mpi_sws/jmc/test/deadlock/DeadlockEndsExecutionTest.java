@@ -19,6 +19,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -691,6 +692,35 @@ public class DeadlockEndsExecutionTest {
                         future.cancel(false);
                         pool.shutdown();
                         get(future);
+                    }
+                });
+    }
+
+    /** As {@link #aWaitAfterCancelIsNoDeadlock}, with a lock: main goes on in Java, and fails. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "fair-pct", "trust", "trust-estimation", "wg-trust-estimation"})
+    void aWaitForALockAfterCancelIsNoDeadlock(String strategy) {
+        refused(
+                strategy,
+                "java.util.concurrent.Future.cancel",
+                () -> {
+                    ReentrantLock gate = new ReentrantLock();
+                    ExecutorService pool = Executors.newSingleThreadExecutor();
+                    gate.lock();
+                    Future<?> future =
+                            pool.submit(
+                                    () -> {
+                                        gate.lock();
+                                        gate.unlock();
+                                    });
+                    future.cancel(true);
+                    pool.shutdown();
+                    try {
+                        future.get();
+                    } catch (CancellationException e) {
+                        throw new AssertionError("get() has ended");
+                    } catch (InterruptedException | ExecutionException e) {
+                        throw new IllegalStateException(e);
                     }
                 });
     }
