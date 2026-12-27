@@ -9,6 +9,9 @@ import org.mpi_sws.jmc.uninstrumented.Interrupter;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
@@ -255,6 +258,45 @@ public class ConditionTest {
         lock.unlock();
         threads[0].join();
         threads[1].join();
+    }
+
+    /** Main and a thread of a pool are among the waiting threads too. */
+    @JmcCheck
+    @JmcCheckConfiguration(strategy = "random", numIterations = 200, seed = 1)
+    public void mainAndAPoolThreadWait() throws Exception {
+        OpenLock lock = new OpenLock();
+        Condition go = lock.newCondition();
+        int[] seen = new int[1];
+        ExecutorService pool = Executors.newFixedThreadPool(1);
+        Future<?> inPool =
+                pool.submit(
+                        () -> {
+                            lock.lock();
+                            go.awaitUninterruptibly();
+                            lock.unlock();
+                        });
+        Thread asks =
+                start(
+                        () -> {
+                            while (seen[0] < 2) {
+                                lock.lock();
+                                seen[0] = 0;
+                                for (Thread waits : lock.waiting(go)) {
+                                    seen[0] += waits.isInterrupted() ? 0 : 1;
+                                }
+                                if (seen[0] == 2) {
+                                    go.signalAll();
+                                }
+                                lock.unlock();
+                            }
+                        });
+        lock.lock();
+        go.await();
+        lock.unlock();
+        inPool.get();
+        asks.join();
+        pool.shutdown();
+        Check.that(seen[0] == 2);
     }
 
     /** As in the JDK, only the holder of the lock can ask, and only about a condition of this lock. */

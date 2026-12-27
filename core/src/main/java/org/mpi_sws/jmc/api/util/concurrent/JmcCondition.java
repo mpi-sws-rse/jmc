@@ -115,13 +115,20 @@ final class JmcCondition implements Condition {
         }
         JmcReentrantLock mine = new JmcReentrantLock(new Object());
         mine.lock();
-        waiting.addLast(new Waiter(Thread.currentThread(), mine));
+        // The program works with this class also for main and the threads of a pool.
+        Waiter waiter = new Waiter(JmcThread.currentThread(), mine);
+        waiting.addLast(waiter);
         for (int i = 0; i < holds; i++) {
             lock.release();
         }
         try {
             JmcObject.waitOn(mine);
             mine.unlock();
+        } catch (Throwable t) {
+            // It waits no longer: a signal after this goes to the next thread. No other thread has
+            // run since the wait ended.
+            waiting.remove(waiter);
+            throw t;
         } finally {
             // Also if the wait ends by an exception: in Java the thread holds the lock then too.
             for (int i = 0; i < holds; i++) {
