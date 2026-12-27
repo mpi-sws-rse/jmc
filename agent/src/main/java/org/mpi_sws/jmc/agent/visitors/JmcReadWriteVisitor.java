@@ -32,8 +32,14 @@ public class JmcReadWriteVisitor {
         /** The names of the fields that the compiler has added to this class. */
         private final Set<String> syntheticFields = new HashSet<>();
 
-        /** Whether the class comes from a Java source file. */
-        private boolean fromJava;
+        /**
+         * Whether only the compiler writes fields before the call of {@code super(...)}: the class file
+         * names a Java source file and is older than Java 22, which allows such writes in the source.
+         */
+        private boolean onlySyntheticBeforeSuper;
+
+        /** Whether the class file is older than Java 22. */
+        private boolean beforeJava22;
 
         /**
          * Constructor.
@@ -81,6 +87,7 @@ public class JmcReadWriteVisitor {
                 String superName,
                 String[] interfaces) {
             className = name;
+            beforeJava22 = (version & 0xFFFF) < Opcodes.V22;
 
             if ((access & Opcodes.ACC_INTERFACE) != 0) {
                 isInterface = true;
@@ -91,7 +98,8 @@ public class JmcReadWriteVisitor {
 
         @Override
         public void visitSource(String source, String debug) {
-            fromJava = source != null && source.endsWith(".java");
+            onlySyntheticBeforeSuper =
+                    beforeJava22 && source != null && source.endsWith(".java");
             super.visitSource(source, debug);
         }
 
@@ -148,7 +156,7 @@ public class JmcReadWriteVisitor {
             ReadWriteMethodVisitor method =
                     new ReadWriteMethodVisitor(
                             mv, access, descriptor, "<init>".equals(name), className, finalFields, readValues);
-            method.syntheticFields = fromJava ? syntheticFields : null;
+            method.syntheticFields = onlySyntheticBeforeSuper ? syntheticFields : null;
             return method;
         }
     }
@@ -167,7 +175,7 @@ public class JmcReadWriteVisitor {
         private boolean constructorInitialized = false;
         /** The objects made in the arguments of that call whose own constructor has not been called yet. */
         private int newObjects = 0;
-        /** The fields that the compiler has added, or {@code null} if the class is not from a Java source file. */
+        /** The fields that the compiler has added, or {@code null} if others can be written before {@code super(...)}. */
         private Set<String> syntheticFields;
 
         /** Internal name of the class being visited. */
@@ -277,9 +285,10 @@ public class JmcReadWriteVisitor {
          * The object cannot be passed to a method then, so the write is not reported. No other thread
          * can see it.
          *
-         * <p>Java allows no such write in the source; the compiler adds some, for the outer object and
-         * captured variables. Another language can have more. In a class that is not from a Java source
-         * file, a write to another object of the same class is therefore not reported here.
+         * <p>Before Java 22 the source cannot contain such a write; the compiler adds some, for the
+         * outer object and captured variables. From Java 22 on, and in other languages, there can be
+         * more. In a class file of Java 22 or later, or one that does not name a Java source file, a
+         * write to another object of the same class is therefore not reported here.
          */
         private boolean mayWriteNewObject(String owner, String name) {
             return constructorNotInitialized()

@@ -65,14 +65,19 @@ public class ConstructorArgumentsTest {
         }
     }
 
-    /** The compiler writes the captured variable and the outer object before the call of super. */
+    /** The compiler writes the captured variables before the call of super. */
     static Base captured(Counter counter, int by) {
-        return new Base(counter.count++) {
+        class Local extends Base {
+            Local() {
+                super(counter.count++);
+            }
+
             @Override
             public String toString() {
                 return "by " + by;
             }
-        };
+        }
+        return new Local();
     }
 
     /** The arguments make another object before the access. */
