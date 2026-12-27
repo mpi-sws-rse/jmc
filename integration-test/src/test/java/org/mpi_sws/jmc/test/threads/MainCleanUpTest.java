@@ -2,8 +2,10 @@ package org.mpi_sws.jmc.test.threads;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.locks.ReentrantLock;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -164,13 +166,13 @@ class MainCleanUpTest {
     }
 
     /**
-     * Checks a program whose clean-up writes after the stop of main.
+     * Checks a program with a clean-up of a stopped main under a strategy that throws on its writes.
      *
-     * @param throwsAfterwards whether the clean-up then throws an exception of its own
+     * @param times on how many of the writes the strategy throws
      * @return how often the program has run
      */
-    private static int runsWithAWriteInTheCleanUp(
-            RuntimeException ofStrategy, int times, boolean throwsAfterwards) throws Exception {
+    private static int runsWithCleanUp(RuntimeException ofStrategy, int times, Runnable cleanUp)
+            throws Exception {
         int[] runs = {0};
         new JmcModelChecker(
                         new JmcCheckerConfiguration.Builder()
@@ -184,38 +186,102 @@ class MainCleanUpTest {
                                 "clean-up",
                                 () -> {
                                     runs[0]++;
-                                    AtomicInteger x = new AtomicInteger();
                                     try {
                                         JmcAssume.assume(false);
                                     } finally {
-                                        try {
-                                            x.set(1);
-                                        } finally {
-                                            if (throwsAfterwards) {
-                                                throwException();
-                                            }
-                                        }
+                                        cleanUp.run();
                                     }
                                 }));
         return runs[0];
     }
 
-    /** An execution that the strategy gives up during the clean-up is run again and not counted. */
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void aReexecutionAskedForInTheCleanUpIsNotCounted(boolean throwsAfterwards) throws Exception {
-        assertEquals(
-                ITERATIONS + 3,
-                runsWithAWriteInTheCleanUp(
-                        HaltExecutionException.reexecutionNeeded(), 3, throwsAfterwards));
+    private static void write() {
+        new AtomicInteger().set(1);
     }
 
-    /** A defect of the strategy is not hidden by the stop of main. */
+    private static void writeAndThrow() {
+        try {
+            write();
+        } finally {
+            throwException();
+        }
+    }
+
+    private static void writeAndCatch() {
+        try {
+            write();
+        } catch (RuntimeException e) {
+            // the program goes on
+        }
+    }
+
+    private static void writeUnderALock() {
+        ReentrantLock lock = new ReentrantLock();
+        try {
+            lock.lock();
+            write();
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    private static Runnable cleanUp(String name) {
+        return switch (name) {
+            case "write" -> MainCleanUpTest::write;
+            case "writeAndThrow" -> MainCleanUpTest::writeAndThrow;
+            case "writeAndCatch" -> MainCleanUpTest::writeAndCatch;
+            case "writeUnderALock" -> MainCleanUpTest::writeUnderALock;
+            default -> throw new IllegalArgumentException(name);
+        };
+    }
+
+    /** An execution that the strategy gives up during the clean-up is run again and not counted. */
+    @ParameterizedTest
+    @ValueSource(strings = {"write", "writeAndThrow", "writeAndCatch", "writeUnderALock"})
+    void aReexecutionAskedForInTheCleanUpIsNotCounted(String cleanUp) throws Exception {
+        assertEquals(
+                ITERATIONS + 3,
+                runsWithCleanUp(HaltExecutionException.reexecutionNeeded(), 3, cleanUp(cleanUp)));
+    }
+
+    /** A defect of the strategy is not hidden by the stop of main, also if the program catches it. */
+    @ParameterizedTest
+    @ValueSource(strings = {"write", "writeAndThrow", "writeAndCatch", "writeUnderALock"})
+    void anErrorOfTheStrategyInTheCleanUpFailsTheCheck(String cleanUp) {
+        JmcCheckerException e =
+                assertThrows(
+                        JmcCheckerException.class,
+                        () ->
+                                runsWithCleanUp(
+                                        new IllegalStateException("defect"), 1, cleanUp(cleanUp)));
+        assertTrue(e.getMessage().contains("defect"), e.getMessage());
+    }
+
+    /** Trust refuses the wait, which is of no importance after the stop. */
     @Test
-    void anErrorOfTheStrategyInTheCleanUpFailsTheCheck() {
-        assertThrows(
-                JmcCheckerException.class,
-                () -> runsWithAWriteInTheCleanUp(new IllegalStateException("defect"), 1, false));
+    void aRefusedWaitOfTheCleanUpIsNoFailure() throws Exception {
+        JmcModelCheckerReport report =
+                run(
+                        "trust",
+                        () -> {
+                            Object monitor = new Object();
+                            try {
+                                JmcAssume.assume(false);
+                            } finally {
+                                waitOn(monitor);
+                            }
+                        });
+        assertSameAsWithoutCleanUp("trust", report);
+    }
+
+    private static void waitOn(Object monitor) {
+        synchronized (monitor) {
+            try {
+                monitor.wait();
+            } catch (InterruptedException e) {
+                throw new IllegalStateException(e);
+            }
+        }
     }
 
     private static void throwException() {

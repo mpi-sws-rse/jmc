@@ -10,6 +10,7 @@ import org.apache.logging.log4j.core.config.builder.api.ConfigurationBuilderFact
 import org.apache.logging.log4j.core.config.builder.impl.BuiltConfiguration;
 import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
 import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
+import org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException;
 import org.mpi_sws.jmc.runtime.scheduling.Scheduler;
 import org.mpi_sws.jmc.strategies.JmcReplayUnsupported;
 import org.mpi_sws.jmc.strategies.ReplayableSchedulingStrategy;
@@ -371,8 +372,11 @@ public class JmcRuntime {
         NEXT_TASK_BEGUN.remove();
     }
 
-    /** By what JMC has ended an operation of a thread, and the generation of that. */
-    private record CutShort(long generation, Throwable reason) {}
+    /**
+     * By what JMC has ended an operation of a thread, the generation of that, and whether it stays the
+     * reason whatever follows.
+     */
+    private record CutShort(long generation, Throwable reason, boolean kept) {}
 
     /**
      * Set if an event, a wait for a turn or an acquire of a lock of the calling thread has ended by a
@@ -383,18 +387,36 @@ public class JmcRuntime {
 
     /**
      * Notes that an operation of the calling thread ends by a throwable that Java does not have there. A
-     * stop of the task stays the reason: what ends an operation of its clean-up is only a consequence. Only
-     * a request to run the execution again takes its place, since it is about the whole execution.
+     * stop of the task stays the reason: what ends an operation of its clean-up is only a consequence. Two
+     * things that happen in the clean-up take its place, the first of them for good, also if the program
+     * catches it: a request to run the execution again, and an exception of the strategy on an event or in
+     * a scheduling step that is no refusal of an operation, which would otherwise be lost.
      */
     public static void noteCutShort(Throwable reason) {
+        noteCutShort(reason, false);
+    }
+
+    /**
+     * As {@link #noteCutShort(Throwable)}.
+     *
+     * @param byTheStrategy whether an exception of the strategy would arrive here
+     */
+    private static void noteCutShort(Throwable reason, boolean byTheStrategy) {
+        long generation = Generation.ofCallingThread();
         CutShort first = CUT_SHORT.get();
-        if (first != null
-                && first.generation() == Generation.ofCallingThread()
-                && (isReexecution(first.reason())
-                        || first.reason().getClass() == HaltTaskException.class && !isReexecution(reason))) {
-            return;
+        boolean kept = isReexecution(reason);
+        if (first != null && first.generation() == generation) {
+            if (first.kept()) {
+                return;
+            }
+            if (first.reason().getClass() == HaltTaskException.class) {
+                kept |= byTheStrategy && isError(reason);
+                if (!kept) {
+                    return;
+                }
+            }
         }
-        CUT_SHORT.set(new CutShort(Generation.ofCallingThread(), reason));
+        CUT_SHORT.set(new CutShort(generation, reason, kept));
     }
 
     private static boolean isReexecution(Throwable reason) {
@@ -402,9 +424,24 @@ public class JmcRuntime {
                 && ((HaltExecutionException) reason).isReexecutionNeeded();
     }
 
+    /** Whether this is a halt for an exception that neither refuses an operation nor stops anything. */
+    private static boolean isError(Throwable reason) {
+        if (reason.getClass() != HaltExecutionException.class || isReexecution(reason)) {
+            return false;
+        }
+        Throwable cause = ((HaltExecutionException) reason).givenCause();
+        if (cause != null && cause.getClass() == RuntimeException.class && cause.getCause() != null) {
+            cause = cause.getCause();
+        }
+        return !(cause instanceof JmcUnsupportedEventException
+                || cause instanceof JmcUnsupportedFeatureException
+                || cause instanceof HaltTaskException
+                || cause != null && isReexecution(cause));
+    }
+
     private static HaltExecutionException stopped(HaltExecutionException reason) {
         noteStop();
-        noteCutShort(reason);
+        noteCutShort(reason, true);
         return reason;
     }
 
@@ -910,7 +947,7 @@ public class JmcRuntime {
             StartedThreads.note(event);
             deliver(event);
         } catch (Throwable t) {
-            noteCutShort(t);
+            noteCutShort(t, true);
             throw t;
         } finally {
             Generation.endDelivery();
