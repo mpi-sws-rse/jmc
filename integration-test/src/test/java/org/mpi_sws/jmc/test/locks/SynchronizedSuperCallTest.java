@@ -88,7 +88,8 @@ public class SynchronizedSuperCallTest {
     @ParameterizedTest
     @CsvSource({
         "trust, Counter, 2, 5", "trust, Plain, 12, 6", "random, Counter, 2, 5", "random, Plain, 12, 6",
-        "random, Middle, 12, 6", "random, Last, 112, 7", "pct, Last, 112, 7"
+        "random, Middle, 12, 6", "random, Last, 112, 7", "pct, Last, 112, 7",
+        "trust, Middle, 12, 6", "trust, Last, 112, 7"
     })
     public void everyMethodRunsOnce(String strategy, String kind, int calls, long result)
             throws Exception {
@@ -103,7 +104,7 @@ public class SynchronizedSuperCallTest {
 
     /** The failure is in the method of the superclass: a check that runs another one passes. */
     @ParameterizedTest
-    @ValueSource(strings = {"random", "pct"})
+    @ValueSource(strings = {"trust", "random", "pct"})
     public void theMethodOfTheSuperclassRuns(String strategy) {
         JmcCheckerException thrown =
                 assertThrows(
@@ -111,22 +112,9 @@ public class SynchronizedSuperCallTest {
         assertTrue(thrown.getMessage().contains("the method of the superclass"), thrown.getMessage());
     }
 
-    /** The call takes the lock of the object again, which trust does not support. */
-    @ParameterizedTest
-    @ValueSource(strings = {"Middle", "Last"})
-    public void trustRefusesTheCall(String kind) {
-        JmcCheckerException thrown =
-                assertThrows(
-                        JmcCheckerException.class, () -> check("trust", () -> counter(kind).add(2, 5L)));
-        assertTrue(
-                thrown.getMessage()
-                        .startsWith("not supported: taking a lock or monitor again while holding it"),
-                thrown.getMessage());
-    }
-
     /** Two threads: the whole chain holds the lock of the object. */
     @ParameterizedTest
-    @ValueSource(strings = {"random", "pct"})
+    @ValueSource(strings = {"trust", "random", "pct"})
     public void twoThreads(String strategy) throws Exception {
         check(
                 strategy,

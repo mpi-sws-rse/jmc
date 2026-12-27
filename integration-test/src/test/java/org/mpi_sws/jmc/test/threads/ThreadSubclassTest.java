@@ -187,7 +187,7 @@ public class ThreadSubclassTest {
     @ParameterizedTest
     @CsvSource({
         "Inherits, 1", "Overrides, 1", "CallsSuper, 2", "Third, 2", "BelowEmpty, 1", "PublicThread, 1",
-        "SuperInLambda, 1"
+        "SuperInLambda, 1", "BothSynchronized, 2"
     })
     public void trustExploresEveryExecution(String kind, int increments) throws Exception {
         JmcModelCheckerReport report = check("trust", () -> program(kind, increments));
