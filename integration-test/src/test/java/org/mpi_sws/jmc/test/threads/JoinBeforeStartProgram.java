@@ -10,6 +10,7 @@ import java.util.concurrent.TimeUnit;
 final class JoinBeforeStartProgram {
 
     private int x = 0;
+    private int flag = 0;
 
     private static void join(Thread thread) {
         try {
@@ -23,6 +24,19 @@ final class JoinBeforeStartProgram {
     int neverStarted() {
         join(new Thread(() -> x = 1));
         return x;
+    }
+
+    /** Main catches what ends the join, writes a field and tries again. */
+    int neverStartedTriedAgain() {
+        Thread thread = new Thread(() -> x = 1);
+        while (true) {
+            try {
+                thread.join();
+                return x;
+            } catch (Exception e) {
+                x = 0;
+            }
+        }
     }
 
     /** A worker does. */
@@ -84,6 +98,88 @@ final class JoinBeforeStartProgram {
         join(starter);
         join(thread);
         return 10 * seen + x;
+    }
+
+    /** The same, but the main thread joins only if it reads what a third thread writes. */
+    int startedByAnotherAfterARead() {
+        Thread thread = new Thread(() -> x = 1);
+        Thread starter = new Thread(thread::start);
+        Thread writer = new Thread(() -> flag = 1);
+        starter.start();
+        writer.start();
+        if (flag == 1) {
+            join(thread);
+        }
+        join(starter);
+        join(writer);
+        join(thread);
+        return x;
+    }
+
+    /** A pool runs the task of a thread object: the thread is never started. */
+    int threadRunByAPool() {
+        Thread thread = new Thread(() -> x = 1);
+        ExecutorService pool = Executors.newFixedThreadPool(1);
+        pool.execute(thread);
+        join(thread);
+        int seen = x;
+        pool.shutdown();
+        return seen;
+    }
+
+    /** The start is ordered before the join by a lock and the flag read under it. */
+    int startedByAnotherUnderALock() {
+        Thread thread = new Thread(() -> x = 1);
+        Object lock = new Object();
+        Thread starter =
+                new Thread(
+                        () -> {
+                            synchronized (lock) {
+                                thread.start();
+                                flag = 1;
+                            }
+                        });
+        starter.start();
+        boolean started;
+        synchronized (lock) {
+            started = flag == 1;
+        }
+        if (started) {
+            join(thread);
+        }
+        join(starter);
+        join(thread);
+        return started ? 2 : 1;
+    }
+
+    /** The start comes before the join, because the join follows a read of the starter's write. */
+    int startedByAnotherAndTold() {
+        Thread thread = new Thread(() -> x = 1);
+        Thread starter =
+                new Thread(
+                        () -> {
+                            thread.start();
+                            flag = 1;
+                        });
+        starter.start();
+        int result = 2;
+        if (flag == 1) {
+            join(thread);
+            result = x;
+        }
+        join(starter);
+        join(thread);
+        return result;
+    }
+
+    /** One thread makes two starts; the second started thread joins the first one. */
+    int joinedByTheNextStarted() {
+        Thread first = new Thread(() -> x = 1);
+        Thread second = new Thread(() -> join(first));
+        first.start();
+        second.start();
+        join(second);
+        return x;
     }
 
     /** The same, but the start comes before the join in every execution. */

@@ -460,7 +460,7 @@ public class JmcThread extends Thread implements GenerationCarrier {
                 return;
             }
         }
-        joinTask(millis);
+        waitForTask(millis, true);
     }
 
     /**
@@ -471,6 +471,11 @@ public class JmcThread extends Thread implements GenerationCarrier {
      * @throws InterruptedException when the underlying join call fails
      */
     final void joinTask(Long millis) throws InterruptedException {
+        waitForTask(millis, false);
+    }
+
+    /** The wait of {@link #join1(Long)}, a join of the program, and of {@link #joinTask(Long)}. */
+    private void waitForTask(Long millis, boolean joinOfTheProgram) throws InterruptedException {
         Generation.exitIfLeftover();
         requireCurrentGeneration();
         Long requestingTask = JmcRuntime.currentTask();
@@ -479,6 +484,8 @@ public class JmcThread extends Thread implements GenerationCarrier {
                         .type(JmcRuntimeEvent.Type.JOIN_REQUEST_EVENT)
                         .taskId(requestingTask)
                         .param("waitingTask", jmcThreadId)
+                        .param("joinOfTheProgram", joinOfTheProgram)
+                        .param("threadNotStarted", getState() == State.NEW)
                         .build();
         try {
             JmcRuntime.updateEventAndYield(requestEvent);
