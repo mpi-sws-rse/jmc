@@ -5,6 +5,8 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Supplier;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 
 /** Static fields that a set-up and a check use. Each class is used by one test. */
 public class OutsideStaticsPrograms {
@@ -63,7 +65,7 @@ public class OutsideStaticsPrograms {
 
     /** The same object for every call, as a library gives loggers. */
     static class Logs {
-        static final System.Logger LOG = System.getLogger("outside");
+        static final Logger LOG = Logger.getLogger("outside");
     }
 
     /** Uses the list of another class only in its initializer, which runs again. */
@@ -77,6 +79,8 @@ public class OutsideStaticsPrograms {
 
     static class Registered {
         static final List<String> NAMES = new ArrayList<>();
+
+        static void touch() {}
     }
 
     enum Colour {
@@ -103,8 +107,11 @@ public class OutsideStaticsPrograms {
             case "inherited" -> Child.inherited.add("a");
             case "object" -> Single.INSTANCE.calls++;
             case "constants" -> constants();
-            case "log" -> Logs.LOG.isLoggable(System.Logger.Level.DEBUG);
-            case "initializer" -> Registers.touch();
+            case "log" -> Logs.LOG.isLoggable(Level.FINE);
+            case "initializer" -> {
+                Registered.touch();
+                Registers.touch();
+            }
             case "switch" -> number(Colour.GREEN);
             case "unused" -> {
                 Unused.LIST.add("a");
@@ -125,7 +132,7 @@ public class OutsideStaticsPrograms {
             case "inherited" -> require(Parent.inherited.size() == 1);
             case "object" -> require(Single.INSTANCE.calls == 1);
             case "constants" -> constants();
-            case "log" -> Logs.LOG.isLoggable(System.Logger.Level.DEBUG);
+            case "log" -> Logs.LOG.isLoggable(Level.FINE);
             case "initializer" -> require(Registered.NAMES.size() == 1);
             case "switch" -> require(number(Colour.GREEN) == 2);
             case "unused" -> {}
