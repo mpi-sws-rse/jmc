@@ -81,6 +81,11 @@ public final class BlockAtIndexStrategy implements SchedulingStrategy {
     }
 
     @Override
+    public boolean runsTasksAfterMain() {
+        return delegate.runsTasksAfterMain();
+    }
+
+    @Override
     public SchedulingChoice<?> nextTask() {
         calls++;
         if (iteration % every == 0 && calls == first + ((iteration / every) % spread)) {
