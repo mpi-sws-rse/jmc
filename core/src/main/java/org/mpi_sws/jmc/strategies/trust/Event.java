@@ -638,7 +638,10 @@ public class Event {
         return key;
     }
 
-    /** What the event is, for messages: the operation, what it accesses, and the task. */
+    /**
+     * What the event is, for messages: the operation, what it accesses, and the task. The task has
+     * its number in the graph, which can differ from the one that the runtime gave it.
+     */
     String describe() {
         // Messages count tasks from 1, as the runtime does.
         String task = " by task " + (getTaskId() + 1);

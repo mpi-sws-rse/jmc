@@ -177,6 +177,21 @@ final class RepeatedExecutionProgram {
                     }
                     p.addInTwoThreads(lock);
                 }
+                case "failure, then other object" -> {
+                    // The thread fails in the second execution only.
+                    Thread thread =
+                            new Thread(
+                                    () -> {
+                                        p.add(lock);
+                                        if (!WrittenOnce.isFirst()) {
+                                            throw new AssertionError("of the thread");
+                                        }
+                                    });
+                    thread.start();
+                    thread.join();
+                    run("other object", end);
+                    return;
+                }
                 case "other object" -> {
                     Cell even = new Cell();
                     Cell odd = new Cell();

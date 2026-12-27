@@ -145,8 +145,21 @@ public class RepeatedExecutionTest {
                 "Cell.value by task 1; now: request of a join by task 1");
     }
 
-    /** An estimator runs executions again as well. */
+    /** A task that has failed before the difference is what the check reports. */
     @Order(5)
+    @Test
+    public void afterAFailure() {
+        String message =
+                assertThrows(
+                                JmcCheckerException.class,
+                                () -> check("failure, then other object", SchedulingPolicy.FIFO))
+                        .getMessage();
+        assertTrue(message.contains("of the thread"), message);
+        assertEquals(List.of(2), ends);
+    }
+
+    /** An estimator runs executions again as well. */
+    @Order(6)
     @ParameterizedTest
     @ValueSource(strings = {"trust-estimation", "wg-trust-estimation", "testor"})
     public void underAnEstimator(String estimator) throws Exception {
