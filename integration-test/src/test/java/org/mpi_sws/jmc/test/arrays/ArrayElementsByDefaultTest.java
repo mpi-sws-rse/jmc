@@ -86,7 +86,7 @@ class ArrayElementsByDefaultTest {
         "toArray, FIFO, 1", "toArray, LIFO, 1", "toArray, RANDOM, 1", "toArray, RANDOM, 2",
         "toArray, RANDOM, 3", "ownToArray, FIFO, 1", "ownToArray, LIFO, 1", "ownToArray, RANDOM, 3",
         "arraycopy, FIFO, 1", "arraycopy, LIFO, 1", "arraycopy, RANDOM, 3", "fill, FIFO, 1",
-        "fill, LIFO, 1", "fill, RANDOM, 3", "copyOf, FIFO, 1", "copyOf, LIFO, 1", "copyOf, RANDOM, 3"
+        "fill, LIFO, 1", "fill, RANDOM, 3", "setAll, FIFO, 1", "setAll, LIFO, 1", "setAll, RANDOM, 3", "copyOf, FIFO, 1", "copyOf, LIFO, 1", "copyOf, RANDOM, 3"
     })
     void trustFindsTheEmptyArray(String how, String policy, long seed) {
         JmcCheckerException e =

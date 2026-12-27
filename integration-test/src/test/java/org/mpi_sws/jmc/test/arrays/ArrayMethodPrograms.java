@@ -7,6 +7,7 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicLong;
 
 /** Calls of methods of the JDK that use the elements of an array of the program. */
 class ArrayMethodPrograms {
@@ -38,6 +39,7 @@ class ArrayMethodPrograms {
         switch (how) {
             case "arraycopy" -> System.arraycopy(new String[] {"a"}, 0, info.lines, 0, 1);
             case "fill" -> Arrays.fill(info.lines, "a");
+            case "setAll" -> Arrays.setAll(info.lines, i -> "a" + i);
             case "ownToArray" -> ((OwnList) source).toArray(info.lines);
             default -> source.toArray(info.lines);
         }
@@ -251,6 +253,18 @@ class ArrayMethodPrograms {
         r.put("order", Arrays.toString(words));
         Arrays.sort(words, 1, 3, Comparator.naturalOrder());
         r.put("order of a part", Arrays.toString(words));
+        int[] ints = new int[3];
+        long[] longs = new long[3];
+        double[] doubles = new double[3];
+        AtomicLong[] objects = new AtomicLong[3];
+        Arrays.setAll(ints, i -> 2 * i);
+        Arrays.setAll(longs, i -> 3L * i);
+        Arrays.setAll(doubles, i -> i / 2.0);
+        Arrays.setAll(objects, AtomicLong::new);
+        r.put("setAll", Arrays.toString(ints) + Arrays.toString(longs) + Arrays.toString(doubles));
+        r.put("setAll of objects", objects[0].get() + " " + objects[2].get());
+        r.put("setAll store", thrown(() -> Arrays.setAll((Object[]) new String[1], i -> i)));
+        r.put("setAll null", thrown(() -> Arrays.setAll(ints, null)));
         List<String> list = new ArrayList<>(List.of("x", "y"));
         String[] larger = {"1", "2", "3", "4"};
         r.put("toArray larger", (list.toArray(larger) == larger) + Arrays.toString(larger));

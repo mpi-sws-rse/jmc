@@ -36,6 +36,10 @@ final class JmcArrayCalls {
             }
         }
         OF_ARRAYS.add("sort([" + object + "Ljava/util/Comparator;)V");
+        OF_ARRAYS.add("setAll([" + object + "Ljava/util/function/IntFunction;)V");
+        OF_ARRAYS.add("setAll([ILjava/util/function/IntUnaryOperator;)V");
+        OF_ARRAYS.add("setAll([JLjava/util/function/IntToLongFunction;)V");
+        OF_ARRAYS.add("setAll([DLjava/util/function/IntToDoubleFunction;)V");
         OF_ARRAYS.add("sort([" + object + "IILjava/util/Comparator;)V");
     }
 

@@ -3,6 +3,11 @@ package org.mpi_sws.jmc.runtime;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Comparator;
+import java.util.Objects;
+import java.util.function.IntFunction;
+import java.util.function.IntToDoubleFunction;
+import java.util.function.IntToLongFunction;
+import java.util.function.IntUnaryOperator;
 
 /**
  * Methods of the JDK that read or write the elements of an array that the program gives them.
@@ -654,5 +659,37 @@ public final class JmcArrayMethods {
         Object[] copy = read(array, from, to);
         Arrays.sort(copy, from, to, order);
         write(array, copy, from, to);
+    }
+
+    /** Replaces the method of {@code Arrays}: a store after each call of the function, as in Java. */
+    public static void setAll(int[] array, IntUnaryOperator value) {
+        Objects.requireNonNull(value);
+        for (int i = 0; i < array.length; i++) {
+            JmcArrays.storeInt(array, i, value.applyAsInt(i));
+        }
+    }
+
+    /** Replaces the method of {@code Arrays}: a store after each call of the function, as in Java. */
+    public static void setAll(long[] array, IntToLongFunction value) {
+        Objects.requireNonNull(value);
+        for (int i = 0; i < array.length; i++) {
+            JmcArrays.storeLong(array, i, value.applyAsLong(i));
+        }
+    }
+
+    /** Replaces the method of {@code Arrays}: a store after each call of the function, as in Java. */
+    public static void setAll(double[] array, IntToDoubleFunction value) {
+        Objects.requireNonNull(value);
+        for (int i = 0; i < array.length; i++) {
+            JmcArrays.storeDouble(array, i, value.applyAsDouble(i));
+        }
+    }
+
+    /** Replaces the method of {@code Arrays}: a store after each call of the function, as in Java. */
+    public static void setAll(Object[] array, IntFunction<?> value) {
+        Objects.requireNonNull(value);
+        for (int i = 0; i < array.length; i++) {
+            JmcArrays.storeRef(array, i, value.apply(i));
+        }
     }
 }
