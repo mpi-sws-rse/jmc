@@ -129,6 +129,11 @@ public class RandomSchedulingStrategy extends TrackActiveTasksStrategy
         return choice;
     }
 
+    @Override
+    public boolean joinReturnsBeforeStart() {
+        return true;
+    }
+
     /**
      * Updates the tracker state and answers reactive random-value requests.
      *
