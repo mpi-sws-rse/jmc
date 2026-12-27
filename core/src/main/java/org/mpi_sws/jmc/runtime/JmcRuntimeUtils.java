@@ -802,7 +802,8 @@ public class JmcRuntimeUtils {
      * Registers an instrumented class that has a static initializer.
      *
      * <p>Registration is idempotent (deduplicated by class name). Registered classes have their
-     * synthetic static initializer re-invoked at the start of subsequent iterations by {@link
+     * synthetic static initializer re-invoked at the start of the iterations that follow, those of
+     * later checks included, by {@link
      * #invokeStaticInitializedClasses(int)}.
      *
      * @param clazz the instrumented class to register
@@ -871,7 +872,8 @@ public class JmcRuntimeUtils {
      * class.
      *
      * <p>Iterates over a snapshot of the registered classes and reflectively calls the generated
-     * static-init method on each, logging (but not propagating) reflective invocation failures.
+     * static-init method on each, logging (but not propagating) reflective invocation failures. A
+     * class whose initialization has failed in the JVM is left out.
      * Called by {@link #invokeStaticInitializedClasses(int)}.
      */
     private static void invokeInstrumentedStaticMethod() {
@@ -893,6 +895,10 @@ public class JmcRuntimeUtils {
             } catch (InvocationTargetException ite) {
                 ite.getCause().printStackTrace();
                 LOGGER.error("Error invoking {} in {}", methodName, clazz.getName(), ite.getCause());
+            } catch (NoClassDefFoundError e) {
+                // Not from the method, whose errors come as an InvocationTargetException: the
+                // initialization of the class has failed, and no program can use it any more.
+                LOGGER.debug("Not invoked, the class is unusable: {}", clazz.getName());
             } catch (IllegalAccessException e) {
                 LOGGER.error("Error invoking {} in {}", methodName, clazz.getName(), e.getCause());
             } catch (NoSuchMethodException e) {
@@ -909,10 +915,10 @@ public class JmcRuntimeUtils {
      * <p>The instrumentation introduces a synthetic {@code $staticInitExplicit} method for each class
      * that has a non-empty static initializer; this method invokes it on every registered class (via
      * {@link #invokeInstrumentedStaticMethod()}) so static state is re-established deterministically
-     * in later iterations.
+     * at the start of every iteration. In the first one these are the classes that the JVM has
+     * initialized before the check.
      *
-     * @param iteration the current iteration number (the static initializers are re-run from the
-     *     second iteration onward)
+     * @param iteration the current iteration number
      */
     public static void invokeStaticInitializedClasses(int iteration) {
         // reloadStaticInitializedClasses();
