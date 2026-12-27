@@ -370,6 +370,22 @@ public class JmcRuntime {
     }
 
     /**
+     * Stops the calling task because it waits for the result of a task that JMC has stopped: the program
+     * would never get one.
+     *
+     * @param reason what ended the other task, or {@code null} if it has returned
+     */
+    public static void stopWith(Throwable reason) {
+        noteStop();
+        if (reason != null
+                && reason.getClass() == HaltExecutionException.class
+                && ((HaltExecutionException) reason).isReexecutionNeeded()) {
+            throw HaltExecutionException.reexecutionNeeded();
+        }
+        throw HaltTaskException.blocked(currentTask());
+    }
+
+    /**
      * Whether the task that the calling thread runs is halted ({@link #isTaskHalted()}), or the scheduler
      * is stopping all tasks, or the execution was ended for its number of events or in a deadlock.
      */
@@ -656,6 +672,53 @@ public class JmcRuntime {
             LOGGER.error("Current thread is already paused.");
             throw HaltExecutionException.error("Current thread is already paused.");
         }
+    }
+
+    /**
+     * Called before the program interrupts a thread, and decides whether it does. JMC does not
+     * model the interrupt: a thread that waits for its turn would end by it, and the calls that
+     * wait in the program would not throw {@link InterruptedException}. So during a check the
+     * interrupt is refused, and the check ends as not supported. Outside a check the caller
+     * goes on to interrupt the thread. A task that was told to stop ({@link #isToldToStop()}:
+     * the runtime halted it, all tasks are being stopped, or the execution was ended for its
+     * number of events or in a deadlock) is on its way out: its interrupt is neither refused
+     * nor made, because the flag would stay with a thread that the next iteration uses again.
+     * The stops that JMC makes itself do not come here.
+     *
+     * @param target the thread to be interrupted; not used yet, {@code null} if there are several
+     * @param name the name of the program's call, for the message
+     * @return whether the caller is to interrupt the thread
+     * @throws org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException during a check
+     */
+    public static boolean interruptByProgram(Thread target, String name) {
+        if (!JmcRefusal.inACheck()) {
+            return true;
+        }
+        Generation.exitIfLeftover();
+        if (isToldToStop()) {
+            return false;
+        }
+        JmcRefusal.refuse(name);
+        return false;
+    }
+
+    /**
+     * As {@link #interruptByProgram(Thread, String)} for a call of {@code interrupt()} on an
+     * object whose class is known only when the program runs: a thread, or a group of threads.
+     * A method of that name on another object is called as it is.
+     *
+     * @param target the object of the call
+     * @return whether the caller is to make the call
+     */
+    public static boolean interruptByProgram(Object target) {
+        if (target instanceof Thread thread) {
+            return interruptByProgram(thread, "java.lang.Thread.interrupt()");
+        }
+        if (target instanceof ThreadGroup) {
+            // Interrupts every thread of the group: as for one thread, whichever it is.
+            return interruptByProgram((Thread) null, "java.lang.ThreadGroup.interrupt()");
+        }
+        return true;
     }
 
     /**
