@@ -112,6 +112,19 @@ need the scheduler. Outside a check they throw `JmcUnsupportedFeatureException` 
 No thread may hold a lock or a monitor that instrumented code has taken when a check starts: the check is refused then.
 This section does not cover a thread of the test that runs instrumented code while a check runs.
 
+**Static fields.** Every execution runs the static initializers again. So what a set-up before the check leaves in a
+static field is gone, and an object that it got from one is no longer the object in the field. The check ends with "not
+supported" and names the field if it reads a static field that
+
+- instrumented code outside a check has written, for example `Config.limit = 3` in a set-up, or
+- such code has read, if the object can change: `Registry.LISTENERS.add(...)`, a static lock, atomic or array, or the
+  state of a Kotlin or Scala `object`.
+
+Move such a set-up into the check. A field passes if its object cannot change (a string, a number, an enum constant, an
+object with only such final fields) or is the same object in every execution, such as a logger. The code of a static
+initializer that runs again does not count. JMC does not see accesses by code that it does not instrument, such as a test
+class that is not instrumented, or by reflection. Such a set-up is lost without a message.
+
 ## Visualizing the execution graphs
 
 With the `trust` strategy and `debug = true`, JMC records the execution graphs in the report directory

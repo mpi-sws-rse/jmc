@@ -281,6 +281,7 @@ public class JmcReadWriteVisitor {
             if (shouldInstrument && isStatic && !isWrite) {
                 // For static field READS (GETSTATIC): execute field access first, then instrument
                 super.visitFieldInsn(opcode, owner, name, descriptor);
+                insertReadOfObject(owner, name, descriptor);
                 insertStaticReadAfterCall(owner, name, descriptor);
                 if (instrumented) {
                     insertYieldAfterRead(descriptor);
@@ -315,6 +316,29 @@ public class JmcReadWriteVisitor {
                 // No instrumentation needed
                 super.visitFieldInsn(opcode, owner, name, descriptor);
             }
+        }
+
+        /**
+         * Passes the object of a static field to the runtime, which looks for uses outside a check. Final
+         * fields too: the static initializer, which assigns them, runs again in every execution.
+         *
+         * @param owner the internal name of the field's owner
+         * @param name the field name
+         * @param descriptor the field descriptor
+         */
+        private void insertReadOfObject(String owner, String name, String descriptor) {
+            if (descriptor.length() == 1 || owner.startsWith("java/")) {
+                return;
+            }
+            mv.visitInsn(Opcodes.DUP);
+            mv.visitLdcInsn(owner);
+            mv.visitLdcInsn(name);
+            mv.visitMethodInsn(
+                    Opcodes.INVOKESTATIC,
+                    "org/mpi_sws/jmc/runtime/OutsideStatics",
+                    "read",
+                    "(Ljava/lang/Object;Ljava/lang/String;Ljava/lang/String;)V",
+                    false);
         }
 
         /**

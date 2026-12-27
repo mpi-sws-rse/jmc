@@ -189,6 +189,9 @@ public class JmcRuntimeUtils {
      */
     public static void readEventWithoutYield(
             Object instance, String owner, String name, String descriptor) {
+        if (instance == null && descriptor.length() == 1) {
+            OutsideStatics.readPrimitive(owner, name);
+        }
         JmcRuntimeEvent.Builder builder = new JmcRuntimeEvent.Builder();
         builder.type(JmcRuntimeEvent.Type.READ_EVENT).taskId(JmcRuntime.currentTask());
 
@@ -212,6 +215,9 @@ public class JmcRuntimeUtils {
      */
     public static void writeEventWithoutYield(
             Object instance, Object value, String owner, String name, String descriptor) {
+        if (instance == null) {
+            OutsideStatics.written(owner, name);
+        }
         JmcRuntimeEvent.Builder builder = new JmcRuntimeEvent.Builder();
         builder.type(JmcRuntimeEvent.Type.WRITE_EVENT).taskId(JmcRuntime.currentTask());
 

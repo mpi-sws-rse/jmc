@@ -1,0 +1,82 @@
+package org.mpi_sws.jmc.test.outside;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
+import java.util.List;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.mpi_sws.jmc.annotations.JmcIgnoreInstrumentation;
+import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
+import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
+import org.mpi_sws.jmc.checker.JmcModelChecker;
+import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
+
+/** A set-up in static fields is refused if the check would lose it, and only then. */
+@JmcIgnoreInstrumentation
+@Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+class OutsideStaticsTest {
+
+    private static final List<String> STRATEGIES = List.of("random", "pct", "trust");
+
+    private static void check(String strategy, JmcFunctionalTestTarget.Target program)
+            throws JmcCheckerException {
+        new JmcModelChecker(
+                        new JmcCheckerConfiguration.Builder()
+                                .strategyType(strategy)
+                                .numIterations(5)
+                                .build())
+                .check(new JmcFunctionalTestTarget("statics", program));
+    }
+
+    private static void refused(String field, String use, JmcFunctionalTestTarget.Target program) {
+        for (String strategy : STRATEGIES) {
+            assertEquals(
+                    "not supported: the static field "
+                            + OutsideStaticsPrograms.class.getName()
+                            + "$"
+                            + field
+                            + ", which instrumented code outside a check has "
+                            + use
+                            + ": every execution sets it again; move that code into the check",
+                    assertThrows(JmcCheckerException.class, () -> check(strategy, program))
+                            .getMessage());
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "written, Written.limit, written", "written object, WrittenObject.name, written",
+        "listeners, Listeners.ALL, read", "lock, Lock.LOCK, read", "atomic, Count.COUNT, read",
+        "array, Cells.CELLS, read", "inherited, Parent.inherited, read",
+        "object, Single.INSTANCE, read"
+    })
+    void aLostSetUpIsRefused(String how, String field, String use) {
+        OutsideStaticsPrograms.setUp(how);
+        refused(field, use, () -> OutsideStaticsPrograms.check(how));
+    }
+
+    @Test
+    void anObjectThatTheSetUpKeepsIsRefused() {
+        List<Integer> old = OutsideStaticsPrograms.keep();
+        refused("Kept.buffer", "read", () -> OutsideStaticsPrograms.useBoth(old));
+    }
+
+    @Test
+    void aReadInAnotherThreadIsRefused() {
+        OutsideStaticsPrograms.setUp("written");
+        refused("Written.limit", "written", OutsideStaticsPrograms::readInAThread);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"constants", "log", "initializer", "switch", "unused"})
+    void aSetUpThatLosesNothingPasses(String how) throws Exception {
+        for (String strategy : STRATEGIES) {
+            OutsideStaticsPrograms.setUp(how);
+            check(strategy, () -> OutsideStaticsPrograms.check(how));
+        }
+    }
+}
