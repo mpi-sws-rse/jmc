@@ -908,6 +908,7 @@ class ParkedDeliveryAtResetTest {
         Throwable failure = null;
         try {
             JmcRuntime.setup(new JmcRuntimeConfiguration.Builder().strategy(strategy).build());
+            strategy.base = Generation.current();
             tearDownDue = true;
             carrier = new EventInFlightAtResetTest.Carrier("held-carrier",
                     new JmcRuntimeEvent(JmcRuntimeEvent.Type.READ_EVENT, 1L)) {

@@ -346,6 +346,7 @@ class DeliveryClassLoadTest {
             Resetter r0 = new Resetter();
             r0.start();
             joinOrStuck(r0);
+            JmcRuntime.beginExecutionForTest();
             Poster g0 = new Poster("g0");
             g0.start();
             joinOrStuck(g0);
@@ -397,6 +398,7 @@ class DeliveryClassLoadTest {
             joinOrStuck(b);
             joinOrStuck(c);
             joinOrStuck(r);
+            JmcRuntime.beginExecutionForTest();
             Class.forName(MARKERS + "End", true, l);
             Poster e = new Poster("e");
             Poster g = new Poster("g");

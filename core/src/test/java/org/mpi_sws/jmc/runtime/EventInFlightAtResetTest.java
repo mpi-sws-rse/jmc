@@ -66,8 +66,8 @@ class EventInFlightAtResetTest {
      * each), and can hold {@code updateEvent} after recording its entry.
      */
     static final class RecordingStrategy implements SchedulingStrategy {
-        /** Generation when the test began; records are relative to it. */
-        final long base = Generation.current();
+        /** Generation after the set-up; records are relative to it. */
+        volatile long base;
         /** Every entry and exit, in order. */
         final List<String> log = Collections.synchronizedList(new ArrayList<>());
         /** Released when {@code updateEvent} has recorded its entry. */
@@ -267,6 +267,7 @@ class EventInFlightAtResetTest {
         schedulersBefore = schedulerThreads();
         strategy = new RecordingStrategy();
         JmcRuntime.setup(new JmcRuntimeConfiguration.Builder().strategy(strategy).build());
+        strategy.base = Generation.current();
     }
 
     /**

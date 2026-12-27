@@ -376,6 +376,7 @@ class TaskFailedTest {
     /** Ends the iteration in progress: the next record is open. */
     private static void nextIteration() {
         JmcRuntime.resetIteration(0);
+        JmcRuntime.beginExecutionForTest();
     }
 
     /** Checks the record without calling a method of the throwable. */

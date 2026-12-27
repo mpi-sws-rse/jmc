@@ -1142,6 +1142,14 @@ public class JmcRuntime {
     }
 
     /**
+     * Internal testing support, not part of JMC's user API: from here on the code is in an execution,
+     * as after {@link #initIteration}, but without its events.
+     */
+    static void beginExecutionForTest() {
+        running = true;
+    }
+
+    /**
      * Internal testing support, not part of JMC's user API: the task that the scheduler has made the
      * current one, also after the end of an iteration.
      *
