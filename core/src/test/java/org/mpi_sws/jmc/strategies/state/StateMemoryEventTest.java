@@ -19,6 +19,7 @@ import org.apache.logging.log4j.core.LogEvent;
 import org.apache.logging.log4j.core.LoggerContext;
 import org.apache.logging.log4j.core.appender.AbstractAppender;
 import org.apache.logging.log4j.core.config.Property;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.mpi_sws.jmc.api.mp.Channel;
@@ -80,6 +81,22 @@ class StateMemoryEventTest {
     /** The class the events name as the owner of the field. */
     private static final String OWNER = "org/mpi_sws/jmc/strategies/state/StateMemoryEventTest";
 
+    /**
+     * The class whose static field the hooks write. The strategy accepts such a write only if the runtime gives the
+     * field its initial value back before each execution, which it does for classes registered with a static
+     * initializer. The agent registers a class in its initializer; here it is done by hand.
+     */
+    static final class Statics {
+
+        /** What the agent adds: the runtime calls it before each execution after the first. No field needs it here. */
+        static void $staticInitExplicit() {}
+    }
+
+    @BeforeAll
+    static void registerStatics() {
+        JmcRuntimeUtils.registerStaticInitializedClass(Statics.class);
+    }
+
     /** The memory events raised so far, by all runs: shows that a hook was reached. */
     private static final AtomicLong RAISED = new AtomicLong();
 
@@ -116,7 +133,7 @@ class StateMemoryEventTest {
         Object instance = new Object();
         JmcRuntimeUtils.readEventWithoutYield(null, OWNER, "constant", "I");
         JmcRuntime.yield();
-        JmcRuntimeUtils.writeEventWithoutYield(null, 1, OWNER, "count", "I");
+        JmcRuntimeUtils.writeEventWithoutYield(null, 1, OWNER + "$Statics", "count", "I");
         JmcRuntime.yield();
         JmcRuntimeUtils.readEvent(OWNER, "field", "I", instance);
         JmcRuntimeUtils.writeEvent(2, OWNER, "field", "I", instance);

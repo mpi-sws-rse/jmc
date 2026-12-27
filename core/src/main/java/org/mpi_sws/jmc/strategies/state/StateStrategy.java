@@ -4,6 +4,7 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.mpi_sws.jmc.api.mp.MpThread;
 import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
+import org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException;
 import org.mpi_sws.jmc.mp.consistency.TaskClocks;
 import org.mpi_sws.jmc.mp.consistency.VectorClock;
 import org.mpi_sws.jmc.mp.events.Annotation;
@@ -29,7 +30,9 @@ import org.mpi_sws.jmc.mp.state.ValueKey;
 import org.mpi_sws.jmc.runtime.HaltCheckerException;
 import org.mpi_sws.jmc.runtime.HaltExecutionException;
 import org.mpi_sws.jmc.runtime.HaltTaskException;
+import org.mpi_sws.jmc.runtime.JmcRefusal;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
+import org.mpi_sws.jmc.runtime.JmcRuntimeUtils;
 import org.mpi_sws.jmc.runtime.scheduling.MpDeliveryValue;
 import org.mpi_sws.jmc.runtime.scheduling.MpFaultValue;
 import org.mpi_sws.jmc.runtime.scheduling.PrimitiveValue;
@@ -618,6 +621,9 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
      */
     private final Map<String, String> declaringClass = new HashMap<>();
 
+    /** For each field named at a write without an object (class, dot, name): whether it is static. */
+    private final Map<String, Boolean> staticField = new HashMap<>();
+
     /** The first error of this iteration, or {@code null}. Set by {@link #latch}, cleared by the reset. */
     private HaltExecutionException fault;
 
@@ -897,6 +903,9 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
             // nothing is traced, and neither the task tracker nor the search hears of it. The runtime pauses
             // the task after the event all the same, so it is noted for next() to resume it at once; while
             // an iteration is being ended the task is resumed in its turn like any task that can run.
+            if (type == JmcRuntimeEvent.Type.WRITE_EVENT) {
+                refuseUnresetStaticWrite(task, event);
+            }
             onMemoryAccess(task, type == JmcRuntimeEvent.Type.WRITE_EVENT, event);
             if (!ending) {
                 passingTask = task;
@@ -1085,6 +1094,112 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
         }
         traces.put(child, TaskTrace.ofCreated(identity));
         record(task, TraceEvent.create(child));
+    }
+
+    /**
+     * Refuses a write to a static field of a class that is not registered with a static initializer.
+     *
+     * <p>The search runs the program once per execution in one JVM. The runtime runs the static initializer
+     * of every registered class again at the start of each execution after the first, and that is all that
+     * gives static fields their initial values back. A class without a static initializer (and an enum, and
+     * a class that is not instrumented) is not registered, so a value written to one of its static fields in
+     * one execution is still there in the next: the next execution starts from a state that the program does
+     * not start from, and the check can pass or fail wrongly. Such a write ends the check with "not
+     * supported".
+     *
+     * <p>A write made while the static initializer of a registered class runs is not refused, whichever
+     * class the field belongs to: the runtime repeats that initializer, and with it the write, in every
+     * later execution. This also keeps a check apart from classes that an earlier check of the same JVM
+     * registered, whose initializers the runtime runs again whether or not the program uses them.
+     *
+     * <p>The answer is asked at each write and for the class named at the access. Limits:
+     *
+     * <ul>
+     *   <li>A registered class is not refused, although its initializer gives back only what it assigns: a
+     *       static field declared without an initial value and not assigned in the initializer keeps its
+     *       value between executions, as does an object that the initializer does not create anew. A check
+     *       of such a program can still pass or fail wrongly. The same holds for a write that an
+     *       initializer makes on some of its runs only.
+     *   <li>More is refused than needed: a write through a subclass that has no initializer, to a field
+     *       that a registered superclass declares.
+     *   <li>The event of a write to a static field comes after the write. A refused write has therefore
+     *       happened, and the value is there for a later check in the same JVM.
+     *   <li>Changes to an object that a static field of any class refers to are writes to that object, not
+     *       to the field, and are not seen here.
+     *   <li>Only writes that instrumented code reports are seen: not those of an enum's own code or of a
+     *       class that is not instrumented.
+     *   <li>A write by a process that was halted, or while the execution is being ended, is not looked at:
+     *       such code does not run in turn with the other tasks, and the registry of classes must be asked
+     *       only by the task whose turn it is. The value it writes is there in the next execution as well.
+     *   <li>Outside a check (the strategy driven by hand) nothing is refused.
+     * </ul>
+     *
+     * @param task the task that writes
+     * @param event the write
+     * @throws HaltExecutionException if the write is refused
+     */
+    private void refuseUnresetStaticWrite(long task, JmcRuntimeEvent event) {
+        if (event.getParam("instance") != null || ending || halted.contains(task)) {
+            return;
+        }
+        Object owner = event.getParam("owner");
+        if (!(owner instanceof String) || JmcRuntimeUtils.isRegisteredWithStaticInitializer((String) owner)) {
+            return;
+        }
+        String type = ((String) owner).replace('/', '.');
+        String name = String.valueOf((Object) event.getParam("name"));
+        if (!isStaticField(type, name) || inInitializerOfRegisteredClass()) {
+            return;
+        }
+        String message;
+        try {
+            // Records the refusal for the checker, which reports it in place of any other failure of the
+            // check. Outside a check nothing is recorded and nothing thrown.
+            JmcRefusal.refuse("a write to the static field " + type + "." + name + " under mp-state: the class"
+                    + " has no static initializer, so the field would keep the value in the next execution");
+            return;
+        } catch (JmcUnsupportedFeatureException refused) {
+            message = refused.getMessage();
+        }
+        // Ends the execution by the strategy's own way; the exception of the refusal could be caught by the
+        // program.
+        fail(message, task == MAIN);
+    }
+
+    /**
+     * Whether a field is a static one. A write to a field of an object through a null reference is reported
+     * like a write to a static field, without an object, before it throws; the declaration tells the two
+     * apart. A field that cannot be looked up counts as static.
+     *
+     * @param owner the class named at the access, with dots
+     * @param name the field's name
+     * @return {@code false} if the field is found and is not static
+     */
+    private boolean isStaticField(String owner, String name) {
+        return staticField.computeIfAbsent(owner + "." + name, k -> {
+            try {
+                ClassLoader loader = Thread.currentThread().getContextClassLoader();
+                Class<?> declaring = declaring(Class.forName(owner, false, loader), name);
+                if (declaring != null) {
+                    return java.lang.reflect.Modifier.isStatic(declaring.getDeclaredField(name).getModifiers());
+                }
+            } catch (ReflectiveOperationException | LinkageError | SecurityException e) {
+                // Not a field that can be looked up here.
+            }
+            return true;
+        });
+    }
+
+    /**
+     * Whether this thread is running the static initializer of a registered class: the initializer itself
+     * at the first use of the class, or the copy of its body that the runtime calls to run it again.
+     *
+     * @return whether such a method is on the stack of this thread
+     */
+    private static boolean inInitializerOfRegisteredClass() {
+        return StackWalker.getInstance().walk(frames -> frames.anyMatch(f ->
+                (f.getMethodName().equals("<clinit>") || f.getMethodName().startsWith("$staticInit"))
+                        && JmcRuntimeUtils.isRegisteredWithStaticInitializer(f.getClassName())));
     }
 
     /**
