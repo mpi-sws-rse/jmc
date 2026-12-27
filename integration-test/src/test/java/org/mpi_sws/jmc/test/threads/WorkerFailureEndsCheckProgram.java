@@ -3,6 +3,7 @@ package org.mpi_sws.jmc.test.threads;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.ReentrantLock;
+import org.mpi_sws.jmc.api.mp.Nondet;
 import org.mpi_sws.jmc.api.util.statements.JmcAssume;
 
 /**
@@ -111,10 +112,10 @@ public class WorkerFailureEndsCheckProgram {
         workerThrows(new ReadingError(this));
     }
 
-    /** The worker calls {@link AtomicInteger#getAndUpdate}. */
-    public void workerCallsGetAndUpdate() {
+    /** The worker calls {@link AtomicInteger#lazySet}. */
+    public void workerCallsLazySet() {
         AtomicInteger n = new AtomicInteger();
-        runWorker(() -> n.getAndUpdate(v -> v + 1), true);
+        runWorker(() -> n.lazySet(1), true);
     }
 
     /**
@@ -179,6 +180,58 @@ public class WorkerFailureEndsCheckProgram {
                         }
                     } catch (RuntimeException e) {
                         caught.run();
+                    }
+                },
+                true);
+    }
+
+    /** Makes a choice, which is an event, and writes {@link #x} if the answer is yes. */
+    private void choose() {
+        if (Nondet.chooseBoolean()) {
+            x = 1;
+        }
+    }
+
+    /** The worker makes a choice. */
+    public void workerChooses() {
+        runWorker(this::choose, true);
+    }
+
+    /** Main makes a choice. */
+    public void mainChooses() {
+        choose();
+    }
+
+    /** Main calls the run method of a thread object, whose body makes a choice. */
+    public void inlineRunChooses() {
+        new Thread(this::choose).run();
+    }
+
+    /**
+     * The worker makes a choice inside a handler for every {@link RuntimeException}.
+     *
+     * @param caught run by the worker when the choice has thrown
+     */
+    public void workerCatchesWhatChoiceThrows(Runnable caught) {
+        runWorker(
+                () -> {
+                    try {
+                        choose();
+                    } catch (RuntimeException e) {
+                        caught.run();
+                    }
+                },
+                true);
+    }
+
+    /** The worker makes a choice and wraps what the choice throws in an exception. */
+    public void workerWrapsWhatChoiceThrows() {
+        runWorker(
+                () -> {
+                    try {
+                        choose();
+                    } catch (RuntimeException e) {
+                        throw new IllegalStateException("choice", e);
                     }
                 },
                 true);
@@ -459,12 +512,11 @@ public class WorkerFailureEndsCheckProgram {
 
     /**
      * Two workers read and write {@link #x}. A worker that is stopped there starts a thread on
-     * its way out, which attempts a free lock.
+     * its way out, which makes a choice.
      *
      * @param stopped run by a stopped worker before it starts the thread
      */
     public void stoppedWorkersStartAThread(Runnable stopped) {
-        ReentrantLock free = new ReentrantLock();
         runTwoWorkers(
                 () -> {
                     boolean ended = false;
@@ -474,7 +526,7 @@ public class WorkerFailureEndsCheckProgram {
                     } finally {
                         if (!ended) {
                             stopped.run();
-                            new Thread(() -> free.tryLock()).start();
+                            new Thread(() -> Nondet.chooseBoolean()).start();
                         }
                     }
                 });

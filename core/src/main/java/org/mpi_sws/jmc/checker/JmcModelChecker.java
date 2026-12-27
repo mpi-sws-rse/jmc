@@ -3,6 +3,7 @@ package org.mpi_sws.jmc.checker;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
+import org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException;
 import org.mpi_sws.jmc.runtime.HaltCheckerException;
 import org.mpi_sws.jmc.runtime.HaltExecutionException;
 import org.mpi_sws.jmc.runtime.HaltTaskException;
@@ -217,7 +218,8 @@ public class JmcModelChecker {
      * strategy), sets up the {@link JmcRuntime}, and repeatedly: initializes an iteration, invokes the
      * target (one interleaving), reports a {@code FINISH_EVENT} for the main task, and resets. The loop
      * handles the runtime's halt signals — a {@link HaltTaskException} is logged and the run continues;
-     * a {@link HaltExecutionException} requesting re-execution is retried without being counted, while
+     * a {@link HaltExecutionException} requesting re-execution is retried without being counted,
+     * unless the execution ended in a deadlock, while
      * other flavors are recorded as errors; a plain assertion error triggers {@link
      * JmcRuntime#recordTrace()} and ends the run as a bug. Iteration count and timeout are checked each
      * pass, raising {@link HaltCheckerException#ok()} / {@link HaltCheckerException#timeout()} to stop;
@@ -279,10 +281,11 @@ public class JmcModelChecker {
                 } catch (HaltExecutionException e) {
                     if (e.isReexecutionNeeded()) {
                         RegionProfiler.count(RegionProfiler.Counter.ITER_REEXEC);
-                        // Since we are going to re-execute, do not count this iteration.
+                        // Since we are going to re-execute, do not count this iteration,
+                        // unless it ended in a deadlock.
                         // Without an iteration budget (0) there is nothing to raise: raising
                         // it would set a budget of one iteration and end the checking here.
-                        if (numIterations > 0) {
+                        if (numIterations > 0 && !JmcRuntime.strategy().countsDeadlock()) {
                             numIterations++;
                         }
                     } else {
@@ -519,12 +522,14 @@ public class JmcModelChecker {
      * is passed on after that. A run that is out of time, or has more events than the bound,
      * is no failure of main: the failure of the other task is then the one reported. An error
      * with which the strategy ends the replay when the iteration is reset takes the place of
-     * that failure in the report.
+     * that failure in the report. If the run made a call that JMC does not support, that
+     * refusal is thrown at the end and is the text of the report, in place of everything else.
      *
      * @param target the test target to replay
      * @throws JmcCheckerException if an error occurs during replay (e.g. deriving the runtime
-     *     configuration or setting up replay), or if the run has more events than the bound
-     *     and no task other than main recorded a failure
+     *     configuration or setting up replay), if the run has more events than the bound and no
+     *     task other than main recorded a failure, or if the run made a call that JMC does not
+     *     support
      */
     public void replay(JmcTestTarget target) throws JmcCheckerException {
         JmcRuntimeConfiguration runtimeConfig = config.toRuntimeConfiguration();
@@ -599,13 +604,16 @@ public class JmcModelChecker {
             dummyReport.setTotalTimeMillis(endTime - startTime);
             if (refused != null) {
                 dummyReport.setErrorMessage(refused);
-                throw new JmcCheckerException(refused);
+                throw new JmcCheckerException(
+                        refused, new JmcUnsupportedFeatureException(refused));
             }
         }
     }
 
     /**
-     * Runs the target once and reports the end of main.
+     * Runs the target once and reports the end of main. After a deadlock the strategy stops main,
+     * which can then run code that a program in a deadlock does not reach, such as a {@code finally}
+     * block: how main ends is then of no importance.
      *
      * @param target the target
      * @throws HaltCheckerException if the execution was ended for its number of events. What main has
@@ -613,7 +621,17 @@ public class JmcModelChecker {
      */
     private static void runWithinTheBound(JmcTestTarget target) {
         try {
-            target.invoke();
+            try {
+                target.invoke();
+            } catch (Throwable e) {
+                if (!JmcRuntime.strategy().endedInDeadlock()) {
+                    throw e;
+                }
+                LOGGER.debug("Main ended after a deadlock by {}", e.getClass().getName());
+            }
+            if (JmcRuntime.strategy().endedInDeadlock()) {
+                throw HaltExecutionException.reexecutionNeeded();
+            }
             JmcRuntime.updateEvent(
                     new JmcRuntimeEvent.Builder()
                             .type(JmcRuntimeEvent.Type.FINISH_EVENT)

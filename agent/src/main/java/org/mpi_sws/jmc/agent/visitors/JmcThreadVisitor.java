@@ -2,7 +2,6 @@ package org.mpi_sws.jmc.agent.visitors;
 
 import org.objectweb.asm.*;
 
-import java.util.Arrays;
 import java.util.Set;
 
 /**
@@ -53,6 +52,9 @@ public class JmcThreadVisitor {
          * @return {@code JmcThread}'s name if {@code type} is {@code Thread}, otherwise {@code type}
          */
         private static String replaceType(String type) {
+            if (type.startsWith("[")) {
+                return replaceDescriptor(type); // a cast to an array names its descriptor
+            }
             if (type.equals(THREAD_PATH)) {
                 return JMC_THREAD_PATH;
             }
@@ -252,9 +254,8 @@ public class JmcThreadVisitor {
             }
 
             /**
-             * Retypes {@code Thread} inside an {@code invokedynamic} site — its descriptor, bootstrap
-             * method handle, and any {@code Type}/{@code Handle} bootstrap arguments — when the site
-             * references {@code Thread}; otherwise forwards it unchanged.
+             * Replaces the types in an {@code invokedynamic} instruction, also in the references to methods:
+             * those of lambdas take part in the replacement of the methods themselves.
              *
              * @param name the call-site name
              * @param descriptor the call-site descriptor
@@ -264,41 +265,13 @@ public class JmcThreadVisitor {
             @Override
             public void visitInvokeDynamicInsn(
                     String name, String descriptor, Handle bsm, Object... bsmArgs) {
-                boolean isThreadType = descriptor.contains(THREAD_PATH)
-                        || (bsm != null && bsm.getOwner().contains(THREAD_PATH));
-
-                // Check if descriptor or bootstrap method involves Thread types
-                if (isThreadType) {
-                    Handle newBsm = bsm;
-                    String newDescriptor = replaceDescriptor(descriptor);
-                    if (bsm != null) {
-                        String owner = bsm.getOwner();
-                        String newOwner = replaceType(owner);
-                        String bsmDesc = bsm.getDesc();
-                        String newbsmDesc = replaceDescriptor(bsmDesc);
-                        newBsm = new Handle(bsm.getTag(), newOwner, bsm.getName(), newbsmDesc, bsm.isInterface());
-                    }
-                    Object[] tempBsmArgs = Arrays.stream(bsmArgs).toArray();
-                    Object[] newBsmArgs = new Object[tempBsmArgs.length];
-                    for (int i = 0; i < tempBsmArgs.length; i++) {
-                        if (tempBsmArgs[i] instanceof Type t) {
-                            String className = t.getInternalName();
-                            newBsmArgs[i] = Type.getType(replaceType(className));
-                        }
-                        if (tempBsmArgs[i] instanceof Handle h) {
-                            String desc = replaceDescriptor(h.getDesc());
-                            newBsmArgs[i] = new Handle(
-                                    h.getTag(),
-                                    replaceType(h.getOwner()),
-                                    h.getName(),
-                                    desc,
-                                    h.isInterface());
-                        }
-                    }
-                    super.visitInvokeDynamicInsn(name, newDescriptor, newBsm, newBsmArgs);
-                } else {
-                    super.visitInvokeDynamicInsn(name, descriptor, bsm, bsmArgs);
-                }
+                super.visitInvokeDynamicInsn(
+                        name,
+                        replaceDescriptor(descriptor),
+                        VisitorHelper.replaceInHandle(
+                                bsm, ThreadClassVisitor::replaceDescriptor, ThreadClassVisitor::replaceType),
+                        VisitorHelper.replaceInArguments(
+                                bsmArgs, ThreadClassVisitor::replaceDescriptor, ThreadClassVisitor::replaceType));
             }
         }
 
@@ -422,39 +395,7 @@ public class JmcThreadVisitor {
         public void visitMethodInsn(
                 int opcode, String owner, String name, String descriptor, boolean isInterface) {
             if (name.equals("join") && opcode == Opcodes.INVOKEVIRTUAL && JOIN_DESCRIPTORS.contains(descriptor)) {
-                // Duplicate top of the stack (the object on which join() is called)
-                mv.visitInsn(Opcodes.DUP);
-
-                // Call JmcRuntimeUtils.shouldInstrumentJoin(<top of stack>)
-                mv.visitMethodInsn(
-                        Opcodes.INVOKESTATIC,
-                        "org/mpi_sws/jmc/runtime/JmcRuntimeUtils",
-                        "shouldInstrumentThreadCall",
-                        "(Ljava/lang/Object;)Z",
-                        false);
-
-                // Create the if-else block
-                Label originalCall = new Label();
-                mv.visitJumpInsn(Opcodes.IFEQ, originalCall);
-
-                // Call JmcRuntimeUtils.join()
-                mv.visitMethodInsn(
-                        Opcodes.INVOKESTATIC,
-                        "org/mpi_sws/jmc/runtime/JmcRuntimeUtils",
-                        "join",
-                        matchDescriptor(descriptor),
-                        false);
-
-                // Skip the original call
-                Label end = new Label();
-                mv.visitJumpInsn(Opcodes.GOTO, end);
-
-                // Original join() method call
-                mv.visitLabel(originalCall);
-                super.visitMethodInsn(opcode, owner, name, descriptor, isInterface);
-
-                // End label
-                mv.visitLabel(end);
+                rewriteJoin(owner, descriptor, isInterface);
             } else if (name.equals("yield") && opcode == Opcodes.INVOKEVIRTUAL) {
                 // Duplicate top of the stack (the object on which join() is called)
                 mv.visitInsn(Opcodes.DUP);
@@ -495,12 +436,84 @@ public class JmcThreadVisitor {
         }
 
         /**
+         * Emits the guarded call for a {@code join}: the object is brought to the top of the stack for
+         * the guard, and below its arguments again for either call. The class of the object need not be
+         * a thread; the cast is only reached if it is one.
+         *
+         * <p>Not seen: a method reference such as {@code Thread::join}, a call by {@code super}, and a
+         * call by reflection.
+         *
+         * @param owner the internal name of the method's owner
+         * @param descriptor one of {@link #JOIN_DESCRIPTORS}
+         * @param isInterface whether the owner is an interface
+         */
+        private void rewriteJoin(String owner, String descriptor, boolean isInterface) {
+            if (descriptor.equals("(JI)V")) {
+                callUtils("packJoinTime", "(JI)Ljava/lang/Object;");
+            }
+            objectToTop(descriptor);
+            mv.visitInsn(Opcodes.DUP);
+            callUtils("shouldInstrumentThreadCall", "(Ljava/lang/Object;)Z");
+            Label originalCall = new Label();
+            mv.visitJumpInsn(Opcodes.IFEQ, originalCall);
+
+            mv.visitTypeInsn(Opcodes.CHECKCAST, "java/lang/Thread");
+            objectBelowArguments(descriptor);
+            callUtils("join", matchDescriptor(descriptor));
+            Label end = new Label();
+            mv.visitJumpInsn(Opcodes.GOTO, end);
+
+            mv.visitLabel(originalCall);
+            objectBelowArguments(descriptor);
+            super.visitMethodInsn(
+                    Opcodes.INVOKEVIRTUAL, owner, "join", descriptor, isInterface);
+            mv.visitLabel(end);
+        }
+
+        private void callUtils(String name, String descriptor) {
+            mv.visitMethodInsn(
+                    Opcodes.INVOKESTATIC,
+                    "org/mpi_sws/jmc/runtime/JmcRuntimeUtils",
+                    name,
+                    descriptor,
+                    false);
+        }
+
+        /** Object, argument: becomes argument, object. */
+        private void objectToTop(String descriptor) {
+            if (descriptor.equals("(J)V")) {
+                mv.visitInsn(Opcodes.DUP2_X1);
+                mv.visitInsn(Opcodes.POP2);
+            } else if (!descriptor.equals("()V")) {
+                mv.visitInsn(Opcodes.SWAP);
+            }
+        }
+
+        /** Undoes {@link #objectToTop} and takes the two arguments of {@code join(long, int)} apart. */
+        private void objectBelowArguments(String descriptor) {
+            if (descriptor.equals("(J)V")) {
+                mv.visitInsn(Opcodes.DUP_X2);
+                mv.visitInsn(Opcodes.POP);
+            } else if (!descriptor.equals("()V")) {
+                mv.visitInsn(Opcodes.SWAP);
+            }
+            if (descriptor.equals("(JI)V")) {
+                mv.visitInsn(Opcodes.DUP);
+                callUtils("joinMillis", "(Ljava/lang/Object;)J");
+                mv.visitInsn(Opcodes.DUP2_X1);
+                mv.visitInsn(Opcodes.POP2);
+                callUtils("joinNanos", "(Ljava/lang/Object;)I");
+            }
+        }
+
+        /**
          * Maps a {@code Thread.join} overload descriptor to the descriptor of the corresponding {@code
          * JmcRuntimeUtils.join} static helper, which takes the target {@code Thread} as its first
          * parameter.
          *
          * <p>{@code ()V} → {@code (Ljava/lang/Thread;)V}, {@code (J)V} → {@code (Ljava/lang/Thread;J)V},
-         * and any other (i.e. {@code (JI)V}) → {@code (Ljava/lang/Thread;JI)V}.
+         * {@code (JI)V} → {@code (Ljava/lang/Thread;JI)V}, and the one with a duration → {@code
+         * (Ljava/lang/Thread;Ljava/time/Duration;)Z}.
          *
          * @param descriptor the original {@code join} descriptor
          * @return the descriptor of the matching {@code JmcRuntimeUtils.join} helper
@@ -510,6 +523,8 @@ public class JmcThreadVisitor {
                 return "(Ljava/lang/Thread;)V";
             } else if (descriptor.equals("(J)V")) {
                 return "(Ljava/lang/Thread;J)V";
+            } else if (descriptor.equals("(Ljava/time/Duration;)Z")) {
+                return "(Ljava/lang/Thread;Ljava/time/Duration;)Z";
             }
             return "(Ljava/lang/Thread;JI)V";
         }

@@ -221,7 +221,7 @@ public class JmcFuture<T> implements RunnableFuture<T> {
      * @throws InterruptedException if interrupted
      */
     final void awaitEnd() throws InterruptedException {
-        thread.join1(0L);
+        thread.joinTask(0L);
     }
 
     /**
@@ -233,7 +233,7 @@ public class JmcFuture<T> implements RunnableFuture<T> {
      */
     private void awaitResult(long millis) throws InterruptedException {
         if (!calledByProgram) {
-            thread.join1(millis);
+            thread.joinTask(millis);
         }
         while (removed && !future.isDone()) {
             JmcRuntime.yield();
@@ -358,6 +358,7 @@ public class JmcFuture<T> implements RunnableFuture<T> {
     /** Called by the worker: as {@link #run()}, but without the function if the task was removed. */
     final void runByWorker() {
         LOGGER.debug("Starting future: {}", thread.getTaskId());
+        JmcRuntime.noteNextTask();
         thread.runWithoutJoin(!removed);
     }
 }

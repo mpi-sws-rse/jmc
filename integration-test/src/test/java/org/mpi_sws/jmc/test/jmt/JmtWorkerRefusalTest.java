@@ -78,10 +78,19 @@ public class JmtWorkerRefusalTest {
         assertEquals(JmcUnsupportedFeatureException.class, thrown.getCause().getClass());
     }
 
-    /** The check fails as the strategy refuses the question of the thread about the lock. */
+    /**
+     * The strategy refuses the question of the thread about the lock and ends the run; main is
+     * stopped at its join of the thread. The check fails with the refusal after that one run.
+     */
     private static void reportsRefusedQuestion(boolean mainFails) {
+        AtomicInteger stopped = new AtomicInteger();
         JmcCheckerException thrown =
-                failure("jmt-blocked", p -> p.threadAsksWhetherLockedThenMainLocks(mainFails));
+                failure(
+                        "jmt-blocked",
+                        p ->
+                                p.threadAsksWhetherLockedAndMainIsStopped(
+                                        stopped::incrementAndGet, mainFails));
+        assertEquals(1, stopped.get(), "runs in which main was stopped at the join");
         Throwable cause = thrown.getCause();
         assertNotNull(cause, "no cause: " + thrown);
         assertEquals(JmcUnsupportedEventException.class, cause.getClass());
@@ -126,17 +135,8 @@ public class JmtWorkerRefusalTest {
         assertTimedLockRefused(failure("jmt-blocked", p -> p.threadFailsAndMainBlocks(null)));
     }
 
-    /** The strategy refuses an event of the thread: the refusal is reported. */
-    @Test
-    public void strategyRefusalBeforeMainBlocksIsReported() {
-        reportsRefusedQuestion(false);
-    }
-
     /** A failed assertion is offered to the strategy, which has ended the run by then. */
     @Test
-    @Disabled(
-            "The strategy jmt drops a failure that it is offered after it has ended the run;"
-                    + " enabled by the change of the strategy that keeps it.")
     public void failedAssertionBeforeMainBlocksIsReported() {
         AssertionError error = new AssertionError("assertion of the thread");
         JmcCheckerException thrown =
@@ -178,7 +178,16 @@ public class JmtWorkerRefusalTest {
                 failure("jmt-blocked", p -> p.threadFailsAndStoppedMainFails(null)));
     }
 
-    /** The same with an event of the thread that the strategy refuses. */
+    // The strategy refuses an event of the thread. It ends the run at once: main is stopped while
+    // it waits for the end of the thread.
+
+    /** Main is stopped and ends by that: the refusal is reported. */
+    @Test
+    public void strategyRefusalBeforeMainIsStoppedIsReported() {
+        reportsRefusedQuestion(false);
+    }
+
+    /** Main is stopped and fails an assertion on its way out: the refusal is reported, not that. */
     @Test
     public void strategyRefusalBeforeStoppedMainFailsIsReported() {
         reportsRefusedQuestion(true);

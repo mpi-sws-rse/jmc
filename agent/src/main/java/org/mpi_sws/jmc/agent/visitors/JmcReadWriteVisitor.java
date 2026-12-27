@@ -411,8 +411,8 @@ public class JmcReadWriteVisitor {
          * call that reports the access as an event and, for a load, returns the value the
          * strategy supplies. The call takes the operands of the instruction and leaves its
          * result. For {@code aaload} the instruction is kept, because only it gives the value
-         * the static type of the element; a call before it reports the read. Without the
-         * option the instructions are not changed.
+         * the static type of the element; a call before it reports the read, and one after it
+         * restores the element. Without the option the instructions are not changed.
          *
          * @param opcode the opcode of the instruction
          */
@@ -494,6 +494,8 @@ public class JmcReadWriteVisitor {
                             "([Ljava/lang/Object;I)V",
                             false);
                     super.visitInsn(opcode);
+                    mv.visitMethodInsn(
+                            Opcodes.INVOKESTATIC, ARRAYS, "restoreRef", "()V", false);
                     return;
                 default:
                     super.visitInsn(opcode);

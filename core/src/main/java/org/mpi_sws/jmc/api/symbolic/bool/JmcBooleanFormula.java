@@ -3,7 +3,7 @@ package org.mpi_sws.jmc.api.symbolic.bool;
 import org.mpi_sws.jmc.api.symbolic.InstructionType;
 import org.mpi_sws.jmc.api.symbolic.JmcConcreteFormula;
 import org.mpi_sws.jmc.api.symbolic.SymbolicOperand;
-import org.sosy_lab.java_smt.api.NumeralFormula;
+import org.sosy_lab.java_smt.api.BitvectorFormula;
 import org.sosy_lab.java_smt.api.BooleanFormula;
 
 import java.util.HashMap;
@@ -27,9 +27,9 @@ public class JmcBooleanFormula implements SymbolicOperand {
     private final JmcConcreteFormula jmcConcreteFormula = new JmcConcreteFormula();
 
     /**
-     * A mapping of integer variable names to their corresponding IntegerFormula representations.
+     * A mapping of integer variable names to their corresponding formulas.
      */
-    private Map<String, NumeralFormula.IntegerFormula> integerVariableMap = new HashMap<>();
+    private Map<String, BitvectorFormula> integerVariableMap = new HashMap<>();
 
     /**
      * A mapping of boolean variable names to their corresponding BooleanFormula representations.
@@ -58,9 +58,9 @@ public class JmcBooleanFormula implements SymbolicOperand {
      * Adds an integer variable to the mapping.
      *
      * @param name    the name of the variable
-     * @param formula the IntegerFormula representing the variable
+     * @param formula the formula representing the variable
      */
-    public void addIntegerVariable(String name, NumeralFormula.IntegerFormula formula) {
+    public void addIntegerVariable(String name, BitvectorFormula formula) {
         integerVariableMap.put(name, formula);
     }
 
@@ -70,7 +70,7 @@ public class JmcBooleanFormula implements SymbolicOperand {
      * @param name the name of the variable
      * @return the integer variable
      */
-    public NumeralFormula.IntegerFormula getIntegerVariable(String name) {
+    public BitvectorFormula getIntegerVariable(String name) {
         return integerVariableMap.get(name);
     }
 
@@ -79,7 +79,7 @@ public class JmcBooleanFormula implements SymbolicOperand {
      *
      * @return the mapping of integer variables
      */
-    public Map<String, NumeralFormula.IntegerFormula> getIntegerVariableMap() {
+    public Map<String, BitvectorFormula> getIntegerVariableMap() {
         return integerVariableMap;
     }
 
@@ -88,7 +88,7 @@ public class JmcBooleanFormula implements SymbolicOperand {
      *
      * @param integerVariableMap the mapping to set
      */
-    public void setIntegerVariableMap(Map<String, NumeralFormula.IntegerFormula> integerVariableMap) {
+    public void setIntegerVariableMap(Map<String, BitvectorFormula> integerVariableMap) {
         this.integerVariableMap = integerVariableMap;
     }
 
@@ -137,10 +137,10 @@ public class JmcBooleanFormula implements SymbolicOperand {
      * @return true if there is a dependency, false otherwise
      */
     public boolean isFormulaDependent(JmcBooleanFormula operation) {
-        for (Map.Entry<String, NumeralFormula.IntegerFormula> entry : this.getIntegerVariableMap().entrySet()) {
+        for (Map.Entry<String, BitvectorFormula> entry : this.getIntegerVariableMap().entrySet()) {
             String key = entry.getKey();
-            NumeralFormula.IntegerFormula value = entry.getValue();
-            NumeralFormula.IntegerFormula valueInFormula2 = operation.getIntegerVariableMap().get(key);
+            BitvectorFormula value = entry.getValue();
+            BitvectorFormula valueInFormula2 = operation.getIntegerVariableMap().get(key);
             if (valueInFormula2 != null && valueInFormula2.equals(value)) {
                 return true;
             }

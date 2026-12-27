@@ -77,6 +77,15 @@ public class MeasureGraphCoverageStrategy implements SchedulingStrategy {
         FileUtil.unsafeEnsurePath(config.getRecordPath());
     }
 
+    /**
+     * Returns the strategy whose coverage is measured.
+     *
+     * @return the wrapped strategy
+     */
+    public SchedulingStrategy measured() {
+        return schedulingStrategy;
+    }
+
     /** Appends the current number of distinct coverage graphs to the coverage-over-time series. */
     private void updateCoverage() {
         int val = this.coveredGraphs.size();
@@ -143,6 +152,11 @@ public class MeasureGraphCoverageStrategy implements SchedulingStrategy {
         }
         this.simulator.reset();
         this.schedulingStrategy.initIteration(iteration, report);
+    }
+
+    @Override
+    public boolean joinReturnsBeforeStart() {
+        return schedulingStrategy.joinReturnsBeforeStart();
     }
 
     /**
@@ -272,5 +286,15 @@ public class MeasureGraphCoverageStrategy implements SchedulingStrategy {
                 Paths.get(config.getRecordPath(), "coverage.json").toString(), json);
 
         LOGGER.info("Covered graphs: {}", coveredGraphs.size());
+    }
+
+    @Override
+    public boolean endedInDeadlock() {
+        return schedulingStrategy.endedInDeadlock();
+    }
+
+    @Override
+    public boolean countsDeadlock() {
+        return schedulingStrategy.countsDeadlock();
     }
 }

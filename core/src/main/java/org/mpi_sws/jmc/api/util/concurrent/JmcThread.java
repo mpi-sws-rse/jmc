@@ -463,8 +463,44 @@ public class JmcThread extends Thread implements GenerationCarrier {
 
     /**
      * Replacing the Thread join to intercept the join Event.
+     *
+     * <p>A join of a thread that is not started returns at once, as in Java, if the strategy allows
+     * it ({@link org.mpi_sws.jmc.strategies.SchedulingStrategy#joinReturnsBeforeStart()}).
      */
     public void join1(Long millis) throws InterruptedException {
+        Generation.exitIfLeftover();
+        requireCurrentGeneration();
+        if (getState() == State.NEW && JmcRuntime.strategy().joinReturnsBeforeStart()) {
+            if (millis < 0) {
+                throw new IllegalArgumentException("timeout value is negative");
+            }
+            // Another task can start the thread before the join looks at it. A scheduling step is
+            // skipped by an interrupted thread, and this join leaves the interrupt as it is.
+            boolean interrupted = Thread.interrupted();
+            JmcRuntime.yield();
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
+            if (getState() == State.NEW) {
+                return;
+            }
+        }
+        waitForTask(millis, true);
+    }
+
+    /**
+     * Waits until the task of this object has ended. For the tasks of a pool too, which a worker
+     * runs: their thread objects are never started.
+     *
+     * @param millis the timeout of the join (not modelled)
+     * @throws InterruptedException when the underlying join call fails
+     */
+    final void joinTask(Long millis) throws InterruptedException {
+        waitForTask(millis, false);
+    }
+
+    /** The wait of {@link #join1(Long)}, a join of the program, and of {@link #joinTask(Long)}. */
+    private void waitForTask(Long millis, boolean joinOfTheProgram) throws InterruptedException {
         Generation.exitIfLeftover();
         requireCurrentGeneration();
         Long requestingTask = JmcRuntime.currentTask();
@@ -473,6 +509,8 @@ public class JmcThread extends Thread implements GenerationCarrier {
                         .type(JmcRuntimeEvent.Type.JOIN_REQUEST_EVENT)
                         .taskId(requestingTask)
                         .param("waitingTask", jmcThreadId)
+                        .param("joinOfTheProgram", joinOfTheProgram)
+                        .param("threadNotStarted", getState() == State.NEW)
                         .build();
         try {
             JmcRuntime.updateEventAndYield(requestEvent);
