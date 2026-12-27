@@ -10,13 +10,16 @@ import org.apache.logging.log4j.core.config.builder.api.ConfigurationBuilderFact
 import org.apache.logging.log4j.core.config.builder.impl.BuiltConfiguration;
 import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
 import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
+import org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException;
 import org.mpi_sws.jmc.runtime.scheduling.Scheduler;
 import org.mpi_sws.jmc.strategies.JmcReplayUnsupported;
 import org.mpi_sws.jmc.strategies.ReplayableSchedulingStrategy;
 import org.mpi_sws.jmc.strategies.SchedulingStrategy;
 import org.mpi_sws.jmc.strategies.tracker.TrackExecutors;
 
+import java.util.EnumSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.ExecutionException;
@@ -69,6 +72,51 @@ public class JmcRuntime {
      */
     private static JmcRuntimeConfiguration config;
 
+    /** Whether an execution of a check is under way, or about to begin. */
+    private static volatile boolean running;
+
+    /** What {@link #currentTask()} returns outside a check. Main of an execution has the ID 1. */
+    private static final Long NO_TASK = 0L;
+
+    /** The events of code outside a check that need no scheduler: that code runs as plain Java. */
+    private static final Set<JmcRuntimeEvent.Type> PLAIN_OUTSIDE =
+            EnumSet.of(
+                    JmcRuntimeEvent.Type.READ_EVENT,
+                    JmcRuntimeEvent.Type.WRITE_EVENT,
+                    JmcRuntimeEvent.Type.REACTIVE_EVENT_RANDOM_VALUE,
+                    JmcRuntimeEvent.Type.EXECUTOR_SHUTDOWN_EVENT,
+                    JmcRuntimeEvent.Type.START_STATIC_INIT_EVENT,
+                    JmcRuntimeEvent.Type.END_STATIC_INIT_EVENT);
+
+    /**
+     * Whether the calling thread runs instrumented code while no execution is under way: before the
+     * first check, after a check, or between two executions. Such code runs as plain Java. What needs
+     * a scheduler is refused by {@link #refuseOutside}.
+     *
+     * @return {@code false} in an execution
+     * @throws LeftoverThreadExit if the calling thread is left over from an execution
+     */
+    public static boolean isOutside() {
+        if (running) {
+            return false;
+        }
+        Generation.exitIfLeftover();
+        return true;
+    }
+
+    /**
+     * Refuses an operation outside a check; does nothing in an execution.
+     *
+     * @param operation the operation, for the message
+     * @throws JmcUnsupportedFeatureException if no execution is under way
+     */
+    public static void refuseOutside(String operation) {
+        if (isOutside()) {
+            throw new JmcUnsupportedFeatureException(
+                    "not supported outside a check: " + operation + " in instrumented code");
+        }
+    }
+
     /**
      * Sets up the runtime with the given configuration.
      *
@@ -86,6 +134,7 @@ public class JmcRuntime {
                         config.getSchedulerTrySleepTimeNanos());
         scheduler.setMaxEvents(config.getMaxEvents());
         scheduler.start();
+        running = true;
     }
 
     /**
@@ -118,6 +167,7 @@ public class JmcRuntime {
                         config.getSchedulerTrySleepTimeNanos());
         scheduler.setMaxEvents(config.getMaxEvents());
         scheduler.start();
+        running = true;
     }
 
     /**
@@ -143,6 +193,7 @@ public class JmcRuntime {
         LOGGER.debug("Tearing down!");
         taskManager.reset();
         Generation.awaitDeliveries();
+        running = false;
         long expired = Generation.takeExpiredWaits();
         if (expired > 0) {
             LOGGER.warn(
@@ -226,6 +277,7 @@ public class JmcRuntime {
      * @param report the model checker report, forwarded to the strategy via the scheduler
      */
     public static void initIteration(int iteration, JmcModelCheckerReport report) {
+        running = true;
         RegionProfiler.iterationBegin();
         RegionProfiler.enter(RegionProfiler.Region.RESET_INIT);
         try {
@@ -283,6 +335,7 @@ public class JmcRuntime {
             Generation.awaitDeliveries();
             scheduler.awaitStep(Generation.deliveryWaitMillis());
         } finally {
+            running = false;
             RegionProfiler.exit(RegionProfiler.Region.RESET_ADVANCE);
         }
         RegionProfiler.enter(RegionProfiler.Region.RESET_STRATEGY);
@@ -742,6 +795,9 @@ public class JmcRuntime {
      *     as a strategy-provided random value or a symbolic result); may be {@code null}
      */
     public static <T> T yield() {
+        if (isOutside()) {
+            return null;
+        }
         Long currentTask = scheduler.currentTask();
         try {
             LOGGER.debug("Yielding task {}", currentTask);
@@ -910,6 +966,9 @@ public class JmcRuntime {
      * thread that is left over from an earlier execution, as an event does.
      */
     public static void countStep() {
+        if (isOutside()) {
+            return;
+        }
         boolean passed;
         Generation.beginDelivery();
         try {
@@ -928,6 +987,9 @@ public class JmcRuntime {
      * @return the current task id
      */
     public static Long currentTask() {
+        if (isOutside()) {
+            return NO_TASK;
+        }
         Generation.exitIfLeftover();
         Long currentTask = scheduler.currentTask();
         if (currentTask == null) {
@@ -950,6 +1012,12 @@ public class JmcRuntime {
      * @param event to be added
      */
     public static void updateEvent(JmcRuntimeEvent event) throws HaltTaskException {
+        if (isOutside()) {
+            if (!PLAIN_OUTSIDE.contains(event.getType())) {
+                refuseOutside("the operation of a " + event.getType());
+            }
+            return;
+        }
         RegionProfiler.runtimeEntry();
         Generation.beginDelivery();
         try {
@@ -1039,6 +1107,7 @@ public class JmcRuntime {
      * @return the ID of the new task
      */
     public static Long addNewTask() {
+        refuseOutside("a new thread or a task of a thread pool");
         Long newTaskId = taskManager.addNextTask();
         RegionProfiler.count(RegionProfiler.Counter.TASKS);
         RegionProfiler.firstStartClose();

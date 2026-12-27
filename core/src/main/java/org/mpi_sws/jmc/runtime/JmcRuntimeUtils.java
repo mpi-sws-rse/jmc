@@ -610,7 +610,7 @@ public class JmcRuntimeUtils {
      */
     public static void syncMethodLock(Object instance) {
         Generation.exitIfLeftover();
-        syncMethodLocksStore.getWithRegister(instance).lock();
+        lockMonitor(instance);
     }
 
     /**
@@ -640,6 +640,17 @@ public class JmcRuntimeUtils {
             JmcRuntime.countStep();
             throw new NullPointerException();
         }
+        lockMonitor(instance);
+    }
+
+    private static void lockMonitor(Object instance) {
+        if (JmcRuntime.isOutside()) {
+            // A wait for the lock gives OUTSIDE up.
+            synchronized (JmcReentrantLock.OUTSIDE) {
+                syncMethodLocksStore.getWithRegister(instance).lock();
+            }
+            return;
+        }
         syncMethodLocksStore.getWithRegister(instance).lock();
     }
 
@@ -648,6 +659,16 @@ public class JmcRuntimeUtils {
      * example in a wait that has given the monitor up, and must not free it for another one.
      */
     private static void leaveMonitor(Object instance) {
+        if (JmcRuntime.isOutside()) {
+            synchronized (JmcReentrantLock.OUTSIDE) {
+                JmcReentrantLock lock = syncMethodLocksStore.getWithRegister(instance);
+                lock.unlock();
+                if (lock.isUnusedOutside()) {
+                    syncMethodLocksStore.remove(instance);
+                }
+            }
+            return;
+        }
         JmcReentrantLock lock = syncMethodLocksStore.getWithRegister(instance);
         if (lock.isHeldByCaller()) {
             lock.unlock();
@@ -678,6 +699,11 @@ public class JmcRuntimeUtils {
      * @return the JmcReentrantLock associated with the instance
      */
     public static JmcReentrantLock getSyncLock(Object instance) {
+        if (JmcRuntime.isOutside()) {
+            synchronized (JmcReentrantLock.OUTSIDE) {
+                return syncMethodLocksStore.getLock(instance);
+            }
+        }
         Generation.exitIfLeftover();
         return syncMethodLocksStore.getLock(instance);
     }
@@ -748,6 +774,11 @@ public class JmcRuntimeUtils {
                 locks.put(object, lock);
             }
             return lock;
+        }
+
+        /** Forgets the lock of a monitor. */
+        void remove(Object object) {
+            numbers.remove(locks.remove(object).getInstance());
         }
 
         /**

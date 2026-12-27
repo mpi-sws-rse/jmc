@@ -1,0 +1,144 @@
+package org.mpi_sws.jmc.test.outside;
+
+import java.util.Random;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.locks.ReentrantLock;
+
+/** Instrumented code that the test calls outside a check. */
+class OutsidePrograms {
+
+    static class Early {
+        static int size = 3;
+        int used;
+    }
+
+    static class Late {
+        static int size = 4;
+        int used;
+    }
+
+    static class Between {
+        static int size = 5;
+        int used;
+    }
+
+    static int early() {
+        Early early = new Early();
+        early.used = Early.size;
+        return early.used;
+    }
+
+    static int late() {
+        Late late = new Late();
+        late.used = Late.size;
+        return late.used;
+    }
+
+    static int between() {
+        Between between = new Between();
+        between.used = Between.size;
+        return between.used;
+    }
+
+    static class Counter {
+        final ReentrantLock lock = new ReentrantLock();
+        final AtomicInteger atomic = new AtomicInteger();
+        int count;
+
+        void lock(int times) {
+            for (int i = 0; i < times; i++) {
+                lock.lock();
+                lock.lock();
+                try {
+                    count++;
+                } finally {
+                    lock.unlock();
+                    lock.unlock();
+                }
+            }
+        }
+
+        void block(int times) {
+            for (int i = 0; i < times; i++) {
+                synchronized (this) {
+                    method();
+                }
+            }
+        }
+
+        synchronized void method() {
+            count++;
+        }
+    }
+
+    /** What one thread can do with the replaced classes. */
+    static String oneThread() {
+        Counter counter = new Counter();
+        counter.atomic.incrementAndGet();
+        counter.atomic.compareAndSet(1, 7);
+        counter.lock(1);
+        counter.block(1);
+        String locked = "";
+        if (counter.lock.tryLock()) {
+            locked = counter.lock.isLocked() + " " + counter.lock.isHeldByCurrentThread();
+            counter.lock.unlock();
+        }
+        synchronized (counter) {
+            counter.notifyAll();
+        }
+        int random = new Random().nextInt(10);
+        return counter.atomic.get()
+                + " "
+                + counter.count
+                + " "
+                + locked
+                + " "
+                + counter.lock.isLocked()
+                + " "
+                + (0 <= random && random < 10)
+                + " "
+                + Thread.currentThread().isInterrupted();
+    }
+
+    static void unlockWithoutLock() {
+        new ReentrantLock().unlock();
+    }
+
+    static void notifyWithoutMonitor() {
+        new Object().notify();
+    }
+
+    static void newThread() {
+        new Thread(() -> {}).start();
+    }
+
+    static void pool() {
+        ExecutorService pool = Executors.newFixedThreadPool(1);
+        pool.submit(() -> {});
+    }
+
+    static void waits() throws InterruptedException {
+        Object object = new Object();
+        synchronized (object) {
+            object.wait();
+        }
+    }
+
+    /** The program of a check. */
+    static void twoThreads() {
+        Counter counter = new Counter();
+        Thread other = new Thread(() -> counter.block(1));
+        other.start();
+        counter.block(1);
+        try {
+            other.join();
+        } catch (InterruptedException e) {
+            throw new IllegalStateException(e);
+        }
+        if (counter.count != 2) {
+            throw new AssertionError(counter.count);
+        }
+    }
+}
