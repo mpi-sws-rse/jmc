@@ -9,6 +9,8 @@ import org.objectweb.asm.ClassVisitor;
 import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.MethodTooLargeException;
 
+import java.util.HashSet;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.function.Predicate;
 
@@ -157,25 +159,51 @@ public class JmcVisitor {
 
 
         // Phase 3: the main transformation chain (outermost visitor listed first).
-        try {
-            return instrument(classFileBuffer, level, readValues, hierarchy, syncScanData, true);
-        } catch (MethodTooLargeException e) {
-            LOGGER.warn(
-                    "The method {}.{} is too large for the checks of stores in arrays",
-                    e.getClassName(),
-                    e.getMethodName());
-            return instrument(classFileBuffer, level, readValues, hierarchy, syncScanData, false);
+        boolean refusesStores = true;
+        Set<String> withoutArrays = new HashSet<>();
+        while (true) {
+            try {
+                return instrument(
+                        classFileBuffer,
+                        level,
+                        readValues,
+                        hierarchy,
+                        syncScanData,
+                        refusesStores,
+                        withoutArrays);
+            } catch (MethodTooLargeException e) {
+                if (refusesStores) {
+                    refusesStores = false;
+                    LOGGER.warn(
+                            "The method {}.{} is too large for the checks of stores in arrays",
+                            e.getClassName(),
+                            e.getMethodName());
+                } else if (!readValues
+                        && level != InstrumentationLevel.SYNC_POINTS_ONLY
+                        && withoutArrays.add(e.getMethodName() + e.getDescriptor())) {
+                    LOGGER.warn(
+                            "The method {}.{} is too large for the events of array elements",
+                            e.getClassName(),
+                            e.getMethodName());
+                } else {
+                    throw e;
+                }
+            }
         }
     }
 
-    /** The main part of the pipeline; without {@code refusesStores} it adds less code. */
+    /**
+     * The main part of the pipeline; without {@code refusesStores} it adds less code, and in the
+     * methods {@code withoutArrays} (name and descriptor) as well.
+     */
     private static byte[] instrument(
             byte[] classFileBuffer,
             InstrumentationLevel level,
             boolean readValues,
             ClassHierarchy hierarchy,
             JmcSyncScanData syncScanData,
-            boolean refusesStores) {
+            boolean refusesStores,
+            Set<String> withoutArrays) {
         ClassReader cr = new ClassReader(classFileBuffer);
         ClassWriter cw = new HierarchyClassWriter(hierarchy);
 
@@ -186,7 +214,7 @@ public class JmcVisitor {
             // Skip JmcReadWriteVisitor — no field read/write instrumentation
             innermost = cw;
         } else {
-            innermost = new JmcReadWriteVisitor.ReadWriteClassVisitor(cw, readValues);
+            innermost = new JmcReadWriteVisitor.ReadWriteClassVisitor(cw, readValues, withoutArrays);
         }
 
         // sees what the visitors before it have not replaced

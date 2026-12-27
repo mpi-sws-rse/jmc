@@ -35,7 +35,7 @@ public class JmcReadWriteVisitor {
          * @param cv The underlying ClassVisitor
          */
         public ReadWriteClassVisitor(ClassVisitor cv) {
-            this(cv, false);
+            this(cv, false, Set.of());
         }
 
         /**
@@ -44,11 +44,18 @@ public class JmcReadWriteVisitor {
          * @param cv The underlying ClassVisitor
          * @param readValues Whether a field read takes its value from the scheduling strategy
          *     when the strategy supplies one
+         * @param withoutArrays the methods (name and descriptor) whose array instructions stay as they
+         *     are, because the method would become too large; the runtime is told when one runs
          */
-        public ReadWriteClassVisitor(ClassVisitor cv, boolean readValues) {
+        public ReadWriteClassVisitor(
+                ClassVisitor cv, boolean readValues, Set<String> withoutArrays) {
             super(Opcodes.ASM9, cv);
             this.readValues = readValues;
+            this.withoutArrays = withoutArrays;
         }
+
+        /** The methods whose array instructions stay as they are. */
+        private final Set<String> withoutArrays;
 
         /** Whether a field read takes its value from the scheduling strategy. */
         private final boolean readValues;
@@ -131,7 +138,8 @@ public class JmcReadWriteVisitor {
             }
 
             return new ReadWriteMethodVisitor(
-                    mv, access, descriptor, "<init>".equals(name), className, finalFields, readValues);
+                    mv, access, descriptor, "<init>".equals(name), className, finalFields, readValues,
+                    !withoutArrays.contains(name + descriptor));
         }
     }
 
@@ -167,7 +175,7 @@ public class JmcReadWriteVisitor {
         public ReadWriteMethodVisitor(
                 MethodVisitor mv, int access, String descriptor, boolean constructor,
                 String className, Set<String> finalFields) {
-            this(mv, access, descriptor, constructor, className, finalFields, false);
+            this(mv, access, descriptor, constructor, className, finalFields, false, true);
         }
 
         /** Whether a field read takes its value from the scheduling strategy. */
@@ -184,12 +192,14 @@ public class JmcReadWriteVisitor {
          * @param finalFields Set of final field keys (format: "owner/name")
          * @param readValues Whether a field read takes its value from the scheduling strategy
          *     when the strategy supplies one
+         * @param arrays Whether the array instructions are replaced
          */
         public ReadWriteMethodVisitor(
                 MethodVisitor mv, int access, String descriptor, boolean constructor,
-                String className, Set<String> finalFields, boolean readValues) {
+                String className, Set<String> finalFields, boolean readValues, boolean arrays) {
             super(Opcodes.ASM9, mv, access, descriptor);
             this.readValues = readValues;
+            this.arrays = arrays;
             this.instrumented = false;
             this.constructor = constructor;
             this.className = className;
@@ -403,22 +413,33 @@ public class JmcReadWriteVisitor {
             super.visitMethodInsn(opcode, owner, name, descriptor, isInterface);
         }
 
+        /** Whether the array instructions are replaced. */
+        private final boolean arrays;
+
+        /** Tells the runtime when a method runs whose array instructions are not replaced. */
+        @Override
+        public void visitCode() {
+            super.visitCode();
+            if (!arrays) {
+                mv.visitMethodInsn(Opcodes.INVOKESTATIC, ARRAYS, "notTracked", "()V", false);
+            }
+        }
+
         /** The class whose static methods stand for the array load and store instructions. */
         private static final String ARRAYS = "org/mpi_sws/jmc/runtime/JmcArrays";
 
         /**
-         * With the option {@code readValues}, replaces an array load or store instruction by a
-         * call that reports the access as an event and, for a load, returns the value the
-         * strategy supplies. The call takes the operands of the instruction and leaves its
-         * result. For {@code aaload} the instruction is kept, because only it gives the value
-         * the static type of the element; a call before it reports the read, and one after it
-         * restores the element. Without the option the instructions are not changed.
+         * Replaces an array load or store instruction by a call of {@code JmcArrays}, which decides
+         * in each check whether the access is an event. The call takes the operands of the
+         * instruction and leaves its result. For {@code aaload} the instruction is kept, because
+         * only it gives the value the static type of the element; a call before it reports the read,
+         * and one after it restores the element.
          *
          * @param opcode the opcode of the instruction
          */
         @Override
         public void visitInsn(int opcode) {
-            if (!readValues) {
+            if (!arrays) {
                 super.visitInsn(opcode);
                 return;
             }

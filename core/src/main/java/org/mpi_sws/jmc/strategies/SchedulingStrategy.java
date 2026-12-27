@@ -126,6 +126,17 @@ public interface SchedulingStrategy {
     }
 
     /**
+     * Whether the strategy needs the accesses to array elements as events. A strategy that claims to
+     * explore every execution needs them: it takes an access that it does not see as one that no other
+     * task can influence. They cost events and time, so the other strategies do without them.
+     *
+     * @return {@code true} if they are reported; {@code false} by default
+     */
+    default boolean needsArrayElements() {
+        return false;
+    }
+
+    /**
      * Whether the other tasks run on after main has ended, as the JVM does. The iteration then ends
      * when the strategy chooses main (task 1) once more, which it does when no other task can run.
      * Otherwise the iteration ends with main, and what is left of the other tasks is dropped.

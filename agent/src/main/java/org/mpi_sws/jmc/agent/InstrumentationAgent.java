@@ -77,6 +77,7 @@ public class InstrumentationAgent {
         loadDependencyJars(inst, args.getJmcRuntimeJarPath());
         // Strategies that supply the values of field reads check this property.
         System.setProperty("jmc.agent.readValues", Boolean.toString(args.isReadValues()));
+        System.setProperty("jmc.agent.arrayElements", Boolean.toString(args.isArrayElements()));
 
         try {
             PremainInstrumentor instrumentor = new PremainInstrumentor(args, inst);
