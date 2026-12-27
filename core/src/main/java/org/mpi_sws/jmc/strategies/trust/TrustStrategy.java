@@ -393,6 +393,11 @@ public class TrustStrategy extends TrackActiveTasksStrategy
         algoInstance.exploreLockWaiters();
     }
 
+    /** Whether this is a replay of a recorded trace, which does not track locks after the end of the trace. */
+    public boolean isReplay() {
+        return recordedTrace != null;
+    }
+
     @Override
     public boolean endedInDeadlock() {
         return deadlocked;

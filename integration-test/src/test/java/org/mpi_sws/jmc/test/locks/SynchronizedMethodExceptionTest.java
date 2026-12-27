@@ -48,10 +48,6 @@ import org.mpi_sws.jmc.strategies.trust.TrustStrategy;
  *   <li>That the slot of the exception is disjoint from the slots of the parameters. The body
  *       checks its arguments before the wrapper stores the exception, so an overwritten parameter
  *       goes unnoticed.
- *   <li>For the static rows, mutual exclusion of static synchronized methods. The wrapper of a
- *       static method registers a new lock for the class on every call, so the later entries do
- *       not show that the failing call released its lock; only the equal numbers of acquisitions
- *       and releases show it.
  * </ul>
  *
  * <p>In the instance rows all calls use the lock of one object, and a lock that stays held cannot

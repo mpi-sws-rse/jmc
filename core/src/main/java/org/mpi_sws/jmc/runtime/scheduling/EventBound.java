@@ -69,15 +69,28 @@ final class EventBound {
      *     halts main again.
      */
     synchronized void count(JmcRuntimeEvent event) {
-        boolean end =
-                event.getType() == JmcRuntimeEvent.Type.FINISH_EVENT
-                        || event.getType() == JmcRuntimeEvent.Type.HALT_EVENT;
+        // An event of no task is counted under 0, which is no task's id.
+        count(event.getTaskId() == null ? 0 : Math.toIntExact(event.getTaskId()), event.getType());
+    }
+
+    /**
+     * Counts a step of a task that is no event, as if it was one. A loop of such steps has no end
+     * otherwise.
+     *
+     * @param task the id of the task
+     * @return whether the bound is passed; the task then has to yield, which ends the execution
+     * @throws Exit as {@link #count(JmcRuntimeEvent)}
+     */
+    synchronized boolean countStep(long task) {
+        count(Math.toIntExact(task), null);
+        return passed();
+    }
+
+    private void count(int task, JmcRuntimeEvent.Type type) {
         if (max <= 0) {
-            exitMain(event, end);
+            exitMain(task, type);
             return;
         }
-        // An event of no task is counted under 0, which is no task's id.
-        int task = event.getTaskId() == null ? 0 : Math.toIntExact(event.getTaskId());
         if (task >= eventsOfTask.length) {
             int length = Math.max(task + 1, 2 * eventsOfTask.length);
             eventsOfTask = Arrays.copyOf(eventsOfTask, length);
@@ -89,15 +102,19 @@ final class EventBound {
         if (eventsOfTask[task] <= 3) {
             threadOfTask[task] = Thread.currentThread();
         }
-        if (++events > max && !end && message == null) {
+        if (++events > max && !isEnd(type) && message == null) {
             message = describe();
         }
-        exitMain(event, end);
+        exitMain(task, type);
+    }
+
+    private static boolean isEnd(JmcRuntimeEvent.Type type) {
+        return type == JmcRuntimeEvent.Type.FINISH_EVENT || type == JmcRuntimeEvent.Type.HALT_EVENT;
     }
 
     /** Ends main at its next event, except its end, if the execution was ended already. */
-    private void exitMain(JmcRuntimeEvent event, boolean end) {
-        if (ended && !end && Long.valueOf(1L).equals(event.getTaskId())) {
+    private void exitMain(int task, JmcRuntimeEvent.Type type) {
+        if (ended && !isEnd(type) && task == 1) {
             throw new Exit(message);
         }
     }

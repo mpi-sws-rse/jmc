@@ -45,7 +45,8 @@ public class TrackLocks implements Tracker {
 
     /**
      * For each held lock, the task that holds it. Unlike {@link #activeTasks}, it knows every lock of
-     * a task that holds several. Read only by the owner query.
+     * a task that holds several. Read only by the owner query and at
+     * a deadlock.
      */
     private final Map<Object, Long> owners;
 

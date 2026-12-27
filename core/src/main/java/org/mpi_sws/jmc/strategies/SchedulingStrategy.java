@@ -79,6 +79,17 @@ public interface SchedulingStrategy {
     void teardown(JmcModelCheckerReport report);
 
     /**
+     * Asked when the strategy has no next task although main has not ended and every task that has
+     * not ended waits: the program is in a deadlock. The strategy looks again whether that is so.
+     *
+     * @return {@code true} to end this execution: all tasks are stopped, main last, and the
+     *     check goes on with the next execution; {@code false}, the default, to leave the tasks as they are
+     */
+    default boolean endsExecutionAtDeadlock() {
+        return false;
+    }
+
+    /**
      * Whether the strategy stopped the current execution because of a deadlock. What the program
      * does after that, for example in a {@code finally} block, is not part of the execution, and
      * the strategy gets no event of it.
