@@ -96,6 +96,15 @@ public final class JmcRefusal {
     }
 
     /**
+     * Whether a check or a replay is running.
+     *
+     * @return {@code true} between {@link #begin} and {@link #end}
+     */
+    public static boolean inACheck() {
+        return run != null;
+    }
+
+    /**
      * Refuses a call. Nothing is recorded for a task that was told to stop, as in {@link #recorded}.
      *
      * @param name the name of what is not supported

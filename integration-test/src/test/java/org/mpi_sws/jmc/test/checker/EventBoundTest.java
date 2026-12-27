@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mpi_sws.jmc.annotations.JmcIgnoreInstrumentation;
 import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
 import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
 import org.mpi_sws.jmc.checker.JmcModelChecker;
@@ -156,6 +157,25 @@ public class EventBoundTest {
         assertIncomplete("(task 1)", strategy, EventBoundTest::catchesItsHaltAndStarts);
     }
 
+    /** Interrupts the calling thread; not instrumented, so that JMC does not see the call. */
+    @JmcIgnoreInstrumentation
+    static final class CallingThread {
+
+        private CallingThread() {}
+
+        /** Sets the interrupt flag of the calling thread. */
+        static void interruptItself() {
+            Thread.currentThread().interrupt();
+        }
+
+        /** Fails if the interrupt flag of the calling thread is not set; leaves it as it is. */
+        static void requireInterrupted() {
+            if (!Thread.currentThread().isInterrupted()) {
+                throw new AssertionError("the thread is not interrupted");
+            }
+        }
+    }
+
     /** An interrupted thread runs no scheduling step, except one that ends the execution. */
     @Test
     void interruptedThreadThatPassesTheBound() {
@@ -175,7 +195,8 @@ public class EventBoundTest {
                                                             .taskId(2L)
                                                             .build());
                                         }
-                                        Thread.currentThread().interrupt();
+                                        CallingThread.interruptItself();
+                                        CallingThread.requireInterrupted();
                                         x.get();
                                     });
                     t.start();
