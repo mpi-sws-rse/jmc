@@ -143,6 +143,23 @@ public abstract class TrackActiveTasksStrategy implements SchedulingStrategy {
     }
 
     /**
+     * Asked when no task is active.
+     *
+     * @return the name of a wait that Java has not, or {@code null}: the program is in a deadlock
+     */
+    protected String waitThatJavaHasNot() {
+        synchronized (tasksLock) {
+            for (Tracker tracker : trackers) {
+                String wait = tracker.waitThatJavaHasNot();
+                if (wait != null) {
+                    return wait;
+                }
+            }
+            return null;
+        }
+    }
+
+    /**
      * Returns whether the given thread is active.
      *
      * @param threadId the thread ID
