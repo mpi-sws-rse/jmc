@@ -110,6 +110,8 @@ final class JmcArrayCalls {
      * Whether a call can give the elements of an array of the program to code that reports no accesses.
      *
      * @param hierarchy knows which classes are of a library, or {@code null}
+     * @param replaced whether {@link #replace} was asked for the call: it has then reported the reads of
+     *     the constructors of a string. Not so for a method reference and in a class that is left as it is
      * @param freshLast whether the last argument is an array that the instructions just before the call
      *     have made, as for a method with a variable number of arguments; no other code has it
      */
@@ -118,16 +120,24 @@ final class JmcArrayCalls {
             String owner,
             String name,
             String descriptor,
+            boolean replaced,
             boolean freshLast) {
         if (owner.startsWith("[") || owner.startsWith("org/mpi_sws/jmc/")) {
             return false;
         }
-        if (owner.equals("java/lang/String")
+        if (replaced
+                && owner.equals("java/lang/String")
                 && (descriptor.equals("([C)V") || descriptor.equals("([B)V"))) {
-            // replace(..) has reported the reads
             return false;
         }
-        boolean takesArray = isUserOfObjects(owner, name);
+        if (owner.equals("kotlin/enums/EnumEntriesKt")) {
+            // gets the array of the constants of an enum, which nothing changes
+            return false;
+        }
+        boolean takesArray =
+                isUserOfObjects(owner, name)
+                        || !replaced && owner.equals("java/lang/System") && name.equals("arraycopy")
+                        || !freshLast && isScalaWrapper(owner, name);
         Type[] arguments = Type.getArgumentTypes(descriptor);
         for (int i = 0; i < arguments.length; i++) {
             takesArray |=
@@ -139,6 +149,23 @@ final class JmcArrayCalls {
                         ? owner.startsWith("java/")
                         // A method that no class file shows, such as those of a VarHandle, is unknown too.
                         : !hierarchy.isRewritten(owner, name, descriptor));
+    }
+
+    /** Whether Scala's library puts an array of a type that the compiler does not know into a collection. */
+    private static boolean isScalaWrapper(String owner, String name) {
+        return switch (owner) {
+            case "scala/Predef$" -> name.equals("genericArrayOps") || name.equals("genericWrapArray");
+            case "scala/runtime/ScalaRunTime$", "scala/LowPriorityImplicits" ->
+                    name.equals("genericWrapArray");
+            default -> false;
+        };
+    }
+
+    /** Whether a call gives a new array of the constants of an enum. */
+    static boolean isValues(int opcode, String owner, String name, String descriptor) {
+        return opcode == Opcodes.INVOKESTATIC
+                && name.equals("values")
+                && descriptor.equals("()[L" + owner + ";");
     }
 
     /** Whether the method uses the elements of an array that it gets as an object, or in another array. */

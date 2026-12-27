@@ -44,7 +44,10 @@ public final class JmcArrays {
                 "false".equalsIgnoreCase(System.getProperty("jmc.agent.arrayElements"));
         tracked = Boolean.getBoolean("jmc.agent.readValues") || needed && !switchedOff;
         if (needed) {
-            KEPT.forEach(JmcRuntime::noteIncomplete);
+            KEPT.forEach(
+                    note ->
+                            JmcRuntime.noteIncomplete(
+                                    note + ", called outside a check or in a static initializer"));
             if ("sync_points_only".equalsIgnoreCase(System.getProperty("jmc.agent.instrumentationLevel"))) {
                 JmcRuntime.noteIncomplete(
                         "fields and array elements not tracked with instrumentationLevel=sync_points_only");

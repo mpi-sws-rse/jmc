@@ -192,7 +192,10 @@ public final class JmcArrayMethods {
         }
     }
 
-    /** Reports a write of the elements that sorting has changed, as only these are written in Java too. */
+    /**
+     * Reports a write of the elements that sorting has changed. Java can also write an element again that
+     * stays the same; a write of another thread that is lost by this is not shown.
+     */
     private static void writeChanged(Object array, Object before, Object sorted, int from, int to) {
         if (sorted == array) {
             return;

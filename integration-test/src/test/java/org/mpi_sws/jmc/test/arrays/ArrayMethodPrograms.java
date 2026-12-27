@@ -85,6 +85,18 @@ class ArrayMethodPrograms {
             case "deep" -> Arrays.deepToString(new String[][] {words});
             case "enum" -> Register.ONE.increment();
             case "handle" -> setByHandle();
+            case "string reference" -> {
+                java.util.function.Function<char[], String> f = String::new;
+            }
+            case "copy reference" -> {
+                Copy c = System::arraycopy;
+            }
+            case "enum copy" -> Register.ONE.copy();
+            case "enum text" -> Register.ONE.text();
+            case "enum reference" -> Register.ONE.reference();
+            case "enum alias" -> Register.ONE.alias();
+            case "enum choice" -> Register.ONE.choice();
+            case "enum initializer" -> Kept.X.name();
             case "choice" -> Arrays.asList(bytes[0] == 1 ? words : new String[] {"c"});
             default -> throw new IllegalArgumentException(how);
         }
@@ -104,8 +116,66 @@ class ArrayMethodPrograms {
         join(other);
     }
 
+    interface Copy {
+        void copy(Object from, int i, Object to, int j, int n);
+    }
+
+    /** The library gets the array in the initializer. */
+    enum Kept {
+        X;
+
+        static final Integer[] CELL = {0};
+        static final List<Integer> LIST = Arrays.asList(CELL);
+    }
+
+    enum Colour {
+        RED,
+        GREEN
+    }
+
     enum Register {
         ONE;
+
+        void copy() {
+            System.arraycopy(new int[1], 0, cell, 0, 1);
+        }
+
+        String text() {
+            char[] text = {'a'};
+            return new String(text);
+        }
+
+        Object reference() {
+            java.util.function.Function<String[], List<String>> f = Arrays::asList;
+            return f;
+        }
+
+        void alias() {
+            int[] a;
+            if ((a = cell) != null) {
+                a[0] = 1;
+            }
+        }
+
+        List<String> choice() {
+            String[] words = {"a", "b"};
+            return Arrays.asList(words.length == 2 ? words : new String[] {"x"});
+        }
+
+        /** Uses only arrays that nobody changes, or that it has made. */
+        int harmless(Colour colour) {
+            int sum = Arrays.asList(Colour.values()).size();
+            for (Colour c : Colour.values()) {
+                sum += c.ordinal();
+            }
+            for (String s : List.of("a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k")) {
+                sum += s.length();
+            }
+            return switch (colour) {
+                case RED -> sum;
+                case GREEN -> sum + 1;
+            };
+        }
 
         private final int[] cell = {0};
 
@@ -192,6 +262,8 @@ class ArrayMethodPrograms {
         List.of("a", "b").toArray(new String[0]);
         Arrays.asList((Object[]) new String[] {"a"});
         Register.named("ONE");
+        Register.ONE.harmless(Colour.GREEN);
+        Arrays.asList(Colour.values());
         new String(new byte[2]);
         char[] text = {'a'};
         new String(text);

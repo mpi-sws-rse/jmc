@@ -126,6 +126,13 @@ class ArrayElementsByDefaultTest {
         "reference, java.util.Arrays.asList", "choice, java.util.Arrays.asList",
         "assigned, java.util.Arrays.asList", "deep, java.util.Arrays.deepToString",
         "handle, java.lang.invoke.VarHandle.setVolatile",
+        "string reference, java.lang.String", "copy reference, java.lang.System.arraycopy",
+        "enum copy, org.mpi_sws.jmc.test.arrays.ArrayMethodPrograms$Register.copy",
+        "enum text, org.mpi_sws.jmc.test.arrays.ArrayMethodPrograms$Register.text",
+        "enum reference, org.mpi_sws.jmc.test.arrays.ArrayMethodPrograms$Register.reference",
+        "enum alias, org.mpi_sws.jmc.test.arrays.ArrayMethodPrograms$Register.alias",
+        "enum choice, org.mpi_sws.jmc.test.arrays.ArrayMethodPrograms$Register.choice",
+        "enum initializer, org.mpi_sws.jmc.test.arrays.ArrayMethodPrograms$Kept.<clinit>",
         "enum, org.mpi_sws.jmc.test.arrays.ArrayMethodPrograms$Register.increment"
     })
     void anUnknownMethodMakesTheCheckIncomplete(String how, String method) throws Exception {
@@ -140,11 +147,11 @@ class ArrayElementsByDefaultTest {
     @Test
     @Order(Integer.MAX_VALUE)
     void aLibraryKeepsAnArrayOfAStaticInitializer() throws Exception {
-        for (int i = 0; i < 2; i++) {
-            assertEquals(
-                    "array elements not tracked in java.util.Arrays.asList",
-                    check("trust", "FIFO", ArrayMethodPrograms::view).getIncomplete());
-        }
+        String note = "array elements not tracked in java.util.Arrays.asList";
+        assertEquals(note, check("trust", "FIFO", ArrayMethodPrograms::view).getIncomplete());
+        assertEquals(
+                note + ", called outside a check or in a static initializer",
+                check("trust", "FIFO", ArrayMethodPrograms::view).getIncomplete());
     }
 
     /** No failure that Java does not have. */

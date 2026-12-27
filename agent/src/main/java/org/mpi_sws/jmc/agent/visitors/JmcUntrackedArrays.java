@@ -3,11 +3,13 @@ package org.mpi_sws.jmc.agent.visitors;
 import org.mpi_sws.jmc.agent.InstrumentationLevel;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassWriter;
+import org.objectweb.asm.Handle;
 import org.objectweb.asm.Opcodes;
-import org.objectweb.asm.Type;
 import org.objectweb.asm.tree.AbstractInsnNode;
 import org.objectweb.asm.tree.ClassNode;
+import org.objectweb.asm.tree.FieldInsnNode;
 import org.objectweb.asm.tree.InsnList;
+import org.objectweb.asm.tree.InvokeDynamicInsnNode;
 import org.objectweb.asm.tree.LdcInsnNode;
 import org.objectweb.asm.tree.MethodInsnNode;
 import org.objectweb.asm.tree.MethodNode;
@@ -17,10 +19,13 @@ import org.objectweb.asm.tree.analysis.Frame;
 import org.objectweb.asm.tree.analysis.SourceInterpreter;
 import org.objectweb.asm.tree.analysis.SourceValue;
 
+import java.util.function.Predicate;
+
 /**
  * Lets the methods of a class that the agent otherwise leaves as it is tell the runtime that they use
- * elements of arrays, which are no events there. Not in the static initializer, and not for an array that
- * {@code values()} of an enum has made or that is being filled where it is made.
+ * elements of arrays, which are no events there. Not for an array that {@code values()} of an enum has
+ * made or that is being filled where it is made, and not for the table of a switch over an enum. In the
+ * static initializer only the calls count that give an array to a library, which can keep it.
  */
 final class JmcUntrackedArrays {
 
@@ -34,9 +39,15 @@ final class JmcUntrackedArrays {
 
         @Override
         public SourceValue copyOperation(AbstractInsnNode instruction, SourceValue value) {
-            return instruction.getOpcode() == Opcodes.DUP
-                    ? super.copyOperation(instruction, value)
-                    : value;
+            boolean keep =
+                    switch (instruction.getOpcode()) {
+                        // The copy of a new array fills it; any other copy is the same array.
+                        case Opcodes.DUP -> !isNew(value);
+                        // From a local variable only what values() has made keeps its origin.
+                        case Opcodes.ASTORE, Opcodes.ALOAD -> isValues(value) || isSwitchTable(value);
+                        default -> false;
+                    };
+            return keep ? value : super.copyOperation(instruction, value);
         }
 
         @Override
@@ -65,7 +76,6 @@ final class JmcUntrackedArrays {
         boolean noted = false;
         for (MethodNode method : node.methods) {
             if (method.instructions.size() == 0
-                    || method.name.equals("<clinit>")
                     || method.name.equals("$values")
                     || method.name.equals("values") && method.desc.startsWith("()")) {
                 continue;
@@ -90,7 +100,7 @@ final class JmcUntrackedArrays {
         AbstractInsnNode[] instructions = method.instructions.toArray();
         boolean noted = false;
         for (int i = 0; i < instructions.length; i++) {
-            if (frames[i] != null && isUntracked(owner, instructions[i], frames[i], hierarchy)) {
+            if (frames[i] != null && isUntracked(method, instructions[i], frames[i], hierarchy)) {
                 InsnList note = new InsnList();
                 note.add(new LdcInsnNode(owner.replace('/', '.') + "." + method.name));
                 note.add(
@@ -108,7 +118,7 @@ final class JmcUntrackedArrays {
     }
 
     private static boolean isUntracked(
-            String owner,
+            MethodNode method,
             AbstractInsnNode instruction,
             Frame<SourceValue> frame,
             ClassHierarchy hierarchy) {
@@ -116,13 +126,30 @@ final class JmcUntrackedArrays {
         boolean load = opcode >= Opcodes.IALOAD && opcode <= Opcodes.SALOAD;
         boolean store = opcode >= Opcodes.IASTORE && opcode <= Opcodes.SASTORE;
         if (load || store) {
+            // ASM keeps a long or double as one value of the stack.
             SourceValue array = frame.getStack(frame.getStackSize() - (load ? 2 : 3));
-            return array.insns.isEmpty()
-                    || !array.insns.stream()
-                            .allMatch(
-                                    source ->
-                                            store && source.getOpcode() == Opcodes.DUP
-                                                    || isValues(owner, source));
+            boolean filled = store && all(array, source -> source.getOpcode() == Opcodes.DUP);
+            return !filled
+                    && !isValues(array)
+                    && !isSwitchTable(array)
+                    && !method.name.equals("<clinit>");
+        }
+        if (instruction instanceof InvokeDynamicInsnNode dynamic) {
+            for (Object argument : dynamic.bsmArgs) {
+                if (argument instanceof Handle handle
+                        && handle.getTag() >= Opcodes.H_INVOKEVIRTUAL
+                        && (handle.getOwner().startsWith("[")
+                                || JmcArrayCalls.isUnknown(
+                                        hierarchy,
+                                        handle.getOwner(),
+                                        handle.getName(),
+                                        handle.getDesc(),
+                                        false,
+                                        false))) {
+                    return true;
+                }
+            }
+            return false;
         }
         if (!(instruction instanceof MethodInsnNode call)) {
             return false;
@@ -135,17 +162,46 @@ final class JmcUntrackedArrays {
             before = before.getPrevious();
         }
         int last = before == null ? -1 : before.getOpcode();
+        SourceValue argument =
+                frame.getStackSize() == 0 ? null : frame.getStack(frame.getStackSize() - 1);
+        // Not if it is stored too: f(field = new int[1]).
         boolean fresh =
-                last == Opcodes.ANEWARRAY
-                        || last == Opcodes.NEWARRAY
-                        || last >= Opcodes.IASTORE && last <= Opcodes.SASTORE;
-        return JmcArrayCalls.isUnknown(hierarchy, call.owner, call.name, call.desc, fresh);
+                argument != null
+                        && last != Opcodes.ASTORE
+                        && last != Opcodes.PUTSTATIC
+                        && (isNew(argument) || isValues(argument) && last == Opcodes.INVOKESTATIC);
+        return JmcArrayCalls.isUnknown(hierarchy, call.owner, call.name, call.desc, false, fresh);
     }
 
-    private static boolean isValues(String owner, AbstractInsnNode source) {
-        return source instanceof MethodInsnNode call
-                && call.owner.equals(owner)
-                && call.name.equals("values")
-                && call.desc.equals("()[" + Type.getObjectType(owner).getDescriptor());
+    private static boolean all(SourceValue value, Predicate<AbstractInsnNode> condition) {
+        return !value.insns.isEmpty() && value.insns.stream().allMatch(condition);
+    }
+
+    private static boolean isNew(SourceValue value) {
+        return all(
+                value,
+                source ->
+                        source.getOpcode() == Opcodes.NEWARRAY
+                                || source.getOpcode() == Opcodes.ANEWARRAY);
+    }
+
+    /** The compiler's table for a switch over an enum, which only its initializer writes. */
+    private static boolean isSwitchTable(SourceValue value) {
+        return all(
+                value,
+                source ->
+                        source instanceof FieldInsnNode field
+                                && field.getOpcode() == Opcodes.GETSTATIC
+                                && (field.name.startsWith("$SwitchMap$")
+                                        || field.name.startsWith("$EnumSwitchMapping$")));
+    }
+
+    private static boolean isValues(SourceValue value) {
+        return all(
+                value,
+                source ->
+                        source instanceof MethodInsnNode call
+                                && JmcArrayCalls.isValues(
+                                        call.getOpcode(), call.owner, call.name, call.desc));
     }
 }

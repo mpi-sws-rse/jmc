@@ -429,10 +429,10 @@ public class JmcReadWriteVisitor {
                 fresh = false;
                 return;
             }
-            if (JmcArrayCalls.isUnknown(hierarchy, owner, name, descriptor, fresh)) {
+            if (JmcArrayCalls.isUnknown(hierarchy, owner, name, descriptor, arrays, fresh)) {
                 noteUnknown(owner, name);
             }
-            fresh = false;
+            fresh = JmcArrayCalls.isValues(opcode, owner, name, descriptor);
             super.visitMethodInsn(opcode, owner, name, descriptor, isInterface);
         }
 
@@ -456,6 +456,7 @@ public class JmcReadWriteVisitor {
                                         handle.getOwner(),
                                         handle.getName(),
                                         handle.getDesc(),
+                                        false,
                                         false))) {
                     noteUnknown(handle.getOwner(), handle.getName());
                 }
