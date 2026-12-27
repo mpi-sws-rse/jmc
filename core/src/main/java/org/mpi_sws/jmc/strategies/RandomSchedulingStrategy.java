@@ -6,7 +6,10 @@ import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
 import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 import org.mpi_sws.jmc.runtime.HaltExecutionException;
 import org.mpi_sws.jmc.runtime.HaltTaskException;
+import org.mpi_sws.jmc.runtime.JmcRefusal;
+import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
+import org.mpi_sws.jmc.runtime.JmcRefusal;
 import org.mpi_sws.jmc.runtime.JmcUnsupportedEventException;
 import org.mpi_sws.jmc.runtime.scheduling.PrimitiveValue;
 import org.mpi_sws.jmc.runtime.scheduling.SchedulingChoice;
@@ -50,6 +53,14 @@ public class RandomSchedulingStrategy extends TrackActiveTasksStrategy
     /** The schedule (seed plus ordered choices) recorded for the current iteration. */
     protected RandomSchedulingTrace curTrace;
 
+    /** The report of the running check, and the number of its executions that ended in a deadlock. */
+    private JmcModelCheckerReport report;
+
+    private int deadlocks;
+
+    /** The running iteration. */
+    private int iteration;
+
     /**
      * Constructs a new RandomSchedulingStrategy object.
      *
@@ -78,6 +89,11 @@ public class RandomSchedulingStrategy extends TrackActiveTasksStrategy
     public void initIteration(int iteration, JmcModelCheckerReport report)
             throws HaltExecutionException {
         super.initIteration(iteration, report);
+        if (this.report != report) {
+            this.report = report;
+            deadlocks = 0;
+        }
+        this.iteration = iteration;
         report.setReplaySeed(random.getSeed());
         LOGGER.debug("Seed for iteration {} is {}", iteration, random.getSeed());
         randomValueMap.clear();
@@ -105,6 +121,38 @@ public class RandomSchedulingStrategy extends TrackActiveTasksStrategy
             taskToSchedule = (Long) activeThreads.toArray()[index];
         }
         return makeSchedulingChoice(taskToSchedule);
+    }
+
+    /**
+     * Ends the execution. It is counted as a blocked one, and the log names the deadlock. Not for
+     * the strategies for message passing, which count their blocked executions themselves. If the
+     * program would go on in Java, the whole check ends with "not supported", or with the failure of
+     * a task that came before.
+     */
+    @Override
+    public boolean endsExecutionAtDeadlock() {
+        if (this instanceof MpAwareStrategy || !getActiveTasks().isEmpty()) {
+            return false;
+        }
+        String unsupported = waitThatJavaHasNot();
+        if (unsupported == null) {
+            unsupported = JmcRuntime.missingWakeUp();
+        }
+        if (unsupported != null) {
+            // A refusal would be reported in place of a failure that came before it.
+            if (!JmcRuntime.hasTaskFailure()) {
+                JmcRefusal.record(unsupported);
+            }
+            return true;
+        }
+        deadlocks++;
+        report.setBlockedIterations(deadlocks);
+        LOGGER.warn(
+                "Deadlock in iteration {}: every task that has not finished waits for a lock, for a"
+                        + " notification or at a join. The execution ends as blocked; {} so far.",
+                iteration,
+                deadlocks);
+        return true;
     }
 
     /**
@@ -159,7 +207,8 @@ public class RandomSchedulingStrategy extends TrackActiveTasksStrategy
                 || type == JmcRuntimeEvent.Type.MP_RECV_REQUEST_EVENT
                 || type == JmcRuntimeEvent.Type.ND_EVENT;
         if (messagePassing && !(this instanceof MpAwareStrategy)) {
-            throw new JmcUnsupportedEventException(type, getClass().getSimpleName());
+            throw JmcRefusal.recorded(
+                    new JmcUnsupportedEventException(type, getClass().getSimpleName()));
         }
         if (event.getType() == JmcRuntimeEvent.Type.REACTIVE_EVENT_RANDOM_VALUE) {
             Long taskId = event.getTaskId();

@@ -2,7 +2,6 @@ package org.mpi_sws.jmc.api.util.concurrent;
 
 import org.mpi_sws.jmc.runtime.CheckLimits;
 import org.mpi_sws.jmc.runtime.Generation;
-import org.mpi_sws.jmc.runtime.JmcRuntime;
 
 import java.util.Map;
 import java.util.Random;
@@ -45,7 +44,7 @@ public final class JmcThreadLocalRandom extends Random {
     }
 
     /** The generators of the tasks of one execution. */
-    private record Execution(long generation, Map<Long, State> states) {}
+    private record Execution(long generation, Map<JmcTaskName, State> states) {}
 
     private static final JmcThreadLocalRandom INSTANCE = new JmcThreadLocalRandom();
 
@@ -70,8 +69,8 @@ public final class JmcThreadLocalRandom extends Random {
 
     /** The generator of the calling task. Ends a thread left over from an earlier execution. */
     private static State state() {
-        long task = JmcRuntime.currentTask();
-        Map<Long, State> states;
+        JmcTaskName task = JmcTaskName.ofCaller();
+        Map<JmcTaskName, State> states;
         synchronized (JmcThreadLocalRandom.class) {
             long generation = Generation.current();
             if (execution.generation() != generation) {
@@ -80,7 +79,13 @@ public final class JmcThreadLocalRandom extends Random {
             states = execution.states();
         }
         CheckLimits.note(LIMIT);
-        return states.computeIfAbsent(task, t -> new State(mix(t)));
+        return states.computeIfAbsent(task, t -> new State(mix(number(t))));
+    }
+
+    /** Small for the tasks that main makes; for the tasks of others, spread over all numbers. */
+    private static long number(JmcTaskName task) {
+        int ofMain = task.numberIfOfMain();
+        return ofMain > 0 ? ofMain : 31 * mix(number(task.maker())) + task.number();
     }
 
     /** All other draws are made of this one, except {@link #nextGaussian}, which keeps a number. */

@@ -1,6 +1,7 @@
 package org.mpi_sws.jmc.api.util.concurrent;
 
 import org.mpi_sws.jmc.runtime.CheckLimits;
+import org.mpi_sws.jmc.runtime.Generation;
 import org.mpi_sws.jmc.runtime.JmcRefusal;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.strategies.jmt.JmtStrategy;
@@ -15,6 +16,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
+import java.util.function.ToIntFunction;
 
 /**
  * Replacement of {@link ReentrantReadWriteLock} whose lock operations are visible to the strategy.
@@ -26,9 +28,11 @@ import java.util.concurrent.locks.ReentrantReadWriteLock;
  * the reader's slot in common. A writer that waits for a reader to leave has locked all entries, so
  * no other reader comes in before it, as in the JDK.
  *
- * <p>The first {@value #FIXED} tasks of an execution have their slots from the start. A later task
- * gets its slot when it first locks for reading, while it holds the gate, so that no writer misses
- * the slot. The first read locks of such tasks are ordered with each other: a strategy may explore
+ * <p>Main and the first {@value #OF_MAIN} threads that main makes have their slots from the start.
+ * Another task gets its slot when it first locks for reading, while it holds the gate, so that no
+ * writer misses the slot. A task is known by its {@link JmcTaskName}, so it has the same slot in every
+ * execution. Its number would not do: a strategy that repeats a part of an execution would meet the
+ * locks of another task. The first read locks of such tasks are ordered with each other: a strategy may explore
  * several executions that differ only in this order, but it misses none. The strategy {@code jmt}
  * would take the order as a synchronization of the readers and miss weak outcomes, so there it ends
  * the check with an error.
@@ -46,8 +50,8 @@ import java.util.concurrent.locks.ReentrantReadWriteLock;
  */
 public class JmcReentrantReadWriteLock extends ReentrantReadWriteLock {
 
-    /** The number of tasks whose slots exist from the start. */
-    static final int FIXED = 8;
+    /** The number of threads made by main whose slots exist from the start. */
+    static final int OF_MAIN = 7;
 
     /** What a check with a subclass of the lock does not cover; other such calls are refused. */
     static final String QUEUE_LIMIT =
@@ -65,6 +69,9 @@ public class JmcReentrantReadWriteLock extends ReentrantReadWriteLock {
 
     /** What one thread holds. Only that thread uses it. */
     private static final class Hold {
+        /** The execution in which the thread locked. */
+        private final long generation = Generation.current();
+
         /** The thread's slot, or null as long as it has none. */
         private Slot slot;
 
@@ -81,6 +88,10 @@ public class JmcReentrantReadWriteLock extends ReentrantReadWriteLock {
     /** All slots. Changed and iterated only by the holder of the gate, except for the fixed part. */
     private final transient List<Slot> slots = new ArrayList<>();
 
+    /** The slots that are not there from the start. A task looks up only its own. */
+    private final transient Map<JmcTaskName, Slot> late = new ConcurrentHashMap<>();
+
+    /** Of the threads that hold the lock or are at one of its operations. */
     private final transient Map<Thread, Hold> holds = new ConcurrentHashMap<>();
 
     private final transient ReadLock reader;
@@ -101,30 +112,54 @@ public class JmcReentrantReadWriteLock extends ReentrantReadWriteLock {
         if (getClass() != JmcReentrantReadWriteLock.class) {
             CheckLimits.note(QUEUE_LIMIT);
         }
-        for (int i = 0; i < FIXED; i++) {
+        for (int i = 0; i <= OF_MAIN; i++) {
             slots.add(new Slot());
         }
         reader = new ReadLock(this);
         writer = new WriteLock(this);
     }
 
+    /**
+     * The hold of the calling thread. The worker of a pool runs several tasks, so a thread that holds
+     * nothing takes the slot of the task that it runs now.
+     */
     private Hold hold() {
-        return holds.computeIfAbsent(
-                Thread.currentThread(),
-                thread -> {
-                    Hold hold = new Hold();
-                    long task = JmcRuntime.currentTask();
-                    if (task >= 1 && task <= FIXED) {
-                        hold.slot = slots.get((int) task - 1);
-                    }
-                    return hold;
-                });
+        Hold hold = current();
+        if (hold == null) {
+            hold = new Hold();
+            JmcTaskName task = JmcTaskName.ofCaller();
+            int number = task.numberIfOfMain();
+            boolean fixed = number >= 1 && number <= OF_MAIN + 1;
+            hold.slot = fixed ? slots.get(number - 1) : late.get(task);
+            holds.put(Thread.currentThread(), hold);
+        }
+        return hold;
+    }
+
+    /** The hold of the calling thread, or null; one of an earlier execution does not count. */
+    private Hold current() {
+        Hold hold = holds.get(Thread.currentThread());
+        return hold == null || hold.generation != Generation.current() ? null : hold;
+    }
+
+    /** Drops the hold of the calling thread if it holds nothing. */
+    private void forget(Hold hold) {
+        if (hold.reads == 0 && hold.writes == 0) {
+            holds.remove(Thread.currentThread());
+        }
+    }
+
+    private int held(ToIntFunction<Hold> count) {
+        JmcRuntime.currentTask(); // ends a thread left over from an earlier execution
+        Hold hold = current();
+        return hold == null ? 0 : count.applyAsInt(hold);
     }
 
     /** Gives the calling thread a slot. The caller holds the gate. */
     private void addSlot(Hold hold) {
         hold.slot = new Slot();
         slots.add(hold.slot);
+        late.put(JmcTaskName.ofCaller(), hold.slot);
     }
 
     // The two lock methods have no finally blocks: an exception of a strategy ends the task or the
@@ -149,7 +184,9 @@ public class JmcReentrantReadWriteLock extends ReentrantReadWriteLock {
             } else {
                 if (JmcRuntime.strategy() instanceof JmtStrategy) {
                     throw unsupported(
-                            "ReadLock.lock by a task after the first " + FIXED + " under jmt");
+                            "ReadLock.lock under jmt by a thread that is not among the first "
+                                    + OF_MAIN
+                                    + " that main makes");
                 }
                 // While the gate is held, no writer can want the new slot.
                 gate.lock();
@@ -168,10 +205,12 @@ public class JmcReentrantReadWriteLock extends ReentrantReadWriteLock {
             return;
         }
         if (hold.reads == 0) {
+            forget(hold);
             throw new IllegalMonitorStateException(
                     "attempt to unlock read lock, not locked by current thread");
         }
         if (--hold.reads == 0 && hold.writes == 0) {
+            forget(hold);
             hold.slot.stay.unlock();
         }
     }
@@ -203,9 +242,11 @@ public class JmcReentrantReadWriteLock extends ReentrantReadWriteLock {
             return;
         }
         if (hold.writes == 0) {
+            forget(hold);
             throw new IllegalMonitorStateException();
         }
         if (--hold.writes == 0) {
+            forget(hold);
             for (Slot slot : slots) {
                 if (slot != hold.slot || hold.reads == 0) {
                     slot.stay.unlock();
@@ -235,17 +276,17 @@ public class JmcReentrantReadWriteLock extends ReentrantReadWriteLock {
 
     @Override
     public int getReadHoldCount() {
-        return hold().reads;
+        return held(hold -> hold.reads);
     }
 
     @Override
     public int getWriteHoldCount() {
-        return hold().writes;
+        return held(hold -> hold.writes);
     }
 
     @Override
     public boolean isWriteLockedByCurrentThread() {
-        return hold().writes > 0;
+        return getWriteHoldCount() > 0;
     }
 
     @Override

@@ -18,6 +18,7 @@ package org.mpi_sws.jmc.runtime;
 public class JmcUnsupportedEventException extends RuntimeException {
 
     private final JmcRuntimeEvent.Type type;
+    private final String by;
 
     /**
      * Creates the exception.
@@ -28,6 +29,12 @@ public class JmcUnsupportedEventException extends RuntimeException {
     public JmcUnsupportedEventException(JmcRuntimeEvent.Type type, String by) {
         super(type + " is not supported by " + by);
         this.type = type;
+        this.by = by;
+    }
+
+    /** Who declined the event. */
+    String by() {
+        return by;
     }
 
     /**

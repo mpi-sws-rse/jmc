@@ -1,7 +1,8 @@
 package org.mpi_sws.jmc.api;
 
 import org.mpi_sws.jmc.api.util.concurrent.JmcReentrantLock;
-import org.mpi_sws.jmc.runtime.HaltCheckerException;
+import org.mpi_sws.jmc.runtime.HaltExecutionException;
+import org.mpi_sws.jmc.runtime.HaltTaskException;
 import org.mpi_sws.jmc.runtime.JmcRefusal;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
@@ -37,21 +38,18 @@ public class JmcObject {
     /**
      * Replacement for {@code o.wait(timeout)}.
      *
-     * <p>Looks up the {@link JmcReentrantLock} backing the monitor object (throwing a checker error
-     * if {@code o} was not used in a {@code synchronized} block), reports a {@code WAIT_EVENT} and
+     * <p>Looks up the {@link JmcReentrantLock} backing the monitor object, reports a {@code WAIT_EVENT} and
      * yields — which lets {@code TrackWaitNotify} park this task and release its lock — then
      * re-acquires the lock and reports a {@code WAKEUP_EVENT}. The timeout is currently not modeled.
      *
      * @param o the monitor object to wait on
      * @param timeoutMillis the requested timeout in milliseconds (not modeled)
      * @throws InterruptedException if the wait or wakeup is interrupted
+     * @throws IllegalMonitorStateException if the task does not hold the monitor
      */
     public static void objectWait(Object o, long timeoutMillis) throws InterruptedException {
-        JmcReentrantLock lock = JmcRuntimeUtils.getSyncLock(o);
-        if (lock == null) {
-            throw HaltCheckerException.error(
-                    "Object not used in synchronized block: " + o.getClass() + "@" +handleHashCode(o));
-        }
+        JmcReentrantLock lock = heldMonitor(o);
+        boolean onThread = o instanceof Thread;
         o = lock.getInstance();
         JmcRuntimeEvent event =
                 new JmcRuntimeEvent.Builder()
@@ -59,19 +57,15 @@ public class JmcObject {
                         .taskId(JmcRuntime.currentTask())
                         .param("object", o)
                         .param("timeout", timeoutMillis)
+                        .param("onThread", onThread)
                         .build();
+        Object left = lock.leaveForWait();
         try {
-            JmcRuntime.updateEventAndYield(event);
-        } catch (RuntimeException e) {
-            if (JmcRefusal.refused() != null) {
-                // Not as an interrupt, which a program often ignores in a loop around the wait: it
-                // would go on for ever with the monitor.
-                throw e;
-            }
-            throw new InterruptedException("Wait interrupted: " + e.getMessage());
+            waitForTurn(event, "Wait");
+            lock.lock();
+        } finally {
+            lock.returnAfterWait(left);
         }
-
-        lock.lock();
 
         event =
                 new JmcRuntimeEvent.Builder()
@@ -79,28 +73,66 @@ public class JmcObject {
                         .taskId(JmcRuntime.currentTask())
                         .param("object", o)
                         .build();
+        waitForTurn(event, "Wakeup");
+    }
+
+    /** Reports an event of {@code Object.wait}, and waits for the next turn of the task. */
+    private static void waitForTurn(JmcRuntimeEvent event, String what) throws InterruptedException {
         try {
             JmcRuntime.updateEventAndYield(event);
-        } catch (Exception e) {
-            throw new InterruptedException("Wakeup interrupted: " + e.getMessage());
+        } catch (RuntimeException e) {
+            throwIfStopped(e);
+            throw new InterruptedException(what + " interrupted: " + e.getMessage());
         }
+    }
+
+    /**
+     * Throws what has ended a wait, unless it stands for an interrupt. If JMC stops the task or has
+     * refused the wait, an interrupt would be wrong: a program often ignores one in a loop around the
+     * wait and would go on for ever with the monitor.
+     */
+    private static void throwIfStopped(RuntimeException e) {
+        if (JmcRefusal.refused() != null
+                || JmcRuntime.isToldToStop()
+                || e instanceof HaltTaskException
+                || e instanceof HaltExecutionException halt && halt.isReexecutionNeeded()) {
+            throw e;
+        }
+    }
+
+    /**
+     * The lock behind a monitor that the calling task holds.
+     *
+     * @param o the object
+     * @return its lock
+     * @throws IllegalMonitorStateException if the task does not hold the monitor, as in Java
+     */
+    private static JmcReentrantLock heldMonitor(Object o) {
+        if (o == null) {
+            JmcRuntime.countStep();
+            throw new NullPointerException();
+        }
+        JmcReentrantLock lock = JmcRuntimeUtils.getSyncLock(o);
+        if (lock != null && (lock.isHeldByCaller() || lock.isTakenOver())) {
+            return lock;
+        }
+        JmcRuntime.countStep();
+        JmcRuntime.rethrowIfCutShort();
+        throw new IllegalMonitorStateException("current thread is not owner");
     }
 
     /**
      * Replacement for {@code o.notify()}: reports a {@code NOTIFY_EVENT} and yields.
      *
-     * <p>Looks up the monitor's {@link JmcReentrantLock} (erroring if the object was not used in a
-     * {@code synchronized} block); {@code TrackWaitNotify} then moves one of the object's waiters
+     * <p>Looks up the monitor's {@link JmcReentrantLock} (throwing if the task does not
+     * hold the monitor); {@code TrackWaitNotify} then moves one of the object's waiters
      * toward runnable.
      *
      * @param o the monitor object to signal
+     * @throws IllegalMonitorStateException if the task does not hold the monitor
      */
     public static void objectNotify(Object o) {
-        JmcReentrantLock lock = JmcRuntimeUtils.getSyncLock(o);
-        if (lock == null) {
-            throw HaltCheckerException.error(
-                    "Object not used in synchronized block: " + o.getClass() + "@" + handleHashCode(o));
-        }
+        JmcReentrantLock lock = heldMonitor(o);
         o = lock.getInstance();
         JmcRuntimeEvent event =
                 new JmcRuntimeEvent.Builder()
@@ -108,28 +140,21 @@ public class JmcObject {
                         .taskId(JmcRuntime.currentTask())
                         .param("object", o)
                         .build();
-        try {
-            JmcRuntime.updateEventAndYield(event);
-        } catch (Exception e) {
-            // Ignore
-        }
+        reportNotification(event);
     }
 
     /**
      * Replacement for {@code o.notifyAll()}: reports a {@code NOTIFY_ALL_EVENT} and yields.
      *
-     * <p>Looks up the monitor's {@link JmcReentrantLock} (erroring if the object was not used in a
-     * {@code synchronized} block); {@code TrackWaitNotify} then moves all of the object's waiters
+     * <p>Looks up the monitor's {@link JmcReentrantLock} (throwing if the task does not
+     * hold the monitor); {@code TrackWaitNotify} then moves all of the object's waiters
      * toward runnable.
      *
      * @param o the monitor object to signal
+     * @throws IllegalMonitorStateException if the task does not hold the monitor
      */
     public static void objectNotifyAll(Object o) {
-        JmcReentrantLock lock = JmcRuntimeUtils.getSyncLock(o);
-        if (lock == null) {
-            throw HaltCheckerException.error(
-                    "Object not used in synchronized block: " + o.getClass() + "@" + handleHashCode(o));
-        }
+        JmcReentrantLock lock = heldMonitor(o);
         o = lock.getInstance();
         JmcRuntimeEvent event =
                 new JmcRuntimeEvent.Builder()
@@ -137,10 +162,18 @@ public class JmcObject {
                         .taskId(JmcRuntime.currentTask())
                         .param("object", o)
                         .build();
+        reportNotification(event);
+    }
+
+    /** Reports the event and yields. Neither an interrupt meanwhile nor a halt without an error is the matter of notify. */
+    private static void reportNotification(JmcRuntimeEvent event) {
         try {
             JmcRuntime.updateEventAndYield(event);
-        } catch (Exception e) {
-            // Ignore
+        } catch (HaltExecutionException e) {
+            if (!(e.givenCause() instanceof InterruptedException)
+                    && e.getType() != HaltExecutionException.Type.ALL_OK) {
+                throw e;
+            }
         }
     }
 

@@ -24,8 +24,8 @@ public class JmtReplacementRefusalTest {
     public void lateReaderUnderJmt() {
         refused(
                 "jmt",
-                "java.util.concurrent.locks.ReentrantReadWriteLock.ReadLock.lock by a task after the"
-                        + " first 8 under jmt",
+                "java.util.concurrent.locks.ReentrantReadWriteLock.ReadLock.lock under jmt by a"
+                        + " thread that is not among the first 7 that main makes",
                 () -> {
                     for (int i = 0; i < 8; i++) {
                         inThread(() -> {});

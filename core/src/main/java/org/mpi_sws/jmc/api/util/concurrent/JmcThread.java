@@ -6,10 +6,13 @@ import org.mpi_sws.jmc.runtime.Generation;
 import org.mpi_sws.jmc.runtime.GenerationCarrier;
 import org.mpi_sws.jmc.runtime.HaltExecutionException;
 import org.mpi_sws.jmc.runtime.HaltTaskException;
+import org.mpi_sws.jmc.runtime.JmcRefusal;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
+import org.mpi_sws.jmc.runtime.JmcRuntimeUtils;
 import org.mpi_sws.jmc.runtime.LeftoverThreadExit;
 import org.mpi_sws.jmc.runtime.ThreadExit;
+import org.mpi_sws.jmc.strategies.tracker.TrackTasks;
 
 /**
  * This class is a wrapper around the Java Thread class - {@link java.lang.Thread}. It is used to
@@ -86,6 +89,7 @@ public class JmcThread extends Thread implements GenerationCarrier {
         if (initialize) {
             this.jmcThreadId = JmcRuntime.addNewTask();
             this.createdBy = JmcRuntime.currentTask();
+            JmcTaskName.made(jmcThreadId, createdBy);
             this.generation = Generation.current();
             super.setUncaughtExceptionHandler(this::handleInterrupt);
         } else {
@@ -103,6 +107,7 @@ public class JmcThread extends Thread implements GenerationCarrier {
         super();
         this.jmcThreadId = jmcThreadId;
         this.createdBy = JmcRuntime.currentTask();
+        JmcTaskName.made(jmcThreadId, createdBy);
         this.startedBy = createdBy;
         this.generation = Generation.current();
         super.setUncaughtExceptionHandler(this::handleInterrupt);
@@ -116,6 +121,7 @@ public class JmcThread extends Thread implements GenerationCarrier {
         super(r);
         this.jmcThreadId = jmcThreadId;
         this.createdBy = JmcRuntime.currentTask();
+        JmcTaskName.made(jmcThreadId, createdBy);
         this.startedBy = createdBy;
         this.generation = Generation.current();
         super.setUncaughtExceptionHandler(this::handleInterrupt);
@@ -137,6 +143,18 @@ public class JmcThread extends Thread implements GenerationCarrier {
         } else {
             return new JmcThread(t, false);
         }
+    }
+
+    /**
+     * Interrupts the thread. An object made by {@link #currentThread()} for main or a worker of a pool
+     * does not pass the interrupt on to that thread, which is noted.
+     */
+    @Override
+    public void interrupt() {
+        if (jmcThreadId == null) {
+            JmcRuntime.noteMissingWakeUp("java.lang.Thread.interrupt() of main or of a pool's thread");
+        }
+        super.interrupt();
     }
 
     /**
@@ -436,15 +454,29 @@ public class JmcThread extends Thread implements GenerationCarrier {
         join1(0L);
     }
 
+    /** The name of a wait for a task that only its time limit ends. */
+    static final String LIMITED = "a join, Future.get or awaitTermination that only its time limit ends";
+
     /**
      * Replacing the Thread join to intercept the join Event.
      *
      * <p>A join of a thread that is not started returns at once, as in Java, if the strategy allows
      * it ({@link org.mpi_sws.jmc.strategies.SchedulingStrategy#joinReturnsBeforeStart()}).
+     *
+     * <p>Two joins are not supported. The object that {@link #currentThread()} makes for main or a
+     * worker of a pool does not know when that thread ends. And a join gives up the monitor of the
+     * joined thread in Java, which is not modelled, so the caller must not hold it.
      */
     public void join1(Long millis) throws InterruptedException {
         Generation.exitIfLeftover();
         requireCurrentGeneration();
+        if (jmcThreadId == null) {
+            JmcRefusal.refuse("java.lang.Thread.join() of main or of a pool's thread");
+        }
+        JmcReentrantLock monitor = JmcRuntimeUtils.getSyncLock(this);
+        if (monitor != null && monitor.isHeldByCaller()) {
+            JmcRefusal.refuse("java.lang.Thread.join() of a thread whose monitor the caller holds");
+        }
         if (getState() == State.NEW && JmcRuntime.strategy().joinReturnsBeforeStart()) {
             if (millis < 0) {
                 throw new IllegalArgumentException("timeout value is negative");
@@ -460,7 +492,13 @@ public class JmcThread extends Thread implements GenerationCarrier {
                 return;
             }
         }
-        waitForTask(millis, true);
+        String ends = null;
+        if (getState() == State.NEW) {
+            ends = "java.lang.Thread.join() on a thread that is not started";
+        } else if (millis != 0) {
+            ends = LIMITED;
+        }
+        waitForTask(millis, true, ends);
     }
 
     /**
@@ -468,25 +506,37 @@ public class JmcThread extends Thread implements GenerationCarrier {
      * runs: their thread objects are never started.
      *
      * @param millis the timeout of the join (not modelled)
+     * @param ends why the wait would end in Java although the task has not, or {@code null}
      * @throws InterruptedException when the underlying join call fails
      */
-    final void joinTask(Long millis) throws InterruptedException {
-        waitForTask(millis, false);
+    final void joinTask(Long millis, String ends) throws InterruptedException {
+        waitForTask(millis, false, ends);
     }
 
-    /** The wait of {@link #join1(Long)}, a join of the program, and of {@link #joinTask(Long)}. */
-    private void waitForTask(Long millis, boolean joinOfTheProgram) throws InterruptedException {
+    /**
+     * The wait of {@link #join1(Long)}, a join of the program, and of {@link #joinTask}.
+     *
+     * @param millis the limit of the join in the JDK once the task has ended
+     * @param joinOfTheProgram whether the program has called a join of this thread
+     * @param ends why the call would end in Java although this task has not, or {@code null}. JMC
+     *     waits; the event names the reason, because such a wait is no deadlock.
+     */
+    private void waitForTask(Long millis, boolean joinOfTheProgram, String ends)
+            throws InterruptedException {
         Generation.exitIfLeftover();
         requireCurrentGeneration();
         Long requestingTask = JmcRuntime.currentTask();
-        JmcRuntimeEvent requestEvent =
+        JmcRuntimeEvent.Builder request =
                 new JmcRuntimeEvent.Builder()
                         .type(JmcRuntimeEvent.Type.JOIN_REQUEST_EVENT)
                         .taskId(requestingTask)
                         .param("waitingTask", jmcThreadId)
                         .param("joinOfTheProgram", joinOfTheProgram)
-                        .param("threadNotStarted", getState() == State.NEW)
-                        .build();
+                        .param("threadNotStarted", getState() == State.NEW);
+        if (ends != null) {
+            request.param(TrackTasks.JOIN_ENDS, ends);
+        }
+        JmcRuntimeEvent requestEvent = request.build();
         try {
             JmcRuntime.updateEventAndYield(requestEvent);
         } catch (HaltTaskException e) {
