@@ -114,7 +114,7 @@ class FinalFieldTest {
 
         void add(JmcRuntimeEvent event) {
             counts.merge(event.getType().name(), 1, Integer::sum);
-            if ("v".equals(event.getParam("name"))) {
+            if (event.getParams() != null && "v".equals(event.getParam("name"))) {
                 ofFinalFields++;
             }
         }
