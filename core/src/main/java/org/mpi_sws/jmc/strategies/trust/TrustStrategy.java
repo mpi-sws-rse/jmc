@@ -369,6 +369,17 @@ public class TrustStrategy extends TrackActiveTasksStrategy
         refuse("not supported: " + UNORDERED_JOIN);
     }
 
+    /** Why a program would go on in Java where no task can run here, or {@code null}. */
+    private String waitThatEndsInJava() {
+        if (algoInstance.isWaitingForItself()) {
+            return "taking a lock or monitor again while holding it, under trust";
+        }
+        if (!awaitingTermination.isEmpty()) {
+            return "awaitTermination of a thread pool in a deadlock, under trust";
+        }
+        return JmcRuntime.missingWakeUp();
+    }
+
     /**
      * Ends an execution in which no task can run and at least one waits for a lock. It is counted
      * as blocked, and the check goes on with the other executions. A task that waits for a lock it
@@ -376,27 +387,16 @@ public class TrustStrategy extends TrackActiveTasksStrategy
      * count how often a lock is held. It ends with an error too if a task waits in {@code
      * awaitTermination}: in Java the time runs out there and the program goes on. The same holds
      * after an operation that ends a wait in Java but not here, such as {@code Future.cancel}. This
-     * holds also
-     * after a false assumption, which can depend on what the program does after the wait.
+     * holds also after a false assumption, which can depend on what the program does after the wait.
+     * The failure of a task that came before is reported instead.
      */
     protected void endDeadlock() {
-        if (algoInstance.isWaitingForItself()) {
-            String name = "taking a lock or monitor again while holding it, under trust";
+        String unsupported = waitThatEndsInJava();
+        // A refusal would be reported in place of a failure that came before it.
+        if (unsupported != null && !JmcRuntime.hasTaskFailure()) {
             // Recorded for the checker too: main can end by another exception when it is stopped.
-            JmcRefusal.record(name);
-            refuse("not supported: " + name);
-            return;
-        }
-        if (!awaitingTermination.isEmpty()) {
-            String name = "awaitTermination of a thread pool in a deadlock, under trust";
-            JmcRefusal.record(name);
-            refuse("not supported: " + name);
-            return;
-        }
-        String missing = JmcRuntime.missingWakeUp();
-        if (missing != null) {
-            JmcRefusal.record(missing);
-            refuse("not supported: " + missing);
+            JmcRefusal.record(unsupported);
+            refuse("not supported: " + unsupported);
             return;
         }
         deadlocked = true;

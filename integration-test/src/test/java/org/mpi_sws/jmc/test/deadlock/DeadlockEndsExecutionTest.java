@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
 import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
@@ -966,5 +967,49 @@ public class DeadlockEndsExecutionTest {
                                             }
                                         }));
         assertTrue(e.getMessage().contains("fails"), e.getMessage());
+    }
+
+    /** As before, in a deadlock on a lock, after calls that alone end as not supported. */
+    @ParameterizedTest
+    @CsvSource({
+        "trust, cancel", "trust, awaitTermination",
+        "trust-estimation, cancel", "wg-trust-estimation, cancel"
+    })
+    void aFailureBeforeARefusalUnderTrustIsReported(String strategy, String call) {
+        JmcCheckerException e =
+                assertThrows(JmcCheckerException.class, () -> run(strategy, () -> failsThenWaits(call)));
+        assertTrue(e.getMessage().contains("fails"), e.getMessage());
+    }
+
+    private static void failsThenWaits(String call) {
+        Thread other =
+                new Thread(
+                        () -> {
+                            throw new AssertionError("fails");
+                        });
+        other.start();
+        join(other);
+        ReentrantLock gate = new ReentrantLock();
+        gate.lock();
+        ExecutorService pool = Executors.newSingleThreadExecutor();
+        Future<?> future =
+                pool.submit(
+                        () -> {
+                            gate.lock();
+                            gate.unlock();
+                        });
+        if (call.equals("cancel")) {
+            future.cancel(true);
+        }
+        pool.shutdown();
+        if (call.equals("cancel")) {
+            get(future);
+        } else {
+            try {
+                pool.awaitTermination(1, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                throw new IllegalStateException(e);
+            }
+        }
     }
 }
