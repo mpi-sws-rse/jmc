@@ -2,6 +2,7 @@ package org.mpi_sws.jmc.test.lambdas;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
 import org.mpi_sws.jmc.annotations.JmcCheck;
@@ -11,12 +12,14 @@ import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
 import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
 import org.mpi_sws.jmc.checker.JmcModelChecker;
 import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
+import org.mpi_sws.jmc.runtime.JmcRefusal;
 import org.mpi_sws.jmc.uninstrumented.Library;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -209,6 +212,23 @@ public class LibraryMethodTest {
         }
     }
 
+    private static String refusal(String strategy, Runnable program) {
+        JmcCheckerConfiguration.Builder configuration =
+                new JmcCheckerConfiguration.Builder()
+                        .numIterations(20)
+                        .strategyType(strategy)
+                        .seed(1L)
+                        .reportPath("build/test-results/library-types");
+        return assertThrows(
+                        JmcCheckerException.class,
+                        () ->
+                                new JmcModelChecker(configuration.build())
+                                        .check(
+                                                new JmcFunctionalTestTarget(
+                                                        "refusal", program::run)))
+                .getMessage();
+    }
+
     /** The call ends the check, made by main or by a thread, caught or not. */
     private static void refused(String strategy, String name, Runnable call) {
         List<Runnable> programs =
@@ -219,22 +239,8 @@ public class LibraryMethodTest {
                         () -> inThread(() -> caught(call)));
         for (int i = 0; i < programs.size(); i++) {
             Runnable program = programs.get(i);
-            JmcCheckerConfiguration.Builder configuration =
-                    new JmcCheckerConfiguration.Builder()
-                            .numIterations(20)
-                            .strategyType(strategy)
-                            .seed(1L)
-                            .reportPath("build/test-results/library-types");
-            JmcCheckerException e =
-                    assertThrows(
-                            JmcCheckerException.class,
-                            () ->
-                                    new JmcModelChecker(configuration.build())
-                                            .check(
-                                                    new JmcFunctionalTestTarget(
-                                                            "refusal", program::run)),
-                            name + ", program " + i);
-            assertEquals("not supported: " + name, e.getMessage(), "program " + i);
+            String message = refusal(strategy, program);
+            assertEquals("not supported: " + name, message, "program " + i);
         }
     }
 
@@ -296,5 +302,212 @@ public class LibraryMethodTest {
                 "a java.util.concurrent.atomic.AtomicInteger that JMC did not make, from the caller of"
                         + " a lambda in " + HERE + ".atomicOfTheLibrary",
                 () -> Library.passAtomic(f));
+    }
+
+    private static class Holds {
+        final Object[] array;
+
+        Holds(Object[] array) {
+            this.array = array;
+        }
+    }
+
+    private static class HoldsThreads extends Holds {
+        HoldsThreads(List<Object> list) {
+            super(list.toArray(new Thread[0]));
+        }
+    }
+
+    private static void refusedStore(String method, Runnable call) {
+        refused(
+                "random",
+                "a java.lang.Thread that JMC did not make, stored in an array in " + HERE + method,
+                call);
+    }
+
+    /** A library's method or the program stores a thread of the library in an array of the program. */
+    @Test
+    public void threadOfTheLibraryStoredInAnArray() {
+        List<Runnable> calls =
+                List.of(
+                        () -> List.of(Library.plainThread()).toArray(new Thread[0]),
+                        () -> new ArrayList<>(List.of(Library.plainThread())).toArray(new Thread[0]),
+                        () -> List.of(Library.plainThread()).stream().toArray(Thread[]::new),
+                        () ->
+                                System.arraycopy(
+                                        new Object[] {Library.plainThread()},
+                                        0,
+                                        new Thread[1],
+                                        0,
+                                        1),
+                        () -> Library.store(new Thread[1], Library.plainThread()));
+        for (Runnable call : calls) {
+            storeRefusedInALambda(call);
+        }
+    }
+
+    /** The place is a lambda, whose number the compiler chooses. */
+    private static void storeRefusedInALambda(Runnable call) {
+        for (String strategy : List.of("trust", "random")) {
+            for (Runnable program :
+                    List.<Runnable>of(
+                            call,
+                            () -> caught(call),
+                            () -> inThread(call),
+                            () -> inThread(() -> caught(call)))) {
+                String message = refusal(strategy, program);
+                assertTrue(
+                        message.startsWith(
+                                "not supported: a java.lang.Thread that JMC did not make, stored in"
+                                        + " an array in "
+                                        + HERE
+                                        + ".lambda$"),
+                        message);
+            }
+        }
+    }
+
+    private static void store(Object[] array, Object value) {
+        array[0] = value;
+    }
+
+    /** The handler of the program is nearer to the store than the one of the caller. */
+    private static void storeAndCatch() {
+        try {
+            Object[] array = new Thread[1];
+            array[0] = Library.plainThread();
+        } catch (ArrayStoreException e) {
+            // the program goes on
+        }
+    }
+
+    @Test
+    public void threadOfTheLibraryStoredByTheProgram() {
+        refusedStore(".store", () -> store(new Thread[1], Library.plainThread()));
+        refusedStore(".storeAndCatch", () -> storeAndCatch());
+        refusedStore("$HoldsThreads.<init>", () -> new HoldsThreads(List.of(Library.plainThread())));
+    }
+
+    @Test
+    public void otherObjectsOfTheLibraryStored() {
+        for (Object other : Library.plainOthers()) {
+            boolean isLock = other.getClass().getName().endsWith("Lock");
+            refused(
+                    "random",
+                    "a " + other.getClass().getName()
+                            + " that JMC did not make, stored in an array in " + HERE + ".store",
+                    () -> store(isLock ? new ReentrantLock[1] : new AtomicInteger[1], other));
+        }
+    }
+
+    private static Thread[] castArray(Object o) {
+        return (Thread[]) o;
+    }
+
+    private static boolean isArrayOfThreads(Object o) {
+        return o instanceof Thread[];
+    }
+
+    @Test
+    public void arrayOfTheLibraryInACast() {
+        String array = "a java.lang.Thread[] that JMC did not make, from a cast in " + HERE;
+        refused("random", array + ".castArray", () -> castArray(Library.plainThreads()));
+        refused("trust", array + ".isArrayOfThreads", () -> isArrayOfThreads(Library.plainThreads()));
+    }
+
+    /** What works, and exceptions that the program gets without JMC too. */
+    @JmcCheck
+    @JmcCheckConfiguration(numIterations = 20)
+    @JmcTrustStrategy
+    public void arraysOfTheProgram() {
+        Thread t = named("x");
+        Thread[] threads = List.of(t).toArray(new Thread[0]);
+        same(threads.length == 1 && threads[0] == t, true);
+        same(List.of(t).stream().toArray(Thread[]::new)[0] == t, true);
+        same(new HoldsThreads(List.of(t)).array[0] == t, true);
+        same(castArray(threads) == threads, true);
+        same(isArrayOfThreads(threads), true);
+        same(isArrayOfThreads(new String[0]), false);
+        Object[] array = new Thread[1];
+        array[0] = t;
+        System.arraycopy(threads, 0, array, 0, 1);
+        same(storeFails(new String[1], 1), true);
+        same(storeFails(new Thread[1], "text"), true);
+        same(storeFails(new String[1], t), true);
+        same(storeFails(new String[1], new OwnThread()), true);
+        boolean failed = false;
+        try {
+            List.of(1).toArray(new String[0]);
+        } catch (ArrayStoreException e) {
+            failed = true;
+        }
+        same(failed, true);
+        same(copyFails("text", new int[1][]), true);
+        same(copyFails("text", new int[1][][]), true);
+        same(copyFails("text", new String[1][]), true);
+        same(copyFails("text", new Integer[1]), true);
+        same(copyFails("text", new int[1]), true);
+    }
+
+    private static boolean copyFails(Object from, Object to) {
+        try {
+            System.arraycopy(new Object[] {from}, 0, to, 0, 1);
+            return false;
+        } catch (ArrayStoreException e) {
+            return true;
+        }
+    }
+
+    private static class OwnThread extends Thread {}
+
+    private static boolean storeFails(Object[] array, Object value) {
+        try {
+            array[0] = value;
+            return false;
+        } catch (ArrayStoreException e) {
+            return true;
+        }
+    }
+
+    @Test
+    public void arrayOfTheLibraryStoredInAnArray() {
+        String array = "a java.lang.Thread[] that JMC did not make, stored in an array in " + HERE;
+        refused("trust", array + ".store", () -> store(new Thread[1][], Library.plainThreads()));
+        refused("random", array + ".copy", () -> copy(Library.plainThreads(), new Thread[1][]));
+    }
+
+    private static void copy(Object from, Object[] to) {
+        System.arraycopy(new Object[] {from}, 0, to, 0, 1);
+    }
+
+    /** Messages that do not say which object it was. */
+    @Test
+    public void storeWithoutAnUnderstoodMessage() {
+        refused(
+                "random",
+                "an ArrayStoreException without a message in here",
+                () -> JmcRefusal.refuseStore(new ArrayStoreException(), "here"));
+        refused(
+                "random",
+                "an object of the unknown class a.B that JMC did not make, stored in an array in"
+                        + " here",
+                () -> JmcRefusal.refuseStore(new ArrayStoreException("a.B"), "here"));
+    }
+
+    private static class Fields {
+        static final Object[] ARRAY = new Thread[1];
+
+        static {
+            ARRAY[0] = Library.plainThread();
+        }
+    }
+
+    /** The class is initialised once in the JVM, so the call is made by one program only. */
+    @Test
+    public void storeInAStaticInitialiser() {
+        assertEquals(
+                "not supported: a java.lang.Thread that JMC did not make, stored in an array in "
+                        + HERE + "$Fields.$staticInitBody",
+                refusal("trust", () -> inThread(() -> caught(() -> same(Fields.ARRAY.length, 1)))));
     }
 }

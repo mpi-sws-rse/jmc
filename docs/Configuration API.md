@@ -26,7 +26,7 @@ or class; the method's wins) sets the exploration:
 | `numIterations` | `100` | the most iterations explored |
 | `timeout` | `-1` | in milliseconds; `-1` for none |
 | `seed` | `0` | `0` takes a fresh seed from the clock |
-| `solver` | `"off"` | for concolic exploration with `trust`: `z3`, `cvc5`, `cvc4`, `mathsat5`, `yices2`, `opensmt`, `smtinterpol`, `princess`, `boolector` |
+| `solver` | `"off"` | for concolic exploration with `trust`: `z3`, `cvc5`, `cvc4`, `mathsat5`, `yices2`, `princess` (the solver must support bit-vectors and several provers at a time; only `z3` comes with JMC) |
 | `schedulingPolicy` | `RANDOM` | `RANDOM`, `FIFO` or `LIFO` |
 | `bugDepth` | `3` | for `pct` |
 | `pctFairBound` | `0` | for `fair-pct` |

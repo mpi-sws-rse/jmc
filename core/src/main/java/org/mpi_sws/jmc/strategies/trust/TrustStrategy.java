@@ -90,6 +90,16 @@ public class TrustStrategy extends TrackActiveTasksStrategy
     /** The highest start number each task (by graph id) has used in the current iteration. */
     private final Map<Long, Long> startsMade = new HashMap<>();
 
+    /**
+     * The joins of the program that are not completed and not yet looked at by {@link
+     * #checkStartsOfJoins()}: the joining and the joined task, by their runtime ids.
+     */
+    private final Map<Long, Long> joinsToCheck = new HashMap<>();
+
+    /** The name of a join that this strategy refuses. */
+    private static final String UNORDERED_JOIN =
+            "joining a thread whose start is not ordered before the join, under trust";
+
     /** Whether every task of the current iteration has the same id in the graph and at runtime. */
     private boolean sameIds = true;
 
@@ -211,6 +221,7 @@ public class TrustStrategy extends TrackActiveTasksStrategy
         graphIds.clear();
         runtimeIds.clear();
         startsMade.clear();
+        joinsToCheck.clear();
         sameIds = true;
         idsChanged = false;
         deadlocked = false;
@@ -271,6 +282,11 @@ public class TrustStrategy extends TrackActiveTasksStrategy
             return nextTask;
         }
 
+        checkStartsOfJoins();
+        if (refusal != null) {
+            return SchedulingChoice.blockExecution();
+        }
+
         List<Long> activeScheduleAbleTasks =
                 algoInstance.getSchedulableTasks().stream()
                         // Adding 1 here for all further uses of the task ID
@@ -314,6 +330,37 @@ public class TrustStrategy extends TrackActiveTasksStrategy
             }
         }
         return next;
+    }
+
+    /**
+     * Ends the check if a join waits for a thread whose start is not ordered before the join. In
+     * Java there is then an execution in which the join comes first and returns at once, and this
+     * strategy does not explore it. Called when the schedule taken from the graph has ended: the
+     * last event of the joining task in the graph is then the one before the join. A join that the
+     * graph already has was looked at in the execution that added it.
+     */
+    private void checkStartsOfJoins() {
+        for (Map.Entry<Long, Long> join : joinsToCheck.entrySet()) {
+            Long joined = join.getValue();
+            boolean ordered =
+                    graphIds.containsKey(joined)
+                            && algoInstance
+                                    .getExecutionGraph()
+                                    .isStartOrderedBeforeNextEvent(
+                                            graphId(joined) - 1, graphId(join.getKey()) - 1);
+            if (!ordered) {
+                refuseUnorderedJoin();
+                break;
+            }
+        }
+        joinsToCheck.clear();
+    }
+
+    /** Ends the check at a join that this strategy does not support. */
+    private void refuseUnorderedJoin() {
+        // Recorded for the checker too: main can end by another exception when it is stopped.
+        JmcRefusal.record(UNORDERED_JOIN);
+        refuse("not supported: " + UNORDERED_JOIN);
     }
 
     /**
@@ -608,6 +655,16 @@ public class TrustStrategy extends TrackActiveTasksStrategy
             // The graph has no event for it, so the monitor would stay held.
             JmcRefusal.refuse("java.lang.Object.wait() under trust");
         }
+        boolean joinOfTheProgram =
+                recordedTrace == null
+                        && event.getType() == JmcRuntimeEvent.Type.JOIN_REQUEST_EVENT
+                        && Boolean.TRUE.equals(event.getParam("joinOfTheProgram"));
+        if (joinOfTheProgram && Boolean.TRUE.equals(event.getParam("threadNotStarted"))) {
+            // Nobody starts it, or only later, or a pool runs its task, which starts no thread.
+            // The scheduling step that follows the request ends the execution.
+            refuseUnorderedJoin();
+            return;
+        }
         // The active-task bookkeeping serves the scheduling decision.
         RegionProfiler.enter(Region.SCHED);
         try {
@@ -624,6 +681,11 @@ public class TrustStrategy extends TrackActiveTasksStrategy
             }
             LOGGER.debug("Skipping event update during trace replay: {}", event);
             return;
+        }
+        if (joinOfTheProgram) {
+            joinsToCheck.put(event.getTaskId(), event.getParam("waitingTask"));
+        } else if (event.getType() == JmcRuntimeEvent.Type.JOIN_COMPLETE_EVENT) {
+            joinsToCheck.remove(event.getTaskId());
         }
         JmcRuntimeEvent named = inGraphIds(event);
         if (idsChanged && refusal == null && SYMBOLIC_EVENTS.contains(event.getType())) {

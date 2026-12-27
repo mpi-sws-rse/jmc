@@ -32,3 +32,6 @@ org.mpi_sws.jmc.strategies.state.StateReviewTest
 org.mpi_sws.jmc.strategies.state.StateStoreTest
 org.mpi_sws.jmc.strategies.state.StateSyncTest
 org.mpi_sws.jmc.strategies.state.StateVisibilityTest
+# the runtime's record of a class that could not be instrumented, and its registry query
+org.mpi_sws.jmc.runtime.JmcRefusalNotInstrumentedTest
+org.mpi_sws.jmc.runtime.StaticFieldsAreSetAgainTest

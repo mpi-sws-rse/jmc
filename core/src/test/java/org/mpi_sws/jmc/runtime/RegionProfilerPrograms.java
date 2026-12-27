@@ -1,6 +1,7 @@
 package org.mpi_sws.jmc.runtime;
 
 import java.time.Duration;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.mpi_sws.jmc.api.mp.Channel;
@@ -28,8 +29,9 @@ import org.mpi_sws.jmc.strategies.must.MustStrategy;
  * another thread completes is parked by then; a wait that must find its future complete is made so
  * by a longer sleep of the waiter (or by a decision that chooses the deciding thread's own task).
  *
- * <p>The order of events across threads is made by sleeps ({@link #ANSWER_SLEEP_MS}, {@link
- * #LATE_MS}), not by latches: the order that matters is between a thread parking inside the
+ * <p>Except in {@link #leftovers()}, whose late thread is not parked in the runtime, the order of
+ * events across threads is made by sleeps ({@link #ANSWER_SLEEP_MS}, {@link #LATE_MS}), not by
+ * latches: the order that matters is between a thread parking inside the
  * runtime (or reaching its next runtime call) and another thread's next step, and neither
  * has a point a latch could wait on without becoming a runtime call itself. The sleeps are long
  * against a park or a decision on an idle machine; on a heavily loaded machine a count can differ,
@@ -320,19 +322,28 @@ public final class RegionProfilerPrograms {
      * Leftovers of an iteration, in two iterations. In the first, main adds a task and pauses it (a
      * pending future that no thread will wait on, and a thread start armed that no child takes),
      * then starts a carrier thread of the first iteration's generation that makes its first runtime
-     * call only after a delay, and returns. In the second, main sleeps past the carrier's delay: the
-     * carrier's first runtime call comes in the second iteration, so it is left over; it catches the
-     * exit once and calls the runtime again.
+     * call only in the second iteration, and returns. In the second, main waits until the carrier has
+     * ended: the carrier is left over at its first runtime call; it catches the exit once and calls the
+     * runtime again.
      */
     private static void leftovers() {
         if (LEFTOVER_RUNS.getAndIncrement() == 0) {
             Long c = JmcRuntime.addNewTask();
             JmcRuntime.pause(c);
-            new LateCarrier(c).start();
+            lateCarrier = new LateCarrier(c);
+            lateCarrier.start();
         } else {
-            sleep(2 * LATE_MS);
+            SECOND_ITERATION.countDown();
+            try {
+                lateCarrier.join();
+            } catch (InterruptedException e) {
+                throw new IllegalStateException(e);
+            }
         }
     }
+
+    private static final CountDownLatch SECOND_ITERATION = new CountDownLatch(1);
+    private static volatile Thread lateCarrier;
 
     /** A thread that carries the generation current at its construction and enters the runtime late. */
     private static final class LateCarrier extends Thread implements GenerationCarrier {
@@ -350,7 +361,11 @@ public final class RegionProfilerPrograms {
 
         @Override
         public void run() {
-            RegionProfilerPrograms.sleep(LATE_MS);
+            try {
+                SECOND_ITERATION.await();
+            } catch (InterruptedException e) {
+                throw new IllegalStateException(e);
+            }
             try {
                 JmcRuntime.updateEvent(startEvent());
             } catch (LeftoverThreadExit first) {
