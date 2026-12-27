@@ -532,9 +532,10 @@ public class JmcRuntime {
     }
 
     /**
-     * Tells the runtime that the body of a thread or task other than main ended with {@code
-     * error}, and records it if it is a failure of the check. The checker fails the check with
-     * the record when the iteration ends; the other tasks are not stopped.
+     * Tells the runtime that the body of a thread or task other than main ended with {@code error},
+     * or that the strategy failed on an operation of any task, main included, and records it if it
+     * is a failure of the check. The checker fails the check with the record when the iteration
+     * ends; the other tasks are not stopped.
      *
      * <p>What is a failure of the check is decided here alone, so a caller passes whatever
      * ended the body:

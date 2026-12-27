@@ -99,8 +99,8 @@ import java.util.function.UnaryOperator;
  * makes the report, the error names the event, unless an earlier run has shown a failure of
  * the program, which is reported instead. The checker makes the report itself, with the
  * exception it sees, if the exception of the refusal leaves the main thread, and at the end
- * of the iteration if the exception leaves another thread: an earlier failure of the program
- * that the strategy holds is then not the one reported.
+ * of the iteration if the exception leaves another thread or the program catches it: an
+ * earlier failure of the program that the strategy holds is then not the one reported.
  *
  * <p>The checker offers the strategy the assertion failure of a thread other than the main
  * thread when the iteration has ended, and what leaves the main thread if it is not a halt

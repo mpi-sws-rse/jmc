@@ -101,10 +101,10 @@ public class JmcModelChecker {
     }
 
     /**
-     * The failure of the current iteration that a task other than main recorded ({@link
-     * JmcRuntime#taskFailed}), as the halt that ends the checking. Asked once per iteration,
-     * before the iteration is reset and however it ended; the record of the iteration is closed
-     * by it.
+     * The failure of the current iteration that a task recorded ({@link JmcRuntime#taskFailed}):
+     * one other than main, or main if it caught a failure of the strategy. Returned as the halt
+     * that ends the checking. Asked once per iteration, before the iteration is reset and however
+     * it ended; the record of the iteration is closed by it.
      *
      * <p>A failed assertion of the program is offered to a strategy that reports failures
      * itself ({@link ExecutionReportingStrategy#deferFailure}) and left to it if it takes it,
@@ -176,7 +176,7 @@ public class JmcModelChecker {
     }
 
     /**
-     * In a replay: logs the failure that a task other than main recorded, and puts it into the
+     * In a replay: logs the failure that a task recorded (see {@link #failureOfATask}), and puts it into the
      * report.
      *
      * @param report the report of the replay

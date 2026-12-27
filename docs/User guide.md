@@ -68,8 +68,9 @@ What the program throws fails the test as follows:
   task, and `get()` throws it as an `ExecutionException`.
 
 An `Error` that the thread or the task catches itself does not fail the test. A call that JMC does not support fails the
-test in whichever thread it occurs. So does a failure of the strategy itself on an operation of the program, even if the
-program catches it: the strategy has lost an event, so the rest of the exploration cannot be trusted. An assumption that
+test in whichever thread it occurs. So does an exception of the strategy itself on an operation of the program, even if
+the program catches it: the strategy has lost an event, so the rest of the exploration cannot be trusted. An `Error`
+thrown there counts as one of the program, so it does not fail the test if the program catches it. An assumption that
 does not hold (`JmcAssume`) is no failure: it halts its thread or task, and whoever calls `get()` on that task. What
 the other threads do still counts. The processes of the message-passing API have
 [their own rules](must-api.md#failures-finally-assertions).
