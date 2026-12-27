@@ -6,8 +6,10 @@ import org.mpi_sws.jmc.runtime.Generation;
 import org.mpi_sws.jmc.runtime.GenerationCarrier;
 import org.mpi_sws.jmc.runtime.HaltExecutionException;
 import org.mpi_sws.jmc.runtime.HaltTaskException;
+import org.mpi_sws.jmc.runtime.JmcRefusal;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
+import org.mpi_sws.jmc.runtime.JmcRuntimeUtils;
 import org.mpi_sws.jmc.runtime.LeftoverThreadExit;
 import org.mpi_sws.jmc.runtime.ThreadExit;
 import org.mpi_sws.jmc.strategies.tracker.TrackTasks;
@@ -457,10 +459,21 @@ public class JmcThread extends Thread implements GenerationCarrier {
      *
      * <p>A join of a thread that is not started returns at once, as in Java, if the strategy allows
      * it ({@link org.mpi_sws.jmc.strategies.SchedulingStrategy#joinReturnsBeforeStart()}).
+     *
+     * <p>Two joins are not supported. The object that {@link #currentThread()} makes for main or a
+     * worker of a pool does not know when that thread ends. And a join gives up the monitor of the
+     * joined thread in Java, which is not modelled, so the caller must not hold it.
      */
     public void join1(Long millis) throws InterruptedException {
         Generation.exitIfLeftover();
         requireCurrentGeneration();
+        if (jmcThreadId == null) {
+            JmcRefusal.refuse("java.lang.Thread.join() of main or of a pool's thread");
+        }
+        JmcReentrantLock monitor = JmcRuntimeUtils.getSyncLock(this);
+        if (monitor != null && monitor.isHeldByCaller()) {
+            JmcRefusal.refuse("java.lang.Thread.join() of a thread whose monitor the caller holds");
+        }
         if (getState() == State.NEW && JmcRuntime.strategy().joinReturnsBeforeStart()) {
             if (millis < 0) {
                 throw new IllegalArgumentException("timeout value is negative");

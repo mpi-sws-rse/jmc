@@ -596,6 +596,60 @@ public class DeadlockEndsExecutionTest {
                 });
     }
 
+    /** The join gives up the monitor in Java. So the thread ends, main goes on, and fails. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "fair-pct", "trust"})
+    void aJoinOfAThreadWhoseMonitorIsHeldIsRefused(String strategy) {
+        refused(
+                strategy,
+                "java.lang.Thread.join() of a thread whose monitor the caller holds",
+                () -> {
+                    Thread thread =
+                            new Thread(
+                                    () -> {
+                                        synchronized (Thread.currentThread()) {
+                                            // main is in the join now
+                                        }
+                                    });
+                    synchronized (thread) {
+                        thread.start();
+                        join(thread);
+                    }
+                    throw new AssertionError("the thread has ended");
+                });
+    }
+
+    /** The two threads wait for each other in every execution of Java. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "fair-pct", "trust"})
+    void aJoinOfMainIsRefused(String strategy) {
+        refused(
+                strategy,
+                "java.lang.Thread.join() of main or of a pool's thread",
+                () -> {
+                    Thread main = Thread.currentThread();
+                    Thread thread = new Thread(() -> join(main));
+                    thread.start();
+                    join(thread);
+                });
+    }
+
+    /** Java waits for the end of the worker, which comes after both tasks. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "fair-pct", "trust"})
+    void aJoinOfAWorkerIsRefused(String strategy) {
+        refused(
+                strategy,
+                "java.lang.Thread.join() of main or of a pool's thread",
+                () -> {
+                    ExecutorService pool = Executors.newFixedThreadPool(1);
+                    Thread[] worker = {null};
+                    get(pool.submit(() -> worker[0] = Thread.currentThread()));
+                    pool.shutdown();
+                    join(worker[0]);
+                });
+    }
+
     /** The end of the thread notifies main. So main goes on in Java, and fails. */
     @ParameterizedTest
     @ValueSource(strings = {"random", "pct", "fair-pct"})
