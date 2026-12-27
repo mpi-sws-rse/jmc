@@ -161,6 +161,8 @@ public class JmcExecutorService extends ThreadPoolExecutor {
      */
     @Override
     public List<Runnable> shutdownNow() {
+        JmcRuntime.noteMissingWakeUp(
+                "java.util.concurrent.ExecutorService.shutdownNow, which interrupts the tasks that run");
         List<Runnable> removed = new ArrayList<>();
         for (Runnable task : queue) {
             if (task instanceof JmcFuture && ((JmcFuture<?>) task).remove()) {
@@ -375,6 +377,8 @@ public class JmcExecutorService extends ThreadPoolExecutor {
     @Override
     public <T> List<Future<T>> invokeAll(Collection<? extends Callable<T>> collection)
             throws InterruptedException {
+        JmcRuntime.noteMissingWakeUp(
+                "java.util.concurrent.ExecutorService.invokeAll, which returns only after its tasks");
         // Map each callable to a future and run them
         List<Future<T>> futures = new ArrayList<>();
         for (Callable<T> callable : collection) {
@@ -399,6 +403,8 @@ public class JmcExecutorService extends ThreadPoolExecutor {
     public <T> List<Future<T>> invokeAll(
             Collection<? extends Callable<T>> collection, long l, TimeUnit timeUnit)
             throws InterruptedException {
+        JmcRuntime.noteMissingWakeUp(
+                "java.util.concurrent.ExecutorService.invokeAll with a time limit, which cancels tasks");
         return invokeAll(collection);
     }
 
@@ -417,6 +423,8 @@ public class JmcExecutorService extends ThreadPoolExecutor {
     @Override
     public <T> T invokeAny(Collection<? extends Callable<T>> collection)
             throws InterruptedException, ExecutionException {
+        JmcRuntime.noteMissingWakeUp(
+                "java.util.concurrent.ExecutorService.invokeAny, which cancels the other tasks");
         List<JmcFuture> futures = new ArrayList<>();
         Set<Long> allTasks = new HashSet<>();
         for (Callable<T> callable : collection) {
@@ -464,7 +472,8 @@ public class JmcExecutorService extends ThreadPoolExecutor {
     }
 
     /**
-     * Executes a runnable on the pool without returning a future. If the runnable is already a {@link
+     * Executes a runnable on the pool without returning a future. If the runnable ends by an {@link
+     * Error}, the check fails. If the runnable is already a {@link
      * JmcThread} its task id is reused; otherwise a new task is allocated. The task is enqueued via
      * {@link #offer}.
      *

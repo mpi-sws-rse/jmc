@@ -618,6 +618,8 @@ public class JmcModelChecker {
      * @param target the target
      * @throws HaltCheckerException if the execution was ended for its number of events. What main has
      *     thrown then follows from its halt.
+     * @throws HaltTaskException if main was halted, or if the execution has ended for a deadlock:
+     *     what main has thrown or done then follows from its halt
      */
     private static void runWithinTheBound(JmcTestTarget target) {
         try {
@@ -651,6 +653,10 @@ public class JmcModelChecker {
             String message = JmcRuntime.boundMessage();
             if (message != null) {
                 throw HaltCheckerException.error(message);
+            }
+            if (JmcRuntime.endsForDeadlock() && !JmcRuntime.strategy().endedInDeadlock()) {
+                // If the strategy has found it, the strategy decides whether the execution counts.
+                throw HaltTaskException.blocked(1L);
             }
         }
     }

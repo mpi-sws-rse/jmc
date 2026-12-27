@@ -55,6 +55,24 @@ before JMC's runtime starts and fails with `ExceptionInInitializerError`. Run it
 `./gradlew test --tests com.example.CounterTest`. JMC's own integration tests are examples:
 `integration-test/src/test/java/org/mpi_sws/jmc/test/CounterTest.java`.
 
+## What fails a test
+
+What the program throws fails the test as follows:
+
+- **The test method itself**, which runs as the main thread: a failed assertion or any other exception that leaves it.
+- **Another thread**: an `Error` that ends it, such as a failed assertion. An exception that ends it does not fail the
+  test: in Java it ends that thread only.
+- **A task of a thread pool**: an `Error` that leaves the task, such as a failed assertion. This holds also if the
+  program never calls `get()` on the task's future, or catches the `ExecutionException` that `get()` throws. In Java,
+  such a failure can go unnoticed. An exception that leaves the task does not fail the test: it is the result of the
+  task, and `get()` throws it as an `ExecutionException`.
+
+An `Error` that the thread or the task catches itself does not fail the test. A call that JMC does not support fails the
+test in whichever thread it occurs, and so does an error of JMC itself unless the program catches it. An assumption that
+does not hold (`JmcAssume`) is no failure: it halts its thread or task, and whoever calls `get()` on that task. What
+the other threads do still counts. The processes of the message-passing API have
+[their own rules](must-api.md#failures-finally-assertions).
+
 ## Visualizing the execution graphs
 
 With the `trust` strategy and `debug = true`, JMC records the execution graphs in the report directory
