@@ -1125,6 +1125,10 @@ final class RunControl implements SchedulingStrategy, TrustedFailures {
     /**
      * Whether every process stands at a request or has ended: the state in which alone an iteration may end (DESIGN-A
      * 4.1, step 1; a cut process stands at a request). Otherwise a process whose body never ran would count as blocked.
+     *
+     * <p>This tests only that a process is held, not why. That a held process is cut, at a failed assume or at a receive
+     * without a source, and not at a request that could be answered, is guaranteed by the engine ({@code
+     * MustStrategy.choose()}), not here.
      */
     private boolean settled() {
         synchronized (processes) {
