@@ -1142,6 +1142,16 @@ public class JmcRuntime {
     }
 
     /**
+     * Internal testing support, not part of JMC's user API: the task that the scheduler has made the
+     * current one, also after the end of an iteration.
+     *
+     * @return its ID, or {@code null} if there is none
+     */
+    static Long scheduledTaskForTest() {
+        return scheduler.currentTask();
+    }
+
+    /**
      * Internal testing support, not part of JMC's user API: the task manager of the runtime. No
      * production code reads it.
      *
