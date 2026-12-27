@@ -2,6 +2,7 @@ package org.mpi_sws.jmc.agent.visitors;
 
 import org.objectweb.asm.ClassVisitor;
 import org.objectweb.asm.Handle;
+import org.objectweb.asm.Label;
 import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.Type;
@@ -26,24 +27,33 @@ import java.util.stream.Collectors;
  *   <li>a call to an interface of {@code java.util.concurrent}. It is refused if it runs code of the
  *       JDK; the program can implement the interface itself;
  *   <li>{@code wait} with a time limit, and {@code tryLock} with a time limit;
- *   <li>{@code wait} and {@code notify} that have not been replaced.
+ *   <li>{@code wait} and {@code notify} that have not been replaced;
+ *   <li>{@code interrupt()} on a thread or a group of threads. Whether the object is one is
+ *       asked when the program runs, right before the call in the calling method, since a class or
+ *       an interface of the program can have a method of that name; the runtime then also says
+ *       whether the call is made at all.
  * </ul>
  *
  * <p>An interface call, and a method reference to one of these calls, goes through a method that
  * this visitor adds to the class: it refuses, or makes the call. So a method reference is refused
  * when it is used, not when it is created. A serializable one has to keep the method that it names, so
  * it is refused when it is created; one to a method of an interface is treated as the others, and
- * cannot be read back. A class that extends a replacement, except those of the thread pools, also gets a
+ * cannot be read back. A serializable one to {@code interrupt()} is left as it is, also one to a
+ * method of an interface of the program. A class that extends a replacement, except those of
+ * the thread pools, also gets a
  * refusing method for each method of the JDK's class that the replacement does not model.
  *
  * <p>Not seen: calls by reflection or method handles; a serializable method reference, not to a method
- * of an interface, that is created outside a check and used in one; an object of {@code java.util.concurrent} that
+ * of an interface, that is created outside a check and used in one; a serializable method
+ * reference to {@code interrupt()}; an object of {@code java.util.concurrent} that
  * a library creates and the program uses through another interface, such as {@code java.util.Map},
  * or through a class; and classes that the agent leaves as they are, such as enums.
  */
 public class JmcUnmodelledVisitor extends ClassVisitor {
 
     private static final String REFUSAL = "org/mpi_sws/jmc/runtime/JmcRefusal";
+
+    private static final String RUNTIME = "org/mpi_sws/jmc/runtime/JmcRuntime";
 
     /** The start of the names of added methods; a program must not use it. */
     private static final String ADDED = "jmc$call$";
@@ -136,7 +146,7 @@ public class JmcUnmodelledVisitor extends ClassVisitor {
                         null,
                         null);
         mv.visitCode();
-        if (call.opcode == Opcodes.INVOKEINTERFACE) {
+        if (call.opcode == Opcodes.INVOKEINTERFACE && ModelledClasses.dependsOnObject(call.owner)) {
             mv.visitVarInsn(Opcodes.ALOAD, 0);
             mv.visitInsn(
                     ModelledClasses.isModelled(call.owner, call.name, call.descriptor, false)
@@ -151,6 +161,13 @@ public class JmcUnmodelledVisitor extends ClassVisitor {
                     "refuseUnlessOfProgram",
                     "(Ljava/lang/Object;ZLjava/lang/String;Ljava/lang/String;Ljava/lang/String;)V",
                     false);
+        } else if (isInterrupt(call.opcode, call.owner, call.name, call.descriptor)) {
+            Label make = new Label();
+            mv.visitVarInsn(Opcodes.ALOAD, 0);
+            interruptByProgram(mv);
+            mv.visitJumpInsn(Opcodes.IFNE, make);
+            mv.visitInsn(Opcodes.RETURN);
+            mv.visitLabel(make);
         } else {
             refuse(mv, display(call.owner, call.name, call.descriptor));
         }
@@ -204,6 +221,32 @@ public class JmcUnmodelledVisitor extends ClassVisitor {
         mv.visitLdcInsn(name);
         mv.visitMethodInsn(
                 Opcodes.INVOKESTATIC, REFUSAL, "refuse", "(Ljava/lang/String;)V", false);
+    }
+
+    /**
+     * Passes the object on the stack to the runtime, which refuses if it is a thread in a check,
+     * and leaves on the stack whether the call is to be made.
+     */
+    private static void interruptByProgram(MethodVisitor mv) {
+        mv.visitMethodInsn(
+                Opcodes.INVOKESTATIC,
+                RUNTIME,
+                "interruptByProgram",
+                "(Ljava/lang/Object;)Z",
+                false);
+    }
+
+    /**
+     * A call of a method {@code interrupt()} on an object, which {@code Thread} has; a class
+     * can inherit it, and get it through an interface of the program that declares it.
+     */
+    private static boolean isInterrupt(int opcode, String owner, String name, String descriptor) {
+        return (opcode == Opcodes.INVOKEVIRTUAL
+                        || opcode == Opcodes.INVOKESPECIAL
+                        || opcode == Opcodes.INVOKEINTERFACE
+                                && !ModelledClasses.dependsOnObject(owner))
+                && name.equals("interrupt")
+                && descriptor.equals("()V");
     }
 
     /** For example {@code java.util.concurrent.Semaphore.acquire(int)}. */
@@ -266,6 +309,18 @@ public class JmcUnmodelledVisitor extends ClassVisitor {
             } else if (isRefused(
                     opcode, owner, name, descriptor, opcode == Opcodes.INVOKESPECIAL)) {
                 refuse(mv, display(owner, name, descriptor));
+            } else if (isInterrupt(opcode, owner, name, descriptor)) {
+                Label make = new Label();
+                Label done = new Label();
+                super.visitInsn(Opcodes.DUP);
+                interruptByProgram(mv);
+                super.visitJumpInsn(Opcodes.IFNE, make);
+                super.visitInsn(Opcodes.POP);
+                super.visitJumpInsn(Opcodes.GOTO, done);
+                super.visitLabel(make);
+                super.visitMethodInsn(opcode, owner, name, descriptor, itf);
+                super.visitLabel(done);
+                return;
             }
             super.visitMethodInsn(opcode, owner, name, descriptor, itf);
         }
@@ -296,19 +351,21 @@ public class JmcUnmodelledVisitor extends ClassVisitor {
                         default -> Opcodes.NOP;
                     };
             String owner = handle.getOwner();
+            boolean interrupt = isInterrupt(opcode, owner, handle.getName(), handle.getDesc());
             if (opcode == Opcodes.NOP
                     || !(opcode == Opcodes.INVOKEINTERFACE
-                            ? ModelledClasses.dependsOnObject(owner)
-                            : isRefused(
-                                    opcode,
-                                    owner,
-                                    handle.getName(),
-                                    handle.getDesc(),
-                                    opcode == Opcodes.NEW))) {
+                            ? interrupt || ModelledClasses.dependsOnObject(owner)
+                            : interrupt
+                                    || isRefused(
+                                            opcode,
+                                            owner,
+                                            handle.getName(),
+                                            handle.getDesc(),
+                                            opcode == Opcodes.NEW))) {
                 return handle;
             }
             // For an interface it depends on the object, so the call goes through an added method.
-            if (serializable && opcode != Opcodes.INVOKEINTERFACE) {
+            if (serializable && (interrupt || opcode != Opcodes.INVOKEINTERFACE)) {
                 if (!ModelledClasses.isModelled(
                         owner, handle.getName(), handle.getDesc(), opcode == Opcodes.NEW)) {
                     refuse(mv, display(owner, handle.getName(), handle.getDesc()));
