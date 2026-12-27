@@ -1,5 +1,7 @@
 package org.mpi_sws.jmc.strategies.trust;
 
+import java.util.Objects;
+
 /**
  * Static predicates and small helpers for classifying {@link Event}s.
  *
@@ -281,5 +283,26 @@ public class EventUtils {
      */
     public static boolean isBlockedAssume(Event event) {
         return event.getType() == Event.Type.ASSUME && !(Boolean) event.getAttribute("result");
+    }
+
+    /**
+     * Returns true if both events are the same operation on a thread, a lock or a field, whatever
+     * object it is on.
+     *
+     * @param a an event
+     * @param b another event
+     * @return whether both have the same type and are the same kind of it
+     */
+    static boolean isSameKind(Event a, Event b) {
+        if (a.getType() != b.getType()) {
+            return false;
+        }
+        if (isNoop(a)) {
+            return isThreadStart(a) == isThreadStart(b)
+                    && isThreadFinish(a) == isThreadFinish(b)
+                    && isThreadJoin(a) == isThreadJoin(b)
+                    && Objects.equals(a.<Object>getAttribute("joined_task"), b.<Object>getAttribute("joined_task"));
+        }
+        return isLockReleaseWrite(a) == isLockReleaseWrite(b);
     }
 }
