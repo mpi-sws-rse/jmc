@@ -3,8 +3,12 @@ package org.mpi_sws.jmc.agent.test;
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
 import java.lang.instrument.IllegalClassFormatException;
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Executable;
 import java.lang.reflect.InvocationTargetException;
+import java.util.Arrays;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
 import org.mpi_sws.jmc.agent.AgentArgs;
@@ -23,7 +27,8 @@ import org.objectweb.asm.Type;
  *
  * <p>Each method calls {@link #reached} and does nothing else, so a test sees whether the method's own
  * code has run. The classes have no fields: an access to a field is an event, and needs a running
- * program.
+ * program. Some of them extend a class of the JDK in the library and extend Object here, because the
+ * agent replaces that class by one that needs a running program too.
  */
 public final class ScalaClassFiles extends ClassLoader {
 
@@ -46,10 +51,45 @@ public final class ScalaClassFiles extends ClassLoader {
     static final String AWAIT = "scala/concurrent/Await";
     static final String AWAIT_OBJECT = "scala/concurrent/Await$";
 
+    /** The Java future made from a Scala future. */
+    static final String JAVA_FUTURE = "scala/concurrent/impl/FutureConvertersImpl$CF";
+
+    /** The start of the parameters of a method that takes another future. */
+    private static final String OTHER = "(Ljava/util/concurrent/CompletionStage;";
+
+    /** The methods that the class of the Java future overrides, by name, with their parameters. */
+    static final Map<String, String> JAVA_FUTURE_METHODS =
+            Map.ofEntries(
+                    Map.entry("thenApply", "(Ljava/util/function/Function;)"),
+                    Map.entry("thenAccept", "(Ljava/util/function/Consumer;)"),
+                    Map.entry("thenRun", "(Ljava/lang/Runnable;)"),
+                    Map.entry("thenCombine", OTHER + "Ljava/util/function/BiFunction;)"),
+                    Map.entry("thenAcceptBoth", OTHER + "Ljava/util/function/BiConsumer;)"),
+                    Map.entry("runAfterBoth", OTHER + "Ljava/lang/Runnable;)"),
+                    Map.entry("applyToEither", OTHER + "Ljava/util/function/Function;)"),
+                    Map.entry("acceptEither", OTHER + "Ljava/util/function/Consumer;)"),
+                    Map.entry("runAfterEither", OTHER + "Ljava/lang/Runnable;)"),
+                    Map.entry("thenCompose", "(Ljava/util/function/Function;)"),
+                    Map.entry("whenComplete", "(Ljava/util/function/BiConsumer;)"),
+                    Map.entry("handle", "(Ljava/util/function/BiFunction;)"),
+                    Map.entry("exceptionally", "(Ljava/util/function/Function;)"));
+
+    static final String FORK_JOIN_TASKS_OBJECT = "scala/collection/parallel/ForkJoinTasks$";
+    static final String FORK_JOIN_TASK_SUPPORT = "scala/collection/parallel/ForkJoinTaskSupport";
+    static final String SYNC_VAR = "scala/concurrent/SyncVar";
+    static final String CHANNEL = "scala/concurrent/Channel";
+    static final String SYNC_CHANNEL = "scala/concurrent/SyncChannel";
+    static final String SPAWNED_THREAD = "scala/sys/process/ProcessImpl$Spawn$$anon$1";
+    static final String PIPE_THREAD = "scala/sys/process/ProcessImpl$PipeThread";
+
     /** A class of the program that calls the methods of Await. */
     static final String CALLER = "com/example/Caller";
 
     private static final String OBJECT = "java/lang/Object";
+    private static final String FORK_JOIN_TASKS = "scala/collection/parallel/ForkJoinTasks";
+    private static final String TASK = "scala/collection/parallel/Task";
+    private static final String FUTURE = "scala/concurrent/Future";
+    private static final String FUNCTION = "scala/Function0";
     private static final String FORK_JOIN_POOL = "java/util/concurrent/ForkJoinPool";
     private static final String CONTEXT_TRAIT = "scala/concurrent/ExecutionContext";
     private static final String CONTEXT_EXECUTOR = "scala/concurrent/ExecutionContextExecutor";
@@ -96,6 +136,26 @@ public final class ScalaClassFiles extends ClassLoader {
     /** Creates an object with the constructor without parameters. */
     Object make(String internalName) throws Exception {
         return type(internalName).getConstructor().newInstance();
+    }
+
+    /** The public methods with the name that take the object and any arguments. */
+    static List<Callable<?>> calls(Object object, String name) {
+        return Arrays.stream(object.getClass().getMethods())
+                .filter(method -> method.getName().equals(name) && !method.isBridge())
+                .<Callable<?>>map(method -> () -> method.invoke(object, arguments(method)))
+                .toList();
+    }
+
+    /** Creates an object with the only constructor and any arguments. */
+    Object makeWithArguments(String internalName) throws Exception {
+        Constructor<?> constructor = type(internalName).getConstructors()[0];
+        return constructor.newInstance(arguments(constructor));
+    }
+
+    private static Object[] arguments(Executable method) {
+        return Arrays.stream(method.getParameterTypes())
+                .map(type -> type == long.class ? (Object) 1L : type == boolean.class ? true : null)
+                .toArray();
     }
 
     /** What the call throws while a check is running, or null. */
@@ -151,6 +211,9 @@ public final class ScalaClassFiles extends ClassLoader {
         pools(files);
         parallelCollections(files);
         await(files);
+        javaFutures(files);
+        waits(files);
+        processes(files);
         files.put(CALLER, caller());
         return files;
     }
@@ -207,6 +270,24 @@ public final class ScalaClassFiles extends ClassLoader {
         constructor(vector, "()V", OBJECT, "()V");
         files.put(PARALLEL_VECTOR, end(vector));
 
+        ClassWriter forkJoin = trait(FORK_JOIN_TASKS, TASKS);
+        files.put(TASK, end(trait(TASK)));
+        files.put(FUNCTION, end(trait(FUNCTION)));
+        method(forkJoin, Opcodes.ACC_PUBLIC, "execute", "(L" + TASK + ";)L" + FUNCTION + ";");
+        method(
+                forkJoin,
+                Opcodes.ACC_PUBLIC,
+                "executeAndWaitResult",
+                "(L" + TASK + ";)L" + OBJECT + ";");
+        files.put(FORK_JOIN_TASKS, end(forkJoin));
+        ClassWriter support = type(FORK_JOIN_TASK_SUPPORT, OBJECT, FORK_JOIN_TASKS, TASK_SUPPORT);
+        constructor(support, "()V", OBJECT, "()V");
+        files.put(FORK_JOIN_TASK_SUPPORT, end(support));
+        ClassWriter pools = type(FORK_JOIN_TASKS_OBJECT, OBJECT);
+        constructor(pools, "()V", OBJECT, "()V");
+        method(pools, Opcodes.ACC_PUBLIC, "defaultForkJoinPool", "()L" + FORK_JOIN_POOL + ";");
+        files.put(FORK_JOIN_TASKS_OBJECT, end(pools));
+
         ClassWriter combiner = trait(COMBINER);
         method(combiner, STATIC, "$init$", "(L" + COMBINER + ";)V");
         method(combiner, Opcodes.ACC_PUBLIC, "combinerTaskSupport", "()L" + TASK_SUPPORT + ";");
@@ -214,6 +295,56 @@ public final class ScalaClassFiles extends ClassLoader {
         ClassWriter vectorCombiner = type(VECTOR_COMBINER, OBJECT, COMBINER);
         constructor(vectorCombiner, "()V", OBJECT, "()V");
         files.put(VECTOR_COMBINER, end(vectorCombiner));
+    }
+
+    private static void javaFutures(Map<String, byte[]> files) {
+        files.put(FUTURE, end(trait(FUTURE)));
+        ClassWriter future = type(JAVA_FUTURE, OBJECT);
+        constructor(future, "(L" + FUTURE + ";)V", OBJECT, "()V");
+        JAVA_FUTURE_METHODS.forEach(
+                (name, parameters) ->
+                        method(
+                                future,
+                                Opcodes.ACC_PUBLIC,
+                                name,
+                                parameters + "Ljava/util/concurrent/CompletableFuture;"));
+        method(future, Opcodes.ACC_PUBLIC, "get", "()L" + OBJECT + ";");
+        method(
+                future,
+                Opcodes.ACC_PUBLIC,
+                "get",
+                "(JLjava/util/concurrent/TimeUnit;)L" + OBJECT + ";");
+        files.put(JAVA_FUTURE, end(future));
+    }
+
+    private static void waits(Map<String, byte[]> files) {
+        ClassWriter variable = type(SYNC_VAR, OBJECT);
+        constructor(variable, "()V", OBJECT, "()V");
+        method(variable, Opcodes.ACC_PUBLIC, "get", "()L" + OBJECT + ";");
+        method(variable, Opcodes.ACC_PUBLIC, "get", "(J)L" + OBJECT + ";");
+        method(variable, Opcodes.ACC_PUBLIC, "take", "()L" + OBJECT + ";");
+        method(variable, Opcodes.ACC_PUBLIC, "take", "(J)L" + OBJECT + ";");
+        method(variable, Opcodes.ACC_PUBLIC, "put", "(L" + OBJECT + ";)V");
+        method(variable, Opcodes.ACC_PUBLIC, "unset", "()V");
+        files.put(SYNC_VAR, end(variable));
+
+        for (String name : new String[] {CHANNEL, SYNC_CHANNEL}) {
+            ClassWriter channel = type(name, OBJECT);
+            constructor(channel, "()V", OBJECT, "()V");
+            method(channel, Opcodes.ACC_PUBLIC, "read", "()L" + OBJECT + ";");
+            method(channel, Opcodes.ACC_PUBLIC, "write", "(L" + OBJECT + ";)V");
+            files.put(name, end(channel));
+        }
+    }
+
+    private static void processes(Map<String, byte[]> files) {
+        files.put(FUNCTION, end(trait(FUNCTION)));
+        ClassWriter spawned = type(SPAWNED_THREAD, OBJECT);
+        constructor(spawned, "(L" + FUNCTION + ";)V", OBJECT, "()V");
+        files.put(SPAWNED_THREAD, end(spawned));
+        ClassWriter pipe = type(PIPE_THREAD, OBJECT);
+        constructor(pipe, "(ZL" + FUNCTION + ";)V", OBJECT, "()V");
+        files.put(PIPE_THREAD, end(pipe));
     }
 
     private static void await(Map<String, byte[]> files) {

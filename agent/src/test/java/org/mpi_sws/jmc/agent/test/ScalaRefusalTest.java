@@ -7,20 +7,27 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.ForkJoinPool;
+import java.util.concurrent.ForkJoinTask;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException;
 
 /**
- * The global execution context and the parallel collections of the Scala library are refused by name
- * during a check, whether or not the agent instruments the library. The strategy does not matter: the
- * refusal comes before any event. The classes are those of {@link ScalaClassFiles}.
+ * The global execution context and the parallel collections of the Scala library, and the Java futures
+ * that it makes from its own, are refused by name during a check, whether or not the agent instruments
+ * the library. The strategy does not matter: the refusal comes before any event. The classes are those
+ * of {@link ScalaClassFiles}.
  */
 class ScalaRefusalTest {
 
@@ -37,6 +44,7 @@ class ScalaRefusalTest {
                 program + ",scalaLibrary=false",
                 program + ",excludedPackages=scala",
                 program + ",scalaLibrary=false,excludedPackages=scala",
+                program + ",excludedPackages=scala.concurrent.impl.",
                 "scalaLibrary=true",
                 "scalaLibrary=false");
     }
@@ -140,6 +148,104 @@ class ScalaRefusalTest {
                     });
         } finally {
             pool.shutdownNow();
+        }
+    }
+
+    /** The other methods that give work to the pool; it inherits them from classes of the JDK. */
+    @ParameterizedTest
+    @MethodSource("settings")
+    void otherWaysToUseThePool(String options) throws Exception {
+        ScalaClassFiles library = new ScalaClassFiles(options);
+        ForkJoinPool pool = (ForkJoinPool) library.make(ScalaClassFiles.POOL);
+        AtomicInteger ran = new AtomicInteger();
+        Runnable run = ran::incrementAndGet;
+        Callable<Integer> call = ran::incrementAndGet;
+        ExecutorService service = pool;
+        Map<String, Callable<?>> uses = new LinkedHashMap<>();
+        uses.put(
+                "execute(ForkJoinTask)",
+                () -> {
+                    ForkJoinTask<?> task = ForkJoinTask.adapt(run);
+                    pool.execute(task);
+                    return task.join();
+                });
+        uses.put("submit(ForkJoinTask)", () -> pool.submit(ForkJoinTask.adapt(run)).get());
+        uses.put("submit(Runnable)", () -> pool.submit(run).get());
+        uses.put("submit(Runnable) of the interface", () -> service.submit(run).get());
+        uses.put("submit(Runnable, T)", () -> pool.submit(run, 1).get());
+        uses.put("submit(Callable)", () -> pool.submit(call).get());
+        uses.put("invoke(ForkJoinTask)", () -> pool.invoke(ForkJoinTask.adapt(call)));
+        uses.put("invokeAll", () -> pool.invokeAll(List.of(call)));
+        uses.put("invokeAll with a time", () -> pool.invokeAll(List.of(call), 30, TimeUnit.SECONDS));
+        uses.put("invokeAny", () -> pool.invokeAny(List.of(call)));
+        uses.put("invokeAny with a time", () -> pool.invokeAny(List.of(call), 30, TimeUnit.SECONDS));
+        try {
+            for (Map.Entry<String, Callable<?>> use : uses.entrySet()) {
+                refusedInACheck("ExecutionContext.global", use.getValue());
+                assertEquals(0, pool.getPoolSize(), use.getKey() + " has started a thread");
+            }
+            assertEquals(0, ran.get());
+            int expected = 0;
+            for (Map.Entry<String, Callable<?>> use : uses.entrySet()) {
+                use.getValue().call();
+                expected++;
+                assertEquals(expected, ran.get(), use.getKey() + " outside a check");
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    /** The pool of the parallel collections, which a program can also ask for itself. */
+    @ParameterizedTest
+    @MethodSource("settings")
+    void defaultPoolOfTheParallelCollections(String options) throws Exception {
+        ScalaClassFiles library = new ScalaClassFiles(options);
+        Object tasks = library.make(ScalaClassFiles.FORK_JOIN_TASKS_OBJECT);
+        Method pool = tasks.getClass().getMethod("defaultForkJoinPool");
+        refused("defaultForkJoinPool", () -> pool.invoke(tasks));
+    }
+
+    /** A support for tasks that was made before the check, and is given a task in it. */
+    @ParameterizedTest
+    @MethodSource("settings")
+    void taskSupportMadeBeforeTheCheck(String options) throws Exception {
+        ScalaClassFiles library = new ScalaClassFiles(options);
+        Object support = library.make(ScalaClassFiles.FORK_JOIN_TASK_SUPPORT);
+        for (String name : new String[] {"execute", "executeAndWaitResult"}) {
+            refusedEach(PARALLEL, support, name, 1);
+        }
+    }
+
+    /** {@code asJava} makes a future whose methods use the common pool of the JDK. */
+    @ParameterizedTest
+    @MethodSource("settings")
+    void javaFutureOfAScalaFuture(String options) throws Exception {
+        ScalaClassFiles library = new ScalaClassFiles(options);
+        refused(
+                "FutureConverters",
+                () -> library.makeWithArguments(ScalaClassFiles.JAVA_FUTURE));
+    }
+
+    /** The future was made before the check, and is used in it. */
+    @ParameterizedTest
+    @MethodSource("settings")
+    void javaFutureMadeBeforeTheCheck(String options) throws Exception {
+        ScalaClassFiles library = new ScalaClassFiles(options);
+        Object future = library.makeWithArguments(ScalaClassFiles.JAVA_FUTURE);
+        for (String name : ScalaClassFiles.JAVA_FUTURE_METHODS.keySet()) {
+            refusedEach("FutureConverters", future, name, 1);
+        }
+        refusedEach("FutureConverters", future, "get", 2);
+    }
+
+    /** Every method with the name is refused, and there are {@code count} of them. */
+    private static void refusedEach(String construct, Object object, String name, int count)
+            throws Exception {
+        List<Callable<?>> calls = ScalaClassFiles.calls(object, name);
+        assertEquals(count, calls.size(), name);
+        for (Callable<?> call : calls) {
+            refused(construct, call);
         }
     }
 

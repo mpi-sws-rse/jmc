@@ -1,0 +1,134 @@
+package org.mpi_sws.jmc.agent.test;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.List;
+import java.util.concurrent.Callable;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException;
+
+/**
+ * The waits and the threads of the Scala library that JMC sees only if the agent instruments the
+ * library. They are refused by name if it does not, and left alone if it does. The strategy does not
+ * matter: the refusal comes before any event. The classes are those of {@link ScalaClassFiles}.
+ */
+class ScalaWaitRefusalTest {
+
+    /** Every call is refused before the library's code runs, and goes through outside a check. */
+    private static void refused(String construct, List<Callable<?>> calls) throws Exception {
+        assertFalse(calls.isEmpty(), construct);
+        for (Callable<?> call : calls) {
+            int before = ScalaClassFiles.count();
+            Throwable thrown = ScalaClassFiles.thrownInACheck(call);
+            assertNotNull(thrown, "not refused: " + construct);
+            assertEquals(JmcUnsupportedFeatureException.class, thrown.getClass(), thrown.toString());
+            String message = thrown.getMessage();
+            assertTrue(message.startsWith("not supported: "), message);
+            assertTrue(message.contains(construct), message);
+            assertEquals(before, ScalaClassFiles.count(), construct + ": the library was called");
+            call.call();
+            assertEquals(before + 1, ScalaClassFiles.count(), construct + " outside a check");
+        }
+    }
+
+    /** Every call reaches the library's code during a check. */
+    private static void notRefused(String construct, List<Callable<?>> calls) {
+        assertFalse(calls.isEmpty(), construct);
+        for (Callable<?> call : calls) {
+            int before = ScalaClassFiles.count();
+            assertNull(ScalaClassFiles.thrownInACheck(call), construct);
+            assertEquals(before + 1, ScalaClassFiles.count(), construct);
+        }
+    }
+
+    /** What to expect of the calls. */
+    private interface Expectation {
+        void of(String construct, List<Callable<?>> calls) throws Exception;
+    }
+
+    private static void waits(ScalaClassFiles library, Expectation expected) throws Exception {
+        Object variable = library.make(ScalaClassFiles.SYNC_VAR);
+        // With and without a time.
+        assertEquals(2, ScalaClassFiles.calls(variable, "get").size());
+        assertEquals(2, ScalaClassFiles.calls(variable, "take").size());
+        for (String name : new String[] {"get", "take", "put"}) {
+            expected.of("scala.concurrent.SyncVar." + name, ScalaClassFiles.calls(variable, name));
+        }
+        Object channel = library.make(ScalaClassFiles.CHANNEL);
+        expected.of("scala.concurrent.Channel.read", ScalaClassFiles.calls(channel, "read"));
+        Object sync = library.make(ScalaClassFiles.SYNC_CHANNEL);
+        for (String name : new String[] {"read", "write"}) {
+            expected.of("scala.concurrent.SyncChannel." + name, ScalaClassFiles.calls(sync, name));
+        }
+    }
+
+    private static void processes(ScalaClassFiles library, Expectation expected) throws Exception {
+        for (String name :
+                new String[] {ScalaClassFiles.SPAWNED_THREAD, ScalaClassFiles.PIPE_THREAD}) {
+            expected.of("scala.sys.process", List.of(() -> library.makeWithArguments(name)));
+        }
+    }
+
+    /** Neither method waits. */
+    private static void othersAreNotRefused(ScalaClassFiles library) throws Exception {
+        notRefused(
+                "Channel.write",
+                ScalaClassFiles.calls(library.make(ScalaClassFiles.CHANNEL), "write"));
+        notRefused(
+                "SyncVar.unset",
+                ScalaClassFiles.calls(library.make(ScalaClassFiles.SYNC_VAR), "unset"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "instrumentingPackages=com.example,scalaLibrary=false",
+                "scalaLibrary=false",
+                "instrumentingPackages=com.example,excludedPackages=scala",
+                "instrumentingPackages=com.example,scalaLibrary=false,excludedPackages=scala",
+                "instrumentingPackages=scala,scalaLibrary=false",
+                "instrumentingPackages=scala.concurrent.mytest,scalaLibrary=false"
+            })
+    void refusedIfTheLibraryIsNotInstrumented(String options) throws Exception {
+        ScalaClassFiles library = new ScalaClassFiles(options);
+        waits(library, ScalaWaitRefusalTest::refused);
+        processes(library, ScalaWaitRefusalTest::refused);
+        othersAreNotRefused(library);
+    }
+
+    /** The classes are not in the package {@code scala.concurrent.impl}. */
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "instrumentingPackages=com.example",
+                "instrumentingPackages=com.example,scalaLibrary=true",
+                "instrumentingPackages=com.example,excludedPackages=scala.concurrent.impl."
+            })
+    void notRefusedIfTheLibraryIsInstrumented(String options) throws Exception {
+        ScalaClassFiles library = new ScalaClassFiles(options);
+        waits(library, ScalaWaitRefusalTest::notRefused);
+        processes(library, ScalaWaitRefusalTest::notRefused);
+        othersAreNotRefused(library);
+    }
+
+    /** What counts is whether the class with the wait or the thread is instrumented. */
+    @Test
+    void aPartOfTheLibrary() throws Exception {
+        ScalaClassFiles concurrentOnly =
+                new ScalaClassFiles("instrumentingPackages=scala.concurrent,scalaLibrary=false");
+        waits(concurrentOnly, ScalaWaitRefusalTest::notRefused);
+        processes(concurrentOnly, ScalaWaitRefusalTest::refused);
+
+        ScalaClassFiles withoutConcurrent =
+                new ScalaClassFiles(
+                        "instrumentingPackages=com.example,excludedPackages=scala.concurrent.");
+        waits(withoutConcurrent, ScalaWaitRefusalTest::refused);
+        processes(withoutConcurrent, ScalaWaitRefusalTest::notRefused);
+    }
+}

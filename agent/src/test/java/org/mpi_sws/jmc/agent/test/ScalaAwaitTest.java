@@ -15,7 +15,8 @@ import org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException;
 
 /**
  * {@code Await.result} and {@code Await.ready} are refused by name if the agent does not instrument
- * the Scala library, since the thread would then wait outside JMC. The strategy does not matter: the
+ * the Scala library, since the thread would then wait outside JMC. The wait itself is in the package
+ * {@code scala.concurrent.impl}, so it is enough that this one is left out. The strategy does not matter: the
  * refusal comes before any event. The classes are those of {@link ScalaClassFiles}.
  */
 class ScalaAwaitTest {
@@ -57,7 +58,8 @@ class ScalaAwaitTest {
                 "instrumentingPackages=com.example,scalaLibrary=false",
                 "scalaLibrary=false",
                 "instrumentingPackages=com.example,excludedPackages=scala",
-                "instrumentingPackages=com.example,scalaLibrary=false,excludedPackages=scala"
+                "instrumentingPackages=com.example,scalaLibrary=false,excludedPackages=scala",
+                "instrumentingPackages=com.example,excludedPackages=scala.concurrent.impl."
             })
     void refusedIfTheLibraryIsNotInstrumented(String options) throws Exception {
         for (Map.Entry<String, Callable<?>> entry : calls(options).entrySet()) {

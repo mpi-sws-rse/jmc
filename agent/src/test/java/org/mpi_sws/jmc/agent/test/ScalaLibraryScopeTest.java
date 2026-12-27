@@ -34,6 +34,12 @@ class ScalaLibraryScopeTest {
                 "instrumentingPackages=com.example,excludedPackages=scala | com/example/Main",
                 "instrumentingPackages=com.example,excludedPackages=scala.collection | scala/Option",
                 "scalaLibrary=true | scala/Option",
+                "instrumentingPackages=scala.concurrent.mytest,scalaLibrary=false | scala/concurrent/mytest/Main",
+                "instrumentingPackages=scala.concurrent.mytest.,scalaLibrary=false | scala/concurrent/mytest/Main",
+                "instrumentingPackages=com.example;scala.concurrent.mytest,scalaLibrary=false | com/example/Main",
+                "instrumentingPackages=scala.concurrent.mytest | scala/Option",
+                "instrumentingPackages=scala | scala/Option",
+                "instrumentingPackages=scala.,scalaLibrary=true | scala/Option",
             })
     void instrumented(String options, String name) throws Exception {
         byte[] file = ScalaClassFiles.plainClass(name);
@@ -56,6 +62,16 @@ class ScalaLibraryScopeTest {
                 "instrumentingPackages=com.example | com/x/scala/Main",
                 "instrumentingPackages=com.example | scalax/Main",
                 "instrumentingPackages=com.example,scalaLibrary=true | scalax/Main",
+                "instrumentingPackages=scala.concurrent.mytest,scalaLibrary=false | scala/Option",
+                "instrumentingPackages=scala.concurrent.mytest,scalaLibrary=false | scala/concurrent/Map",
+                "instrumentingPackages=scala,scalaLibrary=false | scala/Option",
+                "instrumentingPackages=scala.,scalaLibrary=false | scala/Option",
+                "instrumentingPackages=scala,scalaLibrary=false | scala/concurrent/mytest/Main",
+                "instrumentingPackages=scala.concurrent.mytest,excludedPackages=scala | scala/concurrent/mytest/Main",
+                "instrumentingPackages=scala.concurrent.mytest,scalaLibrary=false,"
+                        + "excludedPackages=scala.concurrent.mytest | scala/concurrent/mytest/Main",
+                "instrumentingPackages=scala.concurrent.mytest,scalaLibrary=false,"
+                        + "excludedPackages=scala.concurrent.mytest.gen | scala/concurrent/mytest/gen/Main",
             })
     void leftAsItIs(String options, String name) throws Exception {
         byte[] file = ScalaClassFiles.plainClass(name);
