@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Runs the tests of a module that JUnit finds, and fails if one of them fails, does not end or did not run.
 #
-#   integration-tests.sh each          one Gradle invocation per method, without the packages jmt and mpmem
+#   integration-tests.sh each [i/n]    one Gradle invocation per method, without the packages jmt and mpmem; with i/n
+#                                      only part i of n: every n-th test, so that the parts together are all tests
 #   integration-tests.sh read-values   the packages jmt and mpmem, in one invocation of testReadValues
 #   integration-tests.sh agent         the tests of the module agent, in one invocation
 #   integration-tests.sh launcher      the classes of core that scripts/launcher-tests.txt names, one invocation per
@@ -31,8 +32,13 @@ case "$MODE" in
   each | read-values) MODULE=integration-test ;;
   agent) MODULE=agent ;;
   launcher) MODULE=core ;;
-  *) echo "usage: $0 each|read-values|agent|launcher"; exit 2 ;;
+  *) echo "usage: $0 each [i/n]|read-values|agent|launcher"; exit 2 ;;
 esac
+PART="${2:-1/1}"
+if ! [[ "$PART" =~ ^([1-9][0-9]?)/([1-9][0-9]?)$ ]] || [ "${PART%/*}" -gt "${PART#*/}" ] || { [ "$MODE" != each ] && [ $# -gt 1 ]; }; then
+  echo "usage: $0 each [i/n]|read-values|agent|launcher, with i from 1 to n"
+  exit 2
+fi
 OUT=$MODULE/build/test-selection
 LIST=$MODULE/build/test-list.tsv
 READ_VALUES='^org\.mpi_sws\.jmc\.test\.(jmt|mpmem)\.'
@@ -56,7 +62,11 @@ fi
 
 awk -F'\t' '$1 == "enabled" { print $2 }' "$LIST" | sort -u > "$OUT/enabled"
 case "$MODE" in
-  each) grep -Ev "$READ_VALUES" "$OUT/enabled" > "$OUT/found" ;;
+  each)
+    grep -Ev "$READ_VALUES" "$OUT/enabled" > "$OUT/all-parts"
+    awk -v i="${PART%/*}" -v n="${PART#*/}" 'NR % n == i % n' "$OUT/all-parts" > "$OUT/found"
+    [ "$PART" = 1/1 ] || echo "Part $PART of the $(wc -l < "$OUT/all-parts") tests that run one by one."
+    ;;
   read-values) grep -E "$READ_VALUES" "$OUT/enabled" > "$OUT/found" ;;
   agent) cp "$OUT/enabled" "$OUT/found" ;;
   launcher)
