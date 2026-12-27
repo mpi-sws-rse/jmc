@@ -14,9 +14,9 @@ import org.objectweb.asm.Opcodes;
  * <p>Must come after {@link JmcThreadVisitor} in the chain. The superclasses are only looked up for a
  * class that has a method {@code run()} and a superclass other than {@code Object}.
  *
- * <p>Limit: if the agent leaves out a class between {@code Thread} and this one (an annotation, a
- * finalizer, the scope) that has its own {@code run()}, that method still replaces the one of {@code
- * JmcThread}.
+ * <p>If the agent leaves out a class between {@code Thread} and this one (an annotation, a finalizer, the
+ * scope) that has its own {@code run()}, that method still replaces the one of {@code JmcThread}, and
+ * {@code JmcThread.start()} refuses the thread.
  */
 final class JmcThreadSubclassVisitor extends ClassVisitor {
 

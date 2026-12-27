@@ -151,6 +151,7 @@ public class JmcScheduledFuture<T> implements RunnableScheduledFuture<T> {
     public JmcScheduledFuture(JmcThread thread, T result, long delay, TimeUnit unit, boolean periodic) {
         Generation.exitIfLeftover();
         thread.requireCurrentGeneration();
+        thread.refuseOwnRunMethod();
         this.future = new CompletableFuture<>();
         JmcRuntimeUtils.writeEventWithoutYield(
                 this.future,
@@ -187,6 +188,7 @@ public class JmcScheduledFuture<T> implements RunnableScheduledFuture<T> {
     public JmcScheduledFuture(JmcThread thread, long delay, TimeUnit unit, boolean periodic) {
         Generation.exitIfLeftover();
         thread.requireCurrentGeneration();
+        thread.refuseOwnRunMethod();
         this.future = new CompletableFuture<>();
         JmcRuntimeUtils.writeEventWithoutYield(
                 this.future,

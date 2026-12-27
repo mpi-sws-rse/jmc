@@ -6,11 +6,14 @@ import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.Duration;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mpi_sws.jmc.annotations.JmcIgnoreInstrumentation;
 import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
 import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
 import org.mpi_sws.jmc.checker.JmcModelChecker;
@@ -229,6 +232,111 @@ public class ThreadSubclassTest {
         } catch (InterruptedException e) {
             throw new IllegalStateException(e);
         }
+    }
+
+    private static class NoArguments extends Thread {
+        @Override
+        public void run() {}
+    }
+
+    /** The agent leaves this class out, but not its superclass. */
+    @JmcIgnoreInstrumentation
+    private static class LeftOut extends NoArguments {
+        @Override
+        public void run() {
+            super.run();
+            throw new AssertionError("in a class that is left out");
+        }
+    }
+
+    private static class BelowLeftOut extends LeftOut {
+        @Override
+        public void run() {
+            super.run();
+        }
+    }
+
+    private static void refused(String strategy, Runnable program) {
+        JmcCheckerException thrown =
+                assertThrows(JmcCheckerException.class, () -> check(strategy, program));
+        assertTrue(
+                thrown.getMessage()
+                        .startsWith("not supported: a thread with the method run() of " + LeftOut.class.getName()),
+                thrown.getMessage());
+    }
+
+    /** Its method would run outside the task, and its failure would be missed. */
+    @ParameterizedTest
+    @CsvSource({"trust, false", "trust, true", "random, false", "random, true", "pct, false"})
+    public void aClassThatIsLeftOutIsRefused(String strategy, boolean below) {
+        refused(strategy, () -> (below ? new BelowLeftOut() : new LeftOut()).start());
+    }
+
+    /** The program catches the refusal. */
+    @Test
+    public void aCaughtRefusalEndsTheCheck() {
+        refused(
+                "random",
+                () -> {
+                    try {
+                        new LeftOut().start();
+                    } catch (RuntimeException e) {
+                        // The check must not pass.
+                    }
+                });
+    }
+
+    /** A pool would not run the method. */
+    @ParameterizedTest
+    @CsvSource({
+        "trust, execute", "random, execute", "random, submit", "random, submitWithResult"
+    })
+    public void aPoolRefusesAClassThatIsLeftOut(String strategy, String call) {
+        refused(
+                strategy,
+                () -> {
+                    Thread thread = new LeftOut();
+                    ExecutorService pool = Executors.newSingleThreadExecutor();
+                    switch (call) {
+                        case "execute" -> pool.execute(thread);
+                        case "submit" -> pool.submit(thread);
+                        case "submitWithResult" -> pool.submit(thread, 1);
+                        default -> throw new IllegalArgumentException(call);
+                    }
+                    pool.shutdown();
+                });
+    }
+
+    /** Not visible outside this package, so the compiler gives {@link LeftOutWithBridge} a method. */
+    static class HiddenNoArguments extends Thread {
+        static int runs;
+
+        @Override
+        public void run() {
+            runs++;
+        }
+    }
+
+    @JmcIgnoreInstrumentation
+    public static class LeftOutWithBridge extends HiddenNoArguments {}
+
+    /** The method that the compiler has added only calls the one of the superclass. */
+    @ParameterizedTest
+    @ValueSource(strings = {"trust", "random"})
+    public void aClassThatIsLeftOutWithoutAMethodRuns(String strategy) throws Exception {
+        check(
+                strategy,
+                () -> {
+                    HiddenNoArguments.runs = 0;
+                    Thread thread = new LeftOutWithBridge();
+                    thread.start();
+                    try {
+                        thread.join();
+                    } catch (InterruptedException e) {
+                        throw new IllegalStateException(e);
+                    }
+                    assertEquals(1, HiddenNoArguments.runs, "runs");
+                });
     }
 
     /** A class that is no thread keeps its method {@code run()}, also when it calls {@code super.run()}. */

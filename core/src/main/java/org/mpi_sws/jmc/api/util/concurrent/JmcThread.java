@@ -6,6 +6,7 @@ import org.mpi_sws.jmc.runtime.Generation;
 import org.mpi_sws.jmc.runtime.GenerationCarrier;
 import org.mpi_sws.jmc.runtime.HaltExecutionException;
 import org.mpi_sws.jmc.runtime.HaltTaskException;
+import org.mpi_sws.jmc.runtime.JmcRefusal;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
 import org.mpi_sws.jmc.runtime.LeftoverThreadExit;
@@ -286,6 +287,40 @@ public class JmcThread extends Thread implements GenerationCarrier {
     }
 
     /**
+     * Refuses a thread whose class or superclass below this one has a {@code run()} of its own. The agent
+     * renames the method in the classes that it instruments; a class that it leaves out below one of them
+     * keeps the name. After {@link #start()} that method would run outside the task, and in a pool it
+     * would not run: the check would wait for ever or miss a failure. Called before a thread is started
+     * and where a pool takes it.
+     *
+     * <p>A class that extends this one in its source can have such a method. The agent never makes the
+     * superclass of a class that it leaves out this one, so that tells them apart.
+     */
+    final void refuseOwnRunMethod() {
+        for (Class<?> c = getClass(); c != JmcThread.class; c = c.getSuperclass()) {
+            if (declaresRun(c)) {
+                if (c.getSuperclass() != JmcThread.class) {
+                    JmcRefusal.refuse(
+                            "a thread with the method run() of "
+                                    + c.getName()
+                                    + ", which is not instrumented but extends an instrumented thread");
+                }
+                return;
+            }
+        }
+    }
+
+    private static boolean declaresRun(Class<?> type) {
+        try {
+            // A bridge only calls the method of the superclass.
+            return !type.getDeclaredMethod("run").isBridge();
+        } catch (NoSuchMethodException | LinkageError | TypeNotPresentException e) {
+            // also if a class named in the declaration of some method does not exist
+            return false;
+        }
+    }
+
+    /**
      * Tells the runtime what ended the body of this task, for the checker to fail the check
      * with it if it is a failure ({@link JmcRuntime#taskFailed}), and keeps the text for the
      * handler of uncaught exceptions.
@@ -374,6 +409,7 @@ public class JmcThread extends Thread implements GenerationCarrier {
     public void start() {
         Generation.exitIfLeftover();
         requireCurrentGeneration();
+        refuseOwnRunMethod();
         Long taskId = JmcRuntime.currentTask();
         if (getState() == State.NEW) {
             // The started task inherits the starter's causal past, which need not be the creator's.

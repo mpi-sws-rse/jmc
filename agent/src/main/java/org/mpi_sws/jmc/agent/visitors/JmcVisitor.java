@@ -56,7 +56,8 @@ public class JmcVisitor {
      *       JmcScheduledExecutorClassVisitor} → {@code JmcFutureTaskClassVisitor} → {@code
      *       JmcExecutorsClassVisitor} → {@link JmcAtomicVisitor} → {@link JmcReentrantLockVisitor} →
      *       {@code ThreadClassVisitor} → {@code ThreadCallReplacerClassVisitor} → {@link
-     *       JmcNativeMethodVisitor} → {@link JmcThreadSubclassVisitor} → {@link JmcUnmodelledVisitor} → {@code ReadWriteClassVisitor}
+     *       JmcNativeMethodVisitor} → {@link JmcThreadSubclassVisitor} →
+     *       {@link JmcUnmodelledVisitor} → {@code ReadWriteClassVisitor}
      *       → the {@link org.objectweb.asm.ClassWriter} that emits the result.
      * </ol>
      *
