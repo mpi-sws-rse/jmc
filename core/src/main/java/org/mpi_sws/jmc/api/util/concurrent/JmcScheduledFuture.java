@@ -236,7 +236,7 @@ public class JmcScheduledFuture<T> implements RunnableScheduledFuture<T> {
      * @throws InterruptedException if interrupted
      */
     final void awaitEnd() throws InterruptedException {
-        thread.joinTask(0L);
+        thread.joinTask(0L, JmcThread.LIMITED);
     }
 
     /**
@@ -244,11 +244,12 @@ public class JmcScheduledFuture<T> implements RunnableScheduledFuture<T> {
      * program has run it.
      *
      * @param millis the timeout of the join (not modelled)
+     * @param limited whether the program waits with a time limit
      * @throws InterruptedException if interrupted
      */
-    private void awaitResult(long millis) throws InterruptedException {
+    private void awaitResult(long millis, boolean limited) throws InterruptedException {
         if (!calledByProgram) {
-            thread.joinTask(millis);
+            thread.joinTask(millis, limited ? JmcThread.LIMITED : null);
         }
         while (removed && !future.isDone()) {
             JmcRuntime.yield();
@@ -300,6 +301,7 @@ public class JmcScheduledFuture<T> implements RunnableScheduledFuture<T> {
         if (isDone()) {
             return false;
         }
+        JmcRuntime.noteMissingWakeUp("java.util.concurrent.Future.cancel");
         cancelled = true;
         future.cancel(mayInterruptIfRunning);
         return true;
@@ -348,7 +350,7 @@ public class JmcScheduledFuture<T> implements RunnableScheduledFuture<T> {
     @Override
     public T get() throws InterruptedException, ExecutionException {
         LOGGER.debug("Waiting on scheduled future: {}", thread.getTaskId());
-        awaitResult(0L);
+        awaitResult(0L, false);
         JmcRuntimeUtils.readEventWithoutYield(
                 this.future, "java/util/concurrent/CompletableFuture", "result", "Z");
         T result = future.get();
@@ -371,7 +373,7 @@ public class JmcScheduledFuture<T> implements RunnableScheduledFuture<T> {
     public T get(long timeout, TimeUnit unit)
             throws InterruptedException, ExecutionException, TimeoutException {
         long waitTime = unit.toMillis(timeout);
-        awaitResult(waitTime);
+        awaitResult(waitTime, true);
         LOGGER.debug("Waiting on scheduled future {} with timeout: {}ms", thread.getTaskId(), waitTime);
         // Currently we do not support timeouts, therefore the timeout here is ignored
         JmcRuntimeUtils.readEventWithoutYield(

@@ -216,12 +216,12 @@ public class JmcFuture<T> implements RunnableFuture<T> {
     }
 
     /**
-     * Waits until the task has ended, without a read of its result.
+     * Waits until the task has ended, without a read of its result. For a wait with a time limit.
      *
      * @throws InterruptedException if interrupted
      */
     final void awaitEnd() throws InterruptedException {
-        thread.joinTask(0L);
+        thread.joinTask(0L, JmcThread.LIMITED);
     }
 
     /**
@@ -229,11 +229,12 @@ public class JmcFuture<T> implements RunnableFuture<T> {
      * program has run it.
      *
      * @param millis the timeout of the join (not modelled)
+     * @param limited whether the program waits with a time limit
      * @throws InterruptedException if interrupted
      */
-    private void awaitResult(long millis) throws InterruptedException {
+    private void awaitResult(long millis, boolean limited) throws InterruptedException {
         if (!calledByProgram) {
-            thread.joinTask(millis);
+            thread.joinTask(millis, limited ? JmcThread.LIMITED : null);
         }
         while (removed && !future.isDone()) {
             JmcRuntime.yield();
@@ -250,6 +251,7 @@ public class JmcFuture<T> implements RunnableFuture<T> {
      */
     @Override
     public boolean cancel(boolean b) {
+        JmcRuntime.noteMissingWakeUp("java.util.concurrent.Future.cancel");
         return false;
     }
 
@@ -296,7 +298,7 @@ public class JmcFuture<T> implements RunnableFuture<T> {
     @Override
     public T get() throws InterruptedException, ExecutionException {
         LOGGER.debug("Waiting on future: {}", thread.getTaskId());
-        awaitResult(0L);
+        awaitResult(0L, false);
         JmcRuntimeUtils.readEventWithoutYield(
                 this.future, "java/util/concurrent/CompletableFuture", "result", "Z");
         T result = future.get();
@@ -319,7 +321,7 @@ public class JmcFuture<T> implements RunnableFuture<T> {
     public T get(long l, TimeUnit timeUnit)
             throws InterruptedException, ExecutionException, TimeoutException {
         long waitTime = timeUnit.toMillis(l);
-        awaitResult(waitTime);
+        awaitResult(waitTime, true);
         LOGGER.debug("Waiting on future {} with timeout: {}ms", thread.getTaskId(), waitTime);
         // Currently we do not support timeouts, therefore the timeout here is ignored
         JmcRuntimeUtils.readEventWithoutYield(
