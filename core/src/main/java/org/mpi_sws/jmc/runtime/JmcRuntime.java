@@ -171,7 +171,6 @@ public class JmcRuntime {
         LOGGER.debug("Tearing down!");
         taskManager.reset();
         Generation.awaitDeliveries();
-        JmcArrays.end();
         long expired = Generation.takeExpiredWaits();
         if (expired > 0) {
             LOGGER.warn(
@@ -197,6 +196,7 @@ public class JmcRuntime {
             scheduler.shutdown(report);
         } finally {
             awaitStartedThreads();
+            JmcArrays.end();
         }
     }
 

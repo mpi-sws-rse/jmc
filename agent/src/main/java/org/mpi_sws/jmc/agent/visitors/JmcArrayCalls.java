@@ -96,9 +96,9 @@ final class JmcArrayCalls {
         }
         if (name.equals("toArray")
                 && descriptor.equals(TO_ARRAY)
-                && (owner.startsWith("java/util/")
-                        || hierarchy != null
-                                && hierarchy.implementsLibrary(owner, name, descriptor)
+                && (hierarchy == null
+                        ? owner.startsWith("java/util/")
+                        : hierarchy.extendsReplaced(owner, "java/util/Collection")
                                 && hierarchy.isOfLibrary(owner, name, descriptor))) {
             call(mv, name, "(Ljava/util/Collection;" + TO_ARRAY.substring(1));
             return true;
@@ -122,10 +122,12 @@ final class JmcArrayCalls {
         if (owner.startsWith("[") || owner.startsWith("org/mpi_sws/jmc/")) {
             return false;
         }
-        boolean takesArray =
-                owner.equals("java/lang/reflect/Array")
-                        && (name.startsWith("get") && !name.equals("getLength")
-                                || name.startsWith("set"));
+        if (owner.equals("java/lang/String")
+                && (descriptor.equals("([C)V") || descriptor.equals("([B)V"))) {
+            // replace(..) has reported the reads
+            return false;
+        }
+        boolean takesArray = isUserOfObjects(owner, name);
         Type[] arguments = Type.getArgumentTypes(descriptor);
         for (int i = 0; i < arguments.length; i++) {
             takesArray |=
@@ -135,7 +137,24 @@ final class JmcArrayCalls {
         return takesArray
                 && (hierarchy == null
                         ? owner.startsWith("java/")
-                        : hierarchy.isOfLibrary(owner, name, descriptor));
+                        // A method that no class file shows, such as those of a VarHandle, is unknown too.
+                        : !hierarchy.isRewritten(owner, name, descriptor));
+    }
+
+    /** Whether the method uses the elements of an array that it gets as an object, or in another array. */
+    private static boolean isUserOfObjects(String owner, String name) {
+        return switch (owner) {
+            case "java/lang/reflect/Array" ->
+                    name.startsWith("get") && !name.equals("getLength") || name.startsWith("set");
+            case "java/util/Arrays" -> name.startsWith("deep");
+            case "java/util/Objects" -> name.equals("deepEquals");
+            case "java/io/ObjectOutputStream" ->
+                    name.equals("writeObject") || name.equals("writeUnshared");
+            case "scala/runtime/ScalaRunTime$" ->
+                    name.startsWith("array_") && !name.equals("array_length");
+            case "scala/Array$" -> name.equals("copy") || name.equals("slowcopy");
+            default -> false;
+        };
     }
 
     private static void call(MethodVisitor mv, String name, String descriptor) {

@@ -33,7 +33,8 @@ public class JmcVisitor {
      * Applies the pipeline using {@link InstrumentationLevel#FULL} instrumentation.
      *
      * @param classFileBuffer the input class file as a byte array
-     * @return the transformed bytes, or the original bytes for an enum or a class with a finalizer
+     * @return the transformed bytes, or those of an enum or a class with a finalizer, where only the
+     *     accesses to array elements are noted ({@link JmcUntrackedArrays})
      * @see #transform(byte[], InstrumentationLevel)
      */
     public static byte[] transform(byte[] classFileBuffer) {
@@ -70,7 +71,8 @@ public class JmcVisitor {
      *
      * @param classFileBuffer the input class file as a byte array
      * @param level the instrumentation level controlling which visitors are applied
-     * @return the transformed bytes, or the original bytes for an enum or a class with a finalizer
+     * @return the transformed bytes, or those of an enum or a class with a finalizer, where only the
+     *     accesses to array elements are noted ({@link JmcUntrackedArrays})
      */
     public static byte[] transform(byte[] classFileBuffer, InstrumentationLevel level) {
         return transform(classFileBuffer, level, false);
@@ -86,7 +88,8 @@ public class JmcVisitor {
      * @param classFileBuffer the input class file as a byte array
      * @param level the instrumentation level controlling which visitors are applied
      * @param readValues whether field reads take their values from the scheduling strategy
-     * @return the transformed bytes, or the original bytes for an enum or a class with a finalizer
+     * @return the transformed bytes, or those of an enum or a class with a finalizer, where only the
+     *     accesses to array elements are noted ({@link JmcUntrackedArrays})
      */
     public static byte[] transform(
             byte[] classFileBuffer, InstrumentationLevel level, boolean readValues) {
@@ -113,7 +116,8 @@ public class JmcVisitor {
      *     class can get another superclass
      * @param loaded the loaded class with a given name (with dots) that {@code loader} sees, or
      *     {@code null} if there is none; it must not load a class
-     * @return the transformed bytes, or the original bytes for an enum or a class with a finalizer
+     * @return the transformed bytes, or those of an enum or a class with a finalizer, where only the
+     *     accesses to array elements are noted ({@link JmcUntrackedArrays})
      */
     public static byte[] transform(
             byte[] classFileBuffer,
@@ -144,7 +148,7 @@ public class JmcVisitor {
 
 
         if (enumVisitor.isEnum()) {
-            return classFileBuffer;
+            return JmcUntrackedArrays.note(classFileBuffer, level, hierarchy);
         }
 
         ClassReader finalizerCr = new ClassReader(classFileBuffer);
@@ -154,7 +158,7 @@ public class JmcVisitor {
         finalizerCr.accept(finalizerVisitor, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
 
         if (finalizerVisitor.hasFinalizer()) {
-            return classFileBuffer;
+            return JmcUntrackedArrays.note(classFileBuffer, level, hierarchy);
         }
 
 

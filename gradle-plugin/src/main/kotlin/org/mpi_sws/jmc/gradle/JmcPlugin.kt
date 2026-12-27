@@ -156,6 +156,9 @@ class JmcPlugin : Plugin<Project> {
         if (extension.instrumentationLevel != "full") {
             args.add("instrumentationLevel=${extension.instrumentationLevel}")
         }
+        if (!extension.arrayElements) {
+            args.add("arrayElements=false")
+        }
         return args
     }
 }
@@ -207,4 +210,10 @@ open class JmcExtension {
      *   Much faster for large codebases where most fields are accessed under locks.
      */
     var instrumentationLevel: String = "full"
+
+    /**
+     * Whether accesses to array elements are events for the strategies that need them, such as trust.
+     * Without them such a check says that it is incomplete if the program uses an array.
+     */
+    var arrayElements: Boolean = true
 }

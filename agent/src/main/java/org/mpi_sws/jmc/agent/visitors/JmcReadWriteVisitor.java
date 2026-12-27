@@ -470,6 +470,9 @@ public class JmcReadWriteVisitor {
          */
         private boolean fresh;
 
+        /** Whether the last instruction has left a copy of the value below an array and its index. */
+        private boolean copied;
+
         @Override
         public void visitVarInsn(int opcode, int index) {
             fresh = false;
@@ -478,7 +481,7 @@ public class JmcReadWriteVisitor {
 
         @Override
         public void visitTypeInsn(int opcode, String type) {
-            fresh = opcode == Opcodes.ANEWARRAY;
+            fresh = opcode == Opcodes.ANEWARRAY || opcode == Opcodes.CHECKCAST && fresh;
             super.visitTypeInsn(opcode, type);
         }
 
@@ -549,7 +552,9 @@ public class JmcReadWriteVisitor {
          */
         @Override
         public void visitInsn(int opcode) {
-            fresh = opcode >= Opcodes.IASTORE && opcode <= Opcodes.SASTORE;
+            // The value of an assignment, as in f(a[0] = b), is copied just before the store.
+            fresh = opcode >= Opcodes.IASTORE && opcode <= Opcodes.SASTORE && !copied;
+            copied = opcode == Opcodes.DUP_X2 || opcode == Opcodes.DUP2_X2;
             continues = opcode != Opcodes.ATHROW;
             if (!arrays) {
                 super.visitInsn(opcode);

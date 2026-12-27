@@ -117,4 +117,10 @@ public class DagEstimationStrategy extends RandomSchedulingStrategy implements E
         estimationCollector.save(
                 "build/test-results/jmc-report/", "pestor-result.txt", "pestor-final-result.txt");
     }
+
+    /** The estimate is for the executions of trust, which has these events. */
+    @Override
+    public boolean needsArrayElements() {
+        return true;
+    }
 }

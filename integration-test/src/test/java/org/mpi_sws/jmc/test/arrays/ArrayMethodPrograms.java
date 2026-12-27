@@ -1,5 +1,7 @@
 package org.mpi_sws.jmc.test.arrays;
 
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -7,6 +9,7 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
 
 /** Calls of methods of the JDK that use the elements of an array of the program. */
@@ -76,9 +79,104 @@ class ArrayMethodPrograms {
             case "reference" -> {
                 java.util.function.Function<String[], List<String>> f = Arrays::asList;
             }
+            case "assigned" -> {
+                String[][] kept = new String[1][];
+                Arrays.asList(kept[0] = words);
+            }
+            case "deep" -> Arrays.deepToString(new String[][] {words});
+            case "enum" -> Register.ONE.increment();
+            case "handle" -> setByHandle();
             case "choice" -> Arrays.asList(bytes[0] == 1 ? words : new String[] {"c"});
             default -> throw new IllegalArgumentException(how);
         }
+    }
+
+    /** The library gets the array once, before the only execution of a check that sees no conflict. */
+    static class View {
+        static final Integer[] CELL = {0};
+        static final List<Integer> LIST = Arrays.asList(CELL);
+    }
+
+    static void view() {
+        Thread other = new Thread(() -> View.LIST.set(0, 1));
+        other.start();
+        Integer seen = View.CELL[0];
+        join(other);
+    }
+
+    enum Register {
+        ONE;
+
+        private final int[] cell = {0};
+
+        void increment() {
+            cell[0]++;
+        }
+
+        /** Uses no array that another thread can have. */
+        static Register named(String name) {
+            for (Register r : values()) {
+                if (r.name().equals(name)) {
+                    return r;
+                }
+            }
+            throw new IllegalArgumentException(String.format("%s of %s", name, "Register"));
+        }
+    }
+
+    private static final VarHandle ELEMENT = MethodHandles.arrayElementVarHandle(int[].class);
+
+    static void setByHandle() {
+        ELEMENT.setVolatile(new int[1], 0, 1);
+    }
+
+    private static void join(Thread thread) {
+        try {
+            thread.join();
+        } catch (InterruptedException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** One array is equal to itself, whatever another thread does to it. */
+    static void equalToItself() {
+        int[] a = {0};
+        Thread other = new Thread(() -> a[0] = 1);
+        other.start();
+        boolean equal = Arrays.equals(a, a);
+        join(other);
+        if (!equal) {
+            throw new AssertionError("not equal");
+        }
+    }
+
+    /** Sorting writes no element that stays the same. */
+    static void sortsWhatIsSorted() {
+        int[] a = {1, 2};
+        Thread other = new Thread(() -> a[0] = 0);
+        other.start();
+        Arrays.sort(a);
+        join(other);
+        if (a[0] != 0) {
+            throw new AssertionError("the write is lost");
+        }
+    }
+
+    /** The other thread reads the first copied element and changes the second one before it is copied. */
+    static void copyInSteps(Set<Integer> seen) {
+        int[] a = {1, 1};
+        int[] b = {0, 0};
+        Thread other =
+                new Thread(
+                        () -> {
+                            if (b[0] == 1) {
+                                a[1] = 5;
+                            }
+                        });
+        other.start();
+        System.arraycopy(a, 0, b, 0, 2);
+        join(other);
+        seen.add(b[1]);
     }
 
     /** The arrays of these calls are made for the call. */
@@ -93,6 +191,11 @@ class ArrayMethodPrograms {
                 "a",
                 1);
         List.of("a", "b").toArray(new String[0]);
+        Arrays.asList((Object[]) new String[] {"a"});
+        Register.named("ONE");
+        new String(new byte[2]);
+        char[] text = {'a'};
+        new String(text);
         String.valueOf(new char[] {'a'});
     }
 
@@ -274,6 +377,20 @@ class ArrayMethodPrograms {
         new StringBuilder("uv").getChars(1, 2, chars, 0);
         r.put("chars", new String(chars) + String.valueOf(chars) + String.copyValueOf(chars));
         r.put("bytes", new String(new byte[] {65, 66}));
+        int[] shifted = {1, 2, 3, 4};
+        System.arraycopy(shifted, 0, shifted, 1, 3);
+        System.arraycopy(new int[] {8, 9}, 0, shifted, 0, 0);
+        r.put("shifted up", Arrays.toString(shifted));
+        System.arraycopy(shifted, 1, shifted, 0, 3);
+        r.put("shifted down", Arrays.toString(shifted));
+        r.put("no array to copy", thrown(() -> System.arraycopy("a", 0, shifted, 0, 0)));
+        r.put("other type", thrown(() -> System.arraycopy(new long[1], 0, shifted, 0, 1)));
+        r.put("negative length", thrown(() -> System.arraycopy(shifted, 0, shifted, 0, -1)));
+        r.put("too long", thrown(() -> System.arraycopy(shifted, 1, shifted, 0, Integer.MAX_VALUE)));
+        double[] zeros = {0.0, -0.0, Double.NaN, -1};
+        Arrays.sort(zeros);
+        r.put("zeros", Arrays.toString(zeros) + Arrays.equals(zeros, zeros.clone()));
+        r.put("lengths", "" + Arrays.equals(new int[1], new int[2]) + Arrays.equals(shifted, null));
         r.put("deep", Arrays.toString(new int[][] {{1}, {2}}.clone()[1]));
         r.put("bounds", thrown(() -> System.arraycopy(chars, 0, chars, 3, 2)));
         r.put("store", thrown(() -> System.arraycopy(new Object[] {1}, 0, new String[1], 0, 1)));

@@ -508,6 +508,7 @@ Regular tests still run normally with `./gradlew :iceberg-core:test`.
 | `instrumentingPackage` | List    | Packages to instrument                                                                      | `[]`                             |
 | `excludedPackages`     | List    | Packages to skip                                                                            | `[]`                             |
 | `instrumentationLevel` | String  | Instrumentation granularity: `"full"` or `"sync_points_only"` (see below)                   | `"full"`                         |
+| `arrayElements`        | boolean | Whether accesses to array elements are events under `trust` (see below)                     | `true`                           |
 | `target`               | String  | Subproject path (e.g. `":iceberg-core"`). Empty = current project.                          | `""`                             |
 | `testTask`             | String  | Task name (e.g. `"jmcTest"`). Creates the task if it doesn't exist. Empty = all Test tasks. | `""`                             |
 | `debug`                | boolean | Dump instrumented bytecode to disk                                                          | `false`                          |
@@ -532,6 +533,14 @@ jmc {
     instrumentationLevel = "sync_points_only"
 }
 ```
+
+A check with `trust` and `sync_points_only` says that it is incomplete: it does not see the plain fields and array elements.
+
+### Array elements
+
+Under `trust`, every access to an array element is an event. `arrayElements = false` (agent option `arrayElements=false`)
+switches this off; a check of a program that uses an array then says that it is incomplete. See the
+[user guide](docs/User%20guide.md#array-elements).
 
 When using the agent directly (without the plugin):
 

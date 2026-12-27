@@ -1,5 +1,6 @@
 package org.mpi_sws.jmc.runtime;
 
+import java.lang.reflect.Array;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Comparator;
@@ -15,12 +16,13 @@ import java.util.function.IntUnaryOperator;
  * <p>The code of the JDK is not instrumented, so what it does with the elements is no event. The agent
  * replaces the calls of these methods in instrumented code by calls of the methods of the same name here.
  * They report a read of every element that the JDK's method reads, let that method work on a copy that no
- * other thread sees, and report a write of every element that it writes, all of them after the reads. If
+ * other thread sees, and then report a write of every element that it writes; {@link #arraycopy} reads and
+ * writes one element after the other. If
  * accesses to array elements are no events in the check (see {@link JmcArrays}), they only call it.
  *
  * <p>Java does not say in which order these methods use the elements. A check explores the one order from
  * the first element to the last. A method that throws an exception after it has written some elements has
- * written none here.
+ * written none here, except {@link #arraycopy} and {@link #setAll}.
  *
  * <p>Not covered: every other method of a library that gets an array of the program, and references to
  * methods. A check whose strategy needs the accesses then says that it is incomplete, and names the
@@ -65,7 +67,7 @@ public final class JmcArrayMethods {
     private static <A> A read(A array, int from, int to) {
         A copy = copy(array);
         if (copy != array) {
-            int end = Math.min(to, java.lang.reflect.Array.getLength(array));
+            int end = Math.min(to, Array.getLength(array));
             for (int i = Math.max(0, from); i < end; i++) {
                 load(array, i, copy);
             }
@@ -139,14 +141,95 @@ public final class JmcArrayMethods {
         return copy == array ? cloned(array) : copy;
     }
 
-    /** Replaces {@code System.arraycopy}. */
+    /**
+     * Replaces {@code System.arraycopy}. Each element is read and then written, from the first to the last;
+     * from the last to the first if the array is copied onto itself further up.
+     */
     public static void arraycopy(Object source, int from, Object target, int to, int length) {
-        Object copy = target == null || source == null ? target : copy(target);
-        // throws what the call has to throw, before the first event
-        System.arraycopy(source, from, copy, to, length);
-        if (copy != target) {
-            System.arraycopy(read(source, from, from + length), from, copy, to, length);
-            write(target, copy, to, to + length);
+        if (JmcArrays.isPlain() || !fits(source, from, target, to, length)) {
+            // throws what the call has to throw, if the arguments do not fit
+            System.arraycopy(source, from, target, to, length);
+            return;
+        }
+        boolean down = source == target && from < to;
+        for (int k = 0; k < length; k++) {
+            int i = down ? length - 1 - k : k;
+            copyElement(source, from + i, target, to + i);
+        }
+    }
+
+    private static boolean fits(Object source, int from, Object target, int to, int length) {
+        return source != null
+                && target != null
+                && source.getClass().isArray()
+                && (source instanceof Object[]
+                        ? target instanceof Object[]
+                        : source.getClass() == target.getClass())
+                && from >= 0
+                && to >= 0
+                && length >= 0
+                && from <= Array.getLength(source) - length
+                && to <= Array.getLength(target) - length;
+    }
+
+    private static void copyElement(Object source, int i, Object target, int j) {
+        if (source instanceof Object[] a) {
+            JmcArrays.storeRef((Object[]) target, j, JmcArrays.loadRef(a, i));
+        } else if (source instanceof int[] a) {
+            JmcArrays.storeInt((int[]) target, j, JmcArrays.loadInt(a, i));
+        } else if (source instanceof long[] a) {
+            JmcArrays.storeLong((long[]) target, j, JmcArrays.loadLong(a, i));
+        } else if (source instanceof float[] a) {
+            JmcArrays.storeFloat((float[]) target, j, JmcArrays.loadFloat(a, i));
+        } else if (source instanceof double[] a) {
+            JmcArrays.storeDouble((double[]) target, j, JmcArrays.loadDouble(a, i));
+        } else if (source instanceof char[] a) {
+            JmcArrays.storeChar((char[]) target, j, JmcArrays.loadChar(a, i));
+        } else if (source instanceof short[] a) {
+            JmcArrays.storeShort((short[]) target, j, JmcArrays.loadShort(a, i));
+        } else {
+            JmcArrays.storeByte(target, j, JmcArrays.loadByte(source, i));
+        }
+    }
+
+    /** Reports a write of the elements that sorting has changed, as only these are written in Java too. */
+    private static void writeChanged(Object array, Object before, Object sorted, int from, int to) {
+        if (sorted == array) {
+            return;
+        }
+        for (int i = from; i < to; i++) {
+            if (!same(before, sorted, i)) {
+                write(array, sorted, i, i + 1);
+            }
+        }
+    }
+
+    private static boolean same(Object first, Object second, int i) {
+        // equals of the boxed numbers tells 0.0 from -0.0
+        return first instanceof Object[] a
+                ? a[i] == ((Object[]) second)[i]
+                : Array.get(first, i).equals(Array.get(second, i));
+    }
+
+    /** A copy of the values that were read, or the array itself if the accesses are no events. */
+    private static <A> A keep(A array, A read) {
+        return read == array ? read : cloned(read);
+    }
+
+    /** Whether the elements of two arrays are to be compared; else the answer needs none of them. */
+    private static boolean compares(Object first, Object second) {
+        return first != second
+                && first != null
+                && second != null
+                && Array.getLength(first) == Array.getLength(second)
+                && !JmcArrays.isPlain();
+    }
+
+    /** Reads two arrays of one length in turns: both first elements, then both second ones. */
+    private static void readBoth(Object first, Object copy1, Object second, Object copy2) {
+        for (int i = 0; i < Array.getLength(first); i++) {
+            load(first, i, copy1);
+            load(second, i, copy2);
         }
     }
 
@@ -201,15 +284,17 @@ public final class JmcArrayMethods {
     /** Replaces the method of {@code Arrays}. */
     public static void sort(int[] array) {
         int[] copy = read(array, 0, Integer.MAX_VALUE);
+        int[] before = keep(array, copy);
         Arrays.sort(copy);
-        write(array, copy, 0, array.length);
+        writeChanged(array, before, copy, 0, array.length);
     }
 
     /** Replaces the method of {@code Arrays}. */
     public static void sort(int[] array, int from, int to) {
         int[] copy = read(array, from, to);
+        int[] before = keep(array, copy);
         Arrays.sort(copy, from, to);
-        write(array, copy, from, to);
+        writeChanged(array, before, copy, from, to);
     }
 
     /** Replaces the method of {@code Arrays}. */
@@ -224,7 +309,13 @@ public final class JmcArrayMethods {
 
     /** Replaces the method of {@code Arrays}. */
     public static boolean equals(int[] first, int[] second) {
-        return Arrays.equals(read(first, 0, Integer.MAX_VALUE), read(second, 0, Integer.MAX_VALUE));
+        if (!compares(first, second)) {
+            return Arrays.equals(first, second);
+        }
+        int[] copy1 = copy(first);
+        int[] copy2 = copy(second);
+        readBoth(first, copy1, second, copy2);
+        return Arrays.equals(copy1, copy2);
     }
 
     /** Replaces the method of {@code Arrays}. */
@@ -254,15 +345,17 @@ public final class JmcArrayMethods {
     /** Replaces the method of {@code Arrays}. */
     public static void sort(long[] array) {
         long[] copy = read(array, 0, Integer.MAX_VALUE);
+        long[] before = keep(array, copy);
         Arrays.sort(copy);
-        write(array, copy, 0, array.length);
+        writeChanged(array, before, copy, 0, array.length);
     }
 
     /** Replaces the method of {@code Arrays}. */
     public static void sort(long[] array, int from, int to) {
         long[] copy = read(array, from, to);
+        long[] before = keep(array, copy);
         Arrays.sort(copy, from, to);
-        write(array, copy, from, to);
+        writeChanged(array, before, copy, from, to);
     }
 
     /** Replaces the method of {@code Arrays}. */
@@ -277,7 +370,13 @@ public final class JmcArrayMethods {
 
     /** Replaces the method of {@code Arrays}. */
     public static boolean equals(long[] first, long[] second) {
-        return Arrays.equals(read(first, 0, Integer.MAX_VALUE), read(second, 0, Integer.MAX_VALUE));
+        if (!compares(first, second)) {
+            return Arrays.equals(first, second);
+        }
+        long[] copy1 = copy(first);
+        long[] copy2 = copy(second);
+        readBoth(first, copy1, second, copy2);
+        return Arrays.equals(copy1, copy2);
     }
 
     /** Replaces the method of {@code Arrays}. */
@@ -307,15 +406,17 @@ public final class JmcArrayMethods {
     /** Replaces the method of {@code Arrays}. */
     public static void sort(float[] array) {
         float[] copy = read(array, 0, Integer.MAX_VALUE);
+        float[] before = keep(array, copy);
         Arrays.sort(copy);
-        write(array, copy, 0, array.length);
+        writeChanged(array, before, copy, 0, array.length);
     }
 
     /** Replaces the method of {@code Arrays}. */
     public static void sort(float[] array, int from, int to) {
         float[] copy = read(array, from, to);
+        float[] before = keep(array, copy);
         Arrays.sort(copy, from, to);
-        write(array, copy, from, to);
+        writeChanged(array, before, copy, from, to);
     }
 
     /** Replaces the method of {@code Arrays}. */
@@ -330,7 +431,13 @@ public final class JmcArrayMethods {
 
     /** Replaces the method of {@code Arrays}. */
     public static boolean equals(float[] first, float[] second) {
-        return Arrays.equals(read(first, 0, Integer.MAX_VALUE), read(second, 0, Integer.MAX_VALUE));
+        if (!compares(first, second)) {
+            return Arrays.equals(first, second);
+        }
+        float[] copy1 = copy(first);
+        float[] copy2 = copy(second);
+        readBoth(first, copy1, second, copy2);
+        return Arrays.equals(copy1, copy2);
     }
 
     /** Replaces the method of {@code Arrays}. */
@@ -360,15 +467,17 @@ public final class JmcArrayMethods {
     /** Replaces the method of {@code Arrays}. */
     public static void sort(double[] array) {
         double[] copy = read(array, 0, Integer.MAX_VALUE);
+        double[] before = keep(array, copy);
         Arrays.sort(copy);
-        write(array, copy, 0, array.length);
+        writeChanged(array, before, copy, 0, array.length);
     }
 
     /** Replaces the method of {@code Arrays}. */
     public static void sort(double[] array, int from, int to) {
         double[] copy = read(array, from, to);
+        double[] before = keep(array, copy);
         Arrays.sort(copy, from, to);
-        write(array, copy, from, to);
+        writeChanged(array, before, copy, from, to);
     }
 
     /** Replaces the method of {@code Arrays}. */
@@ -383,7 +492,13 @@ public final class JmcArrayMethods {
 
     /** Replaces the method of {@code Arrays}. */
     public static boolean equals(double[] first, double[] second) {
-        return Arrays.equals(read(first, 0, Integer.MAX_VALUE), read(second, 0, Integer.MAX_VALUE));
+        if (!compares(first, second)) {
+            return Arrays.equals(first, second);
+        }
+        double[] copy1 = copy(first);
+        double[] copy2 = copy(second);
+        readBoth(first, copy1, second, copy2);
+        return Arrays.equals(copy1, copy2);
     }
 
     /** Replaces the method of {@code Arrays}. */
@@ -413,15 +528,17 @@ public final class JmcArrayMethods {
     /** Replaces the method of {@code Arrays}. */
     public static void sort(char[] array) {
         char[] copy = read(array, 0, Integer.MAX_VALUE);
+        char[] before = keep(array, copy);
         Arrays.sort(copy);
-        write(array, copy, 0, array.length);
+        writeChanged(array, before, copy, 0, array.length);
     }
 
     /** Replaces the method of {@code Arrays}. */
     public static void sort(char[] array, int from, int to) {
         char[] copy = read(array, from, to);
+        char[] before = keep(array, copy);
         Arrays.sort(copy, from, to);
-        write(array, copy, from, to);
+        writeChanged(array, before, copy, from, to);
     }
 
     /** Replaces the method of {@code Arrays}. */
@@ -436,7 +553,13 @@ public final class JmcArrayMethods {
 
     /** Replaces the method of {@code Arrays}. */
     public static boolean equals(char[] first, char[] second) {
-        return Arrays.equals(read(first, 0, Integer.MAX_VALUE), read(second, 0, Integer.MAX_VALUE));
+        if (!compares(first, second)) {
+            return Arrays.equals(first, second);
+        }
+        char[] copy1 = copy(first);
+        char[] copy2 = copy(second);
+        readBoth(first, copy1, second, copy2);
+        return Arrays.equals(copy1, copy2);
     }
 
     /** Replaces the method of {@code Arrays}. */
@@ -466,15 +589,17 @@ public final class JmcArrayMethods {
     /** Replaces the method of {@code Arrays}. */
     public static void sort(short[] array) {
         short[] copy = read(array, 0, Integer.MAX_VALUE);
+        short[] before = keep(array, copy);
         Arrays.sort(copy);
-        write(array, copy, 0, array.length);
+        writeChanged(array, before, copy, 0, array.length);
     }
 
     /** Replaces the method of {@code Arrays}. */
     public static void sort(short[] array, int from, int to) {
         short[] copy = read(array, from, to);
+        short[] before = keep(array, copy);
         Arrays.sort(copy, from, to);
-        write(array, copy, from, to);
+        writeChanged(array, before, copy, from, to);
     }
 
     /** Replaces the method of {@code Arrays}. */
@@ -489,7 +614,13 @@ public final class JmcArrayMethods {
 
     /** Replaces the method of {@code Arrays}. */
     public static boolean equals(short[] first, short[] second) {
-        return Arrays.equals(read(first, 0, Integer.MAX_VALUE), read(second, 0, Integer.MAX_VALUE));
+        if (!compares(first, second)) {
+            return Arrays.equals(first, second);
+        }
+        short[] copy1 = copy(first);
+        short[] copy2 = copy(second);
+        readBoth(first, copy1, second, copy2);
+        return Arrays.equals(copy1, copy2);
     }
 
     /** Replaces the method of {@code Arrays}. */
@@ -519,15 +650,17 @@ public final class JmcArrayMethods {
     /** Replaces the method of {@code Arrays}. */
     public static void sort(byte[] array) {
         byte[] copy = read(array, 0, Integer.MAX_VALUE);
+        byte[] before = keep(array, copy);
         Arrays.sort(copy);
-        write(array, copy, 0, array.length);
+        writeChanged(array, before, copy, 0, array.length);
     }
 
     /** Replaces the method of {@code Arrays}. */
     public static void sort(byte[] array, int from, int to) {
         byte[] copy = read(array, from, to);
+        byte[] before = keep(array, copy);
         Arrays.sort(copy, from, to);
-        write(array, copy, from, to);
+        writeChanged(array, before, copy, from, to);
     }
 
     /** Replaces the method of {@code Arrays}. */
@@ -542,7 +675,13 @@ public final class JmcArrayMethods {
 
     /** Replaces the method of {@code Arrays}. */
     public static boolean equals(byte[] first, byte[] second) {
-        return Arrays.equals(read(first, 0, Integer.MAX_VALUE), read(second, 0, Integer.MAX_VALUE));
+        if (!compares(first, second)) {
+            return Arrays.equals(first, second);
+        }
+        byte[] copy1 = copy(first);
+        byte[] copy2 = copy(second);
+        readBoth(first, copy1, second, copy2);
+        return Arrays.equals(copy1, copy2);
     }
 
     /** Replaces the method of {@code Arrays}. */
@@ -581,7 +720,13 @@ public final class JmcArrayMethods {
 
     /** Replaces the method of {@code Arrays}. */
     public static boolean equals(boolean[] first, boolean[] second) {
-        return Arrays.equals(read(first, 0, Integer.MAX_VALUE), read(second, 0, Integer.MAX_VALUE));
+        if (!compares(first, second)) {
+            return Arrays.equals(first, second);
+        }
+        boolean[] copy1 = copy(first);
+        boolean[] copy2 = copy(second);
+        readBoth(first, copy1, second, copy2);
+        return Arrays.equals(copy1, copy2);
     }
 
     /** Replaces the method of {@code Arrays}. */
@@ -611,15 +756,17 @@ public final class JmcArrayMethods {
     /** Replaces the method of {@code Arrays}. */
     public static void sort(Object[] array) {
         Object[] copy = read(array, 0, Integer.MAX_VALUE);
+        Object[] before = keep(array, copy);
         Arrays.sort(copy);
-        write(array, copy, 0, array.length);
+        writeChanged(array, before, copy, 0, array.length);
     }
 
     /** Replaces the method of {@code Arrays}. */
     public static void sort(Object[] array, int from, int to) {
         Object[] copy = read(array, from, to);
+        Object[] before = keep(array, copy);
         Arrays.sort(copy, from, to);
-        write(array, copy, from, to);
+        writeChanged(array, before, copy, from, to);
     }
 
     /** Replaces the method of {@code Arrays}. */
@@ -634,7 +781,13 @@ public final class JmcArrayMethods {
 
     /** Replaces the method of {@code Arrays}. */
     public static boolean equals(Object[] first, Object[] second) {
-        return Arrays.equals(read(first, 0, Integer.MAX_VALUE), read(second, 0, Integer.MAX_VALUE));
+        if (!compares(first, second)) {
+            return Arrays.equals(first, second);
+        }
+        Object[] copy1 = copy(first);
+        Object[] copy2 = copy(second);
+        readBoth(first, copy1, second, copy2);
+        return Arrays.equals(copy1, copy2);
     }
 
     /** Replaces the method of {@code Arrays}. */
@@ -650,15 +803,17 @@ public final class JmcArrayMethods {
     /** Replaces the method of {@code Arrays}. */
     public static void sort(Object[] array, Comparator<Object> order) {
         Object[] copy = read(array, 0, Integer.MAX_VALUE);
+        Object[] before = keep(array, copy);
         Arrays.sort(copy, order);
-        write(array, copy, 0, array.length);
+        writeChanged(array, before, copy, 0, array.length);
     }
 
     /** Replaces the method of {@code Arrays}. */
     public static void sort(Object[] array, int from, int to, Comparator<Object> order) {
         Object[] copy = read(array, from, to);
+        Object[] before = keep(array, copy);
         Arrays.sort(copy, from, to, order);
-        write(array, copy, from, to);
+        writeChanged(array, before, copy, from, to);
     }
 
     /** Replaces the method of {@code Arrays}: a store after each call of the function, as in Java. */

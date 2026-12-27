@@ -2,6 +2,9 @@ package org.mpi_sws.jmc.runtime;
 
 import org.mpi_sws.jmc.strategies.SchedulingStrategy;
 
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+
 /**
  * Accesses to array elements as read and write events.
  *
@@ -40,6 +43,13 @@ public final class JmcArrays {
         boolean switchedOff =
                 "false".equalsIgnoreCase(System.getProperty("jmc.agent.arrayElements"));
         tracked = Boolean.getBoolean("jmc.agent.readValues") || needed && !switchedOff;
+        if (needed) {
+            KEPT.forEach(JmcRuntime::noteIncomplete);
+            if ("sync_points_only".equalsIgnoreCase(System.getProperty("jmc.agent.instrumentationLevel"))) {
+                JmcRuntime.noteIncomplete(
+                        "fields and array elements not tracked with instrumentationLevel=sync_points_only");
+            }
+        }
     }
 
     /** Called when it has ended. */
@@ -71,9 +81,29 @@ public final class JmcArrays {
      * @param method the class and the name of the method
      */
     public static void notTrackedIn(String method) {
+        String note = NOT_TRACKED + " in " + method;
         if (needed) {
-            JmcRuntime.noteIncomplete(NOT_TRACKED + " in " + method);
+            JmcRuntime.noteIncomplete(note);
         }
+        if (KEPT.contains(note)) {
+            return;
+        }
+        // The assertions of a test keep no array.
+        boolean before = !JmcRefusal.inACheck() && !method.startsWith("org.junit.");
+        if (before || isInStaticInitializer()) {
+            KEPT.add(note);
+        }
+    }
+
+    /**
+     * The notes of calls before a check or in a static initializer. The library can still have the array in
+     * every later check, also if the call does not come again.
+     */
+    private static final Set<String> KEPT = ConcurrentHashMap.newKeySet();
+
+    private static boolean isInStaticInitializer() {
+        return StackWalker.getInstance()
+                .walk(frames -> frames.anyMatch(f -> f.getMethodName().equals("<clinit>")));
     }
 
     private static Object read(Object array, int index, Object value, String descriptor) {

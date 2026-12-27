@@ -6,7 +6,10 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import org.junit.jupiter.api.MethodOrderer;
+import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestMethodOrder;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -28,6 +31,7 @@ import java.util.Set;
 /** Trust explores the orders of accesses to array elements, or says that it has not. */
 @JmcIgnoreInstrumentation
 @Timeout(value = 300, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+@TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 class ArrayElementsByDefaultTest {
 
     private static final String SWITCH = "jmc.agent.arrayElements";
@@ -107,8 +111,10 @@ class ArrayElementsByDefaultTest {
     void theMethodsGiveWhatJavaGives(String strategy) throws Exception {
         Map<String, String> java = ArrayMethodPrograms.results();
         List<Map<String, String>> seen = new ArrayList<>();
-        check(strategy, null, () -> seen.add(ArrayMethodPrograms.results()));
+        JmcModelCheckerReport report =
+                check(strategy, null, () -> seen.add(ArrayMethodPrograms.results()));
         assertEquals(java, seen.get(0));
+        assertNull(report.getIncomplete());
         assertEquals(strategy.equals("trust") ? 1 : 50, seen.size());
     }
 
@@ -117,7 +123,10 @@ class ArrayElementsByDefaultTest {
     @CsvSource({
         "asList, java.util.Arrays.asList", "read, java.io.ByteArrayInputStream",
         "format, java.lang.String.format", "reflection, java.lang.reflect.Array.get",
-        "reference, java.util.Arrays.asList", "choice, java.util.Arrays.asList"
+        "reference, java.util.Arrays.asList", "choice, java.util.Arrays.asList",
+        "assigned, java.util.Arrays.asList", "deep, java.util.Arrays.deepToString",
+        "handle, java.lang.invoke.VarHandle.setVolatile",
+        "enum, org.mpi_sws.jmc.test.arrays.ArrayMethodPrograms$Register.increment"
     })
     void anUnknownMethodMakesTheCheckIncomplete(String how, String method) throws Exception {
         JmcFunctionalTestTarget.Target program = () -> ArrayMethodPrograms.unknown(how);
@@ -125,6 +134,33 @@ class ArrayElementsByDefaultTest {
                 "array elements not tracked in " + method,
                 check("trust", "FIFO", program).getIncomplete());
         assertNull(check("random", null, program).getIncomplete());
+    }
+
+    /** Also in a second check, which does not initialize the class again before its one execution. */
+    @Test
+    @Order(Integer.MAX_VALUE)
+    void aLibraryKeepsAnArrayOfAStaticInitializer() throws Exception {
+        for (int i = 0; i < 2; i++) {
+            assertEquals(
+                    "array elements not tracked in java.util.Arrays.asList",
+                    check("trust", "FIFO", ArrayMethodPrograms::view).getIncomplete());
+        }
+    }
+
+    /** No failure that Java does not have. */
+    @Test
+    void noAccessThatJavaDoesNotMake() throws Exception {
+        for (String policy : List.of("FIFO", "LIFO", "RANDOM")) {
+            check("trust", policy, ArrayMethodPrograms::equalToItself);
+            check("trust", policy, ArrayMethodPrograms::sortsWhatIsSorted);
+        }
+    }
+
+    @Test
+    void aCopyIsMadeInSteps() throws Exception {
+        Set<Integer> seen = new HashSet<>();
+        check("trust", "FIFO", () -> ArrayMethodPrograms.copyInSteps(seen));
+        assertEquals(Set.of(1, 5), seen);
     }
 
     @Test
