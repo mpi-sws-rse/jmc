@@ -92,6 +92,26 @@ class MainCleanUpTest {
         assertSameAsWithoutCleanUp(strategy, report);
     }
 
+    /** The clean-up of a failed assertion never ends, so the assertion does not leave main. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "trust"})
+    void aFailureWhoseCleanUpIsStoppedIsNoFailure(String strategy) throws Exception {
+        JmcModelCheckerReport report =
+                run(
+                        strategy,
+                        () -> {
+                            try (Resource resource = () -> JmcAssume.assume(false)) {
+                                throwError();
+                            }
+                        });
+        assertSameAsWithoutCleanUp(strategy, report);
+    }
+
+    private interface Resource extends AutoCloseable {
+        @Override
+        void close();
+    }
+
     /** The same clean-up is reported if the assumption holds. */
     @ParameterizedTest
     @ValueSource(strings = {"random", "pct", "trust"})

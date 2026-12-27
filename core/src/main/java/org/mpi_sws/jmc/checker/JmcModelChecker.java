@@ -629,7 +629,9 @@ public class JmcModelChecker {
                 if (!JmcRuntime.strategy().endedInDeadlock()) {
                     if (JmcRuntime.isTaskHalted() && !(e instanceof HaltCheckerException)) {
                         // JMC had stopped main, by an assumption that does not hold for example. What
-                        // a finally block throws after that is not a behaviour of the program.
+                        // a finally block throws after that is not a behaviour of the program. Nor
+                        // is a failure from before the stop that has not left main: if main waits
+                        // for ever in close() or a finally block, the failure never gets out.
                         JmcRuntime.rethrowIfCutShort();
                     }
                     throw e;

@@ -440,9 +440,13 @@ public class JmcRuntime {
         if (reason != null
                 && reason.getClass() == HaltExecutionException.class
                 && ((HaltExecutionException) reason).isReexecutionNeeded()) {
-            throw HaltExecutionException.reexecutionNeeded();
+            HaltExecutionException halt = HaltExecutionException.reexecutionNeeded();
+            noteCutShort(halt);
+            throw halt;
         }
-        throw HaltTaskException.blocked(currentTask());
+        HaltTaskException halt = HaltTaskException.blocked(currentTask());
+        noteCutShort(halt);
+        throw halt;
     }
 
     /**
