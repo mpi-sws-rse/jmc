@@ -1,0 +1,86 @@
+package org.mpi_sws.jmc.test.trust;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import java.util.ArrayList;
+import java.util.List;
+import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.mpi_sws.jmc.annotations.JmcIgnoreInstrumentation;
+import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
+import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
+import org.mpi_sws.jmc.checker.JmcModelChecker;
+import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
+import org.mpi_sws.jmc.strategies.trust.TrustStrategy;
+
+/** A call that takes a step, but for which the execution graph has no event, does not confuse trust. */
+@JmcIgnoreInstrumentation
+public class StepWithoutEventTest {
+
+    private static JmcCheckerConfiguration.Builder config(String strategy) {
+        return new JmcCheckerConfiguration.Builder()
+                .strategyType(strategy)
+                .numIterations(200)
+                .seed(1L);
+    }
+
+    private static JmcModelCheckerReport check(
+            JmcCheckerConfiguration.Builder config, String call, boolean byMain, List<Integer> ends)
+            throws Exception {
+        return new JmcModelChecker(config.build())
+                .check(
+                        new JmcFunctionalTestTarget(
+                                "step",
+                                () -> StepWithoutEventProgram.run(call, byMain, ends::add)));
+    }
+
+    /** Either thread is first at the monitor: two executions, as without the call. */
+    @ParameterizedTest
+    @CsvSource({
+        "none, FIFO", "none, LIFO", "none, RANDOM",
+        "notify, FIFO", "notify, LIFO", "notify, RANDOM",
+        "notifyAll, FIFO", "notifyAll, LIFO", "notifyAll, RANDOM",
+        "pool isTerminated, FIFO", "pool isTerminated, LIFO",
+        "pool awaitTermination, FIFO", "pool awaitTermination, LIFO",
+        "scheduled isTerminated, FIFO", "scheduled isTerminated, LIFO",
+        "scheduled awaitTermination, FIFO", "scheduled awaitTermination, LIFO"
+    })
+    @Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    void byMainBeforeTheThreads(String call, TrustStrategy.SchedulingPolicy policy)
+            throws Exception {
+        List<Integer> ends = new ArrayList<>();
+        JmcModelCheckerReport report =
+                check(config("trust").schedulingPolicy(policy), call, true, ends);
+        assertEquals(List.of(0, 1), ends.stream().sorted().toList());
+        assertEquals(2, report.getTotalIterations());
+    }
+
+    /**
+     * Each thread takes the monitor twice, to add and to notify: there are six orders of the four
+     * times, and in half of them the first thread adds first.
+     */
+    @ParameterizedTest
+    @CsvSource({
+        "notify, FIFO", "notify, LIFO", "notify, RANDOM",
+        "notifyAll, FIFO", "notifyAll, LIFO", "notifyAll, RANDOM"
+    })
+    @Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    void byTheThreads(String call, TrustStrategy.SchedulingPolicy policy) throws Exception {
+        List<Integer> ends = new ArrayList<>();
+        JmcModelCheckerReport report =
+                check(config("trust").schedulingPolicy(policy), call, false, ends);
+        assertEquals(List.of(0, 0, 0, 1, 1, 1), ends.stream().sorted().toList());
+        assertEquals(6, report.getTotalIterations());
+    }
+
+    /** The estimators run the graphs of trust again, too. */
+    @ParameterizedTest
+    @CsvSource({"trust-estimation", "wg-trust-estimation", "testor"})
+    @Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    void underAnEstimator(String strategy) throws Exception {
+        List<Integer> ends = new ArrayList<>();
+        check(config(strategy), "notifyAll", true, ends);
+        assertEquals(List.of(0, 1), ends.stream().distinct().sorted().toList());
+    }
+}

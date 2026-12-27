@@ -1,0 +1,88 @@
+package org.mpi_sws.jmc.test.trust;
+
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.function.IntConsumer;
+
+/**
+ * Two threads that add to a number one after the other, and one more call, by main before it starts
+ * them or by each of them. The call takes a scheduling step, but orders nothing.
+ */
+final class StepWithoutEventProgram {
+
+    private int x;
+
+    private StepWithoutEventProgram() {}
+
+    /**
+     * Runs the program once.
+     *
+     * @param call the call
+     * @param byMain whether main makes it, and not the threads
+     * @param end gets what the first thread has read
+     */
+    static void run(String call, boolean byMain, IntConsumer end) {
+        StepWithoutEventProgram p = new StepWithoutEventProgram();
+        Object monitor = new Object();
+        ExecutorService pool =
+                switch (call.split(" ")[0]) {
+                    case "pool" -> Executors.newFixedThreadPool(2);
+                    case "scheduled" -> Executors.newScheduledThreadPool(2);
+                    default -> null;
+                };
+        if (byMain) {
+            call(call, monitor, pool);
+        }
+        int[] read = new int[2];
+        Thread[] threads = new Thread[2];
+        for (int i = 0; i < 2; i++) {
+            int me = i;
+            threads[i] =
+                    new Thread(
+                            () -> {
+                                synchronized (monitor) {
+                                    read[me] = p.x;
+                                    p.x = read[me] + 1;
+                                }
+                                if (!byMain) {
+                                    call(call, monitor, pool);
+                                }
+                            });
+            threads[i].start();
+        }
+        try {
+            threads[0].join();
+            threads[1].join();
+        } catch (InterruptedException e) {
+            throw new IllegalStateException(e);
+        }
+        end.accept(read[0]);
+    }
+
+    private static void call(String call, Object monitor, ExecutorService pool) {
+        switch (call) {
+            case "none" -> {}
+            case "notify" -> {
+                synchronized (monitor) {
+                    monitor.notify();
+                }
+            }
+            case "notifyAll" -> {
+                synchronized (monitor) {
+                    monitor.notifyAll();
+                }
+            }
+            case "pool isTerminated", "scheduled isTerminated" -> pool.isTerminated();
+            case "pool awaitTermination", "scheduled awaitTermination" -> {
+                try {
+                    // Without a shutdown before.
+                    pool.awaitTermination(1, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    throw new IllegalStateException(e);
+                }
+            }
+            default -> throw new IllegalArgumentException(call);
+        }
+    }
+}
