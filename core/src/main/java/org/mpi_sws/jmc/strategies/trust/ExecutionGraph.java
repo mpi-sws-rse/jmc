@@ -2476,32 +2476,23 @@ public class ExecutionGraph {
     }
 
     /**
-     * Returns whether the graph represents a blocked execution: some task ends in a blocking label,
-     * or its second-to-last event is a failed (blocked) assume.
+     * Returns whether the graph represents a blocked execution: some task ends in a blocking label, or
+     * an assumption has failed. The clean-up of a task can add events after its failed assumption.
      *
      * @return true if any task is blocked.
      */
     public boolean isBlocked() {
-        boolean blocked = false;
-        // Iterate over taskEvents to see if any task has a blocking label as its last event, or
-        // the event before last is a blocked-assume event (the last event is the noop event representing the finish)
-        for (List<ExecutionGraphNode> taskEventList : taskEvents) {
-            if (!taskEventList.isEmpty()) {
-                ExecutionGraphNode lastEvent = taskEventList.get(taskEventList.size() - 1);
-                if (EventUtils.isBlockingLabel(lastEvent.getEvent())) {
-                    blocked = true;
-                    break;
-                }
-                if (taskEventList.size() > 1) {
-                    ExecutionGraphNode beforeLastEvent = taskEventList.get(taskEventList.size() - 2);
-                    if (EventUtils.isBlockedAssume(beforeLastEvent.getEvent())) {
-                        blocked = true;
-                        break;
-                    }
+        for (List<ExecutionGraphNode> events : taskEvents) {
+            if (!events.isEmpty() && EventUtils.isBlockingLabel(events.get(events.size() - 1).getEvent())) {
+                return true;
+            }
+            for (ExecutionGraphNode node : events) {
+                if (EventUtils.isBlockedAssume(node.getEvent())) {
+                    return true;
                 }
             }
         }
-        return blocked;
+        return false;
     }
 
     /**
