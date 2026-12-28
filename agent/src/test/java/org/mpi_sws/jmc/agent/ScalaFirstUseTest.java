@@ -40,9 +40,15 @@ class ScalaFirstUseTest {
     private static final String LATCH =
             "refused: java.util.concurrent.locks.AbstractQueuedSynchronizer";
 
-    /** Follows the name of an object of the library. */
+    /** The second thread uses the object after the first one has initialised it. */
     private static final String TWO_TASKS =
-            "refused: is first used after a thread was started, by two tasks";
+            "refused: not supported: class scala.concurrent.package$"
+                    + " is first used after a thread was started, by two tasks";
+
+    /** The second thread uses the object before that; trust does not keep it out. */
+    private static final String INITIALISING =
+            "refused: not supported: class scala.concurrent.package$"
+                    + " is used by a task while another task initializes it";
 
     @TempDir static Path classes;
 
@@ -70,16 +76,18 @@ class ScalaFirstUseTest {
         return result;
     }
 
-    /** Whether the outcome is of the expected kind and has the text after it. */
+    /**
+     * Whether the outcome is the expected one: with a full message exactly that, else of the same kind
+     * and with the text.
+     */
     private static boolean is(String expected, String outcome) {
-        if (expected.equals("pass")) {
-            return outcome.equals("pass");
+        if (expected.equals("pass") || expected.startsWith("refused: not supported: ")) {
+            return outcome.equals(expected);
         }
         int text = expected.indexOf(": ") + 2;
         String start = expected.startsWith("refused") ? "refused: not supported: " : "fail: ";
         return outcome.startsWith(start)
-                && outcome.contains(expected.substring(text))
-                && (!expected.equals(TWO_TASKS) || outcome.contains("class scala.concurrent."));
+                && outcome.contains(expected.substring(text));
     }
 
     /** The programs with their outcomes; each has every strategy and both ways to name the scope. */
@@ -110,10 +118,11 @@ class ScalaFirstUseTest {
 
     private static Stream<Arguments> inScope(
             String program, String strategy, List<String> outcomes) {
-        // Under trust an object that two threads use first is refused.
+        // Under trust an object that two threads use first is refused; the order of the threads
+        // decides between the two messages.
         List<String> expected =
                 program.equals("BlockingInTwoThreads") && strategy.equals("trust")
-                        ? List.of("pass", TWO_TASKS)
+                        ? List.of("pass", TWO_TASKS, INITIALISING)
                         : outcomes;
         return Stream.of(
                         "instrumentingPackages=com.example;scala.concurrent." + ON,
