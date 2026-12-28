@@ -30,7 +30,7 @@ public class UnknownThreadTest {
     /** Parts of the work of a refused check can still be in the pool, and must not run in the next check. */
     @AfterEach
     void emptyThePool() {
-        assertTrue(ForkJoinPool.commonPool().awaitQuiescence(30, TimeUnit.SECONDS));
+        assertTrue(DividingLibrary.emptyThePool());
     }
 
     /** Stands for a library that is not instrumented and runs a function on a thread of its own. */
@@ -52,6 +52,10 @@ public class UnknownThreadTest {
     /** Stands for a library that is not instrumented and divides work among the caller and the common pool. */
     @JmcIgnoreInstrumentation
     static final class DividingLibrary {
+        static boolean emptyThePool() {
+            return ForkJoinPool.commonPool().awaitQuiescence(30, TimeUnit.SECONDS);
+        }
+
         /** Keeps all threads of the common pool busy, so that the caller does the whole work. */
         static void runAloneInParallel(int parts, IntConsumer function) {
             int threads = ForkJoinPool.getCommonPoolParallelism();
