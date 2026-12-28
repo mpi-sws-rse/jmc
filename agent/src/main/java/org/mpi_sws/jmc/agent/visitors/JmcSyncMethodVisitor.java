@@ -263,8 +263,10 @@ public class JmcSyncMethodVisitor extends ClassVisitor {
                     methodInfo.getDescriptor(),
                     false);
         } else {
+            // Not a virtual call: a subclass can have a copy with this name too, of the method that
+            // overrides this one and calls it by super.
             newMv.visitMethodInsn(
-                    Opcodes.INVOKEVIRTUAL,
+                    Opcodes.INVOKESPECIAL,
                     className,
                     methodInfo.getUnsyncName(),
                     methodInfo.getDescriptor(),
