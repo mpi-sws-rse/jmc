@@ -20,7 +20,8 @@ lines):
   failingIterationThenTearDown: parkedAtEnd = 2 and the check fails
   executorShutdownWithParkedWorker: parkedAtShutdown >= 1 and a "Failed to wait for task" line
   programInterruptsParkedTask: parkedAtInterrupt >= 1, and a "Failed to wait for task" line or
-    leftoverWake >= 1 (the parked worker left its wait by the interrupt or as a leftover)
+    leftoverWake >= 1 (the parked worker left its wait as a leftover); planned is the refusal of the
+    interrupt, once in main (refusedInMain = 1), with the worker not interrupted (no workerInterrupted)
   mainReturnsLingering twice in one JVM: parkedAtEnd >= 1 in check 1, and leftoverWakeInLaterCheck >= 1
     in check 2 (a worker of check 1 reached the task manager's check while check 2's main ran)
   LeftoverQueuedOnLockStress.run (the lock program): queuedAtAdvance >= 1 (a worker was queued on the
@@ -35,8 +36,8 @@ paused, failed wait. Set "step": no task, failed wait, completed 0, lock not acq
 bound expired), re-entry skipped, scheduler-thread failure, step failure, shut-down wait. Set "all":
 the eight of "leftover", then those of "step" without its failed wait.
 
-Excluded "no task" lines: in executorShutdownWithParkedWorker and programInterruptsParkedTask only (the
-program interrupts a parked managed worker, and the worker's own end step can find no task), a launch's
+Excluded "no task" lines: in executorShutdownWithParkedWorker only (the end of the
+iteration interrupts a parked managed worker, and the worker's own end step can find no task), a launch's
 "no task" lines are left out of the column, and the launch is counted in "no task excluded" and listed
 below the table with its out.txt, only if all hold: the outcome is pass and not a hang; the scheduler-thread
 failure and step failure columns are 0 (no failure flag); the expiry column is 0 (the shut-down wait stayed
@@ -50,6 +51,7 @@ import re
 import sys
 
 LIVE = "were still live"
+REFUSED = "org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException not supported: java.lang.Thread.interrupt()"
 PLAN = {
     "parkedAtReturn,parkedAtReturn": ["pass", "pass"],
     "assertionInIteration5": ["fail java.lang.AssertionError iteration 5"],
@@ -57,11 +59,12 @@ PLAN = {
     "poolShutdownNowWithParkedWorker": ["pass"],
     "parkedInsideSynchronizedBlock": ["pass"],
     "callsInAgainAfterTheMark,setsTheMarkThenYields": ["pass", "pass"],
-    "trustPoolDebugOn": ["fail Explored an inconsistent execution graph"],
+    "trustPoolDebugOn": ["pass"],
     "trustPoolDebugOff": ["pass"],
     "s1Pool": ["fail " + LIVE],
     "s2Pool": ["fail " + LIVE],
     "mpPool": ["fail " + LIVE],
+    "programInterruptsParkedTask": ["fail " + REFUSED],
 }
 PARKED = {"parkedAtReturn,parkedAtReturn", "assertionInIteration5", "poolWorkerParkedAtTheReset",
           "poolShutdownNowWithParkedWorker", "parkedInsideSynchronizedBlock"}
@@ -80,7 +83,7 @@ HEADERS["all"] = HEADERS["leftover"] + ", no task, completed 0, expiry, re-entry
 FAILED_WAIT = {"leftover": 7, "step": 1, "all": 7}
 # column indexes of: no task, expiry, scheduler-thread failure, step failure
 STEP_COLS = {"step": (0, 3, 5, 6), "all": (8, 10, 12, 13)}
-INTERRUPTING = {"executorShutdownWithParkedWorker", "programInterruptsParkedTask"}
+INTERRUPTING = {"executorShutdownWithParkedWorker"}
 THREAD = re.compile(r"\[([^\]]+)\]")
 
 
@@ -152,6 +155,9 @@ def planned(prog, methods, cs):
             words = want.split(" ", 1)[1]
             if not text.startswith("fail") or words not in text:
                 return False
+    if methods == "programInterruptsParkedTask":
+        c = cs[0][1]
+        return c.get("refusedInMain", 0) == 1 and c.get("workerInterrupted", 0) == 0
     return True
 
 

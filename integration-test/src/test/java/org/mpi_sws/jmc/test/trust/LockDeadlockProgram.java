@@ -152,7 +152,7 @@ final class LockDeadlockProgram {
     }
 
     /**
-     * Main holds a lock that three threads need, and joins them. It writes 100 times in a {@code
+     * Main holds a lock that three threads need, and joins them. It writes 1000 times in a {@code
      * finally} block.
      *
      * @return nothing: no execution completes
@@ -177,7 +177,7 @@ final class LockDeadlockProgram {
         try {
             joinAll(threads);
         } finally {
-            for (int i = 0; i < 100; i++) {
+            for (int i = 0; i < 1000; i++) {
                 program.x = i;
             }
         }
