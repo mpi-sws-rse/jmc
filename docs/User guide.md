@@ -94,8 +94,8 @@ a pool's thread. The failure of a thread or task that came before is reported in
   start is not explored. This holds for pools with two or more workers, and for a scheduled pool also with one. Use a
   pool with as many workers as tasks, or the strategy `random` or `pct`, which do not explore every execution. In a pool
   with one worker made by `newFixedThreadPool` or `newSingleThreadExecutor` tasks can wait: they run in the order of
-  their submission. In every pool, `isTerminated()` after a shutdown needs an `awaitTermination()` by the same thread
-  before it, or else the check ends as incomplete.
+  their submission. Under these four strategies, `isTerminated()` of any pool that is shut down ends the check as
+  incomplete, unless the same thread has called `awaitTermination()` after the shutdown and before it.
 
 ## Threads that main does not join
 
