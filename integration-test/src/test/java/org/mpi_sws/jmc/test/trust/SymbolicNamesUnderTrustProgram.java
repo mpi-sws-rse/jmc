@@ -13,7 +13,8 @@ import org.mpi_sws.jmc.api.util.statements.JmcAssert;
  * evaluates the same predicate again; in the programs that say so, only if the first result is
  * true. No thread changes u.
  *
- * <p>Local arrays hold what the threads computed: their elements are not shared-memory events.
+ * <p>Arrays hold what the threads computed. Their elements are events, but no two accesses to the same
+ * element can come in either order, so they add no executions.
  */
 public class SymbolicNamesUnderTrustProgram {
 
@@ -165,8 +166,10 @@ public class SymbolicNamesUnderTrustProgram {
         Thread r =
                 new Thread(
                         () -> {
-                            idle[0] = new Thread(() -> {});
+                            Thread constructed = new Thread(() -> {});
                             c.x = 1;
+                            // Not before the write: another thread could run in between.
+                            idle[0] = constructed;
                         });
         Thread s =
                 new Thread(
