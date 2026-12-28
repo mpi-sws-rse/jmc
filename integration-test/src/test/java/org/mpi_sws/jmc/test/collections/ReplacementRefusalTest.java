@@ -353,7 +353,7 @@ public class ReplacementRefusalTest {
                     () -> map.get().keySet().stream().parallel().sorted().forEach(k -> {}));
             refused(strategy, PARALLEL, () -> map.get().values().stream().parallel().count());
             refused(strategy, PARALLEL, () -> map.get().entrySet().stream().parallel().toList());
-            refused(strategy, PARALLEL, () -> map.get().values().spliterator().trySplit());
+            refused(strategy, name, () -> map.get().values().spliterator().trySplit());
         }
     }
 
@@ -380,7 +380,7 @@ public class ReplacementRefusalTest {
         }
         refused(
                 "trust",
-                name,
+                "java.util.stream.StreamSupport.stream(Spliterator, boolean) for a parallel stream",
                 () ->
                         StreamSupport.stream(
                                         new CopyOnWriteArrayList<>(List.of(1, 2)).spliterator(), true)
