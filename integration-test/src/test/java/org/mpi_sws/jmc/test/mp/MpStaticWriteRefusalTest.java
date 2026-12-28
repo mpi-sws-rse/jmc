@@ -562,17 +562,16 @@ public class MpStaticWriteRefusalTest {
     }
 
     /**
-     * A limit, a failure that the program does not have, and not one of the refusal: the initializers run again before
-     * each execution of a check but its first. So the first execution of a second check in the same JVM starts from the
-     * value that the first check left, also for a field that its initializer assigns. The first check passes.
+     * The initializers run again before each execution of a check, also before its first. So a second check in the same
+     * JVM starts from the initial value of a field that its initializer assigns, not from what the first check left.
      */
     @Test
-    void secondCheckOfAcceptedWrites_startsFromTheFirstOnesValue() {
+    void secondCheckOfAcceptedWrites_startsFromTheInitialValue() {
         Runnable counts = () -> MpProcess.runMain(() -> {
             harmless();
             assertEquals(1, Counter.s++);
         });
         assertEquals(PASSED, Checks.check(null, counts));
-        assertEquals("Assertion error in iteration 0: expected: <1> but was: <2>", Checks.check(null, counts));
+        assertEquals(PASSED, Checks.check(null, counts));
     }
 }

@@ -1142,11 +1142,10 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
      *       initializer, which sets the field back; and before the execution starts, so an execution that
      *       does not use the writing class, or reads the field before it uses that class, finds the value
      *       already written.
-     *   <li>The first execution of a check starts from what an earlier check in the same JVM left, for an
-     *       accepted write as for a refused one: initializers are run again only from the second execution
-     *       on.
      *   <li>The event of a write to a static field comes after the write. A refused write has therefore
-     *       happened, and the value is there for a later check in the same JVM.
+     *       happened, and the value is there for a later check in the same JVM. So is everything else in
+     *       this list that an initializer does not give back: initializers run again before every
+     *       execution of a check, also its first, and what they do not assign stays from the check before.
      *   <li>Changes to an object that a static field of any class refers to are writes to that object, not
      *       to the field, and are not seen here.
      *   <li>Only writes that instrumented code reports are seen: not those of an enum's own code or of a
