@@ -348,6 +348,11 @@ public final class StaticInit {
 
     private static final ThreadLocal<RunOnce> RUN_ONCE = ThreadLocal.withInitial(RunOnce::new);
 
+    /** Not between two executions of a check: an event of that time would belong to the next one. */
+    private static boolean inAnExecution() {
+        return JmcRefusal.inACheck() && !JmcRuntime.isOutside();
+    }
+
     /**
      * Called at the beginning of a static initializer that the JVM runs once: that of an
      * interface, an enum, or another class whose static fields JMC does not initialize. Until
@@ -365,7 +370,7 @@ public final class StaticInit {
         RunOnce state = RUN_ONCE.get();
         if (state.depth == 0) {
             state.type = type;
-            if (JmcRefusal.inACheck() && !under(TRUST)) {
+            if (inAnExecution() && !under(TRUST)) {
                 event(JmcRuntimeEvent.Type.START_STATIC_INIT_EVENT, type);
                 state.announced = true;
             }
@@ -387,7 +392,7 @@ public final class StaticInit {
         state.depth--;
         if (state.depth == 0 && state.announced) {
             state.announced = false;
-            if (JmcRefusal.inACheck()) {
+            if (inAnExecution()) {
                 JmcRuntime.updateEvent(
                         new JmcRuntimeEvent.Builder()
                                 .type(JmcRuntimeEvent.Type.END_STATIC_INIT_EVENT)
@@ -403,7 +408,7 @@ public final class StaticInit {
      */
     static void beforeEvent() {
         RunOnce state = RUN_ONCE.get();
-        if (state.depth > 0 && JmcRefusal.inACheck() && under(TRUST)) {
+        if (state.depth > 0 && inAnExecution() && under(TRUST)) {
             refuse(state.type, "has a static initializer that runs once and reports an event");
         }
     }
