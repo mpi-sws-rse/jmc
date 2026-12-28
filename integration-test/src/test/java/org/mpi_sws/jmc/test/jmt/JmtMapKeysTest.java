@@ -89,7 +89,8 @@ public class JmtMapKeysTest {
      */
     @Test
     public void mapOfAnEarlierCheckUnderJmt() throws Exception {
-        executions("random", JmtMapKeysProgram::mapOfAnInitializer);
+        // Initializes the class; refused if the other test has left a map of jmt there.
+        rightOrRefused("random", JmtMapKeysProgram::mapOfAnInitializer);
         assertEquals(2, executions(JmtMapKeysProgram::twoExecutions));
         rightOrRefused("jmt", JmtMapKeysProgram::mapOfAnInitializer);
     }
@@ -97,7 +98,8 @@ public class JmtMapKeysTest {
     /** The other direction: the map of the second check has no content for another strategy. */
     @Test
     public void mapOfAnEarlierCheckUnderRandom() throws Exception {
-        executions("random", JmtMapKeysProgram::mapOfAnInitializer);
+        // Initializes the class; refused if the other test has left a map of jmt there.
+        rightOrRefused("random", JmtMapKeysProgram::mapOfAnInitializer);
         assertEquals(2, executions(JmtMapKeysProgram::twoExecutions));
         rightOrRefused("random", JmtMapKeysProgram::mapOfAnInitializer);
     }
