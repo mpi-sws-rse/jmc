@@ -210,25 +210,4 @@ public class UnknownThreadTest {
                         })
                 .join();
     }
-
-    /** The parts then go to that pool, and the common one has no threads. */
-    @Test
-    @Timeout(60)
-    void dividedWorkInACheckOnAThreadOfAnotherPoolIsRefused() {
-        ForkJoinPool pool = new ForkJoinPool(1);
-        try {
-            JmcCheckerException e =
-                    pool.submit(
-                                    () ->
-                                            assertThrows(
-                                                    JmcCheckerException.class,
-                                                    () -> check("trust", () -> new Program().writeInADividedWork())))
-                            .join();
-            assertEquals(
-                    "not supported: code of the program in a parallel stream or another ForkJoinTask",
-                    e.getMessage());
-        } finally {
-            pool.shutdown();
-        }
-    }
 }

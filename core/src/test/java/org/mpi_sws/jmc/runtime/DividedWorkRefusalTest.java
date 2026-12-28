@@ -14,12 +14,14 @@ import java.io.File;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.IntStream;
 
 /**
- * A parallel stream is refused also in a JVM whose common pool has no threads, where the caller always
- * does all the work. The size of the pool is set when the JVM starts, so the check runs in a new one.
+ * A parallel stream is refused also if the common pool has no threads and the caller does all the work.
+ * Each check runs in a new JVM: the size of the pool is set when the JVM starts, and an earlier test can
+ * have left threads in it.
  */
 class DividedWorkRefusalTest {
 
@@ -28,7 +30,15 @@ class DividedWorkRefusalTest {
         private Child() {}
 
         public static void main(String[] args) throws Exception {
-            String result = "completed";
+            String result =
+                    args[0].equals("other")
+                            ? new ForkJoinPool(1).submit(Child::check).get()
+                            : check();
+            System.out.println("RESULT " + result);
+            System.exit(0);
+        }
+
+        private static String check() throws Exception {
             try {
                 new JmcModelChecker(
                                 new JmcCheckerConfiguration.Builder()
@@ -46,25 +56,36 @@ class DividedWorkRefusalTest {
                                                     .forEach(i -> count.incrementAndGet());
                                         }));
             } catch (JmcCheckerException e) {
-                result = e.getMessage();
+                return e.getMessage();
             }
-            System.out.println("RESULT " + result);
-            System.exit(0);
+            return "completed";
         }
     }
 
     @Test
     @Timeout(60)
     void aPoolWithoutThreads() throws Exception {
+        assertRefused("0", "main");
+    }
+
+    /** The parts go to the pool of the thread that runs the check. */
+    @Test
+    @Timeout(60)
+    void aCheckOnAThreadOfAnotherPool() throws Exception {
+        assertRefused("3", "other");
+    }
+
+    private static void assertRefused(String parallelism, String pool) throws Exception {
         File out = Files.createTempFile("divided-work", ".log").toFile();
         out.deleteOnExit();
         Process child =
                 new ProcessBuilder(
                                 Path.of(System.getProperty("java.home"), "bin", "java").toString(),
-                                "-Djava.util.concurrent.ForkJoinPool.common.parallelism=0",
+                                "-Djava.util.concurrent.ForkJoinPool.common.parallelism=" + parallelism,
                                 "-cp",
                                 System.getProperty("java.class.path"),
-                                Child.class.getName())
+                                Child.class.getName(),
+                                pool)
                         .redirectErrorStream(true)
                         .redirectOutput(out)
                         .start();
