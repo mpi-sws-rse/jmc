@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.core.LoggerContext;
@@ -72,6 +73,30 @@ public class MpDebugLogTest {
         receiver.await();
     }
 
+    /**
+     * The receiver reads message 1 before message 2 is sent; must then tries message 2 for it, and drops
+     * that because the messages of one sender come in order. The order of the spawns matters.
+     */
+    private static void theSecondMessageIsLate() {
+        MpProcess.Handle receiver =
+                MpProcess.spawn("receiver", () -> Channel.recv(CommunicationModel.P2P, m -> true));
+        MpProcess.Handle sender =
+                MpProcess.spawn(
+                        "sender",
+                        () -> {
+                            Channel.send(CommunicationModel.P2P, receiver.tid(), new Counting(1));
+                            Channel.recv(CommunicationModel.P2P, m -> true);
+                            Channel.send(CommunicationModel.P2P, receiver.tid(), new Counting(2));
+                        });
+        MpProcess.Handle other =
+                MpProcess.spawn(
+                        "other",
+                        () -> Channel.send(CommunicationModel.P2P, sender.tid(), new Counting(3)));
+        receiver.await();
+        sender.await();
+        other.await();
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"mp-random", "must"})
     void theTextOfAMessageIsNotAskedFor(String strategy) throws Exception {
@@ -85,12 +110,14 @@ public class MpDebugLogTest {
                                 .debug(true)
                                 .reportPath(reports.toString())
                                 .build());
-        assertTimeoutPreemptively(
-                Duration.ofSeconds(60),
-                () ->
-                        checker.check(
-                                new JmcFunctionalTestTarget(
-                                        "debug-log", MpDebugLogTest::twoMessagesInOrder)));
+        for (JmcFunctionalTestTarget.Target program :
+                List.<JmcFunctionalTestTarget.Target>of(
+                        MpDebugLogTest::twoMessagesInOrder,
+                        MpDebugLogTest::theSecondMessageIsLate)) {
+            assertTimeoutPreemptively(
+                    Duration.ofSeconds(60),
+                    () -> checker.check(new JmcFunctionalTestTarget("debug-log", program)));
+        }
         assertEquals(0, ASKED.get(), "calls of toString()");
     }
 }
