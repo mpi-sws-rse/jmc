@@ -1,7 +1,9 @@
 package org.mpi_sws.jmc.api.util;
 
+import org.mpi_sws.jmc.runtime.JmcRefusal;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
+import org.mpi_sws.jmc.runtime.JmcUnsupportedEventException;
 import org.mpi_sws.jmc.runtime.scheduling.PrimitiveValue;
 
 /**
@@ -25,7 +27,8 @@ public class JmcRandom extends java.util.Random {
 
     /**
      * This method is overridden to yield control to the JMC runtime. It allows the JMC model
-     * checker to handle reactive events and return a random value.
+     * checker to handle reactive events and return a random value. If the strategy gives no value, the
+     * check ends as not supported: a value from elsewhere would be one of many, and neither recorded nor explored.
      *
      * @param bits the number of bits to generate
      * @return a random integer value based on the specified number of bits
@@ -40,9 +43,14 @@ public class JmcRandom extends java.util.Random {
                                 .param("bits", bits)
                                 .build());
         if (val == null) {
-            return super.next(bits);
-        } else {
-            return val.asInteger();
+            if (JmcRuntime.isToldToStop()) {
+                // The value is no part of an execution, and an exception would replace what stops the task.
+                return super.next(bits);
+            }
+            throw JmcRefusal.recorded(
+                    new JmcUnsupportedEventException(
+                            JmcRuntimeEvent.Type.REACTIVE_EVENT_RANDOM_VALUE, "the strategy (it gave no value)"));
         }
+        return val.asInteger();
     }
 }
