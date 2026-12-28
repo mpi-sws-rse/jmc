@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -44,6 +45,15 @@ class ScalaSettingLogTest {
             Pattern.compile("\\b(all|every|any)( of)?( the| these| those)? races?\\b");
     private static final Pattern TURN_STATICS_ON =
             Pattern.compile("\\b([Ss]et|[Uu]se|[Aa]dd|[Gg]ive|[Tt]urn on) jmcManagedStatics");
+
+    private static final Pattern PROMISE = Pattern.compile("\\bPromises?\\b");
+    private static final Pattern FUTURE = Pattern.compile("\\bFutures?\\b");
+    private static final Pattern NOT = Pattern.compile("\\b([Nn]ot|[Nn]or|[Nn]either|cannot)\\b");
+
+    /** A prefix that would be copied; a longer one for a package of the program is not meant. */
+    private static final Pattern CONCURRENT =
+            Pattern.compile(
+                    "(?<![\\w.])scala\\.concurrent\\.(impl\\.)?(?=[\\s'\"`,;:)]|$)");
 
     /** Keeps the messages of a logger. */
     private static final class Messages extends AbstractAppender {
@@ -239,6 +249,35 @@ class ScalaSettingLogTest {
         assertFalse(ALL_RACES.matcher(text).find(), text);
     }
 
+    /** Not seen with the library off, and not covered by the prefix. No other prefix is advised. */
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "instrumentingPackages=com.example",
+                "instrumentingPackages=com.example,scalaLibrary=false",
+                "instrumentingPackages=com.example,jmcManagedStatics=on",
+                "instrumentingPackages=com.example;scala.collection.mutable.",
+                "instrumentingPackages=scala.collection.mutable."
+            })
+    void racesOnAPromiseOrAFutureAreNotSeen(String options) throws Exception {
+        List<String> lines = lines(options, "scala/Option");
+        assertEquals(1, lines.size(), lines.toString());
+        String text = text(lines.get(0));
+        // The dot at the end of the prefix ends no sentence.
+        String[] sentences =
+                text.replace("scala.collection.mutable.", "the prefix").split("[.;]\\s");
+        assertTrue(
+                Arrays.stream(sentences)
+                        .anyMatch(
+                                sentence ->
+                                        PROMISE.matcher(sentence).find()
+                                                && FUTURE.matcher(sentence).find()
+                                                && NOT.matcher(sentence).find()),
+                text);
+        assertTrue(PROMISE.matcher(fromThePrefix(text)).find(), text);
+        assertFalse(CONCURRENT.matcher(text).find(), text);
+    }
+
     /** The order of static initialisers is a reason only without the option for them. */
     @ParameterizedTest
     @ValueSource(
@@ -281,6 +320,7 @@ class ScalaSettingLogTest {
         assertFalse(COLLECTIONS.matcher(text).find(), text);
         assertFalse(text.contains("scala.collection.mutable"), text);
         assertFalse(text.contains("jmcManagedStatics=on"), text);
+        assertFalse(PROMISE.matcher(text).find(), text);
     }
 
     /** The switch is on, but the library is not instrumented, and the line says why. */

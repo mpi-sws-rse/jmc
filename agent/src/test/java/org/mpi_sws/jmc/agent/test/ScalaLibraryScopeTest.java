@@ -16,11 +16,21 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.mpi_sws.jmc.agent.AgentArgs;
 import org.mpi_sws.jmc.agent.PremainInstrumentor;
 import org.mpi_sws.jmc.agent.visitors.JmcScalaRefusalVisitor;
+import org.mpi_sws.jmc.agent.visitors.JmcVisitor;
 import org.mpi_sws.jmc.runtime.JmcClassMetadata;
 import org.objectweb.asm.Opcodes;
 
 /** Which classes the agent instruments, with the packages of a program and the Scala library. */
 class ScalaLibraryScopeTest {
+
+    /** The classes that are never instrumented, so that the global pool works outside a check. */
+    private static final List<String> AS_THEY_ARE =
+            List.of(
+                    ScalaClassFiles.FACTORY,
+                    ScalaClassFiles.FACTORY + "$$anon$1",
+                    ScalaClassFiles.POOL_THREAD,
+                    ScalaClassFiles.POOLS_OBJECT,
+                    "scala/concurrent/BlockContext$");
 
     /** The output for a class that has nothing to refuse. */
     private static byte[] transformed(String options, String name, byte[] file) throws Exception {
@@ -86,21 +96,35 @@ class ScalaLibraryScopeTest {
                 "instrumentingPackages=com.example,scalaLibrary=true,excludedPackages=scala",
                 "instrumentingPackages=scala.concurrent.",
                 "instrumentingPackages=scala.concurrent.,scalaLibrary=true",
-                "instrumentingPackages=scala.concurrent.,scalaLibrary=false"
+                "instrumentingPackages=scala.concurrent.,scalaLibrary=false",
+                "instrumentingPackages=com.example;scala.concurrent.",
+                "instrumentingPackages=com.example,jmcManagedStatics=off",
+                "instrumentingPackages=com.example;scala.concurrent.,jmcManagedStatics=off",
+                "instrumentingPackages=com.example,scalaLibrary=true,jmcManagedStatics=off"
             })
     void neverInstrumented(String options) throws Exception {
-        for (String name :
-                new String[] {
-                    ScalaClassFiles.FACTORY,
-                    ScalaClassFiles.FACTORY + "$$anon$1",
-                    ScalaClassFiles.POOL_THREAD,
-                    ScalaClassFiles.POOLS_OBJECT,
-                    "scala/concurrent/BlockContext$"
-                }) {
+        for (String name : AS_THEY_ARE) {
             byte[] file = ScalaClassFiles.plainClass(name);
             byte[] expected = JmcScalaRefusalVisitor.transform(file, type -> false);
             assertEquals(
                     name.equals(ScalaClassFiles.FACTORY), !Arrays.equals(file, expected), name);
+            assertArrayEquals(expected, transformed(options, name, file), name);
+        }
+    }
+
+    /** With first use on they get the calls that initialise what they use, after the refusals. */
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "instrumentingPackages=com.example;scala.concurrent.,jmcManagedStatics=on",
+                "instrumentingPackages=com.example,scalaLibrary=true,jmcManagedStatics=on"
+            })
+    void onlyTheCallsWithManagedStatics(String options) throws Exception {
+        for (String name : AS_THEY_ARE) {
+            byte[] file = ScalaClassFiles.plainClass(name);
+            byte[] refusals = JmcScalaRefusalVisitor.transform(file, type -> false);
+            byte[] expected = JmcVisitor.staticUseCalls(refusals);
+            assertFalse(Arrays.equals(refusals, expected), name);
             assertArrayEquals(expected, transformed(options, name, file), name);
         }
     }
@@ -145,6 +169,12 @@ class ScalaLibraryScopeTest {
                 "instrumentingPackages=scala,scalaLibrary=false | scala/concurrent/mytest/Main",
                 "instrumentingPackages=scala.concurrent.mytest,excludedPackages=scala | scala/concurrent/mytest/Main",
                 "instrumentingPackages=scala.concurrent.mytest,scalaLibrary=true,excludedPackages=scala | scala/concurrent/mytest/Main",
+                "instrumentingPackages=com.example,jmcManagedStatics=on | scala/Option",
+                "instrumentingPackages=com.example;scala.concurrent.,jmcManagedStatics=on | scala/Option",
+                "instrumentingPackages=com.example;scala.concurrent.,jmcManagedStatics=on | org/other/Main",
+                "instrumentingPackages=com.example,scalaLibrary=true,jmcManagedStatics=on | org/other/Main",
+                "instrumentingPackages=com.example,jmcManagedStatics=on | scala/concurrent/BlockContext$DefaultBlockContext$",
+                "instrumentingPackages=com.example,scalaLibrary=true,jmcManagedStatics=on | com/x/scala/concurrent/BlockContext$",
                 "instrumentingPackages=scala.concurrent.mytest,scalaLibrary=false,"
                         + "excludedPackages=scala.concurrent.mytest | scala/concurrent/mytest/Main",
                 "instrumentingPackages=scala.concurrent.mytest,scalaLibrary=false,"

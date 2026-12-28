@@ -1,0 +1,176 @@
+package org.mpi_sws.jmc.agent;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+import java.util.stream.Stream;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.mpi_sws.jmc.agent.test.ScalaFirstUseScenario;
+
+/**
+ * Programs that reach {@code BlockContext$} or {@code ExecutionContextImpl$} in a check. JMC does not
+ * instrument these two, and they read objects that JMC initialises at their first use if {@code
+ * jmcManagedStatics} is on and {@code scala.concurrent.} is in the scope. A program gets the right
+ * verdict or a refusal by name.
+ *
+ * <p>There is no Scala library on the class path of these tests: the classes are those of {@code
+ * src/test/resources/scala-first-use}, with the names of the library and the same uses of its
+ * objects. Each case is a check in a JVM of its own.
+ */
+class ScalaFirstUseTest {
+
+    private static final String SOURCES = "src/test/resources/scala-first-use";
+
+    /** Time in seconds after which a JVM is killed. */
+    private static final long BOUND = 120;
+
+    private static final String ON = ",jmcManagedStatics=on";
+
+    /** A wait for an unfinished future makes a latch, whose superclass is one that JMC refuses. */
+    private static final String LATCH =
+            "refused: java.util.concurrent.locks.AbstractQueuedSynchronizer";
+
+    /** Follows the name of an object of the library. */
+    private static final String TWO_TASKS =
+            "refused: is first used after a thread was started, by two tasks";
+
+    @TempDir static Path classes;
+
+    @BeforeAll
+    static void compile() throws Exception {
+        for (Map.Entry<String, byte[]> file :
+                ManagedStaticsSupport.javac("-g", SOURCES).entrySet()) {
+            Path path = classes.resolve(file.getKey().replace('.', '/') + ".class");
+            Files.createDirectories(path.getParent());
+            Files.write(path, file.getValue());
+        }
+    }
+
+    private static ChildJvm.Result run(String options, String program, String strategy)
+            throws Exception {
+        ChildJvm.Result result =
+                ChildJvm.run(
+                        List.of(),
+                        List.of(),
+                        ScalaFirstUseScenario.class.getName(),
+                        List.of(classes.toString(), options, program, strategy),
+                        BOUND);
+        assertFalse(result.timedOut, result.describe());
+        assertEquals("1", result.get("DONE"), result.describe());
+        return result;
+    }
+
+    /** Whether the outcome is of the expected kind and has the text after it. */
+    private static boolean is(String expected, String outcome) {
+        if (expected.equals("pass")) {
+            return outcome.equals("pass");
+        }
+        int text = expected.indexOf(": ") + 2;
+        String start = expected.startsWith("refused") ? "refused: not supported: " : "fail: ";
+        return outcome.startsWith(start)
+                && outcome.contains(expected.substring(text))
+                && (!expected.equals(TWO_TASKS) || outcome.contains("class scala.concurrent."));
+    }
+
+    /** The programs with their outcomes; each has every strategy and both ways to name the scope. */
+    static Stream<Arguments> programs() {
+        Map<String, List<String>> outcomes =
+                Map.of(
+                        "AwaitCompleted", List.of("pass"),
+                        "AwaitUnfinished", List.of(LATCH),
+                        "AwaitOfAThread", List.of("pass", LATCH),
+                        "TwoWinners", List.of("fail: expected 1, found 2"),
+                        "BlockingInMain", List.of("pass"),
+                        "BlockingInTwoThreads", List.of("pass"),
+                        "DefaultReporter", List.of("pass"),
+                        "FixedPoolSafe", List.of("pass", LATCH),
+                        "FixedPoolRacy", List.of("fail: expected 2, found 1", LATCH));
+        return outcomes.keySet().stream()
+                .sorted()
+                .flatMap(
+                        program ->
+                                Stream.of("random", "pct", "trust")
+                                        .flatMap(
+                                                strategy ->
+                                                        inScope(
+                                                                program,
+                                                                strategy,
+                                                                outcomes.get(program))));
+    }
+
+    private static Stream<Arguments> inScope(
+            String program, String strategy, List<String> outcomes) {
+        // Under trust an object that two threads use first is refused.
+        List<String> expected =
+                program.equals("BlockingInTwoThreads") && strategy.equals("trust")
+                        ? List.of("pass", TWO_TASKS)
+                        : outcomes;
+        return Stream.of(
+                        "instrumentingPackages=com.example;scala.concurrent." + ON,
+                        "instrumentingPackages=com.example,scalaLibrary=true" + ON)
+                .map(options -> Arguments.of(program, strategy, options, expected));
+    }
+
+    @ParameterizedTest
+    @MethodSource("programs")
+    void rightOrRefusedByName(
+            String program, String strategy, String options, List<String> expected)
+            throws Exception {
+        ChildJvm.Result result = run(options, program, strategy);
+        String outcome = result.get("OUTCOME");
+        assertTrue(
+                expected.stream().anyMatch(one -> is(one, outcome)),
+                expected + ": " + result.describe());
+    }
+
+    /** With these settings the objects they read are not in the scope. */
+    static Stream<Arguments> outOfScope() {
+        return Stream.of("BlockingInMain", "DefaultReporter")
+                .flatMap(
+                        program ->
+                                Stream.of("random", "pct", "trust")
+                                        .flatMap(
+                                                strategy ->
+                                                        Stream.of(
+                                                                        "",
+                                                                        ";scala.collection.mutable.",
+                                                                        ",scalaLibrary=true,excludedPackages=scala.concurrent.")
+                                                                .map(
+                                                                        more ->
+                                                                                Arguments.of(
+                                                                                        program,
+                                                                                        strategy,
+                                                                                        more))));
+    }
+
+    @ParameterizedTest
+    @MethodSource("outOfScope")
+    void noHarmIfTheObjectsAreNotInstrumented(String program, String strategy, String more)
+            throws Exception {
+        ChildJvm.Result result =
+                run("instrumentingPackages=com.example" + more + ON, program, strategy);
+        assertEquals("pass", result.get("OUTCOME"), result.describe());
+    }
+
+    /** The pool runs a task on its own thread, which is the context of what blocks there. */
+    @ParameterizedTest
+    @ValueSource(strings = {"", ",jmcManagedStatics=off", ON})
+    void globalPoolOutsideACheck(String more) throws Exception {
+        ChildJvm.Result result = run("instrumentingPackages=com.example" + more, "pool", "none");
+        assertEquals("true", result.get("RAN"), result.describe());
+        assertTrue(
+                String.valueOf(result.get("THREAD")).startsWith("scala-execution-context-global-"),
+                result.describe());
+        assertEquals("true", result.get("OWN_CONTEXT"), result.describe());
+    }
+}
