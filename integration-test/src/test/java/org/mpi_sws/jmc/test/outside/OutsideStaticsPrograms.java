@@ -1,5 +1,9 @@
 package org.mpi_sws.jmc.test.outside;
 
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.MethodType;
+import java.lang.invoke.VarHandle;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -71,6 +75,10 @@ public class OutsideStaticsPrograms {
         static final Object[] CELLS = {};
     }
 
+    static class Bound {
+        static final MethodHandle SIZE = sizeOf(new ArrayList<>());
+    }
+
     static class Days {
         static final LocalDate[] DAYS = {LocalDate.MIN};
     }
@@ -106,6 +114,8 @@ public class OutsideStaticsPrograms {
         static final Point POINT = new Point(1, "a", List.of(1, 2));
         static final Supplier<String> SUPPLIER = () -> "a";
         static final Object NOTHING = null;
+        static final MethodHandle LENGTH = length();
+        static final VarHandle ELEMENT = MethodHandles.arrayElementVarHandle(int[].class);
         static int primitive = 3;
     }
 
@@ -156,6 +166,7 @@ public class OutsideStaticsPrograms {
             case "local" -> User.USER.set("a");
             case "mark" -> new Holder(Mark.NONE.hashCode());
             case "empty" -> new Holder(Empty.CELLS.length);
+            case "bound" -> new Holder(Bound.SIZE.hashCode());
             case "days" -> Days.DAYS[0] = LocalDate.MAX;
             case "interface" -> Names.ALL.add("a");
             case "before super" -> BeforeSuper.limit = 3;
@@ -188,6 +199,7 @@ public class OutsideStaticsPrograms {
             case "local" -> require("a".equals(User.USER.get()));
             case "mark" -> new Holder(Mark.NONE.hashCode());
             case "empty" -> new Holder(Empty.CELLS.length);
+            case "bound" -> new Holder(Bound.SIZE.hashCode());
             case "days" -> require(Days.DAYS[0] == LocalDate.MAX);
             case "interface" -> require(!Names.ALL.isEmpty());
             case "before super" -> require(new Worker().value == 3);
@@ -204,6 +216,26 @@ public class OutsideStaticsPrograms {
         require(Constants.TEXT.equals("1") && Constants.NUMBER == 1000 && Constants.POINT.x() == 1);
         require(Constants.SUPPLIER.get().equals("a") && Constants.NOTHING == null);
         require(Constants.primitive == 3);
+        require(Constants.LENGTH != null && Constants.ELEMENT != null);
+    }
+
+    private static MethodHandle length() {
+        try {
+            return MethodHandles.lookup()
+                    .findVirtual(String.class, "length", MethodType.methodType(int.class));
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static MethodHandle sizeOf(List<String> list) {
+        try {
+            return MethodHandles.lookup()
+                    .findVirtual(List.class, "size", MethodType.methodType(int.class))
+                    .bindTo(list);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     private static int number(Colour colour) {

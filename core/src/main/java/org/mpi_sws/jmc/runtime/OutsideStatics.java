@@ -1,5 +1,6 @@
 package org.mpi_sws.jmc.runtime;
 
+import java.lang.invoke.VarHandle;
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
 import java.time.Clock;
@@ -11,6 +12,7 @@ import java.util.IdentityHashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Pattern;
 
 /**
  * Static fields that instrumented code uses outside a check and the program in it.
@@ -257,7 +259,19 @@ public final class OutsideStatics {
                     "java.net.URI",
                     "java.util.Locale",
                     "java.util.UUID",
-                    "java.util.regex.Pattern");
+                    "java.util.regex.Pattern",
+                    "scala.math.BigDecimal",
+                    "scala.math.BigInt");
+
+    /**
+     * Collections of Scala that do not change once they are made, although some fields are not final. Not
+     * {@code ArraySeq}, which can have the array of somebody else, nor what is computed when it is used.
+     */
+    private static final Pattern SCALA_COLLECTIONS =
+            Pattern.compile(
+                    "scala\\.collection\\.immutable\\.(?!.*(Builder|Iterator))("
+                            + "\\$colon\\$colon|Nil\\$|Vector\\d*\\$?|(Hash|List|Tree)(Map|Set)(\\$.*)?|(Map|Set)\\$.*"
+                            + "|(BitmapIndexed|HashCollision)(Map|Set)Node|RedBlackTree\\$.*|Queue(\\$.*)?)");
 
     /** Loggers: what a program changes in them, such as a level, is no part of what it computes. */
     private static final Set<String> LOGGERS =
@@ -270,7 +284,7 @@ public final class OutsideStatics {
                     "org.slf4j.Logger");
 
     /** Objects that are looked at from one object; a larger structure counts as one that can change. */
-    private static final int MOST_OBJECTS = 1_000;
+    private static final int MOST_OBJECTS = 10_000;
 
     /** Whether something that can be reached from the object can change; {@code true} if in doubt. */
     private static boolean canChange(Object object) {
@@ -295,7 +309,12 @@ public final class OutsideStatics {
             throws ReflectiveOperationException {
         Class<?> type = value.getClass();
         String name = type.getName();
-        if (value instanceof Enum || VALUES.contains(name) || isLogger(type)) {
+        if (value instanceof Enum
+                || value instanceof VarHandle
+                // Not a handle that is bound to an object.
+                || name.startsWith("java.lang.invoke.DirectMethodHandle")
+                || VALUES.contains(name)
+                || isLogger(type)) {
             return true;
         }
         if (name.startsWith("java.util.ImmutableCollections$")) {
@@ -315,6 +334,7 @@ public final class OutsideStatics {
         if (name.startsWith("java.")) {
             return type.getPackageName().equals("java.time") && !(value instanceof Clock);
         }
+        boolean ofScala = SCALA_COLLECTIONS.matcher(name).matches();
         for (Class<?> c = type; c != Object.class; c = c.getSuperclass()) {
             if (c.getName().startsWith("java.") && c != Record.class) {
                 return false;
@@ -323,19 +343,38 @@ public final class OutsideStatics {
                 if (Modifier.isStatic(field.getModifiers())) {
                     continue;
                 }
-                if (!Modifier.isFinal(field.getModifiers())) {
+                if (!ofScala && !Modifier.isFinal(field.getModifiers())) {
                     return false;
                 }
                 if (!field.getType().isPrimitive()) {
                     field.setAccessible(true);
                     Object reference = field.get(value);
-                    if (reference != null) {
+                    if (ofScala) {
+                        addElements(field.getType(), reference, references);
+                    } else if (reference != null) {
                         references.add(reference);
                     }
                 }
             }
         }
         return true;
+    }
+
+    /**
+     * Adds the elements of the arrays that a collection of Scala consists of. The type of the field tells
+     * how many levels are the collection's own; an array below them is an element.
+     */
+    private static void addElements(Class<?> type, Object reference, Deque<Object> references) {
+        if (reference == null) {
+            return;
+        }
+        if (!type.isArray()) {
+            references.add(reference);
+        } else if (reference instanceof Object[] array) {
+            for (Object element : array) {
+                addElements(type.getComponentType(), element, references);
+            }
+        }
     }
 
     /** Adds all but {@code null}, which the list of {@code Stream.toList} can contain. */

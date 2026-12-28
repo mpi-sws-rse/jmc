@@ -121,8 +121,9 @@ supported" and names the field if it reads a static field that
   state of a Kotlin or Scala `object`; then also every other static field of that class whose object can change.
 
 Move such a set-up into the check. An assertion after an earlier check counts like a set-up for the next one. A field
-passes if its object cannot change (a string, a number, an enum constant, an object with only such final fields) or is a
-logger. The code of a static initializer that runs again does not count.
+passes if its object cannot change (a string, a number, an enum constant, an object with only such final fields, an
+immutable collection of Scala other than `ArraySeq` and `LazyList`) or is a logger. The code of a static initializer
+that runs again does not count.
 
 Lost without a message: a set-up by code that JMC does not instrument, such as a test class that is not instrumented, or by
 reflection; every such set-up with `instrumentationLevel=sync_points_only`; what the set-up changes in a logger, such as its
