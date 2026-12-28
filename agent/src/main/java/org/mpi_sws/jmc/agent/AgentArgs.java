@@ -62,7 +62,8 @@ public class AgentArgs {
      * if {@link #instrumentingPackages} has a prefix of its name that is longer than {@code scala.},
      * such as {@code scala.concurrent.mytest} for a program with that package. The prefixes {@code
      * scala} and {@code scala.} do not turn the library on, and are an error if the option is absent.
-     * With {@code false} given, {@code scala} still covers other packages, such as {@code scalax} and
+     * So is {@code scala.*}, since prefixes have no wildcards and it covers nothing. With {@code
+     * false} given, {@code scala} still covers other packages, such as {@code scalax} and
      * {@code scalatest}.
      */
     private boolean scalaLibrary = false;
@@ -80,8 +81,8 @@ public class AgentArgs {
      * @param agentArgs the raw agent argument string (may be {@code null}, in which case all defaults
      *     are kept)
      * @throws IllegalArgumentException if {@code scalaLibrary} is neither {@code true} nor {@code
-     *     false}, or if it is absent and {@code instrumentingPackages} has the prefix {@code scala} or
-     *     {@code scala.}
+     *     false}, or if it is absent and {@code instrumentingPackages} has the prefix {@code
+     *     scala}, {@code scala.} or {@code scala.*}
      */
     public AgentArgs(String agentArgs) {
         if (agentArgs != null) {
@@ -125,7 +126,7 @@ public class AgentArgs {
     /** A program whose own package is in {@code scala} must not be left out without a word. */
     private static void refuseScalaPrefix(List<String> prefixes) {
         for (String prefix : prefixes) {
-            if (prefix.equals("scala") || prefix.equals("scala.")) {
+            if (prefix.equals("scala") || prefix.equals("scala.") || prefix.equals("scala.*")) {
                 throw new IllegalArgumentException(
                         "The prefix "
                                 + prefix
@@ -223,8 +224,8 @@ public class AgentArgs {
      * out so that the global pool works outside a check. By default they are not. Then a prefix in
      * {@code instrumentingPackages} that is longer than {@code scala.} still has the classes
      * instrumented whose names begin with it, for a program whose own package is in {@code scala}.
-     * The prefixes {@code scala} and {@code scala.} alone do not turn the library on; they are
-     * accepted only if the option is given, and {@code scala} then still covers other packages, such
+     * The prefixes {@code scala}, {@code scala.} and {@code scala.*} do not turn the library on; they
+     * are accepted only if the option is given, and {@code scala} then still covers other packages, such
      * as {@code scalax} and {@code scalatest}.
      *
      * @return true if the {@code scalaLibrary} option is true, false otherwise

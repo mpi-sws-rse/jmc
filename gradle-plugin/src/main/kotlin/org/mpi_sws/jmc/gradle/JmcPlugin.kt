@@ -220,7 +220,7 @@ open class JmcExtension {
      * what the program does inside the library, for example in a mutable collection. A program whose own
      * package is in `scala` then has to name it in `instrumentingPackage`, for example
      * `scala.concurrent.mytest`; `scala` and `scala.` alone do not turn the library on. If this
-     * property is not set, the agent stops with an error at these two. If it is set to `false`, they
+     * property is not set, the agent stops with an error at these two and at `scala.*`. If it is set to `false`, they
      * are accepted, and `scala` still covers other packages, such as `scalax` and `scalatest`.
      */
     var scalaLibrary: Boolean = false
