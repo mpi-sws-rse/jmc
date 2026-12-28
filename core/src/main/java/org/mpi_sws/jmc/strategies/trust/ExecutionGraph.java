@@ -164,7 +164,8 @@ public class ExecutionGraph {
             List<ExecutionGraphNode> taskEvents) {
         List<SchedulingChoiceWrapper> result = new ArrayList<>();
         taskEvents.remove(0); // Remove the init event
-        taskEvents.remove(0); // Remove the first event of the main thread
+        // Remove the first event of the main thread
+        Event before = taskEvents.remove(0).getEvent();
 
         Integer oldLocation = null;
         for (int i = 0; i < taskEvents.size(); i++) {
@@ -176,23 +177,23 @@ public class ExecutionGraph {
                 if (taskId == null) {
                     result.add(
                             new SchedulingChoiceWrapper(
-                                    SchedulingChoice.blockExecution(), oldLocation));
+                                    SchedulingChoice.blockExecution(), oldLocation, before));
                 } else {
                     result.add(
                             new SchedulingChoiceWrapper(
                                     SchedulingChoice.blockTask(node.getEvent().getTaskId()),
-                                    oldLocation));
+                                    oldLocation, before));
                 }
             } else if (EventUtils.isThreadStart(node.getEvent())) {
                 result.add(
                         new SchedulingChoiceWrapper(
                                 SchedulingChoice.task(EventUtils.getStartedBy(node.getEvent()) + 1),
-                                oldLocation));
+                                oldLocation, before));
             } else if (EventUtils.isLockAcquireRead(node.getEvent())) {
                 result.add(
                         new SchedulingChoiceWrapper(
                                 SchedulingChoice.task(node.getEvent().getTaskId() + 1),
-                                oldLocation));
+                                oldLocation, before));
                 // We skip the lock acquire write since the two events are added for a single
                 // runtime event
                 i++;
@@ -202,10 +203,10 @@ public class ExecutionGraph {
                 // we duplicate the task ID. since each join in trust is two separate events in the
                 // runtime. Join request and join completion.
                 Long taskId = node.getEvent().getTaskId() + 1;
-                result.add(new SchedulingChoiceWrapper(SchedulingChoice.task(taskId), oldLocation));
+                result.add(new SchedulingChoiceWrapper(SchedulingChoice.task(taskId), oldLocation, before));
                 oldLocation = newLocation;
                 newLocation = null;
-                result.add(new SchedulingChoiceWrapper(SchedulingChoice.task(taskId), oldLocation));
+                result.add(new SchedulingChoiceWrapper(SchedulingChoice.task(taskId), oldLocation, null));
             } else if (EventUtils.isSymbolic(node.getEvent())) {
                 // Adding 1 to the task ID since the task ID is 0-indexed inside Trust but 1-indexed
                 // in JMC
@@ -214,16 +215,17 @@ public class ExecutionGraph {
                 boolean isNeg = node.getEvent().getAttribute("isNegatable");
                 SolverResult solverResult = new SolverResult(res, isNeg);
                 ObjectValue obVal = new ObjectValue(solverResult);
-                result.add(new SchedulingChoiceWrapper(SchedulingChoice.task(taskId, obVal), oldLocation));
+                result.add(new SchedulingChoiceWrapper(SchedulingChoice.task(taskId, obVal), oldLocation, before));
             } else {
                 // Adding 1 to the task ID since the task ID is 0-indexed inside Trust but 1-indexed
                 // in JMC
                 Long taskId = node.getEvent().getTaskId() + 1;
-                result.add(new SchedulingChoiceWrapper(SchedulingChoice.task(taskId), oldLocation));
+                result.add(new SchedulingChoiceWrapper(SchedulingChoice.task(taskId), oldLocation, before));
             }
             oldLocation = newLocation;
+            before = node.getEvent();
         }
-        result.add(new SchedulingChoiceWrapper(SchedulingChoice.end(), oldLocation));
+        result.add(new SchedulingChoiceWrapper(SchedulingChoice.end(), oldLocation, before));
         return result;
     }
 

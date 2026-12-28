@@ -59,18 +59,12 @@ public class EventFactory {
             }
             case WRITE_EVENT -> {
                 Event event =
-                        new Event(
-                                runtimeEvent.getTaskId() - 1,
-                                Location.fromRuntimeEvent(runtimeEvent).hashCode(),
-                                Event.Type.WRITE);
+                        atLocation(runtimeEvent, Event.Type.WRITE);
                 return List.of(event);
             }
             case READ_EVENT -> {
                 Event event =
-                        new Event(
-                                runtimeEvent.getTaskId() - 1,
-                                Location.fromRuntimeEvent(runtimeEvent).hashCode(),
-                                Event.Type.READ);
+                        atLocation(runtimeEvent, Event.Type.READ);
                 return List.of(event);
             }
             case FINISH_EVENT /*, HALT_EVENT*/ -> {
@@ -113,34 +107,22 @@ public class EventFactory {
             //            }
             case FAIR_BLOCKING_LOCK_ACQUIRE_EVENT -> {
                 Event event1 =
-                        new Event(
-                                runtimeEvent.getTaskId() - 1,
-                                Location.fromRuntimeEvent(runtimeEvent).hashCode(),
-                                Event.Type.READ_EX);
+                        atLocation(runtimeEvent, Event.Type.READ_EX);
                 event1.setAttribute("lock_acquire", true);
                 Event event2 =
-                        new Event(
-                                runtimeEvent.getTaskId() - 1,
-                                Location.fromRuntimeEvent(runtimeEvent).hashCode(),
-                                Event.Type.WRITE_EX);
+                        atLocation(runtimeEvent, Event.Type.WRITE_EX);
                 event2.setAttribute("lock_acquire", true);
                 return List.of(event1, event2);
             }
             case LOCK_ACQUIRED_EVENT -> {
                 Event event =
-                        new Event(
-                                runtimeEvent.getTaskId() - 1,
-                                Location.fromRuntimeEvent(runtimeEvent).hashCode(),
-                                Event.Type.NOOP);
+                        atLocation(runtimeEvent, Event.Type.NOOP);
                 event.setAttribute("lock_acquired", true);
                 return List.of(event);
             }
             case LOCK_RELEASE_EVENT -> {
                 Event event =
-                        new Event(
-                                runtimeEvent.getTaskId() - 1,
-                                Location.fromRuntimeEvent(runtimeEvent).hashCode(),
-                                Event.Type.WRITE);
+                        atLocation(runtimeEvent, Event.Type.WRITE);
                 event.setAttribute("lock_release", true);
                 return List.of(event);
             }
@@ -170,5 +152,12 @@ public class EventFactory {
         }
 
         return new ArrayList<>();
+    }
+
+    /** An event of the task at the location of the runtime event. */
+    private static Event atLocation(JmcRuntimeEvent runtimeEvent, Event.Type type) {
+        Event event = new Event(runtimeEvent.getTaskId() - 1, null, type);
+        event.setAccess(Location.fromRuntimeEvent(runtimeEvent));
+        return event;
     }
 }
