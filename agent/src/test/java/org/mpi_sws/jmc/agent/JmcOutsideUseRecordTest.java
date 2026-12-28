@@ -153,16 +153,32 @@ class JmcOutsideUseRecordTest {
     }
 
     /**
-     * A class inside the packages is reported only if it is given as one loaded before the agent
-     * itself, not as the superclass of another class.
+     * A class is loaded while another one is transformed, and with it a class inside the packages.
+     * The JVM does not show that one to the agent, so it has no instrumentation.
      */
     @Test
-    void aSuperclassInsideIsNotReportedAsNotInstrumented() throws Exception {
+    void aClassInsideThatWasNeverShownIsReported() throws Exception {
+        run("hook-never-shown", "HOOK", broken("inside.Owner"));
+        run("hook-never-shown-interface", "HOOK", broken("inside.Face"));
+    }
+
+    /**
+     * The class above was loaded earlier and shown then. As one of the classes loaded before the
+     * agent it is reported all the same, but not for a class below it.
+     */
+    @Test
+    void aClassInsideThatWasShownIsNotReported() throws Exception {
         run(
-                "hook-inside",
+                "hook-shown",
                 "HOOK", null,
                 "BEFORE_SUB", null,
                 "BEFORE_OWNER", broken("inside.Owner"));
+    }
+
+    /** The class of the same name that was shown belongs to an unrelated loader. */
+    @Test
+    void aClassInsideThatWasShownForAnotherLoaderIsReported() throws Exception {
+        run("hook-shown-elsewhere", "HOOK", broken("inside.Owner"));
     }
 
     /** The JVM loads the classes above a class with it. */

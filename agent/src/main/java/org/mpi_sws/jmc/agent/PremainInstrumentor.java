@@ -353,35 +353,20 @@ public class PremainInstrumentor implements ClassFileTransformer {
         JmcOutsideUseScan.start(
                 name -> matcher.matches(name, null),
                 !agentArgs.getInstrumentingPackages().isEmpty());
-        // The classes of the agent and of the runtime are loaded by now, with the libraries
-        // in their jars; none of them names a class of the program.
-        Object agentJar = location(PremainInstrumentor.class);
-        Object runtimeJar = location(JmcRefusal.class);
         for (Class<?> c : loaded) {
             try {
-                if (c.getClassLoader() == null) {
-                    continue;
-                }
-                Object from = location(c);
-                if (from != null && (from.equals(agentJar) || from.equals(runtimeJar))) {
+                String name = c.getName();
+                // The libraries that the agent itself has loaded by now; their classes name no
+                // class of a program.
+                if (c.getClassLoader() == null
+                        || name.startsWith("org.apache.logging.log4j.")
+                        || name.startsWith("org.objectweb.asm.")) {
                     continue;
                 }
                 JmcOutsideUseScan.checkLoadedBefore(c);
             } catch (RuntimeException | LinkageError e) {
                 LOGGER.warn("Class {} could not be scanned: {}", c.getName(), e.toString());
             }
-        }
-    }
-
-    /** Where the class file of a class comes from, as a text, or null if that is not known. */
-    private static Object location(Class<?> c) {
-        try {
-            java.security.CodeSource source = c.getProtectionDomain().getCodeSource();
-            return source == null || source.getLocation() == null
-                    ? null
-                    : source.getLocation().toString();
-        } catch (RuntimeException e) {
-            return null;
         }
     }
 

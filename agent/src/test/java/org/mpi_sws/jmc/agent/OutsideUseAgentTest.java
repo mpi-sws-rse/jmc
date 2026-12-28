@@ -40,6 +40,9 @@ class OutsideUseAgentTest {
     /** The class with a class file of an unknown version, which this test writes. */
     static final String UNREADABLE = "org.mpi_sws.jmcoutside.Unreadable";
 
+    /** The outside class that the agent loads while it transforms another class. */
+    static final String LOW = "org.mpi_sws.jmcoutside.Low";
+
     private static final String INSIDE = "org.mpi_sws.jmcagentfixtures.outside.";
 
     private static final String OUTSIDE = "org.mpi_sws.jmcoutside.";
@@ -314,6 +317,28 @@ class OutsideUseAgentTest {
         Run run = run("late", ON);
         run.passed("FIRST");
         run.refused("SECOND", "LateReader", "Names.NAME", 1);
+    }
+
+    /**
+     * To transform a class, the agent loads an outside class, and with it {@code Names}, which is
+     * inside the packages and not loaded yet. The JVM shows the agent no class that is loaded
+     * during a transformation, so {@code Names} has no instrumentation.
+     */
+    @Test
+    void aClassInsideThatATransformationLoadsIsRefused() throws Exception {
+        Run run = run("never-shown", ON);
+        run.loaded(LOW, true);
+        run.loaded(INSIDE + "Names", true);
+        run.fact("FIRST", "not supported: class " + INSIDE + "Names could not be instrumented");
+        run.fact("FIRST_STARTED", 1);
+    }
+
+    /** The same transformation, but the program has used {@code Names} before. */
+    @Test
+    void aClassInsideThatIsLoadedBeforeTheTransformationIsSupported() throws Exception {
+        Run run = run("shown", ON);
+        run.loaded(LOW, true);
+        run.passed("FIRST");
     }
 
     /**

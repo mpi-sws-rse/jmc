@@ -43,7 +43,10 @@ import org.objectweb.asm.Opcodes;
  * time, or by native code; a use in a hidden class, or in a class of JMC other than its tests
  * and example programs; a use in a class that the JVM loads without showing it to the agent
  * (while another class is transformed, or before the agent starts) if its loader does not give
- * its class file. A use through a class without a
+ * its class file. A class inside the packages has no instrumentation, and nothing reports it,
+ * if a loader of the program loads it inside its own search for a class file during a
+ * transformation, or if the JVM loads it as the superclass of a class whose loading then fails
+ * during a transformation. A use through a class without a
  * readable class file is not seen either if that class is defined by a loader that is neither
  * the loader of the reading class nor one of its parents, or if it is never shown to the agent.
  */

@@ -6,6 +6,7 @@ import org.mpi_sws.jmc.checker.JmcModelChecker;
 import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 import org.mpi_sws.jmc.runtime.JmcClassMetadata;
 import org.mpi_sws.jmcagentfixtures.outside.Programs;
+import org.objectweb.asm.Label;
 import org.objectweb.asm.Opcodes;
 
 import java.lang.reflect.InvocationTargetException;
@@ -69,6 +70,12 @@ public final class OutsideUseScenarios {
                     break;
                 case "late":
                     late();
+                    break;
+                case "never-shown":
+                    transformation(false);
+                    break;
+                case "shown":
+                    transformation(true);
                     break;
                 case "optional":
                     check(
@@ -185,7 +192,55 @@ public final class OutsideUseScenarios {
         check("SECOND", () -> callLate(reader.binary(), loader, true));
     }
 
-    /** Loads the reader and, if asked, calls it; the value that it returns is not judged. */
+    /**
+     * Loads a class inside the packages whose transformation loads an outside class, and with it
+     * the superclass {@code Names} of that class. The agent needs the common superclass of the
+     * outside class and {@code Integer} for the stack frame at which two branches meet. The loader
+     * has no class file of the outside class, so the agent loads the class to see what it extends.
+     *
+     * @param before whether the program uses {@code Names} before that
+     * @throws Exception if the check cannot be set up
+     */
+    private static void transformation(boolean before) throws Exception {
+        HandStatics.Builder low =
+                new HandStatics.Builder(
+                        OutsideUseAgentTest.LOW.replace('.', '/'),
+                        Opcodes.V17,
+                        "org/mpi_sws/jmcagentfixtures/outside/Names");
+        HandStatics.Builder merging = new HandStatics.Builder("Merging", Opcodes.V17);
+        merging.staticMethod(
+                "merge",
+                "(Z)V",
+                mv -> {
+                    Label other = new Label();
+                    Label end = new Label();
+                    mv.visitVarInsn(Opcodes.ILOAD, 0);
+                    mv.visitJumpInsn(Opcodes.IFEQ, other);
+                    mv.visitInsn(Opcodes.ACONST_NULL);
+                    mv.visitTypeInsn(Opcodes.CHECKCAST, low.name);
+                    mv.visitJumpInsn(Opcodes.GOTO, end);
+                    mv.visitLabel(other);
+                    mv.visitInsn(Opcodes.ACONST_NULL);
+                    mv.visitTypeInsn(Opcodes.CHECKCAST, "java/lang/Integer");
+                    mv.visitLabel(end);
+                    mv.visitInsn(Opcodes.POP);
+                    mv.visitInsn(Opcodes.RETURN);
+                });
+        ClassLoader loader =
+                new StaticsAsm.BytesLoader(
+                        Map.of(low.binary(), low.bytes(), merging.binary(), merging.bytes()));
+        check(
+                "FIRST",
+                () -> {
+                    if (before) {
+                        Programs.bothReadTheSame(false);
+                    }
+                    callLate(merging.binary(), loader, false);
+                    Programs.countsFromEleven();
+                });
+    }
+
+    /** Loads a class and, if asked, calls its method {@code read}, whose value is not judged. */
     private static void callLate(String reader, ClassLoader loader, boolean read) {
         try {
             Class<?> c = Class.forName(reader, true, loader);

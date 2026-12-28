@@ -183,8 +183,21 @@ public final class JmcOutsideUseRecordScenarios {
                 file[7] = (byte) 200;
                 unreadable(file);
                 break;
-            case "hook-inside":
-                hookInside();
+            case "hook-never-shown":
+                hookNeverShown(OWNER, withValue(OWNER, OBJECT), type(SUB, OWNER));
+                break;
+            case "hook-never-shown-interface":
+                String face = "inside/Face";
+                hookNeverShown(
+                        face,
+                        new Source(INTERFACE, face, OBJECT).bytes(),
+                        type(SUB, OBJECT, face));
+                break;
+            case "hook-shown":
+                hookShown();
+                break;
+            case "hook-shown-elsewhere":
+                hookShownElsewhere();
                 break;
             case "hook-superclass":
                 hookAbove(new Source(CLASS, READER, OBJECT), type(SUB, READER));
@@ -370,9 +383,25 @@ public final class JmcOutsideUseRecordScenarios {
         record("READER");
     }
 
-    private static void hookInside() throws Exception {
+    private static void hookNeverShown(String above, byte[] aboveFile, byte[] below)
+            throws Exception {
+        JmcOutsideUseScan.start(INSIDE, true);
+        Program program = new Program(null).with(above, aboveFile).with(SUB, below);
+        JmcOutsideUseScan.check(program.load(SUB));
+        record("HOOK");
+    }
+
+    private static void hookShownElsewhere() throws Exception {
+        JmcOutsideUseScan.start(INSIDE, true);
+        JmcOutsideUseScan.shownInside(program(), "inside.Owner");
+        JmcOutsideUseScan.check(program().with(SUB, type(SUB, OWNER)).load(SUB));
+        record("HOOK");
+    }
+
+    private static void hookShown() throws Exception {
         JmcOutsideUseScan.start(INSIDE, true);
         Program program = program().with(SUB, type(SUB, OWNER));
+        JmcOutsideUseScan.shownInside(program, "inside.Owner");
         JmcOutsideUseScan.check(program.load(SUB));
         record("HOOK");
         JmcOutsideUseScan.checkLoadedBefore(program.load(SUB));
@@ -393,9 +422,11 @@ public final class JmcOutsideUseRecordScenarios {
 
     private static void noPackages() throws Exception {
         JmcOutsideUseScan.start(INSIDE, false);
-        Program program = program().with(READER, reader(OWNER));
+        Program program =
+                program().with(READER, reader(OWNER)).with(SUB, type(SUB, OWNER));
         JmcOutsideUseScan.checkLoadedBefore(program.load(OWNER));
         JmcOutsideUseScan.check(program.load(OWNER));
+        JmcOutsideUseScan.check(program.load(SUB));
         record("INSIDE");
         JmcOutsideUseScan.checkLoadedBefore(program.load(READER));
         record("READER");
