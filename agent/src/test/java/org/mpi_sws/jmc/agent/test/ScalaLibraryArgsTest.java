@@ -83,7 +83,9 @@ class ScalaLibraryArgsTest {
                 "scala;com.example | scala",
                 "com.example;scala.;org.other | scala.",
                 "scala.concurrent.mytest;scala | scala",
-                "scala;scala.concurrent.mytest | scala"
+                "scala;scala.concurrent.mytest | scala",
+                "scala.* | scala.*",
+                "com.example;scala.*;org.other | scala.*"
             })
     void theWholeLibraryAsAPackageNeedsTheOption(String packages, String prefix) {
         String option = "instrumentingPackages=" + packages;
@@ -101,8 +103,7 @@ class ScalaLibraryArgsTest {
             // The longer prefix, for example scala.concurrent.mytest.
             String longer = "scala\\.[a-z][\\w.]*";
             assertTrue(message.matches("(?s).*" + longer + ".*"), message);
-            String rest = message.replaceAll(longer, "").replace("scalaLibrary", "");
-            assertTrue(rest.contains(prefix), message);
+            assertTrue(message.contains("The prefix " + prefix + " "), message);
         }
         for (boolean value : new boolean[] {true, false}) {
             String decision = "scalaLibrary=" + value;
