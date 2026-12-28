@@ -13,33 +13,22 @@ import org.mpi_sws.jmc.runtime.JmcRuntime;
  * <p>Reading and setting a name is no event, so no strategy explores the two orders of such calls.
  * An event only for the calls after the first {@code setName} would not do: in the other order the
  * call that reads comes before that {@code setName} and would have no event. What a check does not
- * cover because of this is noted when the program reads or sets the name.
+ * cover because of this is noted when the program uses the name.
  */
 final class JmcThreadName {
 
-    /** What a check does not cover that reads the name of an unnamed thread that main has not made. */
+    /** What a check does not cover that reads a name that the program has not given. */
     static final String NUMBER_LIMIT =
-            "Thread.getName(): in the JDK the number in the name Thread-N of an unnamed thread depends"
-                    + " on the order in which tasks create threads. Here a thread that is not created"
-                    + " by main has the same number in every execution; behaviour that needs another"
-                    + " one is not covered.";
-
-    /** What a check does not cover that reads the name of a pool's thread. */
-    static final String POOL_LIMIT =
-            "Thread.getName() in a pool: in the JDK the numbers in the name pool-N-thread-M depend on"
-                    + " the order in which tasks create pools and submit to them, and on which free"
-                    + " thread takes a task. Behaviour that needs other numbers is not covered, and M"
-                    + " can differ when a strategy repeats an execution.";
-
-    /** What a check has to be read with that reads such a name in a pool with a factory. */
-    static final String FACTORY_LIMIT =
-            "Thread.getName() in a pool with a ThreadFactory: JMC does not call the factory. The name"
-                    + " is of the form pool-N-thread-M and not the one that the factory gives.";
+            "Thread.getName() of a thread that the program has not named, or of a pool's thread: the"
+                    + " name has the JDK's form, Thread-N or pool-N-thread-M, but its numbers can"
+                    + " differ from the JDK's, and other numbers are not explored. This holds also for"
+                    + " a pool with a ThreadFactory, which JMC does not call. If a pool has several"
+                    + " threads, M can differ when a strategy repeats an execution.";
 
     /** What a check does not cover in which one task sets a name that another one uses. */
     static final String SET_LIMIT =
-            "Thread.setName() on a started thread whose name another task reads or sets: these calls"
-                    + " are no events, so behaviour that needs another order of them can be missed.";
+            "Thread.setName() on a thread whose name another task reads or sets: these calls are no"
+                    + " events, so behaviour that needs another order of them can be missed.";
 
     private static JmcThreadName main;
     private static long generation = -1;
@@ -50,41 +39,55 @@ final class JmcThreadName {
     /** The name while there is no thread. */
     private String name;
 
-    /** The name that the program has not given, to which the limit belongs. */
-    private final String given;
+    /** The name if the program has not given one; null for main, whose name is always the same. */
+    private final String generated;
 
-    private String limit;
-    private boolean read;
+    /** The task that has created the thread; null for main and for a pool's thread. */
+    private final Long creator;
 
-    /** The last task that has used the name since the thread was started, or null. */
+    /** The task that runs the thread; null for main and for a pool's thread. */
+    private final Long own;
+
+    private boolean started;
+
+    /** The last task that has used the name, or null. */
     private Long user;
 
-    private boolean usedByOthers;
+    private boolean usedByTwo;
     private boolean set;
 
     /**
-     * Creates the name that a thread has now.
-     *
-     * @param thread the thread
-     * @param limit what a check does not cover that reads this name, or null
+     * Whether a use is not ordered with those of the creator before the start: any use by a third task,
+     * and a set after the start.
      */
-    JmcThreadName(Thread thread, String limit) {
-        this(thread.getName());
+    private boolean unordered;
+
+    /** Creates the name of a new thread, which it has now. */
+    JmcThreadName(Thread thread, Long creator, Long own) {
         this.thread = thread;
-        this.limit = limit;
+        this.generated = thread.getName();
+        this.creator = creator;
+        this.own = own;
     }
 
-    /** Creates a name without a thread. */
+    /** Creates the name of a running thread, which has been generated. */
     JmcThreadName(String name) {
+        this(name, name);
+    }
+
+    private JmcThreadName(String name, String generated) {
         this.name = name;
-        this.given = name;
+        this.generated = generated;
+        this.creator = null;
+        this.own = null;
+        this.started = true;
     }
 
     /** The name of main in this execution. */
     static synchronized JmcThreadName ofMain() {
         if (generation != Generation.current()) {
             generation = Generation.current();
-            main = new JmcThreadName("main");
+            main = new JmcThreadName("main", (String) null);
         }
         return main;
     }
@@ -97,9 +100,8 @@ final class JmcThreadName {
     /** The name, for the program. */
     String get() {
         String current = current();
-        if (current.equals(given)) {
-            read = true;
-            noteIfRead();
+        if (current.equals(generated)) {
+            CheckLimits.note(NUMBER_LIMIT);
         }
         use(false);
         return current;
@@ -114,9 +116,22 @@ final class JmcThreadName {
         use(true);
     }
 
+    /**
+     * Called before the thread starts, or is given to a pool. A start by another task than the
+     * creator can come before what the creator does here.
+     */
+    void started(Long by) {
+        started = true;
+        unordered |= !by.equals(creator);
+    }
+
+    /**
+     * Notes the limit if two tasks use the name and one of them sets it, in whatever order. It is not
+     * noted if the creator sets the name and then starts the thread, and after that only these two read
+     * it. A third task can have the thread object before the name is set.
+     */
     private void use(boolean sets) {
-        boolean started = !(thread instanceof JmcThread) || thread.getState() != Thread.State.NEW;
-        if (!started || !JmcRefusal.inACheck()) {
+        if (!JmcRefusal.inACheck()) {
             return;
         }
         Long task;
@@ -125,37 +140,24 @@ final class JmcThreadName {
         } catch (HaltExecutionException e) {
             return; // no task runs, for example in a handler of uncaught exceptions
         }
-        usedByOthers |= user != null && !user.equals(task);
+        unordered |= started && sets || !task.equals(creator) && !task.equals(own);
+        usedByTwo |= user != null && !user.equals(task);
         user = task;
         set |= sets;
-        if (usedByOthers && set) {
+        if (set && usedByTwo && unordered) {
             CheckLimits.note(SET_LIMIT);
         }
     }
 
     /** Gives the name to a worker that starts a task. */
-    void attach(Thread worker, String limit) {
+    void attach(Thread worker) {
         worker.setName(name);
         thread = worker;
-        read = false;
-        this.limit = limit;
     }
 
     /** Takes the name from the worker, which keeps no name of its own. */
     void detach() {
         name = thread.getName();
         thread = null;
-    }
-
-    /** Replaces the limit; the current task can have read the name already. */
-    void limit(String limit) {
-        this.limit = limit;
-        noteIfRead();
-    }
-
-    private void noteIfRead() {
-        if (read && limit != null) {
-            CheckLimits.note(limit);
-        }
     }
 }

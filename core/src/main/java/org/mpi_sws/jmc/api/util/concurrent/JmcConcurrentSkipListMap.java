@@ -63,8 +63,8 @@ import java.util.stream.Stream;
  * they take a lock, a check can find a deadlock that the JDK does not have.
  *
  * <p>The class extends the JDK's class, so only instance creations have to be rewritten; the map
- * inherited from the superclass stays empty. Submaps, descending views, {@code clone}, {@code
- * parallelStream} and serialization are not supported and end the check with an error. So does the
+ * inherited from the superclass stays empty. Submaps, descending views, {@code clone}, parallel
+ * streams and serialization are not supported and end the check with an error. So does the
  * strategy {@code jmt}: with all entries in one location it would see a synchronization between
  * threads that use different keys, and miss weak outcomes.
  *
@@ -861,9 +861,13 @@ public class JmcConcurrentSkipListMap<K, V> extends ConcurrentSkipListMap<K, V> 
             }
         }
 
+        /**
+         * Called by a parallel stream. Its later stages can run on threads that JMC does not control,
+         * also if this one is not split.
+         */
         @Override
         public Spliterator<T> trySplit() {
-            return null;
+            throw unsupportedView("parallel stream, or trySplit,");
         }
 
         @Override

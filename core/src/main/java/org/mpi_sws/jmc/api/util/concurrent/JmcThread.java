@@ -6,6 +6,7 @@ import java.lang.invoke.MethodType;
 import java.util.function.BooleanSupplier;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.mpi_sws.jmc.runtime.CheckLimits;
 import org.mpi_sws.jmc.runtime.Generation;
 import org.mpi_sws.jmc.runtime.GenerationCarrier;
 import org.mpi_sws.jmc.runtime.HaltExecutionException;
@@ -149,7 +150,7 @@ public class JmcThread extends Thread implements GenerationCarrier {
                             ? ofWorker
                             : isMainTask()
                                     ? JmcThreadName.ofMain()
-                                    : new JmcThreadName((Thread) r, null);
+                                    : new JmcThreadName(((Thread) r).getName());
             setName(name.current());
         }
         this.startedBy = createdBy;
@@ -187,16 +188,13 @@ public class JmcThread extends Thread implements GenerationCarrier {
     /**
      * Names an unnamed thread after its task, by the number that {@link JmcTaskName#digits} gives.
      * The JDK's own numbers go on from one execution to the next, and depend on the order in which
-     * tasks create threads, so that a program which uses such a name would not repeat itself.
-     *
-     * <p>The main thread is task 1, so the first unnamed thread is {@code Thread-2}, where a JVM that
-     * starts the program alone gives {@code Thread-0}.
+     * tasks create threads, so that a program which uses such a name would not repeat itself. The
+     * first unnamed thread of main, which is task 1, is {@code Thread-2}.
      */
     private JmcThreadName nameAfterTask() {
         JmcTaskName task = JmcTaskName.of(jmcThreadId);
         setName("Thread-" + (task == null ? jmcThreadId : task.digits(2)));
-        boolean ofMain = task != null && task.isMadeByMain();
-        return new JmcThreadName(this, ofMain ? null : JmcThreadName.NUMBER_LIMIT);
+        return new JmcThreadName(this, createdBy, jmcThreadId);
     }
 
     /**
@@ -206,7 +204,9 @@ public class JmcThread extends Thread implements GenerationCarrier {
      * @return its name
      */
     public static String nameOf(Thread thread) {
-        return thread instanceof JmcThread t ? t.name.get() : thread.getName();
+        return thread instanceof JmcThread t
+                ? t.name.get()
+                : new JmcThreadName(thread.getName()).get();
     }
 
     /**
@@ -219,6 +219,9 @@ public class JmcThread extends Thread implements GenerationCarrier {
         thread.setName(name);
         if (thread instanceof JmcThread t) {
             t.name.set(name);
+        } else if (JmcRefusal.inACheck()) {
+            // a thread of a library: who else uses its name is not known
+            CheckLimits.note(JmcThreadName.SET_LIMIT);
         }
     }
 
@@ -677,6 +680,7 @@ public class JmcThread extends Thread implements GenerationCarrier {
             // The started task inherits the starter's causal past, which need not be the creator's.
             // Thread.start() orders this write before run() reads it.
             startedBy = taskId;
+            name.started(taskId);
         }
         JmcRuntime.pause(taskId);
         super.start();
@@ -696,6 +700,7 @@ public class JmcThread extends Thread implements GenerationCarrier {
         }
         inAPool = true;
         startedBy = JmcRuntime.currentTask();
+        name.started(startedBy);
         return this;
     }
 
