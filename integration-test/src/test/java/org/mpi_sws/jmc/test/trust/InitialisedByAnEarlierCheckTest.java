@@ -114,21 +114,28 @@ public class InitialisedByAnEarlierCheckTest {
         assertEquals(List.of(0, 0, 0, 0), values);
     }
 
-    /** A class whose initialiser has failed in an earlier check fails every check that uses it. */
+    /**
+     * A class whose initialiser has failed in an earlier check fails every check that uses it: as in
+     * Java at a second use, or with the error of the initialiser if every execution runs it again.
+     */
     @Test
     public void failedInitialiser() throws Exception {
         assertTrue(failure(random(1), false).contains("no number"));
+        String expected =
+                "on".equals(System.getProperty("jmc.managedStatics"))
+                        ? "no number"
+                        : "Could not initialize class";
         for (int iterations : new int[] {1, 3}) {
             for (boolean inAThread : new boolean[] {false, true}) {
                 String failure = failure(random(iterations), inAThread);
-                assertTrue(failure.contains("Could not initialize class"), failure);
+                assertTrue(failure.contains(expected), failure);
                 failure =
                         failure(
                                 trust(
                                         SchedulingPolicy.FIFO,
                                         Files.createTempDirectory("jmc-init")),
                                 inAThread);
-                assertTrue(failure.contains("Could not initialize class"), failure);
+                assertTrue(failure.contains(expected), failure);
             }
             JmcModelCheckerReport report =
                     check(random(iterations), "nothing", new ArrayList<>());

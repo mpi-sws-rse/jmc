@@ -80,13 +80,22 @@ public class RepeatedExecutionTest {
         assertEquals(List.of(2), ends, "the first execution is complete, the second one is not");
     }
 
+    /** Whether every execution initialises a class at its first use, not at its start. */
+    private static boolean initialisesAtFirstUse() {
+        return "on".equals(System.getProperty("jmc.managedStatics"));
+    }
+
     /**
      * The first execution initialises the class where main uses it, after the lock. Later ones do it
-     * at their start.
+     * at their start, unless every execution does it at the first use.
      */
     @ParameterizedTest
     @EnumSource(SchedulingPolicy.class)
-    public void initialiserAtAnotherMoment(SchedulingPolicy policy) {
+    public void initialiserAtAnotherMoment(SchedulingPolicy policy) throws Exception {
+        if (initialisesAtFirstUse()) {
+            repeats("initialiser " + policy, policy);
+            return;
+        }
         isNotRepeated(
                 "initialiser " + policy,
                 policy,
@@ -97,7 +106,11 @@ public class RepeatedExecutionTest {
 
     @ParameterizedTest
     @EnumSource(SchedulingPolicy.class)
-    public void initialiserAndPool(SchedulingPolicy policy) {
+    public void initialiserAndPool(SchedulingPolicy policy) throws Exception {
+        if (initialisesAtFirstUse()) {
+            repeats("pool, initialiser " + policy, policy);
+            return;
+        }
         isNotRepeated("pool, initialiser " + policy, policy, "now: write of the static field ");
     }
 
