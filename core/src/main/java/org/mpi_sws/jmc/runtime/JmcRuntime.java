@@ -957,6 +957,32 @@ public class JmcRuntime {
     }
 
     /**
+     * Yields after an event that the strategy may not order, such as a notification. Under a strategy
+     * that needs an event in each step, the task goes on instead, unless the execution has ended: main
+     * is then stopped at the yield. The event is counted already.
+     */
+    public static void yieldAfterUnorderedEvent() {
+        if (!strategy().needsAnEventInEachStep()
+                || scheduler.isBoundPassed()
+                || strategy().endedInDeadlock()) {
+            JmcRuntime.yield();
+        }
+    }
+
+    /**
+     * Yields after an operation that reports no event. Under a strategy that needs an event in each
+     * step ({@link org.mpi_sws.jmc.strategies.SchedulingStrategy#needsAnEventInEachStep}), the task
+     * goes on instead, and the operation is only counted.
+     */
+    public static void yieldWithoutEvent() {
+        if (strategy().needsAnEventInEachStep()) {
+            countStep();
+        } else {
+            JmcRuntime.yield();
+        }
+    }
+
+    /**
      * Counts a step of the calling task that is no event and no scheduling point, such as taking a
      * lock again that it holds. A loop of such steps then ends with the bound of the events. Ends a
      * thread that is left over from an earlier execution, as an event does.

@@ -301,8 +301,8 @@ public class Algo {
                 true,
                 "an operation of task "
                         + task
-                        + " that trust does not record, such as a notification or a number of"
-                        + " JmcRandom, in an execution that is run again");
+                        + " that trust does not record, such as a number of JmcRandom, in an"
+                        + " execution that is run again");
     }
 
     /** The task that reports the event, counted from 1: a start is reported by the starter. */
