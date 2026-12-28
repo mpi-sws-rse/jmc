@@ -61,6 +61,13 @@ import java.util.stream.Stream;
  *   <li>the methods of {@code SyncVar}, {@code Channel} and {@code SyncChannel} that wait.
  * </ul>
  *
+ * <p>{@code TrieMap} is refused only if the agent does not instrument it, since JMC then does not see
+ * the operations on it: its constructors, the method with which every operation on its content first
+ * reads the root, and, for an iterator made before the check, the methods that read from the map. The
+ * text does not name the options: an instrumented {@code TrieMap} is refused too, as a user of
+ * classes of {@code java.util.concurrent}. Not refused are the methods that do not read the content,
+ * such as {@code isReadOnly}, and {@code knownSize} of a map that is not a read-only snapshot.
+ *
  * <p>Outside a check nothing is refused.
  *
  * <p>The names are those of Scala 2.13. Scala 2.11 and 2.12 build these classes differently, and there
@@ -110,6 +117,8 @@ public final class JmcScalaRefusalVisitor extends ClassVisitor {
     private static final String LATCH = "scala/concurrent/impl/CompletionLatch";
 
     private static final String NEVER = "scala/concurrent/Future$never$";
+
+    private static final String TRIE_MAP = "scala/collection/concurrent/TrieMap";
 
     private static final String TAKE = "java/util/concurrent/LinkedBlockingQueue.take";
 
@@ -195,7 +204,10 @@ public final class JmcScalaRefusalVisitor extends ClassVisitor {
                     entry("scala/sys/process/BasicIO$LazilyListed$", PROCESS_WAIT, TAKE),
                     entry("scala/sys/process/BasicIO$Streamed$", PROCESS_WAIT, TAKE));
 
-    /** What is refused if the class is not instrumented, named as above; else JMC sees the wait. */
+    /**
+     * What is refused if the class is not instrumented, named as above; else JMC sees the wait or the
+     * operation.
+     */
     private static final Map<String, Map<String, String>> REFUSED_OUTSIDE =
             Map.ofEntries(
                     waits(AWAIT, "result", "ready"),
@@ -204,7 +216,14 @@ public final class JmcScalaRefusalVisitor extends ClassVisitor {
                     entry(NEVER, "a wait for scala.concurrent.Future.never", PARK, PARK + "Nanos"),
                     waits("scala/concurrent/SyncVar", "get", "take", "put"),
                     waits("scala/concurrent/Channel", "read"),
-                    waits("scala/concurrent/SyncChannel", "read", "write"));
+                    waits("scala/concurrent/SyncChannel", "read", "write"),
+                    entry(TRIE_MAP, shown(TRIE_MAP), "<init>", "RDCSS_READ_ROOT"),
+                    entry(
+                            TRIE_MAP + "Iterator",
+                            shown(TRIE_MAP),
+                            "hasNext",
+                            "next",
+                            "subdivide"));
 
     private final Map<String, String> refused;
     private final boolean isPool;
@@ -265,6 +284,10 @@ public final class JmcScalaRefusalVisitor extends ClassVisitor {
         Map<String, String> outside = REFUSED_OUTSIDE.get(type);
         if (outside == null) {
             return REFUSED.getOrDefault(type, Map.of());
+        }
+        if (type.startsWith(TRIE_MAP)) {
+            // The options are not named: an instrumented map is refused too.
+            return instrumented.test(shown(TRIE_MAP)) ? Map.of() : outside;
         }
         String missing = notInstrumented(type, instrumented);
         if (missing == null) {
