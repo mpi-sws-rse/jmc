@@ -12,7 +12,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Finds static initializers that need each other, and refuses a check that uses their classes
- * after the initializers were run again.
+ * after the initializers were run again. It has work only while the agent does not manage static
+ * initialization: with that option no class registers and no initializer is run again.
  *
  * <p>The runtime runs the initializers again at the start of an execution, one after the other,
  * in the order in which they first finished in the JVM, in whatever execution or check that

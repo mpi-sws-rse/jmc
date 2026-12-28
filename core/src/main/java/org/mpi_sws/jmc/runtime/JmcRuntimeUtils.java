@@ -815,6 +815,7 @@ public class JmcRuntimeUtils {
      * finished, so it comes after the classes that the JVM initialized inside its initializer;
      * {@link StaticInitOrder} says when that order is wrong. An interface, and a class of an
      * agent that does not instrument field accesses, register before their initializers run.
+     * No class registers when the agent manages static initialization.
      *
      * @param clazz the instrumented class to register
      */

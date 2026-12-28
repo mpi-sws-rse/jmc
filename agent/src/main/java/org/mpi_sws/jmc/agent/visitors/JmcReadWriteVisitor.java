@@ -437,7 +437,8 @@ public class JmcReadWriteVisitor {
 
         /**
          * After an access to a static field that gets no event: tells the runtime that the field
-         * is used. The runtime looks for static initializers that need each other.
+         * is used. The runtime looks for static initializers that need each other. Nothing is
+         * emitted when static initialization is managed: no initializer is run again then.
          */
         private void insertUsedCall(String owner, String name, String descriptor, boolean write) {
             if (managedStatics

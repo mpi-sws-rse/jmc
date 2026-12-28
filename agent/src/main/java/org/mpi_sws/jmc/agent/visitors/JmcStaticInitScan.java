@@ -234,6 +234,7 @@ public final class JmcStaticInitScan {
                         && node.superName != null
                         && ("java/lang/Thread".equals(node.superName)
                                 || (!"java/lang/Object".equals(node.superName)
+                                        && !JMC_THREAD.equals(node.superName)
                                         && hierarchy.extendsReplaced(node.name, JMC_THREAD)));
         for (MethodNode method : node.methods) {
             String key = JmcClassMetadata.key(method.name, method.desc);
