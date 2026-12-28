@@ -1,6 +1,8 @@
 package org.mpi_sws.jmc.test.unmodelled;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import org.junit.jupiter.api.Test;
@@ -18,7 +20,10 @@ import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
 import java.io.Serializable;
 import java.lang.ref.Cleaner;
+import java.lang.ref.PhantomReference;
+import java.lang.ref.Reference;
 import java.lang.ref.ReferenceQueue;
+import java.lang.ref.SoftReference;
 import java.lang.ref.WeakReference;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.Callable;
@@ -618,8 +623,76 @@ public class UnmodelledCallTest {
         refused(
                 "java.lang.ref.Cleaner.register(Object, Runnable)",
                 () -> Cleaner.create().register(new Object(), () -> {}));
-        accepted(() -> new WeakReference<>(new Object(), new ReferenceQueue<>()).enqueue());
+        refused("java.lang.ref.ReferenceQueue.poll()", () -> new OwnReferenceQueue().poll());
+        refused("java.lang.ref.ReferenceQueue.remove()", () -> new OwnReferenceQueue().remove());
+        refused(
+                "java.lang.ref.ReferenceQueue.remove(long)",
+                () -> new OwnReferenceQueue().remove(1));
+        accepted(() -> new OwnReferenceQueue());
         accepted(Cleaner::create);
+    }
+
+    private static class OwnReferenceQueue extends ReferenceQueue<Object> {}
+
+    /** As the entries of a cache. */
+    private static class Entry extends WeakReference<Object> {
+        Entry(Object value) {
+            super(value);
+        }
+    }
+
+    private static class ClearsMore extends SoftReference<Object> {
+        ClearsMore(Object value) {
+            super(value);
+        }
+
+        @Override
+        public void clear() {
+            super.clear();
+        }
+    }
+
+    /** Whether the other thread sees the object depends on the order, and trust knows no event for it. */
+    @Test
+    void clearedReferences() throws Exception {
+        Object kept = new Object();
+        refused(
+                "java.lang.ref.WeakReference.clear()",
+                () -> {
+                    WeakReference<Object> reference = new WeakReference<>(kept);
+                    Thread t = new Thread(reference::get);
+                    t.start();
+                    reference.clear();
+                    t.join();
+                });
+        refused(
+                "java.lang.ref.SoftReference.enqueue()",
+                () -> new SoftReference<>(kept, new ReferenceQueue<>()).enqueue());
+        refused(
+                "java.lang.ref.Reference.clear()",
+                () -> {
+                    Reference<Object> reference = new PhantomReference<>(kept, null);
+                    reference.clear();
+                });
+        refused(
+                "java.lang.ref.Reference.clear()",
+                () -> {
+                    Reference<Object> reference = new WeakReference<>(kept);
+                    Runnable clear = reference::clear;
+                    clear.run();
+                });
+        refused("java.lang.ref.WeakReference.clear()", () -> new Entry(kept).clear());
+        refused("java.lang.ref.WeakReference.enqueue()", () -> new Entry(kept).enqueue());
+        refused("java.lang.ref.SoftReference.clear()", () -> new ClearsMore(kept).clear());
+        accepted(
+                () -> {
+                    assertSame(kept, new WeakReference<>(kept).get());
+                    assertSame(kept, new Entry(kept).get());
+                });
+        // outside a check it does what the JDK does
+        Entry entry = new Entry(kept);
+        entry.clear();
+        assertNull(entry.get());
     }
 
     @Test
