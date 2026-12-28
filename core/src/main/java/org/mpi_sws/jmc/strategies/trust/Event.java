@@ -649,7 +649,7 @@ public class Event {
             case READ -> "read of " + accessed() + task;
             case WRITE -> (EventUtils.isLockReleaseWrite(this) ? "release of " : "write of ") + accessed() + task;
             case READ_EX, WRITE_EX -> "acquire of " + accessed() + task;
-            case ASSUME -> "assumption" + task;
+            case ASSUME -> (EventUtils.isBlockedAssume(this) ? "false assumption" : "true assumption") + task;
             case SYMBOLIC -> "symbolic condition" + task;
             default -> EventUtils.isThreadJoin(this)
                     ? "join of task " + (EventUtils.getJoinedTask(this) + 1) + task

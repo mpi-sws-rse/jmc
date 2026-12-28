@@ -145,6 +145,34 @@ public class RepeatedExecutionTest {
                 "Cell.value by task 1; now: request of a join by task 1");
     }
 
+    /**
+     * The condition of an assumption is not the same when the execution is run again. A thread whose
+     * assumption is false ends there.
+     */
+    @Order(4)
+    @ParameterizedTest
+    @CsvSource({"false, true", "true, false"})
+    public void otherResultOfAnAssumption(String before, String now) {
+        RepeatedExecutionProgram.Assumptions.count = 0;
+        String message =
+                assertThrows(
+                                JmcCheckerException.class,
+                                () ->
+                                        check(
+                                                "assumption " + before + ", then " + now,
+                                                SchedulingPolicy.FIFO))
+                        .getMessage();
+        assertTrue(message.startsWith("This is no result about the program"), message);
+        assertTrue(
+                message.contains(
+                        "before: "
+                                + before
+                                + " assumption by task 2; now: "
+                                + now
+                                + " assumption by task 2"),
+                message);
+    }
+
     /** A task that has failed before the difference is what the check reports. */
     @Order(5)
     @Test
