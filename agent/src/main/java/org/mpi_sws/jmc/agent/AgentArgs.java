@@ -11,7 +11,8 @@ import java.util.List;
  * of tokens; each token is either a {@code key=value} pair or the bare flag {@code debug}. List-valued
  * options ({@code instrumentingPackages}, {@code excludedPackages}) use a semicolon-separated value.
  * Unrecognized keys are ignored. The option {@code scalaLibrary} takes only {@code true} or {@code
- * false}.
+ * false}, and the option {@code jmcManagedStatics} {@code on} or {@code off}; any other value, an
+ * empty value and the bare key are errors.
  *
  * <p>An {@code AgentArgs} instance is built once in {@link InstrumentationAgent#premain} and consumed
  * by {@link PremainInstrumentor} (via {@link JmcMatcher}) to decide which classes to instrument and
@@ -35,6 +36,16 @@ public class AgentArgs {
     /** Argument key for instrumenting the Scala library. */
     private static final String SCALA_LIBRARY_FLAG = "scalaLibrary";
 
+    /**
+     * Argument key selecting who manages static initialization: {@code on} (JMC) or {@code off}.
+     */
+    private static final String MANAGED_STATICS_FLAG = "jmcManagedStatics";
+
+    /**
+     * Whether JMC manages static initialization. Off unless {@code jmcManagedStatics=on} is given;
+     * with it off the agent instruments static initializers the legacy way.
+     */
+    private boolean managedStatics = false;
     /** Whether debug mode is enabled; when {@code true}, instrumented classes are written to disk. */
     private boolean debug = false;
     /** Directory in which instrumented {@code .class} files are saved when {@link #debug} is on. */
@@ -82,7 +93,9 @@ public class AgentArgs {
      *     are kept)
      * @throws IllegalArgumentException if {@code scalaLibrary} is neither {@code true} nor {@code
      *     false}, or if it is absent and {@code instrumentingPackages} has the prefix {@code
-     *     scala}, {@code scala.} or {@code scala.*}
+     *     scala}, {@code scala.} or {@code scala.*}; or if {@code jmcManagedStatics} is given with a
+     *     value other than {@code on} or {@code off}, with an empty value or without a value; a
+     *     misspelt value must not silently select the other mode
      */
     public AgentArgs(String agentArgs) {
         if (agentArgs != null) {
@@ -92,6 +105,24 @@ public class AgentArgs {
                 if (arg.equals(SCALA_LIBRARY_FLAG) || arg.startsWith(SCALA_LIBRARY_FLAG + "=")) {
                     scalaLibrary = parseScalaLibrary(arg);
                     scalaLibraryGiven = true;
+                    continue;
+                }
+                // Handled before the generic split: an empty, missing or malformed value of this
+                // option must stop the agent, not fall through as an unknown token.
+                if (arg.equals(MANAGED_STATICS_FLAG)
+                        || arg.startsWith(MANAGED_STATICS_FLAG + "=")) {
+                    String value =
+                            arg.equals(MANAGED_STATICS_FLAG)
+                                    ? ""
+                                    : arg.substring(MANAGED_STATICS_FLAG.length() + 1);
+                    if (value.equals("on")) {
+                        managedStatics = true;
+                    } else if (value.equals("off")) {
+                        managedStatics = false;
+                    } else {
+                        throw new IllegalArgumentException(
+                                MANAGED_STATICS_FLAG + " must be on or off, got: '" + value + "'");
+                    }
                     continue;
                 }
                 String[] parts = arg.split("=");
@@ -193,6 +224,15 @@ public class AgentArgs {
     }
 
     /**
+     * Tells whether JMC manages static initialization in this JVM.
+     *
+     * @return {@code true} if {@code jmcManagedStatics=on} was given, {@code false} otherwise
+     */
+    public boolean isManagedStatics() {
+        return managedStatics;
+    }
+
+    /**
      * Gets the path to the JMC runtime jar.
      *
      * @return the path to the JMC runtime jar
@@ -260,6 +300,8 @@ public class AgentArgs {
                 + readValues
                 + ", scalaLibrary="
                 + scalaLibrary
+                + ", managedStatics="
+                + managedStatics
                 + '}';
     }
 }

@@ -6,7 +6,12 @@ import org.mpi_sws.jmc.agent.visitors.*;
 import org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException;
 import org.mpi_sws.jmc.runtime.JmcRefusal;
 import org.objectweb.asm.ClassReader;
+import org.mpi_sws.jmc.runtime.JmcClassMetadata;
+import org.objectweb.asm.ClassVisitor;
 import org.objectweb.asm.ClassWriter;
+import org.objectweb.asm.FieldVisitor;
+import org.objectweb.asm.MethodVisitor;
+import org.objectweb.asm.Opcodes;
 
 import java.io.File;
 import java.lang.instrument.ClassFileTransformer;
@@ -14,9 +19,13 @@ import java.lang.instrument.IllegalClassFormatException;
 import java.lang.instrument.Instrumentation;
 import java.nio.file.Files;
 import java.security.ProtectionDomain;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
 
@@ -94,10 +103,14 @@ public class PremainInstrumentor implements ClassFileTransformer {
      *       the refusals of {@link JmcScalaRefusalVisitor}, also if the user excludes the class.
      *   <li>Ask {@link #matcher} whether the class is in scope; if not, return the copy.
      *   <li>Run {@link JmcIgnoreVisitor} to check for the {@code @JmcIgnoreInstrumentation} annotation;
-     *       if present, return the (unchanged) copy.
+     *       if present, return the copy, unchanged without managed static initialization and with
+     *       the calls of {@link JmcVisitor#staticUseCalls} added with it.
      *   <li>Delegate the actual instrumentation to {@link JmcVisitor#transform}, which applies the full
      *       ordered visitor pipeline (sync pre-scan, enum/finalizer opt-outs, then the chained
      *       type-replacement and inline-instrumentation visitors).
+     *   <li>With managed static initialization, record what the class looked like before the
+     *       instrumentation ({@link #recordMetadata}), except for an enum or a class with a
+     *       finalizer.
      *   <li>If debug mode is enabled, persist the instrumented bytes via {@link #record}.
      * </ol>
      *
@@ -117,9 +130,11 @@ public class PremainInstrumentor implements ClassFileTransformer {
      *     redefined or retransformed; if this is a class load, {@code null}
      * @param protectionDomain the protection domain of the class being defined or redefined
      * @param classFileBuffer the input byte buffer in class file format - must not be modified
-     * @return the transformed class file buffer, or the original if the class is out of scope or
-     *     annotated to be ignored, except for the refusals in the Scala library; the pipeline also leaves
-     *     an enum and a class with a finalizer as they are
+     * @return the transformed class file, or an unchanged copy if the class is out of scope; a
+     *     class annotated to be ignored, an enum and a class with a finalizer are returned
+     *     unchanged without managed static initialization, and with only the calls of {@link
+     *     JmcVisitor#staticUseCalls} added with it. In each case a class of the Scala library has
+     *     the refusals too
      * @throws IllegalClassFormatException if instrumentation fails for a reason other than an
      *     unsupported feature
      * @throws JmcUnsupportedFeatureException if the class uses a concurrent feature JMC does not
@@ -172,18 +187,29 @@ public class PremainInstrumentor implements ClassFileTransformer {
                     ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
 
             if (ignoreVisitor.hasIgnoreAnnotation()) {
-                return copiedClassBuffer; // Skip instrumentation if the class has
-                // JmcIgnoreInstrumentation annotation
+                // No instrumentation for a class with the JmcIgnoreInstrumentation annotation,
+                // except the calls that initialize the classes it uses.
+                return this.agentArgs.isManagedStatics()
+                        ? JmcVisitor.staticUseCalls(copiedClassBuffer)
+                        : copiedClassBuffer;
             }
 
             LOGGER.info("Instrumenting class: {}", finalClassName);
+            boolean managedStatics = this.agentArgs.isManagedStatics();
             byte[] transformed = JmcVisitor.transform(
                             copiedClassBuffer,
                             agentArgs.getInstrumentationLevel(),
                             agentArgs.isReadValues(),
+                            managedStatics,
                             loader,
                             name -> matcher.matches(name, loader),
                             loadedClasses(loader));
+            // An enum or a class with a finalizer keeps its members; it has no record.
+            boolean onlyCalls = JmcVisitor.lastGotOnlyCalls();
+            if (managedStatics && !onlyCalls && transformed != copiedClassBuffer) {
+                // As received: the refusals can add methods to a class of the Scala library.
+                recordMetadata(loader, finalClassName, classFileBuffer, transformed);
+            }
             if (this.agentArgs.isDebug()) {
                 record(internalName, transformed);
             }
@@ -231,6 +257,111 @@ public class PremainInstrumentor implements ClassFileTransformer {
         } catch (Throwable thrown) {
             return e.getClass().getName();
         }
+    }
+
+    /**
+     * Records, for the runtime, what an instrumented class looked like before the
+     * instrumentation: its members, which fields were {@code final}, which static fields are
+     * still {@code final} (read from the returned class file), which members were renamed or
+     * retyped, and which of the generated
+     * static-initialization methods it declares ({@link JmcClassMetadata}).
+     *
+     * @param loader the defining loader of the class, possibly {@code null}
+     * @param binaryName the binary name of the class
+     * @param original the class file as received
+     * @param transformed the class file the pipeline returned
+     */
+    private static void recordMetadata(
+            ClassLoader loader, String binaryName, byte[] original, byte[] transformed) {
+        List<JmcClassMetadata.Member> originalMembers = members(original);
+        Set<String> emitted = new HashSet<>();
+        // Read from the returned class file itself, so the record cannot disagree with it (a
+        // field that a visitor retyped appears here under its new descriptor).
+        Set<String> emittedFinalStatics = new HashSet<>();
+        boolean declaresReset = false;
+        boolean declaresBody = false;
+        for (JmcClassMetadata.Member member : members(transformed)) {
+            emitted.add(
+                    JmcClassMetadata.changedKey(
+                            member.method(), member.name(), member.descriptor()));
+            if (!member.method()
+                    && (member.access() & Opcodes.ACC_STATIC) != 0
+                    && (member.access() & Opcodes.ACC_FINAL) != 0) {
+                emittedFinalStatics.add(member.key());
+            }
+            if (member.method()
+                    && member.descriptor().equals(JmcClassMetadata.STATIC_HELPER_DESCRIPTOR)) {
+                declaresReset |= member.name().equals(JmcClassMetadata.STATIC_RESET_NAME);
+                declaresBody |= member.name().equals(JmcClassMetadata.STATIC_INIT_BODY_NAME);
+            }
+        }
+        Set<String> changed = new HashSet<>();
+        for (JmcClassMetadata.Member member : originalMembers) {
+            // The static initializer is not a member a program can look up.
+            if (member.method() && member.name().equals("<clinit>")) {
+                continue;
+            }
+            String key =
+                    JmcClassMetadata.changedKey(
+                            member.method(), member.name(), member.descriptor());
+            if (!emitted.contains(key)) {
+                changed.add(key);
+            }
+        }
+        JmcStaticInitScan scan = JmcStaticInitScan.scan(original);
+        JmcClassMetadata.record(
+                loader,
+                new JmcClassMetadata(
+                        binaryName,
+                        originalMembers,
+                        scan.getOriginalFinalFields(),
+                        emittedFinalStatics,
+                        changed,
+                        declaresReset,
+                        declaresBody));
+    }
+
+    /**
+     * Lists the fields and methods a class file declares, in class-file order.
+     *
+     * @param classFile the class file
+     * @return its fields, then its methods
+     */
+    private static List<JmcClassMetadata.Member> members(byte[] classFile) {
+        List<JmcClassMetadata.Member> fields = new ArrayList<>();
+        List<JmcClassMetadata.Member> methods = new ArrayList<>();
+        new ClassReader(classFile)
+                .accept(
+                        new ClassVisitor(Opcodes.ASM9) {
+                            @Override
+                            public FieldVisitor visitField(
+                                    int access,
+                                    String name,
+                                    String descriptor,
+                                    String signature,
+                                    Object value) {
+                                fields.add(
+                                        new JmcClassMetadata.Member(
+                                                false, access, name, descriptor));
+                                return null;
+                            }
+
+                            @Override
+                            public MethodVisitor visitMethod(
+                                    int access,
+                                    String name,
+                                    String descriptor,
+                                    String signature,
+                                    String[] exceptions) {
+                                methods.add(
+                                        new JmcClassMetadata.Member(
+                                                true, access, name, descriptor));
+                                return null;
+                            }
+                        },
+                        ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+        fields.addAll(methods);
+        return fields;
     }
 
     /**

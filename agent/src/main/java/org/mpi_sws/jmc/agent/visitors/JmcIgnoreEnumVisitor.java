@@ -8,7 +8,9 @@ import org.objectweb.asm.Opcodes;
  *
  * <p>Used as an early opt-out in {@link JmcVisitor#transform}: enums are returned unchanged rather
  * than instrumented, because rewriting their compiler-generated {@code $VALUES}/constant machinery is
- * unsafe. The visitor only inspects the class header; {@link #isEnum()} exposes the result.
+ * unsafe. With the agent option {@code jmcManagedStatics=on} an enum gets only the calls of {@link
+ * JmcVisitor#staticUseCalls}. The visitor only inspects the class header; {@link #isEnum()} exposes
+ * the result.
  */
 public class JmcIgnoreEnumVisitor extends ClassVisitor {
 
