@@ -1,0 +1,69 @@
+package org.mpi_sws.jmc.test.outside;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.mpi_sws.jmc.annotations.JmcIgnoreInstrumentation;
+import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
+import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
+import org.mpi_sws.jmc.checker.JmcModelChecker;
+import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
+import org.mpi_sws.jmc.runtime.JmcClassMetadata;
+
+/**
+ * A set-up in static fields that the check would lose is refused also when the agent manages static
+ * initialization. Skipped if it does not (task testManagedStatics).
+ */
+@JmcIgnoreInstrumentation
+@Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+class OutsideManagedStaticsTest {
+
+    @BeforeEach
+    void onlyWithManagedStatics() {
+        assumeTrue("on".equals(System.getProperty(JmcClassMetadata.MANAGED_STATICS_PROPERTY)));
+    }
+
+    private static void check(String strategy, JmcFunctionalTestTarget.Target program)
+            throws JmcCheckerException {
+        new JmcModelChecker(
+                        new JmcCheckerConfiguration.Builder()
+                                .strategyType(strategy)
+                                .numIterations(5)
+                                .build())
+                .check(new JmcFunctionalTestTarget("statics", program));
+    }
+
+    private static void assertRefused(
+            String field, String strategy, JmcFunctionalTestTarget.Target program) {
+        assertEquals(
+                "not supported: the static field "
+                        + OutsideManagedStaticsPrograms.class.getName()
+                        + "$"
+                        + field
+                        + ", which instrumented code outside a check has written: every execution sets"
+                        + " it again; move that code into the check (a set-up, or an assertion after an"
+                        + " earlier check)",
+                assertThrows(JmcCheckerException.class, () -> check(strategy, program)).getMessage());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "trust"})
+    void aFieldOfAClassWithoutAnInitializer(String strategy) {
+        OutsideManagedStaticsPrograms.setPlain();
+        assertRefused("Plain.limit", strategy, OutsideManagedStaticsPrograms::plain);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "trust"})
+    void aSetUpAfterAnEarlierCheck(String strategy) throws JmcCheckerException {
+        // Reads nothing that a set-up has written: the other parameters may have run before.
+        check(strategy, OutsideManagedStaticsPrograms.Later::new);
+        OutsideManagedStaticsPrograms.setLater();
+        assertRefused("Later.limit", strategy, OutsideManagedStaticsPrograms::later);
+    }
+}
