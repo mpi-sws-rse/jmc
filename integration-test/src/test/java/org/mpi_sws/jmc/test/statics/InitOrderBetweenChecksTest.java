@@ -4,12 +4,14 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -21,6 +23,7 @@ import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
 import org.mpi_sws.jmc.checker.JmcModelChecker;
 import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 import org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException;
+import org.mpi_sws.jmc.runtime.JmcClassMetadata;
 
 /**
  * Every execution of every check starts with the static fields of the program in the state that
@@ -35,10 +38,21 @@ import org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException;
  * the JVM does then: from the first execution that runs the initialisers again on, a check that
  * uses such classes ends as not supported. What a program finds in that execution is no answer of
  * the check. The programs of these tests are in {@link InitOrderPrograms}.
+ *
+ * <p>The tests are skipped if the agent of the JVM manages static initialisation: each class is
+ * then initialised at its first use in an execution, and the initialisers are not run again at the
+ * start of it.
  */
 @JmcIgnoreInstrumentation
 @Timeout(value = 25, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
 public class InitOrderBetweenChecksTest {
+
+    @BeforeEach
+    void onlyWithoutManagedStatics() {
+        assumeFalse(
+                "on".equals(System.getProperty(JmcClassMetadata.MANAGED_STATICS_PROPERTY)),
+                "the agent of this JVM initialises a class at its first use in an execution");
+    }
 
     /** Runs a check with at most the given number of iterations. */
     private static void check(String strategy, int iterations, Runnable program)

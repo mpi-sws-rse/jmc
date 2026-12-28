@@ -416,6 +416,15 @@ public final class ManagedStaticsScenarios {
         });
         all.add(noThread);
         ids.add("OKRUN");
+        // The class file of JmcThread is on the class path, which the loader asks as its parent.
+        HandStatics.Builder jmcThread = withRunAndRun1(
+                "OKJMCRUN", "org/mpi_sws/jmc/api/util/concurrent/JmcThread");
+        jmcThread.clinit(mv -> {
+            HandStatics.putInt(mv, jmcThread.name, "x", 1);
+            mv.visitInsn(Opcodes.RETURN);
+        });
+        all.add(jmcThread);
+        ids.add("OKJMCRUN");
         all.add(getterNamedLikeABody());
         ids.add("RESGET");
         all.add(instanceMethodWithPrefix());
