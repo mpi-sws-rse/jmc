@@ -5,6 +5,7 @@ import static org.mpi_sws.jmc.test.collections.ReplacementRefusalTest.refused;
 
 import org.junit.jupiter.api.Test;
 
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentSkipListMap;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 
@@ -17,6 +18,13 @@ public class JmtReplacementRefusalTest {
                 "jmt",
                 "java.util.concurrent.ConcurrentSkipListMap: use under jmt",
                 () -> new ConcurrentSkipListMap<Integer, Integer>());
+    }
+
+    @Test
+    public void hashMap() {
+        String name = "java.util.concurrent.ConcurrentHashMap: use under jmt";
+        refused("jmt", name, () -> new ConcurrentHashMap<Integer, Integer>());
+        refused("jmt", name, () -> ConcurrentHashMap.newKeySet());
     }
 
     /** A ninth task makes its slot under the gate, which this strategy would take as an order. */

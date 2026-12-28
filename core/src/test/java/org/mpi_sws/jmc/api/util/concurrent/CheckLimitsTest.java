@@ -89,4 +89,26 @@ public class CheckLimitsTest {
                 List.of(JmcThreadLocalRandom.LIMIT),
                 limits(() -> JmcThreadLocalRandom.current().nextInt()));
     }
+
+    @Test
+    public void limitsOfTheHashMap() throws JmcCheckerException {
+        assertEquals(
+                List.of(),
+                limits(
+                        () -> {
+                            JmcConcurrentHashMap<Integer, Integer> map = new JmcConcurrentHashMap<>();
+                            map.putIfAbsent(1, 1);
+                            map.get(1);
+                            map.remove(1, 1);
+                        }));
+        assertEquals(
+                List.of(JmcConcurrentHashMap.SIZE_LIMIT),
+                limits(() -> new JmcConcurrentHashMap<>().size()));
+        assertEquals(
+                List.of(JmcConcurrentHashMap.FUNCTION_LIMIT),
+                limits(() -> new JmcConcurrentHashMap<>().computeIfAbsent(1, k -> 1)));
+        assertEquals(
+                List.of(JmcConcurrentHashMap.ORDER_LIMIT),
+                limits(() -> new JmcConcurrentHashMap<>().keySet().stream().toList()));
+    }
 }
