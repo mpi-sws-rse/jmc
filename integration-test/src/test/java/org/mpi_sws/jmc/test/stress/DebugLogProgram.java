@@ -20,23 +20,25 @@ final class DebugLogProgram {
 
     static final class KeyedChild extends Keyed {}
 
-    /** The methods throw. */
-    static class Refusing {
+    /** The methods count their calls; the log would swallow an exception. */
+    static class Counting {
         int key;
         Object self;
 
         @Override
         public int hashCode() {
-            throw new UnsupportedOperationException("hashCode() called");
+            DebugLogTest.called();
+            return 1;
         }
 
         @Override
         public String toString() {
-            throw new UnsupportedOperationException("toString() called");
+            DebugLogTest.called();
+            return "counting";
         }
     }
 
-    static final class RefusingChild extends Refusing {}
+    static final class CountingChild extends Counting {}
 
     private DebugLogProgram() {}
 
@@ -68,8 +70,8 @@ final class DebugLogProgram {
     }
 
     /** The object is the owner of a field, the value written, and a monitor. */
-    static int refusing() {
-        RefusingChild o = new RefusingChild();
+    static int counting() {
+        CountingChild o = new CountingChild();
         int[] seen = new int[1];
         both(
                 () -> {

@@ -148,8 +148,8 @@ public class JmcRuntimeEvent {
     /**
      * Renders the parameter map into a human-readable string for {@link #toString()}.
      *
-     * <p>Strings, numbers and the like are written as such, every other object as its class and its
-     * identity.
+     * <p>Strings, numbers and the like are written as such, a constant of an enum as its name,
+     * every other object as its class and its identity.
      *
      * @param params the parameter map to render (may be {@code null})
      * @return a comma-separated string of the parameter values, or an empty string if {@code null}
@@ -177,6 +177,10 @@ public class JmcRuntimeEvent {
                 || o instanceof Character
                 || o instanceof Number && o.getClass().getClassLoader() == null) {
             return String.valueOf(o);
+        }
+        if (o instanceof Enum<?> constant) {
+            // Not its toString(), which a program can define.
+            return constant.name();
         }
         return o.getClass().getName() + "@" + Integer.toHexString(System.identityHashCode(o));
     }
