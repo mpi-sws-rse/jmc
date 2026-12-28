@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.regex.Pattern;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.core.LogEvent;
 import org.apache.logging.log4j.core.Logger;
@@ -20,6 +21,9 @@ import org.mpi_sws.jmc.agent.PremainInstrumentor;
 
 /** The agent logs the setting for the Scala library once, when it sees the first class of it. */
 class ScalaSettingLogTest {
+
+    private static final Pattern RACES = Pattern.compile("\\braces?\\b");
+    private static final Pattern COLLECTIONS = Pattern.compile("\\bcollections\\b");
 
     /** Keeps the messages of a logger. */
     private static final class Messages extends AbstractAppender {
@@ -125,6 +129,25 @@ class ScalaSettingLogTest {
         assertFalse(text.contains("\n"), text);
     }
 
+    /** A check can pass although the program has a race inside the collections of the library. */
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "instrumentingPackages=com.example",
+                "debug=false",
+                "instrumentingPackages=com.example,scalaLibrary=false",
+                "scalaLibrary=false"
+            })
+    void racesThatAreNotSeenIfTheOptionIsOff(String options) throws Exception {
+        List<String> lines = lines(options, "scala/Option", "scala/collection/Seq");
+        assertEquals(1, lines.size(), lines.toString());
+        String text = text(lines.get(0));
+        assertTrue(RACES.matcher(text).find(), text);
+        assertTrue(COLLECTIONS.matcher(text).find(), text);
+        // Nothing after it, so that a user can copy the option.
+        assertTrue(text.endsWith(" scalaLibrary=true"), text);
+    }
+
     /** None of this is said if the option is on. */
     @ParameterizedTest
     @ValueSource(
@@ -141,6 +164,8 @@ class ScalaSettingLogTest {
         assertFalse(text.contains("static initialiser"), text);
         assertFalse(text.contains("instrumentingPackages"), text);
         assertFalse(text.contains("excludedPackages"), text);
+        assertFalse(RACES.matcher(text).find(), text);
+        assertFalse(COLLECTIONS.matcher(text).find(), text);
     }
 
     /** The switch is on, but the library is not instrumented, and the line says why. */
