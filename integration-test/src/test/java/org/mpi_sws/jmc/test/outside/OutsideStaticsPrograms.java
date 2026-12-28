@@ -79,6 +79,17 @@ public class OutsideStaticsPrograms {
         static final MethodHandle SIZE = sizeOf(new ArrayList<>());
     }
 
+    /** The write through the handle is no access that the agent sees. */
+    static class Handle {
+        static int limit = 1;
+        static final VarHandle LIMIT = limitHandle();
+    }
+
+    static class Setter {
+        static int limit = 1;
+        static final MethodHandle LIMIT = limitSetter();
+    }
+
     static class Days {
         static final LocalDate[] DAYS = {LocalDate.MIN};
     }
@@ -167,6 +178,8 @@ public class OutsideStaticsPrograms {
             case "mark" -> new Holder(Mark.NONE.hashCode());
             case "empty" -> new Holder(Empty.CELLS.length);
             case "bound" -> new Holder(Bound.SIZE.hashCode());
+            case "handle" -> Handle.LIMIT.set(3);
+            case "setter" -> new Holder(Setter.LIMIT.hashCode());
             case "days" -> Days.DAYS[0] = LocalDate.MAX;
             case "interface" -> Names.ALL.add("a");
             case "before super" -> BeforeSuper.limit = 3;
@@ -200,6 +213,8 @@ public class OutsideStaticsPrograms {
             case "mark" -> new Holder(Mark.NONE.hashCode());
             case "empty" -> new Holder(Empty.CELLS.length);
             case "bound" -> new Holder(Bound.SIZE.hashCode());
+            case "handle" -> require((int) Handle.LIMIT.get() == 3);
+            case "setter" -> new Holder(Setter.LIMIT.hashCode());
             case "days" -> require(Days.DAYS[0] == LocalDate.MAX);
             case "interface" -> require(!Names.ALL.isEmpty());
             case "before super" -> require(new Worker().value == 3);
@@ -223,6 +238,22 @@ public class OutsideStaticsPrograms {
         try {
             return MethodHandles.lookup()
                     .findVirtual(String.class, "length", MethodType.methodType(int.class));
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static VarHandle limitHandle() {
+        try {
+            return MethodHandles.lookup().findStaticVarHandle(Handle.class, "limit", int.class);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static MethodHandle limitSetter() {
+        try {
+            return MethodHandles.lookup().findStaticSetter(Setter.class, "limit", int.class);
         } catch (ReflectiveOperationException e) {
             throw new IllegalStateException(e);
         }

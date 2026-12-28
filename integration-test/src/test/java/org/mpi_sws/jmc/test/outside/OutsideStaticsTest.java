@@ -55,6 +55,7 @@ class OutsideStaticsTest {
         "array, Cells.CELLS, read", "inherited, Parent.inherited, read",
         "object, Single.INSTANCE, read", "local, User.USER, read", "mark, Mark.NONE, read",
         "empty, Empty.CELLS, read", "days, Days.DAYS, read", "bound, Bound.SIZE, read",
+        "handle, Handle.LIMIT, read", "setter, Setter.LIMIT, read",
         "before super, BeforeSuper.limit, written",
         "view, View.VIEW, whose class has a field ALL that instrumented code outside a check has read"
     })

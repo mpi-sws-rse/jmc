@@ -1,6 +1,7 @@
 package org.mpi_sws.jmc.runtime;
 
 import java.lang.invoke.VarHandle;
+import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
 import java.time.Clock;
@@ -66,7 +67,7 @@ public final class OutsideStatics {
     public static void read(Object value, String owner, String name) {
         if (!JmcRuntime.isOutside()) {
             readInCheck(value, owner, name);
-        } else if (value != null && !isRead(owner, name) && canChange(value)) {
+        } else if (value != null && !isRead(owner, name) && canChange(value, owner, name)) {
             Use use = use(owner, name);
             if (use != null) {
                 use.read.add(name);
@@ -125,7 +126,7 @@ public final class OutsideStatics {
         } else if (!use.read.isEmpty()
                 && value != null
                 && !isSynthetic(declaring, name)
-                && canChange(value)) {
+                && canChange(value, owner, name)) {
             how =
                     ", whose class has a field "
                             + use.read.iterator().next()
@@ -265,7 +266,8 @@ public final class OutsideStatics {
 
     /**
      * Collections of Scala that do not change once they are made, although some fields are not final. Not
-     * {@code ArraySeq}, which can have the array of somebody else, nor what is computed when it is used.
+     * {@code ArraySeq}, which can have the array of somebody else, nor what is computed when it is used. A
+     * {@code Vector} made from a small {@code ArraySeq} can share that array; it passes.
      */
     private static final Pattern SCALA_COLLECTIONS =
             Pattern.compile(
@@ -285,6 +287,25 @@ public final class OutsideStatics {
 
     /** Objects that are looked at from one object; a larger structure counts as one that can change. */
     private static final int MOST_OBJECTS = 10_000;
+
+    /** The last object without a change in it, by the class named at an access and the name of the field. */
+    private static final Map<String, Map<String, WeakReference<Object>>> FIXED =
+            new ConcurrentHashMap<>();
+
+    /** As {@link #canChange(Object)}, but looks at the same object of a field only once. */
+    private static boolean canChange(Object value, String owner, String name) {
+        Map<String, WeakReference<Object>> known =
+                FIXED.computeIfAbsent(owner, o -> new ConcurrentHashMap<>());
+        WeakReference<Object> last = known.get(name);
+        if (last != null && last.get() == value) {
+            return false;
+        }
+        if (canChange(value)) {
+            return true;
+        }
+        known.put(name, new WeakReference<>(value));
+        return false;
+    }
 
     /** Whether something that can be reached from the object can change; {@code true} if in doubt. */
     private static boolean canChange(Object object) {
@@ -310,9 +331,7 @@ public final class OutsideStatics {
         Class<?> type = value.getClass();
         String name = type.getName();
         if (value instanceof Enum
-                || value instanceof VarHandle
-                // Not a handle that is bound to an object.
-                || name.startsWith("java.lang.invoke.DirectMethodHandle")
+                || isFixedHandle(value, name)
                 || VALUES.contains(name)
                 || isLogger(type)) {
             return true;
@@ -350,7 +369,7 @@ public final class OutsideStatics {
                     field.setAccessible(true);
                     Object reference = field.get(value);
                     if (ofScala) {
-                        addElements(field.getType(), reference, references);
+                        addElements(levels(name, field), reference, references);
                     } else if (reference != null) {
                         references.add(reference);
                     }
@@ -361,20 +380,49 @@ public final class OutsideStatics {
     }
 
     /**
-     * Adds the elements of the arrays that a collection of Scala consists of. The type of the field tells
-     * how many levels are the collection's own; an array below them is an element.
+     * Whether it is a handle that leads to no object: one that is bound to an object does, and one for a
+     * static field leads to that field, whose writes through it are not seen.
      */
-    private static void addElements(Class<?> type, Object reference, Deque<Object> references) {
+    private static boolean isFixedHandle(Object value, String name) {
+        if (value instanceof VarHandle handle) {
+            return !handle.coordinateTypes().isEmpty()
+                    && !name.equals("java.lang.invoke.IndirectVarHandle");
+        }
+        return name.startsWith("java.lang.invoke.DirectMethodHandle")
+                && !name.endsWith("$StaticAccessor");
+    }
+
+    /**
+     * Adds the elements of the arrays that a collection of Scala consists of. An array below its own
+     * levels is an element.
+     */
+    private static void addElements(int levels, Object reference, Deque<Object> references) {
         if (reference == null) {
             return;
         }
-        if (!type.isArray()) {
+        if (levels == 0) {
             references.add(reference);
         } else if (reference instanceof Object[] array) {
             for (Object element : array) {
-                addElements(type.getComponentType(), element, references);
+                addElements(levels - 1, element, references);
             }
         }
+    }
+
+    /** How many levels of arrays in the field are the collection's own. */
+    private static int levels(String collection, Field field) {
+        String name = field.getName();
+        if (collection.equals("scala.collection.immutable.Vector")
+                && name.length() == 8
+                && name.startsWith("display")) {
+            // Scala 2.12 declares all of display0 to display5 as Object[].
+            return name.charAt(7) - '0' + 1;
+        }
+        int levels = 0;
+        for (Class<?> type = field.getType(); type.isArray(); type = type.getComponentType()) {
+            levels++;
+        }
+        return levels;
     }
 
     /** Adds all but {@code null}, which the list of {@code Stream.toList} can contain. */
