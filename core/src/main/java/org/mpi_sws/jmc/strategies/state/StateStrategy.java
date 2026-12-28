@@ -1136,20 +1136,19 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
      *       same holds for a write that an initializer makes on some of its runs only, and for one whose
      *       value depends on what was there before (a counter of another class that the initializer
      *       advances gives 1 in the first execution and 2 in the second).
-     *   <li>An initializer that reads a static field of another class is run again before that class's own
-     *       initializer if its class was used first: it then copies the value that the previous execution
-     *       left. And it is run before the execution starts, so it reads the initial value where the
-     *       program would have changed the field before the first use of the class.
+     *   <li>An initializer that reads a static field of another class is run again before the execution
+     *       starts, so it reads the initial value where the program would have changed the field before
+     *       the first use of the class.
      *   <li>The initializer of an interface, an enum or a class that is not instrumented runs once in the
      *       JVM: the objects it creates and what it does to other classes are not renewed.
      *   <li>An initializer that failed with an exception is not run again: what it wrote before it failed
      *       was accepted and stays.
      *   <li>A write accepted because an initializer makes it is repeated only as that initializer is run
-     *       again: in the order in which the classes were first used, not in the order of this execution,
-     *       so an initializer that writes a field of a class used after it is followed by that class's own
-     *       initializer, which sets the field back; and before the execution starts, so an execution that
-     *       does not use the writing class, or reads the field before it uses that class, finds the value
-     *       already written.
+     *       again: in the order in which the initializers finished, not in the order of this execution,
+     *       and before the execution starts, so an execution that does not use the writing class, or reads
+     *       the field before it uses that class, finds the value already written. Initializers that need
+     *       each other in a cycle are refused by the runtime, and a dependence that goes through no static
+     *       field (a file, a system property) is not seen.
      *   <li>The event of a write to a static field comes after the write. A refused write has therefore
      *       happened, and the value is there for a later check in the same JVM. So is everything else in
      *       this list that an initializer does not give back: initializers run again before every
