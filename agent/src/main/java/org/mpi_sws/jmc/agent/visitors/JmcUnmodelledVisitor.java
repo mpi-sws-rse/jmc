@@ -51,7 +51,8 @@ import java.util.stream.Collectors;
  *
  * <p>Not seen: calls by reflection or method handles; the methods named above of a reference or a
  * {@code ReferenceQueue} whose class extends one of a library that is not instrumented; that the garbage
- * collector clears a reference; a serializable method reference, not to a method
+ * collector clears a reference; a task that a {@code Timer} got before the check; a method reference to a
+ * method of the trait {@code scala.ref.Reference}; a serializable method reference, not to a method
  * of an interface, that is created outside a check and used in one; a serializable method
  * reference to {@code interrupt()}; an object of {@code java.util.concurrent} that
  * a library creates and the program uses through another interface, such as {@code java.util.Map},

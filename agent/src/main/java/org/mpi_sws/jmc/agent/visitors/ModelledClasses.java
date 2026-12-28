@@ -103,7 +103,6 @@ final class ModelledClasses {
                     "java/lang/ref/PhantomReference",
                     // of Scala's library, around one of these
                     "scala/ref/Reference",
-                    "scala/ref/ReferenceWrapper",
                     "scala/ref/WeakReference",
                     "scala/ref/SoftReference",
                     "scala/ref/PhantomReference");
@@ -141,6 +140,10 @@ final class ModelledClasses {
         if (REFERENCES.contains(owner)) {
             // no events, although another thread can see the change with get()
             return !method.equals("clear()V") && !method.equals("enqueue()Z");
+        }
+        if (owner.startsWith("scala/ref/ReferenceWrapper")) {
+            // the bodies of the trait, which a class that mixes it in calls: clear$ and, before 2.12, $class
+            return !name.startsWith("clear") && !name.startsWith("enqueue");
         }
         if (owner.equals("java/lang/ref/Cleaner")) {
             // the action runs on a thread of the JDK, outside the schedule
@@ -203,6 +206,12 @@ final class ModelledClasses {
                     new Method("schedule", "(Ljava/util/TimerTask;Ljava/util/Date;J)V"),
                     new Method("scheduleAtFixedRate", "(Ljava/util/TimerTask;JJ)V"),
                     new Method("scheduleAtFixedRate", "(Ljava/util/TimerTask;Ljava/util/Date;J)V"));
+        }
+        if ("scala/ref/ReferenceQueue".equals(superName)) {
+            return List.of(
+                    new Method("poll", "()Lscala/Option;"),
+                    new Method("remove", "()Lscala/Option;"),
+                    new Method("remove", "(J)Lscala/Option;"));
         }
         if ("java/lang/ref/ReferenceQueue".equals(superName)) {
             return List.of(
