@@ -67,9 +67,13 @@ import java.util.stream.Stream;
  * JDK's stream does not. The estimated size of a spliterator is unknown. The report names both.
  *
  * <p>The bulk calls with a parallelism threshold, parallel streams, serialization and a
- * modification of the map by a function that the map runs are not supported and end the check. So
- * does the strategy {@code jmt}: with all entries in one location it would see a synchronization
- * between threads that use different keys, and miss weak outcomes.
+ * modification of the map by a function that the map runs are not supported and end the check.
+ *
+ * <p>Under the strategy {@code jmt} the content is a {@link JmcMapByKey} instead: with all entries in
+ * one location the strategy would see a synchronization between threads that use different keys, and
+ * miss weak outcomes. Only a new empty map, {@code get}, {@code put}, {@code putIfAbsent}, {@code
+ * containsKey} and {@code getOrDefault} are supported there, and a key that is no string, boxed
+ * value, enum constant or class only if main has put it into the map before it made a thread.
  *
  * @param <K> the type of the keys
  * @param <V> the type of the values
@@ -135,6 +139,9 @@ public class JmcConcurrentHashMap<K, V> extends AbstractMap<K, V>
 
     private final transient Cell cell = new Cell();
 
+    /** The content under the strategy {@code jmt}, which uses nothing else here; otherwise null. */
+    private final transient JmcMapByKey<V> byKey;
+
     /** Held by every call that may modify the map. */
     private final transient JmcReentrantLock lock;
 
@@ -187,8 +194,14 @@ public class JmcConcurrentHashMap<K, V> extends AbstractMap<K, V>
 
     private JmcConcurrentHashMap(Map<? extends K, ? extends V> m, boolean valid) {
         if (JmcRuntime.strategy() instanceof JmtStrategy) {
-            throw unsupported("use under jmt");
+            if (m != Map.of()) {
+                throw unsupported("copy of a map under jmt");
+            }
+            lock = null;
+            byKey = new JmcMapByKey<>(this);
+            return;
         }
+        byKey = null;
         Place place = null;
         List<Node<K, V>> content = new ArrayList<>();
         for (Map.Entry<? extends K, ? extends V> e : m.entrySet()) {
@@ -210,6 +223,7 @@ public class JmcConcurrentHashMap<K, V> extends AbstractMap<K, V>
     /** Reads the content: one read event. */
     @SuppressWarnings("unchecked")
     private List<Node<K, V>> load() {
+        refuseUnderJmt();
         JmcRuntimeUtils.readEventWithoutYield(cell, OWNER, FIELD, DESCRIPTOR);
         List<?> actual = cell.content;
         return (List<Node<K, V>>) JmcRuntimeUtils.yieldRead(actual);
@@ -281,6 +295,7 @@ public class JmcConcurrentHashMap<K, V> extends AbstractMap<K, V>
      */
     @SuppressWarnings("unchecked")
     private <R> R modify(Object key, Function<Place, R> change) {
+        refuseUnderJmt();
         int hash = key.hashCode();
         if (owner == Thread.currentThread()) {
             throw unsupported("modification by a function or equals that the map runs");
@@ -300,8 +315,26 @@ public class JmcConcurrentHashMap<K, V> extends AbstractMap<K, V>
         }
     }
 
+    /** Whether the content is {@link #byKey}. A map in a static field can be older than the check. */
+    private boolean usesKeys() {
+        boolean jmt = JmcRuntime.strategy() instanceof JmtStrategy;
+        if (jmt != (byKey != null) || jmt && byKey.isOld()) {
+            throw unsupported("a map from an earlier check or execution, if one of them is under jmt");
+        }
+        return jmt;
+    }
+
+    /** Every call but those that {@link JmcMapByKey} has comes here, by the first access. */
+    private void refuseUnderJmt() {
+        if (usesKeys()) {
+            throw unsupported(
+                    "under jmt a call other than get, put, putIfAbsent, containsKey and"
+                            + " getOrDefault");
+        }
+    }
+
     /** Ends the check, also if the program catches the exception or a thread other than main asks. */
-    private static RuntimeException unsupported(String what) {
+    static RuntimeException unsupported(String what) {
         String name = "java.util.concurrent.ConcurrentHashMap: " + what;
         JmcRefusal.refuse(name);
         return new UnsupportedOperationException(name);
@@ -341,6 +374,9 @@ public class JmcConcurrentHashMap<K, V> extends AbstractMap<K, V>
 
     @Override
     public V get(Object key) {
+        if (usesKeys()) {
+            return byKey.get(key);
+        }
         int hash = key.hashCode();
         List<Node<K, V>> content = load();
         int i = find(content, key, hash);
@@ -418,12 +454,12 @@ public class JmcConcurrentHashMap<K, V> extends AbstractMap<K, V>
 
     @Override
     public V put(K key, V value) {
-        return put(key, value, false);
+        return usesKeys() ? byKey.put(key, value, false) : put(key, value, false);
     }
 
     @Override
     public V putIfAbsent(K key, V value) {
-        return put(key, value, true);
+        return usesKeys() ? byKey.put(key, value, true) : put(key, value, true);
     }
 
     @Override
