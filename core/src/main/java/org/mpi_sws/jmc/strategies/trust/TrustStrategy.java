@@ -468,6 +468,12 @@ public class TrustStrategy extends TrackActiveTasksStrategy
         return deadlocked;
     }
 
+    /** The guiding schedule and a recorded trace have one entry for each event of the graph. */
+    @Override
+    public boolean needsAnEventInEachStep() {
+        return true;
+    }
+
     /**
      * Returns the next choice of a replay. The recorded trace leads to the last event of the
      * recorded execution; its last entry marks the end and names no task. What the program does
