@@ -43,7 +43,10 @@ import org.objectweb.asm.Opcodes;
  * time, or by native code; a use in a hidden class, or in a class of JMC other than its tests
  * and example programs; a use in a class that the JVM loads without showing it to the agent
  * (while another class is transformed, or before the agent starts) if its loader does not give
- * its class file. A class inside the packages has no instrumentation, and nothing reports it,
+ * its class file; a use in a class of the packages {@code org.apache.logging.log4j} and {@code
+ * org.objectweb.asm} (and the packages below them) that is loaded before the agent starts: the
+ * agent loads these libraries itself, and they are not scanned then. A class inside the packages
+ * has no instrumentation, and nothing reports it,
  * if a loader of the program loads it inside its own search for a class file during a
  * transformation, or if the JVM loads it as the superclass of a class whose loading then fails
  * during a transformation. A use through a class without a
@@ -266,6 +269,21 @@ public final class JmcOutsideUseScan {
         if (field != null) {
             JmcRefusal.outsideClassUsesStatic(name, field);
         }
+    }
+
+    /**
+     * Whether a class belongs to a library that the agent itself has loaded before it starts:
+     * a class of the packages {@code org.apache.logging.log4j} or {@code org.objectweb.asm} or
+     * of a package below one of them. Such a class is not scanned among the classes loaded
+     * before the agent starts. A class of another package is, also one whose package name only
+     * begins with the same letters.
+     *
+     * @param name the name of the class, with dots
+     * @return {@code true} for a class of these libraries
+     */
+    public static boolean isAgentLibrary(String name) {
+        return name.startsWith("org.apache.logging.log4j.")
+                || name.startsWith("org.objectweb.asm.");
     }
 
     /**
