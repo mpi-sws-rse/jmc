@@ -45,7 +45,9 @@ dependencies {
     implementation("org.junit.jupiter:junit-jupiter:5.7.1")
 }
 
-tasks.test {
+// Attaches the JMC agent to a test task. `extraAgentArgs` is inserted into the agent's argument
+// list as it is (empty, or options each followed by a comma).
+fun Test.useJmcAgent(extraAgentArgs: String) {
     useJUnitPlatform()
     dependsOn(":agent:agentJar")
 
@@ -53,7 +55,8 @@ tasks.test {
     val jmcRuntimeJar = project(":core").projectDir.resolve("build/libs/core-${project(":core").version}.jar").absolutePath
 
     val agentArg =
-        "-javaagent:$agentJar=debug,instrumentingPackages=org.mpi_sws.jmc.test,jmcRuntimeJarPath=$jmcRuntimeJar"
+        "-javaagent:$agentJar=debug,instrumentingPackages=org.mpi_sws.jmc.test," +
+            "${extraAgentArgs}jmcRuntimeJarPath=$jmcRuntimeJar"
     jvmArgs(agentArg)
 
     // These tests need the agent option readValues; they run in testReadValues.
@@ -82,6 +85,22 @@ tasks.register<Test>("testReadValues") {
         events("passed", "failed", "skipped")
         exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
     }
+}
+
+tasks.test {
+    useJmcAgent("")
+}
+
+// The same tests as `test`, in a JVM whose agent manages static initialization
+// (jmcManagedStatics=on): a class is initialized at its first use in each execution. The mode is
+// fixed per JVM, so it needs a task of its own. The task is not part of `check` or `build`; it runs
+// only when it is requested by name.
+tasks.register<Test>("testManagedStatics") {
+    description = "Runs the integration tests with the agent option jmcManagedStatics=on."
+    group = "verification"
+    testClassesDirs = sourceSets["test"].output.classesDirs
+    classpath = sourceSets["test"].runtimeClasspath
+    useJmcAgent("jmcManagedStatics=on,")
 }
 
 // Test task with SYNC_POINTS_ONLY instrumentation level (no field read/write yields).

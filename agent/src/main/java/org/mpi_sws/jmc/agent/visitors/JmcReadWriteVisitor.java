@@ -1,5 +1,6 @@
 package org.mpi_sws.jmc.agent.visitors;
 
+import org.mpi_sws.jmc.runtime.JmcClassMetadata;
 import org.objectweb.asm.ClassVisitor;
 import org.objectweb.asm.FieldVisitor;
 import org.objectweb.asm.MethodVisitor;
@@ -48,10 +49,40 @@ public class JmcReadWriteVisitor {
         public ReadWriteClassVisitor(ClassVisitor cv, boolean readValues) {
             super(Opcodes.ASM9, cv);
             this.readValues = readValues;
+            this.emittedFinalStatics = null;
         }
 
         /** Whether a field read takes its value from the scheduling strategy. */
         private final boolean readValues;
+
+        /**
+         * Constructor for the chain that manages static initialization.
+         *
+         * <p>In that chain the visitor that removes {@code final} from static fields runs after
+         * this one, so the access flags seen in {@link #visitField} do not tell which static
+         * fields are still final in the emitted class. That set is passed in instead; a static
+         * final outside it is assigned at the first use of the class in an execution, and its
+         * accesses are instrumented. Fields are then identified by name and descriptor, so two
+         * fields of one name are kept apart.
+         *
+         * @param cv The underlying ClassVisitor
+         * @param readValues Whether a field read takes its value from the scheduling strategy
+         *     when the strategy supplies one
+         * @param emittedFinalStatics keys ({@link JmcClassMetadata#key}) of the static fields that
+         *     stay final in the emitted class
+         */
+        public ReadWriteClassVisitor(
+                ClassVisitor cv, boolean readValues, Set<String> emittedFinalStatics) {
+            super(Opcodes.ASM9, cv);
+            this.readValues = readValues;
+            this.emittedFinalStatics = emittedFinalStatics;
+        }
+
+        /**
+         * Keys of the static fields that stay final in the emitted class when static
+         * initialization is managed; {@code null} in the legacy chain.
+         */
+        private final Set<String> emittedFinalStatics;
 
         /** Internal name of the class being visited (captured in {@link #visit}). */
         private String className;
@@ -84,8 +115,12 @@ public class JmcReadWriteVisitor {
         }
 
         /**
-         * Records final fields (as {@code "owner/name"}) so read/write instrumentation can skip them —
-         * final fields cannot race — then forwards the field declaration.
+         * Records final fields so read/write instrumentation can skip them — final fields cannot
+         * race — then forwards the field declaration. In the legacy chain a field is recorded as
+         * {@code "owner/name"}. When static initialization is managed it is recorded under its
+         * {@link JmcClassMetadata#key name-and-descriptor key}, and a static field only if it is
+         * still final in the emitted class: in a class, if the passed set names it; in an
+         * interface, whose fields are emitted unchanged, if it is declared final.
          *
          * @param access the field access flags
          * @param name the field name
@@ -97,7 +132,18 @@ public class JmcReadWriteVisitor {
         @Override
         public FieldVisitor visitField(int access, String name, String descriptor, String signature, Object value) {
             // Track final fields
-            if ((access & Opcodes.ACC_FINAL) != 0) {
+            if (emittedFinalStatics != null) {
+                // An interface is emitted with its fields as they are, so the access flags
+                // decide there. They must: a visitor upstream may have changed the descriptor of
+                // a field, and the passed set, built from the received class file, then does
+                // not contain the field's key.
+                boolean isStatic = (access & Opcodes.ACC_STATIC) != 0;
+                if (isStatic && !isInterface
+                        ? emittedFinalStatics.contains(JmcClassMetadata.key(name, descriptor))
+                        : (access & Opcodes.ACC_FINAL) != 0) {
+                    finalFields.add(JmcClassMetadata.key(name, descriptor));
+                }
+            } else if ((access & Opcodes.ACC_FINAL) != 0) {
                 finalFields.add(className + "/" + name);
             }
             return super.visitField(access, name, descriptor, signature, value);
@@ -131,7 +177,8 @@ public class JmcReadWriteVisitor {
             }
 
             return new ReadWriteMethodVisitor(
-                    mv, access, descriptor, "<init>".equals(name), className, finalFields, readValues);
+                    mv, access, descriptor, "<init>".equals(name), className, finalFields,
+                    readValues, emittedFinalStatics != null);
         }
     }
 
@@ -150,8 +197,14 @@ public class JmcReadWriteVisitor {
 
         /** Internal name of the class being visited. */
         private final String className;
-        /** Final field keys ({@code "owner/name"}) that must not be instrumented. */
+        /**
+         * Final field keys that must not be instrumented: {@code "owner/name"}, or, when {@link
+         * #managedStatics} is set, the {@link JmcClassMetadata#key} of each final field of the
+         * class being visited.
+         */
         private final Set<String> finalFields;
+        /** Whether the class is instrumented by the chain that manages static initialization. */
+        private final boolean managedStatics;
 
 
         /**
@@ -167,7 +220,7 @@ public class JmcReadWriteVisitor {
         public ReadWriteMethodVisitor(
                 MethodVisitor mv, int access, String descriptor, boolean constructor,
                 String className, Set<String> finalFields) {
-            this(mv, access, descriptor, constructor, className, finalFields, false);
+            this(mv, access, descriptor, constructor, className, finalFields, false, false);
         }
 
         /** Whether a field read takes its value from the scheduling strategy. */
@@ -181,28 +234,63 @@ public class JmcReadWriteVisitor {
          * @param descriptor The method descriptor (e.g., "(I)V")
          * @param constructor Whether this is a constructor
          * @param className The name of the class being visited
-         * @param finalFields Set of final field keys (format: "owner/name")
+         * @param finalFields Set of final field keys: "owner/name", or the name-and-descriptor
+         *     keys of the visited class's final fields when {@code managedStatics} is set
          * @param readValues Whether a field read takes its value from the scheduling strategy
          *     when the strategy supplies one
+         * @param managedStatics whether the class is instrumented by the chain that manages
+         *     static initialization
          */
         public ReadWriteMethodVisitor(
                 MethodVisitor mv, int access, String descriptor, boolean constructor,
-                String className, Set<String> finalFields, boolean readValues) {
+                String className, Set<String> finalFields, boolean readValues,
+                boolean managedStatics) {
             super(Opcodes.ASM9, mv, access, descriptor);
             this.readValues = readValues;
             this.instrumented = false;
             this.constructor = constructor;
             this.className = className;
             this.finalFields = finalFields;
+            this.managedStatics = managedStatics;
+        }
+
+        /**
+         * Tells whether a field access is exempt because of the field itself: the
+         * compiler-generated {@code $assertionsDisabled} field, or a final field of the class
+         * being visited.
+         *
+         * <p>When static initialization is managed, an access is exempt exactly if it names the
+         * class being visited as owner and the field is in {@link #finalFields}. No field is
+         * exempt by its name: a field called {@code $assertionsDisabled} that is not the
+         * compiler's assertion-status field of this class, in this or in any other class, is an
+         * ordinary field that a program can write.
+         *
+         * @param owner the internal name of the field's owner
+         * @param name the field name
+         * @param descriptor the field descriptor
+         * @return {@code true} if the access must not be instrumented
+         */
+        private boolean isExemptField(String owner, String name, String descriptor) {
+            if (managedStatics) {
+                return Objects.equals(owner, className)
+                        && finalFields.contains(JmcClassMetadata.key(name, descriptor));
+            }
+            if (Objects.equals(name, "$assertionsDisabled")) {
+                // Ignore assertionsDisabled field
+                return true;
+            }
+            // Skip final fields - they don't need synchronization
+            return finalFields.contains(owner + "/" + name);
         }
 
         /**
          * Inserts a read or write runtime-event call for an <em>instance</em> field access, unless the
          * field is exempt.
          *
-         * <p>Exemptions (no instrumentation): {@code java/lang/System} fields, the compiler-generated
-         * {@code $assertionsDisabled} field, a constructor's fields before {@code super(...)} has run
-         * (see {@link #constructorNotInitialized}), and final fields. When instrumentation is emitted,
+         * <p>Exemptions (no instrumentation): {@code java/lang/System} fields, a constructor's
+         * fields before {@code super(...)} has run (see {@link #constructorNotInitialized}), and
+         * the fields {@link #isExemptField} names: final fields and, in the legacy chain only,
+         * every field called {@code $assertionsDisabled}. When instrumentation is emitted,
          * {@link #instrumented} is set so the caller inserts a following yield.
          *
          * @param owner the internal name of the field's owner
@@ -217,16 +305,10 @@ public class JmcReadWriteVisitor {
                 // Ignore System calls
                 return;
             }
-            if (Objects.equals(name, "$assertionsDisabled")) {
-                // Ignore assertionsDisabled field
-                return;
-            }
             if (constructorNotInitialized()) {
                 return;
             }
-            // Skip final fields - they don't need synchronization
-            String fieldKey = owner + "/" + name;
-            if (finalFields.contains(fieldKey)) {
+            if (isExemptField(owner, name, descriptor)) {
                 return;
             }
             instrumented = true;
@@ -288,7 +370,7 @@ public class JmcReadWriteVisitor {
                 }
             } else if (shouldInstrument && isStatic && isWrite) {
                 // For static field WRITES (PUTSTATIC): duplicate value, execute write, then instrument
-                if (shouldInstrumentField(owner, name)) {
+                if (shouldInstrumentField(owner, name, descriptor)) {
                     VisitorHelper.insertStaticWriteBefore(mv, descriptor);
                     instrumented = true;
                     super.visitFieldInsn(opcode, owner, name, descriptor);
@@ -335,28 +417,22 @@ public class JmcReadWriteVisitor {
 
         /**
          * Checks whether a (static) field should be instrumented, applying the same exemptions as
-         * {@link #insertUpdateEventCall}: {@code java/lang/System} fields, {@code $assertionsDisabled},
-         * pre-{@code super()} constructor fields, and final fields are all excluded.
+         * {@link #insertUpdateEventCall}: {@code java/lang/System} fields, pre-{@code super()}
+         * constructor fields, and the fields {@link #isExemptField} names are all excluded.
          *
          * @param owner the internal name of the field's owner
          * @param name the field name
+         * @param descriptor the field descriptor
          * @return {@code true} if the field access should be instrumented
          */
-        private boolean shouldInstrumentField(String owner, String name) {
+        private boolean shouldInstrumentField(String owner, String name, String descriptor) {
             if (Objects.equals(owner, "java/lang/System")) {
-                return false;
-            }
-            if (Objects.equals(name, "$assertionsDisabled")) {
                 return false;
             }
             if (constructorNotInitialized()) {
                 return false;
             }
-            String fieldKey = owner + "/" + name;
-            if (finalFields.contains(fieldKey)) {
-                return false;
-            }
-            return true;
+            return !isExemptField(owner, name, descriptor);
         }
 
         /**
@@ -364,7 +440,8 @@ public class JmcReadWriteVisitor {
          * is used. The runtime looks for static initializers that need each other.
          */
         private void insertUsedCall(String owner, String name, String descriptor, boolean write) {
-            if (Objects.equals(owner, "java/lang/System")
+            if (managedStatics
+                    || Objects.equals(owner, "java/lang/System")
                     || Objects.equals(name, "$assertionsDisabled")) {
                 return;
             }
@@ -391,7 +468,7 @@ public class JmcReadWriteVisitor {
          * @param descriptor the field descriptor
          */
         private void insertStaticReadAfterCall(String owner, String name, String descriptor) {
-            if (!shouldInstrumentField(owner, name)) {
+            if (!shouldInstrumentField(owner, name, descriptor)) {
                 insertUsedCall(owner, name, descriptor, false);
                 return;
             }
@@ -422,7 +499,7 @@ public class JmcReadWriteVisitor {
                     constructorInitialized = true;
                 }
             }
-            if (reachesUnseenField(owner, name)) {
+            if (!managedStatics && reachesUnseenField(owner, name)) {
                 // The runtime does not see which field the call reaches. It looks for static
                 // initializers that need each other, and has to know that one may do so here.
                 super.visitMethodInsn(
