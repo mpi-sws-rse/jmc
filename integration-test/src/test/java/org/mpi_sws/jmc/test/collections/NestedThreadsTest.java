@@ -256,8 +256,13 @@ public class NestedThreadsTest {
         static Thread made = new Thread(NestedThreadsTest::nothing);
     }
 
-    /** If the agent manages static initialization, it refuses an interface like {@code Constants}. */
-    private static final boolean MANAGED = "on".equals(System.getProperty("jmc.managedStatics"));
+    /**
+     * If the agent manages static initialization, it refuses an interface like {@code Constants}. A
+     * method, because a constant would give this class a static initializer, which is refused too.
+     */
+    private static boolean managed() {
+        return "on".equals(System.getProperty("jmc.managedStatics"));
+    }
 
     /** Their initializers run in the first execution only. */
     private interface Constants {
@@ -274,7 +279,7 @@ public class NestedThreadsTest {
         int[] drawn = new int[4];
         startAndJoin(
                 () -> {
-                    drawn[0] = Configuration.drawn + (MANAGED ? 0 : Constants.DRAWN) + Kind.ONLY.drawn;
+                    drawn[0] = Configuration.drawn + (managed() ? 0 : Constants.DRAWN) + Kind.ONLY.drawn;
                     drawn[3] = ThreadLocalRandom.current().nextInt(1000);
                     startAndJoin(() -> drawn[1] = ThreadLocalRandom.current().nextInt(1000));
                 });
