@@ -555,6 +555,16 @@ It is off because JMC runs static initialisers again, in another order than Java
 
 With `scalaLibrary = true`, `instrumentingPackage` does not have to name the library, `excludedPackages` can leave out all or parts of it, and JMC always leaves out a few classes so that the global pool works outside a check. The agent logs the setting when a program uses the library.
 
+To instrument only the mutable collections, leave the library off and add `scala.collection.mutable.` to `instrumentingPackage`:
+
+```kotlin
+jmc {
+    instrumentingPackage = listOf("com.example", "scala.collection.mutable.")
+}
+```
+
+JMC then sees races inside these collections. Use `random` or `pct` with it: under `trust` a correct program with, for example, a `TreeMap` can hang, and executions can be lost.
+
 If your own package is in `scala`, for example `scala.concurrent.mytest`, and the library is off, `instrumentingPackage` has to name that package. A prefix that is longer than `scala.` is then instrumented, also if it covers classes of the library. The prefixes `scala` and `scala.` alone do not turn the library on: if `scalaLibrary` is not set, the agent stops at the start with an error. The same holds for `scala.*`: prefixes have no wildcards, so it covers no class. If you set `scalaLibrary = false`, all three are accepted, but no class in the package `scala` is instrumented because of them; `scala` still covers other packages, such as `scalax` and `scalatest`.
 
 If you give no packages at all, everything but the package `scala` is instrumented. A prefix shorter than `scala`, such as `sc`, does not cover the package `scala` either. A program whose own package is in `scala` is left out in both cases, and a check of it can pass although it has a bug. Only the line in the agent's log says so.
@@ -571,17 +581,18 @@ With every setting a check ends with "not supported" if the program uses
 
 With `scalaLibrary = true` a check also ends with "not supported" if the program uses
 
-- `TrieMap`, which uses atomic field updaters and `ThreadLocalRandom`. Leave it out with `excludedPackages = listOf("scala.collection.concurrent")`. A check then does not see the operations on the map, and can miss a bug that needs another order of two of them;
+- `TrieMap`, which uses atomic field updaters and `ThreadLocalRandom`. It cannot be used by leaving it out with `excludedPackages`: it is then refused by name;
 - `Symbol`, whose cache has a `ReentrantReadWriteLock`. Leave it out with `excludedPackages = listOf("scala.UniquenessCache")`. A check then does not see the accesses to the cache.
 
 If the library is not instrumented, as by default, a check also refuses
 
-- every `Await.result` and `Await.ready`, also on a completed future, and also if `excludedPackages` leaves out only `scala.concurrent.impl`, and a wait for an unfinished future without `Await`;
+- every `Await.result` and `Await.ready`, and `ready` and `result` called on a future without `Await`, all of them also on a completed future, and also if `excludedPackages` leaves out only `scala.concurrent.impl`;
+- `TrieMap`: making one, and for a map or an iterator made before the check, every operation that reads or changes the content;
 - the methods that wait: `SyncVar.get`, `take` and `put`, `Channel.read`, `SyncChannel.read` and `write`.
 
 If the library is not instrumented, as by default, a check does not see, and does not report,
 
-- accesses to memory inside the library: races on a mutable collection, an iterator, a `TrieMap`, a `Promise` or a `Future`, and the orders of these accesses;
+- accesses to memory inside the library: races on a mutable collection, an iterator, a `Promise` or a `Future`, and the orders of these accesses;
 - locks inside the library, such as the one under which `LazyList` and `Stream` compute an element. If another thread needs such a lock while the computation is suspended by JMC, the check can hang.
 
 If `excludedPackages` leaves out only a part of the library, this holds for that part, and threads and waits in it can stay unseen.

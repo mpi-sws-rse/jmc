@@ -217,7 +217,9 @@ open class JmcExtension {
      * that JMC leaves out so that the global pool works outside a check. It is off by default: JMC runs
      * static initialisers again in another order than Java, so with `true` a correct program with a
      * `List` in an `object` can fail, and the strategy `trust` can hang. Without it, JMC does not see
-     * what the program does inside the library, for example in a mutable collection. A program whose own
+     * what the program does inside the library, for example in a mutable collection. To instrument only
+     * the mutable collections, add `scala.collection.mutable.` to `instrumentingPackage`, and use
+     * `random` or `pct`, not `trust`. A program whose own
      * package is in `scala` then has to name it in `instrumentingPackage`, for example
      * `scala.concurrent.mytest`; `scala` and `scala.` alone do not turn the library on. If this
      * property is not set, the agent stops with an error at these two and at `scala.*`. If it is set to `false`, they
