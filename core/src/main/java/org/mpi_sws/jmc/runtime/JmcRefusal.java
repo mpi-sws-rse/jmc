@@ -255,6 +255,7 @@ public final class JmcRefusal {
                     ReentrantReadWriteLock.ReadLock.class,
                     ReentrantReadWriteLock.WriteLock.class,
                     ConcurrentSkipListMap.class,
+                    ConcurrentHashMap.class,
                     CopyOnWriteArrayList.class);
 
     /** The classes of the JDK that JMC replaces and whose objects a library can make. */

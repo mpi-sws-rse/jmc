@@ -13,6 +13,7 @@ import org.mpi_sws.jmc.checker.JmcModelChecker;
 import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
 import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 import org.mpi_sws.jmc.uninstrumented.CountingLock;
+import org.mpi_sws.jmc.uninstrumented.CountingMap;
 import org.mpi_sws.jmc.uninstrumented.CountingPool;
 import org.mpi_sws.jmc.uninstrumented.CountingReadLock;
 import org.mpi_sws.jmc.uninstrumented.CountingWriteLock;
@@ -20,6 +21,7 @@ import org.mpi_sws.jmc.uninstrumented.Worker;
 
 import java.io.Serializable;
 import java.util.List;
+import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
@@ -68,6 +70,7 @@ public class LibrarySubclassTest {
 
         final CountingPool pool = new CountingPool();
         final CountingLock lock = new CountingLock();
+        final CountingMap map = new CountingMap();
         final CountingReadLock readLock = new CountingReadLock();
         final CountingWriteLock writeLock = new CountingWriteLock();
         final Worker worker = new Worker(LibrarySubclassTest::fail);
@@ -140,6 +143,13 @@ public class LibrarySubclassTest {
                 strategy,
                 JDK + "ExecutorService.execute(Runnable)",
                 () -> ((ExecutorService) Made.ONE.pool).execute(LibrarySubclassTest::fail));
+        refused(
+                strategy,
+                JDK + "ConcurrentMap.put(Object, Object)",
+                () -> {
+                    ConcurrentMap<Integer, Integer> map = Made.ONE.map;
+                    map.put(1, 1);
+                });
     }
 
     @ParameterizedTest
