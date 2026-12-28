@@ -24,6 +24,10 @@ import java.util.Objects;
  *       As in the JDK, only a key that is in the map is kept: the program can change any other.
  * </ul>
  *
+ * <p>All these accesses are in the one synchronization order of the strategy. So two threads that each
+ * put a key and then get the key of the other never both get null. The documentation of the JDK's class
+ * excludes this too; the rule of the memory model for concurrent collections alone does not.
+ *
  * @param <V> the type of the values
  */
 final class JmcMapByKey<V> {
