@@ -142,9 +142,16 @@ public class UnknownThreadTest {
         }
     }
 
+    /**
+     * Not in {@link Program}: if the agent manages static initialization, a static method of a class with an
+     * initializer is a use that JMC sees.
+     */
+    static final class Settings {
+        static int setting = 1;
+    }
+
     /** The program. */
     static final class Program {
-        static int setting = 1;
         int value;
 
         void writeInADividedWorkThatTheCallerDoes() {
@@ -255,11 +262,11 @@ public class UnknownThreadTest {
         }
 
         void setAStaticFieldOnALibraryThread() {
-            Library.run(() -> setting = 5);
+            Library.run(() -> Settings.setting = 5);
         }
 
         void readTheStaticField() {
-            value = setting;
+            value = Settings.setting;
         }
 
         void waitForALibraryThread() {
