@@ -44,7 +44,7 @@ public class RandomValueTest {
 
     /** The task has been stopped by then: what it asks is no part of an execution. */
     @ParameterizedTest
-    @ValueSource(strings = {"random", "pct", "trust"})
+    @ValueSource(strings = {"random", "pct", "trust", "must"})
     void aStoppedTaskThatAsksIsNotRefused(String strategy) throws Exception {
         check(
                 strategy,

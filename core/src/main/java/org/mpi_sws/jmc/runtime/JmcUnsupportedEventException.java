@@ -12,7 +12,7 @@ package org.mpi_sws.jmc.runtime;
  *
  * <p>Also thrown by the helpers of {@link JmcRuntimeUtils} that return an answer of the
  * strategy (the lock attempts without waiting, the questions about a lock, the symbolic
- * choice) when the strategy gives none. Thrown in a thread other than main, or in a direct call
+ * choice), and by {@link org.mpi_sws.jmc.api.util.JmcRandom}, when the strategy gives none. Thrown in a thread other than main, or in a direct call
  * of a run method, it fails the check ({@link JmcRuntime#taskFailed}).
  */
 public class JmcUnsupportedEventException extends RuntimeException {

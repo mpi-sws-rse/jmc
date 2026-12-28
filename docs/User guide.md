@@ -101,6 +101,16 @@ the execution ends when none can go on.
 The strategies `random` and `pct` end an execution with main. What the other threads would do after
 that, a failure included, is not seen: let main join its threads.
 
+## Random numbers
+
+A `JmcRandom` gets its numbers from the strategy under `random`, `pct`, `fair-pct` and the estimators built on `random`.
+The strategies `trust`, `must`, `jmt` and `mp-state` do not give any, and the check ends with "not supported". Under
+`must`, use `Nondet`: every choice is explored.
+
+**Not noticed:** random numbers of Java itself, such as `java.util.Random`, `Math.random()` and `ThreadLocalRandom`. No
+strategy chooses or records them. A check tries the values that happen to come, and it can say "completed" although
+another value fails.
+
 ## Visualizing the execution graphs
 
 With the `trust` strategy and `debug = true`, JMC records the execution graphs in the report directory
