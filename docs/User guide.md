@@ -159,6 +159,12 @@ The agent rewrites the calls in the classes that it instruments. It does not see
 - a parallel stream of a `CopyOnWriteArrayList` with one element that is made by `StreamSupport.stream(.., true)` or from
   a `Stream.concat`;
 - parallel streams of other collections: their functions run on threads that JMC does not control.
+## What a result assumes
+
+Some replacements of classes of the JDK show fewer executions than Java allows. If the program uses one of them in this
+way and the check finds no failure, the log says "completed, assuming ..." with the assumption, and
+`JmcModelCheckerReport.getAssumption()` returns it; a JUnit test still passes. An incomplete result stays incomplete and
+names the assumption too. A failure is reported without it.
 
 ## Array elements
 
