@@ -111,4 +111,60 @@ public class CheckLimitsTest {
                 List.of(JmcConcurrentHashMap.ORDER_LIMIT),
                 limits(() -> new JmcConcurrentHashMap<>().keySet().stream().toList()));
     }
+
+    private static void startAndJoin(JmcThread thread) {
+        thread.start();
+        try {
+            thread.join1();
+        } catch (InterruptedException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static String ownName() {
+        return JmcThread.nameOf(JmcThread.currentThread());
+    }
+
+    @Test
+    public void limitsOfThreadNames() throws JmcCheckerException {
+        // names given by the program, names of main's threads, and a name set before the start
+        assertEquals(
+                List.of(),
+                limits(
+                        () -> {
+                            startAndJoin(new JmcThread(CheckLimitsTest::ownName));
+                            JmcThread named = new JmcThread(CheckLimitsTest::ownName);
+                            JmcThread.rename(named, "named");
+                            startAndJoin(named);
+                            JmcThread.nameOf(named);
+                            JmcThread.rename(JmcThread.currentThread(), ownName() + "+");
+                        }));
+        // a thread that another one creates, if its name is read and not given
+        for (boolean given : new boolean[] {false, true}) {
+            assertEquals(
+                    given ? List.of() : List.of(JmcThreadName.NUMBER_LIMIT),
+                    limits(
+                            () ->
+                                    startAndJoin(
+                                            new JmcThread(
+                                                    () -> {
+                                                        JmcThread inner =
+                                                                given
+                                                                        ? new JmcThread("given")
+                                                                        : new JmcThread();
+                                                        JmcThread.nameOf(inner);
+                                                    }))));
+        }
+        // a name that one task sets and another reads
+        assertEquals(
+                List.of(JmcThreadName.SET_LIMIT),
+                limits(
+                        () -> {
+                            JmcThread thread =
+                                    new JmcThread(
+                                            () -> JmcThread.rename(JmcThread.currentThread(), "x"));
+                            startAndJoin(thread);
+                            assertEquals("x", JmcThread.nameOf(thread));
+                        }));
+    }
 }

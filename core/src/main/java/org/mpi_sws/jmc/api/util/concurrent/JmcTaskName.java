@@ -124,6 +124,35 @@ public record JmcTaskName(JmcTaskName maker, int number, String initialized) {
         throw new UnsupportedOperationException(use);
     }
 
+    /** The name of a task of the current execution, or null if it has none. */
+    static synchronized JmcTaskName of(Long task) {
+        renew();
+        return NAMES.get(task);
+    }
+
+    boolean isMadeByMain() {
+        return MAIN.equals(maker);
+    }
+
+    /**
+     * The name as a decimal number, for a name such as {@code Thread-2}. Main's objects are counted;
+     * the number of another task's object is that of the task, followed by the object's own with three
+     * digits: {@code 2001} is the first of the task 2. Two objects have different numbers if no task
+     * makes 1000 of them.
+     *
+     * @param first the number of main's first object: 2 for a thread, as main is task 1
+     */
+    String digits(int first) {
+        if (isMadeByMain()) {
+            return String.valueOf(first + number - 1);
+        }
+        String own = (number < 10 ? "00" : number < 100 ? "0" : "") + number;
+        return (maker.initialized == null
+                        ? maker.digits(2)
+                        : 1_000_000 + Math.floorMod(maker.initialized.hashCode(), 1_000_000))
+                + own;
+    }
+
     /** Main has the number 1 and the k-th thread object of main k + 1; 0 for all others. */
     int numberIfOfMain() {
         return equals(MAIN) ? 1 : MAIN.equals(maker) ? number + 1 : 0;

@@ -57,8 +57,8 @@ public class JmcVisitor {
      *       JmcExecutorsClassVisitor} → {@link JmcAtomicVisitor} → {@link JmcReentrantLockVisitor} →
      *       {@code ThreadClassVisitor} → {@code ThreadCallReplacerClassVisitor} → {@link
      *       JmcNativeMethodVisitor} → {@link JmcCollectionVisitor} → {@link
-     *       JmcThreadLocalRandomVisitor} → {@link JmcUnmodelledVisitor} → {@code
-     *       ReadWriteClassVisitor} → the {@link org.objectweb.asm.ClassWriter} that emits the result.
+     *       JmcThreadLocalRandomVisitor} → {@link JmcUnmodelledVisitor} → {@link
+     *       JmcThreadNameVisitor} → {@code ReadWriteClassVisitor} → the {@link org.objectweb.asm.ClassWriter} that emits the result.
      * </ol>
      *
      * <p>With {@link InstrumentationLevel#SYNC_POINTS_ONLY}, the read/write visitor is omitted;
@@ -189,6 +189,8 @@ public class JmcVisitor {
         } else {
             innermost = new JmcReadWriteVisitor.ReadWriteClassVisitor(cw, readValues);
         }
+
+        innermost = new JmcThreadNameVisitor(innermost, hierarchy);
 
         // sees what the visitors before it have not replaced
         innermost = new JmcUnmodelledVisitor(innermost, hierarchy);

@@ -57,6 +57,9 @@ public class JmcThread extends Thread implements GenerationCarrier {
      */
     private boolean haltReported;
 
+    /** The name as the program sees it; for a wrapper that of the thread it stands for. */
+    private final JmcThreadName name;
+
     /** The text of the first throwable told to the runtime; {@code null} if there was none. */
     private volatile String failureText;
 
@@ -118,14 +121,14 @@ public class JmcThread extends Thread implements GenerationCarrier {
             this.createdBy = JmcRuntime.currentTask();
             JmcTaskName.made(jmcThreadId, createdBy, generation);
             super.setUncaughtExceptionHandler(this::handleInterrupt);
-            nameAfterTask();
+            this.name = nameAfterTask();
         } else {
             this.jmcThreadId = null;
             this.createdBy = null;
             this.generation = NONE;
-            if (r instanceof Thread) {
-                setName(isMainTask() ? "main" : ((Thread) r).getName());
-            }
+            this.name =
+                    isMainTask() ? JmcThreadName.ofMain() : new JmcThreadName((Thread) r, null);
+            setName(name.current());
         }
         this.startedBy = createdBy;
     }
@@ -141,7 +144,7 @@ public class JmcThread extends Thread implements GenerationCarrier {
         this.startedBy = createdBy;
         JmcTaskName.made(jmcThreadId, createdBy, generation);
         super.setUncaughtExceptionHandler(this::handleInterrupt);
-        nameAfterTask();
+        this.name = nameAfterTask();
         LOGGER = LogManager.getLogger(JmcThread.class.getName() + " Task=" + jmcThreadId);
     }
 
@@ -156,18 +159,45 @@ public class JmcThread extends Thread implements GenerationCarrier {
         this.startedBy = createdBy;
         JmcTaskName.made(jmcThreadId, createdBy, generation);
         super.setUncaughtExceptionHandler(this::handleInterrupt);
-        nameAfterTask();
+        this.name = nameAfterTask();
     }
 
     /**
-     * Names an unnamed thread after its task. The JDK's own numbers go on from one execution to the
-     * next, so that a program which uses such a name would not repeat itself.
+     * Names an unnamed thread after its task, by the number that {@link JmcTaskName#digits} gives.
+     * The JDK's own numbers go on from one execution to the next, and depend on the order in which
+     * tasks create threads, so that a program which uses such a name would not repeat itself.
      *
      * <p>The main thread is task 1, so the first unnamed thread is {@code Thread-2}, where a JVM that
      * starts the program alone gives {@code Thread-0}.
      */
-    private void nameAfterTask() {
-        setName("Thread-" + jmcThreadId);
+    private JmcThreadName nameAfterTask() {
+        JmcTaskName task = JmcTaskName.of(jmcThreadId);
+        setName("Thread-" + (task == null ? jmcThreadId : task.digits(2)));
+        boolean ofMain = task != null && task.isMadeByMain();
+        return new JmcThreadName(this, ofMain ? null : JmcThreadName.NUMBER_LIMIT);
+    }
+
+    /**
+     * Replaces {@link Thread#getName()}, which is final. The call is no event.
+     *
+     * @param thread the thread
+     * @return its name
+     */
+    public static String nameOf(Thread thread) {
+        return thread instanceof JmcThread t ? t.name.get() : thread.getName();
+    }
+
+    /**
+     * Replaces {@link Thread#setName(String)}, which is final. The call is no event.
+     *
+     * @param thread the thread
+     * @param name its new name
+     */
+    public static void rename(Thread thread, String name) {
+        thread.setName(name);
+        if (thread instanceof JmcThread t) {
+            t.name.set(name);
+        }
     }
 
     /**
