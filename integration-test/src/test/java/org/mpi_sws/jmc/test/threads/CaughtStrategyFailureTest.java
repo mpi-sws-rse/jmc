@@ -93,9 +93,10 @@ class CaughtStrategyFailureTest {
         assertTrue(e.getMessage().contains("the strategy is broken"), e.getMessage());
     }
 
-    /** Random and pct do not decide a formula: the program gets an exception where it asks for the answer. */
+    /** Random and pct do not decide a formula, and trust does not decide an asserted one: the program gets an exception where it asks for the answer. */
     @ParameterizedTest
-    @CsvSource({"random,question", "random,assertion", "random,message", "pct,question", "pct,assertion", "pct,message"})
+    @CsvSource({"random,question", "random,assertion", "random,message", "pct,question", "pct,assertion", "pct,message",
+        "trust,assertion", "trust,message"})
     void aMissingAnswerFailsTheCheck(String strategy, String kind) throws Exception {
         JmcModelChecker checker =
                 new JmcModelChecker(

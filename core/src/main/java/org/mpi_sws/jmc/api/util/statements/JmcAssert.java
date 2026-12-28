@@ -63,8 +63,9 @@ public class JmcAssert {
     /**
      * Asserts a symbolic boolean formula.
      *
-     * <p>Reports a {@code SYMB_ASSERT_EVENT} carrying the formula and yields; the (symbolic) strategy
-     * resolves it to a concrete boolean, which is then asserted via {@link #check(boolean)}.
+     * <p>Reports a {@code SYMB_ASSERT_EVENT} carrying the formula and yields; the answer of the strategy is
+     * then asserted via {@link #check(boolean)}. No strategy of JMC answers this event at present, so the check
+     * fails with {@link org.mpi_sws.jmc.runtime.JmcUnsupportedEventException}.
      *
      * @param formula the symbolic boolean formula that must hold
      */
