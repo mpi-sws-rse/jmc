@@ -105,7 +105,9 @@ public class PremainInstrumentor implements ClassFileTransformer {
      *   <li>Take the name from the class file if the loader gave none.
      *   <li>If the class is one of the Scala library, log the setting for it at the first one, and add
      *       the refusals of {@link JmcScalaRefusalVisitor}, also if the user excludes the class.
-     *   <li>Ask {@link #matcher} whether the class is in scope; if not, return the copy.
+     *   <li>Ask {@link #matcher} whether the class is in scope; if not, return the copy. With managed
+     *       static initialization, one of the few classes of the Scala library that are never
+     *       instrumented gets the calls of {@link JmcVisitor#staticUseCalls} first.
      *   <li>Run {@link JmcIgnoreVisitor} to check for the {@code @JmcIgnoreInstrumentation} annotation;
      *       if present, return the copy, unchanged without managed static initialization and with
      *       the calls of {@link JmcVisitor#staticUseCalls} added with it.
@@ -135,10 +137,10 @@ public class PremainInstrumentor implements ClassFileTransformer {
      * @param protectionDomain the protection domain of the class being defined or redefined
      * @param classFileBuffer the input byte buffer in class file format - must not be modified
      * @return the transformed class file, or an unchanged copy if the class is out of scope; a
-     *     class annotated to be ignored, an enum and a class with a finalizer are returned
-     *     unchanged without managed static initialization, and with only the calls of {@link
-     *     JmcVisitor#staticUseCalls} added with it. In each case a class of the Scala library has
-     *     the refusals too
+     *     class annotated to be ignored, an enum, a class with a finalizer and one of the classes of
+     *     the Scala library that are never instrumented are returned unchanged without managed
+     *     static initialization, and with only the calls of {@link JmcVisitor#staticUseCalls} added
+     *     with it. In each case a class of the Scala library has the refusals too
      * @throws IllegalClassFormatException if instrumentation fails for a reason other than an
      *     unsupported feature
      * @throws JmcUnsupportedFeatureException if the class uses a concurrent feature JMC does not
@@ -178,7 +180,11 @@ public class PremainInstrumentor implements ClassFileTransformer {
             }
 
             if (!this.matcher.matches(finalClassName, loader)) {
-                return copiedClassBuffer;
+                // These use classes of the library that can be instrumented, and would else find
+                // their static fields unset. A call for a class that is not does nothing.
+                return this.agentArgs.isManagedStatics() && JmcMatcher.staysAsItIs(finalClassName)
+                        ? JmcVisitor.staticUseCalls(copiedClassBuffer)
+                        : copiedClassBuffer;
             }
 
             ClassReader tempCr = new ClassReader(copiedClassBuffer);

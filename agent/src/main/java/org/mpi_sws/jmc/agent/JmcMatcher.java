@@ -72,6 +72,18 @@ public class JmcMatcher {
     }
 
     /**
+     * Whether a class of the Scala library is one that JMC never instruments, whatever the options
+     * say (see {@link #SCALA_AS_IT_IS}). Such a class can use classes that are instrumented.
+     *
+     * @param typeName the name of the class, with dots
+     * @return {@code true} for one of these classes
+     */
+    static boolean staysAsItIs(String typeName) {
+        return SCALA_AS_IT_IS.contains(typeName)
+                || typeName.startsWith(SCALA_THREAD_FACTORY + "$");
+    }
+
+    /**
      * Determines whether the given class should be instrumented.
      *
      * <p>The internal class name (slash-separated) is first converted to a dotted type name, then
@@ -131,8 +143,7 @@ public class JmcMatcher {
             }
         }
         if (isOfScalaLibrary(typeName)) {
-            if (SCALA_AS_IT_IS.contains(typeName)
-                    || typeName.startsWith(SCALA_THREAD_FACTORY + "$")) {
+            if (staysAsItIs(typeName)) {
                 return false;
             }
             return scalaLibrary
