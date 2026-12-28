@@ -138,7 +138,8 @@ states.
   - *Other concurrency.* Java locks, `synchronized` blocks, `wait`/`notify` and threads that are not processes of
     this API fail the run.
   - *Static initialisers.* A static initialiser may compute and fill fields but must not call this API. The checker
-    runs it again at the start of every later execution, so it must assign every static field it uses, not only
+    runs it again at the start of every later execution, those of later checks in the same JVM and replays
+    included, so it must assign every static field it uses, not only
     add to it.
   - *Guards.* A guard runs on the checker's own thread. Under the agent it may read its argument through record
     accessors and use captured local values. A field access that the agent reports as an event (a non-final
