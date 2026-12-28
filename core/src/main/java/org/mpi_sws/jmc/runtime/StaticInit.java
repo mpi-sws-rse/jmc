@@ -372,7 +372,8 @@ public final class StaticInit {
         RunOnce state = RUN_ONCE.get();
         if (state.depth == 0) {
             state.type = type;
-            if (inAnExecution() && !under(TRUST)) {
+            // Under trust first: the other question ends a left-over thread, and here that would break the class.
+            if (!under(TRUST) && inAnExecution()) {
                 event(JmcRuntimeEvent.Type.START_STATIC_INIT_EVENT, type);
                 state.announced = true;
             }
