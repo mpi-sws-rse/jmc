@@ -120,6 +120,11 @@ public final class ScalaClassFiles extends ClassLoader {
     /** A class of the program that calls the methods of Await. */
     static final String CALLER = "com/example/Caller";
 
+    /** The end of a refusal if the library as a whole is not instrumented. */
+    static final String LIBRARY_LEFT_OUT =
+            "the Scala library is not instrumented"
+                    + " (see the agent options scalaLibrary and excludedPackages)";
+
     private static final String OBJECT = "java/lang/Object";
     private static final String FORK_JOIN_TASKS = "scala/collection/parallel/ForkJoinTasks";
     private static final String TASK = "scala/collection/parallel/Task";
@@ -168,6 +173,13 @@ public final class ScalaClassFiles extends ClassLoader {
     ScalaClassFiles(String options) {
         super(ScalaClassFiles.class.getClassLoader());
         agent = new PremainInstrumentor(new AgentArgs(options));
+    }
+
+    /** The end of a refusal, for the library as a whole or for the name of one class. */
+    static String notInstrumented(String missing) {
+        return missing.equals("the Scala library")
+                ? LIBRARY_LEFT_OUT
+                : missing + " is not instrumented";
     }
 
     /** Called by the methods of the classes. */
@@ -257,7 +269,8 @@ public final class ScalaClassFiles extends ClassLoader {
         return end(w);
     }
 
-    private static Map<String, byte[]> classFiles() {
+    /** The class files by their internal names. */
+    static Map<String, byte[]> classFiles() {
         Map<String, byte[]> files = new HashMap<>();
         contexts(files);
         pools(files);

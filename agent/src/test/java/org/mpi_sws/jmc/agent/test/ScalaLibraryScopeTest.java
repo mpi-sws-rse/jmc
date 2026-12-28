@@ -3,8 +3,11 @@ package org.mpi_sws.jmc.agent.test;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.Arrays;
+import java.util.Map;
+import java.util.TreeMap;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -26,27 +29,31 @@ class ScalaLibraryScopeTest {
     @CsvSource(
             delimiter = '|',
             value = {
-                "instrumentingPackages=com.example | scala/Option",
-                "instrumentingPackages=com.example | scala/collection/mutable/HashMap",
-                "instrumentingPackages=com.example | scala/runtime/LazyInt",
+                "instrumentingPackages=com.example,scalaLibrary=true | scala/collection/mutable/HashMap",
+                "instrumentingPackages=com.example,scalaLibrary=true | scala/runtime/LazyInt",
                 "instrumentingPackages=com.example | com/example/Main",
                 "instrumentingPackages=com.example,scalaLibrary=true | scala/Option",
                 "instrumentingPackages=com.example,scalaLibrary=false | com/example/Main",
                 "instrumentingPackages=com.example,scalaLibrary=false | com/example/scala/Main",
                 "instrumentingPackages=org.scalatest,scalaLibrary=false | org/scalatest/Suite",
+                "instrumentingPackages=com.example | com/example/scala/Main",
+                "instrumentingPackages=org.scalatest | org/scalatest/Suite",
                 "instrumentingPackages=com.example,excludedPackages=scala | com/example/Main",
-                "instrumentingPackages=com.example,excludedPackages=scala.collection | scala/Option",
+                "instrumentingPackages=com.example,scalaLibrary=true,excludedPackages=scala | com/example/Main",
+                "instrumentingPackages=com.example,scalaLibrary=true,excludedPackages=scala.collection | scala/Option",
                 "scalaLibrary=true | scala/Option",
-                "instrumentingPackages=com.example | scala/concurrent/BlockContext",
-                "instrumentingPackages=com.example | scala/concurrent/BlockContext$DefaultBlockContext$",
-                "instrumentingPackages=com.example | scala/concurrent/impl/ExecutionContextImpl",
-                "instrumentingPackages=com.example | scala/concurrent/impl/ExecutionContextImpl$$anon$3",
-                "instrumentingPackages=com.example | scala/concurrent/impl/ExecutionContextImpl$$anon$4",
+                "instrumentingPackages=com.example,scalaLibrary=true | scala/concurrent/BlockContext",
+                "instrumentingPackages=com.example,scalaLibrary=true | scala/concurrent/BlockContext$DefaultBlockContext$",
+                "instrumentingPackages=com.example,scalaLibrary=true | scala/concurrent/impl/ExecutionContextImpl",
+                "instrumentingPackages=com.example,scalaLibrary=true | scala/concurrent/impl/ExecutionContextImpl$$anon$3",
+                "instrumentingPackages=com.example,scalaLibrary=true | scala/concurrent/impl/ExecutionContextImpl$$anon$4",
+                "instrumentingPackages=scala.concurrent.mytest | scala/concurrent/mytest/Main",
+                "instrumentingPackages=scala.concurrent.mytest. | scala/concurrent/mytest/Main",
                 "instrumentingPackages=scala.concurrent.mytest,scalaLibrary=false | scala/concurrent/mytest/Main",
                 "instrumentingPackages=scala.concurrent.mytest.,scalaLibrary=false | scala/concurrent/mytest/Main",
                 "instrumentingPackages=com.example;scala.concurrent.mytest,scalaLibrary=false | com/example/Main",
-                "instrumentingPackages=scala.concurrent.mytest | scala/Option",
-                "instrumentingPackages=scala | scala/Option",
+                "instrumentingPackages=scala.concurrent.mytest,scalaLibrary=true | scala/Option",
+                "instrumentingPackages=scala,scalaLibrary=true | scala/Option",
                 "instrumentingPackages=scala.,scalaLibrary=true | scala/Option",
             })
     void instrumented(String options, String name) throws Exception {
@@ -59,11 +66,14 @@ class ScalaLibraryScopeTest {
     @ValueSource(
             strings = {
                 "instrumentingPackages=com.example",
+                "debug=false",
                 "instrumentingPackages=com.example,scalaLibrary=true",
                 "scalaLibrary=true",
                 "instrumentingPackages=com.example,scalaLibrary=false",
                 "instrumentingPackages=com.example,excludedPackages=scala",
+                "instrumentingPackages=com.example,scalaLibrary=true,excludedPackages=scala",
                 "instrumentingPackages=scala.concurrent.",
+                "instrumentingPackages=scala.concurrent.,scalaLibrary=true",
                 "instrumentingPackages=scala.concurrent.,scalaLibrary=false"
             })
     void neverInstrumented(String options) throws Exception {
@@ -87,24 +97,40 @@ class ScalaLibraryScopeTest {
     @CsvSource(
             delimiter = '|',
             value = {
+                "instrumentingPackages=com.example | scala/Option",
+                "instrumentingPackages=com.example | scala/collection/mutable/HashMap",
+                "instrumentingPackages=com.example | scala/runtime/LazyInt",
+                "debug=false | scala/Option",
+                "instrumentingPackages=com.example,excludedPackages=scala.collection | scala/Option",
                 "instrumentingPackages=com.example,scalaLibrary=false | scala/Option",
                 "instrumentingPackages=com.example,scalaLibrary=false | scala/collection/mutable/HashMap",
                 "scalaLibrary=false | scala/Option",
                 "instrumentingPackages=com.example,excludedPackages=scala | scala/Option",
                 "instrumentingPackages=com.example,excludedPackages=scala. | scala/Option",
                 "instrumentingPackages=com.example,scalaLibrary=true,excludedPackages=scala | scala/Option",
+                "instrumentingPackages=com.example,scalaLibrary=true,excludedPackages=scala. | scala/Option",
                 "instrumentingPackages=com.example,excludedPackages=scala.collection | scala/collection/Seq",
+                "instrumentingPackages=com.example,scalaLibrary=true,excludedPackages=scala.collection | scala/collection/Seq",
                 "instrumentingPackages=com.example | scalatest/Suite",
                 "instrumentingPackages=com.example | org/scalatest/Suite",
                 "instrumentingPackages=com.example | com/x/scala/Main",
                 "instrumentingPackages=com.example | scalax/Main",
                 "instrumentingPackages=com.example,scalaLibrary=true | scalax/Main",
+                "instrumentingPackages=com.example,scalaLibrary=true | scalatest/Suite",
+                "instrumentingPackages=com.example,scalaLibrary=true | org/scalatest/Suite",
+                "instrumentingPackages=com.example,scalaLibrary=true | com/x/scala/Main",
+                "instrumentingPackages=scala.concurrent.mytest | scala/Option",
+                "instrumentingPackages=scala.concurrent.mytest | scala/concurrent/Map",
+                "instrumentingPackages=scala | scala/Option",
+                "instrumentingPackages=scala. | scala/Option",
+                "instrumentingPackages=scala | scala/concurrent/mytest/Main",
                 "instrumentingPackages=scala.concurrent.mytest,scalaLibrary=false | scala/Option",
                 "instrumentingPackages=scala.concurrent.mytest,scalaLibrary=false | scala/concurrent/Map",
                 "instrumentingPackages=scala,scalaLibrary=false | scala/Option",
                 "instrumentingPackages=scala.,scalaLibrary=false | scala/Option",
                 "instrumentingPackages=scala,scalaLibrary=false | scala/concurrent/mytest/Main",
                 "instrumentingPackages=scala.concurrent.mytest,excludedPackages=scala | scala/concurrent/mytest/Main",
+                "instrumentingPackages=scala.concurrent.mytest,scalaLibrary=true,excludedPackages=scala | scala/concurrent/mytest/Main",
                 "instrumentingPackages=scala.concurrent.mytest,scalaLibrary=false,"
                         + "excludedPackages=scala.concurrent.mytest | scala/concurrent/mytest/Main",
                 "instrumentingPackages=scala.concurrent.mytest,scalaLibrary=false,"
@@ -113,5 +139,43 @@ class ScalaLibraryScopeTest {
     void leftAsItIs(String options, String name) throws Exception {
         byte[] file = ScalaClassFiles.plainClass(name);
         assertArrayEquals(file, transformed(options, name, file));
+    }
+
+    /** With the option absent every class gets the output, and so the refusals, of the value false. */
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "instrumentingPackages=com.example",
+                "debug=false",
+                "instrumentingPackages=com.example,excludedPackages=scala",
+                "instrumentingPackages=com.example,excludedPackages=scala.concurrent.impl.",
+                "instrumentingPackages=scala",
+                "instrumentingPackages=scala.concurrent.mytest"
+            })
+    void absentIsTheSameAsFalse(String options) throws Exception {
+        Map<String, byte[]> files = new TreeMap<>(ScalaClassFiles.classFiles());
+        for (String name :
+                new String[] {
+                    "scala/Some",
+                    "scala/collection/Seq",
+                    "scala/concurrent/BlockContext",
+                    "scala/concurrent/BlockContext$",
+                    "scala/concurrent/impl/ExecutionContextImpl",
+                    "scala/concurrent/mytest/Main"
+                }) {
+            files.put(name, ScalaClassFiles.plainClass(name));
+        }
+        int refusals = 0;
+        for (Map.Entry<String, byte[]> entry : files.entrySet()) {
+            String name = entry.getKey();
+            byte[] file = entry.getValue();
+            byte[] absent = transformed(options, name, file);
+            assertArrayEquals(
+                    transformed(options + ",scalaLibrary=false", name, file), absent, name);
+            if (name.startsWith("scala/") && !Arrays.equals(file, absent)) {
+                refusals++;
+            }
+        }
+        assertTrue(refusals > 20, "too few classes have a refusal: " + refusals);
     }
 }

@@ -46,8 +46,11 @@ class ScalaRefusalTest {
                 program + ",scalaLibrary=true",
                 program + ",scalaLibrary=false",
                 program + ",excludedPackages=scala",
+                program + ",scalaLibrary=true,excludedPackages=scala",
                 program + ",scalaLibrary=false,excludedPackages=scala",
                 program + ",excludedPackages=scala.concurrent.impl.",
+                program + ",scalaLibrary=true,excludedPackages=scala.concurrent.impl.",
+                "debug=false",
                 "scalaLibrary=true",
                 "scalaLibrary=false");
     }

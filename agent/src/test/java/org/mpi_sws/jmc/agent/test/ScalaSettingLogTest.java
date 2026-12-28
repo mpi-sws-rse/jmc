@@ -13,6 +13,7 @@ import org.apache.logging.log4j.core.config.Property;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mpi_sws.jmc.agent.AgentArgs;
 import org.mpi_sws.jmc.agent.PremainInstrumentor;
 
@@ -60,7 +61,9 @@ class ScalaSettingLogTest {
     @CsvSource(
             delimiter = '|',
             value = {
-                "instrumentingPackages=com.example | true",
+                "instrumentingPackages=com.example | false",
+                "debug=false | false",
+                "scalaLibrary=true | true",
                 "instrumentingPackages=com.example,scalaLibrary=true | true",
                 "instrumentingPackages=com.example,scalaLibrary=false | false",
                 "scalaLibrary=false | false",
@@ -76,14 +79,45 @@ class ScalaSettingLogTest {
                         "scala/collection/Seq");
         assertEquals(1, lines.size(), lines.toString());
         assertTrue(lines.get(0).contains("scalaLibrary=" + setting), lines.get(0));
+        // A line that also says how to change the setting names the one in force first.
+        String line = lines.get(0);
+        assertTrue(
+                line.startsWith("scalaLibrary=" + setting, line.indexOf("scalaLibrary=")), line);
+    }
+
+    /** The line says how to turn the option on, and why it is off. */
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "instrumentingPackages=com.example",
+                "instrumentingPackages=com.example,scalaLibrary=false"
+            })
+    void howToTurnItOnAndWhyItIsOff(String options) throws Exception {
+        List<String> lines = lines(options, "scala/Option");
+        assertEquals(1, lines.size(), lines.toString());
+        assertTrue(lines.get(0).contains("scalaLibrary=true"), lines.get(0));
+        assertTrue(lines.get(0).contains("static initialiser"), lines.get(0));
     }
 
     /** The switch is on, but the library is not instrumented, and the line says why. */
     @Test
     void anExcludedLibrary() throws Exception {
         List<String> lines =
+                lines(
+                        "instrumentingPackages=com.example,scalaLibrary=true,excludedPackages=scala",
+                        "scala/Option");
+        assertEquals(1, lines.size(), lines.toString());
+        assertTrue(lines.get(0).contains("scalaLibrary=true"), lines.get(0));
+        assertTrue(lines.get(0).contains("excludedPackages=[scala]"), lines.get(0));
+    }
+
+    /** Both are named if the option is absent. */
+    @Test
+    void anExcludedLibraryWithoutTheOption() throws Exception {
+        List<String> lines =
                 lines("instrumentingPackages=com.example,excludedPackages=scala", "scala/Option");
         assertEquals(1, lines.size(), lines.toString());
+        assertTrue(lines.get(0).contains("scalaLibrary=false"), lines.get(0));
         assertTrue(lines.get(0).contains("excludedPackages=[scala]"), lines.get(0));
     }
 

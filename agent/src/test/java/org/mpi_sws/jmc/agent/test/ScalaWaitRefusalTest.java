@@ -63,7 +63,10 @@ class ScalaWaitRefusalTest {
                             : construct.substring(0, construct.lastIndexOf('.'));
             for (Callable<?> call : calls) {
                 assertEquals(
-                        "not supported: " + construct + " when " + missing + " is not instrumented",
+                        "not supported: "
+                                + construct
+                                + " when "
+                                + ScalaClassFiles.notInstrumented(missing),
                         ScalaClassFiles.thrownInACheck(call).getMessage());
             }
         };
@@ -110,10 +113,18 @@ class ScalaWaitRefusalTest {
     @ParameterizedTest
     @ValueSource(
             strings = {
+                "instrumentingPackages=com.example",
+                "debug=false",
+                "instrumentingPackages=com.example,excludedPackages=scala.concurrent.impl.",
+                "instrumentingPackages=com.example,excludedPackages=scala.concurrent.",
                 "instrumentingPackages=com.example,scalaLibrary=false",
                 "scalaLibrary=false",
                 "instrumentingPackages=com.example,excludedPackages=scala",
                 "instrumentingPackages=com.example,excludedPackages=scala.",
+                "instrumentingPackages=com.example,scalaLibrary=true,excludedPackages=scala",
+                "instrumentingPackages=com.example,scalaLibrary=true,excludedPackages=scala.",
+                "instrumentingPackages=scala",
+                "instrumentingPackages=scala.concurrent.mytest",
                 "instrumentingPackages=com.example,scalaLibrary=false,excludedPackages=scala",
                 "instrumentingPackages=scala,scalaLibrary=false",
                 "instrumentingPackages=scala.concurrent.mytest,scalaLibrary=false"
@@ -129,9 +140,9 @@ class ScalaWaitRefusalTest {
     @ParameterizedTest
     @ValueSource(
             strings = {
-                "instrumentingPackages=com.example",
                 "instrumentingPackages=com.example,scalaLibrary=true",
-                "instrumentingPackages=com.example,excludedPackages=scala.concurrent.impl."
+                "scalaLibrary=true",
+                "instrumentingPackages=com.example,scalaLibrary=true,excludedPackages=scala.concurrent.impl."
             })
     void notRefusedIfTheLibraryIsInstrumented(String options) throws Exception {
         ScalaClassFiles library = new ScalaClassFiles(options);
@@ -143,20 +154,27 @@ class ScalaWaitRefusalTest {
     /** What counts is whether the class with the wait is instrumented. */
     @Test
     void aPartOfTheLibrary() throws Exception {
-        ScalaClassFiles concurrentOnly =
-                new ScalaClassFiles("instrumentingPackages=scala.concurrent,scalaLibrary=false");
-        waits(concurrentOnly, ScalaWaitRefusalTest::notRefused);
-        processes(concurrentOnly);
+        for (String options :
+                new String[] {
+                    "instrumentingPackages=scala.concurrent",
+                    "instrumentingPackages=scala.concurrent,scalaLibrary=false"
+                }) {
+            ScalaClassFiles concurrentOnly = new ScalaClassFiles(options);
+            waits(concurrentOnly, ScalaWaitRefusalTest::notRefused);
+            processes(concurrentOnly);
+        }
 
         ScalaClassFiles withoutConcurrent =
                 new ScalaClassFiles(
-                        "instrumentingPackages=com.example,excludedPackages=scala.concurrent.");
+                        "instrumentingPackages=com.example,scalaLibrary=true,"
+                                + "excludedPackages=scala.concurrent.");
         waits(withoutConcurrent, refused(false));
         processes(withoutConcurrent);
 
         ScalaClassFiles withoutTheClasses =
                 new ScalaClassFiles(
-                        "instrumentingPackages=com.example,excludedPackages=scala.concurrent.SyncVar;"
+                        "instrumentingPackages=com.example,scalaLibrary=true,"
+                                + "excludedPackages=scala.concurrent.SyncVar;"
                                 + "scala.concurrent.Channel;scala.concurrent.SyncChannel");
         waits(withoutTheClasses, refused(false));
     }

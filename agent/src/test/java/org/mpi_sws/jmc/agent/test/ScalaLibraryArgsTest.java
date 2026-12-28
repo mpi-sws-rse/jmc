@@ -16,10 +16,11 @@ import org.mpi_sws.jmc.agent.JmcMatcher;
 class ScalaLibraryArgsTest {
 
     @Test
-    void trueIsTheDefault() {
-        assertTrue(new AgentArgs(null).isScalaLibrary());
-        assertTrue(new AgentArgs("").isScalaLibrary());
-        assertTrue(new AgentArgs("debug,instrumentingPackages=com.example").isScalaLibrary());
+    void falseIsTheDefault() {
+        assertFalse(new AgentArgs(null).isScalaLibrary());
+        assertFalse(new AgentArgs("").isScalaLibrary());
+        assertFalse(new AgentArgs("debug,instrumentingPackages=com.example").isScalaLibrary());
+        assertFalse(new AgentArgs("instrumentingPackages=scala").isScalaLibrary());
     }
 
     @Test
@@ -39,6 +40,15 @@ class ScalaLibraryArgsTest {
         assertEquals(List.of("com.example", "com.other"), args.getInstrumentingPackages());
         assertEquals(List.of("com.example.gen"), args.getExcludedPackages());
         assertTrue(args.isReadValues());
+
+        AgentArgs on =
+                new AgentArgs(
+                        "instrumentingPackages=com.example;com.other,scalaLibrary=true,"
+                                + "excludedPackages=com.example.gen,readValues=true");
+        assertTrue(on.isScalaLibrary());
+        assertEquals(List.of("com.example", "com.other"), on.getInstrumentingPackages());
+        assertEquals(List.of("com.example.gen"), on.getExcludedPackages());
+        assertTrue(on.isReadValues());
     }
 
     @ParameterizedTest
@@ -64,7 +74,8 @@ class ScalaLibraryArgsTest {
     /** An unknown option is ignored, also if its name begins with that of this one. */
     @Test
     void anOptionWithALongerName() {
-        assertTrue(new AgentArgs("scalaLibraryPath=false").isScalaLibrary());
+        assertFalse(new AgentArgs("scalaLibraryPath=true").isScalaLibrary());
+        assertTrue(new AgentArgs("scalaLibrary=true,scalaLibraryPath=false").isScalaLibrary());
     }
 
     @Test

@@ -58,17 +58,27 @@ class ScalaAwaitTest {
     @CsvSource(
             delimiter = '|',
             value = {
+                "instrumentingPackages=com.example | the Scala library",
+                "debug=false | the Scala library",
                 "instrumentingPackages=com.example,scalaLibrary=false | the Scala library",
                 "scalaLibrary=false | the Scala library",
                 "instrumentingPackages=com.example,excludedPackages=scala | the Scala library",
                 "instrumentingPackages=com.example,excludedPackages=scala. | the Scala library",
+                "instrumentingPackages=com.example,scalaLibrary=true,excludedPackages=scala | the Scala library",
+                "instrumentingPackages=com.example,scalaLibrary=true,excludedPackages=scala. | the Scala library",
+                "instrumentingPackages=scala.concurrent.Await | the Scala library",
                 "instrumentingPackages=scala.concurrent.Await,scalaLibrary=false | the Scala library",
                 "instrumentingPackages=com.example,scalaLibrary=false,excludedPackages=scala | the Scala library",
-                "instrumentingPackages=com.example,excludedPackages=scala.concurrent. | scala.concurrent.Await",
-                "instrumentingPackages=com.example,excludedPackages=scala.concurrent.Await | scala.concurrent.Await",
-                "instrumentingPackages=com.example,excludedPackages=scala.concurrent.impl."
+                "instrumentingPackages=com.example,excludedPackages=scala.collection | the Scala library",
+                "instrumentingPackages=com.example,excludedPackages=scala.concurrent. | the Scala library",
+                "instrumentingPackages=com.example,excludedPackages=scala.concurrent.Await | the Scala library",
+                "instrumentingPackages=com.example,excludedPackages=scala.concurrent.impl. | the Scala library",
+                "instrumentingPackages=com.example,excludedPackages=scala.concurrent.Future$never$ | the Scala library",
+                "instrumentingPackages=com.example,scalaLibrary=true,excludedPackages=scala.concurrent. | scala.concurrent.Await",
+                "instrumentingPackages=com.example,scalaLibrary=true,excludedPackages=scala.concurrent.Await | scala.concurrent.Await",
+                "instrumentingPackages=com.example,scalaLibrary=true,excludedPackages=scala.concurrent.impl."
                         + " | scala.concurrent.impl.CompletionLatch",
-                "instrumentingPackages=com.example,excludedPackages=scala.concurrent.Future$never$"
+                "instrumentingPackages=com.example,scalaLibrary=true,excludedPackages=scala.concurrent.Future$never$"
                         + " | scala.concurrent.Future.never"
             })
     void refusedIfAWaitIsNotInstrumented(String options, String missing) throws Exception {
@@ -87,8 +97,7 @@ class ScalaAwaitTest {
                     "not supported: scala.concurrent.Await."
                             + method
                             + " when "
-                            + missing
-                            + " is not instrumented",
+                            + ScalaClassFiles.notInstrumented(missing),
                     message);
             assertEquals(before, ScalaClassFiles.count(), place + ": the library was called");
             reachesTheLibrary(place, entry.getValue());
@@ -99,9 +108,10 @@ class ScalaAwaitTest {
     @ParameterizedTest
     @ValueSource(
             strings = {
-                "instrumentingPackages=com.example",
                 "instrumentingPackages=com.example,scalaLibrary=true",
-                "instrumentingPackages=com.example,excludedPackages=scala.collection"
+                "instrumentingPackages=com.example,scalaLibrary=true,excludedPackages=scala.collection",
+                "instrumentingPackages=scala.concurrent",
+                "instrumentingPackages=scala.concurrent,scalaLibrary=false"
             })
     void notRefusedAtTheCallIfTheLibraryIsInstrumented(String options) throws Exception {
         for (Map.Entry<String, Callable<?>> entry : calls(options).entrySet()) {

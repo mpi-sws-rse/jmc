@@ -41,7 +41,7 @@ class ScalaDirectWaitTest {
 
     /** The message names the wait, and what is not instrumented. */
     private static void names(String wait, String missing, String message) {
-        assertEquals(wait + missing + " is not instrumented", message);
+        assertEquals(wait + ScalaClassFiles.notInstrumented(missing), message);
     }
 
     /** The message of the refusal; the code after the wait must not run. */
@@ -116,10 +116,19 @@ class ScalaDirectWaitTest {
     @ParameterizedTest
     @ValueSource(
             strings = {
+                "instrumentingPackages=com.example",
+                "debug=false",
                 "instrumentingPackages=com.example,scalaLibrary=false",
                 "scalaLibrary=false",
                 "instrumentingPackages=com.example,excludedPackages=scala",
                 "instrumentingPackages=com.example,excludedPackages=scala.",
+                "instrumentingPackages=com.example,scalaLibrary=true,excludedPackages=scala",
+                "instrumentingPackages=com.example,scalaLibrary=true,excludedPackages=scala.",
+                "instrumentingPackages=com.example,excludedPackages=scala.collection",
+                "instrumentingPackages=com.example,excludedPackages=scala.concurrent.",
+                "instrumentingPackages=com.example,excludedPackages=scala.concurrent.impl.",
+                "instrumentingPackages=com.example,excludedPackages=scala.concurrent.impl.CompletionLatch",
+                "instrumentingPackages=com.example,excludedPackages=scala.concurrent.Future$never$",
                 "instrumentingPackages=com.example,scalaLibrary=false,excludedPackages=scala"
             })
     void futuresIfTheLibraryIsNotInstrumented(String options) throws Exception {
@@ -133,7 +142,8 @@ class ScalaDirectWaitTest {
     void futuresIfTheirPackageIsNotInstrumented() throws Exception {
         ScalaClassFiles library =
                 new ScalaClassFiles(
-                        "instrumentingPackages=com.example,excludedPackages=scala.concurrent.");
+                        "instrumentingPackages=com.example,scalaLibrary=true,"
+                                + "excludedPackages=scala.concurrent.");
         futureRefused(library, LATCH);
         neverRefused(library, NEVER_ENDS);
     }
@@ -142,8 +152,8 @@ class ScalaDirectWaitTest {
     @ParameterizedTest
     @ValueSource(
             strings = {
-                "instrumentingPackages=com.example,excludedPackages=scala.concurrent.impl.",
-                "instrumentingPackages=com.example,"
+                "instrumentingPackages=com.example,scalaLibrary=true,excludedPackages=scala.concurrent.impl.",
+                "instrumentingPackages=com.example,scalaLibrary=true,"
                         + "excludedPackages=scala.concurrent.impl.CompletionLatch"
             })
     void futuresIfOnlyTheLatchIsNotInstrumented(String options) throws Exception {
@@ -156,7 +166,7 @@ class ScalaDirectWaitTest {
     void futuresIfOnlyNeverIsNotInstrumented() throws Exception {
         ScalaClassFiles library =
                 new ScalaClassFiles(
-                        "instrumentingPackages=com.example,"
+                        "instrumentingPackages=com.example,scalaLibrary=true,"
                                 + "excludedPackages=scala.concurrent.Future$never$");
         neverRefused(library, NEVER_ENDS);
         futureNotRefused(library);
@@ -165,9 +175,8 @@ class ScalaDirectWaitTest {
     @ParameterizedTest
     @ValueSource(
             strings = {
-                "instrumentingPackages=com.example",
                 "instrumentingPackages=com.example,scalaLibrary=true",
-                "instrumentingPackages=com.example,excludedPackages=scala.collection"
+                "instrumentingPackages=com.example,scalaLibrary=true,excludedPackages=scala.collection"
             })
     void futuresIfTheLibraryIsInstrumented(String options) throws Exception {
         ScalaClassFiles library = new ScalaClassFiles(options);
@@ -191,13 +200,17 @@ class ScalaDirectWaitTest {
     @ValueSource(
             strings = {
                 "instrumentingPackages=com.example",
+                "debug=false",
                 "instrumentingPackages=com.example,scalaLibrary=true",
                 "scalaLibrary=true",
                 "instrumentingPackages=com.example,scalaLibrary=false",
                 "scalaLibrary=false",
                 "instrumentingPackages=com.example,excludedPackages=scala",
                 "instrumentingPackages=com.example,excludedPackages=scala.sys.",
-                "instrumentingPackages=com.example,excludedPackages=scala.concurrent."
+                "instrumentingPackages=com.example,excludedPackages=scala.concurrent.",
+                "instrumentingPackages=com.example,scalaLibrary=true,excludedPackages=scala",
+                "instrumentingPackages=com.example,scalaLibrary=true,excludedPackages=scala.sys.",
+                "instrumentingPackages=com.example,scalaLibrary=true,excludedPackages=scala.concurrent."
             })
     void processes(String options) throws Exception {
         ScalaClassFiles library = new ScalaClassFiles(options);
@@ -219,12 +232,15 @@ class ScalaDirectWaitTest {
     @ValueSource(
             strings = {
                 "instrumentingPackages=com.example",
+                "debug=false",
                 "instrumentingPackages=com.example,scalaLibrary=true",
                 "scalaLibrary=true",
                 "instrumentingPackages=com.example,scalaLibrary=false",
                 "scalaLibrary=false",
                 "instrumentingPackages=com.example,excludedPackages=scala",
-                "instrumentingPackages=com.example,excludedPackages=scala.sys."
+                "instrumentingPackages=com.example,excludedPackages=scala.sys.",
+                "instrumentingPackages=com.example,scalaLibrary=true,excludedPackages=scala",
+                "instrumentingPackages=com.example,scalaLibrary=true,excludedPackages=scala.sys."
             })
     void startOfAProcess(String options) throws Exception {
         Object starting =
@@ -243,8 +259,10 @@ class ScalaDirectWaitTest {
     @ParameterizedTest
     @ValueSource(
             strings = {
+                "instrumentingPackages=com.example",
                 "instrumentingPackages=com.example,scalaLibrary=false",
-                "instrumentingPackages=com.example,excludedPackages=scala"
+                "instrumentingPackages=com.example,excludedPackages=scala",
+                "instrumentingPackages=com.example,scalaLibrary=true,excludedPackages=scala"
             })
     void processThatJoinsOutsideACheck(String options) throws Exception {
         Object simple = new ScalaClassFiles(options).make(ScalaClassFiles.SIMPLE_PROCESS);
