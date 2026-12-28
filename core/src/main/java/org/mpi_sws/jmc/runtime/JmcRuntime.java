@@ -125,6 +125,8 @@ public class JmcRuntime {
             return false;
         }
         Generation.exitIfLeftover();
+        // Between two executions the check is running, also for a thread that it does not control.
+        JmcRefusal.refuseUnknownThread();
         return true;
     }
 
