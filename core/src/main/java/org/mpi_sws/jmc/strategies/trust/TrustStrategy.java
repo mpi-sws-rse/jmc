@@ -133,10 +133,9 @@ public class TrustStrategy extends TrackActiveTasksStrategy
             "This is no result about the program: it did not repeat an execution that trust ran"
                     + " again. Under trust, what the program does must depend on the order of its"
                     + " threads only. Usual causes are a static field that keeps its value from an"
-                    + " earlier execution, the clock, random numbers, and static initialisers: JMC"
-                    + " runs those of all classes used so far, also by an earlier check in the"
-                    + " same JVM, at the start of every execution but the first. The first"
-                    + " difference is, ";
+                    + " earlier execution, the clock, random numbers, and static initialisers: the"
+                    + " execution that uses a class first in the JVM runs its initialiser at that"
+                    + " point, later ones at their start. The first difference is, ";
 
     /** Whether the current execution has ended in a deadlock; see {@link #endDeadlock()}. */
     private boolean deadlocked = false;
