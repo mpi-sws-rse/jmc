@@ -86,7 +86,7 @@ of the same name. The report of a check names two limits (`getLimits()`, and a w
 
 - the program has read a name that was generated;
 - one task has set a name that another task uses. This is not reported if the task that has created the thread names it
-  and then starts it, and other tasks only read the name after the start.
+  and then starts it, and after that only this task and the thread itself read the name.
 
 ## Collections
 

@@ -84,7 +84,7 @@ public class ThreadNameLimitsTest {
     public void silent(String strategy) throws JmcCheckerException {
         // names given at the creation
         limits(NONE, strategy, () -> run(new Reading(), new Reading()));
-        // the creator names the thread, starts it, and others read the name then
+        // the creator names the thread and starts it, and these two read the name
         limits(
                 NONE,
                 strategy,
@@ -92,7 +92,7 @@ public class ThreadNameLimitsTest {
                     Thread named = new Reading();
                     named.setName("new");
                     named.getName();
-                    run(named, new Thread(named::getName));
+                    run(named);
                     named.getName();
                 });
         // main, which no task renames
@@ -259,6 +259,35 @@ public class ThreadNameLimitsTest {
                     t.setName("new");
                     a.join();
                     t.join();
+                });
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "trust"})
+    public void thirdTaskReads(String strategy) throws JmcCheckerException {
+        // a reads the name after the start here, but it can read it before the name is set
+        limits(
+                SET,
+                strategy,
+                () -> {
+                    Thread t = new Thread(() -> {}, "old");
+                    Thread a = new Thread(t::getName, "a");
+                    t.setName("new");
+                    t.start();
+                    a.start();
+                    a.join();
+                    t.join();
+                });
+        limits(
+                SET,
+                strategy,
+                () -> {
+                    Thread t = new Thread(() -> {}, "old");
+                    Thread a = new Thread(t::getName, "a");
+                    a.start();
+                    t.setName("new");
+                    run(t);
+                    a.join();
                 });
     }
 

@@ -45,6 +45,9 @@ final class JmcThreadName {
     /** The task that has created the thread; null for main and for a pool's thread. */
     private final Long creator;
 
+    /** The task that runs the thread; null for main and for a pool's thread. */
+    private final Long own;
+
     private boolean started;
 
     /** The last task that has used the name, or null. */
@@ -53,14 +56,18 @@ final class JmcThreadName {
     private boolean usedByTwo;
     private boolean set;
 
-    /** Whether not only the creator has used the name before the start, or a set came later. */
+    /**
+     * Whether a use is not ordered with those of the creator before the start: any use by a third task,
+     * and a set after the start.
+     */
     private boolean unordered;
 
     /** Creates the name of a new thread, which it has now. */
-    JmcThreadName(Thread thread, Long creator) {
+    JmcThreadName(Thread thread, Long creator, Long own) {
         this.thread = thread;
         this.generated = thread.getName();
         this.creator = creator;
+        this.own = own;
     }
 
     /** Creates the name of a running thread, which has been generated. */
@@ -72,6 +79,7 @@ final class JmcThreadName {
         this.name = name;
         this.generated = generated;
         this.creator = null;
+        this.own = null;
         this.started = true;
     }
 
@@ -119,8 +127,8 @@ final class JmcThreadName {
 
     /**
      * Notes the limit if two tasks use the name and one of them sets it, in whatever order. It is not
-     * noted if the creator sets the name and then starts the thread, and the others only read it after
-     * the start.
+     * noted if the creator sets the name and then starts the thread, and after that only these two read
+     * it. A third task can have the thread object before the name is set.
      */
     private void use(boolean sets) {
         if (!JmcRefusal.inACheck()) {
@@ -132,7 +140,7 @@ final class JmcThreadName {
         } catch (HaltExecutionException e) {
             return; // no task runs, for example in a handler of uncaught exceptions
         }
-        unordered |= started ? sets : !task.equals(creator);
+        unordered |= started && sets || !task.equals(creator) && !task.equals(own);
         usedByTwo |= user != null && !user.equals(task);
         user = task;
         set |= sets;

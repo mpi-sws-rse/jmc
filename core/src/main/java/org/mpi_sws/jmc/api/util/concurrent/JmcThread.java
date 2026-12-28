@@ -2,6 +2,7 @@ package org.mpi_sws.jmc.api.util.concurrent;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.mpi_sws.jmc.runtime.CheckLimits;
 import org.mpi_sws.jmc.runtime.Generation;
 import org.mpi_sws.jmc.runtime.GenerationCarrier;
 import org.mpi_sws.jmc.runtime.HaltExecutionException;
@@ -176,7 +177,7 @@ public class JmcThread extends Thread implements GenerationCarrier {
     private JmcThreadName nameAfterTask() {
         JmcTaskName task = JmcTaskName.of(jmcThreadId);
         setName("Thread-" + (task == null ? jmcThreadId : task.digits(2)));
-        return new JmcThreadName(this, createdBy);
+        return new JmcThreadName(this, createdBy, jmcThreadId);
     }
 
     /**
@@ -201,6 +202,9 @@ public class JmcThread extends Thread implements GenerationCarrier {
         thread.setName(name);
         if (thread instanceof JmcThread t) {
             t.name.set(name);
+        } else if (JmcRefusal.inACheck()) {
+            // a thread of a library: who else uses its name is not known
+            CheckLimits.note(JmcThreadName.SET_LIMIT);
         }
     }
 
