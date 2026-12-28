@@ -277,6 +277,7 @@ public final class StaticInit {
     public static void ensureDeclaring(Field field) {
         if (field != null && Modifier.isStatic(field.getModifiers())) {
             ensureDeclared(field.getDeclaringClass());
+            OutsideStatics.read(field);
         }
     }
 
@@ -324,6 +325,7 @@ public final class StaticInit {
         }
         Class<?> declaring = field.getDeclaringClass();
         ensureDeclared(declaring);
+        OutsideStatics.written(field);
         if (declaredFinal(declaring, field.getName())) {
             throw new IllegalAccessException(
                     "Can not set static final "
@@ -448,6 +450,14 @@ public final class StaticInit {
         } catch (NoSuchFieldException | LinkageError e) {
             return false;
         }
+    }
+
+    /**
+     * Whether every execution stores the default value in the field and runs no initializer body of the
+     * class, which could store another one.
+     */
+    static boolean setsDefaults(Class<?> declaring, String name) {
+        return setsAgain(declaring, name) && STATES.get(declaring).body == null;
     }
 
     /** The class or interface that declares a static field as seen from a class. */

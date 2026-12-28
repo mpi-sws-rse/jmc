@@ -125,8 +125,8 @@ passes if its object cannot change (a string, a number, an enum constant, an obj
 immutable collection of Scala other than `ArraySeq` and `LazyList`) or is a logger. The code of a static initializer
 that runs again does not count.
 
-Lost without a message: a set-up by code that JMC does not instrument, such as a test class that is not instrumented, or by
-reflection; every such set-up with `instrumentationLevel=sync_points_only`; what the set-up changes in a logger, such as its
+Lost without a message: a set-up by code that JMC does not instrument, such as an enum or a test class that is not
+instrumented, or by reflection (both are seen with `jmcManagedStatics=on`, reflection through `Field.get` and `Field.set`); every such set-up with `instrumentationLevel=sync_points_only`; what the set-up changes in a logger, such as its
 level or the messages that a logger of your own keeps; an
 object that the initializer of one class puts into a static field of another; and the identity of an object that cannot
 change, if a program compares it or locks it.

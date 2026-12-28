@@ -66,4 +66,39 @@ class OutsideManagedStaticsTest {
         OutsideManagedStaticsPrograms.setLater();
         assertRefused("Later.limit", strategy, OutsideManagedStaticsPrograms::later);
     }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "trust"})
+    void aReadInAnEnum(String strategy) {
+        OutsideManagedStaticsPrograms.setByEnum();
+        assertRefused("ByEnum.limit", strategy, OutsideManagedStaticsPrograms::byEnum);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "trust"})
+    void aSetUpInAClassThatIsNotInstrumented(String strategy) {
+        OutsideManagedStaticsPrograms.ByOthers.limit = 5;
+        assertRefused("ByOthers.limit", strategy, OutsideManagedStaticsPrograms::byOthers);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "trust"})
+    void reflection(String strategy) throws ReflectiveOperationException {
+        OutsideManagedStaticsPrograms.setReflected();
+        assertRefused("Reflected.limit", strategy, OutsideManagedStaticsPrograms::reflected);
+        OutsideManagedStaticsPrograms.setByEnum();
+        assertRefused("ByEnum.limit", strategy, OutsideManagedStaticsPrograms::readByReflection);
+    }
+
+    /** As a method does that runs before each test. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "trust"})
+    void theValueThatEveryExecutionBeginsWith(String strategy) throws JmcCheckerException {
+        OutsideManagedStaticsPrograms.resetCounter(0);
+        check(strategy, OutsideManagedStaticsPrograms::count);
+        OutsideManagedStaticsPrograms.resetCounter(7);
+        assertRefused("Counter.count", strategy, OutsideManagedStaticsPrograms::count);
+        OutsideManagedStaticsPrograms.resetCounter(0);
+        check(strategy, OutsideManagedStaticsPrograms::count);
+    }
 }

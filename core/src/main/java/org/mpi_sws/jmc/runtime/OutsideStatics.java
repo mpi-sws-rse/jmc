@@ -2,6 +2,7 @@ package org.mpi_sws.jmc.runtime;
 
 import java.lang.invoke.VarHandle;
 import java.lang.ref.WeakReference;
+import java.lang.reflect.Array;
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
 import java.time.Clock;
@@ -31,7 +32,8 @@ import java.util.regex.Pattern;
  * </ul>
  *
  * <p>What an initializer does that runs again itself does not count. Only accesses in instrumented code
- * are seen. Not seen: an initializer that puts such an object into a static field of another class, and the
+ * are seen; if the agent manages static initialization, also those by {@link Field} and in the classes that
+ * get no other instrumentation. Not seen: an initializer that puts such an object into a static field of another class, and the
  * identity of an object that cannot change.
  */
 public final class OutsideStatics {
@@ -88,7 +90,8 @@ public final class OutsideStatics {
     }
 
     /**
-     * Called after a write of a static field.
+     * Called after a write of a static field. A write of the value that every execution begins with loses
+     * nothing.
      *
      * @param owner the class named at the access, with slashes
      * @param name the name of the field
@@ -97,8 +100,57 @@ public final class OutsideStatics {
         if (JmcRuntime.isOutside()) {
             Use use = use(owner, name);
             if (use != null) {
-                use.written.add(name);
+                if (hasValueOfEveryExecution(declaring(owner, name), name)) {
+                    use.written.remove(name);
+                } else {
+                    use.written.add(name);
+                }
             }
+        }
+    }
+
+    /**
+     * Called before a read by reflection, when the agent manages static initialization.
+     *
+     * @param field a static field
+     */
+    static void read(Field field) {
+        readPrimitive(field.getDeclaringClass(), field.getName());
+    }
+
+    /**
+     * Called before a write by reflection, when the agent manages static initialization.
+     *
+     * @param field a static field
+     */
+    static void written(Field field) {
+        Class<?> declaring = field.getDeclaringClass();
+        if (JmcRuntime.isOutside() && !field.isSynthetic() && !runsAgain()) {
+            USED.computeIfAbsent(declaring, c -> new Use()).written.add(field.getName());
+            used = true;
+        }
+    }
+
+    private static void readPrimitive(Class<?> declaring, String name) {
+        if (used && !JmcRuntime.isOutside()) {
+            readInCheck(null, declaring, name);
+        }
+    }
+
+    /** Whether the field has its default value and no static initializer runs that could set another one. */
+    private static boolean hasValueOfEveryExecution(Class<?> declaring, String name) {
+        if (!StaticInit.setsDefaults(declaring, name)) {
+            return false;
+        }
+        try {
+            Field field = declaring.getDeclaredField(name);
+            field.setAccessible(true);
+            Object value = field.get(null);
+            return field.getType().isPrimitive()
+                    ? value.equals(Array.get(Array.newInstance(field.getType(), 1), 0))
+                    : value == null;
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+            return false;
         }
     }
 
@@ -112,7 +164,10 @@ public final class OutsideStatics {
         if (!used) {
             return;
         }
-        Class<?> declaring = declaring(owner, name);
+        readInCheck(value, declaring(owner, name), name);
+    }
+
+    private static void readInCheck(Object value, Class<?> declaring, String name) {
         Use use = declaring == null ? null : USED.get(declaring);
         // The fields of an interface are not set again, only its writes are reported again.
         if (use == null || declaring.isInterface()) {
@@ -126,7 +181,7 @@ public final class OutsideStatics {
         } else if (!use.read.isEmpty()
                 && value != null
                 && !isSynthetic(declaring, name)
-                && canChange(value, owner, name)) {
+                && canChange(value, declaring.getName(), name)) {
             how =
                     ", whose class has a field "
                             + use.read.iterator().next()

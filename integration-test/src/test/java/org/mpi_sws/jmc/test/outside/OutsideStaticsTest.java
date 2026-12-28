@@ -2,8 +2,10 @@ package org.mpi_sws.jmc.test.outside;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
 import java.util.List;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -14,11 +16,18 @@ import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
 import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
 import org.mpi_sws.jmc.checker.JmcModelChecker;
 import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
+import org.mpi_sws.jmc.runtime.JmcClassMetadata;
 
 /** A set-up in static fields is refused if the check would lose it, and only then. */
 @JmcIgnoreInstrumentation
 @Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
 class OutsideStaticsTest {
+
+    /** Classes with an initializer cannot be used in a set-up then; see OutsideManagedStaticsTest. */
+    @BeforeEach
+    void unlessStaticsAreManaged() {
+        assumeFalse("on".equals(System.getProperty(JmcClassMetadata.MANAGED_STATICS_PROPERTY)));
+    }
 
     private static final List<String> STRATEGIES = List.of("random", "pct", "trust");
 

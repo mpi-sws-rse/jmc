@@ -13,6 +13,77 @@ public class OutsideManagedStaticsPrograms {
         static int limit = 1;
     }
 
+    /** Read only through an enum. */
+    static class ByEnum {
+        static int limit;
+    }
+
+    /** Written only by a class that is not instrumented. */
+    static class ByOthers {
+        static int limit;
+    }
+
+    /** Written by reflection. */
+    static class Reflected {
+        static int limit;
+    }
+
+    /** Set to the value it has anyway. */
+    static class Counter {
+        static int count;
+        static Object last;
+    }
+
+    /** Gets no instrumentation but the calls for static initialization. */
+    enum Mode {
+        STRICT;
+
+        int limit() {
+            return ByEnum.limit;
+        }
+    }
+
+    static void setByEnum() {
+        ByEnum.limit = 5;
+    }
+
+    static int byEnum() {
+        return Mode.STRICT.limit();
+    }
+
+    static int byOthers() {
+        return ByOthers.limit;
+    }
+
+    static void setReflected() throws ReflectiveOperationException {
+        Reflected.class.getDeclaredField("limit").setInt(null, 5);
+    }
+
+    static int reflected() {
+        return Reflected.limit;
+    }
+
+    static int readByReflection() {
+        try {
+            return ByEnum.class.getDeclaredField("limit").getInt(null);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    static void resetCounter(int count) {
+        Counter.count = count;
+        Counter.last = null;
+    }
+
+    static void count() {
+        Counter.count++;
+        Counter.last = Counter.count;
+        if (Counter.count != 1) {
+            throw new AssertionError("count " + Counter.count);
+        }
+    }
+
     static void setPlain() {
         Plain.limit = 5;
     }
