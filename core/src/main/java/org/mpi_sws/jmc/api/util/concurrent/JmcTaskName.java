@@ -2,6 +2,7 @@ package org.mpi_sws.jmc.api.util.concurrent;
 
 import org.mpi_sws.jmc.runtime.Generation;
 import org.mpi_sws.jmc.runtime.HaltExecutionException;
+import org.mpi_sws.jmc.runtime.JmcClassMetadata;
 import org.mpi_sws.jmc.runtime.JmcRefusal;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 
@@ -24,9 +25,9 @@ import java.util.Set;
  * <p>A task of a thread pool is named after the task that submits it; the worker that runs it plays
  * no part. If two tasks submit to one pool, the names do not depend on the order of the two.
  *
- * <p>A static initializer runs in the task that uses its class first, and from the second execution
- * of a check on in main, before the program; that of an interface or an enum runs only once. So
- * while it runs, the calling task has the name of the initializer, which is made of the class, and
+ * <p>A static initializer runs in the task that uses its class first, or, if an earlier execution
+ * has used the class, in main before the program; that of an interface or an enum can run only once.
+ * So while it runs, the calling task has the name of the initializer, which is made of the class, and
  * the threads made there are numbered on their own.
  *
  * <p>The pools of JMC make their workers without a thread factory, so no thread object is made for
@@ -45,9 +46,11 @@ public record JmcTaskName(JmcTaskName maker, int number, String initialized) {
 
     /**
      * The methods with the code of a static initializer: the agent moves that of a class into the
-     * first; that of an interface or an enum stays in the second.
+     * first, or into the second if it manages static initialization; that of an interface or an enum
+     * can stay in the third.
      */
-    private static final Set<String> INITIALIZERS = Set.of("$staticInitBody", "<clinit>");
+    private static final Set<String> INITIALIZERS =
+            Set.of("$staticInitBody", JmcClassMetadata.STATIC_INIT_BODY_NAME, "<clinit>");
 
     /**
      * The names of one execution, by the task's number in it, and how many objects each task made.

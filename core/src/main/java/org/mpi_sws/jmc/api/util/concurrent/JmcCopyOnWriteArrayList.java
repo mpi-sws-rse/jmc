@@ -1,5 +1,6 @@
 package org.mpi_sws.jmc.api.util.concurrent;
 
+import org.mpi_sws.jmc.runtime.JmcArrayMethods;
 import org.mpi_sws.jmc.runtime.JmcRefusal;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeUtils;
@@ -99,12 +100,13 @@ public class JmcCopyOnWriteArrayList<E> extends CopyOnWriteArrayList<E> {
     }
 
     /**
-     * Creates a list of the elements of an array.
+     * Creates a list of the elements of an array. Reading them is one event for each, as in a loop of
+     * the program, if the accesses to array elements are events.
      *
      * @param toCopyIn the array, which is copied
      */
     public JmcCopyOnWriteArrayList(E[] toCopyIn) {
-        this(copy(toCopyIn), true);
+        this(copy((Object[]) JmcArrayMethods.readAll(toCopyIn)), true);
     }
 
     private JmcCopyOnWriteArrayList(Object[] content, boolean owned) {

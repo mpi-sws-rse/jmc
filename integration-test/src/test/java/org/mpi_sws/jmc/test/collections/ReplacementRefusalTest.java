@@ -92,6 +92,7 @@ public class ReplacementRefusalTest {
 
     private static final String LOCK = "java.util.concurrent.locks.ReentrantReadWriteLock.";
     private static final String MAP = "java.util.concurrent.ConcurrentSkipListMap: ";
+    private static final String PARALLEL = "java.util.stream.Stream.parallel()";
     private static final String LIST = "java.util.concurrent.CopyOnWriteArrayList.";
 
     private static void upgrade() {
@@ -275,14 +276,17 @@ public class ReplacementRefusalTest {
                         "descendingMap", m -> m.descendingMap(),
                         "descendingKeySet", m -> m.descendingKeySet(),
                         "clone", m -> m.clone(),
-                        "descendingIterator of a view", m -> m.keySet().descendingIterator(),
-                        "parallelStream of a view", m -> m.values().parallelStream());
+                        "descendingIterator of a view", m -> m.keySet().descendingIterator());
         calls.forEach(
                 (name, call) ->
                         refused(
                                 "trust",
                                 MAP + name,
                                 () -> call.accept(new ConcurrentSkipListMap<>())));
+        refused(
+                "trust",
+                "java.util.Collection.parallelStream()",
+                () -> new ConcurrentSkipListMap<>().values().parallelStream());
     }
 
     @Test
@@ -295,7 +299,7 @@ public class ReplacementRefusalTest {
                     () -> new ConcurrentHashMap<>().forEach(1, (k, v) -> {}));
             refused(
                     strategy,
-                    name + ": parallelStream of a view",
+                    name + "$KeySetView.parallelStream()",
                     () -> new ConcurrentHashMap<>().keySet().parallelStream());
             refused(
                     strategy,
@@ -316,22 +320,22 @@ public class ReplacementRefusalTest {
         for (String strategy : List.of("trust", "random")) {
             refused(
                     strategy,
-                    name,
+                    PARALLEL,
                     () -> map.get().keySet().stream().parallel().forEach(k -> {}));
-            refused(strategy, name, () -> map.get().values().stream().parallel().count());
+            refused(strategy, PARALLEL, () -> map.get().values().stream().parallel().count());
             refused(
                     strategy,
-                    name,
+                    PARALLEL,
                     () -> map.get().entrySet().stream().parallel().distinct().toList());
             refused(
                     strategy,
-                    name,
+                    PARALLEL,
                     () -> map.get().keySet().stream().parallel().anyMatch(k -> k == 1));
             refused(strategy, name, () -> map.get().keySet().spliterator().trySplit());
-            refused(strategy, name, () -> map.get().keySet(3).stream().parallel().toList());
+            refused(strategy, PARALLEL, () -> map.get().keySet(3).stream().parallel().toList());
             refused(
                     strategy,
-                    name,
+                    PARALLEL,
                     () -> ConcurrentHashMap.newKeySet().stream().parallel().toList());
         }
     }
@@ -345,11 +349,11 @@ public class ReplacementRefusalTest {
         for (String strategy : List.of("trust", "random")) {
             refused(
                     strategy,
-                    name,
+                    PARALLEL,
                     () -> map.get().keySet().stream().parallel().sorted().forEach(k -> {}));
-            refused(strategy, name, () -> map.get().values().stream().parallel().count());
-            refused(strategy, name, () -> map.get().entrySet().stream().parallel().toList());
-            refused(strategy, name, () -> map.get().values().spliterator().trySplit());
+            refused(strategy, PARALLEL, () -> map.get().values().stream().parallel().count());
+            refused(strategy, PARALLEL, () -> map.get().entrySet().stream().parallel().toList());
+            refused(strategy, PARALLEL, () -> map.get().values().spliterator().trySplit());
         }
     }
 
@@ -360,10 +364,10 @@ public class ReplacementRefusalTest {
         for (List<Integer> elements : List.of(List.<Integer>of(), List.of(1), List.of(1, 2, 3))) {
             Supplier<List<Integer>> list = () -> new CopyOnWriteArrayList<>(elements);
             for (String strategy : List.of("trust", "random")) {
-                refused(strategy, name, () -> list.get().stream().parallel().forEach(x -> {}));
+                refused(strategy, PARALLEL, () -> list.get().stream().parallel().forEach(x -> {}));
                 refused(
                         strategy,
-                        name,
+                        PARALLEL,
                         () ->
                                 list.get().stream()
                                         .map(x -> x + 1)
@@ -386,7 +390,7 @@ public class ReplacementRefusalTest {
     @Test
     public void list() {
         refused("trust", LIST + "subList", () -> new CopyOnWriteArrayList<>(List.of(1)).subList(0, 1));
-        refused("trust", LIST + "parallelStream", () -> new CopyOnWriteArrayList<>().parallelStream());
+        refused("trust", LIST + "parallelStream()", () -> new CopyOnWriteArrayList<>().parallelStream());
         refused(
                 "trust",
                 LIST + "writeObject",

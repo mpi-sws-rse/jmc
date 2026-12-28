@@ -415,6 +415,7 @@ public class JmcVisitor {
                             withoutArrays,
                             hierarchy);
         }
+        inner = new JmcThreadNameVisitor(inner, hierarchy);
         // sees what the visitors before it have not replaced
         inner = new JmcUnmodelledVisitor(inner, hierarchy);
         JmcLambdaVisitor lambdas = new JmcLambdaVisitor(hierarchy);

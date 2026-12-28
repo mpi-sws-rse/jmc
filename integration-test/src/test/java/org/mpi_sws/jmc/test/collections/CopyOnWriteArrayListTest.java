@@ -61,6 +61,28 @@ public class CopyOnWriteArrayListTest {
         run(() -> list.size(), () -> list.add(1));
     }
 
+    /** The constructor reads the element of the array before or after the write. */
+    @JmcCheck
+    @JmcCheckConfiguration(numIterations = 1000)
+    @JmcTrustStrategy
+    @JmcExpectExecutions(2)
+    public void listOfAnArrayThatAnotherThreadWrites() throws InterruptedException {
+        Integer[] array = {0};
+        run(() -> new CopyOnWriteArrayList<>(array), () -> array[0] = 1);
+    }
+
+    /** The search must reach the execution in which the constructor reads the new element. */
+    @JmcCheck
+    @JmcCheckConfiguration(numIterations = 1000)
+    @JmcTrustStrategy
+    @JmcExpectAssertionFailure
+    public void listOfAnArrayCanHaveTheNewElement() throws InterruptedException {
+        Integer[] array = {0};
+        List<List<Integer>> made = new ArrayList<>();
+        run(() -> made.add(new CopyOnWriteArrayList<>(array)), () -> array[0] = 1);
+        Check.that(made.get(0).get(0) == 0);
+    }
+
     /** The search must reach the execution in which the reader misses the element. */
     @JmcCheck
     @JmcCheckConfiguration(numIterations = 1000)

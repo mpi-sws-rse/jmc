@@ -217,6 +217,25 @@ public class NamedThreadTest {
         return names;
     }
 
+    private static class MakesAThread {
+        static final Thread MADE = new Thread(() -> {});
+    }
+
+    /** The thread that a static initializer makes is not counted for the task that uses the class first. */
+    @JmcCheck
+    @JmcCheckConfiguration(numIterations = 200, strategy = "random", seed = 1)
+    public void createdInAStaticInitializer() throws InterruptedException {
+        String[] names = new String[2];
+        Function<Integer, Runnable> body =
+                i ->
+                        () -> {
+                            Check.that(MakesAThread.MADE != null);
+                            names[i] = new Thread(() -> {}).getName();
+                        };
+        inParallel(body.apply(0), body.apply(1));
+        Check.that(names[0].equals("Thread-2001") && names[1].equals("Thread-3001"));
+    }
+
     private static void pools() {
         Check.that(
                 namesIn(Executors.newFixedThreadPool(2), 2)
