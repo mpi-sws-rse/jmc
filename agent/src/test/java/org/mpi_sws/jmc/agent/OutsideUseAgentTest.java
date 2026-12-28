@@ -369,6 +369,47 @@ class OutsideUseAgentTest {
         run("counter", OFF, early, Collections.emptyList()).passed("FIRST");
     }
 
+    /**
+     * The agent does not scan its own libraries among the classes loaded before it. A reader in a
+     * package whose name only begins like theirs is no part of them.
+     */
+    @Test
+    void anEarlyReaderInAPackageNamedLikeALibraryOfTheAgentIsRefused() throws Exception {
+        Path classes = dir.resolve("classes");
+        for (String name :
+                new String[] {
+                    "org.apache.logging.log4jx.Reader", "org.objectweb.asmuser.Reader"
+                }) {
+            String internalName = name.replace('.', '/');
+            HandStatics.Builder reader =
+                    new HandStatics.Builder(internalName, Opcodes.V17, "java/lang/Object");
+            reader.staticMethod(
+                    "read",
+                    "()Ljava/lang/String;",
+                    mv -> {
+                        mv.visitFieldInsn(
+                                Opcodes.GETSTATIC,
+                                INSIDE.replace('.', '/') + "Names",
+                                "NAME",
+                                "Ljava/lang/String;");
+                        mv.visitInsn(Opcodes.ARETURN);
+                    });
+            Path file = classes.resolve(internalName + ".class");
+            Files.createDirectories(file.getParent());
+            Files.write(file, reader.bytes());
+
+            Run run =
+                    run(
+                            "counter",
+                            ON,
+                            loadedEarly(name),
+                            Collections.singletonList(classes.toString()));
+            run.loaded(name, true);
+            run.fact("FIRST", JmcOutsideUseRecordTest.use(name, INSIDE + "Names.NAME"));
+            run.fact("FIRST_STARTED", 1);
+        }
+    }
+
     /** A class inside the packages that is loaded before the agent has no instrumentation. */
     @Test
     void aClassInsideThatIsLoadedBeforeTheAgentIsRefused() throws Exception {

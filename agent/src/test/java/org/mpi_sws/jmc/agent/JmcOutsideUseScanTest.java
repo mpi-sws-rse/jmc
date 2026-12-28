@@ -602,6 +602,33 @@ class JmcOutsideUseScanTest {
         assertEquals("inside.Owner.value", find(reader().reads(OWNER, "value", INT), files));
     }
 
+    /** The dot after the name of the package counts, and so does the beginning of the name. */
+    @Test
+    void onlyTheExactPackagesOfTheLibrariesOfTheAgentAreItsLibraries() {
+        for (String name :
+                new String[] {
+                    "org.apache.logging.log4j.Logger",
+                    "org.apache.logging.log4j.core.X",
+                    "org.objectweb.asm.ClassReader",
+                    "org.objectweb.asm.tree.X"
+                }) {
+            assertTrue(JmcOutsideUseScan.isAgentLibrary(name), name);
+        }
+        for (String name :
+                new String[] {
+                    "org.apache.logging.log4jx.Reader",
+                    "org.apache.logging.log4j2.Reader",
+                    "org.apache.logging.Reader",
+                    "org.objectweb.asmuser.Reader",
+                    "org.objectweb.Reader",
+                    "com.example.org.objectweb.asm.Reader",
+                    "org.apache.logging.log4j",
+                    "org.objectweb.asm"
+                }) {
+            assertFalse(JmcOutsideUseScan.isAgentLibrary(name), name);
+        }
+    }
+
     @Test
     void classesOfTheJdkAndOfJmcAreLeftOut() {
         ClassLoader program = new Files();

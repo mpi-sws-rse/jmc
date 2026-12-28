@@ -24,8 +24,14 @@ class JmcOutsideUseRecordTest {
     /** The refusal for the use in most cases. */
     private static final String USE = use("outside.Reader", "inside.Owner.value");
 
-    /** The refusal for a class that uses a static field. */
-    private static String use(String reader, String field) {
+    /**
+     * The refusal for a class outside that uses a static field.
+     *
+     * @param reader the name of the class
+     * @param field the field, as the name of its class, a dot and its name
+     * @return the message
+     */
+    static String use(String reader, String field) {
         return "not supported: class "
                 + reader
                 + ", which is outside the instrumented packages, uses the static field "
