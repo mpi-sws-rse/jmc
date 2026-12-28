@@ -89,11 +89,13 @@ a pool's thread. The failure of a thread or task that came before is reported in
 
 - **Conditions**: `ReentrantLock.newCondition()` is refused ("not supported") under every strategy, and with it every
   wait at a condition, with or without a time limit.
-- **Pools under `trust` and the estimators built on it**: a task that finds no free worker ends the check as incomplete
-  ("a task has to wait for a worker of a thread pool"), because the order in which such tasks start is not explored.
-  This holds for pools with two or more workers, and for a scheduled pool also with one. Use a pool with as many workers
-  as tasks, or the strategy `random`. A pool with one worker made by `newFixedThreadPool` or `newSingleThreadExecutor`
-  is supported: its tasks run in the order of their submission.
+- **Pools under `trust`, `trust-estimation`, `wg-trust-estimation` and `testor`**: a task that finds no free worker ends
+  the check as incomplete ("a task has to wait for a worker of a thread pool"), because the order in which such tasks
+  start is not explored. This holds for pools with two or more workers, and for a scheduled pool also with one. Use a
+  pool with as many workers as tasks, or the strategy `random` or `pct`, which do not explore every execution. In a pool
+  with one worker made by `newFixedThreadPool` or `newSingleThreadExecutor` tasks can wait: they run in the order of
+  their submission. In every pool, `isTerminated()` after a shutdown needs an `awaitTermination()` by the same thread
+  before it, or else the check ends as incomplete.
 
 ## Threads that main does not join
 
