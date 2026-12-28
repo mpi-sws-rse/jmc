@@ -233,6 +233,12 @@ public final class JmcOutsideUseRecordScenarios {
             case "compare-outside":
                 compareOutside();
                 break;
+            case "compare-scanned":
+                compareScanned();
+                break;
+            case "compare-library":
+                compareLibrary();
+                break;
             case "look":
                 JmcRefusal.beforeTheRecordIsRead(
                         () -> JmcRefusal.classNotInstrumented("c.Broken"));
@@ -562,8 +568,32 @@ public final class JmcOutsideUseRecordScenarios {
         compare(reader);
         record("COMPARED");
         System.out.println("ASKED=" + asked[0]);
-        JmcOutsideUseScan.check(reader);
-        record("CHECKED");
+    }
+
+    /** Two classes that use nothing; the loader gives the class file of the first one only. */
+    private static void compareScanned() throws Exception {
+        JmcOutsideUseScan.start(INSIDE, true);
+        Program program =
+                new Program(null).with(SUB, type(SUB, OBJECT)).without(MID, type(MID, OBJECT));
+        for (String type : new String[] {SUB, MID}) {
+            JmcOutsideUseScan.check(program.load(type));
+            compare(program.load(type));
+            record(type.substring("outside/".length()).toUpperCase());
+        }
+    }
+
+    private static void compareLibrary() throws Exception {
+        JmcOutsideUseScan.start(INSIDE, true);
+        String library = "org/apache/logging/log4j/Unseen";
+        String similar = "org/apache/logging/log4jx/Unseen";
+        Program program =
+                new Program(null)
+                        .with(library, type(library, OBJECT))
+                        .with(similar, type(similar, OBJECT));
+        compare(program.load(library));
+        record("LIBRARY");
+        compare(program.load(similar));
+        record("SIMILAR");
     }
 
     private static void loaderError() throws Exception {

@@ -14,6 +14,7 @@ import java.io.ByteArrayInputStream;
 import java.io.InputStream;
 import java.lang.reflect.InvocationTargetException;
 import java.nio.file.Files;
+import java.util.HashMap;
 import java.util.Map;
 
 /**
@@ -80,11 +81,21 @@ public final class OutsideUseScenarios {
                 case "shown":
                     transformation(true);
                     break;
+                case "file-given":
+                    fileGiven();
+                    break;
                 case "loader-loads":
-                    loaderLoads(false);
+                    loaderLoads(OutsideUseAgentTest.NAMES, false);
                     break;
                 case "loader-loads-loaded":
-                    loaderLoads(true);
+                    loaderLoads(OutsideUseAgentTest.NAMES, true);
+                    break;
+                case "loader-loads-reader":
+                    loaderLoads("org.mpi_sws.jmcoutside.NameReader", false);
+                    break;
+                case "loader-loads-outside-loaded":
+                    Class.forName("org.mpi_sws.jmcoutside.CounterCaller");
+                    loaderLoads("org.mpi_sws.jmcoutside.CounterCaller", false);
                     break;
                 case "failed-load":
                     failedLoad(false);
@@ -271,15 +282,65 @@ public final class OutsideUseScenarios {
                 });
     }
 
-    /** Loads {@code Names} when it is asked for the class file of {@code Low}, and gives it. */
+    /** Defines classes from bytes and gives their class files, which a child does not. */
+    private static final class GivingLoader extends ClassLoader {
+        private final Map<String, byte[]> classes = new HashMap<>();
+
+        GivingLoader(ClassLoader parent, HandStatics.Builder defined) {
+            super(parent);
+            classes.put(defined.binary(), defined.bytes());
+        }
+
+        @Override
+        protected Class<?> findClass(String name) throws ClassNotFoundException {
+            byte[] file = classes.get(name);
+            if (file == null) {
+                throw new ClassNotFoundException(name);
+            }
+            return defineClass(name, file, 0, file.length);
+        }
+
+        @Override
+        public InputStream getResourceAsStream(String name) {
+            byte[] file =
+                    name.endsWith(".class")
+                            ? classes.get(
+                                    name.substring(0, name.length() - ".class".length())
+                                            .replace('/', '.'))
+                            : null;
+            return file == null
+                    ? super.getResourceAsStream(name)
+                    : new ByteArrayInputStream(file);
+        }
+    }
+
+    /**
+     * The transformation of {@link #transformation}, after {@code Names} is used. The loader of
+     * the transformed class has no class file of {@code Low}; the parent, which defines it, does.
+     */
+    private static void fileGiven() throws Exception {
+        HandStatics.Builder low =
+                new HandStatics.Builder(
+                        OutsideUseAgentTest.LOW.replace('.', '/'),
+                        Opcodes.V17,
+                        OutsideUseAgentTest.NAMES.replace('.', '/'));
+        ClassLoader above =
+                new GivingLoader(OutsideUseScenarios.class.getClassLoader(), low);
+        HandStatics.Builder merging = merging();
+        checkMerging(merging.binary(), new GivingLoader(above, merging), true);
+    }
+
+    /** Loads another class when it is asked for the class file of {@code Low}, and gives it. */
     private static final class LoadingLoader extends ClassLoader {
         private final HandStatics.Builder merging;
         private final byte[] mergingFile;
+        private final String loads;
 
-        LoadingLoader(HandStatics.Builder merging) {
+        LoadingLoader(HandStatics.Builder merging, String loads) {
             super(OutsideUseScenarios.class.getClassLoader());
             this.merging = merging;
             this.mergingFile = merging.bytes();
+            this.loads = loads;
         }
 
         @Override
@@ -297,7 +358,7 @@ public final class OutsideUseScenarios {
                 return super.getResourceAsStream(name);
             }
             try {
-                Class.forName("org.mpi_sws.jmcagentfixtures.outside.Names", false, getParent());
+                Class.forName(loads, false, getParent());
             } catch (ClassNotFoundException e) {
                 throw new IllegalStateException(e);
             }
@@ -308,12 +369,15 @@ public final class OutsideUseScenarios {
     }
 
     /**
-     * A loader of the program loads {@code Names} inside its own search for a class file, which
-     * the agent asks for during a transformation.
+     * A loader of the program loads a class inside its own search for a class file, which the
+     * agent asks for during a transformation.
+     *
+     * @param loads the name of the class
+     * @param before whether the program uses {@code Names} before that
      */
-    private static void loaderLoads(boolean before) throws Exception {
+    private static void loaderLoads(String loads, boolean before) throws Exception {
         HandStatics.Builder merging = merging();
-        checkMerging(merging.binary(), new LoadingLoader(merging), before);
+        checkMerging(merging.binary(), new LoadingLoader(merging, loads), before);
     }
 
     /**

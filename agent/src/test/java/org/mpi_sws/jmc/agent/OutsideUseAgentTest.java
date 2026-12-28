@@ -48,6 +48,9 @@ class OutsideUseAgentTest {
 
     private static final String INSIDE = "org.mpi_sws.jmcagentfixtures.outside.";
 
+    /** A class inside the packages. */
+    static final String NAMES = INSIDE + "Names";
+
     private static final String OUTSIDE = "org.mpi_sws.jmcoutside.";
 
     private static final String ON = ",jmcManagedStatics=on";
@@ -336,10 +339,25 @@ class OutsideUseAgentTest {
         run.fact("FIRST_STARTED", 1);
     }
 
-    /** The same transformation, but the program has used {@code Names} before. */
+    /**
+     * The same transformation, but the program has used {@code Names} before. No loader gives the
+     * class file of the outside class, so a use in it cannot be excluded.
+     */
     @Test
-    void aClassInsideThatIsLoadedBeforeTheTransformationIsSupported() throws Exception {
+    void aClassOutsideThatATransformationLoadsWithoutAClassFileIsRefused() throws Exception {
         Run run = run("shown", ON);
+        run.loaded(LOW, true);
+        run.fact("FIRST", JmcOutsideUseRecordTest.unreadable(LOW));
+        run.fact("FIRST_STARTED", 1);
+    }
+
+    /**
+     * The same again, but the loader that defines the outside class gives its class file. The
+     * loader of the transformed class still has none, so the agent loads the class.
+     */
+    @Test
+    void aClassOutsideThatATransformationLoadsWithAClassFileIsSupported() throws Exception {
+        Run run = run("file-given", ON);
         run.loaded(LOW, true);
         run.passed("FIRST");
     }
@@ -361,6 +379,24 @@ class OutsideUseAgentTest {
     @Test
     void aClassInsideThatIsLoadedBeforeTheLoaderAsksForItIsSupported() throws Exception {
         run("loader-loads-loaded", ON).passed("FIRST");
+    }
+
+    /** The loader loads the outside class {@code NameReader}, which the agent never sees. */
+    @Test
+    void aReaderThatALoaderLoadsDuringATransformationIsRefused() throws Exception {
+        String reader = OUTSIDE + "NameReader";
+        Run run = run("loader-loads-reader", ON);
+        run.loaded(reader, true);
+        run.fact("FIRST", JmcOutsideUseRecordTest.unreadable(reader));
+        run.fact("FIRST_STARTED", 1);
+    }
+
+    /** The loader asks for an outside class without a use, which was loaded before. */
+    @Test
+    void aClassOutsideThatIsLoadedBeforeTheLoaderAsksForItIsSupported() throws Exception {
+        Run run = run("loader-loads-outside-loaded", ON);
+        run.loaded(OUTSIDE + "CounterCaller", true);
+        run.passed("FIRST");
     }
 
     /**

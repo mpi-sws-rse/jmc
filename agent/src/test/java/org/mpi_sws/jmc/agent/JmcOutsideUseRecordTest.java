@@ -247,11 +247,26 @@ class JmcOutsideUseRecordTest {
 
     /**
      * The comparison runs at the end of an execution and calls no loader of the program, so it
-     * does not scan a class outside. The agent scans one that it loads itself.
+     * does not scan a class outside that was never shown: a use in it cannot be excluded.
      */
     @Test
-    void aLoadedClassOutsideIsNotScannedByTheComparison() throws Exception {
-        run("compare-outside", "COMPARED", null, "ASKED", "0", "CHECKED", USE);
+    void aLoadedClassOutsideThatWasNeverShownIsReportedWithoutAScan() throws Exception {
+        run("compare-outside", "COMPARED", unreadable("outside.Reader"), "ASKED", "0");
+    }
+
+    /** The agent has scanned a class that it loaded itself, if the loader gave the class file. */
+    @Test
+    void aLoadedClassOutsideThatWasScannedIsNotReported() throws Exception {
+        run("compare-scanned", "SUB", null, "MID", unreadable("outside.Mid"));
+    }
+
+    /** The agent loads classes of its own libraries while it transforms a class. */
+    @Test
+    void aLoadedClassOfALibraryOfTheAgentIsNotReported() throws Exception {
+        run(
+                "compare-library",
+                "LIBRARY", null,
+                "SIMILAR", unreadable("org.apache.logging.log4jx.Unseen"));
     }
 
     /** A check asks for the record at the end of each execution, and the agent looks then. */
