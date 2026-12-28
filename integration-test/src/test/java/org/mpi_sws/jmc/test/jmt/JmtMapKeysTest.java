@@ -90,11 +90,22 @@ public class JmtMapKeysTest {
     @Test
     public void mapOfAnEarlierCheckUnderJmt() throws Exception {
         executions("random", JmtMapKeysProgram::mapOfAnInitializer);
+        assertEquals(2, executions(JmtMapKeysProgram::twoExecutions));
+        rightOrRefused("jmt", JmtMapKeysProgram::mapOfAnInitializer);
+    }
+
+    /** The other direction: the map of the second check has no content for another strategy. */
+    @Test
+    public void mapOfAnEarlierCheckUnderRandom() throws Exception {
+        executions("random", JmtMapKeysProgram::mapOfAnInitializer);
+        assertEquals(2, executions(JmtMapKeysProgram::twoExecutions));
+        rightOrRefused("random", JmtMapKeysProgram::mapOfAnInitializer);
+    }
+
+    private static void rightOrRefused(String strategy, Program program) throws Exception {
         try {
-            executions(JmtMapKeysProgram::twoExecutions);
-            executions(JmtMapKeysProgram::mapOfAnInitializer);
+            executions(strategy, program);
         } catch (JmcCheckerException e) {
-            System.out.println("PROBE " + e.getMessage());
             assertTrue(e.getMessage().contains("not supported"), e.getMessage());
         }
     }
@@ -102,7 +113,11 @@ public class JmtMapKeysTest {
     @Test
     @Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
     public void loopOfLookups() {
-        assertThrows(JmcCheckerException.class, () -> executions(JmtMapKeysProgram::loopOfLookups));
+        JmcCheckerException thrown =
+                assertThrows(
+                        JmcCheckerException.class,
+                        () -> executions(JmtMapKeysProgram::loopOfLookups));
+        assertTrue(thrown.getMessage().contains("more than 100000 events"), thrown.getMessage());
     }
 
     /** The two threads put in one order or the other. */
