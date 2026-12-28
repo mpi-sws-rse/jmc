@@ -115,7 +115,9 @@ libraries that are not instrumented have threads of their own, and these can run
 - A parallel stream that a library starts, or that the program starts by reflection, is refused when a function of the
   program reaches an event in it, also if the calling thread does all the work itself. The same holds for all work that is
   divided by `java.util.concurrent.ForkJoinTask`. A stream that is too small to be divided can be refused too, if
-  something else in the JVM has used the common pool before.
+  something else in the JVM has used the common pool before. The refusal is an exception in a function of the program,
+  and some methods of Java do not return after one: `Arrays.parallelSort` of a library, with a comparator of the
+  program, can wait for ever, without JMC too. The log names the refusal when it happens.
 - **Not always seen:** a library that gives work to threads of its own only sometimes. If the calling thread happens to do
   all the work, the check can say "completed" although it has not explored the other orders.
 - **Not seen:** a thread that gets there only after the last execution has ended, and one that does nothing that is an

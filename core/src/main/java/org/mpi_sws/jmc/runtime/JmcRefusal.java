@@ -1,5 +1,7 @@
 package org.mpi_sws.jmc.runtime;
 
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 import org.mpi_sws.jmc.checker.JmcModelChecker;
 import org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException;
 
@@ -46,6 +48,8 @@ import java.util.concurrent.locks.ReentrantLock;
  * initialiser is refused stays unusable in this JVM, also for a later check.
  */
 public final class JmcRefusal {
+
+    private static final Logger LOGGER = LogManager.getLogger(JmcRefusal.class);
 
     /**
      * A refusal. It has no exception that the program can reach and change.
@@ -157,20 +161,34 @@ public final class JmcRefusal {
                             + " \""
                             + caller.getName()
                             + "\")";
-            current.refused.compareAndSet(null, new Refusal(message, null, null));
+            if (current.refused.compareAndSet(null, new Refusal(message, null, null))) {
+                sayNow(message);
+            }
             throw new JmcUnsupportedFeatureException(message);
         }
     }
 
+    /**
+     * Logs a refusal when it happens. The exception can leave the program waiting for ever, and then the
+     * check does not end with it: the JDK's {@code Arrays.parallelSort}, for example, does not return if
+     * the comparator throws on a thread of the pool.
+     */
+    private static void sayNow(String message) {
+        LOGGER.error("{}. If the check does not end, the program waits for the thread that got this refusal.", message);
+    }
+
     private static final StackWalker STACK = StackWalker.getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE);
 
-    /**
-     * Whether the common pool can be without threads for good, because its parallelism is 0: by its
-     * property, or by default on one processor. {@code getCommonPoolParallelism} says 1 then.
-     */
-    private static final boolean MAY_HAVE_NO_THREADS =
-            Integer.getInteger("java.util.concurrent.ForkJoinPool.common.parallelism", 1) <= 0
-                    || Runtime.getRuntime().availableProcessors() == 1;
+    /** Read at the first event, not before: the program can set the property until it uses the pool. */
+    private static final class CommonPool {
+        /**
+         * Whether the common pool can be without threads for good, because its parallelism is 0: by its
+         * property, or by default on one processor. {@code getCommonPoolParallelism} says 1 then.
+         */
+        static final boolean MAY_HAVE_NO_THREADS =
+                Integer.getInteger("java.util.concurrent.ForkJoinPool.common.parallelism", 1) <= 0
+                        || Runtime.getRuntime().availableProcessors() == 1;
+    }
 
     /**
      * Refuses an event of a task that runs a part of a parallel stream, or of other work divided by {@link
@@ -190,7 +208,7 @@ public final class JmcRefusal {
     static void refuseDividedWork() {
         Run current = run;
         if (current == null
-                || !MAY_HAVE_NO_THREADS
+                || !CommonPool.MAY_HAVE_NO_THREADS
                         && ForkJoinPool.commonPool().getPoolSize() == 0
                         && !(Thread.currentThread() instanceof ForkJoinWorkerThread)) {
             return;
@@ -203,7 +221,11 @@ public final class JmcRefusal {
                                         .takeWhile(type -> type != JmcModelChecker.class)
                                         .anyMatch(type -> type == ForkJoinTask.class));
         if (divided) {
-            refuse("code of the program in a parallel stream or another ForkJoinTask");
+            String what = "code of the program in a parallel stream or another ForkJoinTask";
+            if (current.refused.get() == null) {
+                sayNow("not supported: " + what);
+            }
+            refuse(what);
         }
     }
 
