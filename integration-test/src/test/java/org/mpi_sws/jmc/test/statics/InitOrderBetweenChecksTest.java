@@ -39,6 +39,11 @@ import org.mpi_sws.jmc.runtime.JmcClassMetadata;
  * uses such classes ends as not supported. What a program finds in that execution is no answer of
  * the check. The programs of these tests are in {@link InitOrderPrograms}.
  *
+ * <p>The execution in which the JVM initialises a class runs the initialiser at the first use,
+ * later ones at their start. The strategy {@code trust} can compare the two and end the check
+ * because the execution was not repeated, also for a correct program. The tests allow this only in
+ * the check that uses the classes first, and only where the two orders of the steps differ.
+ *
  * <p>The tests are skipped if the agent of the JVM manages static initialisation: each class is
  * then initialised at its first use in an execution, and the initialisers are not run again at the
  * start of it.
@@ -46,6 +51,11 @@ import org.mpi_sws.jmc.runtime.JmcClassMetadata;
 @JmcIgnoreInstrumentation
 @Timeout(value = 25, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
 public class InitOrderBetweenChecksTest {
+
+    /** How the message starts if {@code trust} finds that an execution was not repeated. */
+    private static final String NOT_REPEATED =
+            "This is no result about the program: it did not repeat an execution that trust ran"
+                    + " again.";
 
     @BeforeEach
     void onlyWithoutManagedStatics() {
@@ -212,6 +222,36 @@ public class InitOrderBetweenChecksTest {
         }
     }
 
+    /**
+     * As {@link #assertTwoRacyChecksInitial}, for classes that the first check initialises and
+     * whose initialisers take their steps in another order when they are run again. Under {@code
+     * trust} the first check can end because of that; the second one has to find the initial state.
+     */
+    private static void assertInitialOnceRepeated(
+            String strategy, String initial, Supplier<String> program)
+            throws JmcCheckerException {
+        String where = strategy + ", check 1";
+        int[] started = new int[1];
+        List<String> seen = new ArrayList<>();
+        try {
+            check(
+                    strategy,
+                    5,
+                    () -> {
+                        started[0]++;
+                        seen.add(program.get());
+                    });
+            assertTrue(seen.size() > 1, where + ": executions " + seen.size());
+            assertAllInitial(initial, seen, where);
+        } catch (JmcCheckerException failure) {
+            if (!isNotRepeated(strategy, failure)) {
+                throw failure;
+            }
+            assertEndedInSecond(initial, started[0], seen, where);
+        }
+        assertRacyCheckInitial(strategy, initial, program, strategy + ", check 2");
+    }
+
     /** Three classes, each initialised by the initialiser of the one before it. */
     @ParameterizedTest
     @ValueSource(strings = {"random", "pct", "trust"})
@@ -280,6 +320,54 @@ public class InitOrderBetweenChecksTest {
                 && failure.getMessage().startsWith("not supported: ");
     }
 
+    /** Whether {@code trust} ended the check because an execution was not repeated. */
+    private static boolean isNotRepeated(String strategy, JmcCheckerException failure) {
+        return "trust".equals(strategy)
+                && failure.getCause() instanceof JmcUnsupportedFeatureException
+                && failure.getMessage().startsWith(NOT_REPEATED);
+    }
+
+    /**
+     * Asserts that the first execution found the initial state and that the second one was the
+     * last. That one can end while the initialisers are run again, before the program starts.
+     */
+    private static void assertEndedInSecond(
+            String initial, int started, List<String> seen, String where) {
+        assertTrue(started == 1 || started == 2, where + ": started " + started);
+        assertFalse(seen.isEmpty(), where + ": the first execution did not end");
+        assertEquals(initial, seen.get(0), where + ": first execution");
+    }
+
+    /**
+     * Runs a check that has to end with an exception, and returns it. The program fails if it finds
+     * another state than the initial one.
+     *
+     * @param started its first element counts the executions in which the program started
+     * @param seen gets what the program found in each execution
+     */
+    private static JmcCheckerException failureOf(
+            String strategy,
+            String initial,
+            Supplier<String> program,
+            int[] started,
+            List<String> seen) {
+        return assertThrows(
+                JmcCheckerException.class,
+                () ->
+                        check(
+                                strategy,
+                                5,
+                                () -> {
+                                    started[0]++;
+                                    String found = program.get();
+                                    seen.add(found);
+                                    if (!initial.equals(found)) {
+                                        throw new AssertionError("found " + found);
+                                    }
+                                }),
+                () -> strategy + ": not refused, found " + seen);
+    }
+
     /**
      * Asserts that a check is refused in the given execution, counted from 1, that the executions
      * before it found the initial state, and that the refusal names two classes. The program fails
@@ -294,24 +382,22 @@ public class InitOrderBetweenChecksTest {
             String outer) {
         int[] started = new int[1];
         List<String> seen = new ArrayList<>();
-        JmcCheckerException failure =
-                assertThrows(
-                        JmcCheckerException.class,
-                        () ->
-                                check(
-                                        strategy,
-                                        5,
-                                        () -> {
-                                            started[0]++;
-                                            String found = program.get();
-                                            seen.add(found);
-                                            if (!initial.equals(found)) {
-                                                throw new AssertionError("found " + found);
-                                            }
-                                        }),
-                        () -> strategy + ": not refused, found " + seen);
+        JmcCheckerException failure = failureOf(strategy, initial, program, started, seen);
+        assertRefusal(execution, strategy, initial, failure, started[0], seen, nested, outer);
+    }
+
+    /** Asserts what {@link #assertRefusedIn} says of a check that has ended with the failure. */
+    private static void assertRefusal(
+            int execution,
+            String strategy,
+            String initial,
+            JmcCheckerException failure,
+            int started,
+            List<String> seen,
+            String nested,
+            String outer) {
         assertTrue(isRefusal(failure), strategy + ": ended with " + failure);
-        assertEquals(execution, started[0], strategy + ": executions, found " + seen);
+        assertEquals(execution, started, strategy + ": executions, found " + seen);
         assertEquals(
                 Collections.nCopies(execution - 1, initial),
                 seen.subList(0, execution - 1),
@@ -331,7 +417,8 @@ public class InitOrderBetweenChecksTest {
      * Two checks of a program whose classes the JVM initialises in the first execution. The values
      * of that execution are the ones of the JVM. The second execution is the first one that runs
      * the initialisers again, so the first check is refused there, and the second check in its
-     * first execution.
+     * first execution. Under {@code trust} the second execution of the first check can end before
+     * that, because its steps are not those of the first one.
      */
     private static void assertRefusedOnceRunAgain(
             String strategy,
@@ -339,7 +426,14 @@ public class InitOrderBetweenChecksTest {
             Supplier<String> program,
             String nested,
             String outer) {
-        assertRefusedIn(2, strategy, initial, program, nested, outer);
+        int[] started = new int[1];
+        List<String> seen = new ArrayList<>();
+        JmcCheckerException failure = failureOf(strategy, initial, program, started, seen);
+        if (isNotRepeated(strategy, failure)) {
+            assertEndedInSecond(initial, started[0], seen, strategy + ", check 1");
+        } else {
+            assertRefusal(2, strategy, initial, failure, started[0], seen, nested, outer);
+        }
         assertRefusedIn(1, strategy, initial, program, nested, outer);
     }
 
@@ -349,6 +443,17 @@ public class InitOrderBetweenChecksTest {
      */
     private static void assertInitialOrRefused(
             String strategy, String initial, Supplier<String> program) {
+        assertInitialOrRefused(strategy, initial, program, false);
+    }
+
+    /**
+     * As {@link #assertInitialOrRefused(String, String, Supplier)}.
+     *
+     * @param otherOrder whether the initialisers take their steps in another order when they are
+     *     run again, so that {@code trust} can end the first check because of that
+     */
+    private static void assertInitialOrRefused(
+            String strategy, String initial, Supplier<String> program, boolean otherOrder) {
         for (int i = 1; i <= 2; i++) {
             String where = strategy + ", check " + i;
             int[] started = new int[1];
@@ -363,6 +468,10 @@ public class InitOrderBetweenChecksTest {
                             seen.add(program.get());
                         });
             } catch (JmcCheckerException failure) {
+                if (otherOrder && i == 1 && isNotRepeated(strategy, failure)) {
+                    assertEndedInSecond(initial, started[0], seen, where);
+                    continue;
+                }
                 assertTrue(isRefusal(failure), where + ": ended with " + failure);
                 refused = true;
             }
@@ -485,13 +594,14 @@ public class InitOrderBetweenChecksTest {
 
     /**
      * The nested initialiser calls a method of the outer class that reads no static field, and
-     * creates an object of the outer class. The order of the two initialisers then does not matter.
+     * creates an object of the outer class. The order of the two initialisers then does not matter
+     * for the values. It does for {@code trust}, which can end the first check for it.
      */
     @ParameterizedTest
     @ValueSource(strings = {"random", "pct", "trust"})
     void nestedUsesNoFieldOfOuter(String strategy) throws JmcCheckerException {
         InitOrderPrograms programs = InitOrderPrograms.of(strategy);
-        assertTwoRacyChecksInitial(strategy, "10 11", programs::nestedUsesNoField);
+        assertInitialOnceRepeated(strategy, "10 11", programs::nestedUsesNoField);
     }
 
     /**
@@ -724,24 +834,26 @@ public class InitOrderBetweenChecksTest {
 
     /**
      * Both initialisers only read an int and a String of a third class, which only the initialiser
-     * of that class assigns. The order of the two does not matter, and no check is refused.
+     * of that class assigns. The order of the two does not matter for the values, and no check is
+     * refused for it; {@code trust} can end the first check because its steps are not repeated.
      */
     @ParameterizedTest
     @ValueSource(strings = {"random", "pct", "trust"})
     void bothOnlyReadValues(String strategy) throws JmcCheckerException {
         InitOrderPrograms programs = InitOrderPrograms.of(strategy);
-        assertTwoRacyChecksInitial(strategy, "5 6", programs::bothReadValues);
+        assertInitialOnceRepeated(strategy, "5 6", programs::bothReadValues);
     }
 
     /**
      * Both initialisers only read a constant of an enum. The order of the two does not matter:
-     * Java's values are right in every execution, and a refusal is more than is needed.
+     * Java's values are right in every execution, and a refusal is more than is needed. {@code
+     * trust} can also end the first check because its steps are not repeated.
      */
     @ParameterizedTest
     @ValueSource(strings = {"random", "pct", "trust"})
     void bothOnlyReadEnumConstant(String strategy) {
         InitOrderPrograms programs = InitOrderPrograms.of(strategy);
-        assertInitialOrRefused(strategy, "10 11", programs::bothReadEnumConstant);
+        assertInitialOrRefused(strategy, "10 11", programs::bothReadEnumConstant, true);
     }
 
     /**
@@ -792,14 +904,23 @@ public class InitOrderBetweenChecksTest {
     /**
      * Two classes whose initialisers read each other. The one used first makes the JVM initialise
      * the other one, which reads the default value 0 of the first and gives 1; the first gives 11.
-     * Run again, the other one reads what the last execution left.
+     * Run again, the other one reads what the last execution left. The steps have the same order
+     * then: the first class takes none before the other one has finished. So {@code trust} repeats
+     * the execution, and the first check has to be refused for the initialisers.
      */
     @ParameterizedTest
     @ValueSource(strings = {"random", "pct", "trust"})
     void cycleOfInitialisers(String strategy) {
         InitOrderPrograms programs = InitOrderPrograms.of(strategy);
-        assertRefusedOnceRunAgain(
-                strategy, "11 1", programs::mutualPair, "MutualOther", "MutualStart");
+        for (int execution : new int[] {2, 1}) {
+            assertRefusedIn(
+                    execution,
+                    strategy,
+                    "11 1",
+                    programs::mutualPair,
+                    "MutualOther",
+                    "MutualStart");
+        }
     }
 
     /**
