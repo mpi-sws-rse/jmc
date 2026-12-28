@@ -37,7 +37,9 @@ public class PremainInstrumentor implements ClassFileTransformer {
     private static final String SCALA_OFF =
             ". The library is off by default: JMC runs static initialisers again in another order"
                     + " than Java, so with the library instrumented a correct program can fail and"
-                    + " trust can hang. A package of the program inside scala is instrumented only if"
+                    + " trust can hang. With the library off, JMC does not see races inside the"
+                    + " collections of the Scala library, so a check can pass although the program"
+                    + " has one. A package of the program inside scala is instrumented only if"
                     + " instrumentingPackages has a longer prefix for it, such as"
                     + " scala.concurrent.mytest. To instrument the library, excludedPackages must"
                     + " not name it; use the option scalaLibrary=true";
