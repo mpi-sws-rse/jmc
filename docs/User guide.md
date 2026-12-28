@@ -103,9 +103,10 @@ that, a failure included, is not seen: let main join its threads.
 
 ## Random numbers
 
-A `JmcRandom` gets its numbers from the strategy under `random`, `pct`, `fair-pct` and the estimators built on `random`.
-The strategies `trust`, `must`, `jmt` and `mp-state` do not give any, and the check ends with "not supported". Under
-`must`, use `Nondet`: every choice is explored.
+A `JmcRandom` gets its numbers from the strategy under `random`, `pct`, `fair-pct`, `mp-random` and the estimators built
+on `random`. They try some values, not all. A seed given to `JmcRandom` is ignored. The strategies `trust`, `must`, `jmt`
+and `mp-state`, and those built on them, do not give any numbers: the check ends with an error that names the event
+`REACTIVE_EVENT_RANDOM_VALUE`. Under `must`, use `Nondet`: every choice is explored.
 
 **Not noticed:** random numbers of Java itself, such as `java.util.Random`, `Math.random()` and `ThreadLocalRandom`. No
 strategy chooses or records them. A check tries the values that happen to come, and it can say "completed" although
