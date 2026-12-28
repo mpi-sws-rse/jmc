@@ -51,6 +51,7 @@ public class TrustReplayTest {
         "message, FIFO", "message, LIFO",
         "locks, FIFO", "locks, LIFO",
         "monitors, FIFO", "monitors, LIFO",
+        "notification before, FIFO", "notification before, LIFO",
         "unjoined threads, LIFO",
         "unfinished thread, FIFO", "unfinished thread, LIFO",
         "main holds a lock, FIFO", "main holds a lock, LIFO",
