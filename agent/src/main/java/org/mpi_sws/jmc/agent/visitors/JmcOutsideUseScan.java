@@ -1,13 +1,15 @@
 package org.mpi_sws.jmc.agent.visitors;
 
-import java.io.IOException;
 import java.io.InputStream;
 import java.lang.ref.WeakReference;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Predicate;
 import org.mpi_sws.jmc.runtime.JmcRefusal;
 import org.objectweb.asm.AnnotationVisitor;
@@ -31,10 +33,14 @@ import org.objectweb.asm.Opcodes;
  * whose initializer the agent moves. It does not count if the declaring class is an interface, an
  * enum, a class with a finalizer or a class marked to be ignored (the JVM initializes these), or
  * if the field is final with a constant value. A class file inside the packages that cannot be
- * read counts; one outside them does not: if that class is ever loaded, it is scanned itself.
+ * read counts. One outside them does not, since such a class is often absent on purpose; the
+ * lookup is kept and finished when the agent is shown that class.
  *
  * <p>Not seen: an access by reflection, by a method or variable handle that is looked up at run
- * time, or by native code.
+ * time, or by native code; a use in a hidden class, or in a class of JMC other than its tests
+ * and example programs; a use in a class that the JVM loads without showing it to the agent
+ * (while another class is transformed, or before the agent starts) if its loader does not give
+ * its class file.
  */
 public final class JmcOutsideUseScan {
 
@@ -82,6 +88,25 @@ public final class JmcOutsideUseScan {
     /** The class files read so far, by loader and internal name. */
     private static final Map<LoaderKey, Map<String, Info>> KNOWN = new ConcurrentHashMap<>();
 
+    /**
+     * A lookup that stopped at a class outside the packages whose class file could not be read.
+     *
+     * @param loader the loader of the class that names the field
+     * @param reader the name of that class, with dots
+     * @param owner the class named at the access, with slashes
+     * @param field name, a colon and descriptor of the field
+     * @param inScope whether a class, named with dots, is inside the packages
+     */
+    private record Waiting(
+            WeakReference<ClassLoader> loader,
+            String reader,
+            String owner,
+            String field,
+            Predicate<String> inScope) {}
+
+    /** The lookups to finish when the agent is shown a class, by its internal name. */
+    private static final Map<String, List<Waiting>> WAITING = new ConcurrentHashMap<>();
+
     /** Whether a class is inside the packages, once the agent has started with the option. */
     private static volatile Predicate<String> scope;
 
@@ -104,10 +129,9 @@ public final class JmcOutsideUseScan {
     }
 
     /**
-     * Scans a class that the JVM has loaded without showing it to the agent, with the classes and
-     * interfaces above it, and reports a use that counts. A class inside the packages is reported
-     * as not instrumented. A class whose loader does not give its class file is not scanned. Does
-     * nothing before {@link #start}.
+     * Scans a class that the JVM has loaded while another class was transformed, with the
+     * classes and interfaces above it, and reports a use that counts. A class whose loader does
+     * not give its class file is not scanned. Does nothing before {@link #start}.
      *
      * @param loaded the class
      */
@@ -115,7 +139,7 @@ public final class JmcOutsideUseScan {
         if (scope == null) {
             return;
         }
-        checkOne(loaded);
+        checkOne(loaded, false);
         if (loaded.getSuperclass() != null) {
             check(loaded.getSuperclass());
         }
@@ -124,7 +148,18 @@ public final class JmcOutsideUseScan {
         }
     }
 
-    private static void checkOne(Class<?> loaded) {
+    /**
+     * Scans a class that the JVM loaded before the agent started, and reports a use that counts.
+     * A class inside the packages is reported as not instrumented, if the packages were named.
+     * A class whose loader does not give its class file is not scanned.
+     *
+     * @param loaded the class
+     */
+    public static void checkLoadedBefore(Class<?> loaded) {
+        checkOne(loaded, reportsInside);
+    }
+
+    private static void checkOne(Class<?> loaded, boolean reportInside) {
         Predicate<String> inScope = scope;
         ClassLoader loader = loaded.getClassLoader();
         String name = loaded.getName();
@@ -136,7 +171,7 @@ public final class JmcOutsideUseScan {
             return;
         }
         if (inScope.test(name)) {
-            if (reportsInside) {
+            if (reportInside) {
                 JmcRefusal.classNotInstrumented(name);
             }
             return;
@@ -147,7 +182,8 @@ public final class JmcOutsideUseScan {
                 return;
             }
             classFile = in.readAllBytes();
-        } catch (IOException | RuntimeException e) {
+        } catch (Throwable e) {
+            // The loader is code of the program; whatever it throws, there is no class file.
             return;
         }
         check(classFile, loader, name, inScope);
@@ -169,7 +205,8 @@ public final class JmcOutsideUseScan {
         }
         String field;
         try {
-            field = find(classFile, loader, inScope);
+            finishWaiting(classFile, name.replace('.', '/'));
+            field = find(classFile, loader, inScope, name);
         } catch (RuntimeException e) {
             // For example a class file of a version that cannot be read here.
             JmcRefusal.outsideClassUsesStatic(name, null);
@@ -181,8 +218,8 @@ public final class JmcOutsideUseScan {
     }
 
     /**
-     * Whether a class is never scanned: a class of the JDK, or one of JMC itself other than its
-     * tests and example programs. Such a class cannot name a class of the program.
+     * Whether a class is never scanned: a class of the JDK, which cannot name a class of the
+     * program, or one of JMC itself other than its tests and example programs.
      *
      * @param loader the loader that defines the class
      * @param name the name of the class, with dots
@@ -206,6 +243,45 @@ public final class JmcOutsideUseScan {
      * @return the field, as the name of its class with dots, a dot and its name, or {@code null}
      */
     public static String find(byte[] classFile, ClassLoader loader, Predicate<String> inScope) {
+        return find(classFile, loader, inScope, null);
+    }
+
+    /**
+     * The lookups that stopped at this class, which the agent is shown only here, are finished
+     * with its class file; a use that counts is reported for the class that names the field.
+     */
+    private static void finishWaiting(byte[] classFile, String type) {
+        List<Waiting> waiting = WAITING.remove(type);
+        if (waiting == null) {
+            return;
+        }
+        Info info = new Info();
+        new ClassReader(classFile)
+                .accept(collector(info), ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG);
+        info.readable = true;
+        for (Waiting lookup : waiting) {
+            ClassLoader loader = lookup.loader().get();
+            if (loader == null) {
+                continue;
+            }
+            known(loader).put(type, info);
+            List<String> missing = new ArrayList<>();
+            String declaring =
+                    lookUp(lookup.owner(), lookup.field(), loader, lookup.inScope(), 0, missing);
+            if (declaring != null && !declaring.isEmpty()) {
+                String name = lookup.field().substring(0, lookup.field().indexOf(':'));
+                JmcRefusal.outsideClassUsesStatic(
+                        lookup.reader(), declaring.replace('/', '.') + '.' + name);
+            } else if (declaring == null) {
+                for (String absent : missing) {
+                    WAITING.computeIfAbsent(absent, t -> new CopyOnWriteArrayList<>()).add(lookup);
+                }
+            }
+        }
+    }
+
+    private static String find(
+            byte[] classFile, ClassLoader loader, Predicate<String> inScope, String readerName) {
         ClassReader reader = new ClassReader(classFile);
         char[] buffer = new char[reader.getMaxStringLength()];
         Set<String> seen = new HashSet<>();
@@ -221,9 +297,18 @@ public final class JmcOutsideUseScan {
             if (owner.startsWith("[") || !seen.add(owner + '.' + name + ':' + descriptor)) {
                 continue;
             }
-            String declaring = lookUp(owner, name + ':' + descriptor, loader, inScope, 0);
+            List<String> missing = new ArrayList<>();
+            String field = name + ':' + descriptor;
+            String declaring = lookUp(owner, field, loader, inScope, 0, missing);
             if (declaring != null && !declaring.isEmpty()) {
                 return declaring.replace('/', '.') + '.' + name;
+            }
+            if (declaring == null && readerName != null) {
+                Waiting lookup =
+                        new Waiting(new WeakReference<>(loader), readerName, owner, field, inScope);
+                for (String absent : missing) {
+                    WAITING.computeIfAbsent(absent, t -> new CopyOnWriteArrayList<>()).add(lookup);
+                }
             }
         }
         return null;
@@ -233,22 +318,33 @@ public final class JmcOutsideUseScan {
      * The lookup of a field as the JVM does it: the class, then its interfaces, then its
      * superclass.
      *
+     * @param missing receives the classes outside the packages at which the lookup stopped
+     *     because their class files could not be read
      * @return the class whose field counts, with slashes; the empty text if the field was found
      *     and does not count; {@code null} if it was not found
      */
     private static String lookUp(
-            String type, String field, ClassLoader loader, Predicate<String> inScope, int depth) {
+            String type,
+            String field,
+            ClassLoader loader,
+            Predicate<String> inScope,
+            int depth,
+            List<String> missing) {
         if (type == null || isPlatformName(type)) {
             return null;
         }
         if (depth > 255) {
-            // No class file that the JVM accepts is this deep; nothing is excluded then.
+            // The lookup stops here; nothing is excluded, so the use counts.
             return type;
         }
         boolean inside = inScope.test(type.replace('/', '.'));
         Info info = info(type, loader);
         if (!info.readable) {
-            return inside ? type : null;
+            if (inside) {
+                return type;
+            }
+            missing.add(type);
+            return null;
         }
         Boolean counts = info.statics.get(field);
         if (counts != null) {
@@ -258,12 +354,12 @@ public final class JmcOutsideUseScan {
             return "";
         }
         for (String implemented : info.interfaces) {
-            String found = lookUp(implemented, field, loader, inScope, depth + 1);
+            String found = lookUp(implemented, field, loader, inScope, depth + 1, missing);
             if (found != null) {
                 return found;
             }
         }
-        return lookUp(info.superName, field, loader, inScope, depth + 1);
+        return lookUp(info.superName, field, loader, inScope, depth + 1, missing);
     }
 
     private static boolean isPlatformName(String type) {
@@ -274,10 +370,13 @@ public final class JmcOutsideUseScan {
                 || type.startsWith("com/sun/");
     }
 
-    private static Info info(String type, ClassLoader loader) {
+    private static Map<String, Info> known(ClassLoader loader) {
         KNOWN.keySet().removeIf(key -> key.get() == null);
-        Map<String, Info> known =
-                KNOWN.computeIfAbsent(new LoaderKey(loader), l -> new ConcurrentHashMap<>());
+        return KNOWN.computeIfAbsent(new LoaderKey(loader), l -> new ConcurrentHashMap<>());
+    }
+
+    private static Info info(String type, ClassLoader loader) {
+        Map<String, Info> known = known(loader);
         Info info = known.get(type);
         if (info == null) {
             info = read(type, loader);
@@ -293,7 +392,8 @@ public final class JmcOutsideUseScan {
                 return UNREADABLE;
             }
             bytes = in.readAllBytes();
-        } catch (IOException | RuntimeException e) {
+        } catch (Throwable e) {
+            // The loader is code of the program; whatever it throws, there is no class file.
             return UNREADABLE;
         }
         Info info = new Info();

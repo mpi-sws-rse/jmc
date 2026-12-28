@@ -350,7 +350,7 @@ public class PremainInstrumentor implements ClassFileTransformer {
                 !agentArgs.getInstrumentingPackages().isEmpty());
         for (Class<?> c : loaded) {
             try {
-                JmcOutsideUseScan.check(c);
+                JmcOutsideUseScan.checkLoadedBefore(c);
             } catch (RuntimeException | LinkageError e) {
                 LOGGER.warn("Class {} could not be scanned: {}", c.getName(), e.toString());
             }

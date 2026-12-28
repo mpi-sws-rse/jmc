@@ -119,7 +119,8 @@ public final class JmcRefusal {
                                 + "uses the static field "
                                 + field
                                 + ", which is initialized at its first use in instrumented code"
-                                + " only; add the class to the instrumented packages");
+                                + " only; have that class instrumented too (instrumentingPackages,"
+                                + " and not in excludedPackages)");
     }
 
     /**
