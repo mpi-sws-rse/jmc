@@ -505,7 +505,7 @@ Regular tests still run normally with `./gradlew :iceberg-core:test`.
 | Property               | Type    | Description                                                                                 | Default                          |
 |------------------------|---------|---------------------------------------------------------------------------------------------|----------------------------------|
 | `version`              | String  | JMC version                                                                                 | `"0.3.0"`                        |
-| `instrumentingPackage` | List    | Packages to instrument                                                                      | `[]`                             |
+| `instrumentingPackage` | List    | Packages to instrument; the packages of your program have to be named                       | `[]`                             |
 | `excludedPackages`     | List    | Packages to skip                                                                            | `[]`                             |
 | `instrumentationLevel` | String  | Instrumentation granularity: `"full"` or `"sync_points_only"` (see below)                   | `"full"`                         |
 | `scalaLibrary`         | boolean | Instrument the Scala library (`scala.*`) too (see below)                                    | `false`                          |
@@ -568,7 +568,7 @@ Only the named packages are instrumented. With `scala.collection.mutable.` alone
 JMC then sees most races inside these collections. It does not see
 
 - races in `mutable.WeakHashMap` and `mutable.StringBuilder`, which work on Java classes;
-- accesses to array elements, for example an update of an `ArraySeq`, unless the agent option `readValues=true` is given. The same holds for the arrays of your program.
+- accesses to array elements, for example an update of an `ArraySeq`, unless `readValues=true` is given. This is an option of the agent and cannot be set in the `jmc` block. JMC then sees most accesses to array elements, but not copies through `scala.Array$` and stores through `scala.runtime.ScalaRunTime$`, which the prefix does not cover. Accesses to the elements of your program's own arrays are not seen without the option either.
 
 Use `random` or `pct` with it: by default, under `trust` a correct program with, for example, a `TreeMap` can hang, and executions can be lost.
 

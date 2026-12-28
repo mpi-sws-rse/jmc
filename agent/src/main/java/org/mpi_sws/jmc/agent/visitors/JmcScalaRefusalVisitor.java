@@ -67,10 +67,10 @@ import java.util.stream.Stream;
  * nodes that hold the shared state, since JMC then does not see all operations on it: its
  * constructors, the method with which every operation on its content first reads the root, and, for an
  * iterator made before the check, the methods that read from the map. The text does not name the
- * options: an instrumented {@code TrieMap} is refused too when it is made or changed, since it uses
- * atomic field updaters; a lookup in one made before the check is seen by JMC. Not refused are the
- * methods that do not read the content, such as {@code isReadOnly}, and {@code knownSize} of a map
- * that is not a read-only snapshot.
+ * options: an instrumented {@code TrieMap} is refused too when it is made, changed, iterated or
+ * measured ({@code size}, snapshots), since it uses atomic field updaters; a lookup in one made before
+ * the check is not, and JMC sees it. Never refused are the methods that do not read the content, such
+ * as {@code isReadOnly}, and {@code knownSize} of a map that is not a read-only snapshot.
  *
  * <p>Outside a check nothing is refused.
  *
