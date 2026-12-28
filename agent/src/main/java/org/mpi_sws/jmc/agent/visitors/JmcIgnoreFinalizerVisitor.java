@@ -9,7 +9,9 @@ import org.objectweb.asm.Opcodes;
  *
  * <p>Used as an early opt-out in {@link JmcVisitor#transform}: classes with a finalizer are returned
  * unchanged rather than instrumented, to avoid conflicts with the JVM finalizer thread during garbage
- * collection. The visitor only inspects method headers; {@link #hasFinalizer()} exposes the result.
+ * collection. With the agent option {@code jmcManagedStatics=on} such a class gets only the calls
+ * of {@link JmcVisitor#staticUseCalls}. The visitor only inspects method headers; {@link
+ * #hasFinalizer()} exposes the result.
  */
 public class JmcIgnoreFinalizerVisitor extends ClassVisitor {
 

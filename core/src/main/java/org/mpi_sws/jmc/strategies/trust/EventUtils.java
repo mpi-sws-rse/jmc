@@ -331,7 +331,7 @@ public class EventUtils {
 
     /**
      * Returns true if both events are the same operation on a thread, a lock or a field, whatever
-     * object it is on.
+     * object it is on. Two assumptions are the same only with the same result: a false one ends the task.
      *
      * @param a an event
      * @param b another event
@@ -348,6 +348,9 @@ public class EventUtils {
                     && Objects.equals(a.<Object>getAttribute("joined_task"), b.<Object>getAttribute("joined_task"))
                     && Objects.equals(a.<Object>getAttribute("notify_all"), b.<Object>getAttribute("notify_all"))
                     && isEndOfWait(a) == isEndOfWait(b);
+        }
+        if (isAssume(a)) {
+            return isBlockedAssume(a) == isBlockedAssume(b);
         }
         return isLockReleaseWrite(a) == isLockReleaseWrite(b) && isWait(a) == isWait(b);
     }

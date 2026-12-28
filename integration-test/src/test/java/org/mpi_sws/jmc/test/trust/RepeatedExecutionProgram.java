@@ -9,6 +9,7 @@ import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.IntConsumer;
 import org.mpi_sws.jmc.annotations.JmcIgnoreInstrumentation;
 import org.mpi_sws.jmc.api.util.JmcRandom;
+import org.mpi_sws.jmc.api.util.statements.JmcAssume;
 
 /**
  * Two threads add to a counter under one lock. Before that, main does something that an execution
@@ -60,6 +61,16 @@ final class RepeatedExecutionProgram {
             boolean first = !done;
             done = true;
             return first;
+        }
+    }
+
+    /** Counts the assumptions of a check. No model checker sees the field. */
+    @JmcIgnoreInstrumentation
+    static final class Assumptions {
+        static int count;
+
+        static int next() {
+            return count++;
         }
     }
 
@@ -200,6 +211,19 @@ final class RepeatedExecutionProgram {
                     thread.join();
                     run("other object", end);
                     return;
+                }
+                case "assumption false, then true", "assumption true, then false" -> {
+                    boolean firstResult = what.startsWith("assumption true");
+                    Thread thread =
+                            new Thread(
+                                    () -> {
+                                        boolean first = Assumptions.next() == 0;
+                                        // Nothing follows that would differ too.
+                                        JmcAssume.assume(first == firstResult);
+                                    });
+                    thread.start();
+                    thread.join();
+                    p.addInTwoThreads(lock);
                 }
                 case "other object" -> {
                     Cell even = new Cell();

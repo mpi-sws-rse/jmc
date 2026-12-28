@@ -653,7 +653,7 @@ public class Event {
                     + accessed()
                     + task;
             case READ_EX, WRITE_EX -> "acquire of " + accessed() + task;
-            case ASSUME -> "assumption" + task;
+            case ASSUME -> (EventUtils.isBlockedAssume(this) ? "false assumption" : "true assumption") + task;
             case SYMBOLIC -> "symbolic condition" + task;
             case NOOP -> describeNoop(task);
             default -> type + task;

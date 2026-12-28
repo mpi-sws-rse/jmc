@@ -344,13 +344,14 @@ public class LockDeadlockTest {
 
     /**
      * A deadlocked execution counts for the number of iterations, also if there is no other. The
-     * writes of main in its {@code finally} block do not count for the bound on the events.
+     * writes of main in its {@code finally} block do not count for the bound on the events; the
+     * initialisers of classes that other tests in the JVM have used do.
      */
     @Test
     void deadlocksCountAsIterations() throws Exception {
         int[] blocked = new int[1];
         JmcCheckerConfiguration config =
-                configuration(SchedulingPolicy.FIFO).numIterations(3).maxEvents(50).build();
+                configuration(SchedulingPolicy.FIFO).numIterations(3).maxEvents(500).build();
         assertEquals(
                 List.of(),
                 results(config, LockDeadlockProgram::alwaysDeadlocks, blocked),

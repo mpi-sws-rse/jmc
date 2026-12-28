@@ -28,9 +28,8 @@ import org.mpi_sws.jmc.strategies.trust.TrustStrategy.SchedulingPolicy;
  * does not repeat the execution, the check has to end with a message, not with wrong numbers or by
  * hanging.
  *
- * <p>The correct programs come first: a check starts with the static fields that an earlier check of
- * the same JVM has left, and only its later executions run the initialisers again. So a check that
- * comes after one of the initialiser tests is refused as well.
+ * <p>The tests of initialisers come last: every execution of a later check in the same JVM runs those
+ * initialisers again, and the other programs are to be checked without these steps.
  */
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 @JmcIgnoreInstrumentation
@@ -82,13 +81,22 @@ public class RepeatedExecutionTest {
         assertEquals(List.of(2), ends, "the first execution is complete, the second one is not");
     }
 
+    /** Whether every execution initialises a class at its first use, not at the start. */
+    private static boolean initialisesAtFirstUse() {
+        return "on".equals(System.getProperty("jmc.managedStatics"));
+    }
+
     /**
      * The first execution initialises the class where main uses it, after the lock. Later ones do it
-     * at their start.
+     * at their start, unless every execution does it at the first use.
      */
     @ParameterizedTest
     @EnumSource(SchedulingPolicy.class)
-    public void initialiserAtAnotherMoment(SchedulingPolicy policy) {
+    public void initialiserAtAnotherMoment(SchedulingPolicy policy) throws Exception {
+        if (initialisesAtFirstUse()) {
+            repeats("initialiser " + policy, policy);
+            return;
+        }
         isNotRepeated(
                 "initialiser " + policy,
                 policy,
@@ -99,7 +107,11 @@ public class RepeatedExecutionTest {
 
     @ParameterizedTest
     @EnumSource(SchedulingPolicy.class)
-    public void initialiserAndPool(SchedulingPolicy policy) {
+    public void initialiserAndPool(SchedulingPolicy policy) throws Exception {
+        if (initialisesAtFirstUse()) {
+            repeats("pool, initialiser " + policy, policy);
+            return;
+        }
         isNotRepeated("pool, initialiser " + policy, policy, "now: write of the static field ");
     }
 
@@ -142,6 +154,34 @@ public class RepeatedExecutionTest {
                 SchedulingPolicy.FIFO,
                 "before: write of ",
                 "Cell.value by task 1; now: request of a join by task 1");
+    }
+
+    /**
+     * The condition of an assumption is not the same when the execution is run again. A thread whose
+     * assumption is false ends there.
+     */
+    @Order(4)
+    @ParameterizedTest
+    @CsvSource({"false, true", "true, false"})
+    public void otherResultOfAnAssumption(String before, String now) {
+        RepeatedExecutionProgram.Assumptions.count = 0;
+        String message =
+                assertThrows(
+                                JmcCheckerException.class,
+                                () ->
+                                        check(
+                                                "assumption " + before + ", then " + now,
+                                                SchedulingPolicy.FIFO))
+                        .getMessage();
+        assertTrue(message.startsWith("This is no result about the program"), message);
+        assertTrue(
+                message.contains(
+                        "before: "
+                                + before
+                                + " assumption by task 2; now: "
+                                + now
+                                + " assumption by task 2"),
+                message);
     }
 
     /** A task that has failed before the difference is what the check reports. */
