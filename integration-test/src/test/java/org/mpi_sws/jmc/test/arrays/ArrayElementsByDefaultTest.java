@@ -171,8 +171,8 @@ class ArrayElementsByDefaultTest {
     }
 
     /**
-     * Also in a second check. The class is not initialized again before its one execution, unless the
-     * agent manages static initialization: then every execution does it.
+     * Also in a second check. Its initializer is then run again in the check, and what it did in the first
+     * check still counts; if the agent manages static initialization, only the check itself does.
      */
     @Test
     @Order(Integer.MAX_VALUE)
@@ -181,7 +181,7 @@ class ArrayElementsByDefaultTest {
         assertEquals(note, check("trust", "FIFO", ArrayMethodPrograms::view).getIncomplete());
         boolean managed = "on".equals(System.getProperty("jmc.managedStatics"));
         assertEquals(
-                managed ? note : note + ", called outside a check or in a static initializer",
+                managed ? note : note + "; " + note + ", called outside a check or in a static initializer",
                 check("trust", "FIFO", ArrayMethodPrograms::view).getIncomplete());
     }
 
