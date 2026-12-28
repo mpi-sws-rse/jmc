@@ -13,8 +13,7 @@ import org.mpi_sws.jmc.api.util.statements.JmcAssert;
  * evaluates the same predicate again; in the programs that say so, only if the first result is
  * true. No thread changes u.
  *
- * <p>Arrays hold what the threads computed. Their elements are events, but no two accesses to the same
- * element can come in either order, so they add no executions.
+ * <p>A {@link Holder} holds what the threads computed. JMC does not see it, so its use is no event.
  */
 public class SymbolicNamesUnderTrustProgram {
 
@@ -26,6 +25,23 @@ public class SymbolicNamesUnderTrustProgram {
         /** The field that one thread writes and another one reads. */
         int x;
     }
+
+    /** Holds a value of the test; not instrumented. */
+    @JmcIgnoreInstrumentation
+    static final class Holder<T> {
+        private volatile T value;
+
+        T get() {
+            return value;
+        }
+
+        void set(T value) {
+            this.value = value;
+        }
+    }
+
+    /** Whether main has asserted that T has stored a result, and the assertion did not hold. */
+    final Holder<Boolean> assertedWithoutAResult = new Holder<>();
 
     /**
      * What one execution computed.
@@ -63,16 +79,16 @@ public class SymbolicNamesUnderTrustProgram {
      *
      * @param c the shared location
      * @param name the name of the symbolic integer
-     * @param result where T stores its execution, at index 0
+     * @param result where T stores its execution
      * @return the body
      */
-    private static Runnable evaluateReadEvaluate(Cell c, String name, Execution[] result) {
+    private static Runnable evaluateReadEvaluate(Cell c, String name, Holder<Execution> result) {
         return () -> {
             SymbolicInteger u = new SymbolicInteger(name);
             boolean before = isCompared(u);
             int read = c.x;
             boolean after = isCompared(u);
-            result[0] = new Execution(before, read, after, u.getName());
+            result.set(new Execution(before, read, after, u.getName()));
         };
     }
 
@@ -90,9 +106,9 @@ public class SymbolicNamesUnderTrustProgram {
      */
     public Execution idOfTheEvaluatorDiffers(String name) {
         Cell c = new Cell();
-        Execution[] result = new Execution[1];
+        Holder<Execution> result = new Holder<>();
         runWithDifferentIds(c, evaluateReadEvaluate(c, name, result), () -> {});
-        return result[0];
+        return result.get();
     }
 
     /**
@@ -105,11 +121,11 @@ public class SymbolicNamesUnderTrustProgram {
      */
     public Execution idDiffersAndMainAsserts(String name) {
         Cell c = new Cell();
-        Execution[] result = new Execution[1];
+        Holder<Execution> result = new Holder<>();
         runWithDifferentIds(c, evaluateAgainIfTrue(c, name, result), () -> {});
         JmcAssert.check(
-                result[0].before() == result[0].after(), "the two evaluations differ");
-        return result[0];
+                result.get().before() == result.get().after(), "the two evaluations differ");
+        return result.get();
     }
 
     /**
@@ -122,12 +138,20 @@ public class SymbolicNamesUnderTrustProgram {
      */
     public Execution idDiffersAndMainAssertsInFinally(String name) {
         Cell c = new Cell();
-        Execution[] result = new Execution[1];
+        Holder<Execution> result = new Holder<>();
+        // Read here: in the finally block it could be a step at which main is stopped.
+        Holder<Boolean> asserted = assertedWithoutAResult;
         runWithDifferentIds(
                 c,
                 evaluateAgainIfTrue(c, name, result),
-                () -> JmcAssert.check(result[0] != null, "T has stored no result"));
-        return result[0];
+                () -> {
+                    boolean stored = result.get() != null;
+                    if (!stored) {
+                        asserted.set(true);
+                    }
+                    JmcAssert.check(stored, "T has stored no result");
+                });
+        return result.get();
     }
 
     /**
@@ -136,10 +160,10 @@ public class SymbolicNamesUnderTrustProgram {
      *
      * @param c the shared location
      * @param name the name of the symbolic integer
-     * @param result where T stores its execution, at index 0
+     * @param result where T stores its execution
      * @return the body
      */
-    private static Runnable evaluateAgainIfTrue(Cell c, String name, Execution[] result) {
+    private static Runnable evaluateAgainIfTrue(Cell c, String name, Holder<Execution> result) {
         return () -> {
             SymbolicInteger u = new SymbolicInteger(name);
             boolean before = isCompared(u);
@@ -149,7 +173,7 @@ public class SymbolicNamesUnderTrustProgram {
                 read = c.x;
                 after = isCompared(u);
             }
-            result[0] = new Execution(before, read, after, u.getName());
+            result.set(new Execution(before, read, after, u.getName()));
         };
     }
 
@@ -162,14 +186,12 @@ public class SymbolicNamesUnderTrustProgram {
      *     of them or in the start of S, where it waits until it is scheduled again
      */
     private static void runWithDifferentIds(Cell c, Runnable bodyOfT, Runnable atEnd) {
-        Thread[] idle = new Thread[1];
+        Holder<Thread> idle = new Holder<>();
         Thread r =
                 new Thread(
                         () -> {
-                            Thread constructed = new Thread(() -> {});
+                            idle.set(new Thread(() -> {}));
                             c.x = 1;
-                            // Not before the write: another thread could run in between.
-                            idle[0] = constructed;
                         });
         Thread s =
                 new Thread(
@@ -186,7 +208,7 @@ public class SymbolicNamesUnderTrustProgram {
         } finally {
             atEnd.run();
         }
-        Thread t2 = idle[0];
+        Thread t2 = idle.get();
         t2.start();
         join(t2);
     }
@@ -200,7 +222,7 @@ public class SymbolicNamesUnderTrustProgram {
      */
     public Execution idOfTheEvaluatorIsFixed(String name) {
         Cell c = new Cell();
-        Execution[] result = new Execution[1];
+        Holder<Execution> result = new Holder<>();
         Thread r = new Thread(() -> c.x = 1);
         Thread t = new Thread(evaluateReadEvaluate(c, name, result));
         Thread s =
@@ -216,7 +238,7 @@ public class SymbolicNamesUnderTrustProgram {
         join(s);
         t2.start();
         join(t2);
-        return result[0];
+        return result.get();
     }
 
     /**
@@ -224,18 +246,19 @@ public class SymbolicNamesUnderTrustProgram {
      * arbitrary value, so the first evaluation is explored with the result true first.
      *
      * @param name the name of the symbolic integer
-     * @param read the value that main read, at index 0
-     * @param result where A stores the execution, at index 0
+     * @param read the value that main read
+     * @param result where A stores the execution
      * @return the body
      */
-    private static Runnable evaluateTwice(String name, int[] read, Execution[] result) {
+    private static Runnable evaluateTwice(
+            String name, Holder<Integer> read, Holder<Execution> result) {
         return () -> {
             SymbolicInteger u = new SymbolicInteger(name);
             boolean before =
                     new SymbolicFormula().evaluate(new ArithmeticFormula().neq(u, COMPARED));
             boolean after =
                     new SymbolicFormula().evaluate(new ArithmeticFormula().neq(u, COMPARED));
-            result[0] = new Execution(before, read[0], after, u.getName());
+            result.set(new Execution(before, read.get(), after, u.getName()));
         };
     }
 
@@ -243,13 +266,13 @@ public class SymbolicNamesUnderTrustProgram {
      * Main reads {@code x} and starts A before B if it read 0, and B before A otherwise.
      *
      * @param c the shared location
-     * @param read where main stores the value, at index 0
+     * @param read where main stores the value
      * @param a the thread that evaluates
      * @param b an idle thread
      */
-    private static void startInOrderOfRead(Cell c, int[] read, Thread a, Thread b) {
-        read[0] = c.x;
-        if (read[0] == 0) {
+    private static void startInOrderOfRead(Cell c, Holder<Integer> read, Thread a, Thread b) {
+        read.set(c.x);
+        if (read.get() == 0) {
             a.start();
             b.start();
         } else {
@@ -268,8 +291,8 @@ public class SymbolicNamesUnderTrustProgram {
      */
     public Execution orderOfStartsDiffers(String name) {
         Cell c = new Cell();
-        int[] read = {-1};
-        Execution[] result = new Execution[1];
+        Holder<Integer> read = new Holder<>();
+        Holder<Execution> result = new Holder<>();
         Thread a = new Thread(evaluateTwice(name, read, result));
         Thread b = new Thread(() -> {});
         Thread w = new Thread(() -> c.x = 1);
@@ -278,7 +301,7 @@ public class SymbolicNamesUnderTrustProgram {
         join(a);
         join(b);
         join(w);
-        return result[0];
+        return result.get();
     }
 
     /**
@@ -292,8 +315,8 @@ public class SymbolicNamesUnderTrustProgram {
      */
     public Execution orderOfStartsDiffersAndWriteIsLate(String name) {
         Cell c = new Cell();
-        int[] read = {-1};
-        Execution[] result = new Execution[1];
+        Holder<Integer> read = new Holder<>();
+        Holder<Execution> result = new Holder<>();
         Thread a = new Thread(evaluateTwice(name, read, result));
         Thread b = new Thread(() -> {});
         Thread w = new Thread(() -> c.x = 1);
@@ -308,6 +331,6 @@ public class SymbolicNamesUnderTrustProgram {
         join(a);
         join(b);
         join(s);
-        return result[0];
+        return result.get();
     }
 }
