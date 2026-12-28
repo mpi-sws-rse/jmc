@@ -28,7 +28,7 @@ import org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException;
  * another check in the same JVM, whatever that check has left in the fields.
  *
  * <p>The tests run several checks of one program after each other. They can share a JVM and run in
- * any order: each uses program classes of its own (see {@link StaticStatePrograms}), and expects
+ * any order: each uses program classes of its own (see {@link InitOrderStatePrograms}), and expects
  * the initial state from the first check on.
  *
  * <p>An initialiser can use a class whose own initialiser is still running. JMC cannot repeat what
@@ -38,7 +38,7 @@ import org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException;
  */
 @JmcIgnoreInstrumentation
 @Timeout(value = 25, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
-public class StaticStateBetweenChecksTest {
+public class InitOrderBetweenChecksTest {
 
     /** Runs a check with at most the given number of iterations. */
     private static void check(String strategy, int iterations, Runnable program)
@@ -80,7 +80,7 @@ public class StaticStateBetweenChecksTest {
     void counterStartsFromZeroInEveryCheck(String strategy, int checks)
             throws JmcCheckerException {
         for (int i = 1; i <= checks; i++) {
-            List<Integer> seen = observe(strategy, 5, StaticStatePrograms.Counter::run);
+            List<Integer> seen = observe(strategy, 5, InitOrderStatePrograms.Counter::run);
             assertAllInitial(0, seen, strategy + ", check " + i);
         }
     }
@@ -89,8 +89,8 @@ public class StaticStateBetweenChecksTest {
     @ParameterizedTest
     @ValueSource(strings = {"random", "pct", "trust"})
     void correctProgramPassesTwice(String strategy) throws JmcCheckerException {
-        check(strategy, 3, StaticStatePrograms.Correct::run);
-        check(strategy, 3, StaticStatePrograms.Correct::run);
+        check(strategy, 3, InitOrderStatePrograms.Correct::run);
+        check(strategy, 3, InitOrderStatePrograms.Correct::run);
     }
 
     /**
@@ -104,7 +104,7 @@ public class StaticStateBetweenChecksTest {
             JmcCheckerException failure =
                     assertThrows(
                             JmcCheckerException.class,
-                            () -> check(strategy, 1, StaticStatePrograms.Wrong::run),
+                            () -> check(strategy, 1, InitOrderStatePrograms.Wrong::run),
                             strategy + ", check " + i);
             assertFailedWith("x is 1 at the end", failure);
         }
@@ -120,38 +120,38 @@ public class StaticStateBetweenChecksTest {
     @ParameterizedTest
     @ValueSource(strings = {"random", "pct", "trust"})
     void finalObjectsStartInitial(String strategy) throws JmcCheckerException {
-        assertTwoChecksInitial(strategy, "7 [3] 1,2", StaticStatePrograms.FinalObjects::run);
+        assertTwoChecksInitial(strategy, "7 [3] 1,2", InitOrderStatePrograms.FinalObjects::run);
     }
 
     /** A static lock and a static monitor can be taken, and what they protect is initial. */
     @ParameterizedTest
     @ValueSource(strings = {"random", "pct", "trust"})
     void locksStartFree(String strategy) throws JmcCheckerException {
-        assertTwoChecksInitial(strategy, "0 0", StaticStatePrograms.Locks::run);
+        assertTwoChecksInitial(strategy, "0 0", InitOrderStatePrograms.Locks::run);
     }
 
     /** An initialiser that reads a class which the program has initialised before. */
     @ParameterizedTest
     @ValueSource(strings = {"random", "pct", "trust"})
     void derivedStaticAfterItsSource(String strategy) throws JmcCheckerException {
-        assertTwoChecksInitial(strategy, "10 11", StaticStatePrograms.BaseFirst::run);
+        assertTwoChecksInitial(strategy, "10 11", InitOrderStatePrograms.BaseFirst::run);
     }
 
     /** An initialiser that reads a class which is initialised by this read. */
     @ParameterizedTest
     @ValueSource(strings = {"random", "pct", "trust"})
     void derivedStaticInitialisesItsSource(String strategy) throws JmcCheckerException {
-        assertTwoChecksInitial(strategy, "10 11", StaticStatePrograms.DerivedFirst::run);
+        assertTwoChecksInitial(strategy, "10 11", InitOrderStatePrograms.DerivedFirst::run);
     }
 
     /** The second check uses another strategy than the first. */
     @ParameterizedTest
     @CsvSource({"random,trust", "trust,random"})
     void strategyChangesBetweenChecks(String first, String second) throws JmcCheckerException {
-        assertAllInitial(0, observe(first, 3, StaticStatePrograms.MixedCounter::run), first);
+        assertAllInitial(0, observe(first, 3, InitOrderStatePrograms.MixedCounter::run), first);
         assertAllInitial(
                 0,
-                observe(second, 3, StaticStatePrograms.MixedCounter::run),
+                observe(second, 3, InitOrderStatePrograms.MixedCounter::run),
                 second + " after " + first);
     }
 
@@ -162,10 +162,10 @@ public class StaticStateBetweenChecksTest {
         JmcCheckerException failure =
                 assertThrows(
                         JmcCheckerException.class,
-                        () -> check(strategy, 3, () -> StaticStatePrograms.FailsHalfway.run(true)));
+                        () -> check(strategy, 3, () -> InitOrderStatePrograms.FailsHalfway.run(true)));
         assertFailedWith("planned failure", failure);
         List<Integer> seen =
-                observe(strategy, 3, () -> StaticStatePrograms.FailsHalfway.run(false));
+                observe(strategy, 3, () -> InitOrderStatePrograms.FailsHalfway.run(false));
         assertAllInitial(0, seen, strategy + ", after the failed check");
     }
 
@@ -176,7 +176,7 @@ public class StaticStateBetweenChecksTest {
     @ParameterizedTest
     @ValueSource(strings = {"random", "pct", "trust"})
     void laterExecutionsOfOneCheckStartInitial(String strategy) throws JmcCheckerException {
-        List<Integer> seen = observe(strategy, 5, StaticStatePrograms.RacyCounter::run);
+        List<Integer> seen = observe(strategy, 5, InitOrderStatePrograms.RacyCounter::run);
         assertTrue(seen.size() > 1, strategy + ": executions " + seen.size());
         assertAllInitial(0, seen.subList(1, seen.size()), strategy + ", later executions");
     }
@@ -202,7 +202,7 @@ public class StaticStateBetweenChecksTest {
     @ParameterizedTest
     @ValueSource(strings = {"random", "pct", "trust"})
     void chainOfInitialisers(String strategy) throws JmcCheckerException {
-        assertTwoRacyChecksInitial(strategy, "12 11 10", StaticStatePrograms.ChainStart::run);
+        assertTwoRacyChecksInitial(strategy, "12 11 10", InitOrderStatePrograms.ChainStart::run);
     }
 
     /**
@@ -215,12 +215,12 @@ public class StaticStateBetweenChecksTest {
         assertRacyCheckInitial(
                 strategy,
                 "10 11",
-                StaticStatePrograms.Pair::sourceFirst,
+                InitOrderStatePrograms.Pair::sourceFirst,
                 strategy + ", source used first");
         assertRacyCheckInitial(
                 strategy,
                 "10 11",
-                StaticStatePrograms.Pair::derivedFirst,
+                InitOrderStatePrograms.Pair::derivedFirst,
                 strategy + ", derived used first");
     }
 
@@ -228,14 +228,14 @@ public class StaticStateBetweenChecksTest {
     @ParameterizedTest
     @ValueSource(strings = {"random", "pct", "trust"})
     void aliasesStayOneObject(String strategy) throws JmcCheckerException {
-        assertTwoRacyChecksInitial(strategy, "true 7", StaticStatePrograms.Alias::run);
+        assertTwoRacyChecksInitial(strategy, "true 7", InitOrderStatePrograms.Alias::run);
     }
 
     /** The initialiser of an outer class reads its nested class. */
     @ParameterizedTest
     @ValueSource(strings = {"random", "pct", "trust"})
     void outerReadsNested(String strategy) throws JmcCheckerException {
-        assertTwoRacyChecksInitial(strategy, "10 11", StaticStatePrograms.OuterReadsNested::run);
+        assertTwoRacyChecksInitial(strategy, "10 11", InitOrderStatePrograms.OuterReadsNested::run);
     }
 
     /** The initialiser of a nested class reads its outer class. */
@@ -243,21 +243,21 @@ public class StaticStateBetweenChecksTest {
     @ValueSource(strings = {"random", "pct", "trust"})
     void nestedReadsOuter(String strategy) throws JmcCheckerException {
         assertTwoRacyChecksInitial(
-                strategy, "10 11", StaticStatePrograms.OuterReadByNested.Nested::run);
+                strategy, "10 11", InitOrderStatePrograms.OuterReadByNested.Nested::run);
     }
 
     /** The initialiser of a subclass reads its superclass. */
     @ParameterizedTest
     @ValueSource(strings = {"random", "pct", "trust"})
     void subclassReadsSuperclass(String strategy) throws JmcCheckerException {
-        assertTwoRacyChecksInitial(strategy, "10 11", StaticStatePrograms.Child::run);
+        assertTwoRacyChecksInitial(strategy, "10 11", InitOrderStatePrograms.Child::run);
     }
 
     /** An initialiser reads a constant of a class that has no initialiser. */
     @ParameterizedTest
     @ValueSource(strings = {"random", "pct", "trust"})
     void initialiserReadsConstant(String strategy) throws JmcCheckerException {
-        assertTwoRacyChecksInitial(strategy, "5 6", StaticStatePrograms.ConstantReader::run);
+        assertTwoRacyChecksInitial(strategy, "5 6", InitOrderStatePrograms.ConstantReader::run);
     }
 
     /** Whether the check ended because the program is not supported. */
@@ -802,7 +802,7 @@ public class StaticStateBetweenChecksTest {
     @ParameterizedTest
     @ValueSource(strings = {"random", "pct", "trust"})
     void failedInitialiserLeavesOthersInitial(String strategy) throws JmcCheckerException {
-        Supplier<String> program = () -> StaticStatePrograms.FailingInitialiser.run(strategy);
+        Supplier<String> program = () -> InitOrderStatePrograms.FailingInitialiser.run(strategy);
         String initial = "unusable 3";
         assertAllInitial(
                 initial, observe(strategy, 1, program), strategy + ", initialiser throws");

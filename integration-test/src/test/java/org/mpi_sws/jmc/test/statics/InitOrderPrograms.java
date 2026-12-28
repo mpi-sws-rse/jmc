@@ -2,7 +2,7 @@ package org.mpi_sws.jmc.test.statics;
 
 /**
  * Programs whose static initialisers run inside each other, for {@link
- * StaticStateBetweenChecksTest}.
+ * InitOrderBetweenChecksTest}.
  *
  * <p>The JVM initialises a class once, and what a test sees depends on the execution in which it
  * does. So each strategy has classes of its own: there is one subclass for each strategy, and the
@@ -26,7 +26,7 @@ abstract class InitOrderPrograms {
 
     /** Runs the body in main and in a thread, and returns what was found before. */
     static String change(String found, Runnable body) {
-        StaticStatePrograms.runInThreadAndMain(body);
+        InitOrderStatePrograms.runInThreadAndMain(body);
         return found;
     }
 

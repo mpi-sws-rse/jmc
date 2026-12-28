@@ -6,15 +6,15 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.ReentrantLock;
 
 /**
- * Programs that change their static fields, for {@link StaticStateBetweenChecksTest}.
+ * Programs that change their static fields, for {@link InitOrderBetweenChecksTest}.
  *
  * <p>Each program is a class of its own, which only one test uses and only inside a check. A
  * program first reads its static fields, so that the test can compare them with the values the
  * static initialiser gives, and then changes them.
  */
-final class StaticStatePrograms {
+final class InitOrderStatePrograms {
 
-    private StaticStatePrograms() {}
+    private InitOrderStatePrograms() {}
 
     /** Starts a thread with the given body and waits for its end. */
     private static void runInThread(Runnable body) {
