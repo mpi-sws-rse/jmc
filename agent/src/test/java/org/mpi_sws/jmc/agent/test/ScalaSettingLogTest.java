@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.core.LogEvent;
@@ -31,6 +32,18 @@ class ScalaSettingLogTest {
     /** The prefix with its dot, and nothing right after it that would be copied with it. */
     private static final Pattern MUTABLE =
             Pattern.compile("(?<![\\w.])scala\\.collection\\.mutable\\.(?=[\\s'\"`,;:)]|$)");
+
+    /** Not "a package of the program", which the line says of one inside {@code scala}. */
+    private static final Pattern PACKAGES_OF_PROGRAM =
+            Pattern.compile(
+                    "\\bpackages of (the|your) program\\b|\\bprogram's (own )?packages\\b");
+    private static final Pattern PROGRAM_LEFT_OUT =
+            Pattern.compile("\\b(left out|leaves? out|not instrumented|pass(es)?)\\b");
+    private static final Pattern MOST = Pattern.compile("\\bmost\\b");
+    private static final Pattern ALL_RACES =
+            Pattern.compile("\\b(all|every|any)( of)?( the| these| those)? races?\\b");
+    private static final Pattern TURN_STATICS_ON =
+            Pattern.compile("\\b([Ss]et|[Uu]se|[Aa]dd|[Gg]ive|[Tt]urn on) jmcManagedStatics");
 
     /** Keeps the messages of a logger. */
     private static final class Messages extends AbstractAppender {
@@ -180,6 +193,74 @@ class ScalaSettingLogTest {
         assertTrue(text.endsWith(" scalaLibrary=true"), text);
     }
 
+    /** The text from the start of the sentence that names the prefix for the mutable collections. */
+    private static String fromThePrefix(String text) {
+        Matcher prefix = MUTABLE.matcher(text);
+        assertTrue(prefix.find(), text);
+        int start = 0;
+        Matcher end = Pattern.compile("[.;]\\s").matcher(text);
+        while (end.find() && end.end() <= prefix.start()) {
+            start = end.end();
+        }
+        return text.substring(start);
+    }
+
+    /** With the prefix alone the program is left out, and a check of it can pass despite a bug. */
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "instrumentingPackages=com.example",
+                "instrumentingPackages=com.example,scalaLibrary=false",
+                "instrumentingPackages=com.example,jmcManagedStatics=on",
+                "instrumentingPackages=com.example;scala.collection.mutable.",
+                "instrumentingPackages=scala.collection.mutable."
+            })
+    void thePackagesOfTheProgramAreNamedToo(String options) throws Exception {
+        List<String> lines = lines(options, "scala/Option");
+        assertEquals(1, lines.size(), lines.toString());
+        String text = fromThePrefix(text(lines.get(0)));
+        assertTrue(PACKAGES_OF_PROGRAM.matcher(text).find(), text);
+        assertTrue(PROGRAM_LEFT_OUT.matcher(text).find(), text);
+    }
+
+    /** Some accesses inside the mutable collections are not seen even with the prefix. */
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "instrumentingPackages=com.example",
+                "instrumentingPackages=com.example,scalaLibrary=false",
+                "instrumentingPackages=com.example,jmcManagedStatics=on"
+            })
+    void notAllRacesArePromised(String options) throws Exception {
+        List<String> lines = lines(options, "scala/Option");
+        assertEquals(1, lines.size(), lines.toString());
+        String text = fromThePrefix(text(lines.get(0)));
+        assertTrue(MOST.matcher(text).find(), text);
+        assertFalse(ALL_RACES.matcher(text).find(), text);
+    }
+
+    /** The order of static initialisers is a reason only without the option for them. */
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "instrumentingPackages=com.example",
+                "instrumentingPackages=com.example,scalaLibrary=false",
+                "instrumentingPackages=com.example,jmcManagedStatics=off",
+                "instrumentingPackages=com.example,jmcManagedStatics=on"
+            })
+    void theReasonHoldsWithManagedStaticsToo(String options) throws Exception {
+        List<String> lines = lines(options, "scala/Option");
+        assertEquals(1, lines.size(), lines.toString());
+        String text = text(lines.get(0));
+        assertTrue(text.contains("static initialiser"), text);
+        // "Off by default" is said of the Scala library, not of the static initialisers.
+        String rest = text.replace("off by default", "");
+        assertTrue(
+                rest.contains("jmcManagedStatics=on") || rest.contains("by default"), text);
+        assertFalse(TURN_STATICS_ON.matcher(text).find(), text);
+        assertFalse(text.contains("safe"), text);
+    }
+
     /** None of this is said if the option is on. */
     @ParameterizedTest
     @ValueSource(
@@ -199,6 +280,7 @@ class ScalaSettingLogTest {
         assertFalse(RACES.matcher(text).find(), text);
         assertFalse(COLLECTIONS.matcher(text).find(), text);
         assertFalse(text.contains("scala.collection.mutable"), text);
+        assertFalse(text.contains("jmcManagedStatics=on"), text);
     }
 
     /** The switch is on, but the library is not instrumented, and the line says why. */

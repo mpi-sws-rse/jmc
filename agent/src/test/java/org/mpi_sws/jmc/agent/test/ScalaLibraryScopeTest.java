@@ -3,9 +3,11 @@ package org.mpi_sws.jmc.agent.test;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.Arrays;
+import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -14,6 +16,8 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.mpi_sws.jmc.agent.AgentArgs;
 import org.mpi_sws.jmc.agent.PremainInstrumentor;
 import org.mpi_sws.jmc.agent.visitors.JmcScalaRefusalVisitor;
+import org.mpi_sws.jmc.runtime.JmcClassMetadata;
+import org.objectweb.asm.Opcodes;
 
 /** Which classes the agent instruments, with the packages of a program and the Scala library. */
 class ScalaLibraryScopeTest {
@@ -149,6 +153,29 @@ class ScalaLibraryScopeTest {
     void leftAsItIs(String options, String name) throws Exception {
         byte[] file = ScalaClassFiles.plainClass(name);
         assertArrayEquals(file, transformed(options, name, file));
+    }
+
+    /** The refusals add methods to the class, and the record keeps the members it had as received. */
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "instrumentingPackages=com.example,scalaLibrary=true,jmcManagedStatics=on",
+                "instrumentingPackages=com.example;scala.concurrent.,jmcManagedStatics=on"
+            })
+    void recordOfAClassThatGainsMethods(String options) throws Exception {
+        ScalaClassFiles library = new ScalaClassFiles(options);
+        Class<?> pool = library.type(ScalaClassFiles.POOL);
+        assertTrue(
+                Arrays.stream(pool.getDeclaredMethods())
+                        .anyMatch(method -> method.getName().equals("execute")),
+                "no method was added");
+        JmcClassMetadata found = JmcClassMetadata.lookup(library, pool.getName());
+        assertNotNull(found);
+        // The class file has one constructor and nothing else.
+        assertEquals(
+                List.of(new JmcClassMetadata.Member(true, Opcodes.ACC_PUBLIC, "<init>", "()V")),
+                found.getOriginalMembers());
+        assertFalse(found.hasChangedMembers());
     }
 
     /** With the option absent every class gets the output, and so the refusals, of the value false. */

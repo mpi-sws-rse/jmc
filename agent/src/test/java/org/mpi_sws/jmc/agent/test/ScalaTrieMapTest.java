@@ -17,10 +17,10 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException;
 
 /**
- * {@code TrieMap} is refused by name if the agent does not instrument it, since a check would not see
- * the order of its operations. With the class instrumented, the list for Java refuses what it uses. The
- * strategy does not matter, whether random, pct or trust: the refusal comes before any event. The
- * classes are those of {@link ScalaClassFiles}.
+ * {@code TrieMap} is refused by name if the agent does not instrument it or a class of its nodes, since
+ * a check would not see the order of its operations. With all of them instrumented, the list for Java
+ * refuses what it uses. The strategy does not matter, whether random, pct or trust: the refusal comes
+ * before any event. The classes are those of {@link ScalaClassFiles}.
  */
 class ScalaTrieMapTest {
 
@@ -42,11 +42,18 @@ class ScalaTrieMapTest {
         OPERATIONS.put("replace", 2);
     }
 
-    /** The settings in which the class is not instrumented. */
+    /**
+     * The settings in which the class or a class of its nodes is not instrumented. An option is a
+     * prefix, so {@code INode} covers {@code INodeBase} too, and only the packages can leave out
+     * {@code INode} alone.
+     */
     static Stream<String> leftOut() {
         String program = "instrumentingPackages=com.example";
         String mutable = program + ";scala.collection.mutable.";
         String on = program + ",scalaLibrary=true";
+        String map = program + ";scala.collection.concurrent.TrieMap";
+        String base = ";scala.collection.concurrent.INodeBase";
+        String main = ";scala.collection.concurrent.MainNode";
         String statics = ",jmcManagedStatics=on";
         return Stream.of(
                 program,
@@ -62,7 +69,14 @@ class ScalaTrieMapTest {
                 on + ",excludedPackages=scala.collection.concurrent.TrieMap",
                 program + statics,
                 mutable + statics,
-                on + ",excludedPackages=scala.collection.concurrent" + statics);
+                on + ",excludedPackages=scala.collection.concurrent" + statics,
+                on + ",excludedPackages=scala.collection.concurrent.INodeBase",
+                on + ",excludedPackages=scala.collection.concurrent.INode",
+                on + ",excludedPackages=scala.collection.concurrent.MainNode",
+                on + ",excludedPackages=scala.collection.concurrent.MainNode" + statics,
+                map,
+                map + statics,
+                map + base + main);
     }
 
     /** The ways to create a map. */
@@ -159,6 +173,8 @@ class ScalaTrieMapTest {
                 "instrumentingPackages=com.example,scalaLibrary=true",
                 "scalaLibrary=true",
                 "instrumentingPackages=com.example;scala.collection.concurrent.",
+                "instrumentingPackages=com.example;scala.collection.concurrent.TrieMap;"
+                        + "scala.collection.concurrent.INode;scala.collection.concurrent.MainNode",
                 "instrumentingPackages=com.example,scalaLibrary=true,excludedPackages=scala.concurrent.",
                 "instrumentingPackages=com.example,scalaLibrary=true,jmcManagedStatics=on"
             })
