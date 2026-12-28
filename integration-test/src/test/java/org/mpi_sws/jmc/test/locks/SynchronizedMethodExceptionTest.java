@@ -192,6 +192,11 @@ public class SynchronizedMethodExceptionTest {
         }
 
         @Override
+        public boolean needsAnEventInEachStep() {
+            return inner.needsAnEventInEachStep();
+        }
+
+        @Override
         public void resetIteration(int iteration) {
             if (held.values().stream().anyMatch(count -> count != 0)) {
                 unbalancedIterations++;
