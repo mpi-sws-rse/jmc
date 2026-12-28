@@ -47,6 +47,9 @@ class ScalaLibraryScopeTest {
                 "instrumentingPackages=com.example,scalaLibrary=true,excludedPackages=scala | com/example/Main",
                 "instrumentingPackages=com.example,scalaLibrary=true,excludedPackages=scala.collection | scala/Option",
                 "scalaLibrary=true | scala/Option",
+                "instrumentingPackages=com.example;scala.collection.mutable. | scala/collection/mutable/HashMap",
+                "instrumentingPackages=com.example;scala.collection.mutable. | com/example/Main",
+                "instrumentingPackages=com.example;scala.collection.mutable.,scalaLibrary=false | scala/collection/mutable/HashMap",
                 "instrumentingPackages=com.example,scalaLibrary=true | scala/concurrent/BlockContext",
                 "instrumentingPackages=com.example,scalaLibrary=true | scala/concurrent/BlockContext$DefaultBlockContext$",
                 "instrumentingPackages=com.example,scalaLibrary=true | scala/concurrent/impl/ExecutionContextImpl",
@@ -106,6 +109,11 @@ class ScalaLibraryScopeTest {
                 "instrumentingPackages=com.example | scala/collection/mutable/HashMap",
                 "instrumentingPackages=com.example | scala/runtime/LazyInt",
                 "debug=false | scala/Option",
+                "instrumentingPackages=com.example;scala.collection.mutable. | scala/Option",
+                "instrumentingPackages=com.example;scala.collection.mutable. | scala/collection/immutable/HashMap",
+                "instrumentingPackages=com.example | scala/collection/concurrent/Map",
+                "instrumentingPackages=com.example | scala/collection/mutable/TreeMap",
+                "instrumentingPackages=com.example | com/x/scala/collection/concurrent/TrieMap",
                 "instrumentingPackages=com.example,excludedPackages=scala.collection | scala/Option",
                 "instrumentingPackages=com.example,scalaLibrary=false | scala/Option",
                 "instrumentingPackages=com.example,scalaLibrary=false | scala/collection/mutable/HashMap",
@@ -152,7 +160,10 @@ class ScalaLibraryScopeTest {
                 "instrumentingPackages=com.example,excludedPackages=scala",
                 "instrumentingPackages=com.example,excludedPackages=scala.concurrent.impl.",
                 "instrumentingPackages=com.example;scalax",
-                "instrumentingPackages=scala.concurrent.mytest"
+                "instrumentingPackages=scala.concurrent.mytest",
+                "instrumentingPackages=com.example;scala.collection.mutable.",
+                "instrumentingPackages=com.example,jmcManagedStatics=on",
+                "instrumentingPackages=com.example;scala.collection.mutable.,jmcManagedStatics=on"
             })
     void absentIsTheSameAsFalse(String options) throws Exception {
         Map<String, byte[]> files = new TreeMap<>(ScalaClassFiles.classFiles());

@@ -10,12 +10,16 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
 import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
 import java.util.concurrent.Callable;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.locks.LockSupport;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException;
 
@@ -38,6 +42,7 @@ class ScalaDirectWaitTest {
 
     private static final String LATCH = "scala.concurrent.impl.CompletionLatch";
     private static final String NEVER_ENDS = "scala.concurrent.Future.never";
+    private static final String PROMISE = "scala.concurrent.impl.Promise.DefaultPromise";
 
     /** The message names the wait, and what is not instrumented. */
     private static void names(String wait, String missing, String message) {
@@ -73,12 +78,18 @@ class ScalaDirectWaitTest {
 
     private static void futureRefused(ScalaClassFiles library, String missing)
             throws Exception {
+        futureRefused(library, missing, missing);
+    }
+
+    /** A call is refused before the latch is made, so it can name another class. */
+    private static void futureRefused(
+            ScalaClassFiles library, String missing, String missingAtTheCall) throws Exception {
         Callable<?> latch = () -> library.make(ScalaClassFiles.LATCH);
         names(FUTURE, missing, refusal("the latch", latch));
         outsideACheck("the latch", latch, 1);
         for (String name : new String[] {"ready", "result"}) {
             Callable<?> call = call(library, ScalaClassFiles.PROMISE, name);
-            names(FUTURE, missing, refusal(name, call));
+            names(FUTURE, missingAtTheCall, refusal(name, call));
             // The latch and the method.
             outsideACheck(name, call, 2);
         }
@@ -117,6 +128,10 @@ class ScalaDirectWaitTest {
     @ValueSource(
             strings = {
                 "instrumentingPackages=com.example",
+                "instrumentingPackages=com.example;scala.collection.mutable.",
+                "instrumentingPackages=com.example,jmcManagedStatics=on",
+                "instrumentingPackages=com.example;scala.collection.mutable.,jmcManagedStatics=on",
+                "instrumentingPackages=com.example,scalaLibrary=true,excludedPackages=scala,jmcManagedStatics=on",
                 "debug=false",
                 "instrumentingPackages=com.example,scalaLibrary=false",
                 "scalaLibrary=false",
@@ -144,7 +159,7 @@ class ScalaDirectWaitTest {
                 new ScalaClassFiles(
                         "instrumentingPackages=com.example,scalaLibrary=true,"
                                 + "excludedPackages=scala.concurrent.");
-        futureRefused(library, LATCH);
+        futureRefused(library, LATCH, PROMISE);
         neverRefused(library, NEVER_ENDS);
     }
 
@@ -158,7 +173,8 @@ class ScalaDirectWaitTest {
             })
     void futuresIfOnlyTheLatchIsNotInstrumented(String options) throws Exception {
         ScalaClassFiles library = new ScalaClassFiles(options);
-        futureRefused(library, LATCH);
+        // The first setting leaves out the class of the promise too.
+        futureRefused(library, LATCH, options.endsWith(".impl.") ? PROMISE : LATCH);
         neverRefusedAsInAProgram(library);
     }
 
@@ -182,6 +198,103 @@ class ScalaDirectWaitTest {
         ScalaClassFiles library = new ScalaClassFiles(options);
         futureNotRefused(library);
         neverRefusedAsInAProgram(library);
+    }
+
+    /** The methods of a promise that is completed already, so that there is no wait. */
+    private static Map<String, Callable<?>> onACompletedFuture(ScalaClassFiles library)
+            throws Exception {
+        Object promise = library.make(ScalaClassFiles.PROMISE);
+        Object duration = library.make(ScalaClassFiles.DURATION);
+        Map<String, Callable<?>> calls = new TreeMap<>();
+        for (Method method : promise.getClass().getMethods()) {
+            if (method.getName().equals("ready") || method.getName().equals("result")) {
+                calls.put(method.getName(), () -> method.invoke(promise, duration, null));
+            }
+        }
+        assertEquals(List.of("ready", "result"), List.copyOf(calls.keySet()));
+        return calls;
+    }
+
+    /**
+     * Whether the promise is completed at the call depends on a schedule that JMC does not see, so
+     * the call is refused in both cases.
+     */
+    @ParameterizedTest
+    @CsvSource(
+            delimiter = '|',
+            value = {
+                "instrumentingPackages=com.example | the Scala library",
+                "instrumentingPackages=com.example;scala.collection.mutable. | the Scala library",
+                "instrumentingPackages=com.example,jmcManagedStatics=on | the Scala library",
+                "debug=false | the Scala library",
+                "instrumentingPackages=com.example,scalaLibrary=false | the Scala library",
+                "scalaLibrary=false | the Scala library",
+                "instrumentingPackages=com.example,scalaLibrary=true,excludedPackages=scala | the Scala library",
+                "instrumentingPackages=com.example,scalaLibrary=true,excludedPackages=scala.concurrent. | scala.concurrent.impl.Promise.DefaultPromise",
+                "instrumentingPackages=com.example,scalaLibrary=true,excludedPackages=scala.concurrent.impl. | scala.concurrent.impl.Promise.DefaultPromise",
+                "instrumentingPackages=com.example,scalaLibrary=true,"
+                        + "excludedPackages=scala.concurrent.impl.Promise$DefaultPromise"
+                        + " | scala.concurrent.impl.Promise.DefaultPromise"
+            })
+    void completedFutureIfItsClassIsNotInstrumented(String options, String missing)
+            throws Exception {
+        ScalaClassFiles library = new ScalaClassFiles(options);
+        for (Map.Entry<String, Callable<?>> call : onACompletedFuture(library).entrySet()) {
+            names(FUTURE, missing, refusal(call.getKey(), call.getValue()));
+            outsideACheck(call.getKey(), call.getValue(), 1);
+        }
+    }
+
+    /** The latch is instrumented, but JMC would not see who completes the promise. */
+    @Test
+    void unfinishedFutureIfOnlyItsClassIsNotInstrumented() throws Exception {
+        ScalaClassFiles library =
+                new ScalaClassFiles(
+                        "instrumentingPackages=com.example,scalaLibrary=true,"
+                                + "excludedPackages=scala.concurrent.impl.Promise$DefaultPromise");
+        for (String name : new String[] {"ready", "result"}) {
+            Callable<?> call = call(library, ScalaClassFiles.PROMISE, name);
+            names(FUTURE, PROMISE, refusal(name, call));
+            outsideACheck(name, call, 2);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "instrumentingPackages=com.example,scalaLibrary=true",
+                "scalaLibrary=true",
+                "instrumentingPackages=com.example,scalaLibrary=true,jmcManagedStatics=on",
+                "instrumentingPackages=scala.concurrent.",
+                "instrumentingPackages=com.example,scalaLibrary=true,excludedPackages=scala.collection"
+            })
+    void completedFutureIfTheLibraryIsInstrumented(String options) throws Exception {
+        ScalaClassFiles library = new ScalaClassFiles(options);
+        for (Map.Entry<String, Callable<?>> call : onACompletedFuture(library).entrySet()) {
+            int before = ScalaClassFiles.count();
+            assertNull(ScalaClassFiles.thrownInACheck(call.getValue()), call.getKey());
+            assertEquals(before + 1, ScalaClassFiles.count(), call.getKey());
+        }
+    }
+
+    /** They do not wait; the README names what a check does not see of them. */
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "instrumentingPackages=com.example",
+                "instrumentingPackages=com.example;scala.collection.mutable.",
+                "instrumentingPackages=com.example,scalaLibrary=true",
+                "instrumentingPackages=com.example,scalaLibrary=true,"
+                        + "excludedPackages=scala.concurrent.impl.Promise$DefaultPromise"
+            })
+    void otherMethodsOfAFutureAreNotRefused(String options) throws Exception {
+        ScalaClassFiles library = new ScalaClassFiles(options);
+        for (String name : new String[] {"value", "isCompleted", "onComplete"}) {
+            Callable<?> call = call(library, ScalaClassFiles.PROMISE, name);
+            int before = ScalaClassFiles.count();
+            assertNull(ScalaClassFiles.thrownInACheck(call), name);
+            assertEquals(before + 1, ScalaClassFiles.count(), name);
+        }
     }
 
     /** Calls the method that makes the call with this name on the thing. */

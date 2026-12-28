@@ -59,6 +59,10 @@ class ScalaAwaitTest {
             delimiter = '|',
             value = {
                 "instrumentingPackages=com.example | the Scala library",
+                "instrumentingPackages=com.example;scala.collection.mutable. | the Scala library",
+                "instrumentingPackages=com.example,jmcManagedStatics=on | the Scala library",
+                "instrumentingPackages=com.example;scala.collection.mutable.,jmcManagedStatics=on | the Scala library",
+                "instrumentingPackages=com.example,scalaLibrary=true,excludedPackages=scala,jmcManagedStatics=on | the Scala library",
                 "debug=false | the Scala library",
                 "instrumentingPackages=com.example,scalaLibrary=false | the Scala library",
                 "scalaLibrary=false | the Scala library",
@@ -109,6 +113,7 @@ class ScalaAwaitTest {
     @ValueSource(
             strings = {
                 "instrumentingPackages=com.example,scalaLibrary=true",
+                "instrumentingPackages=com.example,scalaLibrary=true,jmcManagedStatics=on",
                 "instrumentingPackages=com.example,scalaLibrary=true,excludedPackages=scala.collection",
                 "instrumentingPackages=scala.concurrent",
                 "instrumentingPackages=scala.concurrent,scalaLibrary=false"

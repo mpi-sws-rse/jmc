@@ -114,6 +114,10 @@ class ScalaWaitRefusalTest {
     @ValueSource(
             strings = {
                 "instrumentingPackages=com.example",
+                "instrumentingPackages=com.example;scala.collection.mutable.",
+                "instrumentingPackages=com.example,jmcManagedStatics=on",
+                "instrumentingPackages=com.example;scala.collection.mutable.,jmcManagedStatics=on",
+                "instrumentingPackages=com.example,scalaLibrary=true,excludedPackages=scala,jmcManagedStatics=on",
                 "debug=false",
                 "instrumentingPackages=com.example,excludedPackages=scala.concurrent.impl.",
                 "instrumentingPackages=com.example,excludedPackages=scala.concurrent.",
@@ -141,6 +145,7 @@ class ScalaWaitRefusalTest {
     @ValueSource(
             strings = {
                 "instrumentingPackages=com.example,scalaLibrary=true",
+                "instrumentingPackages=com.example,scalaLibrary=true,jmcManagedStatics=on",
                 "scalaLibrary=true",
                 "instrumentingPackages=com.example,scalaLibrary=true,excludedPackages=scala.concurrent.impl."
             })

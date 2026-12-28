@@ -25,6 +25,10 @@ class ScalaSettingLogTest {
     private static final Pattern RACES = Pattern.compile("\\braces?\\b");
     private static final Pattern COLLECTIONS = Pattern.compile("\\bcollections\\b");
 
+    /** The prefix with its dot, and nothing right after it that would be copied with it. */
+    private static final Pattern MUTABLE =
+            Pattern.compile("(?<![\\w.])scala\\.collection\\.mutable\\.(?=[\\s'\"`,;:)]|$)");
+
     /** Keeps the messages of a logger. */
     private static final class Messages extends AbstractAppender {
         private final List<String> all = new ArrayList<>();
@@ -148,6 +152,27 @@ class ScalaSettingLogTest {
         assertTrue(text.endsWith(" scalaLibrary=true"), text);
     }
 
+    /** The mutable collections can be instrumented alone, best with a strategy that samples. */
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "instrumentingPackages=com.example",
+                "debug=false",
+                "instrumentingPackages=com.example,scalaLibrary=false",
+                "scalaLibrary=false",
+                "instrumentingPackages=com.example,jmcManagedStatics=on"
+            })
+    void howToInstrumentOnlyTheMutableCollections(String options) throws Exception {
+        List<String> lines = lines(options, "scala/Option", "scala/collection/mutable/HashMap");
+        assertEquals(1, lines.size(), lines.toString());
+        String text = text(lines.get(0));
+        assertTrue(MUTABLE.matcher(text).find(), text);
+        assertTrue(text.contains("random"), text);
+        assertTrue(text.contains("pct"), text);
+        assertFalse(text.contains("\n"), text);
+        assertTrue(text.endsWith(" scalaLibrary=true"), text);
+    }
+
     /** None of this is said if the option is on. */
     @ParameterizedTest
     @ValueSource(
@@ -166,6 +191,7 @@ class ScalaSettingLogTest {
         assertFalse(text.contains("excludedPackages"), text);
         assertFalse(RACES.matcher(text).find(), text);
         assertFalse(COLLECTIONS.matcher(text).find(), text);
+        assertFalse(text.contains("scala.collection.mutable"), text);
     }
 
     /** The switch is on, but the library is not instrumented, and the line says why. */

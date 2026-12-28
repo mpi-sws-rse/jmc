@@ -72,6 +72,60 @@ class ScalaLibraryArgsTest {
         }
     }
 
+    /** This option and the one for static initialisers do not depend on each other. */
+    @ParameterizedTest
+    @CsvSource({"true, on", "true, off", "false, on", "false, off"})
+    void withTheOptionForStaticInitialisers(boolean library, String statics) {
+        String first = "scalaLibrary=" + library;
+        String second = "jmcManagedStatics=" + statics;
+        for (String options :
+                new String[] {
+                    first + "," + second,
+                    second + "," + first,
+                    second + ",instrumentingPackages=com.example;scala," + first,
+                    first + ",instrumentingPackages=com.example;scala," + second
+                }) {
+            AgentArgs args = new AgentArgs(options);
+            assertEquals(library, args.isScalaLibrary(), options);
+            assertEquals(statics.equals("on"), args.isManagedStatics(), options);
+            assertTrue(args.toString().contains("scalaLibrary=" + library), args.toString());
+            assertTrue(
+                    args.toString().contains("managedStatics=" + statics.equals("on")),
+                    args.toString());
+        }
+    }
+
+    /** Neither option is on because the other one is. */
+    @Test
+    void oneOptionWithoutTheOther() {
+        AgentArgs library = new AgentArgs("scalaLibrary=true");
+        assertTrue(library.isScalaLibrary());
+        assertFalse(library.isManagedStatics());
+        AgentArgs statics = new AgentArgs("jmcManagedStatics=on");
+        assertFalse(statics.isScalaLibrary());
+        assertTrue(statics.isManagedStatics());
+    }
+
+    /** A bad value is an error that names its option, also next to a good value of the other one. */
+    @ParameterizedTest
+    @CsvSource(
+            delimiter = '|',
+            value = {
+                "scalaLibrary=on,jmcManagedStatics=on | scalaLibrary",
+                "jmcManagedStatics=on,scalaLibrary=on | scalaLibrary",
+                "scalaLibrary=true,jmcManagedStatics=true | jmcManagedStatics",
+                "jmcManagedStatics=true,scalaLibrary=true | jmcManagedStatics",
+                "scalaLibrary=true,jmcManagedStatics | jmcManagedStatics",
+                "jmcManagedStatics=on,scalaLibrary | scalaLibrary",
+                "jmcManagedStatics=on,instrumentingPackages=scala | scalaLibrary",
+                "instrumentingPackages=scala,jmcManagedStatics=off | scalaLibrary"
+            })
+    void aBadValueNextToTheOtherOption(String options, String named) {
+        IllegalArgumentException e =
+                assertThrows(IllegalArgumentException.class, () -> new AgentArgs(options));
+        assertTrue(e.getMessage().contains(named), e.getMessage());
+    }
+
     /** A program whose own package is in {@code scala} would else be left out without a word. */
     @ParameterizedTest
     @CsvSource(

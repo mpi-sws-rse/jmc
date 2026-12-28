@@ -16,6 +16,7 @@ import org.mpi_sws.jmc.agent.PremainInstrumentor;
 import org.mpi_sws.jmc.runtime.JmcRefusal;
 import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.Handle;
+import org.objectweb.asm.Label;
 import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.Type;
@@ -117,6 +118,15 @@ public final class ScalaClassFiles extends ClassLoader {
                     "scala/sys/process/BasicIO$LazilyListed$",
                     "scala/sys/process/BasicIO$Streamed$");
 
+    static final String TRIE_MAP = "scala/collection/concurrent/TrieMap";
+    static final String TRIE_MAP_OBJECT = "scala/collection/concurrent/TrieMap$";
+
+    /** The length of a wait; the promise of these files is completed if a wait gets one. */
+    static final String DURATION = "scala/concurrent/duration/Duration";
+
+    /** The map of all symbols is one. */
+    static final String UNIQUENESS_CACHE = "scala/UniquenessCache";
+
     /** A class of the program that calls the methods of Await. */
     static final String CALLER = "com/example/Caller";
 
@@ -135,9 +145,20 @@ public final class ScalaClassFiles extends ClassLoader {
     private static final String CONTEXT_TRAIT = "scala/concurrent/ExecutionContext";
     private static final String CONTEXT_EXECUTOR = "scala/concurrent/ExecutionContextExecutor";
     private static final String AWAITABLE = "scala/concurrent/Awaitable";
-    private static final String DURATION = "scala/concurrent/duration/Duration";
     private static final String LOCK_SUPPORT = "java/util/concurrent/locks/LockSupport";
     private static final String OPTION = "scala/Option";
+    private static final String FUNCTION_WITH_PARAMETER = "scala/Function1";
+    private static final String UPDATER =
+            "java/util/concurrent/atomic/AtomicReferenceFieldUpdater";
+    private static final String NODE = "scala/collection/concurrent/INode";
+    private static final String TUPLE = "scala/Tuple2";
+    private static final String HASHING = "scala/util/hashing/Hashing";
+    private static final String EQUIV = "scala/math/Equiv";
+    private static final String ANY_MAP = "scala/collection/Map";
+    private static final String ITERABLE_ONCE = "scala/collection/IterableOnce";
+    private static final String SEQ = "scala/collection/immutable/Seq";
+    private static final String BUILDER = "scala/collection/mutable/GrowableBuilder";
+    private static final String QUEUED = "java/util/concurrent/locks/AbstractQueuedSynchronizer";
     private static final String CAN_AWAIT = "scala/concurrent/CanAwait";
     private static final String NOTHING = "scala/runtime/Nothing$";
     private static final String TASK_SUPPORT = "scala/collection/parallel/TaskSupport";
@@ -173,6 +194,11 @@ public final class ScalaClassFiles extends ClassLoader {
     ScalaClassFiles(String options) {
         super(ScalaClassFiles.class.getClassLoader());
         agent = new PremainInstrumentor(new AgentArgs(options));
+    }
+
+    /** Takes another file for a class that is not loaded yet. */
+    void put(String internalName, byte[] file) {
+        files.put(internalName, file);
     }
 
     /** The end of a refusal, for the library as a whole or for the name of one class. */
@@ -281,6 +307,8 @@ public final class ScalaClassFiles extends ClassLoader {
         waits(files);
         processes(files);
         callsOfProcesses(files);
+        trieMap(files);
+        files.put(UNIQUENESS_CACHE, uniquenessCache());
         files.put(CALLER, caller());
         return files;
     }
@@ -529,7 +557,9 @@ public final class ScalaClassFiles extends ClassLoader {
 
     private static void await(Map<String, byte[]> files) {
         files.put(AWAITABLE, end(trait(AWAITABLE)));
-        files.put(DURATION, end(type(DURATION, OBJECT)));
+        ClassWriter duration = type(DURATION, OBJECT);
+        constructor(duration, "()V", OBJECT, "()V");
+        files.put(DURATION, end(duration));
 
         ClassWriter object = type(AWAIT_OBJECT, OBJECT);
         constructor(object, "()V", OBJECT, "()V");
@@ -545,8 +575,8 @@ public final class ScalaClassFiles extends ClassLoader {
 
     /**
      * The futures with the methods that {@code Await} calls, and a program can call itself. The promise
-     * is never finished, so it makes a latch. Of the other future, {@code ready} parks without a limit
-     * and {@code result} with one.
+     * makes a latch if the duration is null; with one it is completed already, and does not wait. Of
+     * the other future, {@code ready} parks without a limit and {@code result} with one.
      */
     private static void futures(Map<String, byte[]> files) {
         files.put(CAN_AWAIT, end(trait(CAN_AWAIT)));
@@ -564,10 +594,26 @@ public final class ScalaClassFiles extends ClassLoader {
             int start = descriptor.indexOf('(');
             MethodVisitor mv =
                     begin(promise, descriptor.substring(0, start), descriptor.substring(start) + ";");
+            Label completed = new Label();
+            mv.visitVarInsn(Opcodes.ALOAD, 1);
+            mv.visitJumpInsn(Opcodes.IFNONNULL, completed);
             make(mv, LATCH);
             mv.visitInsn(Opcodes.POP);
+            mv.visitLabel(completed);
+            mv.visitFrame(Opcodes.F_SAME, 0, null, 0, null);
             endWithNull(mv);
         }
+        files.put(FUNCTION_WITH_PARAMETER, end(trait(FUNCTION_WITH_PARAMETER)));
+        method(promise, Opcodes.ACC_PUBLIC, "value", "()L" + OPTION + ";");
+        method(
+                promise,
+                Opcodes.ACC_PUBLIC,
+                "onComplete",
+                "(L" + FUNCTION_WITH_PARAMETER + ";L" + CONTEXT_TRAIT + ";)V");
+        MethodVisitor isCompleted = begin(promise, "isCompleted", "()Z");
+        callReached(isCompleted);
+        isCompleted.visitInsn(Opcodes.ICONST_1);
+        finish(isCompleted, Opcodes.IRETURN);
         files.put(PROMISE, end(promise));
 
         ClassWriter never = type(NEVER, OBJECT);
@@ -582,6 +628,225 @@ public final class ScalaClassFiles extends ClassLoader {
         call(result, Opcodes.INVOKESTATIC, LOCK_SUPPORT, "parkNanos", "(L" + OBJECT + ";J)V");
         endWithNull(result);
         files.put(NEVER, end(never));
+    }
+
+    /**
+     * The map and its companion object. As in Scala 2.13.16, all public constructors end in the
+     * private one, and each operation gets to the field {@code root} by the same methods as there;
+     * the method that reads the field calls {@link #reached} instead. The object is as a map that is
+     * not read-only. Its field is there for the updater only.
+     */
+    private static void trieMap(Map<String, byte[]> files) {
+        String iterator = "scala/collection/Iterator";
+        String iterable = "scala/collection/Iterable";
+        String set = "scala/collection/Set";
+        String view = "scala/collection/MapView";
+        for (String name :
+                new String[] {
+                    NODE, TUPLE, HASHING, EQUIV, ANY_MAP, ITERABLE_ONCE, SEQ, BUILDER, iterator,
+                    iterable, set, view
+                }) {
+            files.put(name, end(trait(name)));
+        }
+
+        String object = "L" + OBJECT + ";";
+        String option = "L" + OPTION + ";";
+        String map = "L" + TRIE_MAP + ";";
+        String one = "(" + object + ")";
+        String two = "(" + object + object + ")";
+        String three = "(" + object + object + object + ")";
+        ClassWriter w = type(TRIE_MAP, OBJECT);
+        w.visitField(Opcodes.ACC_PRIVATE | Opcodes.ACC_VOLATILE, "root", object, null, null)
+                .visitEnd();
+        constructorsOfTrieMap(w);
+
+        MethodVisitor root =
+                w.visitMethod(Opcodes.ACC_PRIVATE, "root", "()" + object, null, null);
+        root.visitCode();
+        endWithNull(root);
+        String node = "(Z)L" + NODE + ";";
+        by(w, true, "RDCSS_READ_ROOT", node, "root", "()" + object);
+        by(w, true, "readRoot", node, "RDCSS_READ_ROOT", node);
+
+        String lookup = "(" + object + "I)" + object;
+        String insert = "(" + object + "I" + object + ")V";
+        String insertIf = "(" + object + "I" + object + object + "Z)" + option;
+        String delete = "(" + object + object + "II)" + option;
+        by(w, false, "lookuphc", lookup, "RDCSS_READ_ROOT", node);
+        by(w, false, "inserthc", insert, "RDCSS_READ_ROOT", node);
+        by(w, false, "insertifhc", insertIf, "RDCSS_READ_ROOT", node);
+        by(w, false, "removehc", delete, "RDCSS_READ_ROOT", node);
+
+        String orElse = "(" + object + "L" + FUNCTION + ";)" + object;
+        by(w, true, "lookup", one + object, "lookuphc", lookup);
+        by(w, true, "apply", one + object, "lookuphc", lookup);
+        by(w, true, "get", one + option, "lookuphc", lookup);
+        by(w, true, "getOrElseUpdate", orElse, "lookuphc", lookup);
+        by(w, true, "update", two + "V", "inserthc", insert);
+        by(w, true, "addOne", "(L" + TUPLE + ";)" + map, "update", two + "V");
+        by(w, true, "put", two + option, "insertifhc", insertIf);
+        by(w, true, "putIfAbsent", two + option, "insertifhc", insertIf);
+        by(w, true, "replace", two + option, "insertifhc", insertIf);
+        by(w, true, "replace", three + "Z", "insertifhc", insertIf);
+        by(w, true, "remove", one + option, "removehc", delete);
+        by(w, true, "remove", two + "Z", "removehc", delete);
+        by(w, true, "subtractOne", one + map, "remove", one + option);
+        by(w, true, "clear", "()V", "RDCSS_READ_ROOT", node);
+        by(w, true, "snapshot", "()" + map, "RDCSS_READ_ROOT", node);
+        String snapshot = "()L" + ANY_MAP + ";";
+        by(w, true, "readOnlySnapshot", snapshot, "RDCSS_READ_ROOT", node);
+        by(w, true, "size", "()I", "readOnlySnapshot", snapshot);
+        by(w, true, "isEmpty", "()Z", "readOnlySnapshot", snapshot);
+        by(w, true, "iterator", "()L" + iterator + ";", "readOnlySnapshot", snapshot);
+        by(w, true, "values", "()L" + iterable + ";", "readOnlySnapshot", snapshot);
+        by(w, true, "keySet", "()L" + set + ";", "readOnlySnapshot", snapshot);
+        by(w, true, "view", "()L" + view + ";", "readOnlySnapshot", snapshot);
+        files.put(TRIE_MAP, end(w));
+
+        ClassWriter companion = type(TRIE_MAP_OBJECT, OBJECT);
+        constructor(companion, "()V", OBJECT, "()V");
+        String from = "(L" + ITERABLE_ONCE + ";)" + map;
+        for (String method :
+                new String[] {
+                    "empty()" + map, "from" + from, "newBuilder()L" + BUILDER + ";"
+                }) {
+            int start = method.indexOf('(');
+            MethodVisitor mv =
+                    begin(companion, method.substring(0, start), method.substring(start));
+            make(mv, TRIE_MAP);
+            mv.visitInsn(Opcodes.POP);
+            endWithNull(mv);
+        }
+        MethodVisitor apply = begin(companion, "apply", "(L" + SEQ + ";)" + object);
+        apply.visitVarInsn(Opcodes.ALOAD, 0);
+        apply.visitInsn(Opcodes.ACONST_NULL);
+        call(apply, Opcodes.INVOKEVIRTUAL, TRIE_MAP_OBJECT, "from", from);
+        finish(apply, Opcodes.ARETURN);
+        files.put(TRIE_MAP_OBJECT, end(companion));
+    }
+
+    private static void constructorsOfTrieMap(ClassWriter w) {
+        String two = "(L" + HASHING + ";L" + EQUIV + ";)V";
+        String all = "(L" + OBJECT + ";L" + UPDATER + ";L" + HASHING + ";L" + EQUIV + ";)V";
+        MethodVisitor first = begin(w, "<init>", "()V");
+        first.visitVarInsn(Opcodes.ALOAD, 0);
+        first.visitInsn(Opcodes.ACONST_NULL);
+        first.visitInsn(Opcodes.ACONST_NULL);
+        call(first, Opcodes.INVOKESPECIAL, TRIE_MAP, "<init>", two);
+        finish(first, Opcodes.RETURN);
+
+        MethodVisitor second = begin(w, "<init>", two);
+        second.visitVarInsn(Opcodes.ALOAD, 0);
+        second.visitInsn(Opcodes.ACONST_NULL);
+        second.visitLdcInsn(Type.getObjectType(TRIE_MAP));
+        second.visitLdcInsn(Type.getObjectType(OBJECT));
+        second.visitLdcInsn("root");
+        call(
+                second,
+                Opcodes.INVOKESTATIC,
+                UPDATER,
+                "newUpdater",
+                "(Ljava/lang/Class;Ljava/lang/Class;Ljava/lang/String;)L" + UPDATER + ";");
+        second.visitVarInsn(Opcodes.ALOAD, 1);
+        second.visitVarInsn(Opcodes.ALOAD, 2);
+        call(second, Opcodes.INVOKESPECIAL, TRIE_MAP, "<init>", all);
+        finish(second, Opcodes.RETURN);
+
+        MethodVisitor last = w.visitMethod(Opcodes.ACC_PRIVATE, "<init>", all, null, null);
+        last.visitCode();
+        last.visitVarInsn(Opcodes.ALOAD, 0);
+        call(last, Opcodes.INVOKESPECIAL, OBJECT, "<init>", "()V");
+        callReached(last);
+        finish(last, Opcodes.RETURN);
+    }
+
+    /**
+     * A method of the map that calls another one of the map, with null, 0 and false, and returns
+     * nothing or one of these.
+     */
+    private static void by(
+            ClassWriter w,
+            boolean isPublic,
+            String name,
+            String descriptor,
+            String called,
+            String calledDescriptor) {
+        MethodVisitor mv =
+                w.visitMethod(
+                        isPublic ? Opcodes.ACC_PUBLIC : Opcodes.ACC_PRIVATE,
+                        name,
+                        descriptor,
+                        null,
+                        null);
+        mv.visitCode();
+        mv.visitVarInsn(Opcodes.ALOAD, 0);
+        for (Type parameter : Type.getArgumentTypes(calledDescriptor)) {
+            pushDefault(mv, parameter);
+        }
+        boolean toPrivate = called.equals("root") || called.endsWith("hc");
+        call(
+                mv,
+                toPrivate ? Opcodes.INVOKESPECIAL : Opcodes.INVOKEVIRTUAL,
+                TRIE_MAP,
+                called,
+                calledDescriptor);
+        if (Type.getReturnType(calledDescriptor).getSize() == 1) {
+            mv.visitInsn(Opcodes.POP);
+        }
+        Type returned = Type.getReturnType(descriptor);
+        pushDefault(mv, returned);
+        finish(mv, returned.getOpcode(Opcodes.IRETURN));
+    }
+
+    private static void pushDefault(MethodVisitor mv, Type type) {
+        if (type.getSort() == Type.OBJECT) {
+            mv.visitInsn(Opcodes.ACONST_NULL);
+        } else if (type.getSort() != Type.VOID) {
+            mv.visitInsn(Opcodes.ICONST_0);
+        }
+    }
+
+    /** The cache makes its lock in the constructor; the method {@code lock} locks its argument. */
+    private static byte[] uniquenessCache() {
+        String lock = "java/util/concurrent/locks/ReentrantReadWriteLock";
+        ClassWriter w = type(UNIQUENESS_CACHE, OBJECT);
+        MethodVisitor init = begin(w, "<init>", "()V");
+        init.visitVarInsn(Opcodes.ALOAD, 0);
+        call(init, Opcodes.INVOKESPECIAL, OBJECT, "<init>", "()V");
+        make(init, lock);
+        init.visitInsn(Opcodes.POP);
+        callReached(init);
+        finish(init, Opcodes.RETURN);
+        calling(w, lock + "$ReadLock", "lock", "()V");
+        return end(w);
+    }
+
+    /** The latch with its superclass of the JDK, which the other file for it leaves out. */
+    static byte[] latchWithItsSuperclass() {
+        ClassWriter w = type(LATCH, QUEUED);
+        constructor(w, "()V", QUEUED, "()V");
+        return end(w);
+    }
+
+    /** The variable with the wait of its timed {@code get}, as Scala compiles it. */
+    static byte[] variableThatWaits() {
+        ClassWriter w = type(SYNC_VAR, OBJECT);
+        constructor(w, "()V", OBJECT, "()V");
+        MethodVisitor waiting =
+                w.visitMethod(Opcodes.ACC_PRIVATE, "waitMeasuringElapsed", "(J)J", null, null);
+        waiting.visitCode();
+        waiting.visitVarInsn(Opcodes.ALOAD, 0);
+        waiting.visitVarInsn(Opcodes.LLOAD, 1);
+        call(waiting, Opcodes.INVOKEVIRTUAL, SYNC_VAR, "wait", "(J)V");
+        waiting.visitInsn(Opcodes.LCONST_0);
+        finish(waiting, Opcodes.LRETURN);
+        MethodVisitor get = begin(w, "get", "(J)L" + OPTION + ";");
+        get.visitVarInsn(Opcodes.ALOAD, 0);
+        get.visitVarInsn(Opcodes.LLOAD, 1);
+        call(get, Opcodes.INVOKESPECIAL, SYNC_VAR, "waitMeasuringElapsed", "(J)J");
+        get.visitInsn(Opcodes.POP2);
+        endWithNull(get);
+        return end(w);
     }
 
     /** Each class has a method with the name of each call that is refused; it makes the call on its argument. */

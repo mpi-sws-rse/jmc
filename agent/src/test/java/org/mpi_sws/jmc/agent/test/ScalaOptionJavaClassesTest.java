@@ -32,7 +32,8 @@ import org.objectweb.asm.tree.ClassNode;
 
 /**
  * The option {@code scalaLibrary} changes nothing for classes that are not of the Scala library: the
- * output of the agent is the same with the option absent, true and false.
+ * output of the agent is the same with the option absent, true and false, whatever the option {@code
+ * jmcManagedStatics} is.
  *
  * <p>The classes are those of these tests, of the module core, and of the library ASM.
  */
@@ -112,10 +113,17 @@ class ScalaOptionJavaClassesTest {
     }
 
     /** A failure in the agent is kept for the whole JVM, so it is looked for without the agent. */
-    private static boolean canBeInstrumented(ClassLoader loader, byte[] file, boolean readValues) {
+    private static boolean canBeInstrumented(
+            ClassLoader loader, byte[] file, boolean readValues, boolean managedStatics) {
         try {
             JmcVisitor.transform(
-                    file, InstrumentationLevel.FULL, readValues, loader, name -> true, name -> null);
+                    file,
+                    InstrumentationLevel.FULL,
+                    readValues,
+                    managedStatics,
+                    loader,
+                    name -> true,
+                    name -> null);
             return true;
         } catch (RuntimeException | LinkageError e) {
             return false;
@@ -131,21 +139,34 @@ class ScalaOptionJavaClassesTest {
         addClassFiles(ClassNode.class, files);
         ClassLoader loader = loaderOf(files);
         int instrumented = 0;
+        int changedByStatics = 0;
         List<String> leftOut = new ArrayList<>();
         for (Map.Entry<String, byte[]> file : files.entrySet()) {
-            if (!canBeInstrumented(loader, file.getValue(), false)
-                    || !canBeInstrumented(loader, file.getValue(), true)) {
+            if (!canBeInstrumented(loader, file.getValue(), false, false)
+                    || !canBeInstrumented(loader, file.getValue(), true, false)
+                    || !canBeInstrumented(loader, file.getValue(), false, true)
+                    || !canBeInstrumented(loader, file.getValue(), true, true)) {
                 leftOut.add(file.getKey());
                 continue;
             }
             for (String options :
                     new String[] {"debug=false", "instrumentingPackages=org.mpi_sws,readValues=true"}) {
                 byte[] absent = transform(options, loader, file);
-                for (boolean value : new boolean[] {true, false}) {
-                    assertArrayEquals(
-                            absent,
-                            transform(options + ",scalaLibrary=" + value, loader, file),
-                            file.getKey() + " with " + options + " and scalaLibrary=" + value);
+                for (String statics :
+                        new String[] {"", ",jmcManagedStatics=off", ",jmcManagedStatics=on"}) {
+                    String both = options + statics;
+                    byte[] withoutLibrary = transform(both, loader, file);
+                    for (boolean value : new boolean[] {true, false}) {
+                        assertArrayEquals(
+                                withoutLibrary,
+                                transform(both + ",scalaLibrary=" + value, loader, file),
+                                file.getKey() + " with " + both + " and scalaLibrary=" + value);
+                    }
+                    if (!statics.endsWith("=on")) {
+                        assertArrayEquals(absent, withoutLibrary, file.getKey() + " with " + both);
+                    } else if (!Arrays.equals(absent, withoutLibrary)) {
+                        changedByStatics++;
+                    }
                 }
                 if (!Arrays.equals(absent, file.getValue())) {
                     instrumented++;
@@ -156,6 +177,7 @@ class ScalaOptionJavaClassesTest {
                 files.size() + " class files, " + instrumented + " outputs differ from the input,"
                         + " left out: " + leftOut);
         assertTrue(instrumented > 200, "too few classes were instrumented: " + instrumented);
+        assertTrue(changedByStatics > 0, "the option jmcManagedStatics changed no class");
         assertTrue(leftOut.size() * 20 < files.size(), "too many were left out: " + leftOut);
     }
 }

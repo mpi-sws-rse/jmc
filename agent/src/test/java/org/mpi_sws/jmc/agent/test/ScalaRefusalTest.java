@@ -51,6 +51,11 @@ class ScalaRefusalTest {
                 program + ",excludedPackages=scala.concurrent.impl.",
                 program + ",scalaLibrary=true,excludedPackages=scala.concurrent.impl.",
                 "debug=false",
+                program + ";scala.collection.mutable.",
+                program + ";scala.collection.mutable.,jmcManagedStatics=on",
+                program + ",jmcManagedStatics=on",
+                program + ",scalaLibrary=true,jmcManagedStatics=on",
+                program + ",scalaLibrary=true,excludedPackages=scala,jmcManagedStatics=on",
                 "scalaLibrary=true",
                 "scalaLibrary=false");
     }
