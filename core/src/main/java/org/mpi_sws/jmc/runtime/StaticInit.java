@@ -497,7 +497,8 @@ public final class StaticInit {
         if (!state.managed) {
             return;
         }
-        if (!JmcRefusal.inACheck()) {
+        // Also between two executions: the next one would take the class for initialized.
+        if (JmcRuntime.isOutside()) {
             outsideACheck(type);
             return;
         }
