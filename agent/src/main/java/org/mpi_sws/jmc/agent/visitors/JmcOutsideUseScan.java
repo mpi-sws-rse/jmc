@@ -46,10 +46,9 @@ import org.objectweb.asm.Opcodes;
  * its class file; a use in a class of the packages {@code org.apache.logging.log4j} and {@code
  * org.objectweb.asm} (and the packages below them) that is loaded before the agent starts: the
  * agent loads these libraries itself, and they are not scanned then. A class inside the packages
- * has no instrumentation, and nothing reports it,
- * if a loader of the program loads it inside its own search for a class file during a
- * transformation, or if the JVM loads it as the superclass of a class whose loading then fails
- * during a transformation. A use through a class without a
+ * has no instrumentation, and nothing reports it, if a loader of the program loads it inside its
+ * own search for a class file during a transformation, or if the JVM loads it as the superclass
+ * of a class whose loading then fails during a transformation. A use through a class without a
  * readable class file is not seen either if that class is defined by a loader that is neither
  * the loader of the reading class nor one of its parents, or if it is never shown to the agent.
  */
@@ -123,6 +122,9 @@ public final class JmcOutsideUseScan {
     /** The classes inside the packages that the agent was shown, with dots, by loader. */
     private static final Map<LoaderKey, Set<String>> SHOWN_INSIDE = new ConcurrentHashMap<>();
 
+    /** The internal names of the classes that were shown and whose members were not read. */
+    private static final Set<String> UNREADABLE = ConcurrentHashMap.newKeySet();
+
     /** The lookups to finish when the agent is shown a class, by its internal name. */
     private static final Map<String, List<Waiting>> WAITING = new ConcurrentHashMap<>();
 
@@ -174,8 +176,7 @@ public final class JmcOutsideUseScan {
         if (scope == null) {
             return;
         }
-        Set<String> shown = SHOWN_INSIDE.get(new LoaderKey(loaded.getClassLoader()));
-        checkOne(loaded, reportsInside && (shown == null || !shown.contains(loaded.getName())));
+        checkOne(loaded, reportsInside && !isShownInside(loaded));
         if (loaded.getSuperclass() != null) {
             check(loaded.getSuperclass());
         }
@@ -192,7 +193,12 @@ public final class JmcOutsideUseScan {
      * @param loaded the class
      */
     public static void checkLoadedBefore(Class<?> loaded) {
-        checkOne(loaded, reportsInside);
+        checkOne(loaded, reportsInside && !isShownInside(loaded));
+    }
+
+    private static boolean isShownInside(Class<?> loaded) {
+        Set<String> shown = SHOWN_INSIDE.get(new LoaderKey(loaded.getClassLoader()));
+        return shown != null && shown.contains(loaded.getName());
     }
 
     private static void checkOne(Class<?> loaded, boolean reportInside) {
@@ -252,6 +258,7 @@ public final class JmcOutsideUseScan {
         } catch (RuntimeException e) {
             // Its members cannot be read; the field references below need only the constants.
             LOGGER.debug("The members of class {} could not be read", name);
+            UNREADABLE.add(name.replace('.', '/'));
             List<Waiting> waiting = WAITING.get(name.replace('.', '/'));
             if (waiting != null && !waiting.isEmpty()) {
                 // A lookup stopped at this class and cannot be finished without its members.
@@ -356,6 +363,10 @@ public final class JmcOutsideUseScan {
             WAITING.computeIfAbsent(absent, t -> new CopyOnWriteArrayList<>()).add(lookup);
         }
         for (String absent : missing) {
+            if (UNREADABLE.contains(absent)) {
+                // The lookup stopped at a class that was shown and whose members were not read.
+                JmcRefusal.outsideClassUsesStatic(absent.replace('/', '.'), null);
+            }
             for (ClassLoader l = loader; l != null; l = l.getParent()) {
                 Map<String, Info> shown = SHOWN.get(new LoaderKey(l));
                 if (shown != null && shown.containsKey(absent)) {
@@ -476,11 +487,17 @@ public final class JmcOutsideUseScan {
     }
 
     private static Map<String, Info> known(ClassLoader loader) {
-        KNOWN.keySet().removeIf(key -> key.get() == null);
-        SHOWN.keySet().removeIf(key -> key.get() == null);
-        SHOWN_INSIDE.keySet().removeIf(key -> key.get() == null);
+        LoaderKey key = new LoaderKey(loader);
+        Map<String, Info> known = KNOWN.get(key);
+        if (known != null) {
+            return known;
+        }
+        // A new loader: the time to forget the loaders that are gone.
+        KNOWN.keySet().removeIf(k -> k.get() == null);
+        SHOWN.keySet().removeIf(k -> k.get() == null);
+        SHOWN_INSIDE.keySet().removeIf(k -> k.get() == null);
         WAITING.values().forEach(list -> list.removeIf(lookup -> lookup.loader().get() == null));
-        return KNOWN.computeIfAbsent(new LoaderKey(loader), l -> new ConcurrentHashMap<>());
+        return KNOWN.computeIfAbsent(key, l -> new ConcurrentHashMap<>());
     }
 
     private static Info info(String type, ClassLoader loader) {

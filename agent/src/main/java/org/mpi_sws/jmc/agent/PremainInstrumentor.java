@@ -355,8 +355,10 @@ public class PremainInstrumentor implements ClassFileTransformer {
                 !agentArgs.getInstrumentingPackages().isEmpty());
         for (Class<?> c : loaded) {
             try {
+                // A class of these libraries that is inside the packages is still looked at.
                 if (c.getClassLoader() == null
-                        || JmcOutsideUseScan.isAgentLibrary(c.getName())) {
+                        || (JmcOutsideUseScan.isAgentLibrary(c.getName())
+                                && !matcher.matches(c.getName(), null))) {
                     continue;
                 }
                 JmcOutsideUseScan.checkLoadedBefore(c);
