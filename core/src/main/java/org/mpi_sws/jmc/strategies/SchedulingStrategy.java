@@ -137,6 +137,18 @@ public interface SchedulingStrategy {
     }
 
     /**
+     * Whether the strategy knows an atomic update as one event: a read event with the parameters {@code
+     * updateWrites} and {@code updateValue}. A strategy that orders the accesses to a location and does
+     * not know them would take the update as a read and miss the orders of two updates. It gets a read
+     * and a write under a lock instead.
+     *
+     * @return {@code false} by default
+     */
+    default boolean knowsUpdateEvents() {
+        return false;
+    }
+
+    /**
      * Whether the other tasks run on after main has ended, as the JVM does. The iteration then ends
      * when the strategy chooses main (task 1) once more, which it does when no other task can run.
      * Otherwise the iteration ends with main, and what is left of the other tasks is dropped.
