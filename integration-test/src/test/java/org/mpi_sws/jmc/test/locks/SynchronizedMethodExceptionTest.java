@@ -187,6 +187,11 @@ public class SynchronizedMethodExceptionTest {
 
         /** Records whether the iteration left a monitor unbalanced, then forwards. */
         @Override
+        public boolean runsTasksAfterMain() {
+            return inner.runsTasksAfterMain();
+        }
+
+        @Override
         public void resetIteration(int iteration) {
             if (held.values().stream().anyMatch(count -> count != 0)) {
                 unbalancedIterations++;

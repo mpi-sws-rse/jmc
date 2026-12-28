@@ -19,9 +19,8 @@ import org.mpi_sws.jmc.strategies.trust.TrustStrategy;
  * <p>It <b>extends {@link TrustStrategy}</b> and drives a {@link Testor} that keeps a coupled
  * frontier of up to {@code budget} nodes of the tree of TruSt. Reaching each frontier node's
  * children requires re-running the program guided by that node's graph, so after an event the
- * estimator may request a re-execution ({@link #nextTask} then returns {@code blockExecution()}), and
- * when the main task finishes with the trial unfinished, {@link #updateEvent} raises a
- * re-execution-needed halt. {@link #resumeWithNextOption} advances the frontier across those
+ * estimator may request a re-execution ({@link #nextTask} then returns {@code blockExecution()}, also
+ * when the execution has ended with the trial unfinished). {@link #resumeWithNextOption} advances the frontier across those
  * re-executions until the estimator {@linkplain Testor#isDone() is done}, at which point the trial's
  * estimate is recorded. The mean over trials estimates {@code C(P)}; results save under {@code
  * testor-*}. Budget {@code 1} coincides with Trust estimation (Algorithm T).
@@ -137,9 +136,7 @@ public class TestorStrategy extends TrustStrategy implements EstimationStrategy 
     }
 
     /**
-     * Runs TruSt for this event, then (unless re-executing) expands the frontier with the estimator;
-     * when the main task finishes while the trial is still unfinished, raises a re-execution-needed
-     * halt so the checker starts the next guided run.
+     * Runs TruSt for this event, then (unless re-executing) expands the frontier with the estimator.
      *
      * @param event the runtime event.
      * @throws HaltTaskException if the current task must halt.
@@ -151,16 +148,12 @@ public class TestorStrategy extends TrustStrategy implements EstimationStrategy 
         if (!testor.isReExecutionNeeded()) {
             testor.updateTree(algoInstance);
         }
-        if (event.getTaskId() == 1L && event.getType() == JmcRuntimeEvent.Type.FINISH_EVENT) {
-            if (!testor.isDone()) {
-                throw HaltExecutionException.reexecutionNeeded();
-            }
-        }
     }
 
     /**
      * Returns the next scheduling choice, or {@code blockExecution()} to trigger the guided
-     * re-execution the estimator requested.
+     * re-execution the estimator requested, or the next one when this execution has ended and the
+     * trial is unfinished.
      *
      * @return the next scheduling choice.
      */
@@ -170,7 +163,15 @@ public class TestorStrategy extends TrustStrategy implements EstimationStrategy 
             LOGGER.debug("Re-execution needed, returning null to trigger re-execution");
             return SchedulingChoice.blockExecution();
         }
-        return super.nextTask();
+        SchedulingChoice<?> next = super.nextTask();
+        if (hasMainEnded()
+                && next != null
+                && Long.valueOf(1L).equals(next.getTaskId())
+                && !testor.isDone()) {
+            // The execution has ended, and the frontier has another one.
+            return SchedulingChoice.blockExecution();
+        }
+        return next;
     }
 
     /**

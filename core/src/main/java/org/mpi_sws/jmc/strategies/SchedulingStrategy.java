@@ -109,4 +109,34 @@ public interface SchedulingStrategy {
     default boolean countsDeadlock() {
         return endedInDeadlock();
     }
+
+    /**
+     * Whether the strategy has to be told why a task of a thread pool runs after another one. The
+     * pools then report the start of a task at its submission and, with one worker, order the task
+     * after the one before it. A task that has to wait for one of several workers ends the check as
+     * not supported.
+     *
+     * <p>Needed by a strategy that reorders the events of an execution: without it, it takes the tasks
+     * of a pool as concurrent, also if there are more of them than workers.
+     *
+     * @return {@code true} if the pools report the order; {@code false} by default
+     */
+    default boolean needsOrderOfPoolTasks() {
+        return false;
+    }
+
+    /**
+     * Whether the other tasks run on after main has ended, as the JVM does. The iteration then ends
+     * when the strategy chooses main (task 1) once more, which it does when no other task can run.
+     * Otherwise the iteration ends with main, and what is left of the other tasks is dropped.
+     *
+     * <p>A strategy that claims to explore every execution needs this: an event that it never sees
+     * takes part in no execution that it explores. The iteration then does not end while a task that
+     * main has not joined can still run; a task that never ends, a daemon thread too, keeps it for ever.
+     *
+     * @return {@code true} if the other tasks run on; {@code false} by default
+     */
+    default boolean runsTasksAfterMain() {
+        return false;
+    }
 }

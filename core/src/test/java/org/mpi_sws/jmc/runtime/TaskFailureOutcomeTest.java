@@ -10,6 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -1248,12 +1249,14 @@ class TaskFailureOutcomeTest {
                 });
     }
 
-    /** The caller of the run method gets no exception, so the record is needed. */
+    /** The caller of the run method gets the refusal: it is a failure of main. */
     @Test
     void refusalInAnInlineRunFailsTheCheck() {
         AtomicReference<Throwable> caught = new AtomicReference<>();
         Throwable result = inline(TaskFailureOutcomeTest::attemptsLock, caught);
-        assertInstanceOf(JmcUnsupportedEventException.class, failureOfWorker(result, 0));
+        assertInstanceOf(JmcCheckerException.class, result);
+        assertInstanceOf(JmcUnsupportedEventException.class, result.getCause());
+        assertTrue(!result.getMessage().startsWith("Task "), "message: " + result.getMessage());
         assertNull(caught.get(), "main caught an error");
     }
 
@@ -1265,70 +1268,24 @@ class TaskFailureOutcomeTest {
         assertInstanceOf(AssertionError.class, caught.get(), "what main caught");
     }
 
-    /**
-     * Main runs a thread object inline, the strategy throws {@code ofStrategy} on this event of
-     * that task, and main catches what it gets.
-     *
-     * @param fails whether the check fails nevertheless
-     * @return what main caught
-     */
-    private static Throwable caughtOnEventOfAnInlineRun(
-            JmcRuntimeEvent.Type type, Throwable ofStrategy, boolean fails) {
-        AtomicReference<Throwable> caught = new AtomicReference<>();
+    /** The body is a part of main: no event names the task of the thread object. */
+    @Test
+    void inlineRunReportsNoEventOfTheThreadObject() {
+        List<Long> tasks = new ArrayList<>();
+        List<Long> reads = new ArrayList<>();
         Prescribed s = new Prescribed();
-        answer(s, type, WORKER, ofStrategy);
+        s.onEvent =
+                event -> {
+                    tasks.add(event.getTaskId());
+                    if (event.getType() == JmcRuntimeEvent.Type.READ_EVENT) {
+                        reads.add(event.getTaskId());
+                    }
+                };
         Throwable result =
-                LeftoverSupport.runCheck(
-                        1,
-                        s,
-                        i -> {
-                            try {
-                                new JmcThread(() -> {}).run();
-                            } catch (Throwable e) {
-                                caught.set(e);
-                            }
-                        });
-        assertNotNull(caught.get(), "main caught nothing");
-        if (fails) {
-            assertSame(caught.get(), failureOfWorker(result, 0));
-        } else {
-            assertNull(result, "the check failed");
-        }
-        return caught.get();
-    }
-
-    /** The caller gets the very error thrown on the start of the task. */
-    @Test
-    void caughtErrorOnTheStartOfAnInlineRunPasses() {
-        Throwable error = new AssertionError("of the strategy");
-        assertSame(error, caughtOnEventOfAnInlineRun(JmcRuntimeEvent.Type.START_EVENT, error, false));
-    }
-
-    /** The caller gets the very error thrown on the end of the task. */
-    @Test
-    void caughtErrorOnTheEndOfAnInlineRunPasses() {
-        Throwable error = new AssertionError("of the strategy");
-        assertSame(error, caughtOnEventOfAnInlineRun(JmcRuntimeEvent.Type.FINISH_EVENT, error, false));
-    }
-
-    /** The caller gets an exception on the start of the task in a halt. The check fails with it. */
-    @Test
-    void caughtExceptionOnTheStartOfAnInlineRunFailsTheCheck() {
-        Throwable ofStrategy = new IllegalStateException("of the strategy");
-        Throwable caught =
-                caughtOnEventOfAnInlineRun(JmcRuntimeEvent.Type.START_EVENT, ofStrategy, true);
-        assertEquals(HaltExecutionException.class, caught.getClass());
-        assertSame(ofStrategy, caught.getCause());
-    }
-
-    /** The caller gets an exception on the end of the task in a halt. The check fails with it. */
-    @Test
-    void caughtExceptionOnTheEndOfAnInlineRunFailsTheCheck() {
-        Throwable ofStrategy = new IllegalStateException("of the strategy");
-        Throwable caught =
-                caughtOnEventOfAnInlineRun(JmcRuntimeEvent.Type.FINISH_EVENT, ofStrategy, true);
-        assertEquals(HaltExecutionException.class, caught.getClass());
-        assertSame(ofStrategy, caught.getCause());
+                LeftoverSupport.runCheck(1, s, i -> new JmcThread(LeftoverSupport::parkedRead).run());
+        assertNull(result, "the check failed");
+        assertEquals(List.of(1L), reads);
+        assertEquals(Set.of(1L), Set.copyOf(tasks));
     }
 
     /** The error reaches the end of main: it is a failure of main. */

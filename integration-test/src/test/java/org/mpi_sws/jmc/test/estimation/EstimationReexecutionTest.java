@@ -65,6 +65,9 @@ public class EstimationReexecutionTest {
         private final List<Integer> unfinished = new ArrayList<>();
         private int askedAtAnEvent;
 
+        /** Re-executions asked for after main has run to its end: these executions are completed. */
+        private int askedAtTheEnd;
+
         private Recording(SchedulingStrategy delegate, List<Run> runs, boolean stopAtThree) {
             this.delegate = delegate;
             this.runs = runs;
@@ -98,10 +101,19 @@ public class EstimationReexecutionTest {
                             : delegate.nextTask();
             if (choice != null && choice.isBlockExecution()) {
                 Run run = runs.get(runs.size() - 1);
-                blocked.add(run);
-                unfinished.add(run.unfinished());
+                if (run.isMainDone() && run.bodiesDone() == ReexecutionProgram.THREADS) {
+                    askedAtTheEnd++;
+                } else {
+                    blocked.add(run);
+                    unfinished.add(run.unfinished());
+                }
             }
             return choice;
+        }
+
+        @Override
+        public boolean runsTasksAfterMain() {
+            return delegate.runsTasksAfterMain();
         }
 
         @Override
@@ -202,6 +214,7 @@ public class EstimationReexecutionTest {
                 "OBSERVED " + strategy + " " + policy + " executions=" + runs.size()
                         + " completed=" + completed + " blocked=" + r.blocked.size()
                         + " askedAtAnEvent=" + r.askedAtAnEvent
+                        + " askedAtTheEnd=" + r.askedAtTheEnd
                         + " unfinished3+=" + withSeveral + " problems=" + problems);
         assertAll(
                 () -> assertNull(report.getErrorMessage(), "the check must end without an error"),
@@ -226,7 +239,10 @@ public class EstimationReexecutionTest {
                                 "every execution is either completed or stopped"),
                 () ->
                         assertEquals(
-                                TRIALS + r.blocked.size() + r.askedAtAnEvent,
+                                TRIALS
+                                        + r.blocked.size()
+                                        + r.askedAtAnEvent
+                                        + r.askedAtTheEnd,
                                 runs.size(),
                                 "a re-execution does not count as an iteration"),
                 () ->

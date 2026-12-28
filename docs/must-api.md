@@ -27,7 +27,8 @@ Rules the runtime enforces:
 - a program with daemons runs under `MpProcess.runMain`, which the launcher does for you: after main's body
   returns, main waits until no other task can move, so daemons finish their work; a task that still waits then
   takes no further step. When main returns, every daemon must have ended or be blocked, or the execution fails.
-  `runMain` does not wait for a daemon created after it has returned, so create daemons inside `runMain`;
+  Once `runMain` has returned in such a program, main must not use this API any more: a further spawn, create, start,
+  send, receive, await or choice is an error under `must` and `mp-state` (an enclosing `runMain` is not);
 - a daemon that ends blocked on a receive does not make the execution blocked; blocked any other way (for example
   by `assume(false)`) it does;
 - no API method may be named `join` or `yield` (the instrumentation rewrites them).

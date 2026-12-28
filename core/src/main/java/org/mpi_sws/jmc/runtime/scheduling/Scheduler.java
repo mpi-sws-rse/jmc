@@ -174,7 +174,18 @@ public class Scheduler {
     }
 
     /**
-     * What to report if the current execution was ended for its number of events.
+     * Ends the check at the next scheduling step, because the current execution cannot go on: main is
+     * halted, and {@link #boundMessage()} is the reason.
+     *
+     * @param reason what to report
+     */
+    public void endCheck(String reason) {
+        bound.stop(reason);
+    }
+
+    /**
+     * What to report if the current execution was ended for its number of events or by {@link
+     * #endCheck}.
      *
      * @return the text, or {@code null} if it was not
      */
