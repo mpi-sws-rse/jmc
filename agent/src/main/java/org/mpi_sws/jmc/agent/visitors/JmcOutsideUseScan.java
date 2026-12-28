@@ -43,8 +43,7 @@ import org.objectweb.asm.Opcodes;
  * time, or by native code; a use in a hidden class, or in a class of JMC other than its tests
  * and example programs; a use in a class that the JVM loads without showing it to the agent
  * (while another class is transformed, or before the agent starts) if its loader does not give
- * its class file. A class inside the packages that is loaded while another class is
- * transformed has no instrumentation, and this is not reported. A use through a class without a
+ * its class file. A use through a class without a
  * readable class file is not seen either if that class is defined by a loader that is neither
  * the loader of the reading class nor one of its parents, or if it is never shown to the agent.
  */
@@ -115,6 +114,9 @@ public final class JmcOutsideUseScan {
     /** The class files of the classes outside the packages that the agent was shown. */
     private static final Map<LoaderKey, Map<String, Info>> SHOWN = new ConcurrentHashMap<>();
 
+    /** The classes inside the packages that the agent was shown, with dots, by loader. */
+    private static final Map<LoaderKey, Set<String>> SHOWN_INSIDE = new ConcurrentHashMap<>();
+
     /** The lookups to finish when the agent is shown a class, by its internal name. */
     private static final Map<String, List<Waiting>> WAITING = new ConcurrentHashMap<>();
 
@@ -140,9 +142,25 @@ public final class JmcOutsideUseScan {
     }
 
     /**
+     * Notes that the agent is shown a class inside the packages, whatever it then does with it.
+     *
+     * @param loader the loader that defines the class
+     * @param name the name of the class, with dots
+     */
+    public static void shownInside(ClassLoader loader, String name) {
+        if (loader != null) {
+            SHOWN_INSIDE
+                    .computeIfAbsent(new LoaderKey(loader), l -> ConcurrentHashMap.newKeySet())
+                    .add(name);
+        }
+    }
+
+    /**
      * Scans a class that the JVM has loaded while another class was transformed, with the
-     * classes and interfaces above it, and reports a use that counts. A class whose loader does
-     * not give its class file is not scanned. Does nothing before {@link #start}.
+     * classes and interfaces above it, and reports a use that counts. A class inside the
+     * packages that the agent was never shown has no instrumentation and is reported as not
+     * instrumented, if the packages were named. A class whose loader does not give its class
+     * file is not scanned. Does nothing before {@link #start}.
      *
      * @param loaded the class
      */
@@ -150,7 +168,8 @@ public final class JmcOutsideUseScan {
         if (scope == null) {
             return;
         }
-        checkOne(loaded, false);
+        Set<String> shown = SHOWN_INSIDE.get(new LoaderKey(loaded.getClassLoader()));
+        checkOne(loaded, reportsInside && (shown == null || !shown.contains(loaded.getName())));
         if (loaded.getSuperclass() != null) {
             check(loaded.getSuperclass());
         }
@@ -438,6 +457,7 @@ public final class JmcOutsideUseScan {
     private static Map<String, Info> known(ClassLoader loader) {
         KNOWN.keySet().removeIf(key -> key.get() == null);
         SHOWN.keySet().removeIf(key -> key.get() == null);
+        SHOWN_INSIDE.keySet().removeIf(key -> key.get() == null);
         WAITING.values().forEach(list -> list.removeIf(lookup -> lookup.loader().get() == null));
         return KNOWN.computeIfAbsent(new LoaderKey(loader), l -> new ConcurrentHashMap<>());
     }
