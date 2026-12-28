@@ -90,6 +90,18 @@ public interface SchedulingStrategy {
     }
 
     /**
+     * Whether the strategy runs an execution again step by step, with one step for each of the events
+     * that it orders. A step without such an event would then stand for the next one, and the wrong
+     * task would run.
+     *
+     * @return {@code true} if an operation without such an event must not take a step ({@link
+     *     org.mpi_sws.jmc.runtime.JmcRuntime#yieldWithoutEvent}); {@code false} by default
+     */
+    default boolean needsAnEventInEachStep() {
+        return false;
+    }
+
+    /**
      * Whether the strategy stopped the current execution because of a deadlock. What the program
      * does after that, for example in a {@code finally} block, is not part of the execution, and
      * the strategy gets no event of it.

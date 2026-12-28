@@ -219,8 +219,9 @@ public class JmcRuntime {
      * <p>When debug logging is enabled, redirects logs to a per-iteration file. Initializes the
      * strategy for the iteration, creates the main task (marking it {@link
      * TaskManager.TaskState#BLOCKED}), binds the scheduler to the task manager, emits the {@link
-     * JmcRuntimeEvent.Type#START_EVENT} for the main task, and yields control to the scheduler. From
-     * the second iteration onward, re-invokes the static initializers of instrumented classes.
+     * JmcRuntimeEvent.Type#START_EVENT} for the main task, and yields control to the scheduler. Then
+     * re-invokes the static initializers of the instrumented classes that the JVM has initialized
+     * so far, in this check or an earlier one.
      *
      * @param iteration the iteration number
      * @param report the model checker report, forwarded to the strategy via the scheduler
@@ -250,13 +251,13 @@ public class JmcRuntime {
                 LOGGER.error("Failed to start main thread.");
             }
             JmcRuntime.yield();
-            if (iteration != 0) {
-                RegionProfiler.enter(RegionProfiler.Region.RESET_STATICS);
-                try {
-                    JmcRuntimeUtils.invokeStaticInitializedClasses(iteration);
-                } finally {
-                    RegionProfiler.exit(RegionProfiler.Region.RESET_STATICS);
-                }
+            // In the first iteration too: an earlier check in this JVM can have initialized classes,
+            // and all iterations have to begin with the same steps.
+            RegionProfiler.enter(RegionProfiler.Region.RESET_STATICS);
+            try {
+                JmcRuntimeUtils.invokeStaticInitializedClasses(iteration);
+            } finally {
+                RegionProfiler.exit(RegionProfiler.Region.RESET_STATICS);
             }
         } finally {
             RegionProfiler.exit(RegionProfiler.Region.RESET_INIT);
@@ -905,6 +906,32 @@ public class JmcRuntime {
     }
 
     /**
+     * Yields after an event that the strategy may not order, such as a notification. Under a strategy
+     * that needs an event in each step, the task goes on instead, unless the execution has ended: main
+     * is then stopped at the yield. The event is counted already.
+     */
+    public static void yieldAfterUnorderedEvent() {
+        if (!strategy().needsAnEventInEachStep()
+                || scheduler.isBoundPassed()
+                || strategy().endedInDeadlock()) {
+            JmcRuntime.yield();
+        }
+    }
+
+    /**
+     * Yields after an operation that reports no event. Under a strategy that needs an event in each
+     * step ({@link org.mpi_sws.jmc.strategies.SchedulingStrategy#needsAnEventInEachStep}), the task
+     * goes on instead, and the operation is only counted.
+     */
+    public static void yieldWithoutEvent() {
+        if (strategy().needsAnEventInEachStep()) {
+            countStep();
+        } else {
+            JmcRuntime.yield();
+        }
+    }
+
+    /**
      * Counts a step of the calling task that is no event and no scheduling point, such as taking a
      * lock again that it holds. A loop of such steps then ends with the bound of the events. Ends a
      * thread that is left over from an earlier execution, as an event does.
@@ -953,6 +980,7 @@ public class JmcRuntime {
         RegionProfiler.runtimeEntry();
         Generation.beginDelivery();
         try {
+            StaticInit.beforeEvent();
             StartedThreads.note(event);
             deliver(event);
         } catch (Throwable t) {
@@ -1044,6 +1072,15 @@ public class JmcRuntime {
         RegionProfiler.firstStartClose();
         LOGGER.debug("Adding new task {}", newTaskId);
         return newTaskId;
+    }
+
+    /**
+     * The number of tasks of the execution under way, main included.
+     *
+     * @return the number of tasks
+     */
+    static int taskCount() {
+        return taskManager.size();
     }
 
     /**

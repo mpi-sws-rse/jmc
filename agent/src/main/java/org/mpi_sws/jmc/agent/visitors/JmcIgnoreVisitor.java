@@ -10,7 +10,9 @@ import org.objectweb.asm.Opcodes;
  * <p>{@link org.mpi_sws.jmc.agent.PremainInstrumentor#transform} runs this visitor first (with code, debug, and frames
  * skipped, since only annotations matter) and calls {@link #hasIgnoreAnnotation()}. When a class is
  * annotated with {@code @org.mpi_sws.jmc.annotations.JmcIgnoreInstrumentation}, the transformer returns
- * the original bytes unchanged, letting user code opt specific classes out of instrumentation.
+ * the original bytes unchanged, letting user code opt specific classes out of instrumentation. With
+ * the agent option {@code jmcManagedStatics=on} the class gets only the calls of {@link
+ * JmcVisitor#staticUseCalls}.
  */
 public class JmcIgnoreVisitor extends ClassVisitor {
 
