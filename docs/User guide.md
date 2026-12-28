@@ -110,6 +110,20 @@ not repeat an execution" and names the first difference. This says nothing about
   start. The class can be one that the compiler adds, as for a `switch` over an enum;
 - the clock, and random numbers.
 
+The second cause concerns correct programs too: one is refused if it uses a class with a static initialiser for the
+first time after another recorded step, such as a write of a field that threads can share, or making a lock:
+
+```java
+Config.size = 5;            // a write of a static field
+int x = Table.first;        // the first use of Table, which has a static initialiser
+```
+
+Either let the program use such classes before anything else, or give the agent the option `jmcManagedStatics=on`, for
+example `-javaagent:jmc-agent.jar=instrumentingPackages=com.example,jmcManagedStatics=on,jmcRuntimeJarPath=jmc.jar`. Every
+execution then initialises a class at its first use, and repeats the same steps. The option is new: it works with `trust`,
+`random` and `pct`, the Gradle plugin has no setting for it, and what it cannot handle ends with "not supported", for
+example an interface with a field that is not a constant.
+
 Not everything is noticed: a difference in values alone, as long as the program reads, writes and locks the same, and a
 difference after the part that is run again.
 
