@@ -260,6 +260,21 @@ public class InterruptRefusedTest {
         assertEquals(1, second[0], "runs of the second task");
     }
 
+    /** Trust does not explore the orders of the tasks of a scheduled pool, and says so. */
+    private static void waitsForAScheduledWorker(boolean interrupts) {
+        JmcCheckerException thrown =
+                assertThrows(
+                        JmcCheckerException.class,
+                        () ->
+                                check(
+                                        "trust",
+                                        p ->
+                                                p.haltedPoolTaskAndAnother(
+                                                        true, () -> {}, () -> {}, interrupts)));
+        String start = "The check is incomplete: a task has to wait for a worker of a thread pool";
+        assertTrue(thrown.getMessage().startsWith(start), thrown.getMessage());
+    }
+
     /**
      * The interrupt of the halted task of a pool is not refused, the next task runs on the same
      * thread, and the check passes.
@@ -813,10 +828,10 @@ public class InterruptRefusedTest {
         nextPoolTask("pct", true);
     }
 
-    /** The task after a halted one, in a scheduled pool; strategy trust. */
+    /** The task after a halted one, in a scheduled pool; trust refuses a task that has to wait. */
     @Test
     public void nextTaskScheduledPoolTrust() {
-        nextPoolTask("trust", true);
+        waitsForAScheduledWorker(true);
     }
 
     /** A halted task and another, in a fixed pool; strategy random. */
@@ -849,10 +864,10 @@ public class InterruptRefusedTest {
         haltedPoolTask("pct", true);
     }
 
-    /** A halted task and another, in a scheduled pool; strategy trust. */
+    /** A halted task and another, in a scheduled pool; trust refuses a task that has to wait. */
     @Test
-    public void haltedTaskScheduledPoolTrust() throws Exception {
-        haltedPoolTask("trust", true);
+    public void haltedTaskScheduledPoolTrust() {
+        waitsForAScheduledWorker(false);
     }
 
     /** A serializable method reference on what is no thread is not refused; strategy random. */

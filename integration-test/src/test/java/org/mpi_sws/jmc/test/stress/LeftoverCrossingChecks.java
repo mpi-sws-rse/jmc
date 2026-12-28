@@ -5,6 +5,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.locks.ReentrantLock;
 import org.mpi_sws.jmc.annotations.JmcCheck;
 import org.mpi_sws.jmc.annotations.JmcCheckConfiguration;
+import org.mpi_sws.jmc.annotations.JmcExpectExecutions;
 import org.mpi_sws.jmc.api.mp.Channel;
 import org.mpi_sws.jmc.mp.events.CommunicationModel;
 
@@ -139,8 +140,17 @@ public class LeftoverCrossingChecks {
         trustPool();
     }
 
-    /** As {@link #trustPoolDebugOn()}, without the debug checks. */
+    /**
+     * As {@link #trustPoolDebugOn()}, without the debug checks.
+     *
+     * <p>Five executions: the task reads, writes, reads and writes the value, and main writes it once.
+     * The write of main comes before, between or after these four accesses. In each of the five places
+     * it changes which write one of the reads sees or the order of the writes: before the first read,
+     * that read sees 5; before the first write, it is overwritten by 1; before the second read, that
+     * read sees 5; before the second write, it is overwritten by 2; after it, it is the last write.
+     */
     @JmcCheck
+    @JmcExpectExecutions(5)
     @JmcCheckConfiguration(numIterations = 100, strategy = "trust")
     public void trustPoolDebugOff() {
         trustPool();
