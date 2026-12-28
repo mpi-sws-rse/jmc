@@ -46,16 +46,16 @@ public class PremainInstrumentor implements ClassFileTransformer {
     private static final String SCALA_OFF =
             ". The library is off by default: JMC by default runs static initialisers again in"
                     + " another order than Java, and then with the library instrumented a correct"
-                    + " program can fail and trust can hang. JMC does not see races inside"
-                    + " collections of the library that are not instrumented, so a check can pass"
-                    + " although the program has one. To see most of those in the mutable"
+                    + " program can fail and trust can hang. JMC does not see races in collections, a"
+                    + " Promise or a Future of the library if they are not instrumented, so a check"
+                    + " can pass although the program has one. To see most of those in the mutable"
                     + " collections, name scala.collection.mutable. in instrumentingPackages next to"
-                    + " the packages of the program, which is left out if it is not named; use random"
-                    + " or pct then, since by default trust can hang on a correct program, and"
-                    + " executions can be lost. A package of the program inside scala is"
-                    + " instrumented only if instrumentingPackages has a longer prefix for it, such"
-                    + " as scala.concurrent.mytest. To instrument the library, excludedPackages must"
-                    + " not name it; use the option scalaLibrary=true";
+                    + " the packages of the program, which is left out if it is not named; this prefix"
+                    + " does not cover Promise and Future. Use random or pct then, since by default"
+                    + " trust can hang on a correct program, and executions can be lost. A package of"
+                    + " the program inside scala is instrumented only if instrumentingPackages has a"
+                    + " longer prefix for it, such as scala.concurrent.mytest. To instrument the"
+                    + " library, excludedPackages must not name it; use the option scalaLibrary=true";
 
     /** The parsed agent configuration; supplies the debug flag and save path used by {@link #record}. */
     private final AgentArgs agentArgs;

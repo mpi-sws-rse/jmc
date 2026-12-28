@@ -568,6 +568,7 @@ Only the named packages are instrumented. With `scala.collection.mutable.` alone
 JMC then sees most races inside these collections. It does not see
 
 - races in `mutable.WeakHashMap` and `mutable.StringBuilder`, which work on Java classes;
+- races on a `Promise` or a `Future`, which are not in this package. For example, if two threads test `isCompleted` and then complete the promise, the second can throw, but a check can pass with every strategy;
 - accesses to array elements, for example an update of an `ArraySeq`, unless `readValues=true` is given. This is an option of the agent and cannot be set in the `jmc` block. JMC then sees most accesses to array elements, but not copies through `scala.Array$` and stores through `scala.runtime.ScalaRunTime$`, which the prefix does not cover. Accesses to the elements of your program's own arrays are not seen without the option either.
 
 Use `random` or `pct` with it: by default, under `trust` a correct program with, for example, a `TreeMap` can hang, and executions can be lost.

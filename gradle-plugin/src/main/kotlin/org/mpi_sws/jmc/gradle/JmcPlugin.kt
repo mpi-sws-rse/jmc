@@ -217,11 +217,13 @@ open class JmcExtension {
      * that JMC leaves out so that the global pool works outside a check. It is off by default: JMC by
      * default runs static initialisers again in another order than Java, and then with `true` a correct
      * program with a `List` in an `object` can fail, and the strategy `trust` can hang. Without it, JMC
-     * does not see what the program does inside the library, for example in a mutable collection.
+     * does not see what the program does inside the library, for example in a mutable collection or
+     * a `Promise`.
      *
      * To see most races in the mutable collections only, name `scala.collection.mutable.` in
      * `instrumentingPackage` next to the packages of the program, which is left out if it is not
-     * named. Use `random` or `pct` then, not `trust`.
+     * named. Races on a `Promise` or a `Future` are then still not seen. Use `random` or `pct` then,
+     * not `trust`.
      *
      * If the library is off, a program whose own package is in `scala` has to name it in
      * `instrumentingPackage`, for example `scala.concurrent.mytest`; `scala` and `scala.` alone do not
