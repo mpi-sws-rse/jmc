@@ -1,0 +1,430 @@
+package org.mpi_sws.jmc.runtime;
+
+import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
+import java.util.ArrayDeque;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
+
+/**
+ * Finds static initializers that need each other, and refuses a check that uses their classes
+ * after the initializers were run again.
+ *
+ * <p>The runtime runs the initializers again at the start of an execution, one after the other,
+ * in the order in which they first finished in the JVM, in whatever execution or check that
+ * was. Where the JVM ran one initializer inside
+ * another, the inner one is then run first, and all of the outer one after it; in the JVM the
+ * part of the outer one before the inner one came first. The two orders can give different
+ * values if the inner initializer depends on that part, or that part on the inner one. Such a
+ * dependence is taken to exist if the inner initializer, or code that it calls,
+ *
+ * <ul>
+ *   <li>accesses a static field of the outer class, or
+ *   <li>accesses a static field that the outer initializer, or code that it called, has accessed
+ *       before, unless both only read it and its type is a primitive type, a class of a boxed
+ *       value or {@code String}: through a field of another type the two can change one object;
+ *   <li>is about to reach a field by reflection or through a handle, where the field is not seen
+ *       ({@link #unseen}), or accesses any static field after the outer initializer has done so.
+ * </ul>
+ *
+ * <p>This is seen while the JVM initializes the classes: the initializer that the agent
+ * generates calls {@link #begin} and {@link #end}, and every access to a static field calls {@link
+ * #used}. Remembered are the outer class, all classes whose initializers ran inside its
+ * initializer at that moment, the class of the field through which the dependence was seen, and
+ * every class of which one of these initializers writes a static field. From the next time the
+ * initializers are run again, their static fields can hold wrong values. So can those of a
+ * class whose initializer, when run again, reads a static field of such a class, and those of a
+ * class of which the initializer of such a class writes a static field, when run again or when
+ * the JVM ran it (the write can be missing when it is run again); they are remembered as well.
+ * A check in which a static field of a remembered class is accessed ends as not supported.
+ *
+ * <p>The execution in which the JVM itself initializes the classes is not refused: its values are
+ * the JVM's.
+ *
+ * <p>Limits; in each of them a check can get values that no execution in Java has.
+ *
+ * <ul>
+ *   <li>Only instrumented code is seen: not an access in a class that the agent leaves out (an
+ *       enum, for example), and not a reflective access that such a class makes. An access
+ *       made by code that such a class calls counts for the initializer around it.
+ *   <li>An agent that does not instrument field accesses sees nothing. Its classes register
+ *       before their initializers run, so the outer one of two is run again first; where the
+ *       outer initializer reads what the inner one assigns, it reads the previous execution's.
+ *   <li>An interface is not seen as an initializer of its own, and neither is a class that the
+ *       agent leaves out. The initializer of the latter is never run again, and the run for
+ *       an interface assigns nothing.
+ *   <li>Which field a call of reflection or of a handle writes is not known: the class of that
+ *       field is not remembered.
+ *   <li>A class whose initializer throws does not register and is not run again: what it
+ *       wrote before it threw is missing in later executions.
+ *   <li>Two static fields that refer to one object are two fields here: an outer and an inner
+ *       initializer that change the object through different fields are not seen to depend.
+ *   <li>An object that is changed, but reached through a static field that is only read, does
+ *       not make the class of that field remembered beyond the field of the dependence.
+ *   <li>A dependence that goes through no static field (a file, a system property, a
+ *       thread-local) is not seen.
+ *   <li>Initializers in different threads: an initializer that starts a thread and waits for it
+ *       is not seen as the outer one of what that thread initializes.
+ * </ul>
+ *
+ * <p>Not a matter of this class: all initializers are run again before the program starts, in
+ * the order above. An initializer that in Java reads what the program wrote
+ * before the first use of its class, or classes whose order of first use depends on the
+ * schedule, get the values of that order.
+ */
+public final class StaticInitOrder {
+
+    /** An initializer that the JVM is running. */
+    private static final class Frame {
+        final Class<?> type;
+
+        /** The static fields that it has accessed itself, each with whether it wrote one. */
+        final Map<String, Boolean> accessed = new HashMap<>();
+
+        /** The classes of which it has written a static field itself. */
+        final Set<Class<?>> written = new HashSet<>();
+
+        /** Whether it has made a call that can reach a field which is not seen. */
+        boolean unseen;
+
+        /** The text of the refusal if it takes part in a dependence, or null. */
+        String refusal;
+
+        Frame(Class<?> type) {
+            this.type = type;
+        }
+    }
+
+    /** The initializers that the JVM is running in this thread, the innermost first. */
+    private static final ThreadLocal<ArrayDeque<Frame>> RUNNING =
+            ThreadLocal.withInitial(ArrayDeque::new);
+
+    /** The class whose initializer the runtime is running again in this thread, or null. */
+    private static final ThreadLocal<Class<?>> AGAIN = new ThreadLocal<>();
+
+    /**
+     * Classes whose initializers need each other, each with the text of its refusal. Their static
+     * fields are wrong once the initializers are run again.
+     */
+    private static final Map<Class<?>, String> FOUND = new ConcurrentHashMap<>();
+
+    /** Classes whose static fields can hold wrong values now, each with the text of its refusal. */
+    private static final Map<Class<?>, String> WRONG = new ConcurrentHashMap<>();
+
+    /**
+     * For a class, the classes of which its initializer wrote a static field when the JVM ran
+     * it. If the class gets wrong values, a write that depended on them may be missing or
+     * different when the initializer is run again, so these classes are wrong with it.
+     */
+    private static final Map<Class<?>, Set<Class<?>>> WRITTEN = new ConcurrentHashMap<>();
+
+    /** For a field, as owner and name: the text of its refusal, or the empty text. */
+    private static final Map<String, String> FIELDS = new ConcurrentHashMap<>();
+
+    /** Descriptors of classes whose objects cannot be changed. */
+    private static final Set<String> VALUES =
+            Set.of(
+                    "Ljava/lang/String;",
+                    "Ljava/lang/Boolean;",
+                    "Ljava/lang/Byte;",
+                    "Ljava/lang/Character;",
+                    "Ljava/lang/Short;",
+                    "Ljava/lang/Integer;",
+                    "Ljava/lang/Long;",
+                    "Ljava/lang/Float;",
+                    "Ljava/lang/Double;");
+
+    /** The number of initializers that the JVM is running, in all threads. */
+    private static final AtomicInteger running = new AtomicInteger();
+
+    /** Whether a dependence has been found in this JVM. */
+    private static volatile boolean anyFound;
+
+    private StaticInitOrder() {}
+
+    /**
+     * Called when the JVM starts the initializer of a class.
+     *
+     * @param type the class
+     */
+    public static void begin(Class<?> type) {
+        RUNNING.get().push(new Frame(type));
+        running.incrementAndGet();
+    }
+
+    /**
+     * Called when the initializer of a class that the JVM runs has ended, also by a throwable.
+     *
+     * @param type the class
+     */
+    public static void end(Class<?> type) {
+        ArrayDeque<Frame> stack = RUNNING.get();
+        boolean begun = false;
+        for (Frame frame : stack) {
+            begun |= frame.type == type;
+        }
+        if (begun) {
+            while (stack.pop().type != type) {
+                running.decrementAndGet();
+            }
+            running.decrementAndGet();
+        }
+    }
+
+    /** Called before the runtime runs the initializers again. */
+    static void beforeRunningAgain() {
+        if (!FOUND.isEmpty() && !WRONG.keySet().containsAll(FOUND.keySet())) {
+            for (Map.Entry<Class<?>, String> entry : FOUND.entrySet()) {
+                markWrong(entry.getKey(), entry.getValue());
+            }
+        }
+    }
+
+    /**
+     * Takes the static fields of a class as wrong from now on, and with them those of the
+     * classes of which its initializer wrote a static field.
+     */
+    private static void markWrong(Class<?> type, String refusal) {
+        if (WRONG.putIfAbsent(type, refusal) == null) {
+            FIELDS.clear();
+            Set<Class<?>> written = WRITTEN.get(type);
+            if (written != null) {
+                for (Class<?> other : written) {
+                    markWrong(other, refusal);
+                }
+            }
+        }
+    }
+
+    /**
+     * Called around the initializer that the runtime runs again.
+     *
+     * @param type the class, or null when its initializer has ended
+     */
+    static void runningAgain(Class<?> type) {
+        if (type == null) {
+            AGAIN.remove();
+        } else {
+            AGAIN.set(type);
+        }
+    }
+
+    /**
+     * Called at every access to a static field.
+     *
+     * @param owner the internal name of the class that the access names
+     * @param name the name of the field
+     * @param descriptor the descriptor of the field
+     * @param write whether the field is written
+     */
+    public static void used(String owner, String name, String descriptor, boolean write) {
+        if (anyFound || running.get() > 0) {
+            look(owner, name, descriptor, write);
+        }
+    }
+
+    /**
+     * Called before a call that can reach a field which {@link #used} does not see: one of
+     * reflection, of a variable handle or of a method handle.
+     */
+    public static void unseen() {
+        if (running.get() > 0) {
+            ArrayDeque<Frame> stack = RUNNING.get();
+            if (!stack.isEmpty()) {
+                Frame inner = stack.peek();
+                inner.unseen = true;
+                if (stack.size() > 1) {
+                    Frame outer = stack.peekLast();
+                    found(
+                            stack,
+                            outer,
+                            null,
+                            "the static initializer of class "
+                                    + inner.type.getName()
+                                    + ", which runs inside the one of class "
+                                    + outer.type.getName()
+                                    + ", uses reflection or a handle");
+                }
+            }
+        }
+    }
+
+    private static void look(String owner, String name, String descriptor, boolean write) {
+        ArrayDeque<Frame> stack = RUNNING.get();
+        Class<?> again = AGAIN.get();
+        if (!stack.isEmpty()) {
+            Frame inner = stack.peek();
+            Class<?> declaring = declaring(owner, name, inner.type.getClassLoader());
+            String dotted = owner.replace('/', '.');
+            String field = (declaring == null ? dotted : declaring.getName()) + '#' + name;
+            if (stack.size() > 1) {
+                boolean value = isValue(descriptor);
+                Frame outer = null;
+                String how = null;
+                for (Frame frame : stack) {
+                    if (frame == inner) {
+                        continue;
+                    }
+                    Boolean wrote = frame.accessed.get(field);
+                    if (frame.type == declaring
+                            || declaring == null && frame.type.getName().equals(dotted)) {
+                        outer = frame;
+                        how = "";
+                    } else if (wrote != null && (wrote || write || !value)) {
+                        outer = frame;
+                        how = " through the static field " + field.replace('#', '.');
+                    } else if (frame.unseen) {
+                        outer = frame;
+                        how = ", which has used reflection or a handle";
+                    }
+                }
+                if (outer != null) {
+                    found(
+                            stack,
+                            outer,
+                            declaring,
+                            "the static initializer of class "
+                                    + inner.type.getName()
+                                    + " uses class "
+                                    + outer.type.getName()
+                                    + how
+                                    + ", whose static initializer has not finished");
+                }
+            }
+            inner.accessed.merge(field, write, Boolean::logicalOr);
+            if (write && declaring != null) {
+                inner.written.add(declaring);
+                WRITTEN.computeIfAbsent(inner.type, type -> ConcurrentHashMap.newKeySet())
+                        .add(declaring);
+                if (inner.refusal != null) {
+                    // written by an initializer whose values depend on the order
+                    FOUND.putIfAbsent(declaring, inner.refusal);
+                }
+                String refusal = WRONG.get(inner.type);
+                if (refusal != null) {
+                    markWrong(declaring, refusal);
+                }
+            }
+        } else if (again != null && write) {
+            String refusal = WRONG.get(again);
+            Class<?> declaring =
+                    refusal == null ? null : declaring(owner, name, again.getClassLoader());
+            if (declaring != null) {
+                markWrong(declaring, refusal);
+            }
+        }
+        if (WRONG.isEmpty()) {
+            return;
+        }
+        String refusal = FIELDS.computeIfAbsent(owner + '#' + name, key -> wrong(owner, name));
+        if (refusal.isEmpty()) {
+            return;
+        }
+        if (!stack.isEmpty()) {
+            // the JVM initializes a class from wrong values: wrong from now on
+            markWrong(stack.peek().type, refusal);
+        }
+        if (again != null) {
+            markWrong(again, refusal);
+        }
+        if (again == null) {
+            Generation.exitIfLeftover();
+            JmcRefusal.record(refusal);
+        }
+    }
+
+    /**
+     * Remembers the initializers from the innermost one to {@code outer}: their classes, the
+     * classes of which they have written a static field, and the class of the field through
+     * which the dependence was found, if there is one.
+     */
+    private static void found(
+            ArrayDeque<Frame> stack, Frame outer, Class<?> through, String what) {
+        String refusal = what + "; JMC cannot run initializers that need each other again";
+        if (through != null) {
+            FOUND.putIfAbsent(through, refusal);
+        }
+        for (Frame frame : stack) {
+            if (frame.refusal == null) {
+                frame.refusal = refusal;
+            }
+            FOUND.putIfAbsent(frame.type, refusal);
+            for (Class<?> type : frame.written) {
+                FOUND.putIfAbsent(type, refusal);
+            }
+            if (frame == outer) {
+                break;
+            }
+        }
+        anyFound = true;
+    }
+
+    /** Returns whether no object of a field of this type can be changed. */
+    private static boolean isValue(String descriptor) {
+        return descriptor.length() == 1 || VALUES.contains(descriptor);
+    }
+
+    /** Returns the text of the refusal if the field belongs to a class with wrong values. */
+    private static String wrong(String owner, String name) {
+        String dotted = owner.replace('/', '.');
+        for (Map.Entry<Class<?>, String> entry : WRONG.entrySet()) {
+            Class<?> type = entry.getKey();
+            Class<?> named = type.getName().equals(dotted) ? type : null;
+            Class<?> declaring =
+                    named != null
+                            ? declaring(named, name)
+                            : declaring(owner, name, type.getClassLoader());
+            if (declaring != null) {
+                String refusal = WRONG.get(declaring);
+                return refusal == null ? "" : refusal;
+            }
+            if (named != null) {
+                // the field is not found in the class that the access names: taken as its own
+                return entry.getValue();
+            }
+        }
+        return "";
+    }
+
+    /** Returns the class that declares the static field, or null if none is found. */
+    private static Class<?> declaring(String owner, String name, ClassLoader loader) {
+        try {
+            return declaring(Class.forName(owner.replace('/', '.'), false, loader), name);
+        } catch (ClassNotFoundException | LinkageError e) {
+            return null;
+        }
+    }
+
+    private static Class<?> declaring(Class<?> type, String name) {
+        for (Class<?> c = type; c != null; c = c.getSuperclass()) {
+            Class<?> found = declares(c, name) ? c : inInterfaces(c, name);
+            if (found != null) {
+                return found;
+            }
+        }
+        return null;
+    }
+
+    private static Class<?> inInterfaces(Class<?> type, String name) {
+        for (Class<?> i : type.getInterfaces()) {
+            Class<?> found = declares(i, name) ? i : inInterfaces(i, name);
+            if (found != null) {
+                return found;
+            }
+        }
+        return null;
+    }
+
+    private static boolean declares(Class<?> type, String name) {
+        try {
+            Field field = type.getDeclaredField(name);
+            return Modifier.isStatic(field.getModifiers());
+        } catch (NoSuchFieldException | LinkageError | SecurityException e) {
+            return false;
+        }
+    }
+}

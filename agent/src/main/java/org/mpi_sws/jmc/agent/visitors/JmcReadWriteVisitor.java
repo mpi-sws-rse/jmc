@@ -298,6 +298,7 @@ public class JmcReadWriteVisitor {
                 } else {
                     // Field should not be instrumented, just execute the instruction
                     super.visitFieldInsn(opcode, owner, name, descriptor);
+                    insertUsedCall(owner, name, descriptor, true);
                 }
             } else if (shouldInstrument) {
                 // For instance fields: instrument first, then execute
@@ -359,6 +360,27 @@ public class JmcReadWriteVisitor {
         }
 
         /**
+         * After an access to a static field that gets no event: tells the runtime that the field
+         * is used. The runtime looks for static initializers that need each other.
+         */
+        private void insertUsedCall(String owner, String name, String descriptor, boolean write) {
+            if (Objects.equals(owner, "java/lang/System")
+                    || Objects.equals(name, "$assertionsDisabled")) {
+                return;
+            }
+            mv.visitLdcInsn(owner);
+            mv.visitLdcInsn(name);
+            mv.visitLdcInsn(descriptor);
+            mv.visitInsn(write ? Opcodes.ICONST_1 : Opcodes.ICONST_0);
+            mv.visitMethodInsn(
+                    Opcodes.INVOKESTATIC,
+                    "org/mpi_sws/jmc/runtime/StaticInitOrder",
+                    "used",
+                    "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Z)V",
+                    false);
+        }
+
+        /**
          * Inserts the read-event instrumentation for a static field read, emitted <em>after</em> the
          * {@code GETSTATIC} instruction (delegating to {@link VisitorHelper#insertStaticReadAfter}).
          * Does nothing for an exempt field (see {@link #shouldInstrumentField}); otherwise sets {@link
@@ -370,6 +392,7 @@ public class JmcReadWriteVisitor {
          */
         private void insertStaticReadAfterCall(String owner, String name, String descriptor) {
             if (!shouldInstrumentField(owner, name)) {
+                insertUsedCall(owner, name, descriptor, false);
                 return;
             }
             instrumented = true;
@@ -399,9 +422,42 @@ public class JmcReadWriteVisitor {
                     constructorInitialized = true;
                 }
             }
+            if (reachesUnseenField(owner, name)) {
+                // The runtime does not see which field the call reaches. It looks for static
+                // initializers that need each other, and has to know that one may do so here.
+                super.visitMethodInsn(
+                        Opcodes.INVOKESTATIC,
+                        "org/mpi_sws/jmc/runtime/StaticInitOrder",
+                        "unseen",
+                        "()V",
+                        false);
+            }
             // We do not instrument method calls in this visit method
             super.visitMethodInsn(opcode, owner, name, descriptor, isInterface);
         }
+
+        /** Returns whether the call reads or writes a field by reflection or through a handle. */
+        private static boolean reachesUnseenField(String owner, String name) {
+            switch (owner) {
+                case "java/lang/reflect/Field":
+                    return name.startsWith("get") && FIELD_VALUES.contains(name.substring(3))
+                            || name.startsWith("set") && FIELD_VALUES.contains(name.substring(3));
+                case "java/lang/invoke/VarHandle":
+                    return name.startsWith("get")
+                            || name.startsWith("set")
+                            || name.startsWith("compareAnd")
+                            || name.startsWith("weakCompareAnd");
+                case "java/lang/invoke/MethodHandle":
+                    return name.startsWith("invoke");
+                default:
+                    return false;
+            }
+        }
+
+        /** What follows {@code get} or {@code set} in the names of the methods of a field. */
+        private static final Set<String> FIELD_VALUES =
+                Set.of(
+                        "", "Boolean", "Byte", "Char", "Short", "Int", "Long", "Float", "Double");
 
         /** The class whose static methods stand for the array load and store instructions. */
         private static final String ARRAYS = "org/mpi_sws/jmc/runtime/JmcArrays";

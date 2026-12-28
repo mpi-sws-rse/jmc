@@ -205,7 +205,8 @@ public class JmcVisitor {
         ClassVisitor cv =
                 new JmcWaitNotifyVisitor(
                         new JmcStaticMethodVisitor(
-                                new JmcSyncMethodVisitor(replacing, syncScanData)));
+                                new JmcSyncMethodVisitor(replacing, syncScanData),
+                                level != InstrumentationLevel.SYNC_POINTS_ONLY));
         try{
             cr.accept(cv, 0);
             } catch (Exception e){
