@@ -50,8 +50,8 @@ import java.util.stream.Stream;
  *       their queue, as a class of {@code java.util.concurrent}.
  * </ul>
  *
- * <p>These are refused only if the agent does not instrument the class, since JMC then does not see the
- * wait:
+ * <p>These are refused only if the agent does not instrument the class, as by default, since JMC then
+ * does not see the wait:
  *
  * <ul>
  *   <li>{@code Await.result} and {@code Await.ready}, also if one of the classes in which they wait is
@@ -98,6 +98,12 @@ public final class JmcScalaRefusalVisitor extends ClassVisitor {
 
     /** The prefix of all names in the library, with dots. */
     private static final String LIBRARY = "scala.";
+
+    private static final String WHOLE_LIBRARY = "the Scala library";
+
+    /** Names both options, since either can leave the library out. */
+    private static final String OPTIONS =
+            " (see the agent options scalaLibrary and excludedPackages)";
 
     private static final String AWAIT = "scala/concurrent/Await";
 
@@ -264,11 +270,13 @@ public final class JmcScalaRefusalVisitor extends ClassVisitor {
         if (missing == null) {
             return Map.of();
         }
+        String when =
+                " when "
+                        + missing
+                        + " is not instrumented"
+                        + (missing.equals(WHOLE_LIBRARY) ? OPTIONS : "");
         return outside.entrySet().stream()
-                .collect(
-                        Collectors.toMap(
-                                Map.Entry::getKey,
-                                e -> e.getValue() + " when " + missing + " is not instrumented"));
+                .collect(Collectors.toMap(Map.Entry::getKey, e -> e.getValue() + when));
     }
 
     /**
@@ -280,7 +288,7 @@ public final class JmcScalaRefusalVisitor extends ClassVisitor {
         boolean isAwait = type.equals(AWAIT) || type.equals(AWAIT + "$");
         Stream<String> needed = isAwait ? Stream.of(type, LATCH, NEVER) : Stream.of(type);
         return needed.filter(name -> !instrumented.test(name.replace('/', '.')))
-                .map(name -> instrumented.test(LIBRARY) ? shown(name) : "the Scala library")
+                .map(name -> instrumented.test(LIBRARY) ? shown(name) : WHOLE_LIBRARY)
                 .findFirst()
                 .orElse(null);
     }

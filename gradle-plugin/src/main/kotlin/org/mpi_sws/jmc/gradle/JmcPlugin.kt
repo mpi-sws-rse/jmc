@@ -133,7 +133,7 @@ class JmcPlugin : Plugin<Project> {
      * Always emits `jmcRuntimeJarPath=<libraryJar>` so the agent can load the JMC runtime before
      * instrumentation; conditionally adds the `debug` flag with `debugSavePath`,
      * `instrumentingPackages` (semicolon-joined), `excludedPackages` (semicolon-joined),
-     * `instrumentationLevel`, and `scalaLibrary` if it is turned off. These
+     * `instrumentationLevel`, and `scalaLibrary` if it is turned on. These
      * keys are exactly those parsed by the agent's `AgentArgs` (see the Instrumentation docs), so
      * this method is the build-side counterpart of the agent's argument contract.
      *
@@ -157,8 +157,8 @@ class JmcPlugin : Plugin<Project> {
         if (extension.instrumentationLevel != "full") {
             args.add("instrumentationLevel=${extension.instrumentationLevel}")
         }
-        if (!extension.scalaLibrary) {
-            args.add("scalaLibrary=false")
+        if (extension.scalaLibrary) {
+            args.add("scalaLibrary=true")
         }
         return args
     }
@@ -214,11 +214,13 @@ open class JmcExtension {
 
     /**
      * Whether to instrument the classes of the Scala library (package `scala`) as well, except a few
-     * that JMC leaves out so that the global pool works outside a check. Without it, JMC
-     * does not see what the program does inside the library, for example in a mutable collection. A
-     * program whose own package is in `scala` then has to name it in `instrumentingPackage`, for
+     * that JMC leaves out so that the global pool works outside a check. It is off by default: JMC runs
+     * static initialisers again in another order than Java, so with `true` a correct program with a
+     * `List` in an `object` can fail, and the strategy `trust` can hang. Without it, JMC does not see
+     * what the program does inside the library, for example in a mutable collection. A program whose own
+     * package is in `scala` then has to name it in `instrumentingPackage`, for
      * example `scala.concurrent.mytest`; `scala` and `scala.` alone do not turn the library on. `scala`
      * still covers other packages, such as `scalax` and `scalatest`.
      */
-    var scalaLibrary: Boolean = true
+    var scalaLibrary: Boolean = false
 }

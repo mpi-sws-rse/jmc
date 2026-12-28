@@ -33,6 +33,12 @@ public class PremainInstrumentor implements ClassFileTransformer {
     /** Logger for instrumentation progress and errors. */
     private static final Logger LOGGER = LogManager.getLogger(PremainInstrumentor.class);
 
+    /** What the log adds if the option {@code scalaLibrary} is false. */
+    private static final String SCALA_OFF =
+            ". The library is off by default: JMC runs static initialisers again in another order"
+                    + " than Java, so with the library instrumented a correct program can fail and"
+                    + " trust can hang. To instrument it, set scalaLibrary to true.";
+
     /** The parsed agent configuration; supplies the debug flag and save path used by {@link #record}. */
     private final AgentArgs agentArgs;
     /** The scope filter deciding which classes are instrumented (built from {@code agentArgs}). */
@@ -135,10 +141,11 @@ public class PremainInstrumentor implements ClassFileTransformer {
                 if (scalaSeen.compareAndSet(false, true)) {
                     LOGGER.info(
                             "The program uses the Scala library: scalaLibrary={},"
-                                    + " excludedPackages={}, instrumentingPackages={}",
+                                    + " excludedPackages={}, instrumentingPackages={}{}",
                             agentArgs.isScalaLibrary(),
                             agentArgs.getExcludedPackages(),
-                            agentArgs.getInstrumentingPackages());
+                            agentArgs.getInstrumentingPackages(),
+                            agentArgs.isScalaLibrary() ? "" : SCALA_OFF);
                 }
                 // Also for an excluded class: its threads would run or wait outside JMC.
                 copiedClassBuffer =

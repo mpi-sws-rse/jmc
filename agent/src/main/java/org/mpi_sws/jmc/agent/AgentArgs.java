@@ -39,7 +39,7 @@ public class AgentArgs {
     private boolean debug = false;
     /** Directory in which instrumented {@code .class} files are saved when {@link #debug} is on. */
     private String debugSavePath = "build/generated/instrumented";
-    /** Package prefixes defining the instrumentation scope; empty means "instrument everything". */
+    /** Package prefixes to instrument; empty means everything but {@code scala.} by default. */
     private List<String> instrumentingPackages = new ArrayList<>();
     /** Package prefixes to exclude from instrumentation; a class matching any prefix is skipped. */
     private List<String> excludedPackages = new ArrayList<>();
@@ -55,13 +55,16 @@ public class AgentArgs {
     private boolean readValues = false;
     /**
      * Whether the classes of the Scala library are instrumented, except a few that JMC leaves out so
-     * that the global pool works outside a check; defaults to {@code true}. If not, a class in the
-     * package {@code scala} is instrumented only if {@link #instrumentingPackages} has a prefix of its
-     * name that is longer than {@code scala.}, such as {@code scala.concurrent.mytest} for a program
-     * with that package. The prefixes {@code scala} and {@code scala.} do not turn the library on;
-     * {@code scala} still covers other packages, such as {@code scalax} and {@code scalatest}.
+     * that the global pool works outside a check; defaults to {@code false}. JMC runs static
+     * initialisers again in another order than Java, and the library has many: with {@code true}, a
+     * correct program with a {@code List} in an {@code object} can fail, and the strategy {@code
+     * trust} can hang. With {@code false}, a class in the package {@code scala} is instrumented only
+     * if {@link #instrumentingPackages} has a prefix of its name that is longer than {@code scala.},
+     * such as {@code scala.concurrent.mytest} for a program with that package. The prefixes {@code
+     * scala} and {@code scala.} do not turn the library on; {@code scala} still covers other
+     * packages, such as {@code scalax} and {@code scalatest}.
      */
-    private boolean scalaLibrary = true;
+    private boolean scalaLibrary = false;
 
     /**
      * Parses the raw agent argument string, populating the option fields.
@@ -191,13 +194,14 @@ public class AgentArgs {
 
     /**
      * Checks whether the classes of the Scala library are instrumented, except a few that JMC leaves
-     * out so that the global pool works outside a check. If not, a prefix in {@code
-     * instrumentingPackages} that is longer than {@code scala.} still has the classes instrumented
-     * whose names begin with it, for a program whose own package is in {@code scala}. The prefixes
+     * out so that the global pool works outside a check. By default they are not. Then a prefix in
+     * {@code instrumentingPackages} that is longer than {@code scala.} still has the classes
+     * instrumented whose names begin with it, for a program whose own package is in {@code scala}.
+     * The prefixes
      * {@code scala} and {@code scala.} alone do not turn the library on; {@code scala} still covers
      * other packages, such as {@code scalax} and {@code scalatest}.
      *
-     * @return false if the {@code scalaLibrary} option is false, true otherwise
+     * @return true if the {@code scalaLibrary} option is true, false otherwise
      */
     public boolean isScalaLibrary() {
         return scalaLibrary;
