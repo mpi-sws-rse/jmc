@@ -16,21 +16,24 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.mpi_sws.jmc.agent.AgentArgs;
 import org.mpi_sws.jmc.agent.PremainInstrumentor;
 import org.mpi_sws.jmc.agent.visitors.JmcScalaRefusalVisitor;
-import org.mpi_sws.jmc.agent.visitors.JmcVisitor;
 import org.mpi_sws.jmc.runtime.JmcClassMetadata;
 import org.objectweb.asm.Opcodes;
 
 /** Which classes the agent instruments, with the packages of a program and the Scala library. */
 class ScalaLibraryScopeTest {
 
-    /** The classes that are never instrumented, so that the global pool works outside a check. */
+    /**
+     * The classes that are never instrumented, so that the global pool works outside a check, and the
+     * default context, which one of them reads.
+     */
     private static final List<String> AS_THEY_ARE =
             List.of(
                     ScalaClassFiles.FACTORY,
                     ScalaClassFiles.FACTORY + "$$anon$1",
                     ScalaClassFiles.POOL_THREAD,
                     ScalaClassFiles.POOLS_OBJECT,
-                    "scala/concurrent/BlockContext$");
+                    "scala/concurrent/BlockContext$",
+                    "scala/concurrent/BlockContext$DefaultBlockContext$");
 
     /** The output for a class that has nothing to refuse. */
     private static byte[] transformed(String options, String name, byte[] file) throws Exception {
@@ -65,7 +68,6 @@ class ScalaLibraryScopeTest {
                 "instrumentingPackages=com.example;scala.collection.mutable. | com/example/Main",
                 "instrumentingPackages=com.example;scala.collection.mutable.,scalaLibrary=false | scala/collection/mutable/HashMap",
                 "instrumentingPackages=com.example,scalaLibrary=true | scala/concurrent/BlockContext",
-                "instrumentingPackages=com.example,scalaLibrary=true | scala/concurrent/BlockContext$DefaultBlockContext$",
                 "instrumentingPackages=com.example,scalaLibrary=true | scala/concurrent/impl/ExecutionContextImpl",
                 "instrumentingPackages=com.example,scalaLibrary=true | scala/concurrent/impl/ExecutionContextImpl$$anon$3",
                 "instrumentingPackages=com.example,scalaLibrary=true | scala/concurrent/impl/ExecutionContextImpl$$anon$4",
@@ -100,7 +102,11 @@ class ScalaLibraryScopeTest {
                 "instrumentingPackages=com.example;scala.concurrent.",
                 "instrumentingPackages=com.example,jmcManagedStatics=off",
                 "instrumentingPackages=com.example;scala.concurrent.,jmcManagedStatics=off",
-                "instrumentingPackages=com.example,scalaLibrary=true,jmcManagedStatics=off"
+                "instrumentingPackages=com.example,scalaLibrary=true,jmcManagedStatics=off",
+                "instrumentingPackages=com.example,jmcManagedStatics=on",
+                "instrumentingPackages=com.example;scala.concurrent.,jmcManagedStatics=on",
+                "instrumentingPackages=com.example,scalaLibrary=true,jmcManagedStatics=on",
+                "instrumentingPackages=com.example,scalaLibrary=true,excludedPackages=scala.concurrent.,jmcManagedStatics=on"
             })
     void neverInstrumented(String options) throws Exception {
         for (String name : AS_THEY_ARE) {
@@ -108,23 +114,6 @@ class ScalaLibraryScopeTest {
             byte[] expected = JmcScalaRefusalVisitor.transform(file, type -> false);
             assertEquals(
                     name.equals(ScalaClassFiles.FACTORY), !Arrays.equals(file, expected), name);
-            assertArrayEquals(expected, transformed(options, name, file), name);
-        }
-    }
-
-    /** With first use on they get the calls that initialise what they use, after the refusals. */
-    @ParameterizedTest
-    @ValueSource(
-            strings = {
-                "instrumentingPackages=com.example;scala.concurrent.,jmcManagedStatics=on",
-                "instrumentingPackages=com.example,scalaLibrary=true,jmcManagedStatics=on"
-            })
-    void onlyTheCallsWithManagedStatics(String options) throws Exception {
-        for (String name : AS_THEY_ARE) {
-            byte[] file = ScalaClassFiles.plainClass(name);
-            byte[] refusals = JmcScalaRefusalVisitor.transform(file, type -> false);
-            byte[] expected = JmcVisitor.staticUseCalls(refusals);
-            assertFalse(Arrays.equals(refusals, expected), name);
             assertArrayEquals(expected, transformed(options, name, file), name);
         }
     }

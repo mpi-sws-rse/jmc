@@ -19,10 +19,20 @@ public class Promise$DefaultPromise<T> extends AtomicReference<Object> implement
         return get() != null;
     }
 
-    /** The latch is not opened here: JMC refuses to make one if this class is instrumented. */
+    @Override
+    public final Promise$DefaultPromise<T> ready(CanAwait permit) {
+        tryAwait();
+        return this;
+    }
+
     @Override
     @SuppressWarnings("unchecked")
     public final T result(CanAwait permit) {
+        return (T) tryAwait();
+    }
+
+    /** The latch is not opened here: JMC refuses to make one if this class is instrumented. */
+    private Object tryAwait() {
         Object value = get();
         if (value == null) {
             try {
@@ -32,6 +42,6 @@ public class Promise$DefaultPromise<T> extends AtomicReference<Object> implement
             }
             value = get();
         }
-        return (T) value;
+        return value;
     }
 }

@@ -2,14 +2,18 @@ package org.mpi_sws.jmc.agent;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
+import javax.tools.ToolProvider;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -18,10 +22,10 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.mpi_sws.jmc.agent.test.ScalaFirstUseScenario;
 
 /**
- * Programs that reach {@code BlockContext$} or {@code ExecutionContextImpl$} in a check. JMC does not
- * instrument these two, and they read objects that JMC initialises at their first use if {@code
- * jmcManagedStatics} is on and {@code scala.concurrent.} is in the scope. A program gets the right
- * verdict or a refusal by name.
+ * Programs that reach {@code BlockContext$} in a check. JMC does not instrument it, and it reads the
+ * object of the default context. With {@code jmcManagedStatics} on and {@code scala.concurrent.} in the
+ * scope that object must be there too, so the JVM has to initialise it. A program gets the right
+ * verdict or a refusal by name, never a NullPointerException.
  *
  * <p>There is no Scala library on the class path of these tests: the classes are those of {@code
  * src/test/resources/scala-first-use}, with the names of the library and the same uses of its
@@ -54,12 +58,20 @@ class ScalaFirstUseTest {
 
     @BeforeAll
     static void compile() throws Exception {
-        for (Map.Entry<String, byte[]> file :
-                ManagedStaticsSupport.javac("-g", SOURCES).entrySet()) {
-            Path path = classes.resolve(file.getKey().replace('.', '/') + ".class");
-            Files.createDirectories(path.getParent());
-            Files.write(path, file.getValue());
+        List<String> arguments =
+                new ArrayList<>(
+                        List.of("-g", "--release", "17", "-proc:none", "-nowarn", "-d"));
+        arguments.add(classes.toString());
+        try (Stream<Path> files = Files.walk(Path.of(SOURCES))) {
+            files.map(Path::toString)
+                    .filter(file -> file.endsWith(".java"))
+                    .sorted()
+                    .forEach(arguments::add);
         }
+        int result =
+                ToolProvider.getSystemJavaCompiler()
+                        .run(null, null, null, arguments.toArray(new String[0]));
+        assertEquals(0, result, "javac");
     }
 
     private static ChildJvm.Result run(String options, String program, String strategy)
@@ -90,17 +102,21 @@ class ScalaFirstUseTest {
                 && outcome.contains(expected.substring(text));
     }
 
-    /** The programs with their outcomes; each has every strategy and both ways to name the scope. */
+    /**
+     * The programs with their outcomes; each has every strategy and both ways to name the scope. Where
+     * {@code LATCH} is one of several outcomes it is the usual one: some execution waits before the
+     * future is completed. Such a program shows that the wait works, not that a race is found.
+     */
     static Stream<Arguments> programs() {
         Map<String, List<String>> outcomes =
                 Map.of(
                         "AwaitCompleted", List.of("pass"),
                         "AwaitUnfinished", List.of(LATCH),
+                        "ReadyUnfinished", List.of(LATCH),
                         "AwaitOfAThread", List.of("pass", LATCH),
                         "TwoWinners", List.of("fail: expected 1, found 2"),
                         "BlockingInMain", List.of("pass"),
                         "BlockingInTwoThreads", List.of("pass"),
-                        "DefaultReporter", List.of("pass"),
                         "FixedPoolSafe", List.of("pass", LATCH),
                         "FixedPoolRacy", List.of("fail: expected 2, found 1", LATCH));
         return outcomes.keySet().stream()
@@ -142,44 +158,56 @@ class ScalaFirstUseTest {
                 expected + ": " + result.describe());
     }
 
-    /** With these settings the objects they read are not in the scope. */
+    /** With these settings the object of the default context is not in the scope. */
     static Stream<Arguments> outOfScope() {
-        return Stream.of("BlockingInMain", "DefaultReporter")
+        return Stream.of("random", "pct", "trust")
                 .flatMap(
-                        program ->
-                                Stream.of("random", "pct", "trust")
-                                        .flatMap(
-                                                strategy ->
-                                                        Stream.of(
-                                                                        "",
-                                                                        ";scala.collection.mutable.",
-                                                                        ",scalaLibrary=true,excludedPackages=scala.concurrent.")
-                                                                .map(
-                                                                        more ->
-                                                                                Arguments.of(
-                                                                                        program,
-                                                                                        strategy,
-                                                                                        more))));
+                        strategy ->
+                                Stream.of(
+                                                "",
+                                                ";scala.collection.mutable.",
+                                                ",scalaLibrary=true,excludedPackages=scala.concurrent.")
+                                        .map(more -> Arguments.of(strategy, more)));
     }
 
     @ParameterizedTest
     @MethodSource("outOfScope")
-    void noHarmIfTheObjectsAreNotInstrumented(String program, String strategy, String more)
-            throws Exception {
+    void blockingOutOfScope(String strategy, String more) throws Exception {
         ChildJvm.Result result =
-                run("instrumentingPackages=com.example" + more + ON, program, strategy);
+                run("instrumentingPackages=com.example" + more + ON, "BlockingInMain", strategy);
         assertEquals("pass", result.get("OUTCOME"), result.describe());
     }
 
     /** The pool runs a task on its own thread, which is the context of what blocks there. */
     @ParameterizedTest
-    @ValueSource(strings = {"", ",jmcManagedStatics=off", ON})
+    @ValueSource(
+            strings = {
+                "",
+                ",jmcManagedStatics=off",
+                ON,
+                // The pool reads objects of scala.math and scala.runtime, which are in the scope.
+                ",scalaLibrary=true,excludedPackages=scala.concurrent." + ON
+            })
     void globalPoolOutsideACheck(String more) throws Exception {
         ChildJvm.Result result = run("instrumentingPackages=com.example" + more, "pool", "none");
+        assertNull(result.get("REFUSED"), result.describe());
         assertEquals("true", result.get("RAN"), result.describe());
         assertTrue(
                 String.valueOf(result.get("THREAD")).startsWith("scala-execution-context-global-"),
                 result.describe());
         assertEquals("true", result.get("OWN_CONTEXT"), result.describe());
+    }
+
+    /** No execution has initialised the object of the contexts, so the pool is not reached. */
+    @Test
+    void globalPoolOutsideACheckIfItsObjectIsInScope() throws Exception {
+        ChildJvm.Result result =
+                run("instrumentingPackages=com.example,scalaLibrary=true" + ON, "pool", "none");
+        assertEquals(
+                "not supported: class scala.concurrent.ExecutionContext$"
+                        + " has a static initializer and is used outside a check",
+                result.get("REFUSED"),
+                result.describe());
+        assertNull(result.get("THREAD"), result.describe());
     }
 }

@@ -14,6 +14,7 @@ import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
 import org.mpi_sws.jmc.checker.JmcModelChecker;
 import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 import org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException;
+import org.mpi_sws.jmc.runtime.StaticInit;
 
 /**
  * Runs one program of the directory {@code scala-first-use}, or the global pool outside a check, in a
@@ -45,7 +46,7 @@ public final class ScalaFirstUseScenario {
             if (args[2].equals("pool")) {
                 pool(library);
             } else {
-                check(library, args[2], args[3]);
+                check(library, args[2], args[3], Path.of(args[0]));
             }
             fact("DONE", 1);
             System.exit(0);
@@ -74,7 +75,9 @@ public final class ScalaFirstUseScenario {
         }
     }
 
-    private static void check(ScalaClassFiles library, String name, String strategy)
+    /** The report goes below the directory of the class files, which the test removes. */
+    private static void check(
+            ScalaClassFiles library, String name, String strategy, Path directory)
             throws Exception {
         Runnable program = (Runnable) library.make("com/example/Programs$" + name);
         JmcCheckerConfiguration config =
@@ -82,7 +85,7 @@ public final class ScalaFirstUseScenario {
                         .strategyType(strategy)
                         .numIterations(strategy.equals("trust") ? MOST_EXECUTIONS : ITERATIONS)
                         .seed(1L)
-                        .reportPath(Files.createTempDirectory("jmc-first-use").toString())
+                        .reportPath(Files.createTempDirectory(directory, "report").toString())
                         .build();
         String outcome;
         try {
@@ -108,8 +111,17 @@ public final class ScalaFirstUseScenario {
         return (failed ? "fail:" : "error:") + all;
     }
 
-    /** Runs a task on the global pool; no check is running. */
+    /**
+     * Runs a task on the global pool; no check is running. The object is read as instrumented code
+     * reads it, which can be refused.
+     */
     private static void pool(ScalaClassFiles library) throws Exception {
+        try {
+            StaticInit.ensureField(library.type(ScalaClassFiles.CONTEXT), "MODULE$");
+        } catch (JmcUnsupportedFeatureException e) {
+            fact("REFUSED", e.getMessage());
+            return;
+        }
         Object contexts = object(library, ScalaClassFiles.CONTEXT);
         Object current = object(library, "scala/concurrent/BlockContext$");
         Executor global =

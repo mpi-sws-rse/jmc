@@ -7,7 +7,6 @@ import scala.concurrent.ExecutionContext;
 import scala.concurrent.ExecutionContext$;
 import scala.concurrent.Future;
 import scala.concurrent.Future$;
-import scala.concurrent.impl.ExecutionContextImpl$;
 import scala.concurrent.impl.Promise$DefaultPromise;
 import scala.concurrent.package$;
 
@@ -57,7 +56,18 @@ public final class Programs {
         }
     }
 
-    /** Right: pass. The data is written before the promise is completed, and read after it. */
+    /** Waits for ever. */
+    public static final class ReadyUnfinished implements Runnable {
+        @Override
+        public void run() {
+            Await.ready(new Promise$DefaultPromise<Integer>());
+        }
+    }
+
+    /**
+     * Right: the data is written before the promise is completed, and read after it. JMC refuses the
+     * wait if it comes first, so a refusal is the usual outcome.
+     */
     public static final class AwaitOfAThread implements Runnable {
         @Override
         public void run() {
@@ -113,16 +123,6 @@ public final class Programs {
         }
     }
 
-    /** Right: pass. */
-    public static final class DefaultReporter implements Runnable {
-        @Override
-        public void run() {
-            if (ExecutionContextImpl$.MODULE$.fromExecutor$default$2() == null) {
-                throw new AssertionError("expected 1 reporter, found none");
-            }
-        }
-    }
-
     private static Future<Object> increment(Shared shared, ExecutionContext context) {
         return Future$.MODULE$.apply(
                 () -> {
@@ -132,7 +132,10 @@ public final class Programs {
                 context);
     }
 
-    /** Right: pass. The second future is made after the first one is awaited. */
+    /**
+     * Right: the second future is made after the first one is awaited. Usually refused, as {@link
+     * AwaitOfAThread}.
+     */
     public static final class FixedPoolSafe implements Runnable {
         @Override
         public void run() {
@@ -146,7 +149,10 @@ public final class Programs {
         }
     }
 
-    /** Wrong: an update can be lost. */
+    /**
+     * Wrong: an update can be lost. Usually refused, as {@link AwaitOfAThread}, so this shows that the
+     * wait ends with a refusal by name, and not that the race is found.
+     */
     public static final class FixedPoolRacy implements Runnable {
         @Override
         public void run() {
