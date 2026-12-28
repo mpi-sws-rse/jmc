@@ -222,10 +222,13 @@ public final class JmcRefusal {
                                         .anyMatch(type -> type == ForkJoinTask.class));
         if (divided) {
             String what = "code of the program in a parallel stream or another ForkJoinTask";
-            if (current.refused.get() == null) {
-                sayNow("not supported: " + what);
+            Generation.exitIfLeftover();
+            String message = "not supported: " + what;
+            if (!JmcRuntime.isToldToStop()
+                    && current.refused.compareAndSet(null, new Refusal(message, null, null))) {
+                sayNow(message);
             }
-            refuse(what);
+            throw new JmcUnsupportedFeatureException(message);
         }
     }
 
