@@ -986,6 +986,7 @@ public class JmcRuntime {
         RegionProfiler.runtimeEntry();
         Generation.beginDelivery();
         try {
+            StaticInit.beforeEvent();
             StartedThreads.note(event);
             deliver(event);
         } catch (Throwable t) {
@@ -1077,6 +1078,15 @@ public class JmcRuntime {
         RegionProfiler.firstStartClose();
         LOGGER.debug("Adding new task {}", newTaskId);
         return newTaskId;
+    }
+
+    /**
+     * The number of tasks of the execution under way, main included.
+     *
+     * @return the number of tasks
+     */
+    static int taskCount() {
+        return taskManager.size();
     }
 
     /**
