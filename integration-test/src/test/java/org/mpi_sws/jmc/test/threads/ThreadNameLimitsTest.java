@@ -264,6 +264,28 @@ public class ThreadNameLimitsTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"random", "trust"})
+    public void textOfAThread(String strategy) throws JmcCheckerException {
+        limits(
+                NONE,
+                strategy,
+                () -> {
+                    ThreadGroup group = Thread.currentThread().getThreadGroup();
+                    assertEquals("Thread[a,5," + group.getName() + "]", new Thread("a").toString());
+                });
+        limits(NUMBER, strategy, () -> new Thread().toString());
+        limits(
+                SET,
+                strategy,
+                () -> {
+                    Thread t = new Thread(() -> Thread.currentThread().setName("new"), "old");
+                    t.start();
+                    t.toString();
+                    t.join();
+                });
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "trust"})
     public void thirdTaskReads(String strategy) throws JmcCheckerException {
         // a reads the name after the start here, but it can read it before the name is set
         limits(

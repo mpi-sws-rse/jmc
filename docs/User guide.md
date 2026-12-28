@@ -107,7 +107,7 @@ except `M` in a pool with several threads. The numbers can differ from the JDK's
 `Thread-2`, and the first one that this thread creates is `Thread-2001`. JMC does not call the `ThreadFactory` of a pool,
 so the names it gives are not seen.
 
-`getName()` and `setName()` are no events: a strategy does not explore the two orders of a `setName()` and another use
+`getName()`, `toString()` and `setName()` are no events: a strategy does not explore the two orders of a `setName()` and another use
 of the same name. The report of a check names two limits (`getLimits()`, and a warning in the log):
 
 - the program has read a name that was generated;
@@ -150,6 +150,8 @@ The agent rewrites the calls in the classes that it instruments. It does not see
 - calls through an interface that does not belong to `java.util.concurrent`: `getName()` of a thread through an
   interface of the program gives the name without a note in the report, and a `ConcurrentHashMap` that a library has made
   and that the program holds as a `java.util.Map` runs the JDK's code;
+- a parallel stream of a `CopyOnWriteArrayList` with one element that is made by `StreamSupport.stream(.., true)` or from
+  a `Stream.concat`;
 - parallel streams of other collections: their functions run on threads that JMC does not control.
 
 ## Visualizing the execution graphs

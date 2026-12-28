@@ -14,6 +14,8 @@ import org.mpi_sws.jmc.runtime.JmcRuntime;
  * An event only for the calls after the first {@code setName} would not do: in the other order the
  * call that reads comes before that {@code setName} and would have no event. What a check does not
  * cover because of this is noted when the program uses the name.
+ *
+ * <p>The methods are synchronized: a worker of a pool takes its name before its task has the turn.
  */
 final class JmcThreadName {
 
@@ -42,7 +44,7 @@ final class JmcThreadName {
     /** The name if the program has not given one; null for main, whose name is always the same. */
     private final String generated;
 
-    /** The task that has created the thread; null for main and for a pool's thread. */
+    /** The task that has created the thread; null if that is not known, and for main and a pool's thread. */
     private final Long creator;
 
     /** The task that runs the thread; null for main and for a pool's thread. */
@@ -93,12 +95,12 @@ final class JmcThreadName {
     }
 
     /** The name, for JMC itself. */
-    String current() {
+    synchronized String current() {
         return thread == null ? name : thread.getName();
     }
 
     /** The name, for the program. */
-    String get() {
+    synchronized String get() {
         String current = current();
         if (current.equals(generated)) {
             CheckLimits.note(NUMBER_LIMIT);
@@ -108,7 +110,7 @@ final class JmcThreadName {
     }
 
     /** Sets the name, for the program. */
-    void set(String name) {
+    synchronized void set(String name) {
         this.name = name;
         if (thread != null) {
             thread.setName(name);
@@ -120,7 +122,7 @@ final class JmcThreadName {
      * Called before the thread starts, or is given to a pool. A start by another task than the
      * creator can come before what the creator does here.
      */
-    void started(Long by) {
+    synchronized void started(Long by) {
         started = true;
         unordered |= !by.equals(creator);
     }
@@ -150,13 +152,13 @@ final class JmcThreadName {
     }
 
     /** Gives the name to a worker that starts a task. */
-    void attach(Thread worker) {
+    synchronized void attach(Thread worker) {
         worker.setName(name);
         thread = worker;
     }
 
     /** Takes the name from the worker, which keeps no name of its own. */
-    void detach() {
+    synchronized void detach() {
         name = thread.getName();
         thread = null;
     }
