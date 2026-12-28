@@ -133,7 +133,7 @@ public class JmcThread extends Thread implements GenerationCarrier {
                             ? ofWorker
                             : isMainTask()
                                     ? JmcThreadName.ofMain()
-                                    : new JmcThreadName(((Thread) r).getName());
+                                    : new JmcThreadName((Thread) r, null, null);
             setName(name.current());
         }
         this.startedBy = createdBy;
@@ -685,14 +685,16 @@ public class JmcThread extends Thread implements GenerationCarrier {
         }
     }
 
-    /**
-     * Returns a string representation of this thread, including the
-     * thread's name, priority, and thread group.
-     *
-     * @return a string representation of this thread.
-     */
+    /** The text of the JDK, which contains the name: a use of it by the program, as {@link #nameOf}. */
     @Override
     public String toString() {
-        return "JmcThread-" + jmcThreadId;
+        ThreadGroup group = getThreadGroup();
+        return "Thread["
+                + name.get()
+                + ","
+                + getPriority()
+                + ","
+                + (group == null ? "" : group.getName())
+                + "]";
     }
 }
