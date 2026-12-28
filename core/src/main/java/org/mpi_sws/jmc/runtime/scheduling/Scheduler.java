@@ -339,6 +339,11 @@ public class Scheduler {
         return task != null && !isInStopAllMode() && bound.countStep(task);
     }
 
+    /** Whether the current task has to yield, because the execution has passed the bound of the events. */
+    public boolean isBoundPassed() {
+        return currentTask() != null && !isInStopAllMode() && bound.passed();
+    }
+
     /**
      * Forwards an event to the scheduling strategy.
      *
@@ -517,7 +522,9 @@ public class Scheduler {
                 return;
             }
             SchedulingChoice<?> nextTask = null;
-            for (int i = 0; i < schedulerTries; i++) {
+            // Past the bound the execution ends below, whatever the strategy would choose. It is not
+            // asked: a strategy that follows a schedule would report the step as a wrong one.
+            for (int i = 0; i < schedulerTries && !bound.passed(); i++) {
                 RegionProfiler.enter(RegionProfiler.Region.STRAT_NEXT);
                 try {
                     nextTask = strategy.nextTask();
@@ -529,7 +536,6 @@ public class Scheduler {
                 }
                 if (!interrupted
                         && taskManager.allParked(paused)
-                        && !bound.passed()
                         && strategy.endsExecutionAtDeadlock()) {
                     deadlock = true;
                     break;

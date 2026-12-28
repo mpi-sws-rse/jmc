@@ -1,5 +1,8 @@
 package org.mpi_sws.jmc.test.trust;
 
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.function.IntConsumer;
 
 /**
@@ -22,8 +25,14 @@ final class StepWithoutEventProgram {
     static void run(String call, boolean byMain, IntConsumer end) {
         StepWithoutEventProgram p = new StepWithoutEventProgram();
         Object monitor = new Object();
+        ExecutorService pool =
+                switch (call.split(" ")[0]) {
+                    case "pool" -> Executors.newFixedThreadPool(2);
+                    case "scheduled" -> Executors.newScheduledThreadPool(2);
+                    default -> null;
+                };
         if (byMain) {
-            call(call, monitor);
+            call(call, monitor, pool);
         }
         int[] read = new int[2];
         Thread[] threads = new Thread[2];
@@ -37,7 +46,7 @@ final class StepWithoutEventProgram {
                                     p.x = read[me] + 1;
                                 }
                                 if (!byMain) {
-                                    call(call, monitor);
+                                    call(call, monitor, pool);
                                 }
                             });
             threads[i].start();
@@ -51,7 +60,73 @@ final class StepWithoutEventProgram {
         end.accept(read[0]);
     }
 
-    private static void call(String call, Object monitor) {
+    /**
+     * Main notifies again and again, and nobody waits.
+     *
+     * @param times how often, or -1 for ever
+     */
+    static void notifies(int times) {
+        Object monitor = new Object();
+        synchronized (monitor) {
+            for (int i = 0; i != times; i++) {
+                monitor.notify();
+            }
+        }
+    }
+
+    /**
+     * Two threads take a monitor. Main notifies before it starts them, for ever if this is not the
+     * first execution.
+     */
+    static void notifiesForEverLater(boolean first) {
+        notifies(first ? 1 : -1);
+        run("none", true, read -> {});
+    }
+
+    /** As {@link #notifies}, by a thread that main waits for, and for ever. */
+    static void aThreadNotifies() {
+        Thread thread = new Thread(() -> notifies(-1));
+        thread.start();
+        try {
+            thread.join();
+        } catch (InterruptedException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /**
+     * Main and a thread take two monitors in opposite orders. If main does not get its second one, it
+     * notifies for ever in a {@code finally} block.
+     */
+    static void notifiesAfterADeadlock() {
+        Object first = new Object();
+        Object second = new Object();
+        Thread thread =
+                new Thread(
+                        () -> {
+                            synchronized (second) {
+                                synchronized (first) {
+                                    first.notify();
+                                }
+                            }
+                        });
+        synchronized (first) {
+            boolean mine = false;
+            try {
+                // Main can be stopped in start() too, before it asks for its second monitor.
+                thread.start();
+                synchronized (second) {
+                    mine = true;
+                }
+            } finally {
+                while (!mine) {
+                    first.notify();
+                }
+            }
+        }
+    }
+
+    private static void call(String call, Object monitor, ExecutorService pool) {
         switch (call) {
             case "none" -> {}
             case "notify" -> {
@@ -62,6 +137,15 @@ final class StepWithoutEventProgram {
             case "notifyAll" -> {
                 synchronized (monitor) {
                     monitor.notifyAll();
+                }
+            }
+            case "pool isTerminated", "scheduled isTerminated" -> pool.isTerminated();
+            case "pool awaitTermination", "scheduled awaitTermination" -> {
+                try {
+                    // Without a shutdown before.
+                    pool.awaitTermination(1, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    throw new IllegalStateException(e);
                 }
             }
             default -> throw new IllegalArgumentException(call);

@@ -94,6 +94,11 @@ public final class DecisionRecordingStrategy implements SchedulingStrategy {
     }
 
     @Override
+    public boolean needsAnEventInEachStep() {
+        return delegate.needsAnEventInEachStep();
+    }
+
+    @Override
     public SchedulingChoice<?> nextTask() {
         SchedulingChoice<?> c;
         try {
