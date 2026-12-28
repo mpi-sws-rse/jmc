@@ -93,6 +93,10 @@ public class EventFactory {
                 Long joinedTask = runtimeEvent.getParam("joinedTask");
                 event.setAttribute("thread_join", true);
                 event.setAttribute("joined_task", joinedTask - 1);
+                if (Boolean.TRUE.equals(runtimeEvent.getParam("requestedAtStart"))) {
+                    // The request was reported with the start, not in a step of the task.
+                    event.setAttribute("requested_at_start", true);
+                }
                 return List.of(event);
             }
             //            case JOIN_REQUEST_EVENT -> {

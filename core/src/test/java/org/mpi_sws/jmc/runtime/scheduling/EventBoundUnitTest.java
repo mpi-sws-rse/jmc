@@ -1,6 +1,8 @@
 package org.mpi_sws.jmc.runtime.scheduling;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -91,6 +93,19 @@ class EventBoundUnitTest {
         EventBound none = new EventBound(0);
         assertDoesNotThrow(() -> reads(none, 1, 1000));
         assertNull(none.end());
+    }
+
+    @Test
+    void aStepAfterAStopEndsTheExecutionAlsoWithoutABound() {
+        for (long max : new long[] {0, 10}) {
+            EventBound bound = new EventBound(max);
+            assertFalse(bound.countStep(1));
+            bound.stop("the reason");
+            assertTrue(bound.countStep(1), "the task has to yield");
+            assertEquals("the reason", bound.end());
+            assertThrows(EventBound.Exit.class, () -> bound.countStep(1));
+            assertDoesNotThrow(() -> bound.countStep(2), "only main is ended by its next step");
+        }
     }
 
     /**

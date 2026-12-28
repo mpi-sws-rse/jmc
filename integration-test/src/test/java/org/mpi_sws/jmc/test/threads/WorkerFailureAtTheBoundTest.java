@@ -133,19 +133,21 @@ public class WorkerFailureAtTheBoundTest {
     }
 
     /**
-     * An execution ends with main, here before the bound: the looping worker is stopped, and the
-     * check passes. No such row for pct, where the worker can pass the bound before main ends.
+     * Under random an execution ends with main, here before the bound: the looping worker is
+     * stopped, and the check passes. No such row for pct, where the worker can pass the bound before
+     * main ends.
      */
-    @ParameterizedTest
-    @ValueSource(strings = {"random", "trust"})
-    public void workerLoopsAfterTheEndOfMain(String strategy) throws Exception {
+    @Test
+    public void workerLoopsAfterTheEndOfMainRandom() throws Exception {
         JmcModelCheckerReport report =
-                check(strategy, WorkerFailureAtTheBoundProgram::workerLoopsAndMainEnds);
-        if (strategy.equals("trust")) {
-            assertTrue(report.getTotalIterations() > 0, "no execution");
-        } else {
-            assertEquals(ITERATIONS, report.getTotalIterations(), "iterations");
-        }
+                check("random", WorkerFailureAtTheBoundProgram::workerLoopsAndMainEnds);
+        assertEquals(ITERATIONS, report.getTotalIterations(), "iterations");
+    }
+
+    /** Under trust the worker runs on after main has ended, as in Java, until the bound. */
+    @Test
+    public void workerLoopsAfterTheEndOfMainTrust() {
+        reportsBound("trust", "2", WorkerFailureAtTheBoundProgram::workerLoopsAndMainEnds);
     }
 
     /**

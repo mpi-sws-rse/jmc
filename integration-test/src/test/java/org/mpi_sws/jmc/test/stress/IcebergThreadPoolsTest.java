@@ -124,7 +124,7 @@ public class IcebergThreadPoolsTest {
         // Wait for all scheduled tasks
         for (ScheduledFuture<?> future : futures) {
             try {
-                future.get(100, TimeUnit.MILLISECONDS);
+                future.get();
             } catch (Exception e) {
                 fail("Scheduled task failed: " + e.getMessage());
             }
@@ -498,7 +498,7 @@ public class IcebergThreadPoolsTest {
         // Wait for all scheduled tasks
         for (ScheduledFuture<?> future : futures) {
             try {
-                future.get(100, TimeUnit.MILLISECONDS);
+                future.get();
             } catch (Exception e) {
                 fail("Scheduled task failed: " + e.getMessage());
             }

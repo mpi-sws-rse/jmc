@@ -8,6 +8,7 @@ import org.mpi_sws.jmc.runtime.HaltCheckerException;
 import org.mpi_sws.jmc.runtime.HaltExecutionException;
 import org.mpi_sws.jmc.runtime.HaltTaskException;
 import org.mpi_sws.jmc.runtime.JmcRefusal;
+import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
 import org.mpi_sws.jmc.runtime.JmcUnsupportedEventException;
 import org.mpi_sws.jmc.runtime.RegionProfiler;
@@ -22,6 +23,7 @@ import org.mpi_sws.jmc.util.FileUtil;
 
 import java.nio.file.Paths;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
@@ -71,6 +73,8 @@ public class TrustStrategy extends TrackActiveTasksStrategy
     private final String reportPath;
     /** The schedule currently being replayed, or {@code null} when exploring normally. */
     private List<SchedulingChoice<?>> recordedTrace;
+    /** Whether main has ended in the current iteration; the other tasks may still run. */
+    private boolean mainEnded;
 
     /**
      * The task id used in the execution graph for the {@code k}-th task started by a task, keyed
@@ -96,6 +100,9 @@ public class TrustStrategy extends TrackActiveTasksStrategy
      * #checkStartsOfJoins()}: the joining and the joined task, by their runtime ids.
      */
     private final Map<Long, Long> joinsToCheck = new HashMap<>();
+
+    /** The tasks that wait in {@code awaitTermination}, by their runtime ids. */
+    private final Set<Long> awaitingTermination = new HashSet<>();
 
     /** The name of a join that this strategy refuses. */
     private static final String UNORDERED_JOIN =
@@ -223,9 +230,11 @@ public class TrustStrategy extends TrackActiveTasksStrategy
         runtimeIds.clear();
         startsMade.clear();
         joinsToCheck.clear();
+        awaitingTermination.clear();
         sameIds = true;
         idsChanged = false;
         deadlocked = false;
+        mainEnded = false;
         algoInstance.initIteration(iteration, report);
         if (debug) {
             algoInstance.writeExecutionGraphToFile(
@@ -301,6 +310,10 @@ public class TrustStrategy extends TrackActiveTasksStrategy
             endDeadlock();
             return SchedulingChoice.blockExecution();
         }
+        if (mainEnded && activeScheduleAbleTasks.isEmpty()) {
+            // No other task can run any more: main ends the iteration.
+            return SchedulingChoice.task(1L);
+        }
 
         // If the policy is FIFO, return the first active, schedule-able task
         SchedulingChoice<?> next = SchedulingChoice.task(
@@ -364,18 +377,34 @@ public class TrustStrategy extends TrackActiveTasksStrategy
         refuse("not supported: " + UNORDERED_JOIN);
     }
 
+    /** Why a program would go on in Java where no task can run here, or {@code null}. */
+    private String waitThatEndsInJava() {
+        if (algoInstance.isWaitingForItself()) {
+            return "taking a lock or monitor again while holding it, under trust";
+        }
+        if (!awaitingTermination.isEmpty()) {
+            return "awaitTermination of a thread pool in a deadlock, under trust";
+        }
+        return JmcRuntime.missingWakeUp();
+    }
+
     /**
      * Ends an execution in which no task can run and at least one waits for a lock. It is counted
      * as blocked, and the check goes on with the other executions. A task that waits for a lock it
      * holds itself is no deadlock in Java: the check ends with an error, because trust does not
-     * count how often a lock is held.
+     * count how often a lock is held. It ends with an error too if a task waits in {@code
+     * awaitTermination}: in Java the time runs out there and the program goes on. The same holds
+     * after an operation that ends a wait in Java but not here, such as {@code Future.cancel}. This
+     * holds also after a false assumption, which can depend on what the program does after the wait.
+     * The failure of a task that came before is reported instead.
      */
     protected void endDeadlock() {
-        if (algoInstance.isWaitingForItself()) {
-            String name = "taking a lock or monitor again while holding it, under trust";
+        String unsupported = waitThatEndsInJava();
+        // A refusal would be reported in place of a failure that came before it.
+        if (unsupported != null && !JmcRuntime.hasTaskFailure()) {
             // Recorded for the checker too: main can end by another exception when it is stopped.
-            JmcRefusal.record(name);
-            refuse("not supported: " + name);
+            JmcRefusal.record(unsupported);
+            refuse("not supported: " + unsupported);
             return;
         }
         deadlocked = true;
@@ -428,7 +457,8 @@ public class TrustStrategy extends TrackActiveTasksStrategy
         Long task;
         if (recorded.isEnd()) {
             Set<Long> activeTasks = getActiveTasks();
-            task = activeTasks.stream().min(Long::compare).orElse(null);
+            // After the end of main, the others run on; main then ends the replay.
+            task = activeTasks.stream().min(Long::compare).orElse(mainEnded ? 1L : null);
         } else {
             task = replayedTasks.getOrDefault(recorded.getTaskId(), recorded.getTaskId());
         }
@@ -672,6 +702,9 @@ public class TrustStrategy extends TrackActiveTasksStrategy
             refuseUnorderedJoin();
             return;
         }
+        if (event.getType() == JmcRuntimeEvent.Type.FINISH_EVENT && event.getTaskId() == 1L) {
+            mainEnded = true;
+        }
         // The active-task bookkeeping serves the scheduling decision.
         RegionProfiler.enter(Region.SCHED);
         try {
@@ -695,8 +728,14 @@ public class TrustStrategy extends TrackActiveTasksStrategy
         }
         if (joinOfTheProgram) {
             joinsToCheck.put(event.getTaskId(), event.getParam("waitingTask"));
+        } else if (event.getType() == JmcRuntimeEvent.Type.JOIN_REQUEST_EVENT) {
+            if (event.getParam(TrackTasks.JOIN_ENDS) != null) {
+                // Trust refuses or ends at once every other wait that ends in Java by itself.
+                awaitingTermination.add(event.getTaskId());
+            }
         } else if (event.getType() == JmcRuntimeEvent.Type.JOIN_COMPLETE_EVENT) {
             joinsToCheck.remove(event.getTaskId());
+            awaitingTermination.remove(event.getTaskId());
         }
         JmcRuntimeEvent named = inGraphIds(event);
         if (idsChanged && refusal == null && SYMBOLIC_EVENTS.contains(event.getType())) {
@@ -730,6 +769,27 @@ public class TrustStrategy extends TrackActiveTasksStrategy
         } finally {
             RegionProfiler.exit(region);
         }
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public boolean needsOrderOfPoolTasks() {
+        return true;
+    }
+
+    /**
+     * Whether main has ended in the current iteration.
+     *
+     * @return {@code true} from main's finish event on
+     */
+    protected final boolean hasMainEnded() {
+        return mainEnded;
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public boolean runsTasksAfterMain() {
+        return true;
     }
 
     /**
