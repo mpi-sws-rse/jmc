@@ -66,11 +66,12 @@ public class AgentArgs {
     private boolean readValues = false;
     /**
      * Whether the classes of the Scala library are instrumented, except a few that JMC leaves out so
-     * that the global pool works outside a check; defaults to {@code false}. JMC runs static
-     * initialisers again in another order than Java, and the library has many: with {@code true}, a
-     * correct program with a {@code List} in an {@code object} can fail, and the strategy {@code
-     * trust} can hang. With {@code false}, a class in the package {@code scala} is instrumented only
-     * if {@link #instrumentingPackages} has a prefix of its name that is longer than {@code scala.},
+     * that the global pool works outside a check; defaults to {@code false}. By default JMC runs
+     * static initialisers again in another order than Java, and the library has many: then with
+     * {@code true} a correct program with a {@code List} in an {@code object} can fail, and the
+     * strategy {@code trust} can hang. With {@code false}, a class in the package {@code scala} is
+     * instrumented only if {@link #instrumentingPackages} has a prefix of its name that is longer
+     * than {@code scala.},
      * such as {@code scala.concurrent.mytest} for a program with that package. The prefixes {@code
      * scala} and {@code scala.} do not turn the library on, and are an error if the option is absent.
      * So is {@code scala.*}, since prefixes have no wildcards and it covers nothing. With {@code

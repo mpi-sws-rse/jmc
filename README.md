@@ -551,11 +551,11 @@ jmc {
 }
 ```
 
-It is off because JMC runs static initialisers again, in another order than Java does, and the library has many of them. With `scalaLibrary = true`, a correct program with a `List` in an `object` can fail under `random` and `pct`, and `trust` can hang. So check by hand whether a failure is one of your program.
+It is off because JMC by default runs static initialisers again, in another order than Java does, and the library has many of them. With `scalaLibrary = true`, a correct program with a `List` in an `object` can then fail under `random` and `pct`, and `trust` can hang. So check by hand whether a failure is one of your program.
 
 With `scalaLibrary = true`, `instrumentingPackage` does not have to name the library, `excludedPackages` can leave out all or parts of it, and JMC always leaves out a few classes so that the global pool works outside a check. The agent logs the setting when a program uses the library.
 
-To instrument only the mutable collections, leave the library off and add `scala.collection.mutable.` to `instrumentingPackage`:
+To instrument only the mutable collections, leave the library off and name `scala.collection.mutable.` in `instrumentingPackage`, next to the packages of your program:
 
 ```kotlin
 jmc {
@@ -563,7 +563,14 @@ jmc {
 }
 ```
 
-JMC then sees races inside these collections. Use `random` or `pct` with it: under `trust` a correct program with, for example, a `TreeMap` can hang, and executions can be lost.
+Name your packages also if you gave none before: once a prefix is given, only the named packages are instrumented. With `scala.collection.mutable.` alone your program is left out, and a check of it can pass although it has a bug.
+
+JMC then sees most races inside these collections. It does not see
+
+- races in `mutable.WeakHashMap` and `mutable.StringBuilder`, which work on Java classes;
+- accesses to array elements, for example an update of an `ArraySeq`, unless the agent option `readValues=true` is given. The same holds for the arrays of your program.
+
+Use `random` or `pct` with it: by default, under `trust` a correct program with, for example, a `TreeMap` can hang, and executions can be lost.
 
 If your own package is in `scala`, for example `scala.concurrent.mytest`, and the library is off, `instrumentingPackage` has to name that package. A prefix that is longer than `scala.` is then instrumented, also if it covers classes of the library. The prefixes `scala` and `scala.` alone do not turn the library on: if `scalaLibrary` is not set, the agent stops at the start with an error. The same holds for `scala.*`: prefixes have no wildcards, so it covers no class. If you set `scalaLibrary = false`, all three are accepted, but no class in the package `scala` is instrumented because of them; `scala` still covers other packages, such as `scalax` and `scalatest`.
 
@@ -587,7 +594,7 @@ With `scalaLibrary = true` a check also ends with "not supported" if the program
 If the library is not instrumented, as by default, a check also refuses
 
 - every `Await.result` and `Await.ready`, and `ready` and `result` called on a future without `Await`, all of them also on a completed future, and also if `excludedPackages` leaves out only `scala.concurrent.impl`;
-- `TrieMap`: making one, and for a map or an iterator made before the check, every operation that reads or changes the content;
+- `TrieMap`, also if `excludedPackages` leaves out only one of the classes `INodeBase`, `INode` and `MainNode` of its package: making one, and for a map or an iterator made before the check, every operation that reads or changes the content;
 - the methods that wait: `SyncVar.get`, `take` and `put`, `Channel.read`, `SyncChannel.read` and `write`.
 
 If the library is not instrumented, as by default, a check does not see, and does not report,
@@ -599,7 +606,7 @@ If `excludedPackages` leaves out only a part of the library, this holds for that
 
 A shutdown hook (`scala.sys.addShutdownHook`, `scala.sys.ShutdownHookThread`) is not refused with any setting: its thread runs when the JVM ends, outside every check, as with Java's `Runtime.addShutdownHook`.
 
-An instrumented library adds events to each execution, and the strategy `random` then finds a race less often if the threads start far apart. For a program that uses much of the library, use `pct`. `trust` can end without a result if a class of the library is first used after a thread was started.
+An instrumented library adds events to each execution, and the strategy `random` then finds a race less often if the threads start far apart. For a program that uses much of the library, use `pct`. By default, `trust` can end without a result if a class of the library is first used after a thread was started.
 
 The refusals are written for Scala 2.13; Scala 2.11 and 2.12 build these classes differently, and some refusals can be missing there. Scala 3 has not been looked at.
 
