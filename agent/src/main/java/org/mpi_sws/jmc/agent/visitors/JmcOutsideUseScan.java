@@ -122,7 +122,10 @@ public final class JmcOutsideUseScan {
     /** The classes inside the packages that the agent was shown, with dots, by loader. */
     private static final Map<LoaderKey, Set<String>> SHOWN_INSIDE = new ConcurrentHashMap<>();
 
-    /** The internal names of the classes that were shown and whose members were not read. */
+    /**
+     * The internal names of the classes that were shown and whose members were not read. The
+     * loader is not kept, so a class of the same name in another loader counts as well.
+     */
     private static final Set<String> MEMBERS_UNREAD = ConcurrentHashMap.newKeySet();
 
     /** The lookups to finish when the agent is shown a class, by its internal name. */
