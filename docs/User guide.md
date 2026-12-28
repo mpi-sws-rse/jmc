@@ -128,8 +128,8 @@ There are two remedies:
   execution then initialises such a class at its first use. The option is new: it works with `trust`, `random` and `pct`,
   and the Gradle plugin has no setting for it. Much of what it cannot handle ends with "not supported", for example an
   interface with a field that is not a constant, or under `trust` a class that is first used after a thread was started
-  and then used by a second one. The static fields of an enum, and of a class that is not instrumented, keep their values
-  from one execution to the next.
+  and then used by a second thread, main included. The static fields of an enum, and of a class that is not instrumented,
+  keep their values from one execution to the next.
 
 Not everything is noticed: a difference in values alone, as long as the program reads, writes and locks the same, and a
 difference after the part that is run again.
