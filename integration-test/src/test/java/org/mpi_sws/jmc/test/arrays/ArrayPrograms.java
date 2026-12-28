@@ -1,5 +1,6 @@
 package org.mpi_sws.jmc.test.arrays;
 
+import java.util.concurrent.atomic.AtomicStampedReference;
 import java.util.function.Consumer;
 
 /** Two threads that use the elements of an array. */
@@ -107,5 +108,21 @@ class ArrayPrograms {
         } catch (InterruptedException e) {
             throw new IllegalStateException(e);
         }
+    }
+
+    /** A thread gets reference and stamp while main sets both and then reads the array for the stamp. */
+    static void stampStoredLate(java.util.function.Consumer<String> seen) {
+        AtomicStampedReference<String> ref = new AtomicStampedReference<>(null, 0);
+        int[] holder = {-1};
+        Thread other = new Thread(() -> ref.get(holder));
+        other.start();
+        ref.set(null, 1);
+        int read = holder[0];
+        try {
+            other.join();
+        } catch (InterruptedException e) {
+            throw new IllegalStateException(e);
+        }
+        seen.accept(read + " " + holder[0]);
     }
 }
