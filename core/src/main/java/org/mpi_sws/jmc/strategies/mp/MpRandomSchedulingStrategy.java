@@ -328,7 +328,8 @@ public class MpRandomSchedulingStrategy extends RandomSchedulingStrategy
             TaskClocks.Emission emission = clocks.emit(task);
             clocks = emission.clocks();
             buffers = buffers.emit(envelope, emission.stamp());
-            LOGGER.debug("Task {} emitted {}", task, envelope);
+            // Not the envelope: the text of a message is made by code of the program.
+            LOGGER.debug("Task {} emitted message {} to {} under {}", task, index, dst, model);
             retryParked(dst.raw());
         } else if (type == JmcRuntimeEvent.Type.MP_RECV_REQUEST_EVENT) {
             if (optParam(event, "awaitOfBlocked") != null || Boolean.TRUE.equals(optParam(event, "assume"))) {
@@ -378,7 +379,8 @@ public class MpRandomSchedulingStrategy extends RandomSchedulingStrategy
         VectorClock stamp = chosen.clock();
         clocks = clocks.deliver(task, stamp);
         answers.put(task, MpDeliveryValue.of(e.src(), e.sendIndex(), e.value()));
-        LOGGER.debug("Task {} reads {} (of {} candidates)", task, e, candidates.size());
+        LOGGER.debug("Task {} reads message {} of {} (of {} candidates)", task, e.sendIndex(), e.src(),
+                candidates.size());
         return true;
     }
 
