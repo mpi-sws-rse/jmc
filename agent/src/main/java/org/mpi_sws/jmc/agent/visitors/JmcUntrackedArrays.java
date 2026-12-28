@@ -19,8 +19,13 @@ import org.objectweb.asm.tree.analysis.Frame;
 import org.objectweb.asm.tree.analysis.SourceInterpreter;
 import org.objectweb.asm.tree.analysis.SourceValue;
 
+import java.util.ArrayDeque;
+import java.util.Deque;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Set;
 import java.util.function.Predicate;
-import java.util.function.UnaryOperator;
 
 /**
  * Lets the methods of a class that the agent otherwise leaves as it is tell the runtime that they use
@@ -40,6 +45,8 @@ final class JmcUntrackedArrays {
      */
     private static final class Origins extends SourceInterpreter {
         private final ClassHierarchy hierarchy;
+        /** What each instruction stores in a local variable; the last analysis of it knows all origins. */
+        private final Map<AbstractInsnNode, SourceValue> stored = new HashMap<>();
 
         Origins(ClassHierarchy hierarchy) {
             super(Opcodes.ASM9);
@@ -52,18 +59,40 @@ final class JmcUntrackedArrays {
             if (opcode == Opcodes.ALOAD) {
                 return value;
             }
+            if (opcode == Opcodes.ASTORE) {
+                stored.put(instruction, value);
+            }
             if (opcode != Opcodes.DUP) {
                 return super.copyOperation(instruction, value);
             }
             if (!isNew(value, hierarchy)) {
                 return value;
             }
-            AbstractInsnNode next = code(instruction, AbstractInsnNode::getNext);
-            boolean stored =
+            AbstractInsnNode next = next(instruction);
+            boolean isStored =
                     next != null
                             && (next.getOpcode() == Opcodes.PUTSTATIC
                                     || next.getOpcode() == Opcodes.ASTORE);
-            return new SourceValue(value.size, stored ? next : instruction);
+            return new SourceValue(value.size, isStored ? next : instruction);
+        }
+
+        /** The origins of the array before it was stored in local variables. */
+        Set<AbstractInsnNode> first(SourceValue array) {
+            Set<AbstractInsnNode> found = new HashSet<>();
+            Set<AbstractInsnNode> seen = new HashSet<>();
+            Deque<AbstractInsnNode> open = new ArrayDeque<>(array.insns);
+            while (!open.isEmpty()) {
+                AbstractInsnNode source = open.remove();
+                if (seen.add(source)) {
+                    SourceValue value = stored.get(source);
+                    if (value == null || value.insns.isEmpty()) {
+                        found.add(source);
+                    } else {
+                        open.addAll(value.insns);
+                    }
+                }
+            }
+            return found;
         }
 
         @Override
@@ -74,12 +103,11 @@ final class JmcUntrackedArrays {
         }
     }
 
-    /** The next or previous instruction, without labels, lines and frames. */
-    private static AbstractInsnNode code(
-            AbstractInsnNode instruction, UnaryOperator<AbstractInsnNode> step) {
-        AbstractInsnNode found = step.apply(instruction);
+    /** The next instruction, without labels, lines and frames. */
+    private static AbstractInsnNode next(AbstractInsnNode instruction) {
+        AbstractInsnNode found = instruction.getNext();
         while (found != null && found.getOpcode() < 0) {
-            found = step.apply(found);
+            found = found.getNext();
         }
         return found;
     }
@@ -119,16 +147,17 @@ final class JmcUntrackedArrays {
     }
 
     private static boolean note(String owner, MethodNode method, ClassHierarchy hierarchy) {
+        Origins origins = new Origins(hierarchy);
         Frame<SourceValue>[] frames;
         try {
-            frames = new Analyzer<>(new Origins(hierarchy)).analyze(owner, method);
+            frames = new Analyzer<>(origins).analyze(owner, method);
         } catch (AnalyzerException e) {
             throw new IllegalStateException("The code of " + owner + "." + method.name, e);
         }
         AbstractInsnNode[] instructions = method.instructions.toArray();
         boolean noted = false;
         for (int i = 0; i < instructions.length; i++) {
-            if (frames[i] != null && isUntracked(owner, method, instructions[i], frames[i], hierarchy)) {
+            if (frames[i] != null && isUntracked(owner, method, instructions[i], frames[i], origins)) {
                 InsnList note = new InsnList();
                 note.add(new LdcInsnNode(owner.replace('/', '.') + "." + method.name));
                 note.add(
@@ -158,7 +187,8 @@ final class JmcUntrackedArrays {
             MethodNode method,
             AbstractInsnNode instruction,
             Frame<SourceValue> frame,
-            ClassHierarchy hierarchy) {
+            Origins origins) {
+        ClassHierarchy hierarchy = origins.hierarchy;
         int opcode = instruction.getOpcode();
         boolean load = opcode >= Opcodes.IALOAD && opcode <= Opcodes.SALOAD;
         boolean store = opcode >= Opcodes.IASTORE && opcode <= Opcodes.SASTORE;
@@ -166,7 +196,7 @@ final class JmcUntrackedArrays {
             // ASM keeps a long or double as one value of the stack.
             SourceValue array = frame.getStack(frame.getStackSize() - (load ? 2 : 3));
             if (method.name.equals("<clinit>")) {
-                return array.insns.stream()
+                return origins.first(array).stream()
                         .anyMatch(
                                 source ->
                                         source instanceof FieldInsnNode field
@@ -175,8 +205,10 @@ final class JmcUntrackedArrays {
                                                 && !isSwitchTable(source));
             }
             return load
-                    ? !all(array, source -> isSwitchTable(source) || isValues(source, hierarchy))
-                    : !all(array, source -> source.getOpcode() == Opcodes.DUP);
+                    ? !all(
+                            origins.first(array),
+                            source -> isSwitchTable(source) || isValues(source, hierarchy))
+                    : !all(array.insns, source -> source.getOpcode() == Opcodes.DUP);
         }
         if (instruction instanceof InvokeDynamicInsnNode dynamic) {
             for (Object argument : dynamic.bsmArgs) {
@@ -207,14 +239,15 @@ final class JmcUntrackedArrays {
         return JmcArrayCalls.isUnknown(hierarchy, call.owner, call.name, call.desc, false, fresh);
     }
 
-    private static boolean all(SourceValue value, Predicate<AbstractInsnNode> condition) {
-        return !value.insns.isEmpty() && value.insns.stream().allMatch(condition);
+    private static boolean all(
+            Set<AbstractInsnNode> sources, Predicate<AbstractInsnNode> condition) {
+        return !sources.isEmpty() && sources.stream().allMatch(condition);
     }
 
     /** Whether only the code that goes on with the array has it. */
     private static boolean isNew(SourceValue value, ClassHierarchy hierarchy) {
         return all(
-                value,
+                value.insns,
                 source ->
                         source.getOpcode() == Opcodes.NEWARRAY
                                 || source.getOpcode() == Opcodes.ANEWARRAY
@@ -237,13 +270,8 @@ final class JmcUntrackedArrays {
                         || field.name.startsWith("$EnumSwitchMapping$"));
     }
 
-    /** The constants of an enum, also if a local variable holds them, as in a loop. */
     private static boolean isValues(AbstractInsnNode source, ClassHierarchy hierarchy) {
-        AbstractInsnNode made =
-                source.getOpcode() == Opcodes.ASTORE
-                        ? code(source, AbstractInsnNode::getPrevious)
-                        : source;
-        return made instanceof MethodInsnNode call
+        return source instanceof MethodInsnNode call
                 && JmcArrayCalls.isValues(
                         hierarchy, call.getOpcode(), call.owner, call.name, call.desc);
     }

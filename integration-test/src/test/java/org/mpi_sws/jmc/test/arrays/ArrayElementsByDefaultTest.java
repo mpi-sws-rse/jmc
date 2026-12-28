@@ -165,6 +165,18 @@ class ArrayElementsByDefaultTest {
                 check("trust", "FIFO", ArrayMethodPrograms::view).getIncomplete());
     }
 
+    /** The program can call the reference in every later check. */
+    @Test
+    void aReferenceCountsForLaterChecks() throws Exception {
+        check("trust", "FIFO", () -> ArrayMethodPrograms.unknown("copy reference"));
+        assertNull(check("trust", "FIFO", ArrayMethodPrograms::known).getIncomplete());
+        ArrayMethodPrograms.unknown("copy reference");
+        assertEquals(
+                "array elements not tracked in java.lang.System.arraycopy, called outside a check"
+                        + " or in a static initializer",
+                check("trust", "FIFO", ArrayMethodPrograms::known).getIncomplete());
+    }
+
     /** Only the check in which a library copies the elements can miss something. */
     @Test
     void aCopyCountsForItsCheckOnly() throws Exception {

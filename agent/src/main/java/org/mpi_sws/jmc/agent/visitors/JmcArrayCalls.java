@@ -192,7 +192,9 @@ final class JmcArrayCalls {
             case "java/util/List", "java/util/Set" -> !name.equals("of");
             case "java/util/Map" -> !name.equals("ofEntries");
             case "java/lang/String", "java/lang/System", "java/lang/reflect/Array" -> false;
-            case "java/util/Arrays" -> name.equals("asList") || name.equals("stream");
+            case "java/util/Arrays" -> name.equals("asList")
+                            || name.equals("spliterator")
+                            || name.equals("stream");
             default -> true;
         };
     }

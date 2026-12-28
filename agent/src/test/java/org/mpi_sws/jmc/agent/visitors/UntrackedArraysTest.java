@@ -117,6 +117,29 @@ class UntrackedArraysTest {
         protected void finalize() {}
     }
 
+    enum SharedOrNew {
+        ONE;
+
+        static SharedOrNew[] shared;
+
+        SharedOrNew first(boolean c) {
+            SharedOrNew[] a = c ? shared : SharedOrNew.values();
+            return a[0];
+        }
+    }
+
+    enum ReadsAnotherInALoop {
+        ONE;
+
+        static int count;
+
+        static {
+            for (Level level : Level.ALL) {
+                count++;
+            }
+        }
+    }
+
     enum ReadsAnother {
         ONE;
 
@@ -158,6 +181,8 @@ class UntrackedArraysTest {
                         StoredInOneBranch.class,
                         UsesLevels.class,
                         Cache.class,
+                        SharedOrNew.class,
+                        ReadsAnotherInALoop.class,
                         ReadsAnother.class)) {
             byte[] file = classFile(type);
             assertNotSame(file, note(file), type.getName());

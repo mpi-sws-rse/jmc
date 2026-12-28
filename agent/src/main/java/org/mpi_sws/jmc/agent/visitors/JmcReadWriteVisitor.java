@@ -430,19 +430,19 @@ public class JmcReadWriteVisitor {
                 return;
             }
             if (JmcArrayCalls.isUnknown(hierarchy, owner, name, descriptor, arrays, fresh)) {
-                noteUnknown(owner, name);
+                noteUnknown(owner, name, JmcArrayCalls.keepsArray(owner, name));
             }
             fresh = JmcArrayCalls.makesArray(hierarchy, opcode, owner, name, descriptor);
             super.visitMethodInsn(opcode, owner, name, descriptor, isInterface);
         }
 
-        private void noteUnknown(String owner, String name) {
+        private void noteUnknown(String owner, String name, boolean kept) {
             mv.visitLdcInsn(
                     owner.replace('/', '.') + (name.equals("<init>") ? "" : "." + name));
             mv.visitMethodInsn(
                     Opcodes.INVOKESTATIC,
                     ARRAYS,
-                    JmcArrayCalls.keepsArray(owner, name) ? "notTrackedIn" : "notTrackedNow",
+                    kept ? "notTrackedIn" : "notTrackedNow",
                     "(Ljava/lang/String;)V",
                     false);
         }
@@ -462,7 +462,8 @@ public class JmcReadWriteVisitor {
                                         handle.getDesc(),
                                         false,
                                         false))) {
-                    noteUnknown(handle.getOwner(), handle.getName());
+                    // The program can keep the reference and call it in a later check.
+                    noteUnknown(handle.getOwner(), handle.getName(), true);
                 }
             }
             fresh = false;
