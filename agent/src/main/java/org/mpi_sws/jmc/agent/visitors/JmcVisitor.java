@@ -323,7 +323,7 @@ public class JmcVisitor {
         ClassReader cr = new ClassReader(classFileBuffer);
         ClassWriter cw = new HierarchyClassWriter(hierarchy);
         if (managedStatics) {
-            JmcStaticInitScan.rejectReservedNames(classFileBuffer);
+            JmcStaticInitScan.rejectReservedNames(classFileBuffer, hierarchy);
             JmcStaticInitScan staticScan = JmcStaticInitScan.scan(classFileBuffer);
             // The guard sees every member that reaches the writer, including the generated ones.
             ClassVisitor guarded = new JmcMemberCountGuard(cw);
@@ -367,7 +367,8 @@ public class JmcVisitor {
         ClassVisitor cv =
                 new JmcWaitNotifyVisitor(
                         new JmcStaticMethodVisitor(
-                                new JmcSyncMethodVisitor(replacing, syncScanData)));
+                                new JmcSyncMethodVisitor(replacing, syncScanData),
+                                level != InstrumentationLevel.SYNC_POINTS_ONLY));
         accept(cr, cv);
         return cw.toByteArray();
     }

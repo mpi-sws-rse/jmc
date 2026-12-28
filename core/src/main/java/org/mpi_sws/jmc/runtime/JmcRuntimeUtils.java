@@ -196,6 +196,9 @@ public class JmcRuntimeUtils {
      */
     public static void readEventWithoutYield(
             Object instance, String owner, String name, String descriptor) {
+        if (instance == null) {
+            StaticInitOrder.used(owner, name, descriptor, false);
+        }
         JmcRuntimeEvent.Builder builder = new JmcRuntimeEvent.Builder();
         builder.type(JmcRuntimeEvent.Type.READ_EVENT).taskId(JmcRuntime.currentTask());
 
@@ -219,6 +222,9 @@ public class JmcRuntimeUtils {
      */
     public static void writeEventWithoutYield(
             Object instance, Object value, String owner, String name, String descriptor) {
+        if (instance == null) {
+            StaticInitOrder.used(owner, name, descriptor, true);
+        }
         JmcRuntimeEvent.Builder builder = new JmcRuntimeEvent.Builder();
         builder.type(JmcRuntimeEvent.Type.WRITE_EVENT).taskId(JmcRuntime.currentTask());
 
@@ -779,8 +785,9 @@ public class JmcRuntimeUtils {
      *
      * <p>What the runtime does with a registered class: it runs the class's initializer again at
      * the start of every later iteration, those of later checks of the same JVM and replays
-     * included. A class whose initialization failed stays registered, but its initializer is not
-     * run again: no program can use the class any more.
+     * included. A class whose initializer throws does not register, and no program can
+     * use it any more (an interface, and a class of an agent that does not instrument field
+     * accesses, register before their initializers run and stay registered).
      *
      * <p>Neither answer says whether a given static field has its initial value. The run of a
      * class's own initializer assigns what that initializer assigns: a field that the class
@@ -790,9 +797,10 @@ public class JmcRuntimeUtils {
      * this class or change such an object, whether or not this class is registered.
      *
      * <p>The answer is a snapshot: {@code false} becomes {@code true} when the class registers,
-     * which is the first step of its own initialisation and never undone. An access to a static
-     * field can come before that. While a superclass is initialised it can use a field of a
-     * subclass whose initialisation has not begun; and for an inherited field the name is the
+     * which is the last step of its own initialisation and never undone; a class whose
+     * initializer throws does not register. An access to a static field can come before that:
+     * every access that the initializer itself makes does. While a superclass is initialised it
+     * can use a field of a subclass whose initialisation has not begun; and for an inherited field the name is the
      * class named at the access, which the access does not initialise and which need not be the
      * class that declares the field. So {@code false} must not be remembered.
      *
@@ -809,9 +817,13 @@ public class JmcRuntimeUtils {
      * Registers an instrumented class that has a static initializer.
      *
      * <p>Registration is idempotent (deduplicated by class name). Registered classes have their
-     * synthetic static initializer re-invoked at the start of the iterations that follow, those of
-     * later checks included, by {@link
-     * #invokeStaticInitializedClasses(int)}.
+     * synthetic static initializer re-invoked, in the order of registration, at the start of the
+     * iterations that follow, those of later checks included, by {@link
+     * #invokeStaticInitializedClasses(int)}. A class registers itself when its initializer has
+     * finished, so it comes after the classes that the JVM initialized inside its initializer;
+     * {@link StaticInitOrder} says when that order is wrong. An interface, and a class of an
+     * agent that does not instrument field accesses, register before their initializers run.
+     * No class registers when the agent manages static initialization.
      *
      * @param clazz the instrumented class to register
      */
@@ -889,6 +901,7 @@ public class JmcRuntimeUtils {
             return;
         }
         List<Class<?>> snapshot = new ArrayList<>(staticInitializedClassesList);
+        StaticInitOrder.beforeRunningAgain();
 
         // Determine which method to call based on iteration
         String methodName = "$staticInitExplicit";
@@ -897,6 +910,7 @@ public class JmcRuntimeUtils {
             try {
                 Method m = clazz.getDeclaredMethod(methodName);
                 m.setAccessible(true);
+                StaticInitOrder.runningAgain(clazz);
                 try {
                     m.invoke(null);
                 } catch (NoClassDefFoundError e) {
@@ -908,6 +922,8 @@ public class JmcRuntimeUtils {
                                     + " are not set again",
                             clazz.getName());
                     continue;
+                } finally {
+                    StaticInitOrder.runningAgain(null);
                 }
                 LOGGER.debug("Invoked {} in class: {}", methodName, clazz.getName());
             } catch (InvocationTargetException ite) {

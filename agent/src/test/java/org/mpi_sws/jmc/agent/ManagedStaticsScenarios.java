@@ -12,12 +12,16 @@ import org.objectweb.asm.tree.ClassNode;
 import org.objectweb.asm.tree.FieldNode;
 import org.objectweb.asm.tree.MethodNode;
 
+import java.io.ByteArrayInputStream;
+import java.io.InputStream;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.TreeSet;
 
 /**
@@ -160,6 +164,33 @@ public final class ManagedStaticsScenarios {
         }
     }
 
+    /** A loader that finds the class files of given classes as resources, and defines none. */
+    static final class FilesLoader extends ClassLoader {
+        /** Class files by binary name. */
+        private final Map<String, byte[]> classes;
+
+        /**
+         * Creates it.
+         *
+         * @param classes class files by binary name
+         */
+        FilesLoader(Map<String, byte[]> classes) {
+            super(ManagedStaticsScenarios.class.getClassLoader());
+            this.classes = classes;
+        }
+
+        /** {@inheritDoc} */
+        @Override
+        public InputStream getResourceAsStream(String name) {
+            for (Map.Entry<String, byte[]> e : classes.entrySet()) {
+                if (name.equals(e.getKey().replace('.', '/') + ".class")) {
+                    return new ByteArrayInputStream(e.getValue());
+                }
+            }
+            return super.getResourceAsStream(name);
+        }
+    }
+
     /** A loader whose identity methods throw; it counts the calls. */
     static final class HostileLoader extends ClassLoader {
         /** Calls of {@code hashCode} and {@code equals}. */
@@ -292,14 +323,15 @@ public final class ManagedStaticsScenarios {
     }
 
     /**
-     * A subclass of {@code Thread} with static state that declares {@code run()} and {@code
-     * run1()}.
+     * A class with static state that declares {@code run()} and {@code run1()}.
      *
+     * @param id the fixture id
+     * @param superName the internal name of the superclass
      * @return the builder
      */
-    private static HandStatics.Builder threadWithRun1() {
+    private static HandStatics.Builder withRunAndRun1(String id, String superName) {
         HandStatics.Builder b = new HandStatics.Builder(
-                HandStatics.PKG + "NamedRESRUN", Opcodes.V17, "java/lang/Thread");
+                HandStatics.PKG + "Named" + id, Opcodes.V17, superName);
         b.field(Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, "x", "I", null);
         for (String name : new String[] {"run", "run1"}) {
             org.objectweb.asm.MethodVisitor mv =
@@ -365,8 +397,34 @@ public final class ManagedStaticsScenarios {
         }
         all.add(syncCollision());
         ids.add("RESSYNC");
-        all.add(threadWithRun1());
+        all.add(withRunAndRun1("RESRUN", "java/lang/Thread"));
         ids.add("RESRUN");
+        // The superclasses declare neither run() nor run1(). They are not transformed here: the
+        // transformer finds their class files through the loader.
+        HandStatics.Builder threadBase = new HandStatics.Builder(
+                HandStatics.PKG + "ThreadBase", Opcodes.V17, "java/lang/Thread");
+        HandStatics.Builder plainBase = new HandStatics.Builder("PlainBase", Opcodes.V17);
+        Map<String, byte[]> bases = new HashMap<>();
+        bases.put(threadBase.binary(), threadBase.bytes());
+        bases.put(plainBase.binary(), plainBase.bytes());
+        all.add(withRunAndRun1("RESRUN2", threadBase.name));
+        ids.add("RESRUN2");
+        HandStatics.Builder noThread = withRunAndRun1("OKRUN", plainBase.name);
+        noThread.clinit(mv -> {
+            HandStatics.putInt(mv, noThread.name, "x", 1);
+            mv.visitInsn(Opcodes.RETURN);
+        });
+        all.add(noThread);
+        ids.add("OKRUN");
+        // The class file of JmcThread is on the class path, which the loader asks as its parent.
+        HandStatics.Builder jmcThread = withRunAndRun1(
+                "OKJMCRUN", "org/mpi_sws/jmc/api/util/concurrent/JmcThread");
+        jmcThread.clinit(mv -> {
+            HandStatics.putInt(mv, jmcThread.name, "x", 1);
+            mv.visitInsn(Opcodes.RETURN);
+        });
+        all.add(jmcThread);
+        ids.add("OKJMCRUN");
         all.add(getterNamedLikeABody());
         ids.add("RESGET");
         all.add(instanceMethodWithPrefix());
@@ -385,7 +443,7 @@ public final class ManagedStaticsScenarios {
         field.staticMethod("probe", "()V", mv -> mv.visitInsn(Opcodes.RETURN));
         all.add(field);
         ids.add("FIELD0");
-        PlainLoader loader = new PlainLoader();
+        FilesLoader loader = new FilesLoader(bases);
         for (int i = 0; i < all.size(); i++) {
             HandStatics.Builder b = all.get(i);
             String id = ids.get(i);
@@ -408,7 +466,10 @@ public final class ManagedStaticsScenarios {
             fact(id + "_HAS_RESET", StaticsAsm.method(cn, StaticsAsm.RESET, "()V") != null);
             String call;
             try {
-                Class<?> c = Class.forName(b.binary(), false, new StaticsAsm.BytesLoader(java.util.Collections.singletonMap(b.binary(), out)));
+                Map<String, byte[]> classes = new HashMap<>(bases);
+                classes.put(b.binary(), out);
+                Class<?> c = Class.forName(
+                        b.binary(), false, new StaticsAsm.BytesLoader(classes));
                 Method probe = c.getMethod("probe");
                 probe.invoke(null);
                 call = "returned";

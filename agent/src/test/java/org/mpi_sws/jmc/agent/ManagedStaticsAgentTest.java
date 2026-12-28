@@ -84,12 +84,14 @@ class ManagedStaticsAgentTest {
 
     /**
      * Ids of the fixtures that declare a method which the instrumentation adds to the same class
-     * under the same name and descriptor, and that method. The last one is a subclass of {@code
-     * Thread} whose {@code run()} is renamed.
+     * under the same name and descriptor, and that method. The last two are subclasses of {@code
+     * Thread} whose {@code run()} is renamed: a direct one, and one that extends another class of
+     * the program which extends {@code Thread}.
      */
     private static final String[][] CLASHING = {
         {"RES2", "jmcHashCode()I"}, {"RES3", "jmcEquals(Ljava/lang/Object;)Z"},
         {"RES4", "jmcToString()Ljava/lang/String;"}, {"RESRUN", "run1()V"},
+        {"RESRUN2", "run1()V"},
     };
 
     /** What the transformer throws for a feature it does not support. */
@@ -138,11 +140,14 @@ class ManagedStaticsAgentTest {
     }
 
     /**
-     * Ids of the accepted fixtures. The last three declare {@code run1()V} outside a subclass of
-     * {@code Thread}, {@code jmcFinalize()V} and {@code jmcHashCode(I)V}.
+     * Ids of the accepted fixtures. {@code OKRUN} declares {@code run()V} and {@code run1()V} and
+     * extends a class of the program that does not extend {@code Thread}. {@code OKJMCRUN}
+     * declares both and names {@code JmcThread} itself as its superclass. The last three declare
+     * {@code run1()V} outside a subclass of {@code Thread}, {@code jmcFinalize()V} and {@code
+     * jmcHashCode(I)V}.
      */
     private static final String[] ACCEPTED = {
-        "OK0", "OK1", "OK2", "FIELD0", "RES5", "RES6", "RES8"
+        "OK0", "OK1", "OK2", "FIELD0", "OKRUN", "OKJMCRUN", "RES5", "RES6", "RES8"
     };
 
     /**
@@ -206,6 +211,46 @@ class ManagedStaticsAgentTest {
             }
         }
         assertEquals(Collections.emptyList(), problems);
+    }
+
+    /**
+     * With the option on, a class that declares {@code run()} and {@code run1()} and whose
+     * superclass is a class of the program that is no thread keeps both, each of them once.
+     *
+     * @throws Exception if the child cannot run
+     */
+    @Test
+    void run1OfAClassThatIsNoThreadIsKeptWithOptionOn() throws Exception {
+        assertKeepsRunAndRun1("OKRUN");
+    }
+
+    /**
+     * With the option on, a class that names {@code JmcThread} itself as its superclass and
+     * declares {@code run()} and {@code run1()} keeps both, each of them once: both override a
+     * method of {@code JmcThread}, and the body of {@code run()} is not moved.
+     *
+     * @throws Exception if the child cannot run
+     */
+    @Test
+    void run1OfASubclassOfJmcThreadIsKeptWithOptionOn() throws Exception {
+        assertKeepsRunAndRun1("OKJMCRUN");
+    }
+
+    /**
+     * Asserts that a fixture is instrumented with the option on and has {@code run()} and {@code
+     * run1()} once each.
+     *
+     * @param id the id
+     * @throws Exception if the child cannot run
+     */
+    private static void assertKeepsRunAndRun1(String id) throws Exception {
+        ChildJvm.Result r = run("reserved-on", Collections.emptyList());
+        fact(r, id + "_THREW", "false");
+        String printed = String.valueOf(r.get(id + "_METHODS"));
+        List<String> methods =
+                Arrays.asList(printed.replace("[", "").replace("]", "").split(", "));
+        assertEquals(1, Collections.frequency(methods, "run()V"), printed);
+        assertEquals(1, Collections.frequency(methods, "run1()V"), printed);
     }
 
     /**
