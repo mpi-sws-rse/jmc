@@ -29,14 +29,18 @@ public class JmcMatcher {
      * outside a check; in a check it is refused. The factory of the pool, its threads and the handler
      * of their exceptions, which {@code ExecutionContextImpl$} makes, use the pool's own threads as
      * {@code Thread}, which an instrumented class cannot do. {@code BlockContext$} has to see the
-     * real current thread, so that the pool makes up for a thread that waits. None has state that the
-     * threads of a check share. The classes nested in the factory belong to it.
+     * real current thread, so that the pool makes up for a thread that waits. It returns the object
+     * {@code BlockContext$DefaultBlockContext$}. If that class were instrumented and initialized at
+     * its first use, {@code BlockContext$} could find {@code null}, since it has no call that
+     * initializes the classes it uses. None has state that the threads of a check share. The classes
+     * nested in the factory belong to it.
      */
     private static final Set<String> SCALA_AS_IT_IS =
             Set.of(
                     "scala.concurrent.impl.ExecutionContextImpl$",
                     SCALA_THREAD_FACTORY,
-                    "scala.concurrent.BlockContext$");
+                    "scala.concurrent.BlockContext$",
+                    "scala.concurrent.BlockContext$DefaultBlockContext$");
 
     /** Package prefixes to instrument; when empty, every non-filtered class matches. */
     private final List<String> matchingPackages;
@@ -69,18 +73,6 @@ public class JmcMatcher {
      */
     static boolean isOfScalaLibrary(String typeName) {
         return typeName.startsWith(SCALA);
-    }
-
-    /**
-     * Whether a class of the Scala library is one that JMC never instruments, whatever the options
-     * say (see {@link #SCALA_AS_IT_IS}). Such a class can use classes that are instrumented.
-     *
-     * @param typeName the name of the class, with dots
-     * @return {@code true} for one of these classes
-     */
-    static boolean staysAsItIs(String typeName) {
-        return SCALA_AS_IT_IS.contains(typeName)
-                || typeName.startsWith(SCALA_THREAD_FACTORY + "$");
     }
 
     /**
@@ -143,7 +135,8 @@ public class JmcMatcher {
             }
         }
         if (isOfScalaLibrary(typeName)) {
-            if (staysAsItIs(typeName)) {
+            if (SCALA_AS_IT_IS.contains(typeName)
+                    || typeName.startsWith(SCALA_THREAD_FACTORY + "$")) {
                 return false;
             }
             return scalaLibrary
