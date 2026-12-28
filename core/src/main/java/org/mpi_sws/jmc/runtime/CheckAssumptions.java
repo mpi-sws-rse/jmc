@@ -30,11 +30,15 @@ public final class CheckAssumptions {
      * @param assumption a clause that can follow "completed, assuming"
      */
     public static void note(String assumption) {
-        if (Generation.isLeftover() || JmcRuntime.isToldToStop()) {
+        // This can ask the strategy, so not under the lock.
+        if (JmcRuntime.isToldToStop()) {
             return;
         }
         synchronized (CheckAssumptions.class) {
-            NOTED.add(assumption);
+            // Under the lock: the next check calls begin() after the generation has moved on.
+            if (!Generation.isLeftover()) {
+                NOTED.add(assumption);
+            }
         }
     }
 
