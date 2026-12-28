@@ -25,8 +25,8 @@ public class JmtReplacementRefusalTest {
     private static void refusedCall(Consumer<ConcurrentHashMap<Integer, Integer>> call) {
         refused(
                 "jmt",
-                "java.util.concurrent.ConcurrentHashMap: under jmt a call other than get, put and"
-                        + " putIfAbsent",
+                "java.util.concurrent.ConcurrentHashMap: under jmt a call other than get, put,"
+                        + " putIfAbsent, containsKey and getOrDefault",
                 () -> {
                     ConcurrentHashMap<Integer, Integer> map = new ConcurrentHashMap<>();
                     map.put(1, 1);
@@ -36,8 +36,6 @@ public class JmtReplacementRefusalTest {
 
     @Test
     public void hashMap() {
-        refusedCall(m -> m.containsKey(1));
-        refusedCall(m -> m.getOrDefault(1, 2));
         refusedCall(m -> m.containsValue(1));
         refusedCall(m -> m.contains(1));
         refusedCall(m -> m.size());

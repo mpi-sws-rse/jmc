@@ -103,7 +103,9 @@ JMC replaces three collections of `java.util.concurrent`, so that the strategy s
 
 All three refuse parallel streams (`parallelStream()`, `stream().parallel()`), `trySplit()` of a spliterator and
 serialization; the strategy `jmt` does not support `ConcurrentSkipListMap`, and of
-`ConcurrentHashMap` only `new` without entries, `get`, `put` and `putIfAbsent`. A refused call ends the check with "not supported" and
+`ConcurrentHashMap` only `new` without entries, `get`, `put`, `putIfAbsent`,
+`containsKey` and `getOrDefault`. Its keys have to be strings, boxed values, enum constants or classes there; any other
+key (a record, a `UUID`, a list) only if main has put it into the map before it made the first thread. A refused call ends the check with "not supported" and
 the name of the call. Other classes of `java.util.concurrent` with shared state, such as `ConcurrentLinkedQueue`, are
 refused where they are created. A collection of these classes that a library has made is refused where the program uses
 it through a type of `java.util.concurrent`.

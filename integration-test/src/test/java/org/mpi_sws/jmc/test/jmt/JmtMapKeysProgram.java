@@ -18,6 +18,41 @@ public final class JmtMapKeysProgram {
         }
     }
 
+    private enum Kind {
+        BODY {
+            @Override
+            int number() {
+                return 1;
+            }
+        };
+
+        abstract int number();
+    }
+
+    /** A key that the program can change. */
+    private static final class Changing {
+        private int number;
+
+        private Changing(int number) {
+            this.number = number;
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            return o instanceof Changing c && c.number == number;
+        }
+
+        @Override
+        public int hashCode() {
+            return number;
+        }
+    }
+
+    /** A map that no later execution makes again. */
+    private interface Kept {
+        ConcurrentHashMap<String, String> MAP = new ConcurrentHashMap<>();
+    }
+
     private static void check(boolean condition, String text) {
         if (!condition) {
             throw new AssertionError(FAILURE + text);
@@ -30,7 +65,7 @@ public final class JmtMapKeysProgram {
         List<Object> keys =
                 List.of(
                         "1", 1, 1L, (short) 1, (byte) 1, '1', 1f, 1d, true, "true", String.class,
-                        "java.lang.String", TimeUnit.DAYS, "DAYS", "", 0d, -0d, new Key(1), new Key(2));
+                        "java.lang.String", TimeUnit.DAYS, "DAYS", "", 0d, -0d, Double.NaN, Kind.BODY, new Key(1), new Key(2));
         for (int i = 0; i < keys.size(); i++) {
             check(map.get(keys.get(i)) == null, "absent " + i);
             check(map.put(keys.get(i), i) == null, "new " + i);
@@ -46,19 +81,55 @@ public final class JmtMapKeysProgram {
         check(map.get(new Key(3)) == 5, "added");
     }
 
-    /** Main uses the key first; then two threads add to it, each with an equal key of its own. */
+    /** Main adds the key first; then two threads replace its value, each with an equal key of its own. */
     public static void usedByMainBefore() throws InterruptedException {
         ConcurrentHashMap<Key, String> map = new ConcurrentHashMap<>();
-        check(map.get(new Key(1)) == null, "absent");
+        check(map.put(new Key(1), "main") == null, "absent");
         String[] old = new String[2];
-        Thread a = new Thread(() -> old[0] = map.putIfAbsent(new Key(1), "a"));
-        Thread b = new Thread(() -> old[1] = map.putIfAbsent(new Key(1), "b"));
+        Thread a = new Thread(() -> old[0] = map.put(new Key(1), "a"));
+        Thread b = new Thread(() -> old[1] = map.put(new Key(1), "b"));
         a.start();
         b.start();
         a.join();
         b.join();
-        check((old[0] == null) != (old[1] == null), "one of the two adds the entry");
-        check(map.get(new Key(1)).equals(old[0] == null ? "a" : "b"), "the value of the one that adds");
+        boolean ab = old[0].equals("main") && old[1].equals("a") && map.get(new Key(1)).equals("b");
+        boolean ba = old[1].equals("main") && old[0].equals("b") && map.get(new Key(1)).equals("a");
+        check(ab || ba, "one order or the other");
+    }
+
+    /** A key that was only looked up is not in the map, so the program can change it. */
+    public static void changedAfterALookup() {
+        ConcurrentHashMap<Changing, String> map = new ConcurrentHashMap<>();
+        Changing probe = new Changing(1);
+        check(map.get(probe) == null, "absent");
+        probe.number = 2;
+        check(map.put(new Changing(1), "a") == null, "added");
+        check(map.get(probe) == null, "another key");
+        probe.number = 1;
+        check("a".equals(map.get(probe)), "equal to the added one");
+    }
+
+    /** A thread uses a key that main has not added. */
+    public static void newKeyInAThread() throws InterruptedException {
+        ConcurrentHashMap<Key, String> map = new ConcurrentHashMap<>();
+        check(map.get(new Key(1)) == null, "absent");
+        Thread a = new Thread(() -> map.get(new Key(1)));
+        a.start();
+        a.join();
+    }
+
+    /** The two calls that the JDK makes of {@code get}. */
+    public static void callsOfGet() {
+        ConcurrentHashMap<String, String> map = new ConcurrentHashMap<>();
+        map.put("a", "b");
+        check(map.containsKey("a") && !map.containsKey("b"), "containsKey");
+        check(map.getOrDefault("a", "c").equals("b"), "value");
+        check(map.getOrDefault("b", "c").equals("c"), "default");
+    }
+
+    /** Uses a map that the first check of the JVM has made. */
+    public static void keptMap() {
+        Kept.MAP.put("a", "b");
     }
 
     /** Null is no key and no value. */

@@ -16,9 +16,11 @@ import java.util.Objects;
  *
  * <ul>
  *   <li>a string, a boxed value, an enum constant or a class has a name made of its kind and value;
- *   <li>any other key has the number of its first use in this map, if main has used it, or a key
- *       equal to it, before the program made another thread. Later the order of the first uses can
- *       differ between executions, so such a key ends the check as not supported.
+ *   <li>any other key has a number if main has added it before the program made another thread, in
+ *       the order of the additions. Until then a key without a number is absent, and main reads
+ *       that without an event, as no other task can take part. Later the order of the additions
+ *       can differ between executions, so a key without a number ends the check as not supported.
+ *       As in the JDK, only a key that is in the map is kept: the program can change any other.
  * </ul>
  *
  * @param <V> the type of the values
@@ -33,13 +35,13 @@ final class JmcMapByKey<V> {
     /** The instance in the events. */
     private final JmcConcurrentHashMap<?, V> map;
 
-    /** The values in memory, by the name of the key. */
-    private final Map<String, V> values = new HashMap<>();
+    /** Stands for a read to which the strategy supplies no value. */
+    private static final Object NO_VALUE = new Object();
 
     /** A key for each name that is made of a value. */
     private final Map<String, Object> named = new HashMap<>();
 
-    /** The names of the other keys. */
+    /** The names of the other keys, which are all in the map. */
     private final Map<Object, String> numbered = new HashMap<>();
 
     /** Reports one access, so that the strategy knows which task has made the map. */
@@ -50,35 +52,44 @@ final class JmcMapByKey<V> {
     }
 
     V get(Object key) {
-        String name = name(key);
+        Objects.requireNonNull(key);
+        String name = name(key, false);
+        if (name == null) {
+            return null;
+        }
         JmcRuntimeUtils.readEventWithoutYield(map, OWNER, name, DESCRIPTOR);
-        return yieldRead(name);
+        return yieldRead();
     }
 
     V put(Object key, V value, boolean onlyIfAbsent) {
         Objects.requireNonNull(key);
         Objects.requireNonNull(value);
-        String name = name(key);
+        String name = name(key, true);
         JmcRuntimeUtils.updateEventWithoutYield(
                 map, OWNER, name, DESCRIPTOR, old -> !onlyIfAbsent || old == null, old -> value);
-        V old = yieldRead(name);
-        if (!onlyIfAbsent || old == null) {
-            values.put(name, value);
-        }
-        return old;
+        return yieldRead();
     }
 
-    /** Returns the value that the strategy supplies; that in memory if it supplies none. */
+    /** Returns the value that the strategy supplies; there is no other copy of the content. */
     @SuppressWarnings("unchecked")
-    private V yieldRead(String name) {
-        return (V) JmcRuntimeUtils.yieldRead(values.get(name));
+    private V yieldRead() {
+        Object value = JmcRuntimeUtils.yieldRead(NO_VALUE);
+        if (value == NO_VALUE) {
+            throw JmcConcurrentHashMap.unsupported("a strategy that supplies no value");
+        }
+        return (V) value;
     }
 
-    private String name(Object key) {
-        Objects.requireNonNull(key);
+    /**
+     * Returns the name of the location of a key.
+     *
+     * @param add whether the call adds the key if it is absent
+     * @return the name, or null if the key is absent and only main has run
+     */
+    private String name(Object key, boolean add) {
         String name = nameOfValue(key);
         if (name == null) {
-            return number(key);
+            return number(key, add);
         }
         Object known = named.putIfAbsent(name, key);
         if (known != null && !known.equals(key)) {
@@ -109,16 +120,18 @@ final class JmcMapByKey<V> {
         return null;
     }
 
-    private String number(Object key) {
+    private String number(Object key, boolean add) {
         String name = numbered.get(key);
         if (name == null) {
             if (!JmcTaskName.onlyMain()) {
                 throw JmcConcurrentHashMap.unsupported(
                         "under jmt a key that is no string, boxed value, enum constant or class and"
-                                + " that main has not used before it made a thread");
+                                + " that main has not put into the map before it made a thread");
             }
-            name = "key " + (numbered.size() + 1);
-            numbered.put(key, name);
+            if (add) {
+                name = "key " + (numbered.size() + 1);
+                numbered.put(key, name);
+            }
         }
         return name;
     }

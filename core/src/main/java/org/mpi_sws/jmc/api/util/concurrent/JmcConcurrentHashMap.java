@@ -71,8 +71,9 @@ import java.util.stream.Stream;
  *
  * <p>Under the strategy {@code jmt} the content is a {@link JmcMapByKey} instead: with all entries in
  * one location the strategy would see a synchronization between threads that use different keys, and
- * miss weak outcomes. Only a new empty map, {@code get}, {@code put} and {@code putIfAbsent} are
- * supported there.
+ * miss weak outcomes. Only a new empty map, {@code get}, {@code put}, {@code putIfAbsent}, {@code
+ * containsKey} and {@code getOrDefault} are supported there, and a key that is no string, boxed
+ * value, enum constant or class only if main has put it into the map before it made a thread.
  *
  * @param <K> the type of the keys
  * @param <V> the type of the values
@@ -314,10 +315,21 @@ public class JmcConcurrentHashMap<K, V> extends AbstractMap<K, V>
         }
     }
 
+    /** Whether the content is {@link #byKey}. A map in a static field can be older than the check. */
+    private boolean usesKeys() {
+        boolean jmt = JmcRuntime.strategy() instanceof JmtStrategy;
+        if (jmt != (byKey != null)) {
+            throw unsupported("a map from an earlier check, if one of the two strategies is jmt");
+        }
+        return jmt;
+    }
+
     /** Every call but those that {@link JmcMapByKey} has comes here, by the first access. */
     private void refuseUnderJmt() {
-        if (byKey != null) {
-            throw unsupported("under jmt a call other than get, put and putIfAbsent");
+        if (usesKeys()) {
+            throw unsupported(
+                    "under jmt a call other than get, put, putIfAbsent, containsKey and"
+                            + " getOrDefault");
         }
     }
 
@@ -362,10 +374,9 @@ public class JmcConcurrentHashMap<K, V> extends AbstractMap<K, V>
 
     @Override
     public V get(Object key) {
-        return byKey != null ? byKey.get(key) : find(key);
-    }
-
-    private V find(Object key) {
+        if (usesKeys()) {
+            return byKey.get(key);
+        }
         int hash = key.hashCode();
         List<Node<K, V>> content = load();
         int i = find(content, key, hash);
@@ -374,12 +385,12 @@ public class JmcConcurrentHashMap<K, V> extends AbstractMap<K, V>
 
     @Override
     public boolean containsKey(Object key) {
-        return find(key) != null;
+        return get(key) != null;
     }
 
     @Override
     public V getOrDefault(Object key, V defaultValue) {
-        V v = find(key);
+        V v = get(key);
         return v == null ? defaultValue : v;
     }
 
@@ -443,12 +454,12 @@ public class JmcConcurrentHashMap<K, V> extends AbstractMap<K, V>
 
     @Override
     public V put(K key, V value) {
-        return byKey != null ? byKey.put(key, value, false) : put(key, value, false);
+        return usesKeys() ? byKey.put(key, value, false) : put(key, value, false);
     }
 
     @Override
     public V putIfAbsent(K key, V value) {
-        return byKey != null ? byKey.put(key, value, true) : put(key, value, true);
+        return usesKeys() ? byKey.put(key, value, true) : put(key, value, true);
     }
 
     @Override
