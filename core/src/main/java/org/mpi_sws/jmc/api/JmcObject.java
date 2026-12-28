@@ -191,7 +191,8 @@ public class JmcObject {
     /** Reports the event and yields. Neither an interrupt meanwhile nor a halt without an error is the matter of notify. */
     private static void reportNotification(JmcRuntimeEvent event) {
         try {
-            JmcRuntime.updateEventAndYield(event);
+            JmcRuntime.updateEvent(event);
+            JmcRuntime.yieldWithoutEvent();
         } catch (HaltExecutionException e) {
             if (!(e.givenCause() instanceof InterruptedException)
                     && e.getType() != HaltExecutionException.Type.ALL_OK) {
