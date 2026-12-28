@@ -146,6 +146,7 @@ public class JmcFuture<T> implements RunnableFuture<T> {
     public JmcFuture(JmcThread thread, T result) {
         Generation.exitIfLeftover();
         thread.requireCurrentGeneration();
+        thread.refuseOwnRunMethod();
         this.future = new CompletableFuture<>();
         JmcRuntimeUtils.writeEventWithoutYield(
                 this.future ,
