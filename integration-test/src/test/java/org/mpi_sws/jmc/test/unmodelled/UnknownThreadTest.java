@@ -25,6 +25,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 import java.util.function.IntConsumer;
 import java.util.stream.IntStream;
 
@@ -40,6 +41,27 @@ public class UnknownThreadTest {
     /** Stands for a library that is not instrumented and runs a function on a thread of its own. */
     @JmcIgnoreInstrumentation
     static final class Library {
+        static void sleepForEver() {
+            awaitQuietly(new CountDownLatch(1));
+        }
+
+        /** Does not wait for the end of the function. */
+        static void runUntilItHasStarted(Consumer<Runnable> function) {
+            CountDownLatch started = new CountDownLatch(1);
+            Thread thread = new Thread(() -> function.accept(started::countDown), "library");
+            thread.setDaemon(true);
+            thread.start();
+            awaitQuietly(started);
+        }
+
+        private static void awaitQuietly(CountDownLatch latch) {
+            try {
+                latch.await();
+            } catch (InterruptedException e) {
+                throw new IllegalStateException(e);
+            }
+        }
+
         static void run(Runnable function) {
             Thread thread = new Thread(function, "library");
             // the refusal ends this thread; the check has its record
@@ -122,6 +144,7 @@ public class UnknownThreadTest {
 
     /** The program. */
     static final class Program {
+        static int setting = 1;
         int value;
 
         void writeInADividedWorkThatTheCallerDoes() {
@@ -166,6 +189,77 @@ public class UnknownThreadTest {
                         }
                         return a.compareTo(b);
                     });
+        }
+
+        /** The first event of a part can be the lock. */
+        void rareLockInASortByALibrary() {
+            Object monitor = new Object();
+            DividingLibrary.sort(
+                    (a, b) -> {
+                        if (a % 4096 == 0) {
+                            synchronized (monitor) {
+                                value = a;
+                            }
+                        }
+                        return a.compareTo(b);
+                    });
+        }
+
+        void rareWriteInASortByALibrary() {
+            DividingLibrary.sort(
+                    (a, b) -> {
+                        if (a % 4096 == 0) {
+                            value = a;
+                        }
+                        return a.compareTo(b);
+                    });
+        }
+
+        /** The thread is made in the program, so it has its task already when it comes to the pool. */
+        void giveAThreadToAPoolOnALibraryThread() {
+            Thread thread = new Thread(() -> value++);
+            ExecutorService pool = Executors.newFixedThreadPool(1);
+            Library.run(() -> pool.execute(thread));
+            pool.shutdown();
+        }
+
+        /** The library's thread keeps the monitor. */
+        void keepAMonitorOnALibraryThread() {
+            Object monitor = new Object();
+            Library.runUntilItHasStarted(
+                    started -> {
+                        synchronized (monitor) {
+                            value = 1;
+                            started.run();
+                            Library.sleepForEver();
+                        }
+                    });
+        }
+
+        void lockOnALibraryThread() {
+            Library.run(
+                    () -> {
+                        synchronized (this) {
+                            value = 1;
+                        }
+                    });
+        }
+
+        void writeForEverOnALibraryThread() {
+            Library.run(
+                    () -> {
+                        while (true) {
+                            value++;
+                        }
+                    });
+        }
+
+        void setAStaticFieldOnALibraryThread() {
+            Library.run(() -> setting = 5);
+        }
+
+        void readTheStaticField() {
+            value = setting;
         }
 
         void waitForALibraryThread() {
@@ -295,5 +389,47 @@ public class UnknownThreadTest {
             assertRefusedInTheEnd(strategy, () -> new Program().sortByALibrary());
             check(strategy, () -> new Program().value = 1);
         }
+    }
+
+    /** Few parts have an event, so main can get the refusal while the others have not begun. */
+    @RepeatedTest(20)
+    @Timeout(60)
+    void aSortWithFewEventsEnds() throws JmcCheckerException {
+        for (String strategy : new String[] {"random", "pct", "trust"}) {
+            assertRefusedInTheEnd(strategy, () -> new Program().rareLockInASortByALibrary());
+            check(strategy, () -> new Program().value = 1);
+            assertRefusedInTheEnd(strategy, () -> new Program().rareWriteInASortByALibrary());
+            check(strategy, () -> new Program().value = 1);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "trust"})
+    @Timeout(60)
+    void aThreadGivenToAPoolThereIsRefused(String strategy) {
+        assertRefusedInTheEnd(strategy, () -> new Program().giveAThreadToAPoolOnALibraryThread());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "trust"})
+    @Timeout(60)
+    void aMonitorThatIsKeptThereDoesNotStopTheNextCheck(String strategy) {
+        assertRefusedInTheEnd(strategy, () -> new Program().keepAMonitorOnALibraryThread());
+        assertRefusedInTheEnd(strategy, () -> new Program().lockOnALibraryThread());
+    }
+
+    /** After 10 s the thread gets the exception after all. */
+    @Test
+    @Timeout(60)
+    void codeThatDoesNotEndThereIsStopped() {
+        assertRefusedInTheEnd("random", () -> new Program().writeForEverOnALibraryThread());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "trust"})
+    @Timeout(60)
+    void aStaticFieldWrittenThereIsNoSetUp(String strategy) throws JmcCheckerException {
+        assertRefusedInTheEnd(strategy, () -> new Program().setAStaticFieldOnALibraryThread());
+        check(strategy, () -> new Program().readTheStaticField());
     }
 }

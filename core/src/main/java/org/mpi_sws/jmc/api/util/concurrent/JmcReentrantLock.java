@@ -75,29 +75,55 @@ public class JmcReentrantLock {
     }
 
     /**
-     * Stands for every lock and monitor in code that JMC has refused and that goes on as plain Java (see
-     * {@link JmcRuntime#isUncontrolled}). The check goes on around that code and clears its own locks. One
-     * lock for all excludes more than Java does, but its result is of no importance: the check fails.
+     * The lock that the calling thread has taken in code that JMC has refused and that goes on as plain Java
+     * (see {@link JmcRuntime#refusesCaller}), or {@code null}. It stands for every lock and monitor there. The
+     * check goes on around that code and clears its own locks. One lock for all excludes more than Java does,
+     * but the result of that code is of no importance: the check fails.
      */
-    private static final java.util.concurrent.locks.ReentrantLock UNCONTROLLED =
-            new java.util.concurrent.locks.ReentrantLock();
+    private static final ThreadLocal<java.util.concurrent.locks.ReentrantLock> UNCONTROLLED = new ThreadLocal<>();
 
     /**
-     * Takes the lock of refused code, if the calling thread runs such code or has taken it before.
+     * Takes the lock of refused code, if the calling thread runs such code or has taken it before. Asks this
+     * before anything else, so that the code is refused here and not at the event of the lock.
      *
      * @return {@code false} if it does not
+     * @throws org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException if the thread does not get
+     *     the lock in the time that refused code has
      */
     public static boolean lockUncontrolled() {
-        if (!UNCONTROLLED.isHeldByCurrentThread() && !JmcRuntime.isUncontrolled()) {
+        java.util.concurrent.locks.ReentrantLock held = UNCONTROLLED.get();
+        if (held != null) {
+            held.lock();
+            return true;
+        }
+        if (!JmcRuntime.refusesCaller()) {
             return false;
         }
-        UNCONTROLLED.lock();
+        UNCONTROLLED.set(JmcRefusal.lockForPlainCode());
+        return true;
+    }
+
+    /** As {@link #lockUncontrolled}, but does not wait: {@code null} if the caller is not of refused code. */
+    private static Boolean tryLockUncontrolled() {
+        java.util.concurrent.locks.ReentrantLock held = UNCONTROLLED.get();
+        if (held == null) {
+            if (!JmcRuntime.refusesCaller()) {
+                return null;
+            }
+            held = JmcRefusal.tryLockForPlainCode();
+            if (held == null) {
+                return false;
+            }
+            UNCONTROLLED.set(held);
+            return true;
+        }
+        held.lock();
         return true;
     }
 
     /** Whether the calling thread holds the lock of refused code. */
     public static boolean holdsUncontrolled() {
-        return UNCONTROLLED.isHeldByCurrentThread();
+        return UNCONTROLLED.get() != null;
     }
 
     /**
@@ -106,10 +132,14 @@ public class JmcReentrantLock {
      * @return {@code false} if it does not
      */
     public static boolean unlockUncontrolled() {
-        if (!UNCONTROLLED.isHeldByCurrentThread()) {
+        java.util.concurrent.locks.ReentrantLock held = UNCONTROLLED.get();
+        if (held == null) {
             return false;
         }
-        UNCONTROLLED.unlock();
+        if (held.getHoldCount() == 1) {
+            UNCONTROLLED.remove();
+        }
+        held.unlock();
         return true;
     }
 
@@ -375,8 +405,9 @@ public class JmcReentrantLock {
      * @return {@code true} if the lock was acquired
      */
     public boolean tryLock() {
-        if (lockUncontrolled()) {
-            return true;
+        Boolean uncontrolled = tryLockUncontrolled();
+        if (uncontrolled != null) {
+            return uncontrolled;
         }
         if (JmcRuntime.isOutside()) {
             return acquireOutside(false);
@@ -526,6 +557,9 @@ public class JmcReentrantLock {
      * @return {@code true} if the calling thread holds the lock
      */
     public boolean isHeldByCurrentThread() {
+        if (holdsUncontrolled()) {
+            return true;
+        }
         refuseWithoutAnswer("isHeldByCurrentThread()");
         JmcRuntime.countStep();
         return isHeldByCaller();

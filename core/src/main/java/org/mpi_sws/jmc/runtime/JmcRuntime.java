@@ -145,6 +145,16 @@ public class JmcRuntime {
     }
 
     /**
+     * As {@link #isUncontrolled}, but refuses divided work here if nothing has been refused before.
+     *
+     * @return {@code true} if the calling thread goes on as plain Java
+     * @throws JmcUnsupportedFeatureException if it is refused and cannot go on
+     */
+    public static boolean refusesCaller() {
+        return JmcRefusal.isUnknownThread() || running && JmcRefusal.refuseDividedWork(true);
+    }
+
+    /**
      * Refuses an operation outside a check; does nothing in an execution.
      *
      * @param operation the operation, for the message
@@ -1038,7 +1048,7 @@ public class JmcRuntime {
      * thread that is left over from an earlier execution, as an event does.
      */
     public static void countStep() {
-        if (isOutside() || JmcRefusal.refuseDividedWork(false)) {
+        if (isOutside() || JmcRefusal.refuseDividedWork(true)) {
             return;
         }
         boolean passed;

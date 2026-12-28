@@ -69,6 +69,10 @@ public final class OutsideStatics {
      * @param name the name of the field
      */
     public static void read(Object value, String owner, String name) {
+        if (JmcRuntime.isUncontrolled()) {
+            // Of a check that is refused already: neither a set-up nor a part of the check.
+            return;
+        }
         if (!JmcRuntime.isOutside()) {
             readInCheck(value, owner, name);
         } else if (value != null && !isRead(owner, name) && canChange(value, owner, name)) {
@@ -86,7 +90,7 @@ public final class OutsideStatics {
      * @param name the name of the field
      */
     public static void readPrimitive(String owner, String name) {
-        if (used && !JmcRuntime.isOutside()) {
+        if (used && !JmcRuntime.isUncontrolled() && !JmcRuntime.isOutside()) {
             readInCheck(null, owner, name);
         }
     }
@@ -99,6 +103,9 @@ public final class OutsideStatics {
      * @param name the name of the field
      */
     public static void written(String owner, String name) {
+        if (JmcRuntime.isUncontrolled()) {
+            return;
+        }
         if (JmcRuntime.isOutside()) {
             Use use = use(owner, name);
             if (use != null) {
@@ -120,6 +127,9 @@ public final class OutsideStatics {
      * @param field a static field
      */
     static void read(Field field) {
+        if (JmcRuntime.isUncontrolled()) {
+            return;
+        }
         Class<?> declaring = field.getDeclaringClass();
         String name = field.getName();
         if (!JmcRuntime.isOutside()) {
@@ -156,6 +166,9 @@ public final class OutsideStatics {
      * @param field a static field
      */
     static void written(Field field) {
+        if (JmcRuntime.isUncontrolled()) {
+            return;
+        }
         Class<?> declaring = field.getDeclaringClass();
         if (JmcRuntime.isOutside() && !field.isSynthetic() && !runsAgain()) {
             USED.computeIfAbsent(declaring, c -> new Use())

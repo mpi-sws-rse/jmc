@@ -94,6 +94,7 @@ public class JmcScheduledExecutorService  extends ScheduledThreadPoolExecutor {
      * @throws RejectedExecutionException if the executor has been shut down
      */
     private void offer(Runnable runnable) {
+        JmcRuntime.refuseOutside("a task of a thread pool");
         boolean ordered = JmcExecutorService.needsOrder();
         if (ordered) {
             JmcExecutorService.readShutdown(this);

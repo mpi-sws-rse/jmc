@@ -441,6 +441,8 @@ public class JmcExecutorService extends ThreadPoolExecutor {
      * @throws RejectedExecutionException if the executor has been shut down
      */
     private void offer(JmcFuture future) {
+        // Before the pool changes: the task can be a thread that was made earlier.
+        JmcRuntime.refuseOutside("a task of a thread pool");
         if (!needsOrder()) {
             enqueue(future, false);
         } else if (capacity > 1) {

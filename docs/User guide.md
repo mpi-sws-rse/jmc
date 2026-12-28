@@ -111,8 +111,11 @@ libraries that are not instrumented have threads of their own, and these can run
   JMC does not replace.
 - Otherwise the check ends with "not supported: code of the program on a thread that JMC does not control" when such a
   thread reaches an event or a scheduling point, and names the thread. The thread itself goes on as plain Java, so that
-  the program does not wait for ever for what it does; the check ends after the running execution. Code that still runs
-  there after 10 seconds gets an exception, and a program that needs its result can then hang.
+  the program does not wait for ever for what it does; the check ends after the running execution. Some operations
+  still throw an exception there: a new thread, a task for a thread pool, `join`, `Object.wait`, `tryLock` with a time
+  limit, and every call that JMC refuses by name. From 10 seconds after the first refused step of the check, every step
+  does. The check can then hang if a library waits for the result of that code. It also hangs if that code waits in a
+  library for a task of the program, because main keeps its turn meanwhile.
 - A parallel stream that a library starts, or that the program starts by reflection, is refused when a function of the
   program reaches an event in it, also if the calling thread does all the work itself. The same holds for all work that is
   divided by `java.util.concurrent.ForkJoinTask`. A stream that is too small to be divided can be refused too, if

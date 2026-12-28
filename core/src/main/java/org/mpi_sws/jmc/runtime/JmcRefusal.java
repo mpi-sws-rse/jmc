@@ -13,6 +13,7 @@ import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.ForkJoinTask;
 import java.util.concurrent.ForkJoinWorkerThread;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
@@ -69,6 +70,10 @@ public final class JmcRefusal {
         final Thread checker = Thread.currentThread();
         /** Since when code that JMC does not control goes on as plain Java, or null. */
         final AtomicReference<Long> plainSince = new AtomicReference<>();
+        /** Whether other threads can still run refused code when main has ended. */
+        volatile boolean leavesWork;
+        /** Stands for every lock in code that goes on as plain Java. */
+        final ReentrantLock plain = new ReentrantLock();
     }
 
     /** The running check, or null. */
@@ -85,13 +90,13 @@ public final class JmcRefusal {
     }
 
     /**
-     * Called by the checker when a check or a replay has ended. Waits for refused work in the common pool
-     * that goes on as plain Java, for at most 1 s: the next check would refuse it again.
+     * Called by the checker when a check or a replay has ended. Waits for refused work in the common pool,
+     * for at most 1 s: the next check would refuse it again.
      */
     public static void end() {
         Run last = run;
         run = null;
-        if (last == null || last.plainSince.get() == null || Thread.currentThread() instanceof ForkJoinWorkerThread) {
+        if (last == null || !last.leavesWork || Thread.currentThread() instanceof ForkJoinWorkerThread) {
             return;
         }
         // Not awaitQuiescence, which runs tasks of the pool on this thread.
@@ -163,8 +168,8 @@ public final class JmcRefusal {
      * <p>The refusal is recorded and logged, but not thrown: the thread goes on as plain Java, as outside a
      * check, so that the program gets what it waits for and the check can end. An exception would leave it
      * waiting for ever in some cases: the JDK's {@code Arrays.parallelSort} does not return if the
-     * comparator throws on a thread of the pool. A thread that still runs code of the program after
-     * {@link #MOST_PLAIN_NANOS} gets the exception.
+     * comparator throws on a thread of the pool. From {@link #MOST_PLAIN_NANOS} after the first such call in the
+     * check on, it is thrown.
      *
      * <p>Always recorded, also while the scheduler stops the tasks: the thread is none of them.
      *
@@ -200,11 +205,60 @@ public final class JmcRefusal {
     private static final long MOST_PLAIN_NANOS = 10_000_000_000L;
 
     private static void goOnPlainly(Run current, String message) {
+        current.leavesWork = true;
         long now = System.nanoTime();
         Long since = current.plainSince.compareAndExchange(null, now);
         if (since != null && now - since > MOST_PLAIN_NANOS) {
             throw new JmcUnsupportedFeatureException(message);
         }
+    }
+
+    /**
+     * Takes the lock of code that goes on as plain Java, for at most the time that such code has.
+     *
+     * @return the lock
+     * @throws JmcUnsupportedFeatureException if the time is up
+     */
+    public static ReentrantLock lockForPlainCode() {
+        ReentrantLock lock = plainLock();
+        long end = System.nanoTime() + MOST_PLAIN_NANOS;
+        boolean interrupted = false;
+        try {
+            while (true) {
+                try {
+                    if (lock.tryLock(end - System.nanoTime(), TimeUnit.NANOSECONDS)) {
+                        return lock;
+                    }
+                    throw new JmcUnsupportedFeatureException(
+                            "not supported: a lock in code that JMC does not control was not free for "
+                                    + TimeUnit.NANOSECONDS.toSeconds(MOST_PLAIN_NANOS)
+                                    + " s");
+                } catch (InterruptedException e) {
+                    // As in Java, an interrupt does not end the wait for a lock.
+                    interrupted = true;
+                }
+            }
+        } finally {
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    /**
+     * As {@link #lockForPlainCode}, without waiting.
+     *
+     * @return the lock, or {@code null} if another thread has it
+     */
+    public static ReentrantLock tryLockForPlainCode() {
+        ReentrantLock lock = plainLock();
+        return lock.tryLock() ? lock : null;
+    }
+
+    private static ReentrantLock plainLock() {
+        Run current = run;
+        // The check can have ended since the caller was refused; then nobody shares the lock.
+        return current == null ? new ReentrantLock() : current.plain;
     }
 
     /** Logs a refusal when it happens: the program can still wait for ever, and then the check does not end. */
@@ -253,6 +307,7 @@ public final class JmcRefusal {
             return false;
         }
         Generation.exitIfLeftover();
+        current.leavesWork = true;
         if (!JmcRuntime.isToldToStop()
                 && current.refused.compareAndSet(null, new Refusal(DIVIDED, null, null))) {
             sayNow(DIVIDED);
