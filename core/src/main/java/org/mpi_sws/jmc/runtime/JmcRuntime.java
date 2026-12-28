@@ -771,6 +771,7 @@ public class JmcRuntime {
      *     as a strategy-provided random value or a symbolic result); may be {@code null}
      */
     public static <T> T yield() {
+        JmcRefusal.refuseUnknownThread();
         Long currentTask = scheduler.currentTask();
         try {
             LOGGER.debug("Yielding task {}", currentTask);
@@ -939,6 +940,7 @@ public class JmcRuntime {
      * thread that is left over from an earlier execution, as an event does.
      */
     public static void countStep() {
+        JmcRefusal.refuseUnknownThread();
         boolean passed;
         Generation.beginDelivery();
         try {

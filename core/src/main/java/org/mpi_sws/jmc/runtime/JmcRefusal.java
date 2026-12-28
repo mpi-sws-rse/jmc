@@ -132,8 +132,11 @@ public final class JmcRefusal {
      * a library that calls a function of the program. The runtime would take it for the task whose turn
      * it is, and the check would miss executions or report failures that do not exist.
      *
-     * <p>Limit: the check ends with the refusal only if the thread comes here before the last iteration
-     * has ended.
+     * <p>Always recorded, also while the scheduler stops the tasks: the thread is none of them.
+     *
+     * <p>Limits. The check ends with the refusal only if the thread comes here before the last iteration
+     * has ended. It does not end if the program then waits for ever for what the thread should have done,
+     * in a loop or inside a library. A thread that an earlier check has left behind is refused in this one.
      *
      * @throws JmcUnsupportedFeatureException if a check is running and the calling thread runs no task
      */
@@ -141,7 +144,14 @@ public final class JmcRefusal {
         Run current = run;
         Thread caller = Thread.currentThread();
         if (current != null && caller != current.checker && !Generation.isKnownThread()) {
-            refuse("code of the program on a thread that JMC does not control (" + caller.getClass().getName() + ")");
+            String message =
+                    "not supported: code of the program on a thread that JMC does not control ("
+                            + caller.getClass().getName()
+                            + " \""
+                            + caller.getName()
+                            + "\")";
+            current.refused.compareAndSet(null, new Refusal(message, null, null));
+            throw new JmcUnsupportedFeatureException(message);
         }
     }
 
