@@ -72,8 +72,13 @@ public class MpStateCheckTest {
         int v;
     }
 
-    /** A static field that is no constant; it has no initial value, so this class has no static initializer. */
-    private static int wanted;
+    /**
+     * A static field that is no constant. The class has a static initializer that assigns it, so the runtime gives it
+     * its initial value again before each execution, and the strategy accepts writes to it.
+     */
+    private static final class Wanted {
+        static int n = Integer.parseInt("0");
+    }
 
     // ------------------------------------------------------------------ programs
 
@@ -426,11 +431,11 @@ public class MpStateCheckTest {
     @SuppressWarnings("checkstyle:MethodName")
     public void guardOnStaticField_underMpState_fails() throws Exception {
         assertGuardRefused("guard-static-field", () -> {
-            wanted = 1;
+            Wanted.n = 1;
             CommunicationModel m = CommunicationModel.P2P;
             Tid main = MpProcess.self();
             MpProcess.Handle a = MpProcess.spawn("a", () -> Channel.send(m, main, new Note(1)));
-            Channel.recv(m, Note.class, note -> note.n() == wanted);
+            Channel.recv(m, Note.class, note -> note.n() == Wanted.n);
             a.await();
         });
     }
