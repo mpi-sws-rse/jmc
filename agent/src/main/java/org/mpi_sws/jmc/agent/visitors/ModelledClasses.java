@@ -20,7 +20,8 @@ import java.util.concurrent.ConcurrentHashMap;
  * Which classes and methods of {@code java.util.concurrent} a checked program may use. This is the
  * one place that lists them; everything that is not listed is refused (see {@link
  * JmcUnmodelledVisitor}). So are the calls that depend on the garbage collector: taking a reference from
- * a {@code ReferenceQueue}, and giving a {@code Cleaner} an action.
+ * a {@code ReferenceQueue}, and giving a {@code Cleaner} an action; and {@code clear} and {@code enqueue} of
+ * a reference, which are no events.
  *
  * <p>A class for which the agent writes another class name into the program, such as {@code
  * JmcAtomicInteger} for {@code AtomicInteger}, is not listed: its JDK name does not occur in the
@@ -92,6 +93,14 @@ final class ModelledClasses {
                     REPLACEMENTS + "JmcReentrantLock", "java/util/concurrent/locks/ReentrantLock",
                     REPLACEMENTS + "JmcThread", "java/lang/Thread");
 
+    /** The classes whose {@code clear} and {@code enqueue} change what {@code get} returns. */
+    private static final Set<String> REFERENCES =
+            Set.of(
+                    "java/lang/ref/Reference",
+                    "java/lang/ref/WeakReference",
+                    "java/lang/ref/SoftReference",
+                    "java/lang/ref/PhantomReference");
+
     /** What a class file declares; the replacements and their superclasses only. */
     private record Declared(
             String superName,
@@ -121,6 +130,10 @@ final class ModelledClasses {
         if (owner.equals("java/lang/ref/ReferenceQueue")) {
             // depends on the garbage collector, and on Reference.enqueue(), which is no event
             return !name.equals("remove") && !name.equals("poll");
+        }
+        if (REFERENCES.contains(owner)) {
+            // no events, although another thread can see the change with get()
+            return !method.equals("clear()V") && !method.equals("enqueue()Z");
         }
         if (owner.equals("java/lang/ref/Cleaner")) {
             // the action runs on a thread of the JDK, outside the schedule
@@ -159,13 +172,23 @@ final class ModelledClasses {
     /**
      * The methods that a class would inherit from the class of the JDK in whose place it extends a
      * replacement, and that JMC does not model. None for the thread pools: their replacements extend
-     * the classes of the JDK, whose code calls such methods itself.
+     * the classes of the JDK, whose code calls such methods itself. Also the methods of a reference or a
+     * {@code ReferenceQueue} that JMC refuses; the garbage collector does not call them.
      *
      * @param superName the internal name of the superclass of a class
-     * @return the methods; none if it is not a replacement
+     * @return the methods; none if it is neither a replacement nor one of these classes
      */
     static List<Method> unmodelledMethods(String superName) {
         List<Method> methods = new ArrayList<>();
+        if (superName != null && REFERENCES.contains(superName)) {
+            return List.of(new Method("clear", "()V"), new Method("enqueue", "()Z"));
+        }
+        if ("java/lang/ref/ReferenceQueue".equals(superName)) {
+            return List.of(
+                    new Method("poll", "()Ljava/lang/ref/Reference;"),
+                    new Method("remove", "()Ljava/lang/ref/Reference;"),
+                    new Method("remove", "(J)Ljava/lang/ref/Reference;"));
+        }
         if (superName == null || !superName.startsWith(REPLACEMENTS)) {
             return methods;
         }

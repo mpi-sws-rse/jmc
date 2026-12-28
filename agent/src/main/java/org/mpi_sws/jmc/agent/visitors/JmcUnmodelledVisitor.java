@@ -28,6 +28,7 @@ import java.util.stream.Collectors;
  *       JDK; the program can implement the interface itself;
  *   <li>{@code remove} and {@code poll} of a {@code java.lang.ref.ReferenceQueue}, and {@code register} of
  *       a {@code java.lang.ref.Cleaner};
+ *   <li>{@code clear} and {@code enqueue} of a {@code java.lang.ref.Reference};
  *   <li>{@code wait} with a time limit, and {@code tryLock} with a time limit;
  *   <li>{@code wait} and {@code notify} that have not been replaced;
  *   <li>{@code interrupt()} on a thread or a group of threads. Whether the object is one is
@@ -43,10 +44,12 @@ import java.util.stream.Collectors;
  * cannot be read back. A serializable one to {@code interrupt()} is left as it is, also one to a
  * method of an interface of the program. A class that extends a replacement, except those of
  * the thread pools, also gets a
- * refusing method for each method of the JDK's class that the replacement does not model.
+ * refusing method for each method of the JDK's class that the replacement does not model. So does a class
+ * that extends a reference or a {@code ReferenceQueue}, for the methods named above.
  *
- * <p>Not seen: calls by reflection or method handles; {@code remove} and {@code poll} of a {@code ReferenceQueue}
- * through a subclass of it; a serializable method reference, not to a method
+ * <p>Not seen: calls by reflection or method handles; the methods named above of a reference or a
+ * {@code ReferenceQueue} whose class extends one of a library that is not instrumented; that the garbage
+ * collector clears a reference; a serializable method reference, not to a method
  * of an interface, that is created outside a check and used in one; a serializable method
  * reference to {@code interrupt()}; an object of {@code java.util.concurrent} that
  * a library creates and the program uses through another interface, such as {@code java.util.Map},
