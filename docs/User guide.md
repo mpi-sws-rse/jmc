@@ -85,6 +85,16 @@ that they find. The same holds for a deadlock after a call that can end a wait i
 the execution: `Future.cancel`, `shutdownNow`, `invokeAll`, `invokeAny`, a periodic task, or an interrupt of main or of
 a pool's thread. The failure of a thread or task that came before is reported instead. `invokeAll` and `invokeAny` ignore their time limit.
 
+## Conditions, and tasks that wait for a worker
+
+- **Conditions**: `ReentrantLock.newCondition()` is refused ("not supported") under every strategy, and with it every
+  wait at a condition, with or without a time limit.
+- **Pools under `trust` and the estimators built on it**: a task that finds no free worker ends the check as incomplete
+  ("a task has to wait for a worker of a thread pool"), because the order in which such tasks start is not explored.
+  This holds for pools with two or more workers, and for a scheduled pool also with one. Use a pool with as many workers
+  as tasks, or the strategy `random`. A pool with one worker made by `newFixedThreadPool` or `newSingleThreadExecutor`
+  is supported: its tasks run in the order of their submission.
+
 ## Threads that main does not join
 
 With the strategy `trust` and the estimators built on it, the other threads run on after main has ended, as in Java, and
