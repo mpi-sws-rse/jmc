@@ -99,6 +99,20 @@ the execution ends when none can go on.
 The strategies `random` and `pct` end an execution with main. What the other threads would do after
 that, a failure included, is not seen: let main join its threads.
 
+## Threads that JMC does not control
+
+JMC controls main, the threads that instrumented code makes, and the tasks of the thread pools that it replaces. The JDK
+and libraries that are not instrumented have threads of their own, and these can run functions of the program.
+
+- Calls that are known to do this are refused in instrumented code ("not supported"): tasks for a `java.util.Timer`,
+  parallel streams, and `parallelSetAll`, `parallelPrefix` and `parallelSort` of objects in `java.util.Arrays`.
+- Otherwise the check ends with "not supported: code of the program on a thread that JMC does not control" when such a
+  thread reaches an event or a scheduling point, and names the thread. If the program waits in a loop or inside a library
+  for what that thread should have done, the check can hang instead.
+- **Not seen:** a parallel stream that a library starts, or that the program starts by reflection. If the calling
+  thread happens to do all the work itself, no other thread reaches JMC, and the check can say "completed" although it has
+  not explored the other orders. The same holds for any library that gives work to its own threads only sometimes.
+
 ## Array elements
 
 Under `trust` and the estimators, every access to an array element in instrumented code is an event, as an access to a
