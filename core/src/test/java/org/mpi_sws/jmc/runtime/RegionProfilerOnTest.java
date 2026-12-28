@@ -278,12 +278,12 @@ public class RegionProfilerOnTest {
         assertEquals(0, b.meta("waits_open"), b.log);
         assertEquals(0, b.meta("offpath_enables"), b.log);
         assertEquals(0, b.meta("offpath_completions"), b.log);
-        // Regions: one entry per iteration of each reset part; the statics region from iteration 1.
+        // Regions: one entry per iteration of each reset part.
         for (String r : new String[] {"R-strat:init", "R-strat:reset", "R-reset:advance", "R-reset:strategy",
-                "R-reset:task-manager", "R-reset:sync-locks", "R-reset:end"}) {
+                "R-reset:task-manager", "R-reset:sync-locks", "R-reset:end",
+                "R-reset:statics"}) {
             assertEquals(2, b.entries(r), r + "\n" + b.log);
         }
-        assertEquals(1, b.entries("R-reset:statics"), b.log);
         assertEquals(1, b.entries("R-reset:gc"), b.log);
         assertEquals(12, b.entries("R-strat:event"), b.log);
         assertEquals(12, b.entries("R-strat:next"), b.log);
