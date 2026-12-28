@@ -9,6 +9,8 @@ import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
 import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -166,5 +168,50 @@ public class CheckLimitsTest {
                             startAndJoin(thread);
                             assertEquals("x", JmcThread.nameOf(thread));
                         }));
+    }
+
+    private static void readName(ExecutorService pool) {
+        try {
+            pool.submit(CheckLimitsTest::ownName).get();
+        } catch (InterruptedException | ExecutionException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static void run(ExecutorService pool, int tasks) {
+        for (int i = 0; i < tasks; i++) {
+            readName(pool);
+        }
+        pool.shutdown();
+    }
+
+    @Test
+    public void limitsOfNamesInPools() throws JmcCheckerException {
+        assertEquals(
+                List.of(),
+                limits(
+                        () -> {
+                            run(new JmcExecutorService(2), 2);
+                            run(new JmcExecutorService(1), 3);
+                            run(new JmcScheduledExecutorService(1), 2);
+                        }));
+        for (JmcFunctionalTestTarget.Target program :
+                List.<JmcFunctionalTestTarget.Target>of(
+                        () -> run(new JmcExecutorService(2), 3),
+                        () -> run(new JmcScheduledExecutorService(2), 1),
+                        CheckLimitsTest::twoSubmit)) {
+            assertEquals(List.of(JmcThreadName.POOL_LIMIT), limits(program));
+        }
+        assertEquals(
+                List.of(JmcThreadName.FACTORY_LIMIT),
+                limits(() -> run(new JmcExecutorService(1, new JmcThreadFactory()), 1)));
+    }
+
+    /** The name has been read when the second task submits. */
+    private static void twoSubmit() {
+        ExecutorService pool = new JmcExecutorService(2);
+        readName(pool);
+        startAndJoin(new JmcThread(() -> pool.submit(() -> {})));
+        pool.shutdown();
     }
 }

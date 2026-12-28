@@ -126,8 +126,13 @@ public class JmcThread extends Thread implements GenerationCarrier {
             this.jmcThreadId = null;
             this.createdBy = null;
             this.generation = NONE;
+            JmcThreadName ofWorker = JmcPoolNames.ofWorker();
             this.name =
-                    isMainTask() ? JmcThreadName.ofMain() : new JmcThreadName((Thread) r, null);
+                    ofWorker != null
+                            ? ofWorker
+                            : isMainTask()
+                                    ? JmcThreadName.ofMain()
+                                    : new JmcThreadName((Thread) r, null);
             setName(name.current());
         }
         this.startedBy = createdBy;

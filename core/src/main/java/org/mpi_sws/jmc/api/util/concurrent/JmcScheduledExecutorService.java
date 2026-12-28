@@ -47,6 +47,8 @@ public class JmcScheduledExecutorService  extends ScheduledThreadPoolExecutor {
     private final AtomicBoolean isShutdown = new AtomicBoolean(false);
     /** Whether the workers were stopped at the end of an iteration; new ones start with the next task. */
     private boolean workersStopped;
+    /** The names of the workers. */
+    private final JmcPoolNames names;
     /** The tasks submitted in this iteration, for {@link #awaitTermination}. */
     private final List<Runnable> submitted = new ArrayList<>();
     /** Marker in the queue behind the last task of a pool that is shut down; it ends one worker. */
@@ -61,6 +63,7 @@ public class JmcScheduledExecutorService  extends ScheduledThreadPoolExecutor {
         super(corePoolSize);
         counter = new AtomicInteger(0);
         capacity = corePoolSize;
+        names = new JmcPoolNames(capacity, false, false);
         startWorkers();
     }
 
@@ -74,6 +77,7 @@ public class JmcScheduledExecutorService  extends ScheduledThreadPoolExecutor {
         super(corePoolSize, threadFactory);
         counter = new AtomicInteger(0);
         capacity = corePoolSize;
+        names = new JmcPoolNames(capacity, false, true);
         startWorkers();
 
     }
@@ -94,6 +98,7 @@ public class JmcScheduledExecutorService  extends ScheduledThreadPoolExecutor {
         }
         forgetEarlierTasks();
         submitted.add(runnable);
+        names.submitted();
         if (counter.get() < capacity) {
             //If we know that the task will be immediately picked up,
             // We pause and wait for the matching yield
@@ -301,7 +306,7 @@ public class JmcScheduledExecutorService  extends ScheduledThreadPoolExecutor {
         queue = new LinkedBlockingQueue<>();
         workers.clear();
         for (int i = 0; i < capacity; i++) {
-            JmcScheduledExecutorWorker worker = new JmcScheduledExecutorWorker(i, queue, counter);
+            JmcScheduledExecutorWorker worker = new JmcScheduledExecutorWorker(i, queue, counter, names);
             workers.add(worker);
             worker.start();
         }
@@ -492,6 +497,8 @@ public class JmcScheduledExecutorService  extends ScheduledThreadPoolExecutor {
         private final AtomicInteger workCounter;
         /** This worker's index in the pool. */
         private final int id;
+        /** The names of the pool; the worker gets one with each task. */
+        private final JmcPoolNames names;
 
         /**
          * The generation of the task this worker runs now, or {@link GenerationCarrier#NONE} while it
@@ -503,9 +510,11 @@ public class JmcScheduledExecutorService  extends ScheduledThreadPoolExecutor {
          * @param id this worker's index
          * @param queue the shared queue of tasks to run
          * @param workCounter the shared running-task counter
+         * @param names the names of the pool
          */
-        public JmcScheduledExecutorWorker(int id, BlockingQueue<Runnable> queue,
-                                            AtomicInteger workCounter) {
+        JmcScheduledExecutorWorker(int id, BlockingQueue<Runnable> queue,
+                                            AtomicInteger workCounter, JmcPoolNames names) {
+            this.names = names;
             this.queue = queue;
             this.workCounter = workCounter;
             this.id = id;
@@ -571,6 +580,7 @@ public class JmcScheduledExecutorService  extends ScheduledThreadPoolExecutor {
                     LOGGER.debug("Scheduled worker {}  received task {}", id,  taskId);
                     workCounter.incrementAndGet();
                     carried = generation;
+                    names.start(carried);
                     try {
                         if (task instanceof JmcFuture) {
                             ((JmcFuture<?>) task).runByWorker();
@@ -580,6 +590,7 @@ public class JmcScheduledExecutorService  extends ScheduledThreadPoolExecutor {
                     } catch (LeftoverThreadExit x) {
                         // A task of an earlier iteration or check ended; nothing is reported for it.
                     }
+                    names.end();
                     workCounter.decrementAndGet();
 
                 } catch (InterruptedException e) {

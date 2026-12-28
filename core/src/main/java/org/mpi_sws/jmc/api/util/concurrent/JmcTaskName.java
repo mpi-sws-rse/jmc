@@ -1,6 +1,7 @@
 package org.mpi_sws.jmc.api.util.concurrent;
 
 import org.mpi_sws.jmc.runtime.Generation;
+import org.mpi_sws.jmc.runtime.HaltExecutionException;
 import org.mpi_sws.jmc.runtime.JmcRefusal;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 
@@ -54,6 +55,10 @@ public record JmcTaskName(JmcTaskName maker, int number, String initialized) {
     private static final Map<Long, JmcTaskName> NAMES = new HashMap<>();
 
     private static final Map<JmcTaskName, Integer> MADE = new HashMap<>();
+
+    /** How many pools each task made. */
+    private static final Map<JmcTaskName, Integer> POOLS = new HashMap<>();
+
     private static long generation = -1;
 
     /** The name of the static initializer that the calling thread runs, or null. */
@@ -74,6 +79,7 @@ public record JmcTaskName(JmcTaskName maker, int number, String initialized) {
             generation = now;
             NAMES.clear();
             MADE.clear();
+            POOLS.clear();
             NAMES.put(1L, MAIN);
         }
     }
@@ -128,6 +134,30 @@ public record JmcTaskName(JmcTaskName maker, int number, String initialized) {
     static synchronized JmcTaskName of(Long task) {
         renew();
         return NAMES.get(task);
+    }
+
+    /**
+     * Names a new pool after the calling task, as a thread object; pools are counted on their own.
+     *
+     * @return the name, or null outside a check
+     */
+    static JmcTaskName ofNewPool() {
+        if (!JmcRefusal.inACheck()) {
+            return null;
+        }
+        Long task;
+        try {
+            task = JmcRuntime.currentTask();
+        } catch (HaltExecutionException e) {
+            return null; // the checker is between two executions
+        }
+        JmcTaskName initializer = initializer();
+        synchronized (JmcTaskName.class) {
+            JmcTaskName maker = initializer != null ? initializer : of(task);
+            return maker == null
+                    ? null
+                    : new JmcTaskName(maker, POOLS.merge(maker, 1, Integer::sum), null);
+        }
     }
 
     boolean isMadeByMain() {
