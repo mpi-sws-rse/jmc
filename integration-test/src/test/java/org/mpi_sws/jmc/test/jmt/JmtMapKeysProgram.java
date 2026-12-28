@@ -161,6 +161,29 @@ public final class JmtMapKeysProgram {
         Kept.MAP.put("a", "b");
     }
 
+    /** Each of two threads puts a key and gets that of the other. */
+    public static void eachGetsTheOther() throws InterruptedException {
+        ConcurrentHashMap<String, String> map = new ConcurrentHashMap<>();
+        String[] got = new String[2];
+        Thread a =
+                new Thread(
+                        () -> {
+                            map.put("a", "1");
+                            got[0] = map.get("b");
+                        });
+        Thread b =
+                new Thread(
+                        () -> {
+                            map.put("b", "1");
+                            got[1] = map.get("a");
+                        });
+        a.start();
+        b.start();
+        a.join();
+        b.join();
+        check(got[0] != null || got[1] != null, "both get null");
+    }
+
     /** Null is no key and no value. */
     public static void nulls() {
         ConcurrentHashMap<String, String> map = new ConcurrentHashMap<>();

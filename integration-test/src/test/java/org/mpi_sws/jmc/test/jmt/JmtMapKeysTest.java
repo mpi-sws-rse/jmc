@@ -10,11 +10,14 @@ import org.mpi_sws.jmc.annotations.JmcIgnoreInstrumentation;
 import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
 import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
 import org.mpi_sws.jmc.checker.JmcModelChecker;
+import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
 import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 
 /** {@link JmtMapKeysProgram} under {@code jmt}. Run with the task {@code testReadValues}. */
 @JmcIgnoreInstrumentation
 public class JmtMapKeysTest {
+
+    private static JmcModelCheckerReport lastReport;
 
     private interface Program {
         void run() throws InterruptedException;
@@ -48,7 +51,8 @@ public class JmtMapKeysTest {
                                 throw new IllegalStateException(e);
                             }
                         });
-        return new JmcModelChecker(config).check(target).getTotalIterations();
+        lastReport = new JmcModelChecker(config).check(target);
+        return lastReport.getTotalIterations();
     }
 
     @Test
@@ -120,6 +124,18 @@ public class JmtMapKeysTest {
                         JmcCheckerException.class,
                         () -> executions(JmtMapKeysProgram::loopOfLookups));
         assertTrue(thrown.getMessage().contains("more than 100000 events"), thrown.getMessage());
+    }
+
+    /**
+     * The strategy explores three executions; the fourth, in which both get null, is possible in Java,
+     * so the report has to say that it is not covered. A program with one thread has no such limit.
+     */
+    @Test
+    public void bothGetNull() throws Exception {
+        assertEquals(3, executions(JmtMapKeysProgram::eachGetsTheOther));
+        assertTrue(lastReport.getLimits().toString().contains("have one order that every thread sees"));
+        executions(JmtMapKeysProgram::callsOfGet);
+        assertEquals(0, lastReport.getLimits().size());
     }
 
     /** The two threads put in one order or the other. */

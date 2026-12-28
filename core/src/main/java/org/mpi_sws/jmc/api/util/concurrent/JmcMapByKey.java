@@ -1,5 +1,6 @@
 package org.mpi_sws.jmc.api.util.concurrent;
 
+import org.mpi_sws.jmc.runtime.CheckLimits;
 import org.mpi_sws.jmc.runtime.Generation;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeUtils;
@@ -24,9 +25,10 @@ import java.util.Objects;
  *       As in the JDK, only a key that is in the map is kept: the program can change any other.
  * </ul>
  *
- * <p>All these accesses are in the one synchronization order of the strategy. So two threads that each
- * put a key and then get the key of the other never both get null. The documentation of the JDK's class
- * excludes this too; the rule of the memory model for concurrent collections alone does not.
+ * <p>All these accesses are in the one synchronization order of the strategy. So a check misses
+ * executions in which a call misses an update of another thread against such an order: two threads that each put a key and then get the key of the other never both get null.
+ * Java does not exclude this: the documentation orders only a retrieval that reports a value after the
+ * update of that value, and the JDK reads an entry in acquire mode. The report names this limit.
  *
  * @param <V> the type of the values
  */
@@ -39,6 +41,13 @@ final class JmcMapByKey<V> {
 
     /** The instance in the events. */
     private final JmcConcurrentHashMap<?, V> map;
+
+    /** What a check does not cover in which a thread looks up a key. */
+    static final String ORDER_LIMIT =
+            "ConcurrentHashMap under jmt: all calls have one order that every thread sees; executions in"
+                    + " which a call misses an update of another thread against such an order are not"
+                    + " covered, for example that two threads each put a key and then both get null"
+                    + " for the key of the other.";
 
     /** Stands for a read to which the strategy supplies no value. */
     private static final Object NO_VALUE = new Object();
@@ -71,6 +80,7 @@ final class JmcMapByKey<V> {
             JmcRuntime.countStep(); // ends a loop of lookups at the bound for events
             return null;
         }
+        noteOrder();
         JmcRuntimeUtils.readEventWithoutYield(map, OWNER, name, DESCRIPTOR);
         return yieldRead();
     }
@@ -79,9 +89,18 @@ final class JmcMapByKey<V> {
         Objects.requireNonNull(key);
         Objects.requireNonNull(value);
         String name = name(key, true);
+        if (onlyIfAbsent) {
+            noteOrder(); // in the JDK it can return a value that it finds without a lock
+        }
         JmcRuntimeUtils.updateEventWithoutYield(
                 map, OWNER, name, DESCRIPTOR, old -> !onlyIfAbsent || old == null, old -> value);
         return yieldRead();
+    }
+
+    private static void noteOrder() {
+        if (!JmcTaskName.onlyMain()) {
+            CheckLimits.note(ORDER_LIMIT);
+        }
     }
 
     /** Returns the value that the strategy supplies; there is no other copy of the content. */
