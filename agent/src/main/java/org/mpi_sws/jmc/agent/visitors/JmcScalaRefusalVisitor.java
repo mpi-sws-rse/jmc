@@ -56,8 +56,10 @@ import java.util.stream.Stream;
  * <ul>
  *   <li>{@code Await.result} and {@code Await.ready}, also if one of the classes in which they wait is
  *       not instrumented;
- *   <li>the waits of a future, for a caller that does not use {@code Await}: the constructor of the
- *       latch on which an unfinished one waits, and the calls that park in {@code Future.never};
+ *   <li>the waits of a future, for a caller that does not use {@code Await}: {@code ready} and {@code
+ *       result} of the library's promise, also if it is completed; the constructor of the latch on
+ *       which an unfinished one waits, if only the latch is not instrumented; and the calls that park
+ *       in {@code Future.never};
  *   <li>the methods of {@code SyncVar}, {@code Channel} and {@code SyncChannel} that wait.
  * </ul>
  *
@@ -113,6 +115,8 @@ public final class JmcScalaRefusalVisitor extends ClassVisitor {
             " (see the agent options scalaLibrary and excludedPackages)";
 
     private static final String AWAIT = "scala/concurrent/Await";
+
+    private static final String PROMISE = "scala/concurrent/impl/Promise$DefaultPromise";
 
     private static final String LATCH = "scala/concurrent/impl/CompletionLatch";
 
@@ -212,6 +216,7 @@ public final class JmcScalaRefusalVisitor extends ClassVisitor {
             Map.ofEntries(
                     waits(AWAIT, "result", "ready"),
                     waits(AWAIT + "$", "result", "ready"),
+                    entry(PROMISE, "a wait for a scala.concurrent.Future", "ready", "result"),
                     entry(LATCH, "a wait for a scala.concurrent.Future", "<init>"),
                     entry(NEVER, "a wait for scala.concurrent.Future.never", PARK, PARK + "Nanos"),
                     waits("scala/concurrent/SyncVar", "get", "take", "put"),
@@ -309,7 +314,8 @@ public final class JmcScalaRefusalVisitor extends ClassVisitor {
      */
     private static String notInstrumented(String type, Predicate<String> instrumented) {
         boolean isAwait = type.equals(AWAIT) || type.equals(AWAIT + "$");
-        Stream<String> needed = isAwait ? Stream.of(type, LATCH, NEVER) : Stream.of(type);
+        Stream<String> needed =
+                isAwait ? Stream.of(type, LATCH, NEVER, PROMISE) : Stream.of(type);
         return needed.filter(name -> !instrumented.test(name.replace('/', '.')))
                 .map(name -> instrumented.test(LIBRARY) ? shown(name) : WHOLE_LIBRARY)
                 .findFirst()
