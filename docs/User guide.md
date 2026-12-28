@@ -110,12 +110,32 @@ not repeat an execution" and names the first difference. This says nothing about
   start. The class can be one that the compiler adds, as for a `switch` over an enum;
 - the clock, and random numbers.
 
+The second cause concerns correct programs too: one is refused if it uses a class with a static initialiser for the
+first time after another recorded step, such as a write of a field that threads can share, making a lock, or the use of
+another such class:
+
+```java
+Config.size = 5;            // a write of a static field
+int x = Table.first;        // the first use of Table, which has a static initialiser
+```
+
+There are two remedies:
+
+- Have such classes initialised before the check starts, for example with `Class.forName("com.example.Table")` in a static
+  initialiser of the test class. Every execution then runs their initialisers at its start.
+- Give the agent the option `jmcManagedStatics=on`, for example
+  `-javaagent:jmc-agent.jar=instrumentingPackages=com.example,jmcManagedStatics=on,jmcRuntimeJarPath=jmc.jar`. Every
+  execution then initialises such a class at its first use. The option is new: it works with `trust`, `random` and `pct`,
+  and the Gradle plugin has no setting for it. Much of what it cannot handle ends with "not supported", for example an
+  interface with a field that is not a constant, or under `trust` a class that is first used after a thread was started
+  and then used by a second thread, main included. The static fields of an enum, and of a class that is not instrumented,
+  keep their values from one execution to the next.
+
 Not everything is noticed: a difference in values alone, as long as the program reads, writes and locks the same, and a
 difference after the part that is run again.
 
 A correct program is refused too, with "not supported", if a part that is run again contains an operation that `trust`
-does not record: `notify()`, `notifyAll()`, `awaitTermination()` of a pool that is not shut down, a number of
-`JmcRandom`, or an access through `null` whose exception the program catches.
+does not record: a number of `JmcRandom`, or an access through `null` whose exception the program catches.
 
 ## Visualizing the execution graphs
 

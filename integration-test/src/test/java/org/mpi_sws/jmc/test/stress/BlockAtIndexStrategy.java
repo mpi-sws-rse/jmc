@@ -86,6 +86,11 @@ public final class BlockAtIndexStrategy implements SchedulingStrategy {
     }
 
     @Override
+    public boolean needsAnEventInEachStep() {
+        return delegate.needsAnEventInEachStep();
+    }
+
+    @Override
     public SchedulingChoice<?> nextTask() {
         calls++;
         if (iteration % every == 0 && calls == first + ((iteration / every) % spread)) {
