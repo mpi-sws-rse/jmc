@@ -117,6 +117,11 @@ public class EstimationReexecutionTest {
         }
 
         @Override
+        public boolean needsAnEventInEachStep() {
+            return delegate.needsAnEventInEachStep();
+        }
+
+        @Override
         public void resetIteration(int iteration) {
             delegate.resetIteration(iteration);
         }

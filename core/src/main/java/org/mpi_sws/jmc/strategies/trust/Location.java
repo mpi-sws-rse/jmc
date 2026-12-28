@@ -7,11 +7,8 @@ import org.mpi_sws.jmc.strategies.StaticFields;
  * Identifies a shared-memory location accessed by an instrumented read or write.
  *
  * <p>A location is the pair (owning object instance, field name). Its {@link #hashCode()} combines
- * the identity of the instance (for a static field: the name of the class; for a monitor: its
- * number) with the field name. The value is fixed within one run of the program; across runs a
- * guided replay maps the locations of the new run to those of the graph. {@link LocationStore}
- * maps that hash to the compact integer location id stored on {@link Event}s, so that accesses to
- * the "same" variable alias to the same location in the execution graph.
+ * the instance's identity hash with the field name, for the estimators that look at one
+ * execution. For {@code trust}, {@link LocationStore} gives each location a number instead.
  */
 public class Location {
     /** The object whose field is being accessed (the class owner for static fields). */
@@ -55,22 +52,20 @@ public class Location {
     }
 
     /**
-     * Returns a hash combining the identity of the instance (for a static field: the name of
-     * the class; for a monitor: its number) and the field name. This value is what {@link
-     * LocationStore} keys location ids on.
+     * Returns a hash combining the identity hash of the instance and the field name. The {@code
+     * hashCode()} of the program is not asked: it can access fields itself, and equal objects are
+     * different locations.
      *
      * @return the location hash.
      */
     @Override
     public int hashCode() {
-        // A class name stands for the class whose static field is accessed, and a number for a
-        // monitor: both are compared by value. Every other object is itself: its own hashCode()
-        // is code of the program, which can depend on its contents and must not run inside the
-        // strategy.
-        int owner =
-                instance instanceof String || instance instanceof Integer
-                        ? instance.hashCode()
-                        : System.identityHashCode(instance);
-        return (owner + param).hashCode();
+        int object = isName(instance) ? instance.hashCode() : System.identityHashCode(instance);
+        return (object + param).hashCode();
+    }
+
+    /** Whether the instance only names something: the class of a static field, or a monitor. */
+    static boolean isName(Object instance) {
+        return instance instanceof String || instance instanceof Integer;
     }
 }

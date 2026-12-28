@@ -17,6 +17,7 @@ import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
 import org.mpi_sws.jmc.checker.JmcModelChecker;
 import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 import org.mpi_sws.jmc.runtime.HaltTaskException;
+import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
 import org.mpi_sws.jmc.strategies.RandomSchedulingStrategy;
 
@@ -109,12 +110,13 @@ class EventBoundUnitTest {
     }
 
     /**
-     * The strategy fails in the step that passes the bound; main catches its halt and starts a thread.
-     * The first step of that thread must halt main again, although the scheduler has failed.
+     * The strategy would fail in the step that passes the bound, and is not asked there. Main catches
+     * its halt and starts a thread: the first step of that thread must halt main again.
      */
     @Test
     @Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
-    void aStartAfterAFailureOfTheStrategyDoesNotHang() {
+    void theStrategyIsNotAskedPastTheBoundAndAStartDoesNotHang() {
+        int[] asked = new int[1];
         class Fails extends RandomSchedulingStrategy {
             private int events;
 
@@ -131,6 +133,7 @@ class EventBoundUnitTest {
             @Override
             public SchedulingChoice<?> nextTask() {
                 if (events > 100) {
+                    asked[0]++;
                     throw new IllegalStateException("of the strategy");
                 }
                 return super.nextTask();
@@ -153,6 +156,50 @@ class EventBoundUnitTest {
                                                         EventBoundUnitTest
                                                                 ::catchesItsHaltAndStarts)));
         assertTrue(e.getMessage().startsWith("The check is incomplete"), e.getMessage());
+        assertEquals(0, asked[0], "steps past the bound in which the strategy was asked");
+    }
+
+    /**
+     * The strategy ends the check and then fails in the same step. The first step of the thread that
+     * main starts must halt main again, although the scheduler has failed.
+     */
+    @Test
+    @Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    void aStartAfterAFailureOfTheStrategyDoesNotHang() {
+        int[] asked = new int[1];
+        class EndsAndFails extends RandomSchedulingStrategy {
+
+            EndsAndFails() {
+                super(1L, "build/test-results/bound");
+            }
+
+            @Override
+            public SchedulingChoice<?> nextTask() {
+                if (++asked[0] >= 100) {
+                    JmcRuntime.endCheck("the reason");
+                    throw new IllegalStateException("of the strategy");
+                }
+                return super.nextTask();
+            }
+        }
+
+        JmcCheckerException e =
+                assertThrows(
+                        JmcCheckerException.class,
+                        () ->
+                                new JmcModelChecker(
+                                                new JmcCheckerConfiguration.Builder()
+                                                        .strategyConstructor(
+                                                                c -> new EndsAndFails())
+                                                        .numIterations(1)
+                                                        .build())
+                                        .check(
+                                                new JmcFunctionalTestTarget(
+                                                        "fails",
+                                                        EventBoundUnitTest
+                                                                ::catchesItsHaltAndStarts)));
+        assertEquals("the reason", e.getMessage());
+        assertEquals(100, asked[0], "steps in which the strategy was asked");
     }
 
     private static void catchesItsHaltAndStarts() {
