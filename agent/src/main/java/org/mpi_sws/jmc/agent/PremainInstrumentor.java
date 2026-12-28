@@ -138,6 +138,15 @@ public class PremainInstrumentor implements ClassFileTransformer {
             finalClassName = internalName.replace("/", ".");
 
             if (!this.matcher.matches(finalClassName, loader)) {
+                if (this.agentArgs.isManagedStatics()) {
+                    // The class is loaded unchanged; a static field of an instrumented class
+                    // that it uses would not be initialized by that use.
+                    JmcOutsideUseScan.check(
+                            copiedClassBuffer,
+                            loader,
+                            finalClassName,
+                            name -> matcher.matches(name, loader));
+                }
                 return copiedClassBuffer;
             }
 
@@ -325,6 +334,25 @@ public class PremainInstrumentor implements ClassFileTransformer {
                         ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
         fields.addAll(methods);
         return fields;
+    }
+
+    /**
+     * Scans the classes that the JVM loaded before it showed classes to this transformer, under
+     * managed static initialization: a class outside the packages that uses a static field of a
+     * class inside them is reported, and so is a class inside them, which has no instrumentation.
+     * From then on the scan also sees a class that is loaded while another one is transformed.
+     *
+     * @param loaded the classes loaded so far
+     */
+    void checkLoadedBefore(Class<?>[] loaded) {
+        JmcOutsideUseScan.start(name -> matcher.matches(name, null));
+        for (Class<?> c : loaded) {
+            try {
+                JmcOutsideUseScan.check(c);
+            } catch (RuntimeException | LinkageError e) {
+                LOGGER.warn("Class {} could not be scanned: {}", c.getName(), e.toString());
+            }
+        }
     }
 
     /**

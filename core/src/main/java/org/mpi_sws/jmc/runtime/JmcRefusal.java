@@ -37,6 +37,11 @@ import java.util.concurrent.locks.ReentrantLock;
  * The record is in this class as the checker loads it: a second copy of this class in another
  * class loader has its own record.
  *
+ * <p>The same holds for a class outside the agent's packages that uses a static field of a class
+ * inside them while the agent manages static initialization: its access has no call that runs the
+ * initializer, so it can read the field before the initializer has run in an execution. The agent
+ * reports it with {@link #outsideClassUsesStatic}.
+ *
  * <p>Limits. As the runtime, this serves one check at a time. The check ends with the iteration, so
  * not at all if the program catches the exception and then runs for ever. A class whose static
  * initialiser is refused stays unusable in this JVM, also for a later check.
@@ -63,6 +68,9 @@ public final class JmcRefusal {
     /** The first class of this JVM that the agent could not instrument, or null. */
     private static final AtomicReference<String> NOT_INSTRUMENTED = new AtomicReference<>();
 
+    /** The first use of a managed static field by a class outside the agent's packages, or null. */
+    private static final AtomicReference<String> OUTSIDE_USE = new AtomicReference<>();
+
     private JmcRefusal() {}
 
     /** Called by the checker when a check or a replay starts. */
@@ -84,6 +92,25 @@ public final class JmcRefusal {
      */
     public static void classNotInstrumented(String className) {
         NOT_INSTRUMENTED.compareAndSet(null, className);
+    }
+
+    /**
+     * Records that a class outside the agent's packages uses a static field of a class inside
+     * them, while the agent manages static initialization. Called by the agent when it sees the
+     * class, on any thread, inside or outside a check; nothing is thrown.
+     *
+     * @param className the name of the class that uses the field, with dots
+     * @param field the field, as the name of its class, a dot and its name
+     */
+    public static void outsideClassUsesStatic(String className, String field) {
+        OUTSIDE_USE.compareAndSet(
+                null,
+                "not supported: class "
+                        + className
+                        + ", which is outside the instrumented packages, uses the static field "
+                        + field
+                        + ", which is initialized at its first use in instrumented code only;"
+                        + " add the class to the instrumented packages");
     }
 
     /**
@@ -373,17 +400,20 @@ public final class JmcRefusal {
                 }
             };
 
-    /** The message for a class that could not be instrumented, or {@code null} if none. */
+    /**
+     * The message for a class that could not be instrumented, else for a class outside the agent's
+     * packages that uses a managed static field, or {@code null} if there is neither.
+     */
     private static String notInstrumentedMessage() {
         String className = NOT_INSTRUMENTED.get();
         return className == null
-                ? null
+                ? OUTSIDE_USE.get()
                 : "not supported: class " + className + " could not be instrumented";
     }
 
     /**
-     * Returns the refusal of the running check: a class that could not be instrumented, or else
-     * the first refused call. The class comes first because code that runs without the strategy
+     * Returns the refusal of the running check: a class that could not be instrumented, a class
+     * outside the agent's packages that uses a managed static field, or else the first refused call. The class comes first because code that runs without the strategy
      * can be the cause of anything else the check sees.
      *
      * @return its message, or {@code null} if there is none
