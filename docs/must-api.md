@@ -156,16 +156,15 @@ states.
         an object that the initialiser does not create anew; the same holds for a field that the initialiser
         assigns on some of its runs only, or from what was there before (a counter of another class that it
         advances gives 1, then 2);
-      - an initialiser that reads a static field of another class can copy the value that the previous execution
-        left (today it is run again before that class's own initialiser if its class was used first), or the
-        initial value where the program had already changed the field;
+      - an initialiser that reads a static field of another class is run again before the execution starts: it
+        copies the initial value where the program had already changed the field before it first used the class;
       - the initialiser of an interface, an enum or a class the agent does not instrument runs once in the JVM:
         the objects it creates and what it does to other classes are not renewed; an initialiser that failed
         with an exception is not run again either, and what it wrote before stays;
-      - initialisers are run again before the execution starts, in the order in which the classes were first
-        used: a write that an initialiser makes to a field of another class is undone if that class's own
-        initialiser runs after it, and it is already there in an execution that does not use the writing class
-        or reads the field before using it;
+      - initialisers are run again before the execution starts, in the order in which they finished: a write
+        that an initialiser makes to a field of another class is already there in an execution that does not use
+        the writing class or reads the field before using it; initialisers that need each other in a cycle are
+        refused, and a dependence that goes through no static field (a file, a system property) is not seen;
       - a refused write has happened: a later check in the same JVM starts from its value, as it does for
         everything else in this list that an initialiser does not give back or computes from what was there
         before;
