@@ -11,6 +11,8 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Predicate;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 import org.mpi_sws.jmc.runtime.JmcRefusal;
 import org.objectweb.asm.AnnotationVisitor;
 import org.objectweb.asm.ClassReader;
@@ -42,9 +44,13 @@ import org.objectweb.asm.Opcodes;
  * and example programs; a use in a class that the JVM loads without showing it to the agent
  * (while another class is transformed, or before the agent starts) if its loader does not give
  * its class file. A class inside the packages that is loaded while another class is
- * transformed has no instrumentation, and this is not reported.
+ * transformed has no instrumentation, and this is not reported. A use through a class without a
+ * readable class file is not seen either if that class is defined by a loader that is neither
+ * the loader of the reading class nor one of its parents, or if it is never shown to the agent.
  */
 public final class JmcOutsideUseScan {
+
+    private static final Logger LOGGER = LogManager.getLogger(JmcOutsideUseScan.class);
 
     private static final String IGNORE = "Lorg/mpi_sws/jmc/annotations/JmcIgnoreInstrumentation;";
 
@@ -208,7 +214,6 @@ public final class JmcOutsideUseScan {
         if (isLeftOut(loader, name)) {
             return;
         }
-        String field;
         try {
             // Kept for a class that names this one and cannot read its class file from a loader.
             Info info = new Info();
@@ -219,6 +224,12 @@ public final class JmcOutsideUseScan {
             SHOWN.computeIfAbsent(new LoaderKey(loader), l -> new ConcurrentHashMap<>())
                     .put(type, info);
             finishWaiting(type, loader);
+        } catch (RuntimeException e) {
+            // Its members cannot be read; the field references below need only the constants.
+            LOGGER.debug("The members of class {} could not be read", name);
+        }
+        String field;
+        try {
             field = find(classFile, loader, inScope, name);
         } catch (RuntimeException e) {
             // For example a class file of a version that cannot be read here.
@@ -286,8 +297,25 @@ public final class JmcOutsideUseScan {
                 JmcRefusal.outsideClassUsesStatic(
                         lookup.reader(), declaring.replace('/', '.') + '.' + name);
             } else if (declaring == null) {
-                for (String absent : missing) {
-                    WAITING.computeIfAbsent(absent, t -> new CopyOnWriteArrayList<>()).add(lookup);
+                waitFor(missing, lookup, loader);
+            }
+        }
+    }
+
+    /**
+     * Keeps a lookup until one of the classes it stopped at is shown. If another thread has
+     * shown one in the meantime, the lookup is finished here.
+     */
+    private static void waitFor(List<String> missing, Waiting lookup, ClassLoader loader) {
+        for (String absent : missing) {
+            WAITING.computeIfAbsent(absent, t -> new CopyOnWriteArrayList<>()).add(lookup);
+        }
+        for (String absent : missing) {
+            for (ClassLoader l = loader; l != null; l = l.getParent()) {
+                Map<String, Info> shown = SHOWN.get(new LoaderKey(l));
+                if (shown != null && shown.containsKey(absent)) {
+                    finishWaiting(absent, l);
+                    break;
                 }
             }
         }
@@ -340,9 +368,7 @@ public final class JmcOutsideUseScan {
             if (declaring == null && readerName != null) {
                 Waiting lookup =
                         new Waiting(new WeakReference<>(loader), readerName, owner, field, inScope);
-                for (String absent : missing) {
-                    WAITING.computeIfAbsent(absent, t -> new CopyOnWriteArrayList<>()).add(lookup);
-                }
+                waitFor(missing, lookup, loader);
             }
         }
         return null;
@@ -407,6 +433,7 @@ public final class JmcOutsideUseScan {
     private static Map<String, Info> known(ClassLoader loader) {
         KNOWN.keySet().removeIf(key -> key.get() == null);
         SHOWN.keySet().removeIf(key -> key.get() == null);
+        WAITING.values().forEach(list -> list.removeIf(lookup -> lookup.loader().get() == null));
         return KNOWN.computeIfAbsent(new LoaderKey(loader), l -> new ConcurrentHashMap<>());
     }
 
