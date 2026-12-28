@@ -27,7 +27,8 @@ import org.mpi_sws.jmc.strategies.trust.TrustStrategy.SchedulingPolicy;
 
 /**
  * The initialisers of the classes that an earlier check in the JVM has used run at the start of
- * every execution, the first one included: trust repeats it, and needs the same steps for that.
+ * every execution, the first one included: trust repeats it, and needs the same steps for that. With
+ * the agent option {@code jmcManagedStatics=on} they run at the first use in every execution.
  */
 @JmcIgnoreInstrumentation
 @Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
@@ -121,26 +122,29 @@ public class InitialisedByAnEarlierCheckTest {
     @Test
     public void failedInitialiser() throws Exception {
         assertTrue(failure(random(1), false).contains("no number"));
-        String expected =
-                "on".equals(System.getProperty("jmc.managedStatics"))
-                        ? "no number"
-                        : "Could not initialize class";
+        boolean runsAgain = "on".equals(System.getProperty("jmc.managedStatics"));
         for (int iterations : new int[] {1, 3}) {
             for (boolean inAThread : new boolean[] {false, true}) {
                 String failure = failure(random(iterations), inAThread);
-                assertTrue(failure.contains(expected), failure);
+                assertInitialiserFailed(runsAgain, failure);
                 failure =
                         failure(
                                 trust(
                                         SchedulingPolicy.FIFO,
                                         Files.createTempDirectory("jmc-init")),
                                 inAThread);
-                assertTrue(failure.contains(expected), failure);
+                assertInitialiserFailed(runsAgain, failure);
             }
             JmcModelCheckerReport report =
                     check(random(iterations), "nothing", new ArrayList<>());
             assertEquals(iterations, report.getTotalIterations());
         }
+    }
+
+    /** The error of a second use can name the first error as its cause, so look for both. */
+    private static void assertInitialiserFailed(boolean runsAgain, String failure) {
+        assertEquals(!runsAgain, failure.contains("Could not initialize class"), failure);
+        assertTrue(!runsAgain || failure.contains("no number"), failure);
     }
 
     private static String failure(

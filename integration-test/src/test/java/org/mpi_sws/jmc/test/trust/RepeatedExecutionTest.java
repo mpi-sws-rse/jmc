@@ -28,9 +28,8 @@ import org.mpi_sws.jmc.strategies.trust.TrustStrategy.SchedulingPolicy;
  * does not repeat the execution, the check has to end with a message, not with wrong numbers or by
  * hanging.
  *
- * <p>The correct programs come first: a check starts with the static fields that an earlier check of
- * the same JVM has left, and only its later executions run the initialisers again. So a check that
- * comes after one of the initialiser tests is refused as well.
+ * <p>The tests of initialisers come last: every execution of a later check in the same JVM runs those
+ * initialisers again, and the other programs are to be checked without these steps.
  */
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 @JmcIgnoreInstrumentation
@@ -80,7 +79,7 @@ public class RepeatedExecutionTest {
         assertEquals(List.of(2), ends, "the first execution is complete, the second one is not");
     }
 
-    /** Whether every execution initialises a class at its first use, not at its start. */
+    /** Whether every execution initialises a class at its first use, not at the start. */
     private static boolean initialisesAtFirstUse() {
         return "on".equals(System.getProperty("jmc.managedStatics"));
     }
