@@ -538,9 +538,9 @@ A check with `trust` and `sync_points_only` says that it is incomplete: it does 
 
 ### Array elements
 
-Under `trust`, every access to an array element is an event. `arrayElements = false` (agent option `arrayElements=false`)
-switches this off; a check of a program that uses an array then says that it is incomplete. See the
-[user guide](docs/User%20guide.md#array-elements).
+Under `trust`, every access to an array element in instrumented code is an event. `arrayElements = false` (agent option
+`arrayElements=false`) switches this off; a check of a program that uses an array then says that it is incomplete. See
+the [user guide](docs/User%20guide.md#array-elements).
 
 When using the agent directly (without the plugin):
 

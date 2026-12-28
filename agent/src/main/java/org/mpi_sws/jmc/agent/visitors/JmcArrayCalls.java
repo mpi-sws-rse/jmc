@@ -14,6 +14,7 @@ import java.util.Set;
 final class JmcArrayCalls {
 
     private static final String METHODS = "org/mpi_sws/jmc/runtime/JmcArrayMethods";
+    private static final String ARRAYS = "org/mpi_sws/jmc/runtime/JmcArrays";
     private static final String GET_CHARS = "(II[CI)V";
     private static final String TO_ARRAY = "([Ljava/lang/Object;)[Ljava/lang/Object;";
 
@@ -35,6 +36,8 @@ final class JmcArrayCalls {
                 OF_ARRAYS.add("sort([" + e + "II)V");
             }
         }
+        OF_ARRAYS.add("copyOf([" + object + "ILjava/lang/Class;)[" + object);
+        OF_ARRAYS.add("copyOfRange([" + object + "IILjava/lang/Class;)[" + object);
         OF_ARRAYS.add("sort([" + object + "Ljava/util/Comparator;)V");
         OF_ARRAYS.add("setAll([" + object + "Ljava/util/function/IntFunction;)V");
         OF_ARRAYS.add("setAll([ILjava/util/function/IntUnaryOperator;)V");
@@ -149,6 +152,75 @@ final class JmcArrayCalls {
                         ? owner.startsWith("java/")
                         // A method that no class file shows, such as those of a VarHandle, is unknown too.
                         : !hierarchy.isRewritten(owner, name, descriptor));
+    }
+
+    /**
+     * Emits, before a call of a method of Scala's library, a note for each argument that is an array when
+     * the program runs. The descriptor does not show it: Scala compiles the type {@code Array[T]} to
+     * {@code Object}.
+     *
+     * @param mv receives the instructions
+     * @param hierarchy knows which classes are of a library, or {@code null}
+     * @param freshLast whether only this call has the last argument
+     * @return whether anything was emitted
+     */
+    static boolean noteObjects(
+            MethodVisitor mv,
+            ClassHierarchy hierarchy,
+            String owner,
+            String name,
+            String descriptor,
+            boolean freshLast) {
+        if (!owner.startsWith("scala/")
+                || isHolder(owner, name)
+                || hierarchy != null && hierarchy.isRewritten(owner, name, descriptor)) {
+            return false;
+        }
+        String method = owner.replace('/', '.') + "." + name;
+        Type[] arguments = Type.getArgumentTypes(descriptor);
+        boolean noted = false;
+        int above = 0;
+        for (int i = arguments.length - 1; i >= 0; i--) {
+            if (arguments[i].getDescriptor().equals("Ljava/lang/Object;")
+                    && !(freshLast && above == 0)) {
+                if (above > 2) {
+                    // Too deep in the stack to look at it.
+                    mv.visitLdcInsn(method);
+                    mv.visitMethodInsn(
+                            Opcodes.INVOKESTATIC, ARRAYS, "notTrackedIn", "(Ljava/lang/String;)V", false);
+                    return true;
+                }
+                if (above == 0) {
+                    mv.visitInsn(Opcodes.DUP);
+                } else if (above == 1) {
+                    mv.visitInsn(Opcodes.DUP2);
+                    mv.visitInsn(Opcodes.POP);
+                } else {
+                    mv.visitInsn(Opcodes.DUP2_X1);
+                    mv.visitInsn(Opcodes.POP2);
+                    mv.visitInsn(Opcodes.DUP_X2);
+                }
+                mv.visitLdcInsn(method);
+                mv.visitMethodInsn(
+                        Opcodes.INVOKESTATIC,
+                        ARRAYS,
+                        "notTrackedIfArray",
+                        "(Ljava/lang/Object;Ljava/lang/String;)V",
+                        false);
+                noted = true;
+            }
+            above += arguments[i].getSize();
+        }
+        return noted;
+    }
+
+    /** Whether the method uses no element of an array: it holds it, compares it, or calls the program. */
+    private static boolean isHolder(String owner, String name) {
+        return owner.matches("scala/(Some|Option|Tuple\\d+)\\$?")
+                || owner.matches("scala/(Function\\d+|PartialFunction)")
+                || owner.matches("scala/runtime/(BoxesRunTime|\\w*Ref)")
+                || owner.startsWith("scala/Predef$ArrowAssoc")
+                || owner.equals("scala/Predef$") && name.equals("ArrowAssoc");
     }
 
     /** Whether Scala's library puts an array of a type that the compiler does not know into a collection. */

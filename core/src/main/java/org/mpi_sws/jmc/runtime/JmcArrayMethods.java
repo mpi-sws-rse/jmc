@@ -850,4 +850,15 @@ public final class JmcArrayMethods {
             JmcArrays.storeRef(array, i, value.apply(i));
         }
     }
+
+    /** Replaces the method of {@code Arrays}. */
+    public static Object[] copyOf(Object[] array, int length, Class<? extends Object[]> type) {
+        return Arrays.copyOf(read(array, 0, length), length, type);
+    }
+
+    /** Replaces the method of {@code Arrays}. */
+    public static Object[] copyOfRange(
+            Object[] array, int from, int to, Class<? extends Object[]> type) {
+        return Arrays.copyOfRange(read(array, from, to), from, to, type);
+    }
 }

@@ -10,6 +10,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import scala.jmctest.GenericArrays;
 
 /** Calls of methods of the JDK that use the elements of an array of the program. */
 class ArrayMethodPrograms {
@@ -96,6 +97,11 @@ class ArrayMethodPrograms {
             case "enum reference" -> Register.ONE.reference();
             case "enum alias" -> Register.ONE.alias();
             case "enum choice" -> Register.ONE.choice();
+            case "scala last" -> GenericArrays.first(words);
+            case "scala below one" -> GenericArrays.at(words, 0);
+            case "scala below a long" -> GenericArrays.at(words, 0L);
+            case "scala two" -> GenericArrays.any("a", words, "c");
+            case "enum scala" -> Register.ONE.scala();
             case "enum initializer" -> Kept.X.name();
             case "enum constructor" -> Copied.X.name();
             case "choice" -> Arrays.asList(bytes[0] == 1 ? words : new String[] {"c"});
@@ -147,6 +153,10 @@ class ArrayMethodPrograms {
 
     enum Register {
         ONE;
+
+        Object scala() {
+            return GenericArrays.at(new String[] {"a"}, 0);
+        }
 
         void copy() {
             System.arraycopy(new int[1], 0, cell, 0, 1);
@@ -261,6 +271,8 @@ class ArrayMethodPrograms {
         Register.named("ONE");
         Arrays.asList(Colour.values());
         Arrays.asList("a,b".split(","));
+        GenericArrays.any("a", "b", "c");
+        GenericArrays.first(new int[1]);
         new java.io.ByteArrayInputStream("a".getBytes());
         String.format("%s", Arrays.copyOf(new Object[] {"a"}, 1));
         new String(new byte[2]);
@@ -272,6 +284,12 @@ class ArrayMethodPrograms {
     /** What the calls return and leave in the arrays, by name. */
     static Map<String, String> results() {
         Map<String, String> r = new LinkedHashMap<>();
+        {
+            Object[] a = {"a", "b", "c"};
+            String[] b = Arrays.copyOf(a, 2, String[].class);
+            r.put("typed copyOf", Arrays.toString(b) + b.getClass());
+            r.put("typed range", Arrays.toString(Arrays.copyOfRange(a, 1, 4, String[].class)));
+        }
         {
             int[] a = {3, 1, 2};
             int[] b = a.clone();

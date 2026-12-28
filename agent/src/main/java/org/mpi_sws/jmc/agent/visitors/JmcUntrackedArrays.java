@@ -169,6 +169,18 @@ final class JmcUntrackedArrays {
                                 false));
                 method.instructions.insertBefore(instructions[i], note);
                 noted = true;
+            } else if (frames[i] != null && instructions[i] instanceof MethodInsnNode call) {
+                MethodNode note = new MethodNode();
+                if (JmcArrayCalls.noteObjects(
+                        note,
+                        hierarchy,
+                        call.owner,
+                        call.name,
+                        call.desc,
+                        isLastNew(frames[i], hierarchy))) {
+                    method.instructions.insertBefore(call, note.instructions);
+                    noted = true;
+                }
             }
         }
         return noted;
@@ -233,10 +245,14 @@ final class JmcUntrackedArrays {
         if (call.owner.startsWith("[") && call.name.equals("clone")) {
             return true;
         }
-        boolean fresh =
-                frame.getStackSize() > 0
-                        && isNew(frame.getStack(frame.getStackSize() - 1), hierarchy);
-        return JmcArrayCalls.isUnknown(hierarchy, call.owner, call.name, call.desc, false, fresh);
+        return JmcArrayCalls.isUnknown(
+                hierarchy, call.owner, call.name, call.desc, false, isLastNew(frame, hierarchy));
+    }
+
+    /** Whether the value on top of the stack, the last argument of a call, is a new array. */
+    private static boolean isLastNew(Frame<SourceValue> frame, ClassHierarchy hierarchy) {
+        return frame.getStackSize() > 0
+                && isNew(frame.getStack(frame.getStackSize() - 1), hierarchy);
     }
 
     private static boolean all(

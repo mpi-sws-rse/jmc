@@ -431,6 +431,8 @@ public class JmcReadWriteVisitor {
             }
             if (JmcArrayCalls.isUnknown(hierarchy, owner, name, descriptor, arrays, fresh)) {
                 noteUnknown(owner, name, JmcArrayCalls.keepsArray(owner, name));
+            } else {
+                JmcArrayCalls.noteObjects(mv, hierarchy, owner, name, descriptor, fresh);
             }
             fresh = JmcArrayCalls.makesArray(hierarchy, opcode, owner, name, descriptor);
             super.visitMethodInsn(opcode, owner, name, descriptor, isInterface);

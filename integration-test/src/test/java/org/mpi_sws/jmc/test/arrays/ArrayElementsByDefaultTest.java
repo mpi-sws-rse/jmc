@@ -142,6 +142,11 @@ class ArrayElementsByDefaultTest {
         "enum reference, org.mpi_sws.jmc.test.arrays.ArrayMethodPrograms$Register.reference",
         "enum alias, org.mpi_sws.jmc.test.arrays.ArrayMethodPrograms$Register.alias",
         "enum choice, org.mpi_sws.jmc.test.arrays.ArrayMethodPrograms$Register.choice",
+        "scala last, scala.jmctest.GenericArrays.first",
+        "scala below one, scala.jmctest.GenericArrays.at",
+        "scala below a long, scala.jmctest.GenericArrays.at",
+        "scala two, scala.jmctest.GenericArrays.any",
+        "enum scala, scala.jmctest.GenericArrays.at",
         "enum constructor, org.mpi_sws.jmc.test.arrays.ArrayMethodPrograms$Copied.<init>",
         "enum initializer, org.mpi_sws.jmc.test.arrays.ArrayMethodPrograms$Kept.<clinit>",
         "enum, org.mpi_sws.jmc.test.arrays.ArrayMethodPrograms$Register.increment"

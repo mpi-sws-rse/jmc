@@ -111,6 +111,18 @@ public final class JmcArrays {
     }
 
     /**
+     * Notes the call of a method of a library if an argument is an array.
+     *
+     * @param argument the argument
+     * @param method the class and the name of the method
+     */
+    public static void notTrackedIfArray(Object argument, String method) {
+        if (argument != null && argument.getClass().isArray()) {
+            notTrackedIn(method);
+        }
+    }
+
+    /**
      * The notes of calls before a check or in a static initializer. The library can still have the array in
      * every later check, also if the call does not come again.
      */
