@@ -76,7 +76,7 @@ public final class Nondet {
         Object answer = JmcRuntime.updateEventAndYield(event);
         MpThread.exitIfStale();
         if (!(answer instanceof PrimitiveValue pv)) {
-            throw new JmcUnsupportedEventException(
+            throw JmcRuntime.unanswered(
                     JmcRuntimeEvent.Type.ND_EVENT,
                     "the configured strategy (no PrimitiveValue came back; got " + answer + ")");
         }

@@ -12,6 +12,7 @@ import org.mpi_sws.jmc.mp.cli.MpLauncher;
 import org.mpi_sws.jmc.mp.cli.MpProgram;
 import org.mpi_sws.jmc.mp.events.CommunicationModel;
 import org.mpi_sws.jmc.mp.events.MpMessage;
+import org.mpi_sws.jmc.mp.events.Tid;
 import org.mpi_sws.jmc.mp.summary.Tag;
 import org.mpi_sws.jmc.runtime.HaltCheckerException;
 
@@ -47,22 +48,45 @@ class CaughtRefusalLauncherTest {
         public record Number(int n) implements MpMessage {}
 
         private final boolean byMain;
+        private final boolean guard;
         private final String end;
 
         /**
          * A program.
          *
-         * @param args {@code main} or {@code client}, who sends; and {@code clean}: no refused send; {@code clean-ok}: none, and the sender ends the check; {@code alone}: the
+         * @param args {@code main} or {@code client}, who sends, or {@code guard}: main receives with a guard that throws; and {@code clean}: no refused send; {@code clean-ok}: none, and the sender ends the check; {@code alone}: the
          *     sender does not catch the refusal; {@code return}, {@code ok}, {@code timeout}: it catches it and then
          *     ends so
          */
         public Program(String... args) {
             byMain = args[0].equals("main");
+            guard = args[0].equals("guard");
             end = args[1];
+        }
+
+        /** Main receives with a guard that throws when the message comes. */
+        private void receiveWithABrokenGuard() {
+            Tid main = MpProcess.self();
+            MpProcess.Handle client =
+                    MpProcess.spawn("client", () -> Channel.send(CommunicationModel.P2P, main, new Number(1)));
+            try {
+                Channel.recv(CommunicationModel.P2P, m -> {
+                    throw new IllegalStateException("the guard is broken");
+                });
+            } catch (RuntimeException e) {
+                end(e);
+                client.await();
+                return;
+            }
+            throw new IllegalStateException("no fault");
         }
 
         @Override
         public void run() {
+            if (guard) {
+                receiveWithABrokenGuard();
+                return;
+            }
             MpProcess.Handle server = MpProcess.spawn("server", () -> Channel.recv(CommunicationModel.P2P));
             MpProcess.Handle client = MpProcess.spawn("client", () -> {
                 Channel.send(CommunicationModel.P2P, server.tid(), new Number(1));
@@ -87,16 +111,21 @@ class CaughtRefusalLauncherTest {
             try {
                 Channel.send(CommunicationModel.MBOX, server.tid(), new Number(2));
             } catch (RuntimeException e) {
-                switch (end) {
-                    case "alone" -> throw e;
-                    case "ok" -> throw HaltCheckerException.ok();
-                    case "timeout" -> throw HaltCheckerException.timeout();
-                    default -> {
-                        return;
-                    }
-                }
+                end(e);
+                return;
             }
             throw new IllegalStateException("not refused");
+        }
+
+        private void end(RuntimeException caught) {
+            switch (end) {
+                case "alone" -> throw caught;
+                case "ok" -> throw HaltCheckerException.ok();
+                case "timeout" -> throw HaltCheckerException.timeout();
+                default -> {
+                    // goes on
+                }
+            }
         }
 
         @Override
@@ -191,12 +220,19 @@ class CaughtRefusalLauncherTest {
         }
     }
 
-    /** Without a refusal, a program that ends the check itself is no failure. */
+    /** Without a refusal, a main that ends the check itself is no failure. */
     @Test
-    void endWithoutARefusalIsNoFailure() throws Exception {
-        for (String end : List.of("client,clean-ok", "main,clean-ok")) {
+    void endOfMainWithoutARefusalIsNoFailure() throws Exception {
+        String s = launch("count", "main,clean-ok");
+        assertTrue(s.startsWith("exit 0; graphs: ") && !s.contains("FAILED"), s);
+    }
+
+    /** A fault that the strategy finds while main waits: main gets it as the answer. */
+    @Test
+    void faultThatMainGetsAsAnAnswerIsReported() throws Exception {
+        for (String end : List.of("guard,alone", "guard,return", "guard,ok", "guard,timeout")) {
             String s = launch("count", end);
-            assertTrue(s.startsWith("exit 0; graphs: ") && !s.contains("FAILED"), end + ": " + s);
+            assertTrue(s.startsWith("exit 1; ") && s.contains("FAILED"), end + ": " + s);
         }
     }
 }

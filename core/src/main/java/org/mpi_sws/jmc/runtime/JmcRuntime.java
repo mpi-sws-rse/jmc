@@ -10,6 +10,7 @@ import org.apache.logging.log4j.core.config.builder.api.ConfigurationBuilderFact
 import org.apache.logging.log4j.core.config.builder.impl.BuiltConfiguration;
 import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
 import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
+import org.mpi_sws.jmc.runtime.scheduling.MpFaultValue;
 import org.mpi_sws.jmc.runtime.scheduling.Scheduler;
 import org.mpi_sws.jmc.strategies.JmcReplayUnsupported;
 import org.mpi_sws.jmc.strategies.ReplayableSchedulingStrategy;
@@ -312,8 +313,8 @@ public class JmcRuntime {
      * main, or a direct call of a run method, did not catch, an operation that the strategy refused, or
      * an error of the strategy while it handled an event of the task, main included.
      *
-     * @param taskId the task whose body threw
-     * @param error what it threw; for a refused operation the {@link
+     * @param taskId the task whose body threw or whose event failed
+     * @param error what was thrown; for a refused operation the {@link
      *     JmcUnsupportedEventException} itself, not the halt that carried it
      * @param text the text of {@code error} ({@link #textOf})
      */
@@ -624,6 +625,20 @@ public class JmcRuntime {
     }
 
     /**
+     * Records that the strategy gave the current task no answer to its question. The program can catch the
+     * exception.
+     *
+     * @param type the type of the event that asked
+     * @param by who did not answer
+     * @return the exception for the caller to throw
+     */
+    public static JmcUnsupportedEventException unanswered(JmcRuntimeEvent.Type type, String by) {
+        JmcUnsupportedEventException e = new JmcUnsupportedEventException(type, by);
+        taskFailed(currentTask(), e);
+        return e;
+    }
+
+    /**
      * The failure of a task recorded in the current iteration. The first call for an iteration
      * closes its record: a failure that a task meets later in that iteration is not recorded,
      * and every call for the iteration returns the same answer.
@@ -850,7 +865,12 @@ public class JmcRuntime {
      */
     public static <T> T wait(Long taskId) {
         try {
-            return taskManager.wait(taskId);
+            T answer = taskManager.wait(taskId);
+            if (answer instanceof MpFaultValue fault) {
+                // The task throws it as a halt, which the program can catch, as in updateEvent.
+                taskFailed(taskId, HaltExecutionException.error(fault.message()));
+            }
+            return answer;
         } catch (HaltTaskException e) {
             noteStop();
             noteCutShort(e);
