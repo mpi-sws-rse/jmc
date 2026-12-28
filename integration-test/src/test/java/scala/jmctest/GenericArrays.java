@@ -6,9 +6,11 @@ import java.lang.reflect.Array;
  * Stands for Scala's library, by its package: it gets arrays as {@code Object}, and the agent does not
  * instrument it.
  */
-public final class GenericArrays {
+public class GenericArrays {
 
-    private GenericArrays() {}
+    public final Object second(Object array) {
+        return Array.get(array, 1);
+    }
 
     public static Object first(Object array) {
         return array.getClass().isArray() ? Array.get(array, 0) : array;

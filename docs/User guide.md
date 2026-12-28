@@ -109,9 +109,10 @@ such as `array elements not tracked in java.nio.ByteBuffer.wrap`: executions can
 `JmcModelCheckerReport.getIncomplete()` returns the reason; a JUnit test still passes. The reasons are:
 
 - The events are switched off, or `instrumentationLevel` is `sync_points_only`.
-- A library got an array of the program (as an array; for `Object` see below): what it does with the elements is not seen. An array made for the call alone, as
-  for `String.format("%s", x)`, does not count. If the call came in a static initializer or before the check, all later
-  checks of the JVM say so. Copy the elements in a loop instead, or let the agent instrument the library.
+- A library got an array of the program (as an array; for `Object` see below): what it does with the elements is not
+  seen. An array made for the call alone, as for `String.format("%s", x)`, does not count. If the call came in a static
+  initializer or before the check, all later checks of the JVM say so. Copy the elements in a loop instead, or let the
+  agent instrument the library.
 - An enum or a class with a finalizer uses an array: the agent does not change such classes.
 - A method is too large for the added code.
 
@@ -122,7 +123,7 @@ say in which order they use the elements. A check explores one order: from the f
 each element before it reads the next, and `sort` reads all before it writes. What another order would show is not found.
 
 Not noticed, so the check says "completed": an array that a library returns and still uses, such as `ByteBuffer.array()`,
-and an array that is passed as `Object`, except to the methods that are known to use it, such as `Array.get`, and to
+an array that a library gets inside another object, and an array that is passed as `Object`, except to the methods that are known to use it, such as `Array.get`, and to
 Scala's library, which gets generic arrays in this way. (`Option`, tuples and functions only pass it on and do not count.)
 
 `random`, `pct` and `fair-pct` have no events for array elements and do not say so: they do not switch threads there.

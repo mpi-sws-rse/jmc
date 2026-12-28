@@ -171,12 +171,19 @@ final class JmcArrayCalls {
             String name,
             String descriptor,
             boolean freshLast) {
-        if (!owner.startsWith("scala/")
-                || isHolder(owner, name)
+        if (!descriptor.contains("Ljava/lang/Object;")) {
+            return false;
+        }
+        // A class of the program can inherit the method.
+        String found = hierarchy == null ? null : hierarchy.declaring(owner, name, descriptor);
+        String declaring = found == null ? owner : found;
+        if (!declaring.startsWith("scala/")
+                || isHolder(declaring, name)
                 || hierarchy != null && hierarchy.isRewritten(owner, name, descriptor)) {
             return false;
         }
-        String method = owner.replace('/', '.') + "." + name;
+        String method =
+                declaring.replace('/', '.') + (name.equals("<init>") ? "" : "." + name);
         Type[] arguments = Type.getArgumentTypes(descriptor);
         boolean noted = false;
         int above = 0;
@@ -282,7 +289,7 @@ final class JmcArrayCalls {
                     name.equals("writeObject") || name.equals("writeUnshared");
             case "scala/runtime/ScalaRunTime$" ->
                     name.startsWith("array_") && !name.equals("array_length");
-            case "scala/Array$" -> name.equals("copy") || name.equals("slowcopy");
+            case "scala/Array$" -> name.equals("copy") || name.equals("slowcopy") || name.equals("concat");
             default -> false;
         };
     }

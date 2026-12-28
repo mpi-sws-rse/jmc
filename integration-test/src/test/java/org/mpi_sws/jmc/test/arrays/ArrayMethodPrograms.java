@@ -101,6 +101,7 @@ class ArrayMethodPrograms {
             case "scala below one" -> GenericArrays.at(words, 0);
             case "scala below a long" -> GenericArrays.at(words, 0L);
             case "scala two" -> GenericArrays.any("a", words, "c");
+            case "scala inherited" -> new OwnArrays().second(words);
             case "enum scala" -> Register.ONE.scala();
             case "enum initializer" -> Kept.X.name();
             case "enum constructor" -> Copied.X.name();
@@ -122,6 +123,8 @@ class ArrayMethodPrograms {
         Integer seen = View.CELL[0];
         join(other);
     }
+
+    static class OwnArrays extends GenericArrays {}
 
     interface Copy {
         void copy(Object from, int i, Object to, int j, int n);

@@ -5,10 +5,12 @@ import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.Handle;
 import org.objectweb.asm.Opcodes;
+import org.objectweb.asm.Type;
 import org.objectweb.asm.tree.AbstractInsnNode;
 import org.objectweb.asm.tree.ClassNode;
 import org.objectweb.asm.tree.FieldInsnNode;
 import org.objectweb.asm.tree.InsnList;
+import org.objectweb.asm.tree.InsnNode;
 import org.objectweb.asm.tree.InvokeDynamicInsnNode;
 import org.objectweb.asm.tree.LdcInsnNode;
 import org.objectweb.asm.tree.MethodInsnNode;
@@ -44,6 +46,9 @@ final class JmcUntrackedArrays {
      * can have the array.
      */
     private static final class Origins extends SourceInterpreter {
+        /** The origin of every parameter; without one it would be lost where branches meet. */
+        private static final AbstractInsnNode CALLER = new InsnNode(Opcodes.NOP);
+
         private final ClassHierarchy hierarchy;
         /** What each instruction stores in a local variable; the last analysis of it knows all origins. */
         private final Map<AbstractInsnNode, SourceValue> stored = new HashMap<>();
@@ -51,6 +56,11 @@ final class JmcUntrackedArrays {
         Origins(ClassHierarchy hierarchy) {
             super(Opcodes.ASM9);
             this.hierarchy = hierarchy;
+        }
+
+        @Override
+        public SourceValue newParameterValue(boolean isInstanceMethod, int local, Type type) {
+            return new SourceValue(type.getSize(), CALLER);
         }
 
         @Override

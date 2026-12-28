@@ -146,6 +146,7 @@ class ArrayElementsByDefaultTest {
         "scala below one, scala.jmctest.GenericArrays.at",
         "scala below a long, scala.jmctest.GenericArrays.at",
         "scala two, scala.jmctest.GenericArrays.any",
+        "scala inherited, scala.jmctest.GenericArrays.second",
         "enum scala, scala.jmctest.GenericArrays.at",
         "enum constructor, org.mpi_sws.jmc.test.arrays.ArrayMethodPrograms$Copied.<init>",
         "enum initializer, org.mpi_sws.jmc.test.arrays.ArrayMethodPrograms$Kept.<clinit>",

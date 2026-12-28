@@ -2,6 +2,7 @@ package org.mpi_sws.jmc.agent.visitors;
 
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -128,6 +129,25 @@ class UntrackedArraysTest {
         }
     }
 
+    enum ParameterOrValues {
+        ONE;
+
+        ParameterOrValues first(ParameterOrValues[] p) {
+            if (p == null) {
+                p = ParameterOrValues.values();
+            }
+            return p[0];
+        }
+    }
+
+    enum ParameterOrNew {
+        ONE;
+
+        Object keep(Object[] p, boolean c) {
+            return Arrays.asList(c ? p : new Object[1]);
+        }
+    }
+
     enum ReadsAnotherInALoop {
         ONE;
 
@@ -154,14 +174,29 @@ class UntrackedArraysTest {
         }
     }
 
+    private static ClassHierarchy hierarchy(byte[] file) {
+        return new ClassHierarchy(
+                new ClassReader(file),
+                UntrackedArraysTest.class.getClassLoader(),
+                name -> false,
+                name -> null);
+    }
+
     private static byte[] note(byte[] file) {
-        ClassHierarchy hierarchy =
-                new ClassHierarchy(
-                        new ClassReader(file),
-                        UntrackedArraysTest.class.getClassLoader(),
-                        name -> false,
-                        name -> null);
-        return JmcUntrackedArrays.note(file, InstrumentationLevel.FULL, hierarchy);
+        return JmcUntrackedArrays.note(file, InstrumentationLevel.FULL, hierarchy(file));
+    }
+
+    /** The arrays are the elements of the sequence, so no parameter shows them. */
+    @Test
+    void scalaConcatenatesArrays() throws IOException {
+        assertTrue(
+                JmcArrayCalls.isUnknown(
+                        hierarchy(classFile(Harmless.class)),
+                        "scala/Array$",
+                        "concat",
+                        "(Lscala/collection/immutable/Seq;Lscala/reflect/ClassTag;)Ljava/lang/Object;",
+                        true,
+                        false));
     }
 
     @Test
@@ -182,6 +217,8 @@ class UntrackedArraysTest {
                         UsesLevels.class,
                         Cache.class,
                         SharedOrNew.class,
+                        ParameterOrValues.class,
+                        ParameterOrNew.class,
                         ReadsAnotherInALoop.class,
                         ReadsAnother.class)) {
             byte[] file = classFile(type);
