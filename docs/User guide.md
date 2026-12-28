@@ -110,14 +110,13 @@ libraries that are not instrumented have threads of their own, and these can run
   `Arrays.parallelPrefix`, `Arrays.parallelSort` of an array of objects, and the classes of `java.util.concurrent` that
   JMC does not replace.
 - Otherwise the check ends with "not supported: code of the program on a thread that JMC does not control" when such a
-  thread reaches an event or a scheduling point, and names the thread. If the program waits in a loop or inside a library
-  for what that thread should have done, the check can hang instead.
+  thread reaches an event or a scheduling point, and names the thread. The thread itself goes on as plain Java, so that
+  the program does not wait for ever for what it does; the check ends after the running execution. Code that still runs
+  there after 10 seconds gets an exception, and a program that needs its result can then hang.
 - A parallel stream that a library starts, or that the program starts by reflection, is refused when a function of the
   program reaches an event in it, also if the calling thread does all the work itself. The same holds for all work that is
   divided by `java.util.concurrent.ForkJoinTask`. A stream that is too small to be divided can be refused too, if
-  something else in the JVM has used the common pool before. The refusal is an exception in a function of the program,
-  and some methods of Java do not return after one: `Arrays.parallelSort` of a library, with a comparator of the
-  program, can wait for ever, without JMC too. The log names the refusal when it happens.
+  something else in the JVM has used the common pool before.
 - **Not always seen:** a library that gives work to threads of its own only sometimes. If the calling thread happens to do
   all the work, the check can say "completed" although it has not explored the other orders.
 - **Not seen:** a thread that gets there only after the last execution has ended, and one that does nothing that is an

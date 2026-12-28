@@ -117,16 +117,20 @@ public class JmcRuntime {
      * first check, after a check, or between two executions. Such code runs as plain Java. What needs
      * a scheduler is refused by {@link #refuseOutside}.
      *
-     * @return {@code false} in an execution
+     * <p>Code that JMC refuses in a check, but that has to come to its end, runs in the same way: on a
+     * thread that JMC does not control, and in the work that a task takes over from such threads.
+     *
+     * @return {@code false} for a task in an execution
      * @throws LeftoverThreadExit if the calling thread is left over from an execution
      */
     public static boolean isOutside() {
+        if (JmcRefusal.isUnknownThread()) {
+            return true;
+        }
         if (running) {
-            return false;
+            return JmcRefusal.helpsAfterARefusal();
         }
         Generation.exitIfLeftover();
-        // Between two executions the check is running, also for a thread that it does not control.
-        JmcRefusal.refuseUnknownThread();
         return true;
     }
 
@@ -853,7 +857,6 @@ public class JmcRuntime {
      *     as a strategy-provided random value or a symbolic result); may be {@code null}
      */
     public static <T> T yield() {
-        JmcRefusal.refuseUnknownThread();
         if (isOutside()) {
             return null;
         }
@@ -1025,11 +1028,9 @@ public class JmcRuntime {
      * thread that is left over from an earlier execution, as an event does.
      */
     public static void countStep() {
-        JmcRefusal.refuseUnknownThread();
-        if (isOutside()) {
+        if (isOutside() || JmcRefusal.refuseDividedWork(false)) {
             return;
         }
-        JmcRefusal.refuseDividedWork();
         boolean passed;
         Generation.beginDelivery();
         try {
@@ -1050,8 +1051,6 @@ public class JmcRuntime {
      */
     public static Long currentTask() {
         Generation.exitIfLeftover();
-        // Before the next question: a check is running between two of its executions, too.
-        JmcRefusal.refuseUnknownThread();
         if (isOutside()) {
             return NO_TASK;
         }
@@ -1083,7 +1082,9 @@ public class JmcRuntime {
             return;
         }
         RegionProfiler.runtimeEntry();
-        JmcRefusal.refuseDividedWork();
+        if (JmcRefusal.refuseDividedWork(PLAIN_OUTSIDE.contains(event.getType()))) {
+            return;
+        }
         Generation.beginDelivery();
         try {
             StaticInit.beforeEvent();

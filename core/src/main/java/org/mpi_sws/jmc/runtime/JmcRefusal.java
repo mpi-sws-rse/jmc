@@ -6,6 +6,7 @@ import org.mpi_sws.jmc.checker.JmcModelChecker;
 import org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException;
 
 import java.lang.invoke.MethodType;
+import java.util.Iterator;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.ForkJoinPool;
@@ -66,6 +67,8 @@ public final class JmcRefusal {
         final AtomicReference<Refusal> refused = new AtomicReference<>();
         /** The thread of the check; it runs the main task of the program. */
         final Thread checker = Thread.currentThread();
+        /** Since when code that JMC does not control goes on as plain Java, or null. */
+        final AtomicReference<Long> plainSince = new AtomicReference<>();
     }
 
     /** The running check, or null. */
@@ -141,41 +144,56 @@ public final class JmcRefusal {
      * a library that calls a function of the program. The runtime would take it for the task whose turn
      * it is, and the check would miss executions or report failures that do not exist.
      *
+     * <p>The refusal is recorded and logged, but not thrown: the thread goes on as plain Java, as outside a
+     * check, so that the program gets what it waits for and the check can end. An exception would leave it
+     * waiting for ever in some cases: the JDK's {@code Arrays.parallelSort} does not return if the
+     * comparator throws on a thread of the pool. A thread that still runs code of the program after
+     * {@link #MOST_PLAIN_NANOS} gets the exception.
+     *
      * <p>Always recorded, also while the scheduler stops the tasks: the thread is none of them.
      *
      * <p>Limits. The check ends with the refusal only if the thread comes here before the last iteration
-     * has ended. It does not end if the program then waits for ever for what the thread should have done,
-     * in a loop or inside a library. If a library shares work between the calling thread and its own, and
+     * has ended. It does not end if the thread waits for ever without an event, or the program for a thread
+     * that got the exception. If a library shares work between the calling thread and its own, and
      * the calling thread does all of it, nothing is refused here; for parallel streams see {@link
-     * #refuseDividedWork}. A thread that an
-     * earlier check has left behind is refused in this one.
+     * #refuseDividedWork}. A thread that an earlier check has left behind is refused in this one.
      *
-     * @throws JmcUnsupportedFeatureException if a check is running and the calling thread runs no task
+     * @return {@code true} if a check is running and the calling thread runs no task
+     * @throws JmcUnsupportedFeatureException if such a thread goes on for too long
      */
-    static void refuseUnknownThread() {
+    static boolean isUnknownThread() {
         Run current = run;
         Thread caller = Thread.currentThread();
-        if (current != null && caller != current.checker && !Generation.isKnownThread()) {
-            String message =
-                    "not supported: code of the program on a thread that JMC does not control ("
-                            + caller.getClass().getName()
-                            + " \""
-                            + caller.getName()
-                            + "\")";
-            if (current.refused.compareAndSet(null, new Refusal(message, null, null))) {
-                sayNow(message);
-            }
+        if (current == null || caller == current.checker || Generation.isKnownThread()) {
+            return false;
+        }
+        String message =
+                "not supported: code of the program on a thread that JMC does not control ("
+                        + caller.getClass().getName()
+                        + " \""
+                        + caller.getName()
+                        + "\")";
+        if (current.refused.compareAndSet(null, new Refusal(message, null, null))) {
+            sayNow(message);
+        }
+        goOnPlainly(current, message);
+        return true;
+    }
+
+    /** How long code that JMC does not control may go on as plain Java after a refusal: 10 s. */
+    private static final long MOST_PLAIN_NANOS = 10_000_000_000L;
+
+    private static void goOnPlainly(Run current, String message) {
+        long now = System.nanoTime();
+        Long since = current.plainSince.compareAndExchange(null, now);
+        if (since != null && now - since > MOST_PLAIN_NANOS) {
             throw new JmcUnsupportedFeatureException(message);
         }
     }
 
-    /**
-     * Logs a refusal when it happens. The exception can leave the program waiting for ever, and then the
-     * check does not end with it: the JDK's {@code Arrays.parallelSort}, for example, does not return if
-     * the comparator throws on a thread of the pool.
-     */
+    /** Logs a refusal when it happens: the program can still wait for ever, and then the check does not end. */
     private static void sayNow(String message) {
-        LOGGER.error("{}. If the check does not end, the program waits for the thread that got this refusal.", message);
+        LOGGER.error("{}. The check ends with this refusal once the running execution has ended.", message);
     }
 
     private static final StackWalker STACK = StackWalker.getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE);
@@ -194,7 +212,7 @@ public final class JmcRefusal {
     /**
      * Refuses an event of a task that runs a part of a parallel stream, or of other work divided by {@link
      * ForkJoinTask}, itself. The thread that starts a parallel stream takes part in the work, and it can
-     * happen to do all of it, so that {@link #refuseUnknownThread} never sees a thread of the pool. The
+     * happen to do all of it, so that {@link #isUnknownThread} never sees a thread of the pool. The
      * order of the parts then looks fixed, and the check would miss the other ones.
      *
      * <p>The stack of the calling thread is read only if the common pool has threads, or never has any, or
@@ -204,33 +222,78 @@ public final class JmcRefusal {
      * that is too small to be divided stays with the caller in Java too; it is refused only if the pool has
      * threads from other work.
      *
+     * <p>The task gets an exception where it runs the first part itself, because it comes back to the caller
+     * from there. Later it helps with other parts while it waits, and an exception can get lost there, as
+     * for an {@linkplain #isUnknownThread unknown thread}; so it then goes on as plain Java.
+     *
+     * @param plain whether the task can go on without the event
+     * @return {@code true} if the task goes on without the event
      * @throws JmcUnsupportedFeatureException if a check is running and the calling task does such work
      */
-    static void refuseDividedWork() {
+    static boolean refuseDividedWork(boolean plain) {
         Run current = run;
-        if (current == null
-                || !CommonPool.MAY_HAVE_NO_THREADS
-                        && ForkJoinPool.commonPool().getPoolSize() == 0
-                        && !(Thread.currentThread() instanceof ForkJoinWorkerThread)) {
-            return;
+        Part part = current == null ? Part.NONE : part();
+        if (part == Part.NONE) {
+            return false;
+        }
+        Generation.exitIfLeftover();
+        if (!JmcRuntime.isToldToStop()
+                && current.refused.compareAndSet(null, new Refusal(DIVIDED, null, null))) {
+            sayNow(DIVIDED);
+        }
+        if (part == Part.HELPS && plain) {
+            goOnPlainly(current, DIVIDED);
+            return true;
+        }
+        throw new JmcUnsupportedFeatureException(DIVIDED);
+    }
+
+    /**
+     * Whether the calling task helps with divided work after a refusal, and goes on as plain Java. Before a
+     * refusal the stack is not read here.
+     */
+    static boolean helpsAfterARefusal() {
+        Run current = run;
+        if (current == null || current.refused.get() == null || part() != Part.HELPS) {
+            return false;
+        }
+        goOnPlainly(current, DIVIDED);
+        return true;
+    }
+
+    private static final String DIVIDED =
+            "not supported: code of the program in a parallel stream or another ForkJoinTask";
+
+    /** What a task does in divided work. */
+    private enum Part {
+        NONE,
+        /** It runs the part that it has begun with. */
+        BEGINS,
+        /** It waits for the other parts and runs some of them. */
+        HELPS
+    }
+
+    private static Part part() {
+        if (!CommonPool.MAY_HAVE_NO_THREADS
+                && ForkJoinPool.commonPool().getPoolSize() == 0
+                && !(Thread.currentThread() instanceof ForkJoinWorkerThread)) {
+            return Part.NONE;
         }
         // Below the checker, the stack is that of the caller of the check, such as a test in parallel mode.
-        boolean divided =
-                STACK.walk(
-                        frames ->
-                                frames.map(StackWalker.StackFrame::getDeclaringClass)
-                                        .takeWhile(type -> type != JmcModelChecker.class)
-                                        .anyMatch(type -> type == ForkJoinTask.class));
-        if (divided) {
-            String what = "code of the program in a parallel stream or another ForkJoinTask";
-            Generation.exitIfLeftover();
-            String message = "not supported: " + what;
-            if (!JmcRuntime.isToldToStop()
-                    && current.refused.compareAndSet(null, new Refusal(message, null, null))) {
-                sayNow(message);
-            }
-            throw new JmcUnsupportedFeatureException(message);
-        }
+        return STACK.walk(
+                frames -> {
+                    boolean divided = false;
+                    boolean byPool = false;
+                    for (Iterator<StackWalker.StackFrame> all = frames.iterator(); all.hasNext(); ) {
+                        Class<?> type = all.next().getDeclaringClass();
+                        if (type == JmcModelChecker.class) {
+                            break;
+                        }
+                        divided |= type == ForkJoinTask.class;
+                        byPool |= type == ForkJoinPool.class || type.getEnclosingClass() == ForkJoinPool.class;
+                    }
+                    return !divided ? Part.NONE : byPool ? Part.HELPS : Part.BEGINS;
+                });
     }
 
     /**

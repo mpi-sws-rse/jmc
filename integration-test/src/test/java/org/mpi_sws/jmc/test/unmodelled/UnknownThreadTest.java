@@ -16,12 +16,15 @@ import org.mpi_sws.jmc.checker.JmcModelChecker;
 import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 import org.mpi_sws.jmc.annotations.JmcIgnoreInstrumentation;
 
+import java.util.Arrays;
+import java.util.Comparator;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.IntConsumer;
 import java.util.stream.IntStream;
 
@@ -56,6 +59,27 @@ public class UnknownThreadTest {
         /** Waits here: in instrumented code the wait would be refused as soon as the check runs. */
         static void runInATask(Callable<Void> work) {
             ForkJoinPool.commonPool().submit(work).join();
+        }
+
+        /** Large enough for the JDK to divide it. It does not return if the comparator throws on a pool thread. */
+        static void sort(Comparator<Integer> order) {
+            Integer[] numbers = new Integer[16384];
+            for (int i = 0; i < numbers.length; i++) {
+                numbers[i] = i * 7919 % numbers.length;
+            }
+            Arrays.parallelSort(numbers, order);
+        }
+
+        /** The caller waits for ever if the function throws. */
+        static void runAndWait(Runnable function) {
+            CountDownLatch done = new CountDownLatch(1);
+            ForkJoinPool.commonPool()
+                    .execute(
+                            () -> {
+                                function.run();
+                                done.countDown();
+                            });
+            awaitQuietly(done);
         }
 
         static boolean emptyThePool() {
@@ -121,6 +145,30 @@ public class UnknownThreadTest {
             ExecutorService pool = Executors.newFixedThreadPool(1);
             Library.run(() -> pool.isTerminated());
             pool.shutdown();
+        }
+
+        void sortByALibrary() {
+            DividingLibrary.sort(
+                    (a, b) -> {
+                        value = a;
+                        return a.compareTo(b);
+                    });
+        }
+
+        void lockInASortByALibrary() {
+            Object monitor = new Object();
+            AtomicInteger calls = new AtomicInteger();
+            DividingLibrary.sort(
+                    (a, b) -> {
+                        synchronized (monitor) {
+                            value = calls.incrementAndGet();
+                        }
+                        return a.compareTo(b);
+                    });
+        }
+
+        void waitForALibraryThread() {
+            DividingLibrary.runAndWait(() -> value = 1);
         }
 
         void noEventOnALibraryThread() {
@@ -213,5 +261,28 @@ public class UnknownThreadTest {
                     check("trust", () -> new Program().value = 1);
                     return null;
                 });
+    }
+
+    private static void assertRefusedInTheEnd(String strategy, Runnable program) {
+        JmcCheckerException e =
+                assertThrows(JmcCheckerException.class, () -> check(strategy, program));
+        assertTrue(e.getMessage().startsWith("not supported: code of the program "), e.getMessage());
+    }
+
+    /** An exception on a thread of the pool would leave main waiting for ever. */
+    @RepeatedTest(20)
+    @Timeout(60)
+    void aSortThatALibraryDividesEnds() {
+        for (String strategy : new String[] {"random", "pct", "trust"}) {
+            assertRefusedInTheEnd(strategy, () -> new Program().sortByALibrary());
+            assertRefusedInTheEnd(strategy, () -> new Program().lockInASortByALibrary());
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "trust"})
+    @Timeout(60)
+    void aWaitForALibraryThreadEnds(String strategy) {
+        assertRefusedInTheEnd(strategy, () -> new Program().waitForALibraryThread());
     }
 }

@@ -8,7 +8,6 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
-import org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException;
 import org.mpi_sws.jmc.runtime.LeftoverSupport.RecStrategy;
 
 import java.util.concurrent.atomic.AtomicReference;
@@ -56,9 +55,7 @@ class UnknownThreadRefusalTest {
 
     private static void assertRefused(Runnable call) throws Exception {
         JmcRefusal.begin();
-        Throwable thrown = onAStranger(call);
-        assertEquals(JmcUnsupportedFeatureException.class, thrown == null ? null : thrown.getClass());
-        assertEquals(MESSAGE, thrown.getMessage());
+        assertNull(onAStranger(call), "the thread goes on, and the program with it");
         assertEquals(MESSAGE, JmcRefusal.refused());
         JmcRefusal.end();
     }
