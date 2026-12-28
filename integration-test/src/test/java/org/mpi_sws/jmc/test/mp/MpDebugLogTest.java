@@ -52,7 +52,7 @@ public class MpDebugLogTest {
         ((LoggerContext) LogManager.getContext(false)).reconfigure();
     }
 
-    /** The second message cannot be received first; must makes that alternative and drops it. */
+    /** Two messages of one sender, received in order. */
     private static void twoMessagesInOrder() {
         MpProcess.Handle receiver =
                 MpProcess.spawn(
