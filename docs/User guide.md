@@ -73,6 +73,59 @@ does not hold (`JmcAssume`) is no failure: it halts its thread or task, and whoe
 the other threads do still counts. The processes of the message-passing API have
 [their own rules](must-api.md#failures-finally-assertions).
 
+## Thread names
+
+The main thread is called `main` in a check. A thread that the program does not name, and a thread of a pool, gets a
+name of the JDK's form, `Thread-N` or `pool-N-thread-M`. A strategy that repeats an execution finds the same names,
+except `M` in a pool with several threads. The numbers can differ from the JDK's: main's first unnamed thread is
+`Thread-2`, and the first one that this thread creates is `Thread-2001`. JMC does not call the `ThreadFactory` of a pool,
+so the names it gives are not seen.
+
+`getName()` and `setName()` are no events: a strategy does not explore the two orders of a `setName()` and another use
+of the same name. The report of a check names two limits (`getLimits()`, and a warning in the log):
+
+- the program has read a name that was generated;
+- one task has set a name that another task uses. This is not reported if the task that has created the thread names it
+  and then starts it, and other tasks only read the name after the start.
+
+## Collections
+
+JMC replaces three collections of `java.util.concurrent`, so that the strategy sees their accesses:
+
+| Class | Modelled as | Refused |
+|---|---|---|
+| `CopyOnWriteArrayList` | one read event for a call that reads; a critical section for a call that modifies | `subList`, `reversed` |
+| `ConcurrentSkipListMap` | the same for each entry; an iterator or a bulk call reads once for each step | submaps, descending views, `clone` |
+| `ConcurrentHashMap`, `newKeySet` | as above; `compute`, `computeIfAbsent`, `computeIfPresent` and `merge` run their function in the critical section | bulk calls with a parallelism threshold, a modification of the map by such a function |
+
+All three refuse parallel streams (`parallelStream()`, `stream().parallel()`), `trySplit()` of a spliterator and
+serialization; the strategy `jmt` does not support the two maps. A refused call ends the check with "not supported" and
+the name of the call. Other classes of `java.util.concurrent` with shared state, such as `ConcurrentLinkedQueue`, are
+refused where they are created. A collection of these classes that a library has made is refused where the program uses
+it through a type of `java.util.concurrent`.
+
+The report names the limits of the calls that the program has used. For both maps `size()` is exact, while the JDK's can
+miss unfinished modifications, and an iterator takes a value and finds the next entry in one step. For
+`ConcurrentHashMap`:
+
+- the entries come in the order in which their keys were first added, not in the order of the hash codes;
+- while a function runs, every other modification of the map waits; in the JDK only some with a key in the same bin do,
+  so a deadlock that JMC finds there may not exist in the JDK;
+- a stream that is made before the map has had an entry sees later entries, and `estimateSize()` of a spliterator is
+  `Long.MAX_VALUE`.
+
+## Calls that JMC does not see
+
+The agent rewrites the calls in the classes that it instruments. It does not see, and does not refuse:
+
+- calls by reflection or method handles;
+- calls in enums, in classes with a `finalize()` method, in classes marked `@JmcIgnoreInstrumentation` and in
+  libraries outside the instrumented packages;
+- calls through an interface that does not belong to `java.util.concurrent`: `getName()` of a thread through an
+  interface of the program gives the name without a note in the report, and a `ConcurrentHashMap` that a library has made
+  and that the program holds as a `java.util.Map` runs the JDK's code;
+- parallel streams of other collections: their functions run on threads that JMC does not control.
+
 ## Visualizing the execution graphs
 
 With the `trust` strategy and `debug = true`, JMC records the execution graphs in the report directory
