@@ -84,9 +84,25 @@ public final class JmcRefusal {
         run = new Run();
     }
 
-    /** Called by the checker when a check or a replay has ended. */
+    /**
+     * Called by the checker when a check or a replay has ended. Waits for refused work in the common pool
+     * that goes on as plain Java, for at most 1 s: the next check would refuse it again.
+     */
     public static void end() {
+        Run last = run;
         run = null;
+        if (last == null || last.plainSince.get() == null || Thread.currentThread() instanceof ForkJoinWorkerThread) {
+            return;
+        }
+        // Not awaitQuiescence, which runs tasks of the pool on this thread.
+        for (int i = 0; i < 1000 && !ForkJoinPool.commonPool().isQuiescent(); i++) {
+            try {
+                Thread.sleep(1);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
     }
 
     /**

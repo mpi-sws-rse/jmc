@@ -285,4 +285,14 @@ public class UnknownThreadTest {
     void aWaitForALibraryThreadEnds(String strategy) {
         assertRefusedInTheEnd(strategy, () -> new Program().waitForALibraryThread());
     }
+
+    /** The parts of the sort that still run when main has got the refusal are no part of the next check. */
+    @RepeatedTest(20)
+    @Timeout(60)
+    void theNextCheckIsNotRefused() throws JmcCheckerException {
+        for (String strategy : new String[] {"random", "pct", "trust"}) {
+            assertRefusedInTheEnd(strategy, () -> new Program().sortByALibrary());
+            check(strategy, () -> new Program().value = 1);
+        }
+    }
 }
