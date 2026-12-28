@@ -706,10 +706,11 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
      * @param iteration the number of the iteration; 0 starts the clock of the time limit
      * @param report the checker's report
      * @throws HaltCheckerException always {@link HaltCheckerException#ok()}, when the search is over, the
-     *     time limit has passed or the heap is nearly full (a search only, not a replay). {@link #status()} says how the search ended,
-     *     not which budget stopped it: it is {@code BOUNDED} after the time limit, a full heap and another
-     *     budget alike ({@link #stoppedByHeap()} tells the heap apart), and {@code DRIFT} if the budget
-     *     of eager steps ran out while the recorded path was repeated
+     *     time limit has passed or the heap is nearly full (a search only, not a replay). {@link
+     *     #status()} says how the search ended, not which budget stopped it: it is {@code BOUNDED} after
+     *     the time limit, a full heap and another budget alike ({@link #stoppedByHeap()} tells the heap
+     *     apart), and {@code DRIFT} if the budget of eager steps ran out while the recorded path was
+     *     repeated
      */
     @Override
     public void initIteration(int iteration, JmcModelCheckerReport report) throws HaltCheckerException {
@@ -2412,8 +2413,9 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
      * How the search stands: {@code COMPLETE} when every reachable state was visited (for a replay: when the
      * path ended in a terminal configuration), {@code BOUNDED} when a budget left some state out or the time
      * limit or a nearly full heap stopped the search, {@code ERROR} when an execution failed (see {@link
-     * #errorMessage()} and {@link #counterexample()}), {@code DRIFT} when the program did not repeat itself (also if the
-     * difference was a failure, or a budget that ran out), {@code RUNNING} while decisions remain.
+     * #errorMessage()} and {@link #counterexample()}), {@code DRIFT} when the program did not repeat itself
+     * (also if the difference was a failure, or a budget that ran out), {@code RUNNING} while decisions
+     * remain.
      *
      * @return the status
      */

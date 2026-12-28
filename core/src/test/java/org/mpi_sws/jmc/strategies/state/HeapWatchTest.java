@@ -81,7 +81,7 @@ class HeapWatchTest {
         HeapWatch w = h.watch(90);
         assertTrue(w.full());
         assertEquals(1, h.collections);
-        assertEquals("0 MB of 0 MB in use after a collection", w.found());
+        assertEquals("0 MB of 0 MB in use after a collection was asked for", w.found());
     }
 
     @Test
@@ -90,7 +90,7 @@ class HeapWatchTest {
         long[] used = {480 * mb};
         HeapWatch w = new HeapWatch(() -> used[0], 512 * mb, () -> used[0] = 470 * mb, 90);
         assertTrue(w.full());
-        assertEquals("470 MB of 512 MB in use after a collection", w.found());
+        assertEquals("470 MB of 512 MB in use after a collection was asked for", w.found());
     }
 
     @Test
@@ -129,6 +129,24 @@ class HeapWatchTest {
         for (String bad : List.of("many", "", "101", "-1", "90.5")) {
             assertEquals(HeapWatch.PROPERTY + " must be from 0 to 100, not " + bad,
                     assertThrows(IllegalArgumentException.class, () -> HeapWatch.percent(bad)).getMessage());
+        }
+    }
+
+    /** The watch of the JVM takes its limit from the system property: a value that is no limit is refused. */
+    @Test
+    void watchOfTheJvm_readsTheProperty() {
+        String before = System.getProperty(HeapWatch.PROPERTY);
+        try {
+            System.setProperty(HeapWatch.PROPERTY, "many");
+            assertThrows(IllegalArgumentException.class, HeapWatch::ofJvm);
+            System.setProperty(HeapWatch.PROPERTY, "0");
+            assertFalse(HeapWatch.ofJvm().full());
+        } finally {
+            if (before == null) {
+                System.clearProperty(HeapWatch.PROPERTY);
+            } else {
+                System.setProperty(HeapWatch.PROPERTY, before);
+            }
         }
     }
 
@@ -256,7 +274,7 @@ class HeapWatchTest {
         assertEquals(failing.s().errorMessage(), s2.errorMessage());
         assertEquals(failing.s().counterexample(), s2.counterexample());
         assertFalse(s2.stoppedByHeap());
-        assertTrue(h2.asked > 0, "the search with clocks has more than one iteration");
+        assertTrue(h2.asked > 1, "the watch is asked before the search with clocks and again in it");
     }
 
     /**

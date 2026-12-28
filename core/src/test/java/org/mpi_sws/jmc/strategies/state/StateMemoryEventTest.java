@@ -1041,8 +1041,8 @@ class StateMemoryEventTest {
         StateStrategy filled = new StateStrategy(o);
         filled.watchHeap(new HeapWatch(() -> 1000, 1000, () -> { }, 90));
         logs("heap", Level.WARN, "mp-state: search NOT complete, the heap is nearly full (0 MB of 0 MB in use after a"
-                        + " collection); give the JVM more memory (-Xmx) or bound the search: 3 states, 2 transitions,"
-                        + " 1 iterations", f,
+                        + " collection was asked for); give the JVM more memory (-Xmx) or bound the search: 3 states,"
+                        + " 2 transitions, 1 iterations", f,
                 () -> runWith("log heap", filled, program, false));
         List<Decision> path = List.of(Decision.deliver(2, 4, 0), Decision.deliver(2, 3, 0));
         logs("replay", Level.INFO, "mp-state: replay of a path ended with status COMPLETE: 3 states, 2 transitions,"

@@ -145,9 +145,9 @@ final class HeapWatch {
     /**
      * What the last {@link #full()} that answered true found, for a message.
      *
-     * @return for instance {@code "460 MB of 512 MB in use after a collection"}
+     * @return for instance {@code "460 MB of 512 MB in use after a collection was asked for"}
      */
     String found() {
-        return (usedWhenFull >> 20) + " MB of " + (max >> 20) + " MB in use after a collection";
+        return (usedWhenFull >> 20) + " MB of " + (max >> 20) + " MB in use after a collection was asked for";
     }
 }
