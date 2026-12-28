@@ -101,17 +101,22 @@ that, a failure included, is not seen: let main join its threads.
 
 ## Threads that JMC does not control
 
-JMC controls main, the threads that instrumented code makes, and the tasks of the thread pools that it replaces. The JDK
-and libraries that are not instrumented have threads of their own, and these can run functions of the program.
+JMC controls main, the threads that instrumented code makes with `new Thread` or with an instrumented subclass of it, and
+the tasks of the thread pools that it replaces. Virtual threads made by the program are not supported. The JDK and
+libraries that are not instrumented have threads of their own, and these can run functions of the program.
 
-- Calls that are known to do this are refused in instrumented code ("not supported"): tasks for a `java.util.Timer`,
-  parallel streams, and `parallelSetAll`, `parallelPrefix` and `parallelSort` of objects in `java.util.Arrays`.
+- Calls that are known to do this are refused in instrumented code ("not supported"), among them: tasks for a
+  `java.util.Timer`, actions of a `java.lang.ref.Cleaner`, parallel streams, `Arrays.parallelSetAll`,
+  `Arrays.parallelPrefix`, `Arrays.parallelSort` of an array of objects, and the classes of `java.util.concurrent` that
+  JMC does not replace.
 - Otherwise the check ends with "not supported: code of the program on a thread that JMC does not control" when such a
   thread reaches an event or a scheduling point, and names the thread. If the program waits in a loop or inside a library
   for what that thread should have done, the check can hang instead.
-- **Not seen:** a parallel stream that a library starts, or that the program starts by reflection. If the calling
+- **Not always seen:** a parallel stream that a library starts, or that the program starts by reflection. If the calling
   thread happens to do all the work itself, no other thread reaches JMC, and the check can say "completed" although it has
   not explored the other orders. The same holds for any library that gives work to its own threads only sometimes.
+- **Not seen:** a thread that gets there only after the last execution has ended, and one that does nothing that is an
+  event. Under `random` and `pct`, for example, accesses to array elements are no events by default.
 
 ## Array elements
 
