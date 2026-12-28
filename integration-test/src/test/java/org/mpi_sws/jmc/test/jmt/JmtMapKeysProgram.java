@@ -3,6 +3,7 @@ package org.mpi_sws.jmc.test.jmt;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /** The keys of a {@code ConcurrentHashMap} that the strategy {@code jmt} tells apart. */
 public final class JmtMapKeysProgram {
@@ -125,6 +126,34 @@ public final class JmtMapKeysProgram {
         check(map.containsKey("a") && !map.containsKey("b"), "containsKey");
         check(map.getOrDefault("a", "c").equals("b"), "value");
         check(map.getOrDefault("b", "c").equals("c"), "default");
+    }
+
+    private static class Holder {
+        static final ConcurrentHashMap<String, String> MAP = new ConcurrentHashMap<>();
+
+        static {
+            MAP.put("a", "1");
+        }
+    }
+
+    /** The initializer puts an entry into the map. */
+    public static void mapOfAnInitializer() {
+        check("1".equals(Holder.MAP.get("a")), "the entry of the initializer");
+    }
+
+    /** Two executions that use no map. */
+    public static void twoExecutions() throws InterruptedException {
+        AtomicInteger n = new AtomicInteger();
+        Thread a = new Thread(() -> n.set(1));
+        a.start();
+        n.set(2);
+        a.join();
+    }
+
+    /** Never ends, in Java neither. */
+    public static void loopOfLookups() {
+        ConcurrentHashMap<Key, String> map = new ConcurrentHashMap<>();
+        while (map.get(new Key(1)) == null) {}
     }
 
     /** Uses a map that the first check of the JVM has made. */

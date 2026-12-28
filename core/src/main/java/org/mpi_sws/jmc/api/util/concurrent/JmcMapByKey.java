@@ -1,5 +1,6 @@
 package org.mpi_sws.jmc.api.util.concurrent;
 
+import org.mpi_sws.jmc.runtime.Generation;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeUtils;
 
@@ -38,6 +39,9 @@ final class JmcMapByKey<V> {
     /** Stands for a read to which the strategy supplies no value. */
     private static final Object NO_VALUE = new Object();
 
+    /** The execution that has made the map: the strategy forgets the content at its end. */
+    private final long generation = Generation.current();
+
     /** A key for each name that is made of a value. */
     private final Map<String, Object> named = new HashMap<>();
 
@@ -51,10 +55,16 @@ final class JmcMapByKey<V> {
         JmcRuntime.yield();
     }
 
+    /** Whether the map belongs to an earlier execution, so that its content is lost. */
+    boolean isOld() {
+        return generation != Generation.current();
+    }
+
     V get(Object key) {
         Objects.requireNonNull(key);
         String name = name(key, false);
         if (name == null) {
+            JmcRuntime.countStep(); // ends a loop of lookups at the bound for events
             return null;
         }
         JmcRuntimeUtils.readEventWithoutYield(map, OWNER, name, DESCRIPTOR);

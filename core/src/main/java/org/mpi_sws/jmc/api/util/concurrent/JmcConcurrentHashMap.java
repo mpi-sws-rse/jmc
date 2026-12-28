@@ -318,8 +318,8 @@ public class JmcConcurrentHashMap<K, V> extends AbstractMap<K, V>
     /** Whether the content is {@link #byKey}. A map in a static field can be older than the check. */
     private boolean usesKeys() {
         boolean jmt = JmcRuntime.strategy() instanceof JmtStrategy;
-        if (jmt != (byKey != null)) {
-            throw unsupported("a map from an earlier check, if one of the two strategies is jmt");
+        if (jmt != (byKey != null) || jmt && byKey.isOld()) {
+            throw unsupported("a map from an earlier check or execution, if one of them is under jmt");
         }
         return jmt;
     }

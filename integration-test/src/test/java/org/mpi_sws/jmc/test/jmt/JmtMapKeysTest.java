@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.mpi_sws.jmc.annotations.JmcIgnoreInstrumentation;
 import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
 import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
@@ -80,6 +81,28 @@ public class JmtMapKeysTest {
     public void mapOfAnEarlierCheck() throws Exception {
         executions("random", JmtMapKeysProgram::keptMap);
         refused("a map from an earlier check", "jmt", JmtMapKeysProgram::keptMap);
+    }
+
+    /**
+     * The second check makes the map again from its second execution on. The strategy of the third
+     * does not know that content, and must not take the entry for absent.
+     */
+    @Test
+    public void mapOfAnEarlierCheckUnderJmt() throws Exception {
+        executions("random", JmtMapKeysProgram::mapOfAnInitializer);
+        try {
+            executions(JmtMapKeysProgram::twoExecutions);
+            executions(JmtMapKeysProgram::mapOfAnInitializer);
+        } catch (JmcCheckerException e) {
+            System.out.println("PROBE " + e.getMessage());
+            assertTrue(e.getMessage().contains("not supported"), e.getMessage());
+        }
+    }
+
+    @Test
+    @Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    public void loopOfLookups() {
+        assertThrows(JmcCheckerException.class, () -> executions(JmtMapKeysProgram::loopOfLookups));
     }
 
     /** The two threads put in one order or the other. */
