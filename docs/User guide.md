@@ -164,6 +164,25 @@ need the scheduler. Outside a check they throw `JmcUnsupportedFeatureException` 
 No thread may hold a lock or a monitor that instrumented code has taken when a check starts: the check is refused then.
 This section does not cover a thread of the test that runs instrumented code while a check runs.
 
+**Static fields.** Every execution runs the static initializers again. So what a set-up before the check leaves in a
+static field is gone, and an object that it got from one is no longer the object in the field. The check ends with "not
+supported" and names the field if it reads a static field that
+
+- instrumented code outside a check has written, for example `Config.limit = 3` in a set-up, or
+- such code has read, if the object can change: `Registry.LISTENERS.add(...)`, a static lock, atomic or array, or the
+  state of a Kotlin or Scala `object`; then also every other static field of that class whose object can change.
+
+Move such a set-up into the check. An assertion after an earlier check counts like a set-up for the next one. A field
+passes if its object cannot change (a string, a number, an enum constant, an object with only such final fields, an
+immutable collection of Scala other than `ArraySeq` and `LazyList`) or is a logger. The code of a static initializer
+that runs again does not count.
+
+Lost without a message: a set-up by code that JMC does not instrument, such as an enum or a test class that is not
+instrumented, or by reflection (both are seen with `jmcManagedStatics=on`, reflection through `Field.get` and `Field.set`); every such set-up with `instrumentationLevel=sync_points_only`; what the set-up changes in a logger, such as its
+level or the messages that a logger of your own keeps; an
+object or a value that the initializer of one class puts into a static field of another; and the identity of an object that cannot
+change, if a program compares it or locks it.
+
 ## Visualizing the execution graphs
 
 With the `trust` strategy and `debug = true`, JMC records the execution graphs in the report directory
