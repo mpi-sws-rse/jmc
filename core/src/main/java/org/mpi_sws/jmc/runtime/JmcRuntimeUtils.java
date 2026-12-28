@@ -667,7 +667,7 @@ public class JmcRuntimeUtils {
         if (JmcReentrantLock.lockUncontrolled()) {
             return;
         }
-        if (JmcRuntime.isOutside()) {
+        if (JmcRuntime.isBetweenExecutions()) {
             // A wait for the lock gives OUTSIDE up.
             synchronized (JmcReentrantLock.OUTSIDE) {
                 syncMethodLocksStore.getWithRegister(instance).lock();

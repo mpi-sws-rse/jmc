@@ -273,7 +273,7 @@ public class JmcReentrantLock {
         if (lockUncontrolled()) {
             return;
         }
-        if (JmcRuntime.isOutside()) {
+        if (JmcRuntime.isBetweenExecutions()) {
             acquireOutside(true);
             return;
         }
@@ -409,7 +409,7 @@ public class JmcReentrantLock {
         if (uncontrolled != null) {
             return uncontrolled;
         }
-        if (JmcRuntime.isOutside()) {
+        if (JmcRuntime.isBetweenExecutions()) {
             return acquireOutside(false);
         }
         refuseWithoutAnswer("tryLock()");

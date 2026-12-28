@@ -73,7 +73,7 @@ public final class OutsideStatics {
             // Of a check that is refused already: neither a set-up nor a part of the check.
             return;
         }
-        if (!JmcRuntime.isOutside()) {
+        if (!JmcRuntime.isBetweenExecutions()) {
             readInCheck(value, owner, name);
         } else if (value != null && !isRead(owner, name) && canChange(value, owner, name)) {
             Use use = use(owner, name);
@@ -90,7 +90,7 @@ public final class OutsideStatics {
      * @param name the name of the field
      */
     public static void readPrimitive(String owner, String name) {
-        if (used && !JmcRuntime.isUncontrolled() && !JmcRuntime.isOutside()) {
+        if (used && !JmcRuntime.isUncontrolled() && !JmcRuntime.isBetweenExecutions()) {
             readInCheck(null, owner, name);
         }
     }
@@ -106,7 +106,7 @@ public final class OutsideStatics {
         if (JmcRuntime.isUncontrolled()) {
             return;
         }
-        if (JmcRuntime.isOutside()) {
+        if (JmcRuntime.isBetweenExecutions()) {
             Use use = use(owner, name);
             if (use != null) {
                 // Of two threads that write, the one that comes here last sees the last value.
@@ -132,7 +132,7 @@ public final class OutsideStatics {
         }
         Class<?> declaring = field.getDeclaringClass();
         String name = field.getName();
-        if (!JmcRuntime.isOutside()) {
+        if (!JmcRuntime.isBetweenExecutions()) {
             if (used) {
                 readInCheck(valueOf(field), declaring, name);
             }
@@ -170,7 +170,7 @@ public final class OutsideStatics {
             return;
         }
         Class<?> declaring = field.getDeclaringClass();
-        if (JmcRuntime.isOutside() && !field.isSynthetic() && !runsAgain()) {
+        if (JmcRuntime.isBetweenExecutions() && !field.isSynthetic() && !runsAgain()) {
             USED.computeIfAbsent(declaring, c -> new Use())
                     .writtenByReflection
                     .add(field.getName());

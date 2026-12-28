@@ -124,9 +124,16 @@ public class JmcRuntime {
      * @throws LeftoverThreadExit if the calling thread is left over from an execution
      */
     public static boolean isOutside() {
-        if (isUncontrolled()) {
-            return true;
-        }
+        return isUncontrolled() || isBetweenExecutions();
+    }
+
+    /**
+     * {@link #isOutside} for a caller that has just found that it is not refused. It does not ask that again:
+     * another thread can be refused in between, and the answer would change.
+     *
+     * @return {@code true} if no execution is under way
+     */
+    public static boolean isBetweenExecutions() {
         if (running) {
             return false;
         }
