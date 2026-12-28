@@ -170,14 +170,18 @@ class ArrayElementsByDefaultTest {
         assertNull(check("random", null, program).getIncomplete());
     }
 
-    /** Also in a second check, which does not initialize the class again before its one execution. */
+    /**
+     * Also in a second check. The class is not initialized again before its one execution, unless the
+     * agent manages static initialization: then every execution does it.
+     */
     @Test
     @Order(Integer.MAX_VALUE)
     void aLibraryKeepsAnArrayOfAStaticInitializer() throws Exception {
         String note = "array elements not tracked in java.util.Arrays.asList";
         assertEquals(note, check("trust", "FIFO", ArrayMethodPrograms::view).getIncomplete());
+        boolean managed = "on".equals(System.getProperty("jmc.managedStatics"));
         assertEquals(
-                note + ", called outside a check or in a static initializer",
+                managed ? note : note + ", called outside a check or in a static initializer",
                 check("trust", "FIFO", ArrayMethodPrograms::view).getIncomplete());
     }
 
