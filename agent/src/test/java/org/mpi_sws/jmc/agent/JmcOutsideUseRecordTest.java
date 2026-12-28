@@ -148,6 +148,17 @@ class JmcOutsideUseRecordTest {
         run("members-use", "MEMBERS", "unreadable", "READER", USE);
     }
 
+    /**
+     * A lookup stops at such a class, whose loader does not give its class file: what the class
+     * inherits is not known, whether it is shown after its reader or before it.
+     */
+    @Test
+    void aLookupThatStopsAtAClassWithoutReadableMembersIsRecorded() throws Exception {
+        String sub = unreadable("outside.Sub");
+        run("members-after", "MEMBERS", "unreadable", "READER", null, "SUB", sub);
+        run("members-before", "MEMBERS", "unreadable", "SUB", null, "READER", sub);
+    }
+
     @Test
     void aClassFileThatIsGarbageIsRecorded() throws Exception {
         run("garbage", "READER", unreadable("outside.Reader"));
@@ -169,8 +180,10 @@ class JmcOutsideUseRecordTest {
     }
 
     /**
-     * The class above was loaded earlier and shown then. As one of the classes loaded before the
-     * agent it is reported all the same, but not for a class below it.
+     * The class above was shown when it was loaded. It is not reported, neither for a class below
+     * it nor among the classes loaded when the agent starts: another thread can load a class
+     * after the agent asks to be shown classes and before it lists the loaded ones. The class of
+     * the same name in another loader was not shown.
      */
     @Test
     void aClassInsideThatWasShownIsNotReported() throws Exception {
@@ -178,7 +191,8 @@ class JmcOutsideUseRecordTest {
                 "hook-shown",
                 "HOOK", null,
                 "BEFORE_SUB", null,
-                "BEFORE_OWNER", broken("inside.Owner"));
+                "BEFORE_OWNER", null,
+                "BEFORE_OTHER", broken("inside.Owner"));
     }
 
     /** The class of the same name that was shown belongs to an unrelated loader. */

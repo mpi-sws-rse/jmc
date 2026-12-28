@@ -370,6 +370,25 @@ class OutsideUseAgentTest {
     }
 
     /**
+     * The packages cover a class that the agent itself loads before it can instrument one. The
+     * agent takes a package as the beginning of a class name, so this names the one class {@code
+     * LogManager}; the rest of the library stays outside and works as usual.
+     */
+    @Test
+    void aLibraryClassOfTheAgentThatIsInsideIsRefused() throws Exception {
+        String library = "org.apache.logging.log4j.LogManager";
+        // The last value of a repeated option counts.
+        Run run =
+                run(
+                        "counter",
+                        ON
+                                + ",instrumentingPackages=org.mpi_sws.jmcagentfixtures;"
+                                + library);
+        run.fact("FIRST", "not supported: class " + library + " could not be instrumented");
+        run.fact("FIRST_STARTED", 1);
+    }
+
+    /**
      * The agent does not scan its own libraries among the classes loaded before it. A reader in a
      * package whose name only begins like theirs is no part of them.
      */

@@ -173,6 +173,12 @@ public final class JmcOutsideUseRecordScenarios {
             case "members-use":
                 withoutMembers(OWNER);
                 break;
+            case "members-after":
+                subWithoutMembers(READER, SUB);
+                break;
+            case "members-before":
+                subWithoutMembers(SUB, READER);
+                break;
             case "garbage":
                 unreadable(new byte[] {1, 2, 3});
                 break;
@@ -356,12 +362,10 @@ public final class JmcOutsideUseRecordScenarios {
     }
 
     /**
-     * Shows a reader whose class file is cut off where the number of its fields should stand.
-     * The fact {@code MEMBERS} tells whether ASM can read the members of the class; the constants
-     * must be readable.
+     * Cuts a class file off where the number of its fields should stand. The fact {@code MEMBERS}
+     * tells whether ASM can read the members of the class; the constants must be readable.
      */
-    private static void withoutMembers(String owner) {
-        byte[] whole = reader(owner);
+    private static byte[] cutOff(byte[] whole) {
         // Access flags, class, superclass and the number of interfaces, which is zero.
         byte[] cut = Arrays.copyOf(whole, new ClassReader(whole).header + 8);
         ClassReader constants = new ClassReader(cut);
@@ -373,9 +377,29 @@ public final class JmcOutsideUseRecordScenarios {
             members = "unreadable";
         }
         System.out.println("MEMBERS=" + members);
+        return cut;
+    }
+
+    /** Shows a reader without readable members. */
+    private static void withoutMembers(String owner) {
         String plain = "outside/Plain";
-        program().with(plain, withValue(plain, OBJECT)).without(READER, cut).show(READER);
+        program()
+                .with(plain, withValue(plain, OBJECT))
+                .without(READER, cutOff(reader(owner)))
+                .show(READER);
         record("READER");
+    }
+
+    /** Shows a readable reader and, without readable members, the class that it names. */
+    private static void subWithoutMembers(String first, String second) {
+        Program program =
+                program()
+                        .without(READER, reader(SUB))
+                        .without(SUB, cutOff(type(SUB, OWNER)));
+        for (String type : new String[] {first, second}) {
+            program.show(type);
+            record(type.substring("outside/".length()).toUpperCase());
+        }
     }
 
     private static void unreadable(byte[] classFile) {
@@ -408,6 +432,8 @@ public final class JmcOutsideUseRecordScenarios {
         record("BEFORE_SUB");
         JmcOutsideUseScan.checkLoadedBefore(program.load(OWNER));
         record("BEFORE_OWNER");
+        JmcOutsideUseScan.checkLoadedBefore(program().load(OWNER));
+        record("BEFORE_OTHER");
     }
 
     private static void hookAbove(Source reader, byte[] below) throws Exception {

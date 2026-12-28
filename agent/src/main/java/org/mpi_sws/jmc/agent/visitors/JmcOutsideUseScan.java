@@ -123,7 +123,7 @@ public final class JmcOutsideUseScan {
     private static final Map<LoaderKey, Set<String>> SHOWN_INSIDE = new ConcurrentHashMap<>();
 
     /** The internal names of the classes that were shown and whose members were not read. */
-    private static final Set<String> UNREADABLE = ConcurrentHashMap.newKeySet();
+    private static final Set<String> MEMBERS_UNREAD = ConcurrentHashMap.newKeySet();
 
     /** The lookups to finish when the agent is shown a class, by its internal name. */
     private static final Map<String, List<Waiting>> WAITING = new ConcurrentHashMap<>();
@@ -258,7 +258,7 @@ public final class JmcOutsideUseScan {
         } catch (RuntimeException e) {
             // Its members cannot be read; the field references below need only the constants.
             LOGGER.debug("The members of class {} could not be read", name);
-            UNREADABLE.add(name.replace('.', '/'));
+            MEMBERS_UNREAD.add(name.replace('.', '/'));
             List<Waiting> waiting = WAITING.get(name.replace('.', '/'));
             if (waiting != null && !waiting.isEmpty()) {
                 // A lookup stopped at this class and cannot be finished without its members.
@@ -363,7 +363,7 @@ public final class JmcOutsideUseScan {
             WAITING.computeIfAbsent(absent, t -> new CopyOnWriteArrayList<>()).add(lookup);
         }
         for (String absent : missing) {
-            if (UNREADABLE.contains(absent)) {
+            if (MEMBERS_UNREAD.contains(absent)) {
                 // The lookup stopped at a class that was shown and whose members were not read.
                 JmcRefusal.outsideClassUsesStatic(absent.replace('/', '.'), null);
             }
