@@ -78,7 +78,7 @@ public class JmcRuntimeUtils {
         // If result is not a PrimitiveValue, throw an exception
         if (!(result instanceof PrimitiveValue)) {
             // No answer came back: the strategy does not take this event.
-            throw new JmcUnsupportedEventException(
+            throw JmcRuntime.unanswered(
                     JmcRuntimeEvent.Type.SYMBOLIC_EVENT,
                     "the strategy (it gave no answer: " + result + ")");
         }
@@ -308,7 +308,7 @@ public class JmcRuntimeUtils {
         // If result is not a PrimitiveValue, throw an exception
         if (!(result instanceof PrimitiveValue)) {
             // No answer came back: the strategy does not take this event.
-            throw new JmcUnsupportedEventException(
+            throw JmcRuntime.unanswered(
                     JmcRuntimeEvent.Type.UNFAIR_NONBLOCKING_LOCK_ACQUIRE_EVENT,
                     "the strategy (it gave no answer: " + result + ")");
         }
@@ -341,7 +341,7 @@ public class JmcRuntimeUtils {
         // If result is not a PrimitiveValue, throw an exception
         if (!(result instanceof PrimitiveValue)) {
             // No answer came back: the strategy does not take this event.
-            throw new JmcUnsupportedEventException(
+            throw JmcRuntime.unanswered(
                     JmcRuntimeEvent.Type.FAIR_NONBLOCKING_LOCK_ACQUIRE_EVENT,
                     "the strategy (it gave no answer: " + result + ")");
         }
@@ -374,7 +374,7 @@ public class JmcRuntimeUtils {
         // If result is not a PrimitiveValue, throw an exception
         if (!(result instanceof PrimitiveValue)) {
             // No answer came back: the strategy does not take this event.
-            throw new JmcUnsupportedEventException(
+            throw JmcRuntime.unanswered(
                     JmcRuntimeEvent.Type.IS_LOCKED_EVENT,
                     "the strategy (it gave no answer: " + result + ")");
         }
@@ -407,7 +407,7 @@ public class JmcRuntimeUtils {
         // If result is not a PrimitiveValue, throw an exception
         if (!(result instanceof PrimitiveValue)) {
             // No answer came back: the strategy does not take this event.
-            throw new JmcUnsupportedEventException(
+            throw JmcRuntime.unanswered(
                     JmcRuntimeEvent.Type.IS_LOCK_OWNER_EVENT,
                     "the strategy (it gave no answer: " + result + ")");
         }

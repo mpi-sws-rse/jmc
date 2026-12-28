@@ -10,6 +10,7 @@ import org.apache.logging.log4j.core.config.builder.api.ConfigurationBuilderFact
 import org.apache.logging.log4j.core.config.builder.impl.BuiltConfiguration;
 import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
 import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
+import org.mpi_sws.jmc.runtime.scheduling.MpFaultValue;
 import org.mpi_sws.jmc.runtime.scheduling.Scheduler;
 import org.mpi_sws.jmc.strategies.JmcReplayUnsupported;
 import org.mpi_sws.jmc.strategies.ReplayableSchedulingStrategy;
@@ -337,12 +338,12 @@ public class JmcRuntime {
     }
 
     /**
-     * What ended the body of a task other than main, or a direct call of a run method, and
-     * fails the check: an {@link Error} that the program did not catch, an operation that the
-     * strategy refused, or an error of the strategy while it handled an event of the task.
+     * What a task did or met that fails the check: an {@link Error} that the body of a task other than
+     * main, or a direct call of a run method, did not catch, an operation that the strategy refused, or
+     * an error of the strategy while it handled an event of the task, main included.
      *
-     * @param taskId the task whose body threw
-     * @param error what it threw; for a refused operation the {@link
+     * @param taskId the task whose body threw or whose event failed
+     * @param error what was thrown; for a refused operation the {@link
      *     JmcUnsupportedEventException} itself, not the halt that carried it
      * @param text the text of {@code error} ({@link #textOf})
      */
@@ -561,9 +562,10 @@ public class JmcRuntime {
     }
 
     /**
-     * Tells the runtime that the body of a thread or task other than main ended with {@code
-     * error}, and records it if it is a failure of the check. The checker fails the check with
-     * the record when the iteration ends; the other tasks are not stopped.
+     * Tells the runtime that the body of a thread or task other than main ended with {@code error},
+     * or that the strategy failed on an operation of any task, main included, and records it if it
+     * is a failure of the check. The checker fails the check with the record when the iteration
+     * ends; the other tasks are not stopped.
      *
      * <p>What is a failure of the check is decided here alone, so a caller passes whatever
      * ended the body:
@@ -649,6 +651,20 @@ public class JmcRuntime {
             // the caller is ending a task; it must not get another throwable from here
         }
         return text;
+    }
+
+    /**
+     * Records that the strategy gave the current task no answer to its question. The program can catch the
+     * exception.
+     *
+     * @param type the type of the event that asked
+     * @param by who did not answer
+     * @return the exception for the caller to throw
+     */
+    public static JmcUnsupportedEventException unanswered(JmcRuntimeEvent.Type type, String by) {
+        JmcUnsupportedEventException e = new JmcUnsupportedEventException(type, by);
+        taskFailed(currentTask(), e);
+        return e;
     }
 
     /**
@@ -879,7 +895,12 @@ public class JmcRuntime {
      */
     public static <T> T wait(Long taskId) {
         try {
-            return taskManager.wait(taskId);
+            T answer = taskManager.wait(taskId);
+            if (answer instanceof MpFaultValue fault) {
+                // The task throws it as a halt, which the program can catch, as in updateEvent.
+                taskFailed(taskId, HaltExecutionException.error(fault.message()));
+            }
+            return answer;
         } catch (HaltTaskException e) {
             noteStop();
             noteCutShort(e);
@@ -980,6 +1001,9 @@ public class JmcRuntime {
      * gets no event of a thread that carries an iteration's generation during or after its reset
      * for that iteration.
      *
+     * <p>If the strategy fails, the caller gets the failure as a halt of the execution, and the check
+     * fails with it, even if the program catches the halt.
+     *
      * @param event to be added
      */
     public static void updateEvent(JmcRuntimeEvent event) throws HaltTaskException {
@@ -991,6 +1015,10 @@ public class JmcRuntime {
             deliver(event);
         } catch (Throwable t) {
             noteCutShort(t);
+            if (t instanceof HaltExecutionException) {
+                // The program can catch it, and then nobody else learns that the strategy has failed.
+                taskFailed(event.getTaskId(), t);
+            }
             throw t;
         } finally {
             Generation.endDelivery();

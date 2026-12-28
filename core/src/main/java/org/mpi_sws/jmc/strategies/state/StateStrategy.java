@@ -29,6 +29,7 @@ import org.mpi_sws.jmc.mp.state.ValueKey;
 import org.mpi_sws.jmc.runtime.HaltCheckerException;
 import org.mpi_sws.jmc.runtime.HaltExecutionException;
 import org.mpi_sws.jmc.runtime.HaltTaskException;
+import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
 import org.mpi_sws.jmc.runtime.scheduling.MpDeliveryValue;
 import org.mpi_sws.jmc.runtime.scheduling.MpFaultValue;
@@ -968,7 +969,9 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
                 // out: neither the task tracker nor the cycle check hears of it, and the process does not
                 // pause in it. An await cannot be stopped by blocking its task (it goes on to wait for the
                 // other thread), so the process is ended by an exception that the await lets pass. It is not
-                // recorded: what a halted process throws is no failure.
+                // recorded: what a halted process throws is no failure. The process may not know yet that it is
+                // halted, if the await of a halted process has returned to it.
+                JmcRuntime.noteStop();
                 throw HaltExecutionException.error("task " + task + " was halted; its await is not carried"
                         + " out");
             }
