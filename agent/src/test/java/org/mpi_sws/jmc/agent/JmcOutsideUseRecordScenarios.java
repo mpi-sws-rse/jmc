@@ -4,10 +4,13 @@ import org.mpi_sws.jmc.agent.JmcOutsideUseScanTest.Source;
 import org.mpi_sws.jmc.agent.visitors.JmcOutsideUseScan;
 import org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException;
 import org.mpi_sws.jmc.runtime.JmcRefusal;
+import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.Opcodes;
+import org.objectweb.asm.tree.ClassNode;
 
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.function.Predicate;
@@ -16,7 +19,7 @@ import java.util.function.Predicate;
  * Shows classes to the scan of classes outside the agent's packages and prints what is recorded.
  * Run only by {@link JmcOutsideUseRecordTest}, one scenario per JVM and without the agent. Output:
  * one {@code KEY=value} line per fact, then {@code DONE=1}. The value of a fact is the refusal of
- * a running check at that point, or {@code null}.
+ * a running check at that point, or {@code null}, unless the scenario says otherwise.
  */
 public final class JmcOutsideUseRecordScenarios {
 
@@ -160,6 +163,15 @@ public final class JmcOutsideUseRecordScenarios {
                 break;
             case "superclass-shown-before":
                 superclassShownBefore();
+                break;
+            case "shown-during":
+                shownDuring();
+                break;
+            case "members-no-use":
+                withoutMembers("outside/Plain");
+                break;
+            case "members-use":
+                withoutMembers(OWNER);
                 break;
             case "garbage":
                 unreadable(new byte[] {1, 2, 3});
@@ -306,6 +318,51 @@ public final class JmcOutsideUseRecordScenarios {
         record("READER");
         program.show(SUB);
         record("SUB");
+    }
+
+    /** The loader defines one missing class while it is asked for the class file of another. */
+    private static void shownDuring() {
+        String face = "outside/Face";
+        Program program =
+                new Program(null) {
+                    @Override
+                    public InputStream getResourceAsStream(String name) {
+                        if (name.equals(MID + ".class")) {
+                            show(face);
+                            record("DURING");
+                        }
+                        return super.getResourceAsStream(name);
+                    }
+                }.without(READER, reader(SUB))
+                        .with(SUB, type(SUB, MID, face))
+                        .without(
+                                face,
+                                new Source(INTERFACE, face, OBJECT, "inside/Gone").bytes());
+        program.show(READER);
+        record("READER");
+    }
+
+    /**
+     * Shows a reader whose class file is cut off where the number of its fields should stand.
+     * The fact {@code MEMBERS} tells whether ASM can read the members of the class; the constants
+     * must be readable.
+     */
+    private static void withoutMembers(String owner) {
+        byte[] whole = reader(owner);
+        // Access flags, class, superclass and the number of interfaces, which is zero.
+        byte[] cut = Arrays.copyOf(whole, new ClassReader(whole).header + 8);
+        ClassReader constants = new ClassReader(cut);
+        String members;
+        try {
+            constants.accept(new ClassNode(), ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG);
+            members = "readable";
+        } catch (RuntimeException e) {
+            members = "unreadable";
+        }
+        System.out.println("MEMBERS=" + members);
+        String plain = "outside/Plain";
+        program().with(plain, withValue(plain, OBJECT)).without(READER, cut).show(READER);
+        record("READER");
     }
 
     private static void unreadable(byte[] classFile) {

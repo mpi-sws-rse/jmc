@@ -30,8 +30,10 @@ class JmcOutsideUseRecordTest {
                 + reader
                 + ", which is outside the instrumented packages, uses the static field "
                 + field
-                + ", which is initialized at its first use in instrumented code only; have that"
-                + " class instrumented too (instrumentingPackages, and not in excludedPackages)";
+                + ", which is initialized at its first use in instrumented code only; have"
+                + " class "
+                + reader
+                + " instrumented too (instrumentingPackages, and not in excludedPackages)";
     }
 
     /**
@@ -115,6 +117,29 @@ class JmcOutsideUseRecordTest {
     @Test
     void aUseThroughASuperclassThatWasShownBeforeIsRecorded() throws Exception {
         run("superclass-shown-before", "READER", null, "SUB", USE);
+    }
+
+    /**
+     * The scan asks the loader for a class file, and the loader defines another class meanwhile,
+     * at which the same lookup has stopped just before. That class is not shown again.
+     *
+     * <p>{@code Sub} implements {@code Face} and extends {@code Mid}; neither has a class file.
+     * {@code Face} is defined when {@code Mid} is asked for. It extends {@code inside.Gone},
+     * which has no class file, so it is not known that the field does not count.
+     */
+    @Test
+    void aUseThroughAClassThatIsShownDuringTheLookupIsRecorded() throws Exception {
+        run("shown-during", "DURING", null, "READER", use("outside.Reader", "inside.Gone.value"));
+    }
+
+    /**
+     * The class file ends before its fields. Its constants can be read, and they hold every field
+     * that the class names, so it is judged by them.
+     */
+    @Test
+    void aClassWithoutReadableMembersIsJudgedByItsConstants() throws Exception {
+        run("members-no-use", "MEMBERS", "unreadable", "READER", null);
+        run("members-use", "MEMBERS", "unreadable", "READER", USE);
     }
 
     @Test

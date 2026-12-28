@@ -227,6 +227,11 @@ public final class JmcOutsideUseScan {
         } catch (RuntimeException e) {
             // Its members cannot be read; the field references below need only the constants.
             LOGGER.debug("The members of class {} could not be read", name);
+            List<Waiting> waiting = WAITING.get(name.replace('.', '/'));
+            if (waiting != null && !waiting.isEmpty()) {
+                // A lookup stopped at this class and cannot be finished without its members.
+                JmcRefusal.outsideClassUsesStatic(name, null);
+            }
         }
         String field;
         try {
