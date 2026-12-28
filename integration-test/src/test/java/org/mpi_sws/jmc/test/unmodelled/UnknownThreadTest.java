@@ -16,6 +16,7 @@ import org.mpi_sws.jmc.checker.JmcModelChecker;
 import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 import org.mpi_sws.jmc.annotations.JmcIgnoreInstrumentation;
 
+import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -52,6 +53,11 @@ public class UnknownThreadTest {
     /** Stands for a library that is not instrumented and divides work among the caller and the common pool. */
     @JmcIgnoreInstrumentation
     static final class DividingLibrary {
+        /** Waits here: in instrumented code the wait would be refused as soon as the check runs. */
+        static void runInATask(Callable<Void> work) {
+            ForkJoinPool.commonPool().submit(work).join();
+        }
+
         static boolean emptyThePool() {
             return ForkJoinPool.commonPool().awaitQuiescence(30, TimeUnit.SECONDS);
         }
@@ -202,12 +208,10 @@ public class UnknownThreadTest {
     @Test
     @Timeout(60)
     void aCheckInATaskOfThePoolIsNotRefused() {
-        ForkJoinPool.commonPool()
-                .submit(
-                        () -> {
-                            check("trust", () -> new Program().value = 1);
-                            return null;
-                        })
-                .join();
+        DividingLibrary.runInATask(
+                () -> {
+                    check("trust", () -> new Program().value = 1);
+                    return null;
+                });
     }
 }
