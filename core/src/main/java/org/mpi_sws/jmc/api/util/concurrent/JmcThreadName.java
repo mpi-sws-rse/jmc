@@ -85,6 +85,17 @@ final class JmcThreadName {
         this.started = true;
     }
 
+    /**
+     * The name of a thread that JMC has not created. Each call makes a new object, so who else has used the
+     * name is not known, and every set is noted.
+     */
+    static JmcThreadName ofUnknown(Thread thread) {
+        JmcThreadName name = new JmcThreadName(thread, null, null);
+        name.usedByTwo = true;
+        name.unordered = true;
+        return name;
+    }
+
     /** The name of main in this execution. */
     static synchronized JmcThreadName ofMain() {
         if (generation != Generation.current()) {

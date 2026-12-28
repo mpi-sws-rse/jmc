@@ -114,6 +114,9 @@ of the same name. The report of a check names two limits (`getLimits()`, and a w
 - one task has set a name that another task uses. This is not reported if the task that has created the thread names it
   and then starts it, and after that only this task and the thread itself read the name.
 
+As in the JDK, `toString()` of a thread leaves out the thread group once the thread has ended. If the thread is not
+joined before, the text can differ when an execution is repeated, and the report does not say so.
+
 ## Collections
 
 JMC replaces three collections of `java.util.concurrent`, so that the strategy sees their accesses:
