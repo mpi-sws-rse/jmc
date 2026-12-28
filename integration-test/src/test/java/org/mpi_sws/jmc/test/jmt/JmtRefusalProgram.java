@@ -2,6 +2,7 @@ package org.mpi_sws.jmc.test.jmt;
 
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantLock;
+import org.mpi_sws.jmc.api.util.JmcRandom;
 
 /**
  * The programs of {@link JmtRefusalTest} (instrumented). All but the last use something
@@ -20,6 +21,48 @@ public class JmtRefusalProgram {
         } catch (InterruptedException e) {
             throw new IllegalStateException(e);
         }
+    }
+
+    /**
+     * The main thread asks for a random value. The program fails for one of the two values,
+     * so a check that passes has not tried both.
+     */
+    public void randomValueInTheMainThread() {
+        if (new JmcRandom().nextInt(2) == 1) {
+            throw new AssertionError("the value 1");
+        }
+        v = 2;
+    }
+
+    /** A thread other than the main thread asks for a random value. */
+    public void randomValueInAnotherThread() {
+        Thread t =
+                new Thread(
+                        () -> {
+                            if (new JmcRandom().nextInt(2) == 1) {
+                                throw new AssertionError("the value 1");
+                            }
+                            v = 2;
+                        });
+        t.start();
+        joined(t);
+    }
+
+    /** As {@link #randomValueInAnotherThread()}; the thread catches what the request throws. */
+    public void randomValueInAnotherThreadThatCatches() {
+        Thread t =
+                new Thread(
+                        () -> {
+                            int value;
+                            try {
+                                value = new JmcRandom().nextInt(2);
+                            } catch (Throwable e) {
+                                value = 0;
+                            }
+                            v = value;
+                        });
+        t.start();
+        joined(t);
     }
 
     /** The main thread joins a thread that is never started. */
