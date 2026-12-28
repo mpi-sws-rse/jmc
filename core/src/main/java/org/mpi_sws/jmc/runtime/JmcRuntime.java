@@ -984,6 +984,7 @@ public class JmcRuntime {
      */
     public static void updateEvent(JmcRuntimeEvent event) throws HaltTaskException {
         RegionProfiler.runtimeEntry();
+        JmcRefusal.refuseDividedWork();
         Generation.beginDelivery();
         try {
             StaticInit.beforeEvent();

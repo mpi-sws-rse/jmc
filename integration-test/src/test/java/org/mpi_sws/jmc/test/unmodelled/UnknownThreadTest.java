@@ -2,7 +2,9 @@ package org.mpi_sws.jmc.test.unmodelled;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import org.junit.jupiter.api.RepeatedTest;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -13,8 +15,12 @@ import org.mpi_sws.jmc.checker.JmcModelChecker;
 import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 import org.mpi_sws.jmc.annotations.JmcIgnoreInstrumentation;
 
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ForkJoinPool;
+import java.util.function.IntConsumer;
+import java.util.stream.IntStream;
 
 /** A check ends as not supported if a thread that JMC does not control runs code of the program. */
 public class UnknownThreadTest {
@@ -35,9 +41,59 @@ public class UnknownThreadTest {
         }
     }
 
+    /** Stands for a library that is not instrumented and divides work among the caller and the common pool. */
+    @JmcIgnoreInstrumentation
+    static final class DividingLibrary {
+        /** Keeps all threads of the common pool busy, so that the caller does the whole work. */
+        static void runAloneInParallel(int parts, IntConsumer function) {
+            int threads = ForkJoinPool.getCommonPoolParallelism();
+            CountDownLatch busy = new CountDownLatch(threads);
+            CountDownLatch end = new CountDownLatch(1);
+            for (int i = 0; i < threads; i++) {
+                ForkJoinPool.commonPool()
+                        .execute(
+                                () -> {
+                                    busy.countDown();
+                                    awaitQuietly(end);
+                                });
+            }
+            awaitQuietly(busy);
+            try {
+                IntStream.range(0, parts).parallel().forEach(function);
+            } finally {
+                end.countDown();
+            }
+        }
+
+        static void runInParallel(int parts, IntConsumer function) {
+            IntStream.range(0, parts).parallel().forEach(function);
+        }
+
+        private static void awaitQuietly(CountDownLatch latch) {
+            try {
+                latch.await();
+            } catch (InterruptedException e) {
+                throw new IllegalStateException(e);
+            }
+        }
+    }
+
     /** The program. */
     static final class Program {
         int value;
+
+        void writeInADividedWorkThatTheCallerDoes() {
+            DividingLibrary.runAloneInParallel(2, i -> value = i);
+        }
+
+        void writeInADividedWork() {
+            DividingLibrary.runInParallel(2, i -> value = i);
+        }
+
+        void noEventInADividedWork() {
+            DividingLibrary.runInParallel(2, i -> Math.abs(i));
+            value = 2;
+        }
 
         void writeOnALibraryThread() {
             Library.run(() -> value = 1);
@@ -97,5 +153,49 @@ public class UnknownThreadTest {
     @Timeout(60)
     void aThreadThatDoesNothingJmcSeesIsNot(String strategy) throws JmcCheckerException {
         check(strategy, () -> new Program().noEventOnALibraryThread());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "trust"})
+    @Timeout(60)
+    void dividedWorkThatTheCallerDoesAloneIsRefused(String strategy) {
+        JmcCheckerException e =
+                assertThrows(
+                        JmcCheckerException.class,
+                        () -> check(strategy, () -> new Program().writeInADividedWorkThatTheCallerDoes()));
+        assertEquals(
+                "not supported: code of the program in a parallel stream or another ForkJoinTask",
+                e.getMessage());
+    }
+
+    /** Whoever comes first, the caller or a thread of the pool. */
+    @RepeatedTest(40)
+    @Timeout(60)
+    void dividedWorkIsRefused() {
+        JmcCheckerException e =
+                assertThrows(
+                        JmcCheckerException.class,
+                        () -> check("trust", () -> new Program().writeInADividedWork()));
+        assertTrue(e.getMessage().startsWith("not supported: code of the program "), e.getMessage());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "trust"})
+    @Timeout(60)
+    void dividedWorkWithoutAnEventIsNot(String strategy) throws JmcCheckerException {
+        check(strategy, () -> new Program().noEventInADividedWork());
+    }
+
+    /** The test itself can run in a task of the pool, as in the parallel mode of JUnit. */
+    @Test
+    @Timeout(60)
+    void aCheckInATaskOfThePoolIsNotRefused() {
+        ForkJoinPool.commonPool()
+                .submit(
+                        () -> {
+                            check("trust", () -> new Program().value = 1);
+                            return null;
+                        })
+                .join();
     }
 }

@@ -1,10 +1,13 @@
 package org.mpi_sws.jmc.runtime;
 
+import org.mpi_sws.jmc.checker.JmcModelChecker;
 import org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException;
 
 import java.lang.invoke.MethodType;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.ForkJoinPool;
+import java.util.concurrent.ForkJoinTask;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -136,8 +139,9 @@ public final class JmcRefusal {
      *
      * <p>Limits. The check ends with the refusal only if the thread comes here before the last iteration
      * has ended. It does not end if the program then waits for ever for what the thread should have done,
-     * in a loop or inside a library. If a library shares work between the calling thread and its own, as a
-     * parallel stream does, and the calling thread does all of it, nothing is refused. A thread that an
+     * in a loop or inside a library. If a library shares work between the calling thread and its own, and
+     * the calling thread does all of it, nothing is refused here; for parallel streams see {@link
+     * #refuseDividedWork}. A thread that an
      * earlier check has left behind is refused in this one.
      *
      * @throws JmcUnsupportedFeatureException if a check is running and the calling thread runs no task
@@ -154,6 +158,42 @@ public final class JmcRefusal {
                             + "\")";
             current.refused.compareAndSet(null, new Refusal(message, null, null));
             throw new JmcUnsupportedFeatureException(message);
+        }
+    }
+
+    private static final StackWalker STACK = StackWalker.getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE);
+
+    /** Whether the common pool never has threads, because its parallelism is 0. */
+    private static final boolean NO_COMMON_THREADS = ForkJoinPool.getCommonPoolParallelism() == 0;
+
+    /**
+     * Refuses an event of a task that runs a part of a parallel stream, or of other work divided by {@link
+     * ForkJoinTask}, itself. The thread that starts a parallel stream takes part in the work, and it can
+     * happen to do all of it, so that {@link #refuseUnknownThread} never sees a thread of the pool. The
+     * order of the parts then looks fixed, and the check would miss the other ones.
+     *
+     * <p>The stack of the calling thread is read only if the common pool has threads. Work that was divided
+     * has given a part to the pool before the caller does the first one, and this starts a thread. Work
+     * that is too small to be divided stays with the caller in Java too; it is refused only if the pool has
+     * threads from other work.
+     *
+     * @throws JmcUnsupportedFeatureException if a check is running and the calling task does such work
+     */
+    static void refuseDividedWork() {
+        Run current = run;
+        if (current == null
+                || !NO_COMMON_THREADS && ForkJoinPool.commonPool().getPoolSize() == 0) {
+            return;
+        }
+        // Below the checker, the stack is that of the caller of the check, such as a test in parallel mode.
+        boolean divided =
+                STACK.walk(
+                        frames ->
+                                frames.map(StackWalker.StackFrame::getDeclaringClass)
+                                        .takeWhile(type -> type != JmcModelChecker.class)
+                                        .anyMatch(type -> type == ForkJoinTask.class));
+        if (divided) {
+            refuse("code of the program in a parallel stream or another ForkJoinTask");
         }
     }
 

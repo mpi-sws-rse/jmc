@@ -112,9 +112,11 @@ libraries that are not instrumented have threads of their own, and these can run
 - Otherwise the check ends with "not supported: code of the program on a thread that JMC does not control" when such a
   thread reaches an event or a scheduling point, and names the thread. If the program waits in a loop or inside a library
   for what that thread should have done, the check can hang instead.
-- **Not always seen:** a parallel stream that a library starts, or that the program starts by reflection. If the calling
-  thread happens to do all the work itself, no other thread reaches JMC, and the check can say "completed" although it has
-  not explored the other orders. The same holds for any library that gives work to its own threads only sometimes.
+- A parallel stream that a library starts, or that the program starts by reflection, is refused when a function of the
+  program reaches an event in it, also if the calling thread does all the work itself. The same holds for all work that is
+  divided by `java.util.concurrent.ForkJoinTask`.
+- **Not always seen:** a library that gives work to threads of its own only sometimes. If the calling thread happens to do
+  all the work, the check can say "completed" although it has not explored the other orders.
 - **Not seen:** a thread that gets there only after the last execution has ended, and one that does nothing that is an
   event. Under `random` and `pct`, for example, accesses to array elements are no events by default.
 
