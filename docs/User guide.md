@@ -99,6 +99,35 @@ the execution ends when none can go on.
 The strategies `random` and `pct` end an execution with main. What the other threads would do after
 that, a failure included, is not seen: let main join its threads.
 
+## Array elements
+
+Under `trust` and the estimators, every access to an array element in instrumented code is an event, as an access to a
+field is. It adds executions only where threads share elements. The option `arrayElements=false` switches the events off.
+
+If a check with such a strategy finds no failure but has not seen all accesses, its result is "incomplete", with a reason
+such as `array elements not tracked in java.nio.ByteBuffer.wrap`: executions can be missing. The log says so, and
+`JmcModelCheckerReport.getIncomplete()` returns the reason; a JUnit test still passes. The reasons are:
+
+- The events are switched off, or `instrumentationLevel` is `sync_points_only`.
+- A library got an array of the program (as an array; for `Object` see below): what it does with the elements is not
+  seen. An array made for the call alone, as for `String.format("%s", x)`, does not count. If the call came in a static
+  initializer or before the check, all later checks of the JVM say so. Copy the elements in a loop instead, or let the
+  agent instrument the library.
+- An enum or a class with a finalizer uses an array: the agent does not change such classes.
+- A method is too large for the added code.
+
+JMC knows what these methods do with the elements, so they are no such reason: `clone` of an array, `System.arraycopy`,
+`toArray(T[])` of a collection, `getChars`, `String.valueOf(char[])`, a string made of a whole `char[]` or `byte[]`, and
+`fill`, `setAll`, `sort`, `copyOf`, `copyOfRange`, `equals`, `hashCode` and `toString` of `java.util.Arrays`. Java does not
+say in which order they use the elements. A check explores one order: from the first to the last, where `arraycopy` writes
+each element before it reads the next, and `sort` reads all before it writes. What another order would show is not found.
+
+Not noticed, so the check says "completed": an array that a library returns and still uses, such as `ByteBuffer.array()`,
+an array that a library gets inside another object, and an array that is passed as `Object`, except to the methods that are known to use it, such as `Array.get`, and to
+Scala's library, which gets generic arrays in this way. (`Option`, tuples and functions only pass it on and do not count.)
+
+`random`, `pct` and `fair-pct` have no events for array elements and do not say so: they do not switch threads there.
+
 ## Visualizing the execution graphs
 
 With the `trust` strategy and `debug = true`, JMC records the execution graphs in the report directory

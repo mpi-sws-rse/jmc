@@ -77,4 +77,16 @@ class LargeMethodTest {
         assertEquals(0, calls(result, "JmcRefusal", "refuseStore"));
         assertEquals(1, calls(result, "JmcRuntimeUtils", "writeEvent"));
     }
+
+    /** The runtime is told when such a method runs, because it does not see the elements. */
+    @Test
+    void theEventsOfArrayElementsAreLeftOutLast() {
+        byte[] small = JmcVisitor.transform(withStores(10));
+        assertEquals(10, calls(small, "JmcArrays", "storeRef"));
+        assertEquals(0, calls(small, "JmcArrays", "notTracked"));
+        byte[] large = JmcVisitor.transform(withStores(9000));
+        assertEquals(0, calls(large, "JmcArrays", "storeRef"));
+        assertEquals(1, calls(large, "JmcArrays", "notTracked"));
+        assertEquals(1, calls(large, "JmcRuntimeUtils", "writeEvent"));
+    }
 }

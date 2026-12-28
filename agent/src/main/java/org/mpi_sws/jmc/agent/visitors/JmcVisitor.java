@@ -9,6 +9,8 @@ import org.objectweb.asm.ClassVisitor;
 import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.MethodTooLargeException;
 
+import java.util.HashSet;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.function.Predicate;
 
@@ -31,7 +33,8 @@ public class JmcVisitor {
      * Applies the pipeline using {@link InstrumentationLevel#FULL} instrumentation.
      *
      * @param classFileBuffer the input class file as a byte array
-     * @return the transformed bytes, or the original bytes for an enum or a class with a finalizer
+     * @return the transformed bytes, or those of an enum or a class with a finalizer, where only the
+     *     accesses to array elements are noted ({@link JmcUntrackedArrays})
      * @see #transform(byte[], InstrumentationLevel)
      */
     public static byte[] transform(byte[] classFileBuffer) {
@@ -69,7 +72,8 @@ public class JmcVisitor {
      *
      * @param classFileBuffer the input class file as a byte array
      * @param level the instrumentation level controlling which visitors are applied
-     * @return the transformed bytes, or the original bytes for an enum or a class with a finalizer
+     * @return the transformed bytes, or those of an enum or a class with a finalizer, where only the
+     *     accesses to array elements are noted ({@link JmcUntrackedArrays})
      */
     public static byte[] transform(byte[] classFileBuffer, InstrumentationLevel level) {
         return transform(classFileBuffer, level, false);
@@ -85,7 +89,8 @@ public class JmcVisitor {
      * @param classFileBuffer the input class file as a byte array
      * @param level the instrumentation level controlling which visitors are applied
      * @param readValues whether field reads take their values from the scheduling strategy
-     * @return the transformed bytes, or the original bytes for an enum or a class with a finalizer
+     * @return the transformed bytes, or those of an enum or a class with a finalizer, where only the
+     *     accesses to array elements are noted ({@link JmcUntrackedArrays})
      */
     public static byte[] transform(
             byte[] classFileBuffer, InstrumentationLevel level, boolean readValues) {
@@ -112,7 +117,8 @@ public class JmcVisitor {
      *     class can get another superclass
      * @param loaded the loaded class with a given name (with dots) that {@code loader} sees, or
      *     {@code null} if there is none; it must not load a class
-     * @return the transformed bytes, or the original bytes for an enum or a class with a finalizer
+     * @return the transformed bytes, or those of an enum or a class with a finalizer, where only the
+     *     accesses to array elements are noted ({@link JmcUntrackedArrays})
      */
     public static byte[] transform(
             byte[] classFileBuffer,
@@ -143,7 +149,7 @@ public class JmcVisitor {
 
 
         if (enumVisitor.isEnum()) {
-            return classFileBuffer;
+            return JmcUntrackedArrays.note(classFileBuffer, level, hierarchy);
         }
 
         ClassReader finalizerCr = new ClassReader(classFileBuffer);
@@ -153,30 +159,56 @@ public class JmcVisitor {
         finalizerCr.accept(finalizerVisitor, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
 
         if (finalizerVisitor.hasFinalizer()) {
-            return classFileBuffer;
+            return JmcUntrackedArrays.note(classFileBuffer, level, hierarchy);
         }
 
 
         // Phase 3: the main transformation chain (outermost visitor listed first).
-        try {
-            return instrument(classFileBuffer, level, readValues, hierarchy, syncScanData, true);
-        } catch (MethodTooLargeException e) {
-            LOGGER.warn(
-                    "The method {}.{} is too large for the checks of stores in arrays",
-                    e.getClassName(),
-                    e.getMethodName());
-            return instrument(classFileBuffer, level, readValues, hierarchy, syncScanData, false);
+        boolean refusesStores = true;
+        Set<String> withoutArrays = new HashSet<>();
+        while (true) {
+            try {
+                return instrument(
+                        classFileBuffer,
+                        level,
+                        readValues,
+                        hierarchy,
+                        syncScanData,
+                        refusesStores,
+                        withoutArrays);
+            } catch (MethodTooLargeException e) {
+                if (refusesStores) {
+                    refusesStores = false;
+                    LOGGER.warn(
+                            "The method {}.{} is too large for the checks of stores in arrays",
+                            e.getClassName(),
+                            e.getMethodName());
+                } else if (!readValues
+                        && level != InstrumentationLevel.SYNC_POINTS_ONLY
+                        && withoutArrays.add(e.getMethodName() + e.getDescriptor())) {
+                    LOGGER.warn(
+                            "The method {}.{} is too large for the events of array elements",
+                            e.getClassName(),
+                            e.getMethodName());
+                } else {
+                    throw e;
+                }
+            }
         }
     }
 
-    /** The main part of the pipeline; without {@code refusesStores} it adds less code. */
+    /**
+     * The main part of the pipeline; without {@code refusesStores} it adds less code, and in the
+     * methods {@code withoutArrays} (name and descriptor) as well.
+     */
     private static byte[] instrument(
             byte[] classFileBuffer,
             InstrumentationLevel level,
             boolean readValues,
             ClassHierarchy hierarchy,
             JmcSyncScanData syncScanData,
-            boolean refusesStores) {
+            boolean refusesStores,
+            Set<String> withoutArrays) {
         ClassReader cr = new ClassReader(classFileBuffer);
         ClassWriter cw = new HierarchyClassWriter(hierarchy);
 
@@ -187,7 +219,8 @@ public class JmcVisitor {
             // Skip JmcReadWriteVisitor — no field read/write instrumentation
             innermost = cw;
         } else {
-            innermost = new JmcReadWriteVisitor.ReadWriteClassVisitor(cw, readValues);
+            innermost = new JmcReadWriteVisitor.ReadWriteClassVisitor(
+                            cw, readValues, withoutArrays, hierarchy);
         }
 
         // sees what the visitors before it have not replaced

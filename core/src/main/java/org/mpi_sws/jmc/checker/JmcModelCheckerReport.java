@@ -103,6 +103,23 @@ public class JmcModelCheckerReport {
     }
 
     /**
+     * Records that the check found no failure but has not explored every execution, although its
+     * strategy would do so.
+     *
+     * @param reason what the check has not seen
+     */
+    public void setIncomplete(String reason) {
+        setParam("incomplete", reason);
+    }
+
+    /**
+     * @return why the check is incomplete, or {@code null} if it is not
+     */
+    public String getIncomplete() {
+        return getParam("incomplete");
+    }
+
+    /**
      * Records the seed needed to reproduce (replay) the recorded schedule; written by the strategy.
      *
      * @param replaySeed the replay seed

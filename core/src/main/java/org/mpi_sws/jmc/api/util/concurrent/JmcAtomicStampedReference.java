@@ -1,5 +1,6 @@
 package org.mpi_sws.jmc.api.util.concurrent;
 
+import org.mpi_sws.jmc.runtime.JmcArrays;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeUtils;
 
@@ -220,7 +221,7 @@ public class JmcAtomicStampedReference<V> {
             int resultStamp = stamp;
             JmcRuntime.yield();
 
-            stampHolder[0] = resultStamp;
+            JmcArrays.storeInt(stampHolder, 0, resultStamp);
             return result;
         } finally {
             lock.unlock();

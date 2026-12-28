@@ -16,6 +16,8 @@ import org.mpi_sws.jmc.strategies.ReplayableSchedulingStrategy;
 import org.mpi_sws.jmc.strategies.SchedulingStrategy;
 import org.mpi_sws.jmc.strategies.tracker.TrackExecutors;
 
+import java.util.concurrent.ConcurrentSkipListSet;
+import java.util.Set;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
@@ -69,6 +71,28 @@ public class JmcRuntime {
      */
     private static JmcRuntimeConfiguration config;
 
+    /** Why the running check, or the last one, is incomplete. */
+    private static final Set<String> INCOMPLETE = new ConcurrentSkipListSet<>();
+
+    /**
+     * Notes that the check has not explored every execution, although its strategy would do so. It then
+     * ends as incomplete with this reason, and not as completed, unless it finds a failure.
+     *
+     * @param reason what the check has not seen
+     */
+    static void noteIncomplete(String reason) {
+        INCOMPLETE.add(reason);
+    }
+
+    /**
+     * Why the check has not explored every execution, although its strategy would do so.
+     *
+     * @return the reasons, or {@code null} if there is none
+     */
+    public static String incomplete() {
+        return INCOMPLETE.isEmpty() ? null : String.join("; ", INCOMPLETE);
+    }
+
     /**
      * Sets up the runtime with the given configuration.
      *
@@ -79,6 +103,8 @@ public class JmcRuntime {
         Generation.takeExpiredWaits();
         forgetTaskFailures();
         JmcRuntime.config = config;
+        INCOMPLETE.clear();
+        JmcArrays.begin(config.getStrategy());
         scheduler =
                 new Scheduler(
                         config.getStrategy(),
@@ -104,6 +130,8 @@ public class JmcRuntime {
         Generation.takeExpiredWaits();
         forgetTaskFailures();
         JmcRuntime.config = config;
+        INCOMPLETE.clear();
+        JmcArrays.begin(config.getStrategy());
         SchedulingStrategy strategy = config.getStrategy();
         if (!(strategy instanceof ReplayableSchedulingStrategy)) {
             LOGGER.error(
@@ -168,6 +196,7 @@ public class JmcRuntime {
             scheduler.shutdown(report);
         } finally {
             awaitStartedThreads();
+            JmcArrays.end();
         }
     }
 
