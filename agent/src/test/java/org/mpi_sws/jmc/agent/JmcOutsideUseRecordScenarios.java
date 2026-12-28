@@ -230,6 +230,9 @@ public final class JmcOutsideUseRecordScenarios {
             case "compare-no-packages":
                 compareNoPackages();
                 break;
+            case "compare-outside":
+                compareOutside();
+                break;
             case "look":
                 JmcRefusal.beforeTheRecordIsRead(
                         () -> JmcRefusal.classNotInstrumented("c.Broken"));
@@ -539,11 +542,28 @@ public final class JmcOutsideUseRecordScenarios {
 
     private static void compareNoPackages() throws Exception {
         JmcOutsideUseScan.start(INSIDE, false);
-        Program program = program().with(READER, reader(OWNER));
-        compare(program.load(OWNER));
+        compare(program().load(OWNER));
         record("INSIDE");
-        compare(program.load(READER));
-        record("READER");
+    }
+
+    /** The fact {@code ASKED} is the number of class files that the loader was asked for. */
+    private static void compareOutside() throws Exception {
+        JmcOutsideUseScan.start(INSIDE, true);
+        int[] asked = new int[1];
+        Program program =
+                new Program(null) {
+                    @Override
+                    public InputStream getResourceAsStream(String name) {
+                        asked[0]++;
+                        return super.getResourceAsStream(name);
+                    }
+                }.with(OWNER, withValue(OWNER, OBJECT)).with(READER, reader(OWNER));
+        Class<?> reader = program.load(READER);
+        compare(reader);
+        record("COMPARED");
+        System.out.println("ASKED=" + asked[0]);
+        JmcOutsideUseScan.check(reader);
+        record("CHECKED");
     }
 
     private static void loaderError() throws Exception {

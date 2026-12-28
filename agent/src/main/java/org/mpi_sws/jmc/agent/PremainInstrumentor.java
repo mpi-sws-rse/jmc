@@ -144,6 +144,7 @@ public class PremainInstrumentor implements ClassFileTransformer {
                 if (this.agentArgs.isManagedStatics()) {
                     // The class is loaded unchanged; a static field of an instrumented class
                     // that it uses would not be initialized by that use.
+                    JmcOutsideUseScan.shownInside(loader, finalClassName);
                     // The question does not keep the loader: the scan can hold it for long.
                     JmcOutsideUseScan.check(
                             copiedClassBuffer,

@@ -240,10 +240,18 @@ class JmcOutsideUseRecordTest {
         run("compare-shown", "SHOWN", null, "NOT_SHOWN", broken("inside.Owner"));
     }
 
-    /** A class outside that was never shown is still scanned. */
     @Test
     void withoutNamedPackagesALoadedClassInsideIsNotReported() throws Exception {
-        run("compare-no-packages", "INSIDE", null, "READER", USE);
+        run("compare-no-packages", "INSIDE", null);
+    }
+
+    /**
+     * The comparison runs at the end of an execution and calls no loader of the program, so it
+     * does not scan a class outside. The agent scans one that it loads itself.
+     */
+    @Test
+    void aLoadedClassOutsideIsNotScannedByTheComparison() throws Exception {
+        run("compare-outside", "COMPARED", null, "ASKED", "0", "CHECKED", USE);
     }
 
     /** A check asks for the record at the end of each execution, and the agent looks then. */
