@@ -15,6 +15,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Random;
 import java.util.Set;
+import java.util.Spliterator;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
@@ -22,6 +23,7 @@ import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 import java.util.function.Supplier;
+import java.util.stream.Stream;
 
 /**
  * Threads that share only a {@link ConcurrentHashMap}. The expected numbers of executions are counted
@@ -540,5 +542,218 @@ public class ConcurrentHashMapTest {
         }
         same(seen, List.of(1, 2, 3));
         same(changed.mappingCount(), 3L);
+    }
+
+    /** Two critical sections: 2 orders. The value is never the expected one. */
+    @JmcCheck
+    @JmcCheckConfiguration(numIterations = 1000)
+    @JmcTrustStrategy
+    @JmcExpectExecutions(2)
+    public void failingReplaceAndWriter() throws InterruptedException {
+        ConcurrentHashMap<Integer, String> map = new ConcurrentHashMap<>(Map.of(1, "a"));
+        boolean[] replaced = new boolean[1];
+        run(() -> replaced[0] = map.replace(1, "x", "y"), () -> map.put(1, "b"));
+        Check.that(!replaced[0] && map.get(1).equals("b"));
+    }
+
+    /** Two critical sections: 2 orders. The entry is removed only if the writer comes second. */
+    @JmcCheck
+    @JmcCheckConfiguration(numIterations = 1000)
+    @JmcTrustStrategy
+    @JmcExpectExecutions(2)
+    public void removeOfAValueAndWriter() throws InterruptedException {
+        ConcurrentHashMap<Integer, String> map = new ConcurrentHashMap<>(Map.of(1, "a"));
+        run(() -> map.remove(1, "a"), () -> map.put(1, "b"));
+        Check.that(map.get(1).equals("b"));
+    }
+
+    /**
+     * clear reads the entry 1, removes it, and reads again. The addition of 2 is before, between (two
+     * places) or after these three; only in the last case the entry 2 stays.
+     */
+    @JmcCheck
+    @JmcCheckConfiguration(numIterations = 1000)
+    @JmcTrustStrategy
+    @JmcExpectExecutions(4)
+    public void clearAndWriter() throws InterruptedException {
+        ConcurrentHashMap<Integer, String> map = new ConcurrentHashMap<>(Map.of(1, "a"));
+        run(map::clear, () -> map.put(2, "b"));
+        Check.that(!map.containsKey(1));
+    }
+
+    /**
+     * The iterator reads when it is created and when it hands out the entry; setValue writes. The
+     * other write is before, between (two places) or after these three.
+     */
+    @JmcCheck
+    @JmcCheckConfiguration(numIterations = 1000)
+    @JmcTrustStrategy
+    @JmcExpectExecutions(4)
+    public void setValueAndWriter() throws InterruptedException {
+        ConcurrentHashMap<Integer, String> map = new ConcurrentHashMap<>(Map.of(1, "a"));
+        String[] old = new String[1];
+        run(
+                () -> {
+                    for (Map.Entry<Integer, String> e : map.entrySet()) {
+                        old[0] = e.setValue("c");
+                    }
+                },
+                () -> map.put(1, "b"));
+        Check.that(map.get(1).equals("c") || map.get(1).equals("b") && old[0].equals("a"));
+    }
+
+    /** One read event, before or after the writer. */
+    @JmcCheck
+    @JmcCheckConfiguration(numIterations = 1000)
+    @JmcTrustStrategy
+    @JmcExpectExecutions(2)
+    public void sizeAndWriter() throws InterruptedException {
+        ConcurrentHashMap<Integer, String> map = new ConcurrentHashMap<>();
+        int[] size = new int[1];
+        run(() -> size[0] = map.size(), () -> map.put(1, "a"));
+        Check.that(size[0] <= 1);
+    }
+
+    /**
+     * A call for the same key waits for the function: 2 orders, and it never returns the old value
+     * while the function runs, as it can in the JDK.
+     */
+    @JmcCheck
+    @JmcCheckConfiguration(numIterations = 1000)
+    @JmcTrustStrategy
+    @JmcExpectExecutions(2)
+    public void sameKeyWhileAFunctionRuns() throws InterruptedException {
+        ConcurrentHashMap<Integer, String> map = new ConcurrentHashMap<>(Map.of(1, "a"));
+        boolean[] runs = new boolean[1];
+        boolean[] during = new boolean[1];
+        run(
+                () ->
+                        map.compute(
+                                1,
+                                (k, v) -> {
+                                    runs[0] = true;
+                                    Thread.yield();
+                                    runs[0] = false;
+                                    return "b";
+                                }),
+                () -> {
+                    map.putIfAbsent(1, "c");
+                    during[0] = runs[0];
+                });
+        Check.that(map.get(1).equals("b") && !during[0]);
+    }
+
+    /** 2 orders. The exception reaches the caller, the entry stays, and the lock is free again. */
+    @JmcCheck
+    @JmcCheckConfiguration(numIterations = 1000)
+    @JmcTrustStrategy
+    @JmcExpectExecutions(2)
+    public void functionThatThrows() throws InterruptedException {
+        ConcurrentHashMap<Integer, String> map = new ConcurrentHashMap<>(Map.of(1, "a"));
+        boolean[] thrown = new boolean[1];
+        run(
+                () -> {
+                    try {
+                        map.compute(
+                                1,
+                                (k, v) -> {
+                                    throw new IllegalStateException();
+                                });
+                    } catch (IllegalStateException e) {
+                        thrown[0] = true;
+                    }
+                },
+                () -> map.put(2, "b"));
+        Check.that(thrown[0] && map.equals(Map.of(1, "a", 2, "b")));
+    }
+
+    private static class Shared {
+        static final ConcurrentHashMap<Integer, String> MAP = new ConcurrentHashMap<>();
+    }
+
+    /** The reader runs before or after the writer; each execution starts with an empty map. */
+    @JmcCheck
+    @JmcCheckConfiguration(numIterations = 1000)
+    @JmcTrustStrategy
+    @JmcExpectExecutions(2)
+    public void mapInAStaticField() throws InterruptedException {
+        Check.that(Shared.MAP.isEmpty());
+        run(() -> Shared.MAP.get(1), () -> Shared.MAP.put(1, "a"));
+        Check.that(Shared.MAP.size() == 1);
+    }
+
+    /**
+     * A stream reads for each entry and once more to find the end, but not when it is created. The
+     * addition of 2 is before, between or after the two reads that go by the entry 1.
+     */
+    @JmcCheck
+    @JmcCheckConfiguration(numIterations = 1000)
+    @JmcTrustStrategy
+    @JmcExpectExecutions(3)
+    public void streamAndWriter() throws InterruptedException {
+        ConcurrentHashMap<Integer, String> map = new ConcurrentHashMap<>(Map.of(1, "a"));
+        List<Integer> seen = new ArrayList<>();
+        run(() -> map.keySet().stream().forEach(seen::add), () -> map.put(2, "b"));
+        Check.that(seen.equals(List.of(1)) || seen.equals(List.of(1, 2)));
+    }
+
+    /** Streams of a map with the entries 1=10, 2=20, 3=30 that change it on the way. */
+    private static List<Function<Map<Integer, Integer>, Object>> streams() {
+        return List.of(
+                m -> {
+                    List<Integer> seen = new ArrayList<>();
+                    m.keySet().stream().forEach(k -> {
+                        seen.add(k);
+                        m.remove(k + 1);
+                    });
+                    return seen;
+                },
+                m -> {
+                    Stream<Integer> s = m.keySet().stream();
+                    m.remove(1);
+                    m.put(4, 40);
+                    return s.toList();
+                },
+                m -> m.values().stream().peek(v -> m.replaceAll((k, x) -> x + 1)).toList(),
+                m -> {
+                    m.entrySet().stream().filter(e -> e.getKey() > 1).forEach(e -> e.setValue(0));
+                    return m.toString();
+                },
+                m -> m.entrySet().stream().peek(e -> m.remove(3)).map(Object::toString).toList(),
+                m -> {
+                    Iterator<Integer> i = m.keySet().stream().iterator();
+                    List<Integer> seen = new ArrayList<>(List.of(i.next()));
+                    m.remove(2);
+                    i.forEachRemaining(seen::add);
+                    return seen;
+                },
+                m -> m.keySet().stream().peek(k -> m.remove(k + 1)).limit(2).toList(),
+                m -> {
+                    Spliterator<Integer> s = m.values().spliterator();
+                    List<Object> seen = new ArrayList<>();
+                    while (s.tryAdvance(seen::add)) {
+                        m.remove(2);
+                    }
+                    m.put(5, 50);
+                    seen.add(s.tryAdvance(seen::add));
+                    seen.add(s.characteristics());
+                    return seen;
+                });
+    }
+
+    /** The JDK's map has these small keys in the same order. */
+    @JmcCheck
+    @JmcCheckConfiguration(numIterations = 1000)
+    @JmcTrustStrategy
+    @JmcExpectExecutions(1)
+    public void streamsAsInTheJdk() {
+        List<Object> found = new ArrayList<>();
+        for (var stream : streams()) {
+            Map<Integer, Integer> jdk = jdkMap();
+            jdk.putAll(new TreeMap<>(Map.of(1, 10, 2, 20, 3, 30)));
+            found.add(stream.apply(three()));
+            same(found.get(found.size() - 1), stream.apply(jdk));
+        }
+        same(found.subList(0, 2), List.of(List.of(1, 3), List.of(2, 3, 4)));
     }
 }

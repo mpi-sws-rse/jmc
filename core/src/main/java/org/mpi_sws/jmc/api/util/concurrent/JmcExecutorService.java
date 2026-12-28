@@ -43,6 +43,8 @@ public class JmcExecutorService extends ThreadPoolExecutor {
     private final AtomicBoolean isShutdown = new AtomicBoolean(false);
     /** Whether the workers were stopped at the end of an iteration; new ones start with the next task. */
     private boolean workersStopped;
+    /** The names of the workers. */
+    private final JmcPoolNames names;
     /** The tasks submitted in this iteration, for {@link #awaitTermination}. */
     private final List<JmcFuture<?>> submitted = new ArrayList<>();
     /**
@@ -80,6 +82,7 @@ public class JmcExecutorService extends ThreadPoolExecutor {
                 new LinkedBlockingQueue<>(),
                 new JmcThreadFactory());
         this.capacity = capacity;
+        this.names = new JmcPoolNames(capacity, true, false);
         startWorkers();
     }
 
@@ -98,6 +101,7 @@ public class JmcExecutorService extends ThreadPoolExecutor {
                 new LinkedBlockingQueue<>(),
                 threadFactory);
         this.capacity = capacity;
+        this.names = new JmcPoolNames(capacity, true, true);
         startWorkers();
     }
 
@@ -127,6 +131,7 @@ public class JmcExecutorService extends ThreadPoolExecutor {
                 receivedQueue
         );
         this.capacity = maximumPoolSize;
+        this.names = new JmcPoolNames(capacity, corePoolSize == maximumPoolSize, false);
         startWorkers();
     }
 
@@ -140,7 +145,7 @@ public class JmcExecutorService extends ThreadPoolExecutor {
         workers.clear();
         accepted.clear();
         for (int i = 0; i < capacity; i++) {
-            JmcExecutorWorker worker = new JmcExecutorWorker(i, queue, counter);
+            JmcExecutorWorker worker = new JmcExecutorWorker(i, queue, counter, names);
             workers.add(worker);
             worker.start();
         }
@@ -518,6 +523,7 @@ public class JmcExecutorService extends ThreadPoolExecutor {
             }
             forgetEarlierTasks();
             submitted.add(future);
+            names.submitted();
             accepted.add(future);
         }
         if (ordered) {
@@ -751,6 +757,8 @@ public class JmcExecutorService extends ThreadPoolExecutor {
         private final AtomicInteger workCounter;
         /** This worker's index in the pool. */
         private final int id;
+        /** The names of the pool; the worker gets one with each task. */
+        private final JmcPoolNames names;
 
         /**
          * The generation of the task this worker runs now, or {@link GenerationCarrier#NONE} while it
@@ -762,9 +770,14 @@ public class JmcExecutorService extends ThreadPoolExecutor {
          * @param id this worker's index
          * @param queue the shared queue of futures to run
          * @param workCounter the shared running-task counter
+         * @param names the names of the pool
          */
         public JmcExecutorWorker(
-                int id, BlockingQueue<Runnable> queue, AtomicInteger workCounter) {
+                int id,
+                BlockingQueue<Runnable> queue,
+                AtomicInteger workCounter,
+                JmcPoolNames names) {
+            this.names = names;
             this.queue = queue;
             this.workCounter = workCounter;
             this.id = id;
@@ -818,11 +831,13 @@ public class JmcExecutorService extends ThreadPoolExecutor {
                     LOGGER.debug("Received task {} in worker {}", task.getTaskId(), id);
                     workCounter.incrementAndGet();
                     carried = task.taskGeneration();
+                    names.start(carried);
                     try {
                         task.runByWorker();
                     } catch (LeftoverThreadExit x) {
                         // A task of an earlier iteration or check ended; nothing is reported for it.
                     }
+                    names.end();
                     workCounter.decrementAndGet();
                 } catch (InterruptedException e) {
                     LOGGER.debug("Interrupted", e);

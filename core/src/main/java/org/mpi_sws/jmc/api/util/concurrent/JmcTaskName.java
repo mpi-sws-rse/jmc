@@ -1,6 +1,7 @@
 package org.mpi_sws.jmc.api.util.concurrent;
 
 import org.mpi_sws.jmc.runtime.Generation;
+import org.mpi_sws.jmc.runtime.HaltExecutionException;
 import org.mpi_sws.jmc.runtime.JmcRefusal;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 
@@ -54,6 +55,10 @@ public record JmcTaskName(JmcTaskName maker, int number, String initialized) {
     private static final Map<Long, JmcTaskName> NAMES = new HashMap<>();
 
     private static final Map<JmcTaskName, Integer> MADE = new HashMap<>();
+
+    /** How many pools each task made. */
+    private static final Map<JmcTaskName, Integer> POOLS = new HashMap<>();
+
     private static long generation = -1;
 
     /** The name of the static initializer that the calling thread runs, or null. */
@@ -74,6 +79,7 @@ public record JmcTaskName(JmcTaskName maker, int number, String initialized) {
             generation = now;
             NAMES.clear();
             MADE.clear();
+            POOLS.clear();
             NAMES.put(1L, MAIN);
         }
     }
@@ -122,6 +128,59 @@ public record JmcTaskName(JmcTaskName maker, int number, String initialized) {
         String use = "a read-write lock or ThreadLocalRandom in a task that JMC cannot name";
         JmcRefusal.refuse(use);
         throw new UnsupportedOperationException(use);
+    }
+
+    /** The name of a task of the current execution, or null if it has none. */
+    static synchronized JmcTaskName of(Long task) {
+        renew();
+        return NAMES.get(task);
+    }
+
+    /**
+     * Names a new pool after the calling task, as a thread object; pools are counted on their own.
+     *
+     * @return the name, or null outside a check
+     */
+    static JmcTaskName ofNewPool() {
+        if (!JmcRefusal.inACheck()) {
+            return null;
+        }
+        Long task;
+        try {
+            task = JmcRuntime.currentTask();
+        } catch (HaltExecutionException e) {
+            return null; // the checker is between two executions
+        }
+        JmcTaskName initializer = initializer();
+        synchronized (JmcTaskName.class) {
+            JmcTaskName maker = initializer != null ? initializer : of(task);
+            return maker == null
+                    ? null
+                    : new JmcTaskName(maker, POOLS.merge(maker, 1, Integer::sum), null);
+        }
+    }
+
+    boolean isMadeByMain() {
+        return MAIN.equals(maker);
+    }
+
+    /**
+     * The name as a decimal number, for a name such as {@code Thread-2}. Main's objects are counted;
+     * the number of another task's object is that of the task, followed by the object's own with three
+     * digits: {@code 2001} is the first of the task 2. Two objects have different numbers if no task
+     * makes 1000 of them.
+     *
+     * @param first the number of main's first object: 2 for a thread, as main is task 1
+     */
+    String digits(int first) {
+        if (isMadeByMain()) {
+            return String.valueOf(first + number - 1);
+        }
+        String own = (number < 10 ? "00" : number < 100 ? "0" : "") + number;
+        return (maker.initialized == null
+                        ? maker.digits(2)
+                        : 1_000_000 + Math.floorMod(maker.initialized.hashCode(), 1_000_000))
+                + own;
     }
 
     /** Main has the number 1 and the k-th thread object of main k + 1; 0 for all others. */

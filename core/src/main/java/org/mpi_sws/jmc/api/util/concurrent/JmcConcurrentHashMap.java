@@ -22,7 +22,6 @@ import java.util.NoSuchElementException;
 import java.util.Objects;
 import java.util.Set;
 import java.util.Spliterator;
-import java.util.Spliterators;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.function.BiConsumer;
@@ -45,20 +44,29 @@ import java.util.stream.Stream;
  * function once, inside the critical section, as the JDK does. An iterator raises a read event for
  * each step, looks ahead by one entry and sees changes made meanwhile; {@code clear}, {@code
  * putAll}, {@code containsValue}, {@code equals}, {@code forEach}, {@code replaceAll} and the calls
- * of the views go through the entries one by one.
+ * of the views go through the entries one by one. A stream does so too, and does not look ahead.
  *
  * <p>Three differences, which the report of a check that uses such a call names. {@code size} and
  * {@code isEmpty} are exact here; in the JDK they can miss modifications that other threads have not
  * finished. The entries come in the order in which their keys were first added, not in the order of
  * the hash codes, which can differ from one execution to the next; and a step of an iterator takes a
  * value and looks for the next entry at once. While a function runs, every other modification waits;
- * in the JDK only those wait whose keys fall into the same bin, so a check can find a deadlock that
- * the JDK has for other hash codes only.
+ * in the JDK only those wait whose keys fall into the same bin, and {@code putIfAbsent} and {@code
+ * computeIfAbsent} for a key that is there do not wait even then if it is the first of its bin. So a
+ * check can miss that such a call returns while a function runs, and can find a deadlock that the JDK
+ * has for other hash codes only, or does not have.
  *
  * <p>{@code equals} of the keys, and of the values in {@code remove(key, value)} and {@code
  * replace(key, old, new)}, run inside the critical section, as in the JDK.
  *
- * <p>The bulk calls with a parallelism threshold, {@code parallelStream}, serialization and a
+ * <p>A removed key keeps its place in the list, so that it comes back there. The memory of a map and
+ * the time of each call grow with the number of different keys that it has ever had, and an entry
+ * that is added again refers to the removed ones before it.
+ *
+ * <p>A stream of a map that has never had an entry sees those that are added before it runs; the
+ * JDK's stream does not.
+ *
+ * <p>The bulk calls with a parallelism threshold, parallel streams, serialization and a
  * modification of the map by a function that the map runs are not supported and end the check. So
  * does the strategy {@code jmt}: with all entries in one location it would see a synchronization
  * between threads that use different keys, and miss weak outcomes.
@@ -89,8 +97,10 @@ public class JmcConcurrentHashMap<K, V> extends AbstractMap<K, V>
     static final String FUNCTION_LIMIT =
             "ConcurrentHashMap: while compute, computeIfAbsent, computeIfPresent or merge runs its"
                     + " function, every other modification of the map waits. In the JDK only those with"
-                    + " a key in the same bin wait, so a deadlock found here may need other hash codes,"
-                    + " and what the program does after that point with these hash codes is not covered.";
+                    + " a key in the same bin wait, and putIfAbsent and computeIfAbsent for a key that"
+                    + " is there can return at once even then. So a deadlock found here may need other"
+                    + " hash codes or not exist in the JDK, and what the program does if such a call"
+                    + " does not wait is not covered.";
 
     /**
      * An entry, or the place of a removed one if the value is null. Never modified.
@@ -685,6 +695,59 @@ public class JmcConcurrentHashMap<K, V> extends AbstractMap<K, V>
         return new Entries();
     }
 
+    /**
+     * Goes through the map as the JDK's spliterators do: nothing is looked up when it is created, and
+     * the next entry only when it is asked for, so after the action for the previous one.
+     */
+    private static final class Walk<K, V, T> implements Spliterator<T> {
+        private final JmcConcurrentHashMap<K, V> map;
+        private final BiFunction<K, V, T> part;
+        private final int characteristics;
+        private int next;
+        private boolean ended;
+
+        private Walk(JmcConcurrentHashMap<K, V> map, BiFunction<K, V, T> part, int distinct) {
+            CheckLimits.note(ORDER_LIMIT);
+            this.map = map;
+            this.part = part;
+            this.characteristics = CONCURRENT | NONNULL | distinct;
+        }
+
+        @Override
+        public boolean tryAdvance(Consumer<? super T> action) {
+            Objects.requireNonNull(action);
+            if (ended) {
+                return false;
+            }
+            List<Node<K, V>> content = map.load();
+            int now = live(content, next);
+            if (now == content.size()) {
+                ended = true;
+                return false;
+            }
+            next = now + 1;
+            action.accept(part.apply(content.get(now).key(), content.get(now).value()));
+            return true;
+        }
+
+        /** Called by a parallel stream, whose threads JMC does not control. */
+        @Override
+        public Spliterator<T> trySplit() {
+            throw unsupported("parallel stream, or trySplit, of a view");
+        }
+
+        /** Unknown; so a parallel stream calls {@link #trySplit} before it reads an entry. */
+        @Override
+        public long estimateSize() {
+            return Long.MAX_VALUE;
+        }
+
+        @Override
+        public int characteristics() {
+            return characteristics;
+        }
+    }
+
     private void writeObject(ObjectOutputStream out) throws IOException {
         throw unsupported("serialization");
     }
@@ -904,9 +967,7 @@ public class JmcConcurrentHashMap<K, V> extends AbstractMap<K, V>
 
         @Override
         public Spliterator<K> spliterator() {
-            return Spliterators.spliteratorUnknownSize(
-                    iterator(),
-                    Spliterator.CONCURRENT | Spliterator.NONNULL | Spliterator.DISTINCT);
+            return new Walk<>(map, (k, v) -> k, Spliterator.DISTINCT);
         }
 
         @Override
@@ -970,8 +1031,7 @@ public class JmcConcurrentHashMap<K, V> extends AbstractMap<K, V>
 
         @Override
         public Spliterator<V> spliterator() {
-            return Spliterators.spliteratorUnknownSize(
-                    iterator(), Spliterator.CONCURRENT | Spliterator.NONNULL);
+            return new Walk<>(JmcConcurrentHashMap.this, (k, v) -> v, 0);
         }
 
         @Override
@@ -1077,9 +1137,7 @@ public class JmcConcurrentHashMap<K, V> extends AbstractMap<K, V>
 
         @Override
         public Spliterator<Map.Entry<K, V>> spliterator() {
-            return Spliterators.spliteratorUnknownSize(
-                    iterator(),
-                    Spliterator.CONCURRENT | Spliterator.NONNULL | Spliterator.DISTINCT);
+            return new Walk<>(JmcConcurrentHashMap.this, Entry::new, Spliterator.DISTINCT);
         }
 
         @Override

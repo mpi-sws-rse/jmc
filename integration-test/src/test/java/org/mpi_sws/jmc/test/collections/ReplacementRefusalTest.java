@@ -25,6 +25,7 @@ import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
+import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 
 /**
@@ -302,6 +303,30 @@ public class ReplacementRefusalTest {
                         ConcurrentHashMap<Integer, Integer> map = new ConcurrentHashMap<>();
                         map.computeIfAbsent(1, k -> map.putIfAbsent(2, 2));
                     });
+        }
+    }
+
+    /** Its other threads are not JMC's; the call is refused before the first of them starts. */
+    @Test
+    public void parallelStreamOfAHashMap() {
+        String name = "java.util.concurrent.ConcurrentHashMap: parallel stream, or trySplit, of a view";
+        Supplier<ConcurrentHashMap<Integer, Integer>> map =
+                () -> new ConcurrentHashMap<>(Map.of(1, 1, 2, 2));
+        for (String strategy : List.of("trust", "random")) {
+            refused(
+                    strategy,
+                    name,
+                    () -> map.get().keySet().stream().parallel().forEach(k -> {}));
+            refused(strategy, name, () -> map.get().values().stream().parallel().count());
+            refused(
+                    strategy,
+                    name,
+                    () -> map.get().entrySet().stream().parallel().distinct().toList());
+            refused(
+                    strategy,
+                    name,
+                    () -> map.get().keySet().stream().parallel().anyMatch(k -> k == 1));
+            refused(strategy, name, () -> map.get().keySet().spliterator().trySplit());
         }
     }
 
