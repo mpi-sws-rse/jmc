@@ -66,7 +66,7 @@ class StateCleanupMemoryTest {
      */
     static final class Statics {
 
-        /** What the agent adds: the runtime calls it before each execution after the first. */
+        /** What the agent adds: the runtime calls it before each execution. */
         static void $staticInitExplicit() {}
     }
 
@@ -631,7 +631,7 @@ class StateCleanupMemoryTest {
      * Loads the classes below whose names begin with Init itself, and all others as usual. Each run of a program uses a
      * loader of its own, so that the static initialisers run in each run. A class whose static field main writes
      * registers itself with the runtime, as the agent makes it do; the runtime then calls its {@code
-     * $staticInitExplicit} before each execution after the first.
+     * $staticInitExplicit} before each execution after that.
      */
     private static final class Fresh extends ClassLoader {
         private static final String PREFIX = StateCleanupMemoryTest.class.getName() + "$Init";

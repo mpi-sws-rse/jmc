@@ -88,7 +88,7 @@ class StateMemoryEventTest {
      */
     static final class Statics {
 
-        /** What the agent adds: the runtime calls it before each execution after the first. No field needs it here. */
+        /** What the agent adds: the runtime calls it before each execution. No field needs it here. */
         static void $staticInitExplicit() {}
     }
 

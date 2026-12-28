@@ -27,7 +27,7 @@ import java.util.function.BooleanSupplier;
  * Writes to static fields under the {@code mp-state} strategy, in programs that the agent instruments.
  *
  * <p>The search runs the program once per execution in one JVM. The runtime runs the static initializers of the classes
- * again before each execution after the first, and nothing else gives a static field its initial value back. So a write
+ * again before each execution, and nothing else gives a static field its initial value back. So a write
  * to a static field of a class without a static initializer would still be there in the next execution. The strategy
  * ends the check with "not supported" at such a write.
  *

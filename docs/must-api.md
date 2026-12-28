@@ -167,7 +167,8 @@ states.
         initialiser runs after it, and it is already there in an execution that does not use the writing class
         or reads the field before using it;
       - a refused write has happened: a later check in the same JVM starts from its value, as it does for
-        everything else in this list that an initialiser does not give back;
+        everything else in this list that an initialiser does not give back or computes from what was there
+        before;
       - a write by code that still runs after the check has ended its process (a `finally` block, say) is not
         looked at;
       - a write that the agent does not report is not seen: by an enum's own code, by a class the agent does not
