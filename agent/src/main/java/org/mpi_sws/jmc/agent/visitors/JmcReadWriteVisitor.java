@@ -33,6 +33,18 @@ public class JmcReadWriteVisitor {
         /** Set of final field names in this class (format: "owner/name") */
         private final Set<String> finalFields = new HashSet<>();
 
+        /** The names of the fields that the compiler has added to this class. */
+        private final Set<String> syntheticFields = new HashSet<>();
+
+        /**
+         * Whether only the compiler writes fields before the call of {@code super(...)}: the class file
+         * names a Java source file and is older than Java 22, which allows such writes in the source.
+         */
+        private boolean onlySyntheticBeforeSuper;
+
+        /** Whether the class file is older than Java 22. */
+        private boolean beforeJava22;
+
         /**
          * Constructor.
          *
@@ -94,12 +106,20 @@ public class JmcReadWriteVisitor {
                 String superName,
                 String[] interfaces) {
             className = name;
+            beforeJava22 = (version & 0xFFFF) < Opcodes.V22;
 
             if ((access & Opcodes.ACC_INTERFACE) != 0) {
                 isInterface = true;
             }
 
             super.visit(version, access, name, signature, superName, interfaces);
+        }
+
+        @Override
+        public void visitSource(String source, String debug) {
+            onlySyntheticBeforeSuper =
+                    beforeJava22 && source != null && source.endsWith(".java");
+            super.visitSource(source, debug);
         }
 
         /**
@@ -118,6 +138,9 @@ public class JmcReadWriteVisitor {
             // Track final fields
             if ((access & Opcodes.ACC_FINAL) != 0) {
                 finalFields.add(className + "/" + name);
+            }
+            if ((access & Opcodes.ACC_SYNTHETIC) != 0) {
+                syntheticFields.add(name);
             }
             return super.visitField(access, name, descriptor, signature, value);
         }
@@ -149,9 +172,12 @@ public class JmcReadWriteVisitor {
                 return mv;
             }
 
-            return new ReadWriteMethodVisitor(
-                    mv, access, descriptor, "<init>".equals(name), className, finalFields, readValues,
-                    !withoutArrays.contains(name + descriptor), hierarchy);
+            ReadWriteMethodVisitor method =
+                    new ReadWriteMethodVisitor(
+                            mv, access, descriptor, "<init>".equals(name), className, finalFields, readValues,
+                            !withoutArrays.contains(name + descriptor), hierarchy);
+            method.syntheticFields = onlySyntheticBeforeSuper ? syntheticFields : null;
+            return method;
         }
     }
 
@@ -167,6 +193,10 @@ public class JmcReadWriteVisitor {
         private final boolean constructor;
         /** For a constructor, whether {@code super(...)}/{@code this(...)} has run yet (see {@link #constructorNotInitialized}). */
         private boolean constructorInitialized = false;
+        /** The objects made in the arguments of that call whose own constructor has not been called yet. */
+        private int newObjects = 0;
+        /** The fields that the compiler has added, or {@code null} if others can be written before {@code super(...)}. */
+        private Set<String> syntheticFields;
 
         /** Internal name of the class being visited. */
         private final String className;
@@ -226,8 +256,8 @@ public class JmcReadWriteVisitor {
          * field is exempt.
          *
          * <p>Exemptions (no instrumentation): {@code java/lang/System} fields, the compiler-generated
-         * {@code $assertionsDisabled} field, a constructor's fields before {@code super(...)} has run
-         * (see {@link #constructorNotInitialized}), and final fields. When instrumentation is emitted,
+         * {@code $assertionsDisabled} field, a write to the object of the constructor before {@code
+         * super(...)} has run (see {@link #mayWriteNewObject}), and final fields. When instrumentation is emitted,
          * {@link #instrumented} is set so the caller inserts a following yield.
          *
          * @param owner the internal name of the field's owner
@@ -246,7 +276,7 @@ public class JmcReadWriteVisitor {
                 // Ignore assertionsDisabled field
                 return;
             }
-            if (constructorNotInitialized()) {
+            if (isWrite && mayWriteNewObject(owner, name)) {
                 return;
             }
             // Skip final fields - they don't need synchronization
@@ -264,8 +294,7 @@ public class JmcReadWriteVisitor {
 
         /**
          * Reports whether we are inside a constructor before its {@code super(...)}/{@code this(...)}
-         * call has run — the window in which field writes must not be instrumented (the object is not
-         * yet fully constructed).
+         * call has run: the code of the arguments of that call.
          *
          * @return {@code true} only for a constructor whose initializer chain has not yet executed
          */
@@ -274,6 +303,22 @@ public class JmcReadWriteVisitor {
             // 1. not a constructor
             // 2. or a constructor that has been initialized
             return constructor && !constructorInitialized;
+        }
+
+        /**
+         * Whether a write can be one to the object of the constructor before {@code super(...)} has run.
+         * The object cannot be passed to a method then, so the write is not reported. No other thread
+         * can see it.
+         *
+         * <p>Before Java 22 the source cannot contain such a write; the compiler adds some, for the
+         * outer object and captured variables. From Java 22 on, and in other languages, there can be
+         * more. In a class file of Java 22 or later, or one that does not name a Java source file, a
+         * write to another object of the same class is therefore not reported here.
+         */
+        private boolean mayWriteNewObject(String owner, String name) {
+            return constructorNotInitialized()
+                    && owner.equals(className)
+                    && (syntheticFields == null || syntheticFields.contains(name));
         }
 
         /**
@@ -360,8 +405,8 @@ public class JmcReadWriteVisitor {
 
         /**
          * Checks whether a (static) field should be instrumented, applying the same exemptions as
-         * {@link #insertUpdateEventCall}: {@code java/lang/System} fields, {@code $assertionsDisabled},
-         * pre-{@code super()} constructor fields, and final fields are all excluded.
+         * {@link #insertUpdateEventCall}: {@code java/lang/System} fields, {@code $assertionsDisabled}
+         * and final fields are excluded.
          *
          * @param owner the internal name of the field's owner
          * @param name the field name
@@ -372,9 +417,6 @@ public class JmcReadWriteVisitor {
                 return false;
             }
             if (Objects.equals(name, "$assertionsDisabled")) {
-                return false;
-            }
-            if (constructorNotInitialized()) {
                 return false;
             }
             String fieldKey = owner + "/" + name;
@@ -405,8 +447,8 @@ public class JmcReadWriteVisitor {
 
         /**
          * Tracks constructor initialization; it does not itself instrument calls. An {@code
-         * INVOKESPECIAL <init>} marks the constructor's {@code super(...)}/{@code this(...)} as having
-         * run (setting {@link #constructorInitialized}), which re-enables field-write instrumentation
+         * INVOKESPECIAL <init>} that is not the one of an object made in the arguments marks the
+         * constructor's {@code super(...)}/{@code this(...)} as having run (setting {@link #constructorInitialized}), which re-enables field-write instrumentation
          * for the remainder of the constructor. The call is forwarded unchanged.
          *
          * @param opcode the invocation opcode
@@ -422,7 +464,11 @@ public class JmcReadWriteVisitor {
                 // We do not instrument method calls in this visit method
                 if (Objects.equals(name, "<init>")) {
                     // If this is a constructor, we need to track if it has been initialized
-                    constructorInitialized = true;
+                    if (newObjects > 0) {
+                        newObjects--;
+                    } else {
+                        constructorInitialized = true;
+                    }
                 }
             }
             if (arrays && JmcArrayCalls.replace(mv, hierarchy, opcode, owner, name, descriptor)) {
@@ -489,6 +535,9 @@ public class JmcReadWriteVisitor {
 
         @Override
         public void visitTypeInsn(int opcode, String type) {
+            if (opcode == Opcodes.NEW && constructorNotInitialized()) {
+                newObjects++;
+            }
             fresh = opcode == Opcodes.ANEWARRAY || opcode == Opcodes.CHECKCAST && fresh;
             super.visitTypeInsn(opcode, type);
         }
