@@ -1,5 +1,6 @@
 package org.mpi_sws.jmc.api.util.concurrent;
 
+import org.mpi_sws.jmc.runtime.CheckAssumptions;
 import org.mpi_sws.jmc.runtime.CheckLimits;
 import org.mpi_sws.jmc.runtime.Generation;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
@@ -25,12 +26,12 @@ import java.util.Objects;
  *       As in the JDK, only a key that is in the map is kept: the program can change any other.
  * </ul>
  *
- * <p>All these accesses are in the one synchronization order of the strategy, with those to volatile
+ * <p>Each of these accesses is one action in the order that Java gives the accesses to volatile
  * fields and the locks. So a check misses executions in which a lookup misses an update against such an
  * order: one thread puts a key and then reads 0 from a volatile field, another writes 1 to the field
  * and then finds the key absent. The formal rule of the documentation does not exclude this: it orders
  * only a lookup that reports a value after the update of that value. The JDK reads a bin in acquire
- * mode, which does not exclude it either. The report names this limit.
+ * mode, which does not exclude it either. The result names this assumption, and the report the limit.
  *
  * @param <V> the type of the values
  */
@@ -46,10 +47,14 @@ final class JmcMapByKey<V> {
 
     /** What a check does not cover in which a thread looks up a key. */
     static final String ORDER_LIMIT =
-            "ConcurrentHashMap under jmt: all calls have one order, together with the accesses to"
-                    + " volatile fields and the locks, that every thread sees; executions in which a"
-                    + " lookup misses an update of another thread against such an order are not"
-                    + " covered.";
+            "ConcurrentHashMap under jmt: each call is one action in the order Java gives the volatile"
+                    + " accesses and the locks; executions in which a lookup misses an update of"
+                    + " another thread against this order are not covered.";
+
+    /** The same as a part of the result. */
+    static final String ORDER_ASSUMPTION =
+            "each call of a ConcurrentHashMap is one action in the order Java gives the volatile"
+                    + " accesses and the locks";
 
     /** Stands for a read to which the strategy supplies no value. */
     private static final Object NO_VALUE = new Object();
@@ -102,6 +107,7 @@ final class JmcMapByKey<V> {
     private static void noteOrder() {
         if (!JmcTaskName.onlyMain()) {
             CheckLimits.note(ORDER_LIMIT);
+            CheckAssumptions.note(ORDER_ASSUMPTION);
         }
     }
 

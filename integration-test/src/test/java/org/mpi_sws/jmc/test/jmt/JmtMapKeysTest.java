@@ -1,6 +1,7 @@
 package org.mpi_sws.jmc.test.jmt;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -134,11 +135,17 @@ public class JmtMapKeysTest {
     @Test
     public void bothGetNull() throws Exception {
         assertEquals(6, executions(JmtMapKeysProgram::eachGetsTheOther));
-        assertTrue(lastReport.getLimits().toString().contains("all calls have one order"));
+        assertTrue(lastReport.getLimits().toString().contains("each call is one action"));
+        assertEquals(
+                "each call of a ConcurrentHashMap is one action in the order Java gives the volatile"
+                        + " accesses and the locks",
+                lastReport.getAssumption());
         executions(JmtMapKeysProgram::callsOfGet);
         assertEquals(0, lastReport.getLimits().size());
+        assertNull(lastReport.getAssumption());
         assertEquals(2, executions(JmtMapKeysProgram::twoPuts));
         assertEquals(0, lastReport.getLimits().size());
+        assertNull(lastReport.getAssumption());
     }
 
     /** The two threads put in one order or the other. */
