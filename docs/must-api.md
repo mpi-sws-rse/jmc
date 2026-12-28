@@ -138,7 +138,8 @@ states.
   - *Other concurrency.* Java locks, `synchronized` blocks, `wait`/`notify` and threads that are not processes of
     this API fail the run.
   - *Static initialisers.* A static initialiser may compute and fill fields but must not call this API. The checker
-    runs it again at the start of every later execution, so it must assign every static field it uses, not only
+    runs it again at the start of every later execution, those of later checks in the same JVM and replays
+    included, so it must assign every static field it uses, not only
     add to it.
   - *Static fields.* A write to a static field ends the run with "not supported" unless the class that declares
     the field has a static initialiser that JMC runs again before each execution: nothing else would give the
