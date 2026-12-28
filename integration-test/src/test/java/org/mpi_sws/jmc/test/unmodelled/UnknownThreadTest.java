@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.RepeatedTest;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -19,11 +20,18 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ForkJoinPool;
+import java.util.concurrent.TimeUnit;
 import java.util.function.IntConsumer;
 import java.util.stream.IntStream;
 
 /** A check ends as not supported if a thread that JMC does not control runs code of the program. */
 public class UnknownThreadTest {
+
+    /** Parts of the work of a refused check can still be in the pool, and must not run in the next check. */
+    @AfterEach
+    void emptyThePool() {
+        assertTrue(ForkJoinPool.commonPool().awaitQuiescence(30, TimeUnit.SECONDS));
+    }
 
     /** Stands for a library that is not instrumented and runs a function on a thread of its own. */
     @JmcIgnoreInstrumentation
@@ -197,5 +205,26 @@ public class UnknownThreadTest {
                             return null;
                         })
                 .join();
+    }
+
+    /** The parts then go to that pool, and the common one has no threads. */
+    @Test
+    @Timeout(60)
+    void dividedWorkInACheckOnAThreadOfAnotherPoolIsRefused() {
+        ForkJoinPool pool = new ForkJoinPool(1);
+        try {
+            JmcCheckerException e =
+                    pool.submit(
+                                    () ->
+                                            assertThrows(
+                                                    JmcCheckerException.class,
+                                                    () -> check("trust", () -> new Program().writeInADividedWork())))
+                            .join();
+            assertEquals(
+                    "not supported: code of the program in a parallel stream or another ForkJoinTask",
+                    e.getMessage());
+        } finally {
+            pool.shutdown();
+        }
     }
 }

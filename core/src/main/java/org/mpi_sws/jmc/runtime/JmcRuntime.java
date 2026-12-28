@@ -941,6 +941,7 @@ public class JmcRuntime {
      */
     public static void countStep() {
         JmcRefusal.refuseUnknownThread();
+        JmcRefusal.refuseDividedWork();
         boolean passed;
         Generation.beginDelivery();
         try {

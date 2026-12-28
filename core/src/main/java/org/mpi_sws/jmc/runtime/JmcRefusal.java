@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.ForkJoinTask;
+import java.util.concurrent.ForkJoinWorkerThread;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -163,8 +164,13 @@ public final class JmcRefusal {
 
     private static final StackWalker STACK = StackWalker.getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE);
 
-    /** Whether the common pool never has threads, because its parallelism is 0. */
-    private static final boolean NO_COMMON_THREADS = ForkJoinPool.getCommonPoolParallelism() == 0;
+    /**
+     * Whether the common pool can be without threads for good, because its parallelism is 0: by its
+     * property, or by default on one processor. {@code getCommonPoolParallelism} says 1 then.
+     */
+    private static final boolean MAY_HAVE_NO_THREADS =
+            Integer.getInteger("java.util.concurrent.ForkJoinPool.common.parallelism", 1) <= 0
+                    || Runtime.getRuntime().availableProcessors() == 1;
 
     /**
      * Refuses an event of a task that runs a part of a parallel stream, or of other work divided by {@link
@@ -172,8 +178,10 @@ public final class JmcRefusal {
      * happen to do all of it, so that {@link #refuseUnknownThread} never sees a thread of the pool. The
      * order of the parts then looks fixed, and the check would miss the other ones.
      *
-     * <p>The stack of the calling thread is read only if the common pool has threads. Work that was divided
-     * has given a part to the pool before the caller does the first one, and this starts a thread. Work
+     * <p>The stack of the calling thread is read only if the common pool has threads, or never has any, or
+     * if the caller is a thread of such a pool itself, which gives the parts to its own pool. Work that was
+     * divided has given a part to the pool before the caller does the first one, and this starts or wakes a
+     * thread of that pool, except if the program sets a thread factory that makes none. Work
      * that is too small to be divided stays with the caller in Java too; it is refused only if the pool has
      * threads from other work.
      *
@@ -182,7 +190,9 @@ public final class JmcRefusal {
     static void refuseDividedWork() {
         Run current = run;
         if (current == null
-                || !NO_COMMON_THREADS && ForkJoinPool.commonPool().getPoolSize() == 0) {
+                || !MAY_HAVE_NO_THREADS
+                        && ForkJoinPool.commonPool().getPoolSize() == 0
+                        && !(Thread.currentThread() instanceof ForkJoinWorkerThread)) {
             return;
         }
         // Below the checker, the stack is that of the caller of the check, such as a test in parallel mode.
