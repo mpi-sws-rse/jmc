@@ -123,7 +123,7 @@ class ScalaWaitRefusalTest {
                 "instrumentingPackages=com.example,excludedPackages=scala.",
                 "instrumentingPackages=com.example,scalaLibrary=true,excludedPackages=scala",
                 "instrumentingPackages=com.example,scalaLibrary=true,excludedPackages=scala.",
-                "instrumentingPackages=scala",
+                "instrumentingPackages=scala.,scalaLibrary=false",
                 "instrumentingPackages=scala.concurrent.mytest",
                 "instrumentingPackages=com.example,scalaLibrary=false,excludedPackages=scala",
                 "instrumentingPackages=scala,scalaLibrary=false",

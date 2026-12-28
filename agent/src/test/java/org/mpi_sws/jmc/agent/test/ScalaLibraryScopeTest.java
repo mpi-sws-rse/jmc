@@ -38,6 +38,11 @@ class ScalaLibraryScopeTest {
                 "instrumentingPackages=org.scalatest,scalaLibrary=false | org/scalatest/Suite",
                 "instrumentingPackages=com.example | com/example/scala/Main",
                 "instrumentingPackages=org.scalatest | org/scalatest/Suite",
+                "instrumentingPackages=scalax | scalax/Main",
+                "instrumentingPackages=com.example;scalax | scalax/Main",
+                "debug=false | scalax/Main",
+                "instrumentingPackages=scalatest | scalatest/Suite",
+                "instrumentingPackages=org.scala | org/scala/Main",
                 "instrumentingPackages=com.example,excludedPackages=scala | com/example/Main",
                 "instrumentingPackages=com.example,scalaLibrary=true,excludedPackages=scala | com/example/Main",
                 "instrumentingPackages=com.example,scalaLibrary=true,excludedPackages=scala.collection | scala/Option",
@@ -121,9 +126,6 @@ class ScalaLibraryScopeTest {
                 "instrumentingPackages=com.example,scalaLibrary=true | com/x/scala/Main",
                 "instrumentingPackages=scala.concurrent.mytest | scala/Option",
                 "instrumentingPackages=scala.concurrent.mytest | scala/concurrent/Map",
-                "instrumentingPackages=scala | scala/Option",
-                "instrumentingPackages=scala. | scala/Option",
-                "instrumentingPackages=scala | scala/concurrent/mytest/Main",
                 "instrumentingPackages=scala.concurrent.mytest,scalaLibrary=false | scala/Option",
                 "instrumentingPackages=scala.concurrent.mytest,scalaLibrary=false | scala/concurrent/Map",
                 "instrumentingPackages=scala,scalaLibrary=false | scala/Option",
@@ -149,7 +151,7 @@ class ScalaLibraryScopeTest {
                 "debug=false",
                 "instrumentingPackages=com.example,excludedPackages=scala",
                 "instrumentingPackages=com.example,excludedPackages=scala.concurrent.impl.",
-                "instrumentingPackages=scala",
+                "instrumentingPackages=com.example;scalax",
                 "instrumentingPackages=scala.concurrent.mytest"
             })
     void absentIsTheSameAsFalse(String options) throws Exception {

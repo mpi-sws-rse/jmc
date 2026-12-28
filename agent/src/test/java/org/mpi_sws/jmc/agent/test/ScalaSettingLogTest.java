@@ -1,6 +1,7 @@
 package org.mpi_sws.jmc.agent.test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
@@ -97,6 +98,49 @@ class ScalaSettingLogTest {
         assertEquals(1, lines.size(), lines.toString());
         assertTrue(lines.get(0).contains("scalaLibrary=true"), lines.get(0));
         assertTrue(lines.get(0).contains("static initialiser"), lines.get(0));
+    }
+
+    /** The line without the values of the two options, so that only its text is left. */
+    private static String text(String line) {
+        return line.replaceAll("(excluded|instrumenting)Packages=\\[[^\\]]*\\]", "");
+    }
+
+    /** The line names the option for a package of the program in {@code scala}, and the exclusion. */
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "instrumentingPackages=com.example",
+                "debug=false",
+                "instrumentingPackages=com.example,scalaLibrary=false",
+                "instrumentingPackages=com.example,excludedPackages=scala",
+                "instrumentingPackages=scala.concurrent.mytest"
+            })
+    void whatElseMattersIfTheOptionIsOff(String options) throws Exception {
+        List<String> lines = lines(options, "scala/Option");
+        assertEquals(1, lines.size(), lines.toString());
+        String text = text(lines.get(0));
+        assertTrue(text.contains("off by default"), text);
+        assertTrue(text.contains("instrumentingPackages"), text);
+        assertTrue(text.contains("excludedPackages"), text);
+        assertFalse(text.contains("\n"), text);
+    }
+
+    /** None of this is said if the option is on. */
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "scalaLibrary=true",
+                "instrumentingPackages=com.example,scalaLibrary=true",
+                "instrumentingPackages=com.example,scalaLibrary=true,excludedPackages=scala"
+            })
+    void onlyTheValuesIfTheOptionIsOn(String options) throws Exception {
+        List<String> lines = lines(options, "scala/Option");
+        assertEquals(1, lines.size(), lines.toString());
+        String text = text(lines.get(0));
+        assertFalse(text.contains("off by default"), text);
+        assertFalse(text.contains("static initialiser"), text);
+        assertFalse(text.contains("instrumentingPackages"), text);
+        assertFalse(text.contains("excludedPackages"), text);
     }
 
     /** The switch is on, but the library is not instrumented, and the line says why. */
