@@ -1,7 +1,6 @@
 package org.mpi_sws.jmc.test.unmodelled;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import org.junit.jupiter.api.Test;
@@ -18,7 +17,9 @@ import java.io.ByteArrayOutputStream;
 import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
 import java.io.Serializable;
+import java.lang.ref.Cleaner;
 import java.lang.ref.ReferenceQueue;
+import java.lang.ref.WeakReference;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentHashMap;
@@ -596,9 +597,9 @@ public class UnmodelledCallTest {
                 });
     }
 
-    /** A wait for the garbage collector; {@code poll} does not wait. */
+    /** What they do depends on the garbage collector. */
     @Test
-    void referenceQueues() throws Exception {
+    void referenceQueuesAndCleaners() throws Exception {
         refused(
                 "java.lang.ref.ReferenceQueue.remove()",
                 () -> new ReferenceQueue<Object>().remove());
@@ -611,7 +612,14 @@ public class UnmodelledCallTest {
                     Callable<Object> remove = new ReferenceQueue<Object>()::remove;
                     remove.call();
                 });
-        accepted(() -> assertNull(new ReferenceQueue<Object>().poll()));
+        refused(
+                "java.lang.ref.ReferenceQueue.poll()",
+                () -> new ReferenceQueue<Object>().poll());
+        refused(
+                "java.lang.ref.Cleaner.register(Object, Runnable)",
+                () -> Cleaner.create().register(new Object(), () -> {}));
+        accepted(() -> new WeakReference<>(new Object(), new ReferenceQueue<>()).enqueue());
+        accepted(Cleaner::create);
     }
 
     @Test

@@ -19,7 +19,8 @@ import java.util.concurrent.ConcurrentHashMap;
 /**
  * Which classes and methods of {@code java.util.concurrent} a checked program may use. This is the
  * one place that lists them; everything that is not listed is refused (see {@link
- * JmcUnmodelledVisitor}). So is {@code ReferenceQueue.remove}, which waits for the garbage collector.
+ * JmcUnmodelledVisitor}). So are the calls that depend on the garbage collector: taking a reference from
+ * a {@code ReferenceQueue}, and giving a {@code Cleaner} an action.
  *
  * <p>A class for which the agent writes another class name into the program, such as {@code
  * JmcAtomicInteger} for {@code AtomicInteger}, is not listed: its JDK name does not occur in the
@@ -118,8 +119,12 @@ final class ModelledClasses {
     static boolean isModelled(String owner, String name, String descriptor, boolean special) {
         String method = name + descriptor;
         if (owner.equals("java/lang/ref/ReferenceQueue")) {
-            // waits until the garbage collector has found an object, outside JMC's control
-            return !name.equals("remove");
+            // depends on the garbage collector, and on Reference.enqueue(), which is no event
+            return !name.equals("remove") && !name.equals("poll");
+        }
+        if (owner.equals("java/lang/ref/Cleaner")) {
+            // the action runs on a thread of the JDK, outside the schedule
+            return !name.equals("register");
         }
         if (owner.startsWith(REPLACEMENTS)) {
             return !method.equals(TIMED_LOCK) && isDeclared(owner, method);
