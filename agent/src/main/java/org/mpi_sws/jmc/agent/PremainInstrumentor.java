@@ -37,7 +37,7 @@ public class PremainInstrumentor implements ClassFileTransformer {
     private static final String SCALA_OFF =
             ". The library is off by default: JMC runs static initialisers again in another order"
                     + " than Java, so with the library instrumented a correct program can fail and"
-                    + " trust can hang. To instrument it, set scalaLibrary to true.";
+                    + " trust can hang. To instrument it, use the option scalaLibrary=true";
 
     /** The parsed agent configuration; supplies the debug flag and save path used by {@link #record}. */
     private final AgentArgs agentArgs;

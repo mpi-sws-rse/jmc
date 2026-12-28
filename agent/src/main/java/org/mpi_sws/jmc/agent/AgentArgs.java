@@ -197,9 +197,8 @@ public class AgentArgs {
      * out so that the global pool works outside a check. By default they are not. Then a prefix in
      * {@code instrumentingPackages} that is longer than {@code scala.} still has the classes
      * instrumented whose names begin with it, for a program whose own package is in {@code scala}.
-     * The prefixes
-     * {@code scala} and {@code scala.} alone do not turn the library on; {@code scala} still covers
-     * other packages, such as {@code scalax} and {@code scalatest}.
+     * The prefixes {@code scala} and {@code scala.} alone do not turn the library on; {@code scala}
+     * still covers other packages, such as {@code scalax} and {@code scalatest}.
      *
      * @return true if the {@code scalaLibrary} option is true, false otherwise
      */
