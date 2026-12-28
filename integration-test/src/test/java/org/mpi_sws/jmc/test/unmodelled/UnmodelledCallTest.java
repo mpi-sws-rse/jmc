@@ -1,6 +1,7 @@
 package org.mpi_sws.jmc.test.unmodelled;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import org.junit.jupiter.api.Test;
@@ -17,6 +18,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
 import java.io.Serializable;
+import java.lang.ref.ReferenceQueue;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentHashMap;
@@ -592,6 +594,24 @@ public class UnmodelledCallTest {
                     }
                     t.join();
                 });
+    }
+
+    /** A wait for the garbage collector; {@code poll} does not wait. */
+    @Test
+    void referenceQueues() throws Exception {
+        refused(
+                "java.lang.ref.ReferenceQueue.remove()",
+                () -> new ReferenceQueue<Object>().remove());
+        refused(
+                "java.lang.ref.ReferenceQueue.remove(long)",
+                () -> new ReferenceQueue<Object>().remove(1));
+        refused(
+                "java.lang.ref.ReferenceQueue.remove()",
+                () -> {
+                    Callable<Object> remove = new ReferenceQueue<Object>()::remove;
+                    remove.call();
+                });
+        accepted(() -> assertNull(new ReferenceQueue<Object>().poll()));
     }
 
     @Test

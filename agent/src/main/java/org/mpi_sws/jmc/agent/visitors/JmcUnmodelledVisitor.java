@@ -26,6 +26,7 @@ import java.util.stream.Collectors;
  *       not have (see {@link ModelledClasses});
  *   <li>a call to an interface of {@code java.util.concurrent}. It is refused if it runs code of the
  *       JDK; the program can implement the interface itself;
+ *   <li>{@code remove} of a {@code java.lang.ref.ReferenceQueue};
  *   <li>{@code wait} with a time limit, and {@code tryLock} with a time limit;
  *   <li>{@code wait} and {@code notify} that have not been replaced;
  *   <li>{@code interrupt()} on a thread or a group of threads. Whether the object is one is
@@ -43,7 +44,8 @@ import java.util.stream.Collectors;
  * the thread pools, also gets a
  * refusing method for each method of the JDK's class that the replacement does not model.
  *
- * <p>Not seen: calls by reflection or method handles; a serializable method reference, not to a method
+ * <p>Not seen: calls by reflection or method handles; {@code remove} of a {@code ReferenceQueue}
+ * through a subclass of it; a serializable method reference, not to a method
  * of an interface, that is created outside a check and used in one; a serializable method
  * reference to {@code interrupt()}; an object of {@code java.util.concurrent} that
  * a library creates and the program uses through another interface, such as {@code java.util.Map},
