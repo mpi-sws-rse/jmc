@@ -22,7 +22,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * JmcUnmodelledVisitor}). So are the calls that depend on the garbage collector: taking a reference from
  * a {@code ReferenceQueue}, and giving a {@code Cleaner} an action; and {@code clear} and {@code enqueue} of
  * a reference, which are no events; and giving a {@code java.util.Timer} a task, which a thread of the JDK
- * would run.
+ * would run; and a parallel stream.
  *
  * <p>A class for which the agent writes another class name into the program, such as {@code
  * JmcAtomicInteger} for {@code AtomicInteger}, is not listed: its JDK name does not occur in the
@@ -141,6 +141,9 @@ final class ModelledClasses {
             // no events, although another thread can see the change with get()
             return !method.equals("clear()V") && !method.equals("enqueue()Z");
         }
+        if (isParallel(owner, name, descriptor)) {
+            return false;
+        }
         if (owner.startsWith("scala/ref/ReferenceWrapper")) {
             // the bodies of the trait, which a class that mixes it in calls: clear$ and, before 2.12, $class
             return !name.startsWith("clear") && !name.startsWith("enqueue");
@@ -171,6 +174,23 @@ final class ModelledClasses {
         String subclass = SUBCLASSED.get(owner);
         // a constructor or superclass call that still names the JDK's class runs the JDK's code
         return subclass != null && !special && isDeclared(subclass, method);
+    }
+
+    /**
+     * Whether a call lets the threads of the common pool, outside the schedule, run functions of the
+     * program: it makes a stream parallel, or is one of the methods of {@code Arrays} that do so.
+     */
+    private static boolean isParallel(String owner, String name, String descriptor) {
+        if (owner.equals("java/util/Arrays")) {
+            return name.equals("parallelSetAll")
+                    || name.equals("parallelPrefix")
+                    // of objects: compareTo or a comparator
+                    || name.equals("parallelSort") && descriptor.startsWith("([Ljava/lang/");
+        }
+        return name.equals("parallelStream") && descriptor.equals("()Ljava/util/stream/Stream;")
+                || name.equals("parallel")
+                        && owner.startsWith("java/util/stream/")
+                        && descriptor.startsWith("()");
     }
 
     /**

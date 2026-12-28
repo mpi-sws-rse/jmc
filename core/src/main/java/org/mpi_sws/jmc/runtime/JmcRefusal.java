@@ -171,6 +171,18 @@ public final class JmcRefusal {
     }
 
     /**
+     * Refuses a call if one of its arguments asks for what JMC does not model.
+     *
+     * @param asked the argument
+     * @param name the name of the call
+     */
+    public static void refuseIf(boolean asked, String name) {
+        if (asked) {
+            refuse(name);
+        }
+    }
+
+    /**
      * Refuses a call to an interface of {@code java.util.concurrent}, unless it runs code of the
      * program, or of one of JMC's replacements that model the method. A class of the program can
      * inherit the method from a class of {@code java.util.concurrent}; the call is refused then.

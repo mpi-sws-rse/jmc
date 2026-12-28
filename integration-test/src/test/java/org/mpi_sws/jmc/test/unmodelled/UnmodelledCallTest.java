@@ -25,6 +25,12 @@ import java.lang.ref.Reference;
 import java.lang.ref.ReferenceQueue;
 import java.lang.ref.SoftReference;
 import java.lang.ref.WeakReference;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collection;
+import java.util.Comparator;
+import java.util.List;
+import java.util.function.Function;
 import java.util.Date;
 import java.util.Timer;
 import java.util.TimerTask;
@@ -55,6 +61,9 @@ import java.util.concurrent.locks.ReentrantReadWriteLock;
 import java.util.function.Consumer;
 import java.util.function.IntFunction;
 import java.util.function.IntPredicate;
+import java.util.stream.IntStream;
+import java.util.stream.Stream;
+import java.util.stream.StreamSupport;
 import java.util.function.Supplier;
 
 /** A check ends with "not supported" and the name when the program reaches an unmodelled call. */
@@ -669,6 +678,48 @@ public class UnmodelledCallTest {
                 "java.util.Timer.schedule(TimerTask, Date)",
                 () -> new OwnTimer().schedule(task(() -> {}), new Date(Long.MAX_VALUE)));
         accepted(() -> new Timer(true).cancel());
+    }
+
+    /** Threads of the common pool run the functions. */
+    @Test
+    void parallelStreams() throws Exception {
+        List<Integer> numbers = new ArrayList<>(List.of(1, 2, 3));
+        refused(
+                "java.util.stream.IntStream.parallel()",
+                () -> {
+                    Flag flag = new Flag();
+                    IntStream.range(0, 2).parallel().forEach(i -> flag.set++);
+                });
+        refused("java.util.stream.Stream.parallel()", () -> numbers.stream().parallel().count());
+        refused("java.util.List.parallelStream()", () -> numbers.parallelStream().count());
+        refused(
+                "java.util.ArrayList.parallelStream()",
+                () -> new ArrayList<>(numbers).parallelStream().count());
+        refused(
+                "java.util.Collection.parallelStream()",
+                () -> {
+                    Function<Collection<Integer>, Stream<Integer>> f = Collection::parallelStream;
+                    f.apply(numbers).count();
+                });
+        refused(
+                "java.util.stream.StreamSupport.stream(Spliterator, boolean) for a parallel stream",
+                () -> StreamSupport.stream(numbers.spliterator(), true).count());
+        refused(
+                "java.util.Arrays.parallelSetAll(int[], IntUnaryOperator)",
+                () -> Arrays.parallelSetAll(new int[2], i -> i));
+        refused(
+                "java.util.Arrays.parallelPrefix(int[], IntBinaryOperator)",
+                () -> Arrays.parallelPrefix(new int[2], Integer::sum));
+        refused(
+                "java.util.Arrays.parallelSort(Object[], Comparator)",
+                () -> Arrays.parallelSort(new Integer[] {2, 1}, Comparator.naturalOrder()));
+        accepted(
+                () -> {
+                    assertEquals(3, StreamSupport.stream(numbers.spliterator(), false).count());
+                    assertEquals(6, numbers.stream().mapToInt(i -> i).sum());
+                });
+        // outside a check it does what the JDK does
+        assertEquals(6, numbers.parallelStream().mapToInt(i -> i).sum());
     }
 
     @Test

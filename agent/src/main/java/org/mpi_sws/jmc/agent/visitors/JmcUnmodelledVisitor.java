@@ -31,6 +31,9 @@ import java.util.stream.Collectors;
  *   <li>{@code clear} and {@code enqueue} of a {@code java.lang.ref.Reference}, or of one of Scala's
  *       library;
  *   <li>{@code schedule} and {@code scheduleAtFixedRate} of a {@code java.util.Timer};
+ *   <li>{@code parallel} of a stream, {@code parallelStream} of a collection, a {@code StreamSupport} method
+ *       asked for a parallel stream, and the parallel methods of {@code java.util.Arrays} that call functions
+ *       of the program;
  *   <li>{@code wait} with a time limit, and {@code tryLock} with a time limit;
  *   <li>{@code wait} and {@code notify} that have not been replaced;
  *   <li>{@code interrupt()} on a thread or a group of threads. Whether the object is one is
@@ -52,7 +55,7 @@ import java.util.stream.Collectors;
  * <p>Not seen: calls by reflection or method handles; the methods named above of a reference or a
  * {@code ReferenceQueue} whose class extends one of a library that is not instrumented; that the garbage
  * collector clears a reference; a task that a {@code Timer} got before the check; a method reference to a
- * method of the trait {@code scala.ref.Reference}; a serializable method reference, not to a method
+ * method of {@code StreamSupport}; a serializable method reference, not to a method
  * of an interface, that is created outside a check and used in one; a serializable method
  * reference to {@code interrupt()}; an object of {@code java.util.concurrent} that
  * a library creates and the program uses through another interface, such as {@code java.util.Map},
@@ -315,6 +318,12 @@ public class JmcUnmodelledVisitor extends ClassVisitor {
                         "refuseIfTimed",
                         "(JLjava/lang/String;)V",
                         false);
+            } else if (owner.equals("java/util/stream/StreamSupport") && descriptor.contains("Z)")) {
+                // the last argument is whether the stream is parallel
+                super.visitInsn(Opcodes.DUP);
+                super.visitLdcInsn(display(owner, name, descriptor) + " for a parallel stream");
+                super.visitMethodInsn(
+                        Opcodes.INVOKESTATIC, REFUSAL, "refuseIf", "(ZLjava/lang/String;)V", false);
             } else if (isRefused(
                     opcode, owner, name, descriptor, opcode == Opcodes.INVOKESPECIAL)) {
                 refuse(mv, display(owner, name, descriptor));
@@ -363,7 +372,10 @@ public class JmcUnmodelledVisitor extends ClassVisitor {
             boolean interrupt = isInterrupt(opcode, owner, handle.getName(), handle.getDesc());
             if (opcode == Opcodes.NOP
                     || !(opcode == Opcodes.INVOKEINTERFACE
-                            ? interrupt || ModelledClasses.dependsOnObject(owner)
+                            ? interrupt
+                                    || ModelledClasses.dependsOnObject(owner)
+                                    || !ModelledClasses.isModelled(
+                                            owner, handle.getName(), handle.getDesc(), false)
                             : interrupt
                                     || isRefused(
                                             opcode,
