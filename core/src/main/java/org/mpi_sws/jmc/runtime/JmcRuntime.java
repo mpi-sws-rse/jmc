@@ -1049,6 +1049,7 @@ public class JmcRuntime {
         RegionProfiler.runtimeEntry();
         Generation.beginDelivery();
         try {
+            StaticInit.beforeEvent();
             StartedThreads.note(event);
             deliver(event);
         } catch (Throwable t) {
@@ -1159,6 +1160,15 @@ public class JmcRuntime {
      */
     static Long scheduledTaskForTest() {
         return scheduler.currentTask();
+    }
+
+    /**
+     * The number of tasks of the execution under way, main included.
+     *
+     * @return the number of tasks
+     */
+    static int taskCount() {
+        return taskManager.size();
     }
 
     /**
