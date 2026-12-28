@@ -168,7 +168,7 @@ public final class JmcOutsideUseScan {
                 continue;
             }
             String declaring = lookUp(owner, name + ':' + descriptor, loader, inScope, 0);
-            if (declaring != null) {
+            if (declaring != null && !declaring.isEmpty()) {
                 return declaring.replace('/', '.') + '.' + name;
             }
         }
