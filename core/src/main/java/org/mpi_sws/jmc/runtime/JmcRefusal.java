@@ -146,13 +146,16 @@ public final class JmcRefusal {
 
     /**
      * Records a refusal without an exception: the check ends with it after this iteration, whatever
-     * else ends the iteration. For a strategy that finds in a scheduling step that it cannot go on.
+     * else ends the iteration. For a strategy that finds in a scheduling step that it cannot go on. A
+     * thread left over from an earlier iteration is ended, and nothing is recorded.
      *
      * @param name the name of what is not supported
      */
     public static void record(String name) {
+        // Read before the test for a thread of an earlier check, as in refuse.
         Run current = run;
         if (current != null) {
+            Generation.exitIfLeftover();
             current.refused.compareAndSet(null, new Refusal("not supported: " + name, null, null));
         }
     }
