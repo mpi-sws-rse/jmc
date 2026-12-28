@@ -134,7 +134,9 @@ public final class OutsideStatics {
         } else {
             return;
         }
-        if (JmcRuntimeUtils.isRegisteredWithStaticInitializer(declaring.getName())
+        // The second question is for an agent that manages static initialization.
+        if ((JmcRuntimeUtils.isRegisteredWithStaticInitializer(declaring.getName())
+                        || StaticInit.setsAgain(declaring, name))
                 && !inInitializerOf(declaring)) {
             JmcRefusal.refuse(
                     "the static field "
@@ -178,7 +180,11 @@ public final class OutsideStatics {
                                         f.getDeclaringClass() == clazz
                                                 && (f.getMethodName().equals("<clinit>")
                                                         || f.getMethodName()
-                                                                .equals("$staticInitExplicit"))));
+                                                                .equals("$staticInitExplicit")
+                                                        || f.getMethodName()
+                                                                .equals(
+                                                                        JmcClassMetadata
+                                                                                .STATIC_INIT_BODY_NAME))));
     }
 
     /** The table of a switch over an enum, for instance, which nothing changes. */
