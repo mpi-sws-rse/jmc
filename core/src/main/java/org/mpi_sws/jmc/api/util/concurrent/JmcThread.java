@@ -575,6 +575,7 @@ public class JmcThread extends Thread implements GenerationCarrier {
     @Override
     public void start() {
         Generation.exitIfLeftover();
+        JmcRuntime.refuseOutside("java.lang.Thread.start()");
         requireCurrentGeneration();
         refuseOwnRunMethodAtStart();
         Long taskId = JmcRuntime.currentTask();
@@ -678,6 +679,7 @@ public class JmcThread extends Thread implements GenerationCarrier {
      */
     public void join1(Long millis) throws InterruptedException {
         Generation.exitIfLeftover();
+        JmcRuntime.refuseOutside("java.lang.Thread.join()");
         requireCurrentGeneration();
         if (millis < 0) {
             throw new IllegalArgumentException("timeout value is negative");

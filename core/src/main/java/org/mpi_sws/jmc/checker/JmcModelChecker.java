@@ -249,7 +249,11 @@ public class JmcModelChecker {
             timeoutMarker = startTime + config.getTimeout().toMillis();
         }
         emptySolvers();
-        JmcRuntime.setup(runtimeConfig);
+        try {
+            JmcRuntime.setup(runtimeConfig);
+        } catch (JmcUnsupportedFeatureException e) {
+            throw new JmcCheckerException(e.getMessage(), e);
+        }
         int numIterations = config.getNumIterations();
         int iteration = 0;
         // Number of iterations for which initIteration returned, i.e. that actually ran. The loop
@@ -546,7 +550,11 @@ public class JmcModelChecker {
     public void replay(JmcTestTarget target) throws JmcCheckerException {
         JmcRuntimeConfiguration runtimeConfig = config.toRuntimeConfiguration();
         emptySolvers();
-        JmcRuntime.setupReplay(runtimeConfig);
+        try {
+            JmcRuntime.setupReplay(runtimeConfig);
+        } catch (JmcUnsupportedFeatureException e) {
+            throw new JmcCheckerException(e.getMessage(), e);
+        }
         long startTime = System.currentTimeMillis();
 
         JmcModelCheckerReport dummyReport =
