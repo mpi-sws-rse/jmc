@@ -100,17 +100,26 @@ public final class JmcRefusal {
      * class, on any thread, inside or outside a check; nothing is thrown.
      *
      * @param className the name of the class that uses the field, with dots
-     * @param field the field, as the name of its class, a dot and its name
+     * @param field the field, as the name of its class, a dot and its name; {@code null} if the
+     *     class file could not be read, so that a use cannot be excluded
      */
     public static void outsideClassUsesStatic(String className, String field) {
-        OUTSIDE_USE.compareAndSet(
-                null,
+        String start =
                 "not supported: class "
                         + className
-                        + ", which is outside the instrumented packages, uses the static field "
-                        + field
-                        + ", which is initialized at its first use in instrumented code only;"
-                        + " add the class to the instrumented packages");
+                        + ", which is outside the instrumented packages, ";
+        OUTSIDE_USE.compareAndSet(
+                null,
+                field == null
+                        ? start
+                                + "has a class file that could not be read; it may use a static"
+                                + " field that is initialized at its first use in instrumented"
+                                + " code only"
+                        : start
+                                + "uses the static field "
+                                + field
+                                + ", which is initialized at its first use in instrumented code"
+                                + " only; add the class to the instrumented packages");
     }
 
     /**
@@ -413,8 +422,9 @@ public final class JmcRefusal {
 
     /**
      * Returns the refusal of the running check: a class that could not be instrumented, a class
-     * outside the agent's packages that uses a managed static field, or else the first refused call. The class comes first because code that runs without the strategy
-     * can be the cause of anything else the check sees.
+     * outside the agent's packages that uses a managed static field, or else the first refused
+     * call. The class comes first because code that runs without the strategy can be the cause
+     * of anything else the check sees.
      *
      * @return its message, or {@code null} if there is none
      */

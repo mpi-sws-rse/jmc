@@ -2,12 +2,12 @@ package org.mpi_sws.jmc.agent.visitors;
 
 import java.io.IOException;
 import java.io.InputStream;
-import java.util.Collections;
+import java.lang.ref.WeakReference;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
-import java.util.WeakHashMap;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Predicate;
 import org.mpi_sws.jmc.runtime.JmcRefusal;
 import org.objectweb.asm.AnnotationVisitor;
@@ -55,12 +55,38 @@ public final class JmcOutsideUseScan {
 
     private static final Info UNREADABLE = new Info();
 
+    /** A loader as a key: by identity, without a call of its methods, and not kept alive. */
+    private static final class LoaderKey extends WeakReference<ClassLoader> {
+        private final int hash;
+
+        LoaderKey(ClassLoader loader) {
+            super(loader);
+            hash = System.identityHashCode(loader);
+        }
+
+        @Override
+        public int hashCode() {
+            return hash;
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            if (this == other) {
+                return true;
+            }
+            ClassLoader loader = get();
+            return other instanceof LoaderKey key && loader != null && key.get() == loader;
+        }
+    }
+
     /** The class files read so far, by loader and internal name. */
-    private static final Map<ClassLoader, Map<String, Info>> KNOWN =
-            Collections.synchronizedMap(new WeakHashMap<>());
+    private static final Map<LoaderKey, Map<String, Info>> KNOWN = new ConcurrentHashMap<>();
 
     /** Whether a class is inside the packages, once the agent has started with the option. */
     private static volatile Predicate<String> scope;
+
+    /** Whether a class inside the packages that was loaded without the agent is reported. */
+    private static volatile boolean reportsInside;
 
     private JmcOutsideUseScan() {}
 
@@ -68,19 +94,37 @@ public final class JmcOutsideUseScan {
      * Tells the scan which classes are inside the packages, for {@link #check(Class)}.
      *
      * @param inScope whether a class, named with dots, is inside the packages
+     * @param namedPackages whether the packages were named to the agent; if not, every class is
+     *     inside, also those that the agent and its logging load before it starts, and these
+     *     are not reported
      */
-    public static void start(Predicate<String> inScope) {
+    public static void start(Predicate<String> inScope, boolean namedPackages) {
+        reportsInside = namedPackages;
         scope = inScope;
     }
 
     /**
-     * Scans a class that the JVM has loaded without showing it to the agent, and reports a use
-     * that counts. A class inside the packages is reported as not instrumented. Does nothing
-     * before {@link #start}.
+     * Scans a class that the JVM has loaded without showing it to the agent, with the classes and
+     * interfaces above it, and reports a use that counts. A class inside the packages is reported
+     * as not instrumented. A class whose loader does not give its class file is not scanned. Does
+     * nothing before {@link #start}.
      *
      * @param loaded the class
      */
     public static void check(Class<?> loaded) {
+        if (scope == null) {
+            return;
+        }
+        checkOne(loaded);
+        if (loaded.getSuperclass() != null) {
+            check(loaded.getSuperclass());
+        }
+        for (Class<?> implemented : loaded.getInterfaces()) {
+            check(implemented);
+        }
+    }
+
+    private static void checkOne(Class<?> loaded) {
         Predicate<String> inScope = scope;
         ClassLoader loader = loaded.getClassLoader();
         String name = loaded.getName();
@@ -92,7 +136,9 @@ public final class JmcOutsideUseScan {
             return;
         }
         if (inScope.test(name)) {
-            JmcRefusal.classNotInstrumented(name);
+            if (reportsInside) {
+                JmcRefusal.classNotInstrumented(name);
+            }
             return;
         }
         byte[] classFile;
@@ -108,7 +154,8 @@ public final class JmcOutsideUseScan {
     }
 
     /**
-     * Scans the class file of a class outside the packages and reports a use that counts.
+     * Scans the class file of a class outside the packages and reports a use that counts. A class
+     * file that cannot be read is reported as well: a use cannot be excluded.
      *
      * @param classFile the class file
      * @param loader the loader that defines the class
@@ -120,7 +167,14 @@ public final class JmcOutsideUseScan {
         if (isLeftOut(loader, name)) {
             return;
         }
-        String field = find(classFile, loader, inScope);
+        String field;
+        try {
+            field = find(classFile, loader, inScope);
+        } catch (RuntimeException e) {
+            // For example a class file of a version that cannot be read here.
+            JmcRefusal.outsideClassUsesStatic(name, null);
+            return;
+        }
         if (field != null) {
             JmcRefusal.outsideClassUsesStatic(name, field);
         }
@@ -184,8 +238,12 @@ public final class JmcOutsideUseScan {
      */
     private static String lookUp(
             String type, String field, ClassLoader loader, Predicate<String> inScope, int depth) {
-        if (type == null || depth > 64 || isPlatformName(type)) {
+        if (type == null || isPlatformName(type)) {
             return null;
+        }
+        if (depth > 255) {
+            // No class file that the JVM accepts is this deep; nothing is excluded then.
+            return type;
         }
         boolean inside = inScope.test(type.replace('/', '.'));
         Info info = info(type, loader);
@@ -217,8 +275,9 @@ public final class JmcOutsideUseScan {
     }
 
     private static Info info(String type, ClassLoader loader) {
+        KNOWN.keySet().removeIf(key -> key.get() == null);
         Map<String, Info> known =
-                KNOWN.computeIfAbsent(loader, l -> Collections.synchronizedMap(new HashMap<>()));
+                KNOWN.computeIfAbsent(new LoaderKey(loader), l -> new ConcurrentHashMap<>());
         Info info = known.get(type);
         if (info == null) {
             info = read(type, loader);

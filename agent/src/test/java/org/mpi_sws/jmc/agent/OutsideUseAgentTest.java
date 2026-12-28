@@ -1,0 +1,288 @@
+package org.mpi_sws.jmc.agent;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.objectweb.asm.Opcodes;
+
+import java.io.File;
+import java.io.OutputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.jar.Attributes;
+import java.util.jar.JarOutputStream;
+import java.util.jar.Manifest;
+
+/**
+ * Classes outside the agent's packages that use classes inside them, checked under {@code
+ * -javaagent}. Each case runs {@link OutsideUseScenarios} in a JVM of its own, because a use that
+ * is not supported is recorded for the life of the JVM and refuses every later check in it.
+ *
+ * <p>With the option {@code jmcManagedStatics=on} the agent moves the initializer of a class inside
+ * the packages {@code org.mpi_sws.jmcagentfixtures}. A class of {@code org.mpi_sws.jmcoutside} is
+ * loaded unchanged, and its access to a static field of such a class would not run the initializer.
+ */
+class OutsideUseAgentTest {
+
+    /** Time after which a child is killed, in seconds. */
+    private static final long BOUND = 120;
+
+    /** The class with a use of an absent class, which this test writes. */
+    static final String OPTIONAL_USER = "org.mpi_sws.jmcoutside.OptionalUser";
+
+    private static final String INSIDE = "org.mpi_sws.jmcagentfixtures.outside.";
+
+    private static final String OUTSIDE = "org.mpi_sws.jmcoutside.";
+
+    private static final String ON = ",jmcManagedStatics=on";
+
+    private static final String OFF = "";
+
+    /** Holds the class-load log of a child and the files that a test writes. */
+    @TempDir Path dir;
+
+    /** What a child produced: its facts, and the log of the classes it loaded. */
+    private static final class Run {
+        private final ChildJvm.Result result;
+        private final String loaded;
+
+        Run(ChildJvm.Result result, String loaded) {
+            this.result = result;
+            this.loaded = loaded;
+        }
+
+        void fact(String key, Object want) {
+            assertEquals(String.valueOf(want), result.get(key), key + ": " + result.describe());
+        }
+
+        /** The check passed after all executions of its budget. */
+        void passed(String id) {
+            fact(id, "pass");
+            fact(id + "_STARTED", OutsideUseScenarios.BUDGET);
+        }
+
+        /** The check ended as not supported after the given execution. */
+        void refused(String id, String reader, String field, int executions) {
+            String message = result.get(id);
+            assertNotNull(message, result.describe());
+            String want =
+                    "not supported: class "
+                            + OUTSIDE
+                            + reader
+                            + ", which is outside the instrumented packages, uses the static field "
+                            + INSIDE
+                            + field
+                            + ",";
+            assertTrue(message.startsWith(want), message + "\n" + result.describe());
+            fact(id + "_STARTED", executions);
+        }
+
+        /** Whether the child loaded a class. */
+        void loaded(String className, boolean want) {
+            assertEquals(want, loaded.contains(" " + className + " source:"), className);
+        }
+    }
+
+    private Run run(String scenario, String option) throws Exception {
+        return run(scenario, option, Collections.emptyList(), Collections.emptyList());
+    }
+
+    private Run run(
+            String scenario, String option, List<String> firstOptions, List<String> classPath)
+            throws Exception {
+        File jar = new File("build/libs/agent.jar").getCanonicalFile();
+        assertTrue(jar.isFile(), "agent jar missing: " + jar);
+        Path log = dir.resolve("loaded.txt");
+        List<String> options = new ArrayList<>(firstOptions);
+        options.add("-Xlog:class+load=info:file=" + log);
+        options.add(
+                "-javaagent:"
+                        + jar
+                        + "="
+                        + ManagedStaticsSupport.SCOPE
+                        + ",jmcRuntimeJarPath="
+                        + jar
+                        + option);
+        ChildJvm.Result result =
+                ChildJvm.run(
+                        options,
+                        classPath,
+                        OutsideUseScenarios.class.getName(),
+                        Collections.singletonList(scenario),
+                        BOUND);
+        assertFalse(result.timedOut, result.describe());
+        assertEquals("1", result.get("DONE"), result.describe());
+        assertEquals(0, result.exitCode, result.describe());
+        Run run = new Run(result, Files.readString(log));
+        run.fact("MODE", option.equals(ON) ? "on" : "off");
+        return run;
+    }
+
+    /**
+     * The program is correct. With the option on the outside class would read {@code null}, and the
+     * check would report an assertion failure that the program does not have.
+     */
+    @Test
+    void aCorrectProgramIsRefusedAndNotReportedAsFailing() throws Exception {
+        Run run = run("name", ON);
+        run.loaded(OUTSIDE + "NameReader", true);
+        run.refused("FIRST", "NameReader", "Names.NAME", 1);
+    }
+
+    @Test
+    void aCorrectProgramPassesWithoutTheOption() throws Exception {
+        Run run = run("name", OFF);
+        run.loaded(OUTSIDE + "NameReader", true);
+        run.passed("FIRST");
+    }
+
+    /**
+     * The program fails in every execution. With the option on the outside class would read zero,
+     * and the check would pass.
+     */
+    @Test
+    void aFailingProgramIsRefusedAndDoesNotPass() throws Exception {
+        run("limit", ON).refused("FIRST", "LimitReader", "Limits.limit", 1);
+    }
+
+    @Test
+    void aFailingProgramFailsWithoutTheOption() throws Exception {
+        Run run = run("limit", OFF);
+        run.fact("FIRST", "Assertion error in iteration 0: the limit is one");
+        run.fact("FIRST_STARTED", 1);
+    }
+
+    /** The reader is on the class path and the program names it, but no execution loads it. */
+    @Test
+    void aReaderThatIsNotLoadedRefusesNothing() throws Exception {
+        Run run = run("not-loaded", ON);
+        run.loaded(INSIDE + "Names", true);
+        run.loaded(OUTSIDE + "NameReader", false);
+        run.passed("FIRST");
+    }
+
+    /** A method and a constructor run the initializer when they are entered, in every execution. */
+    @Test
+    void callsOfAMethodAndAConstructorAreSupported() throws Exception {
+        Run run = run("counter", ON);
+        run.loaded(OUTSIDE + "CounterCaller", true);
+        run.passed("FIRST");
+    }
+
+    /** The JVM initializes an enum itself at the access. */
+    @Test
+    void anEnumConstantIsSupported() throws Exception {
+        Run run = run("color", ON);
+        run.loaded(OUTSIDE + "ColorReader", true);
+        run.passed("FIRST");
+    }
+
+    /** The second program does not use the outside class; the record does not say who does. */
+    @Test
+    void aLaterCheckOfTheSameJvmIsRefusedToo() throws Exception {
+        Run run = run("name-then-counter", ON);
+        run.refused("FIRST", "NameReader", "Names.NAME", 1);
+        run.refused("SECOND", "NameReader", "Names.NAME", 1);
+    }
+
+    /**
+     * The second execution loads the reader. It reads the right value, because the program has used
+     * the class before it, so nothing but the refusal keeps the check from a pass.
+     */
+    @Test
+    void aReaderThatALaterExecutionLoadsEndsTheCheckAfterThatExecution() throws Exception {
+        Run run = run("second-execution", ON);
+        run.loaded(OUTSIDE + "NameReader", true);
+        run.refused("FIRST", "NameReader", "Names.NAME", 2);
+    }
+
+    @Test
+    void aReaderThatALaterExecutionLoadsPassesWithoutTheOption() throws Exception {
+        Run run = run("second-execution", OFF);
+        run.loaded(OUTSIDE + "NameReader", true);
+        run.passed("FIRST");
+    }
+
+    /**
+     * The outside class has a method that reads a static field of a class that is not on the class
+     * path. The program does not call it; a call throws {@code NoClassDefFoundError}.
+     */
+    @Test
+    void aFieldOfAnAbsentOptionalClassRefusesNothing() throws Exception {
+        String internalName = OPTIONAL_USER.replace('.', '/');
+        HandStatics.Builder user =
+                new HandStatics.Builder(internalName, Opcodes.V17, "java/lang/Object");
+        user.staticMethod(
+                "present",
+                "()I",
+                mv -> {
+                    mv.visitIntInsn(Opcodes.BIPUSH, 7);
+                    mv.visitInsn(Opcodes.IRETURN);
+                });
+        user.staticMethod(
+                "absent",
+                "()I",
+                mv -> {
+                    mv.visitFieldInsn(Opcodes.GETSTATIC, "org/example/Optional", "value", "I");
+                    mv.visitInsn(Opcodes.IRETURN);
+                });
+        Path classes = dir.resolve("classes");
+        Path file = classes.resolve(internalName + ".class");
+        Files.createDirectories(file.getParent());
+        Files.write(file, user.bytes());
+
+        Run run =
+                run(
+                        "optional",
+                        ON,
+                        Collections.emptyList(),
+                        Collections.singletonList(classes.toString()));
+        run.loaded(OPTIONAL_USER, true);
+        run.passed("FIRST");
+        run.fact("ABSENT", "java.lang.NoClassDefFoundError");
+    }
+
+    /**
+     * The JVM option of an agent that loads a class before the JMC agent starts.
+     *
+     * @param className the class to load
+     * @return the option
+     * @throws Exception if the jar of the agent cannot be written
+     */
+    private List<String> loadedEarly(String className) throws Exception {
+        Manifest manifest = new Manifest();
+        Attributes attributes = manifest.getMainAttributes();
+        attributes.put(Attributes.Name.MANIFEST_VERSION, "1.0");
+        attributes.putValue("Premain-Class", OUTSIDE + "EarlyLoader");
+        Path jar = dir.resolve("early.jar");
+        try (OutputStream out = Files.newOutputStream(jar)) {
+            new JarOutputStream(out, manifest).close();
+        }
+        return Collections.singletonList("-javaagent:" + jar + "=" + className);
+    }
+
+    /** The agent is not shown a class that is loaded before it; the checked program is another. */
+    @Test
+    void aReaderThatIsLoadedBeforeTheAgentIsRefused() throws Exception {
+        List<String> early = loadedEarly(OUTSIDE + "NameReader");
+        run("counter", ON, early, Collections.emptyList())
+                .refused("FIRST", "NameReader", "Names.NAME", 1);
+        run("counter", OFF, early, Collections.emptyList()).passed("FIRST");
+    }
+
+    /** A class inside the packages that is loaded before the agent has no instrumentation. */
+    @Test
+    void aClassInsideThatIsLoadedBeforeTheAgentIsRefused() throws Exception {
+        List<String> early = loadedEarly(INSIDE + "Names");
+        Run run = run("counter", ON, early, Collections.emptyList());
+        run.fact("FIRST", "not supported: class " + INSIDE + "Names could not be instrumented");
+        run.fact("FIRST_STARTED", 1);
+    }
+}

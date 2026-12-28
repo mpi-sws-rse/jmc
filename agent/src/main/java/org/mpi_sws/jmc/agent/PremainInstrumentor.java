@@ -345,7 +345,9 @@ public class PremainInstrumentor implements ClassFileTransformer {
      * @param loaded the classes loaded so far
      */
     void checkLoadedBefore(Class<?>[] loaded) {
-        JmcOutsideUseScan.start(name -> matcher.matches(name, null));
+        JmcOutsideUseScan.start(
+                name -> matcher.matches(name, null),
+                !agentArgs.getInstrumentingPackages().isEmpty());
         for (Class<?> c : loaded) {
             try {
                 JmcOutsideUseScan.check(c);

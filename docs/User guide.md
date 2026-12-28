@@ -129,7 +129,10 @@ There are two remedies:
   and the Gradle plugin has no setting for it. Much of what it cannot handle ends with "not supported", for example an
   interface with a field that is not a constant, or under `trust` a class that is first used after a thread was started
   and then used by a second thread, main included. The static fields of an enum, and of a class that is not instrumented,
-  keep their values from one execution to the next.
+  keep their values from one execution to the next. A check also ends with "not supported" once a class outside
+  the instrumented packages has been loaded that reads or writes a static field of a class inside them: that access
+  would not initialise the class. The message names the class; add it to `instrumentingPackages`. An access by
+  reflection from such a class is not noticed.
 
 Not everything is noticed: a difference in values alone, as long as the program reads, writes and locks the same, and a
 difference after the part that is run again.
