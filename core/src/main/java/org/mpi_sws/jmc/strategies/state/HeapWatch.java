@@ -114,7 +114,7 @@ final class HeapWatch {
      * @return the watch
      */
     static HeapWatch off() {
-        return new HeapWatch(() -> 0, 0, () -> { }, 0);
+        return new HeapWatch(() -> 0, 0, () -> {}, 0);
     }
 
     /**

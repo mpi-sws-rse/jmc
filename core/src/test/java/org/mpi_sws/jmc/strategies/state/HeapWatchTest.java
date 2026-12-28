@@ -66,7 +66,7 @@ class HeapWatchTest {
 
     /** After a collection that brought the use below the margin, the next question costs nothing. */
     @Test
-    void afterACollectionThatFreedEnough_noCollectionUntilTheLimitIsReachedAgain() {
+    void collectionThatFreedEnough_isNotRepeatedBelowTheLimit() {
         Heap h = heap(950, 500);
         HeapWatch w = h.watch(90);
         assertFalse(w.full());
@@ -108,9 +108,9 @@ class HeapWatchTest {
     }
 
     @Test
-    void heapWithoutAGreatestSize_isNeverFull() {
+    void heapOfUnknownSize_isNeverFull() {
         long[] used = {Long.MAX_VALUE - 1};
-        assertFalse(new HeapWatch(() -> used[0], Long.MAX_VALUE, () -> { }, 90).full());
+        assertFalse(new HeapWatch(() -> used[0], Long.MAX_VALUE, () -> {}, 90).full());
     }
 
     @Test
@@ -301,7 +301,7 @@ class HeapWatchTest {
                     used[0] = 1000;
                 }
                 return used[0];
-            }, 1000, () -> { }, 90));
+            }, 1000, () -> {}, 90));
             StateRun r = runWith("cd full at " + fullAt, s, StateReplayTest.cdAssertFirst(), false);
             if (fullAt == questions) {
                 assertEquals(Search.Status.BOUNDED, r.status());
@@ -321,7 +321,7 @@ class HeapWatchTest {
      * the watch would be asked before it: with a heap that is always full the path still leads to its error.
      */
     @Test
-    void replay_isNotEndedByAFullHeap() throws Exception {
+    void replay_isNotEndedByTheHeap() throws Exception {
         Options o = options(Granularity.BIG_STEP, Store.VALUE);
         StateRun failing = runWith("cd whole", unwatched(o), StateReplayTest.cdAssertFirst(), false);
         assertEquals(Search.Status.ERROR, failing.status());
@@ -330,7 +330,7 @@ class HeapWatchTest {
         replay.watchHeap(new HeapWatch(() -> {
             asked[0]++;
             return 1000;
-        }, 1000, () -> { }, 90));
+        }, 1000, () -> {}, 90));
         StateRun r = runWith("cd replay", replay, StateReplayTest.cdAssertFirst(), false);
         assertEquals(Search.Status.ERROR, r.status());
         assertEquals(failing.s().errorMessage(), replay.errorMessage());

@@ -1826,15 +1826,11 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
                     counts);
             case ERROR -> LOGGER.info("mp-state: search ended at an error after {}; decisions that lead to it: {}",
                     counts, counterexample());
-            case BOUNDED -> {
-                if (heapFull) {
-                    LOGGER.warn("mp-state: search NOT complete, the heap is nearly full ({}); give the JVM more"
-                            + " memory (-Xmx) or bound the search: {}", heap.found(), counts);
-                } else {
-                    LOGGER.warn("mp-state: search NOT complete, a bound of the search or its time limit was"
-                            + " reached: {}", counts);
-                }
-            }
+            case BOUNDED -> LOGGER.warn(heapFull
+                    ? "mp-state: search NOT complete, the heap is nearly full (" + heap.found() + "); give the JVM"
+                            + " more memory (-Xmx) or bound the search: {}"
+                    : "mp-state: search NOT complete, a bound of the search or its time limit was reached: {}",
+                    counts);
             case DRIFT -> LOGGER.warn("mp-state: search NOT complete, the program behaved differently when an"
                     + " execution was repeated: {}", counts);
             default -> LOGGER.warn("mp-state: search NOT complete, the check ended (iterations or time ran out)"

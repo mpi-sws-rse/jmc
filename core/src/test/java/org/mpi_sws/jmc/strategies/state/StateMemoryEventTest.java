@@ -1039,7 +1039,7 @@ class StateMemoryEventTest {
                         + " reached: 3 states, 2 transitions, 2 iterations", f,
                 () -> runState("log bounded", program, shallow));
         StateStrategy filled = new StateStrategy(o);
-        filled.watchHeap(new HeapWatch(() -> 1000, 1000, () -> { }, 90));
+        filled.watchHeap(new HeapWatch(() -> 1000, 1000, () -> {}, 90));
         logs("heap", Level.WARN, "mp-state: search NOT complete, the heap is nearly full (0 MB of 0 MB in use after a"
                         + " collection was asked for); give the JVM more memory (-Xmx) or bound the search: 3 states,"
                         + " 2 transitions, 1 iterations", f,
