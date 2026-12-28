@@ -149,6 +149,24 @@ Scala's library, which gets generic arrays in this way. (`Option`, tuples and fu
 
 `random`, `pct` and `fair-pct` have no events for array elements and do not say so: they do not switch threads there.
 
+## Programs that do not repeat an execution
+
+`trust` runs an execution again to reach a point where it can go on differently, so what a program does may depend only
+on the order of its threads. If the part that is run again does something else than before, the check ends with "it did
+not repeat an execution" and names the first difference. This says nothing about the program's correctness. Usual causes:
+
+- a static field that keeps its value from an earlier execution, for example a cache or a counter;
+- a static initialiser: the execution that uses a class first in the JVM runs it at that point, later ones at their
+  start. The class can be one that the compiler adds, as for a `switch` over an enum;
+- the clock, and random numbers.
+
+Not everything is noticed: a difference in values alone, as long as the program reads, writes and locks the same, and a
+difference after the part that is run again.
+
+A correct program is refused too, with "not supported", if a part that is run again contains an operation that `trust`
+does not record: `notify()`, `notifyAll()`, `awaitTermination()` of a pool that is not shut down, a number of
+`JmcRandom`, or an access through `null` whose exception the program catches.
+
 ## Visualizing the execution graphs
 
 With the `trust` strategy and `debug = true`, JMC records the execution graphs in the report directory
