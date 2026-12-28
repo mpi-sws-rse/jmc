@@ -1,5 +1,6 @@
 package org.mpi_sws.jmc.agent;
 
+import org.mpi_sws.jmc.agent.JmcOutsideUseScanTest.Source;
 import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
 import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
 import org.mpi_sws.jmc.checker.JmcModelChecker;
@@ -9,6 +10,8 @@ import org.mpi_sws.jmcagentfixtures.outside.Programs;
 import org.objectweb.asm.Label;
 import org.objectweb.asm.Opcodes;
 
+import java.io.ByteArrayInputStream;
+import java.io.InputStream;
 import java.lang.reflect.InvocationTargetException;
 import java.nio.file.Files;
 import java.util.Map;
@@ -76,6 +79,18 @@ public final class OutsideUseScenarios {
                     break;
                 case "shown":
                     transformation(true);
+                    break;
+                case "loader-loads":
+                    loaderLoads(false);
+                    break;
+                case "loader-loads-loaded":
+                    loaderLoads(true);
+                    break;
+                case "failed-load":
+                    failedLoad(false);
+                    break;
+                case "failed-load-loaded":
+                    failedLoad(true);
                     break;
                 case "optional":
                     check(
@@ -207,6 +222,18 @@ public final class OutsideUseScenarios {
                         OutsideUseAgentTest.LOW.replace('.', '/'),
                         Opcodes.V17,
                         "org/mpi_sws/jmcagentfixtures/outside/Names");
+        HandStatics.Builder merging = merging();
+        ClassLoader loader =
+                new StaticsAsm.BytesLoader(
+                        Map.of(low.binary(), low.bytes(), merging.binary(), merging.bytes()));
+        checkMerging(merging.binary(), loader, before);
+    }
+
+    /**
+     * A class inside the packages whose transformation needs the common superclass of the
+     * outside class {@code Low} and {@code Integer}.
+     */
+    private static HandStatics.Builder merging() {
         HandStatics.Builder merging = new HandStatics.Builder("Merging", Opcodes.V17);
         merging.staticMethod(
                 "merge",
@@ -217,7 +244,8 @@ public final class OutsideUseScenarios {
                     mv.visitVarInsn(Opcodes.ILOAD, 0);
                     mv.visitJumpInsn(Opcodes.IFEQ, other);
                     mv.visitInsn(Opcodes.ACONST_NULL);
-                    mv.visitTypeInsn(Opcodes.CHECKCAST, low.name);
+                    mv.visitTypeInsn(
+                            Opcodes.CHECKCAST, OutsideUseAgentTest.LOW.replace('.', '/'));
                     mv.visitJumpInsn(Opcodes.GOTO, end);
                     mv.visitLabel(other);
                     mv.visitInsn(Opcodes.ACONST_NULL);
@@ -226,18 +254,101 @@ public final class OutsideUseScenarios {
                     mv.visitInsn(Opcodes.POP);
                     mv.visitInsn(Opcodes.RETURN);
                 });
-        ClassLoader loader =
-                new StaticsAsm.BytesLoader(
-                        Map.of(low.binary(), low.bytes(), merging.binary(), merging.bytes()));
+        return merging;
+    }
+
+    /** Checks a program that loads the class of {@link #merging}, after {@code Names} if asked. */
+    private static void checkMerging(String merging, ClassLoader loader, boolean before)
+            throws Exception {
         check(
                 "FIRST",
                 () -> {
                     if (before) {
                         Programs.bothReadTheSame(false);
                     }
-                    callLate(merging.binary(), loader, false);
+                    callLate(merging, loader, false);
                     Programs.countsFromEleven();
                 });
+    }
+
+    /** Loads {@code Names} when it is asked for the class file of {@code Low}, and gives it. */
+    private static final class LoadingLoader extends ClassLoader {
+        private final HandStatics.Builder merging;
+        private final byte[] mergingFile;
+
+        LoadingLoader(HandStatics.Builder merging) {
+            super(OutsideUseScenarios.class.getClassLoader());
+            this.merging = merging;
+            this.mergingFile = merging.bytes();
+        }
+
+        @Override
+        protected Class<?> findClass(String name) throws ClassNotFoundException {
+            if (!name.equals(merging.binary())) {
+                throw new ClassNotFoundException(name);
+            }
+            return defineClass(name, mergingFile, 0, mergingFile.length);
+        }
+
+        @Override
+        public InputStream getResourceAsStream(String name) {
+            String low = OutsideUseAgentTest.LOW.replace('.', '/');
+            if (!name.equals(low + ".class")) {
+                return super.getResourceAsStream(name);
+            }
+            try {
+                Class.forName("org.mpi_sws.jmcagentfixtures.outside.Names", false, getParent());
+            } catch (ClassNotFoundException e) {
+                throw new IllegalStateException(e);
+            }
+            return new ByteArrayInputStream(
+                    new Source(Opcodes.ACC_PUBLIC | Opcodes.ACC_SUPER, low, "java/lang/Object")
+                            .bytes());
+        }
+    }
+
+    /**
+     * A loader of the program loads {@code Names} inside its own search for a class file, which
+     * the agent asks for during a transformation.
+     */
+    private static void loaderLoads(boolean before) throws Exception {
+        HandStatics.Builder merging = merging();
+        checkMerging(merging.binary(), new LoadingLoader(merging), before);
+    }
+
+    /**
+     * The agent loads {@code Low} during a transformation. The class implements an interface
+     * inside the packages, which the JVM loads, and then an absent one, at which loading fails.
+     *
+     * @param before whether the interface is loaded before that
+     */
+    private static void failedLoad(boolean before) throws Exception {
+        String face = OutsideUseAgentTest.FACE.replace('.', '/');
+        byte[] faceFile =
+                new Source(
+                                Opcodes.ACC_PUBLIC | Opcodes.ACC_INTERFACE | Opcodes.ACC_ABSTRACT,
+                                face,
+                                "java/lang/Object")
+                        .bytes();
+        byte[] lowFile =
+                new Source(
+                                Opcodes.ACC_PUBLIC | Opcodes.ACC_SUPER,
+                                OutsideUseAgentTest.LOW.replace('.', '/'),
+                                "java/lang/Object",
+                                face,
+                                "org/example/Gone")
+                        .bytes();
+        HandStatics.Builder merging = merging();
+        ClassLoader loader =
+                new StaticsAsm.BytesLoader(
+                        Map.of(
+                                OutsideUseAgentTest.FACE, faceFile,
+                                OutsideUseAgentTest.LOW, lowFile,
+                                merging.binary(), merging.bytes()));
+        if (before) {
+            Class.forName(OutsideUseAgentTest.FACE, false, loader);
+        }
+        checkMerging(merging.binary(), loader, false);
     }
 
     /** Loads a class and, if asked, calls its method {@code read}, whose value is not judged. */

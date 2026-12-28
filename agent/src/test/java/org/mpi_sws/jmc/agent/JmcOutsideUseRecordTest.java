@@ -219,6 +219,39 @@ class JmcOutsideUseRecordTest {
         run("not-started", "LOADED", null);
     }
 
+    /**
+     * The loaded classes are listed only if one was loaded since the last time. A load that is
+     * noted while they are listed counts for the next time.
+     */
+    @Test
+    void theLoadedClassesAreListedOnlyAfterALoad() throws Exception {
+        run("compare-asks", "NO_LOAD", "0", "LOAD", "1", "AGAIN", "1", "DURING", "3");
+    }
+
+    /** The class of the same name in another loader was not loaded before the agent. */
+    @Test
+    void aClassLoadedBeforeTheAgentIsNotCompared() throws Exception {
+        run("compare-seen-before", "BEFORE", null, "AFTER", broken("inside.Owner"));
+    }
+
+    /** A class of the JDK and an array class are not shown either, and are not reported. */
+    @Test
+    void aLoadedClassIsReportedOnlyIfItWasNeverShown() throws Exception {
+        run("compare-shown", "SHOWN", null, "NOT_SHOWN", broken("inside.Owner"));
+    }
+
+    /** A class outside that was never shown is still scanned. */
+    @Test
+    void withoutNamedPackagesALoadedClassInsideIsNotReported() throws Exception {
+        run("compare-no-packages", "INSIDE", null, "READER", USE);
+    }
+
+    /** A check asks for the record at the end of each execution, and the agent looks then. */
+    @Test
+    void theAgentLooksBeforeTheRecordIsRead() throws Exception {
+        run("look", "LOOK", broken("c.Broken"));
+    }
+
     /** The loader throws an error for every class file; no exception leaves the scan. */
     @Test
     void anErrorOfTheLoaderCountsAsAMissingClassFile() throws Exception {

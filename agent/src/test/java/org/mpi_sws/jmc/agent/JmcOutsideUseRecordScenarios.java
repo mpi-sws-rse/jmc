@@ -14,6 +14,7 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 
 /**
  * Shows classes to the scan of classes outside the agent's packages and prints what is recorded.
@@ -216,6 +217,23 @@ public final class JmcOutsideUseRecordScenarios {
                 break;
             case "not-started":
                 notStarted();
+                break;
+            case "compare-asks":
+                compareAsks();
+                break;
+            case "compare-seen-before":
+                compareSeenBefore();
+                break;
+            case "compare-shown":
+                compareShown();
+                break;
+            case "compare-no-packages":
+                compareNoPackages();
+                break;
+            case "look":
+                JmcRefusal.beforeTheRecordIsRead(
+                        () -> JmcRefusal.classNotInstrumented("c.Broken"));
+                record("LOOK");
                 break;
             case "loader-error":
                 loaderError();
@@ -465,6 +483,67 @@ public final class JmcOutsideUseRecordScenarios {
             JmcOutsideUseScan.checkLoadedBefore(program.load(type));
         }
         record("LOADED");
+    }
+
+    /** Compares the given classes as the ones that the JVM has loaded. */
+    private static void compare(Class<?>... loaded) {
+        JmcOutsideUseScan.noteLoad();
+        JmcOutsideUseScan.checkLoaded(() -> loaded);
+    }
+
+    /** The facts are the numbers of times that the loaded classes were asked for so far. */
+    private static void compareAsks() {
+        JmcOutsideUseScan.start(INSIDE, true);
+        int[] asked = new int[1];
+        Supplier<Class<?>[]> none =
+                () -> {
+                    asked[0]++;
+                    return new Class<?>[0];
+                };
+        JmcOutsideUseScan.checkLoaded(none);
+        System.out.println("NO_LOAD=" + asked[0]);
+        JmcOutsideUseScan.noteLoad();
+        JmcOutsideUseScan.checkLoaded(none);
+        System.out.println("LOAD=" + asked[0]);
+        JmcOutsideUseScan.checkLoaded(none);
+        System.out.println("AGAIN=" + asked[0]);
+        JmcOutsideUseScan.noteLoad();
+        JmcOutsideUseScan.checkLoaded(
+                () -> {
+                    JmcOutsideUseScan.noteLoad();
+                    return none.get();
+                });
+        JmcOutsideUseScan.checkLoaded(none);
+        System.out.println("DURING=" + asked[0]);
+    }
+
+    private static void compareSeenBefore() throws Exception {
+        JmcOutsideUseScan.start(INSIDE, true);
+        Class<?> before = program().load(OWNER);
+        JmcOutsideUseScan.seenBefore(new Class<?>[] {before});
+        compare(before);
+        record("BEFORE");
+        compare(before, program().load(OWNER));
+        record("AFTER");
+    }
+
+    private static void compareShown() throws Exception {
+        JmcOutsideUseScan.start(INSIDE, true);
+        Program program = program();
+        JmcOutsideUseScan.shownInside(program, "inside.Owner");
+        compare(program.load(OWNER), Object.class, int[].class);
+        record("SHOWN");
+        compare(program().load(OWNER));
+        record("NOT_SHOWN");
+    }
+
+    private static void compareNoPackages() throws Exception {
+        JmcOutsideUseScan.start(INSIDE, false);
+        Program program = program().with(READER, reader(OWNER));
+        compare(program.load(OWNER));
+        record("INSIDE");
+        compare(program.load(READER));
+        record("READER");
     }
 
     private static void loaderError() throws Exception {

@@ -43,6 +43,9 @@ class OutsideUseAgentTest {
     /** The outside class that the agent loads while it transforms another class. */
     static final String LOW = "org.mpi_sws.jmcoutside.Low";
 
+    /** An interface inside the packages, which a scenario writes. */
+    static final String FACE = "org.mpi_sws.jmcagentfixtures.hand.Face";
+
     private static final String INSIDE = "org.mpi_sws.jmcagentfixtures.outside.";
 
     private static final String OUTSIDE = "org.mpi_sws.jmcoutside.";
@@ -338,6 +341,47 @@ class OutsideUseAgentTest {
     void aClassInsideThatIsLoadedBeforeTheTransformationIsSupported() throws Exception {
         Run run = run("shown", ON);
         run.loaded(LOW, true);
+        run.passed("FIRST");
+    }
+
+    /**
+     * During a transformation the agent asks a loader of the program for a class file, and that
+     * loader loads {@code Names} before it answers. The JVM does not show {@code Names} to the
+     * agent.
+     */
+    @Test
+    void aClassInsideThatALoaderLoadsDuringATransformationIsRefused() throws Exception {
+        Run run = run("loader-loads", ON);
+        run.loaded(INSIDE + "Names", true);
+        run.fact("FIRST", "not supported: class " + INSIDE + "Names could not be instrumented");
+        run.fact("FIRST_STARTED", 1);
+    }
+
+    /** The same loader and transformation, but the program has used {@code Names} before. */
+    @Test
+    void aClassInsideThatIsLoadedBeforeTheLoaderAsksForItIsSupported() throws Exception {
+        run("loader-loads-loaded", ON).passed("FIRST");
+    }
+
+    /**
+     * During a transformation the agent loads an outside class, and the loading fails at an
+     * absent interface. By then the JVM has loaded an interface inside the packages, which stays.
+     */
+    @Test
+    void aClassInsideThatAFailedLoadLeavesBehindIsRefused() throws Exception {
+        Run run = run("failed-load", ON);
+        run.loaded(FACE, true);
+        run.loaded(LOW, false);
+        run.fact("FIRST", "not supported: class " + FACE + " could not be instrumented");
+        run.fact("FIRST_STARTED", 1);
+    }
+
+    /** The same failure, but the interface was loaded, and shown to the agent, before. */
+    @Test
+    void aClassInsideThatIsLoadedBeforeTheFailedLoadIsSupported() throws Exception {
+        Run run = run("failed-load-loaded", ON);
+        run.loaded(FACE, true);
+        run.loaded(LOW, false);
         run.passed("FIRST");
     }
 

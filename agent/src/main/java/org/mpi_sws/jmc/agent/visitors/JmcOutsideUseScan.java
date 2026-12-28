@@ -49,9 +49,10 @@ import org.objectweb.asm.Opcodes;
  * its class file; a use in a class of the packages {@code org.apache.logging.log4j} and {@code
  * org.objectweb.asm} (and the packages below them) that is loaded before the agent starts: the
  * agent loads these libraries itself, and they are not scanned then. A class inside the packages
- * has no instrumentation, and nothing reports it, if a loader of the program loads it inside its
- * own search for a class file during a transformation, or if the JVM loads it as the superclass
- * of a class whose loading then fails during a transformation. A use through a class without a
+ * that the JVM loads while another class is transformed, without showing it to the agent, is
+ * reported as not instrumented when the records are next read, if the packages were named; if
+ * they were not, nothing reports it. A class that was shown, whose definition failed, and that
+ * the same loader then loads unseen counts as shown. A use through a class without a
  * readable class file is not seen either if that class is defined by a loader that is neither
  * the loader of the reading class nor one of its parents, or if it is never shown to the agent.
  */
@@ -167,8 +168,7 @@ public final class JmcOutsideUseScan {
      * Compares the classes that the JVM has loaded with the classes that the agent was shown,
      * if a class was loaded since the last comparison. A class inside the packages that was
      * never shown has no instrumentation and is reported as not instrumented, if the packages
-     * were named; a class outside them that was never shown is scanned for a use that counts.
-     * The JVM loads a class without showing it while another class is transformed.
+     * were named. The JVM loads a class without showing it while another class is transformed.
      *
      * @param loaded gives the classes that the JVM has loaded
      */
@@ -182,13 +182,15 @@ public final class JmcOutsideUseScan {
                 continue;
             }
             try {
-                ClassLoader loader = c.getClassLoader();
-                if (loader == null) {
-                    continue;
-                }
-                Map<String, Info> shown = SHOWN.get(new LoaderKey(loader));
-                if (shown == null || !shown.containsKey(c.getName().replace('.', '/'))) {
-                    checkOne(c, reportsInside && !isShownInside(c));
+                // Only the name is asked: a loader of the program is not called here.
+                if (reportsInside
+                        && c.getClassLoader() != null
+                        && !c.isArray()
+                        && !c.isHidden()
+                        && !isLeftOut(c.getClassLoader(), c.getName())
+                        && scope.test(c.getName())
+                        && !isShownInside(c)) {
+                    JmcRefusal.classNotInstrumented(c.getName());
                 }
             } catch (RuntimeException | LinkageError e) {
                 LOGGER.debug("Class {} could not be compared: {}", c.getName(), e.toString());
