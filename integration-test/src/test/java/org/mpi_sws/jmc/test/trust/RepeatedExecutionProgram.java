@@ -209,8 +209,8 @@ final class RepeatedExecutionProgram {
                             new Thread(
                                     () -> {
                                         boolean first = Assumptions.next() == 0;
+                                        // Nothing follows that would differ too.
                                         JmcAssume.assume(first == firstResult);
-                                        p.x = 0;
                                     });
                     thread.start();
                     thread.join();
