@@ -133,7 +133,7 @@ class JmcPlugin : Plugin<Project> {
      * Always emits `jmcRuntimeJarPath=<libraryJar>` so the agent can load the JMC runtime before
      * instrumentation; conditionally adds the `debug` flag with `debugSavePath`,
      * `instrumentingPackages` (semicolon-joined), `excludedPackages` (semicolon-joined),
-     * `instrumentationLevel`, and `scalaLibrary` if it is turned on. These
+     * `instrumentationLevel`, and `scalaLibrary` if the build script sets it. These
      * keys are exactly those parsed by the agent's `AgentArgs` (see the Instrumentation docs), so
      * this method is the build-side counterpart of the agent's argument contract.
      *
@@ -157,8 +157,8 @@ class JmcPlugin : Plugin<Project> {
         if (extension.instrumentationLevel != "full") {
             args.add("instrumentationLevel=${extension.instrumentationLevel}")
         }
-        if (extension.scalaLibrary) {
-            args.add("scalaLibrary=true")
+        if (extension.scalaLibraryGiven) {
+            args.add("scalaLibrary=${extension.scalaLibrary}")
         }
         return args
     }
@@ -218,9 +218,18 @@ open class JmcExtension {
      * static initialisers again in another order than Java, so with `true` a correct program with a
      * `List` in an `object` can fail, and the strategy `trust` can hang. Without it, JMC does not see
      * what the program does inside the library, for example in a mutable collection. A program whose own
-     * package is in `scala` then has to name it in `instrumentingPackage`, for
-     * example `scala.concurrent.mytest`; `scala` and `scala.` alone do not turn the library on. `scala`
-     * still covers other packages, such as `scalax` and `scalatest`.
+     * package is in `scala` then has to name it in `instrumentingPackage`, for example
+     * `scala.concurrent.mytest`; `scala` and `scala.` alone do not turn the library on. If this
+     * property is not set, the agent stops with an error at these two. If it is set to `false`, they
+     * are accepted, and `scala` still covers other packages, such as `scalax` and `scalatest`.
      */
     var scalaLibrary: Boolean = false
+        set(value) {
+            field = value
+            scalaLibraryGiven = true
+        }
+
+    /** Whether the build script sets [scalaLibrary]; the agent tells `false` from no setting. */
+    internal var scalaLibraryGiven: Boolean = false
+        private set
 }

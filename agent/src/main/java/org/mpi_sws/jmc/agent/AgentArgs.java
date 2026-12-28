@@ -61,8 +61,9 @@ public class AgentArgs {
      * trust} can hang. With {@code false}, a class in the package {@code scala} is instrumented only
      * if {@link #instrumentingPackages} has a prefix of its name that is longer than {@code scala.},
      * such as {@code scala.concurrent.mytest} for a program with that package. The prefixes {@code
-     * scala} and {@code scala.} do not turn the library on; {@code scala} still covers other
-     * packages, such as {@code scalax} and {@code scalatest}.
+     * scala} and {@code scala.} do not turn the library on, and are an error if the option is absent.
+     * With {@code false} given, {@code scala} still covers other packages, such as {@code scalax} and
+     * {@code scalatest}.
      */
     private boolean scalaLibrary = false;
 
@@ -79,14 +80,17 @@ public class AgentArgs {
      * @param agentArgs the raw agent argument string (may be {@code null}, in which case all defaults
      *     are kept)
      * @throws IllegalArgumentException if {@code scalaLibrary} is neither {@code true} nor {@code
-     *     false}
+     *     false}, or if it is absent and {@code instrumentingPackages} has the prefix {@code scala} or
+     *     {@code scala.}
      */
     public AgentArgs(String agentArgs) {
         if (agentArgs != null) {
+            boolean scalaLibraryGiven = false;
             String[] args = agentArgs.split(",");
             for (String arg : args) {
                 if (arg.equals(SCALA_LIBRARY_FLAG) || arg.startsWith(SCALA_LIBRARY_FLAG + "=")) {
                     scalaLibrary = parseScalaLibrary(arg);
+                    scalaLibraryGiven = true;
                     continue;
                 }
                 String[] parts = arg.split("=");
@@ -111,6 +115,28 @@ public class AgentArgs {
                         debug = true;
                     }
                 }
+            }
+            if (!scalaLibraryGiven) {
+                refuseScalaPrefix(instrumentingPackages);
+            }
+        }
+    }
+
+    /** A program whose own package is in {@code scala} must not be left out without a word. */
+    private static void refuseScalaPrefix(List<String> prefixes) {
+        for (String prefix : prefixes) {
+            if (prefix.equals("scala") || prefix.equals("scala.")) {
+                throw new IllegalArgumentException(
+                        "The prefix "
+                                + prefix
+                                + " in the agent option "
+                                + INSTRUMENTING_PKG_FLAG
+                                + " does not instrument the package scala, since the Scala library"
+                                + " is off by default. Use a longer prefix for a package of the"
+                                + " program, such as scala.concurrent.mytest, or instrument the"
+                                + " library with the option "
+                                + SCALA_LIBRARY_FLAG
+                                + "=true");
             }
         }
     }
@@ -197,8 +223,9 @@ public class AgentArgs {
      * out so that the global pool works outside a check. By default they are not. Then a prefix in
      * {@code instrumentingPackages} that is longer than {@code scala.} still has the classes
      * instrumented whose names begin with it, for a program whose own package is in {@code scala}.
-     * The prefixes {@code scala} and {@code scala.} alone do not turn the library on; {@code scala}
-     * still covers other packages, such as {@code scalax} and {@code scalatest}.
+     * The prefixes {@code scala} and {@code scala.} alone do not turn the library on; they are
+     * accepted only if the option is given, and {@code scala} then still covers other packages, such
+     * as {@code scalax} and {@code scalatest}.
      *
      * @return true if the {@code scalaLibrary} option is true, false otherwise
      */
