@@ -310,19 +310,17 @@ public class MpStaticWriteInInitializerTest {
     }
 
     /**
-     * A documented limit, a failure that the program does not have. The initializers are run again in the order in
-     * which the classes were first used, and a class counts as used when its initializer begins: the writing class
-     * comes before the class of the field, whose own initializer then sets the field back to 0 in the second
-     * execution.
+     * The initializers are run again in the order in which they finished. The class of the field is initialized
+     * inside the initializer that writes it and so finishes first: in every execution its own initializer runs before
+     * the write, which stays.
      */
     @Test
-    void initializerWritingAClassUsedAfterIt_isUndoneInTheNextExecution() {
-        assertEquals("Assertion error in iteration 1: expected: <5> but was: <0>",
-                Checks.check(null, () -> MpProcess.runMain(() -> {
-                    MpStaticWriteRefusalTest.harmless();
-                    assertEquals(1, WriterFirst.own);
-                    assertEquals(5, Held.s);
-                })));
+    void initializerWritingAClassUsedAfterIt_isRepeatedInTheNextExecution() {
+        MpStaticWriteRefusalTest.expect("passed, 2", () -> {
+            MpStaticWriteRefusalTest.harmless();
+            assertEquals(1, WriterFirst.own);
+            assertEquals(5, Held.s);
+        });
     }
 
     static class CountedByInterface {
@@ -358,20 +356,17 @@ public class MpStaticWriteInInitializerTest {
     }
 
     /**
-     * A documented limit, a failure that the program does not have. The initializer of one class reads a field of
-     * another. Its class is used first, so it is run again first and copies what the first execution left in the
-     * field, before the field's own class sets it back: the second execution finds the copy set, which no execution
-     * of the program does. The limit is one of the order in which the runtime runs initializers again; once that
-     * order is the one in which the initializers finished, this program passes and the test must expect it.
+     * The initializer of one class reads a field of another, which the program changes later. The class of the field
+     * finished its initializer first, so in every execution it is set back before the reading initializer copies it:
+     * no execution finds the copy set.
      */
     @Test
-    void initializerReadingAnotherClass_copiesTheValueOfTheExecutionBefore() {
-        assertEquals("Assertion error in iteration 1: expected: <false> but was: <true>",
-                Checks.check(null, () -> MpProcess.runMain(() -> {
-                    MpStaticWriteRefusalTest.harmless();
-                    assertEquals(false, Copy.seen);
-                    Source.done = true;
-                })));
+    void initializerReadingAnotherClass_copiesTheInitialValueInEveryExecution() {
+        MpStaticWriteRefusalTest.expect("passed, 2", () -> {
+            MpStaticWriteRefusalTest.harmless();
+            assertEquals(false, Copy.seen);
+            Source.done = true;
+        });
     }
 
     static class CountedBelowAClass {
