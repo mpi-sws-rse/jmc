@@ -96,6 +96,15 @@ public final class JmcRefusal {
     }
 
     /**
+     * Whether a check or a replay is running.
+     *
+     * @return {@code true} between {@link #begin} and {@link #end}
+     */
+    public static boolean inACheck() {
+        return run != null;
+    }
+
+    /**
      * Refuses a call. Nothing is recorded for a task that was told to stop, as in {@link #recorded}.
      *
      * @param name the name of what is not supported
@@ -142,9 +151,19 @@ public final class JmcRefusal {
      * @param name the name of what is not supported
      */
     public static void record(String name) {
+        recordMessage("not supported: " + name);
+    }
+
+    /**
+     * Like {@link #record}, for a check that cannot go on for another reason than an operation that
+     * is not supported.
+     *
+     * @param message the whole message
+     */
+    public static void recordMessage(String message) {
         Run current = run;
         if (current != null) {
-            current.refused.compareAndSet(null, new Refusal("not supported: " + name, null, null));
+            current.refused.compareAndSet(null, new Refusal(message, null, null));
         }
     }
 

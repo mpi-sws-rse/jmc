@@ -124,7 +124,7 @@ public class IcebergThreadPoolsTest {
         // Wait for all scheduled tasks
         for (ScheduledFuture<?> future : futures) {
             try {
-                future.get(100, TimeUnit.MILLISECONDS);
+                future.get();
             } catch (Exception e) {
                 fail("Scheduled task failed: " + e.getMessage());
             }
@@ -206,10 +206,13 @@ public class IcebergThreadPoolsTest {
     /**
      * Test 6: Scheduled tasks with fixed delay.
      * Tests timing coordination in ScheduledExecutorService.
-     * TODO: Fix this test
+     *
+     * <p>JMC does not model the delays: the test may cancel the task and read the counter before the
+     * task has incremented it, and then the assertion fails. About one execution in three fails so,
+     * hence the number of iterations.
      */
     @JmcCheck
-    @JmcCheckConfiguration(numIterations = 10, debug = false)
+    @JmcCheckConfiguration(numIterations = 100, debug = false)
     @JmcExpectAssertionFailure
     public void testScheduledFixedDelay() {
         ScheduledExecutorService pool = ThreadPools.newScheduledPool("test-scheduled", 2);
@@ -495,7 +498,7 @@ public class IcebergThreadPoolsTest {
         // Wait for all scheduled tasks
         for (ScheduledFuture<?> future : futures) {
             try {
-                future.get(100, TimeUnit.MILLISECONDS);
+                future.get();
             } catch (Exception e) {
                 fail("Scheduled task failed: " + e.getMessage());
             }
@@ -569,9 +572,8 @@ public class IcebergThreadPoolsTest {
     /**
      * PCT variant of {@link #testScheduledFixedDelay()}.
      */
-    // TODO :: Fix this test
     @JmcCheck
-    @JmcCheckConfiguration(numIterations = 10, debug = false, strategy = "pct", timeout = 10000L)
+    @JmcCheckConfiguration(numIterations = 100, debug = false, strategy = "pct", timeout = 10000L)
     @JmcExpectAssertionFailure
     public void testScheduledFixedDelayPct() {
         ScheduledExecutorService pool = ThreadPools.newScheduledPool("test-scheduled", 2);

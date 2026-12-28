@@ -55,6 +55,69 @@ before JMC's runtime starts and fails with `ExceptionInInitializerError`. Run it
 `./gradlew test --tests com.example.CounterTest`. JMC's own integration tests are examples:
 `integration-test/src/test/java/org/mpi_sws/jmc/test/CounterTest.java`.
 
+## What fails a test
+
+What the program throws fails the test as follows:
+
+- **The test method itself**, which runs as the main thread: a failed assertion or any other exception that leaves it.
+- **Another thread**: an `Error` that ends it, such as a failed assertion. An exception that ends it does not fail the
+  test: in Java it ends that thread only.
+- **A task of a thread pool**: an `Error` that leaves the task, such as a failed assertion. This holds also if the
+  program never calls `get()` on the task's future, or catches the `ExecutionException` that `get()` throws. In Java,
+  such a failure can go unnoticed. An exception that leaves the task does not fail the test: it is the result of the
+  task, and `get()` throws it as an `ExecutionException`.
+
+An `Error` that the thread or the task catches itself does not fail the test. A call that JMC does not support fails the
+test in whichever thread it occurs, and so does an error of JMC itself unless the program catches it. An assumption that
+does not hold (`JmcAssume`) is no failure: it halts its thread or task, and whoever calls `get()` on that task. What
+the other threads do still counts. The processes of the message-passing API have
+[their own rules](must-api.md#failures-finally-assertions).
+
+## Time limits
+
+JMC does not model time. In a check, `Thread.join` and `Future.get` with a time limit are refused ("not supported"): JMC
+has no execution in which the time runs out, and would miss what the program does then. `awaitTermination` of a thread
+pool never times out: after a shutdown it waits until all tasks have ended and returns `true`; without a shutdown it
+returns `false` at once. A failure that needs the time to run out after the shutdown, while tasks still run, is not
+found. If the tasks can never end because of a deadlock, the check ends with "not supported": under `trust` and the
+estimators built on it for a deadlock on locks, under `random`, `pct` and `fair-pct` for every deadlock
+that they find. The same holds for a deadlock after a call that can end a wait in Java but not in JMC, wherever it was in
+the execution: `Future.cancel`, `shutdownNow`, `invokeAll`, `invokeAny`, a periodic task, or an interrupt of main or of
+a pool's thread. The failure of a thread or task that came before is reported instead. `invokeAll` and `invokeAny` ignore their time limit.
+
+## Threads that main does not join
+
+With the strategy `trust` and the estimators built on it, the other threads run on after main has ended, as in Java, and
+the execution ends when none can go on.
+
+- A thread that never ends keeps the execution going until it has more events than `maxEvents`; the
+  check is then reported as incomplete. This holds for daemon threads too, which Java stops when the
+  other threads have ended. Let the program end such threads, or join them.
+- Threads or pool tasks that wait for each other at a join or `get()` after the end of main are not reported: the
+  execution counts as completed. While main itself waits, such a deadlock without a lock hangs the check.
+
+The strategies `random` and `pct` end an execution with main. What the other threads would do after
+that, a failure included, is not seen: let main join its threads.
+
+## Programs that do not repeat an execution
+
+`trust` runs an execution again to reach a point where it can go on differently, so what a program does may depend only
+on the order of its threads. If the part that is run again does something else than before, the check ends with "it did
+not repeat an execution" and names the first difference. This says nothing about the program's correctness. Usual causes:
+
+- a static field that keeps its value from an earlier execution, for example a cache or a counter;
+- a static initialiser: the first execution runs it where the class is used first, later ones at their start. The class
+  can be one that the compiler adds, as for a `switch` over an enum, or one that only an earlier check in the same JVM has
+  used: run such a check in a JVM of its own;
+- the clock, and random numbers.
+
+Not everything is noticed: a difference in values alone, as long as the program reads, writes and locks the same, and a
+difference after the part that is run again.
+
+A correct program is refused too, with "not supported", if a part that is run again contains an operation that `trust`
+does not record: `notify()`, `notifyAll()`, `awaitTermination()` of a pool that is not shut down, a number of
+`JmcRandom`, or an access through `null` whose exception the program catches.
+
 ## Visualizing the execution graphs
 
 With the `trust` strategy and `debug = true`, JMC records the execution graphs in the report directory

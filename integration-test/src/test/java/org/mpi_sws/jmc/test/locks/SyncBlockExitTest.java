@@ -73,6 +73,11 @@ public class SyncBlockExitTest {
         }
 
         @Override
+        public boolean runsTasksAfterMain() {
+            return inner.runsTasksAfterMain();
+        }
+
+        @Override
         public SchedulingChoice<?> nextTask() {
             return inner.nextTask();
         }

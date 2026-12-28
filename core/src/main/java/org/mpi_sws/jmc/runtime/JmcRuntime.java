@@ -219,8 +219,9 @@ public class JmcRuntime {
      * <p>When debug logging is enabled, redirects logs to a per-iteration file. Initializes the
      * strategy for the iteration, creates the main task (marking it {@link
      * TaskManager.TaskState#BLOCKED}), binds the scheduler to the task manager, emits the {@link
-     * JmcRuntimeEvent.Type#START_EVENT} for the main task, and yields control to the scheduler. From
-     * the second iteration onward, re-invokes the static initializers of instrumented classes.
+     * JmcRuntimeEvent.Type#START_EVENT} for the main task, and yields control to the scheduler. Then
+     * re-invokes the static initializers of the instrumented classes that the JVM has initialized
+     * so far, in this check or an earlier one.
      *
      * @param iteration the iteration number
      * @param report the model checker report, forwarded to the strategy via the scheduler
@@ -250,13 +251,13 @@ public class JmcRuntime {
                 LOGGER.error("Failed to start main thread.");
             }
             JmcRuntime.yield();
-            if (iteration != 0) {
-                RegionProfiler.enter(RegionProfiler.Region.RESET_STATICS);
-                try {
-                    JmcRuntimeUtils.invokeStaticInitializedClasses(iteration);
-                } finally {
-                    RegionProfiler.exit(RegionProfiler.Region.RESET_STATICS);
-                }
+            // In the first iteration too: an earlier check in this JVM can have initialized classes,
+            // and all iterations have to begin with the same steps.
+            RegionProfiler.enter(RegionProfiler.Region.RESET_STATICS);
+            try {
+                JmcRuntimeUtils.invokeStaticInitializedClasses(iteration);
+            } finally {
+                RegionProfiler.exit(RegionProfiler.Region.RESET_STATICS);
             }
         } finally {
             RegionProfiler.exit(RegionProfiler.Region.RESET_INIT);
@@ -308,9 +309,9 @@ public class JmcRuntime {
     }
 
     /**
-     * What ended the body of a task other than main and fails the check: an {@link Error} that
-     * the program did not catch, an operation that the strategy refused, or an error of the
-     * strategy while it handled an event of the task.
+     * What ended the body of a task other than main, or a direct call of a run method, and
+     * fails the check: an {@link Error} that the program did not catch, an operation that the
+     * strategy refused, or an error of the strategy while it handled an event of the task.
      *
      * @param taskId the task whose body threw
      * @param error what it threw; for a refused operation the {@link
@@ -416,6 +417,22 @@ public class JmcRuntime {
             throw new HaltExecutionException(halt.getType(), halt.getMessage(), halt.givenCause());
         }
         throw HaltExecutionException.error(textOf(reason), reason);
+    }
+
+    /**
+     * Stops the calling task because it waits for the result of a task that JMC has stopped: the program
+     * would never get one.
+     *
+     * @param reason what ended the other task, or {@code null} if it has returned
+     */
+    public static void stopWith(Throwable reason) {
+        noteStop();
+        if (reason != null
+                && reason.getClass() == HaltExecutionException.class
+                && ((HaltExecutionException) reason).isReexecutionNeeded()) {
+            throw HaltExecutionException.reexecutionNeeded();
+        }
+        throw HaltTaskException.blocked(currentTask());
     }
 
     /**
@@ -683,6 +700,25 @@ public class JmcRuntime {
         return current != null && current.isFailed();
     }
 
+    /**
+     * Ends the check at the next scheduling step, because the strategy cannot explore the current
+     * execution. The caller yields after it. The check is reported as incomplete, for this reason.
+     * Does nothing where the execution has already ended, in a deadlock for example, and the calling
+     * task is only being stopped: what it calls then, from a {@code finally} block for example, is
+     * not part of the execution. The next task of a worker whose task was halted does end the check:
+     * a free worker could have run it.
+     *
+     * @param reason what to report
+     */
+    public static void endCheck(String reason) {
+        if (isTaskHalted()
+                || scheduler.isInStopAllMode()
+                || strategy().endedInDeadlock()) {
+            return;
+        }
+        scheduler.endCheck(reason);
+    }
+
     /** Counts an execution that has run to its end, but has passed the bound, as ended for it. */
     public static void checkBound() {
         scheduler.checkBound();
@@ -752,6 +788,53 @@ public class JmcRuntime {
             LOGGER.error("Current thread is already paused.");
             throw HaltExecutionException.error("Current thread is already paused.");
         }
+    }
+
+    /**
+     * Called before the program interrupts a thread, and decides whether it does. JMC does not
+     * model the interrupt: a thread that waits for its turn would end by it, and the calls that
+     * wait in the program would not throw {@link InterruptedException}. So during a check the
+     * interrupt is refused, and the check ends as not supported. Outside a check the caller
+     * goes on to interrupt the thread. A task that was told to stop ({@link #isToldToStop()}:
+     * the runtime halted it, all tasks are being stopped, or the execution was ended for its
+     * number of events or in a deadlock) is on its way out: its interrupt is neither refused
+     * nor made, because the flag would stay with a thread that the next iteration uses again.
+     * The stops that JMC makes itself do not come here.
+     *
+     * @param target the thread to be interrupted; not used yet, {@code null} if there are several
+     * @param name the name of the program's call, for the message
+     * @return whether the caller is to interrupt the thread
+     * @throws org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException during a check
+     */
+    public static boolean interruptByProgram(Thread target, String name) {
+        if (!JmcRefusal.inACheck()) {
+            return true;
+        }
+        Generation.exitIfLeftover();
+        if (isToldToStop()) {
+            return false;
+        }
+        JmcRefusal.refuse(name);
+        return false;
+    }
+
+    /**
+     * As {@link #interruptByProgram(Thread, String)} for a call of {@code interrupt()} on an
+     * object whose class is known only when the program runs: a thread, or a group of threads.
+     * A method of that name on another object is called as it is.
+     *
+     * @param target the object of the call
+     * @return whether the caller is to make the call
+     */
+    public static boolean interruptByProgram(Object target) {
+        if (target instanceof Thread thread) {
+            return interruptByProgram(thread, "java.lang.Thread.interrupt()");
+        }
+        if (target instanceof ThreadGroup) {
+            // Interrupts every thread of the group: as for one thread, whichever it is.
+            return interruptByProgram((Thread) null, "java.lang.ThreadGroup.interrupt()");
+        }
+        return true;
     }
 
     /**
@@ -885,6 +968,7 @@ public class JmcRuntime {
         RegionProfiler.runtimeEntry();
         Generation.beginDelivery();
         try {
+            StaticInit.beforeEvent();
             StartedThreads.note(event);
             deliver(event);
         } catch (Throwable t) {
@@ -976,6 +1060,15 @@ public class JmcRuntime {
         RegionProfiler.firstStartClose();
         LOGGER.debug("Adding new task {}", newTaskId);
         return newTaskId;
+    }
+
+    /**
+     * The number of tasks of the execution under way, main included.
+     *
+     * @return the number of tasks
+     */
+    static int taskCount() {
+        return taskManager.size();
     }
 
     /**

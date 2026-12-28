@@ -132,6 +132,9 @@ invoke() {
   # Otherwise the results of the invocation before would stay if this one is killed.
   rm -rf "$written"
   timeout -k 30s "${limit}s" "${GRADLE[@]}" ":$MODULE:$task" "$@" > "$log" 2>&1 < /dev/null || rc=$?
+  # Taken from the log, because the results name a row of a parameterized test without its method.
+  local failed more
+  failed=$(grep -a '^[^ >].* > .* FAILED$' "$log" | sed 's/ FAILED$//' | cut -c 1-300 || true)
   shorten "$log"
   keep "$written" "$kept"
   if [ "$rc" = 0 ] && ls "$kept"/TEST-*.xml > /dev/null 2>&1; then
@@ -143,6 +146,12 @@ invoke() {
     124 | 137) problem "timeout after ${limit}s: $name" ;;
     *) problem "failed (exit $rc): $name" ;;
   esac
+  # An invocation of many tests has failed: the summary names them.
+  if [ "$MODE" != each ] && [ -n "$failed" ]; then
+    more=$(($(wc -l <<< "$failed") - 100))
+    head -n 100 <<< "$failed" | sed 's/^/      /' >> "$OUT/problems"
+    [ "$more" -le 0 ] || echo "      and $more more" >> "$OUT/problems"
+  fi
   # A test that is killed leaves no result.
   if [ "$rc" = 124 ] || [ "$rc" = 137 ] || ! ls "$kept"/TEST-*.xml > /dev/null 2>&1; then
     cat > "$kept/TEST-incomplete.xml" << END

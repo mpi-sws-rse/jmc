@@ -44,7 +44,10 @@ public class JmcRuntimeUtils {
     private static final JmcSyncLocksStore syncMethodLocksStore = new JmcSyncLocksStore();
 
     // TODO: check if we need to change the type of the list here
-    /** Instrumented classes with a non-empty static initializer, in registration order. */
+    /**
+     * Instrumented classes with a non-empty static initializer, in registration order, without
+     * those whose initialization is known to have failed.
+     */
     private static final List<Class<?>> staticInitializedClassesList = new ArrayList<>();
     /** Names of the registered static-initialized classes, used to deduplicate registrations. */
     private static final Set<String> staticInitializedClasses = new HashSet<>();
@@ -502,10 +505,6 @@ public class JmcRuntimeUtils {
      * @throws InterruptedException if the current thread is interrupted while waiting
      */
     public static void join(Thread t, long millis) throws InterruptedException {
-        if (millis < 0) {
-            throw new IllegalArgumentException("timeout value is negative");
-        }
-        JmcRefusal.refuseIfTimed(millis, "java.lang.Thread.join with a time limit");
         JmcThread jmcThread = (JmcThread) t;
         jmcThread.join1(millis);
     }
@@ -771,9 +770,9 @@ public class JmcRuntimeUtils {
      * and a class that is not instrumented are never registered.
      *
      * <p>What the runtime does with a registered class: it runs the class's initializer again at
-     * the start of every iteration of a check except the first one; a replay is a first
-     * iteration. So in the first iteration of a later check of the same JVM, and in a replay, a
-     * class registered earlier still has what an earlier iteration left.
+     * the start of every later iteration, those of later checks of the same JVM and replays
+     * included. A class whose initialization failed stays registered, but its initializer is not
+     * run again: no program can use the class any more.
      *
      * <p>Neither answer says whether a given static field has its initial value. The run of a
      * class's own initializer assigns what that initializer assigns: a field that the class
@@ -802,7 +801,8 @@ public class JmcRuntimeUtils {
      * Registers an instrumented class that has a static initializer.
      *
      * <p>Registration is idempotent (deduplicated by class name). Registered classes have their
-     * synthetic static initializer re-invoked at the start of subsequent iterations by {@link
+     * synthetic static initializer re-invoked at the start of the iterations that follow, those of
+     * later checks included, by {@link
      * #invokeStaticInitializedClasses(int)}.
      *
      * @param clazz the instrumented class to register
@@ -871,7 +871,8 @@ public class JmcRuntimeUtils {
      * class.
      *
      * <p>Iterates over a snapshot of the registered classes and reflectively calls the generated
-     * static-init method on each, logging (but not propagating) reflective invocation failures.
+     * static-init method on each, logging (but not propagating) reflective invocation failures. A
+     * class whose initialization has failed in the JVM is left out.
      * Called by {@link #invokeStaticInitializedClasses(int)}.
      */
     private static void invokeInstrumentedStaticMethod() {
@@ -888,7 +889,18 @@ public class JmcRuntimeUtils {
             try {
                 Method m = clazz.getDeclaredMethod(methodName);
                 m.setAccessible(true);
-                m.invoke(null);
+                try {
+                    m.invoke(null);
+                } catch (NoClassDefFoundError e) {
+                    // Not from the method, whose errors come as an InvocationTargetException: the
+                    // initialization of the class has failed, and no program can use it any more.
+                    staticInitializedClassesList.remove(clazz);
+                    LOGGER.warn(
+                            "The initialization of {} has failed in this JVM: its static fields"
+                                    + " are not set again",
+                            clazz.getName());
+                    continue;
+                }
                 LOGGER.debug("Invoked {} in class: {}", methodName, clazz.getName());
             } catch (InvocationTargetException ite) {
                 ite.getCause().printStackTrace();
@@ -909,10 +921,10 @@ public class JmcRuntimeUtils {
      * <p>The instrumentation introduces a synthetic {@code $staticInitExplicit} method for each class
      * that has a non-empty static initializer; this method invokes it on every registered class (via
      * {@link #invokeInstrumentedStaticMethod()}) so static state is re-established deterministically
-     * in later iterations.
+     * at the start of every iteration. In the first one these are the classes that the JVM has
+     * initialized before the check.
      *
-     * @param iteration the current iteration number (the static initializers are re-run from the
-     *     second iteration onward)
+     * @param iteration the current iteration number
      */
     public static void invokeStaticInitializedClasses(int iteration) {
         // reloadStaticInitializedClasses();
