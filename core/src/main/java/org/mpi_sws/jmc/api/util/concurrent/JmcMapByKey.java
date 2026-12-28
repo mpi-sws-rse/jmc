@@ -25,10 +25,12 @@ import java.util.Objects;
  *       As in the JDK, only a key that is in the map is kept: the program can change any other.
  * </ul>
  *
- * <p>All these accesses are in the one synchronization order of the strategy. So a check misses
- * executions in which a call misses an update of another thread against such an order: two threads that each put a key and then get the key of the other never both get null.
- * Java does not exclude this: the documentation orders only a retrieval that reports a value after the
- * update of that value, and the JDK reads an entry in acquire mode. The report names this limit.
+ * <p>All these accesses are in the one synchronization order of the strategy, with those to volatile
+ * fields and the locks. So a check misses executions in which a lookup misses an update against such an
+ * order: one thread puts a key and then reads 0 from a volatile field, another writes 1 to the field
+ * and then finds the key absent. The formal rule of the documentation does not exclude this: it orders
+ * only a lookup that reports a value after the update of that value. The JDK reads a bin in acquire
+ * mode, which does not exclude it either. The report names this limit.
  *
  * @param <V> the type of the values
  */
@@ -44,10 +46,10 @@ final class JmcMapByKey<V> {
 
     /** What a check does not cover in which a thread looks up a key. */
     static final String ORDER_LIMIT =
-            "ConcurrentHashMap under jmt: all calls have one order that every thread sees; executions in"
-                    + " which a call misses an update of another thread against such an order are not"
-                    + " covered, for example that two threads each put a key and then both get null"
-                    + " for the key of the other.";
+            "ConcurrentHashMap under jmt: all calls have one order, together with the accesses to"
+                    + " volatile fields and the locks, that every thread sees; executions in which a"
+                    + " lookup misses an update of another thread against such an order are not"
+                    + " covered.";
 
     /** Stands for a read to which the strategy supplies no value. */
     private static final Object NO_VALUE = new Object();

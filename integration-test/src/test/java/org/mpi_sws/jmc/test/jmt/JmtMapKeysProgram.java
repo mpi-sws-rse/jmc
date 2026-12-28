@@ -161,6 +161,17 @@ public final class JmtMapKeysProgram {
         Kept.MAP.put("a", "b");
     }
 
+    /** Two threads put the same key. */
+    public static void twoPuts() throws InterruptedException {
+        ConcurrentHashMap<String, String> map = new ConcurrentHashMap<>();
+        Thread a = new Thread(() -> map.put("a", "1"));
+        Thread b = new Thread(() -> map.put("a", "2"));
+        a.start();
+        b.start();
+        a.join();
+        b.join();
+    }
+
     /** Each of two threads puts a key and gets that of the other. */
     public static void eachGetsTheOther() throws InterruptedException {
         ConcurrentHashMap<String, String> map = new ConcurrentHashMap<>();
