@@ -106,9 +106,8 @@ on the order of its threads. If the part that is run again does something else t
 not repeat an execution" and names the first difference. This says nothing about the program's correctness. Usual causes:
 
 - a static field that keeps its value from an earlier execution, for example a cache or a counter;
-- a static initialiser: the first execution runs it where the class is used first, later ones at their start. The class
-  can be one that the compiler adds, as for a `switch` over an enum, or one that only an earlier check in the same JVM has
-  used: run such a check in a JVM of its own;
+- a static initialiser: the execution that uses a class first in the JVM runs it at that point, later ones at their
+  start. The class can be one that the compiler adds, as for a `switch` over an enum;
 - the clock, and random numbers.
 
 Not everything is noticed: a difference in values alone, as long as the program reads, writes and locks the same, and a
