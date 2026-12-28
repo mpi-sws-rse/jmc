@@ -17,8 +17,16 @@ import java.util.Objects;
  * Branching on symbolic conditions ({@link SymBool}, made from {@link org.mpi_sws.jmc.mp.symbolic.SymInt}s). The
  * outcome is chosen by the scheduling strategy through an {@code MP_CONSTRAINT_EVENT}, never in this class.
  *
- * <p><b>No strategy answers the event yet</b>: {@code must} refuses it with a message that names the feature, and so
- * does every other strategy. The checking then ends with an error, also if the program catches the exception.
+ * <p><b>Only {@code must} answers the event, and only with a solver</b> (the check's setting {@code solver = "z3"}): it
+ * explores each outcome that is possible with the conditions before it. Integers are mathematical, without overflow. A
+ * condition must be asked for by a process, not by main. Without a solver, in a mode that has no symbolic conditions,
+ * and under every other strategy, the condition is refused with a message that names the feature. The checking then
+ * ends with an error, also if the program catches the exception.
+ *
+ * <p>Two more cases end the check with an error that is not one of the program. "Not supported": a send could be read
+ * by an earlier receive of another process, but this would undo a condition that was asked for after that receive.
+ * "Verdict unknown": the solver failed, or did not decide a condition within its time limit, which is 60 seconds for
+ * each of the two outcomes. Then the check says nothing about the program.
  *
  * <p>A condition without variables is a constant, not a choice: it is answered here, without an event.
  *

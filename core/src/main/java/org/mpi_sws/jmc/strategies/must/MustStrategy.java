@@ -25,6 +25,8 @@ import org.mpi_sws.jmc.mp.summary.SetIndex;
 import org.mpi_sws.jmc.mp.summary.WitnessWriter;
 import org.mpi_sws.jmc.mp.summary.Summary;
 import org.mpi_sws.jmc.mp.summary.SummaryExporter;
+import org.mpi_sws.jmc.mp.symbolic.SymBool;
+import org.mpi_sws.jmc.runtime.Generation;
 import org.mpi_sws.jmc.runtime.HaltCheckerException;
 import org.mpi_sws.jmc.runtime.HaltExecutionException;
 import org.mpi_sws.jmc.runtime.HaltTaskException;
@@ -125,6 +127,14 @@ import java.util.function.UnaryOperator;
  * revisit of the read), but the scheduler adds a pending exclusive write before any other free event. Two operations
  * reading one source collide: the second write has no place, and the iteration ends without an outcome
  * ({@link #collisions()}).
+ *
+ * <p><b>Symbolic conditions</b> (ConDPOR's forward branching, with {@link #setSolver}). A free condition asks a {@link
+ * PathSolver} whether it can be true and whether it can be false under the conditions of the graph and the base
+ * constraint ({@link #setBaseConstraint}). If both, the true side is explored and a {@link Branch} item pushed for the
+ * other one; a condition with one possible outcome is an event too. A replayed condition asks nothing. All conditions
+ * of the guide are given to the solver before the iteration starts, since a process that is past its guide can ask a
+ * new one before another process has replayed its own. No answer of the solver ends the run ({@link #unknown()}). A
+ * backward revisit that would delete a condition ends it too, as not supported.
  *
  * <p><b>At the end of an iteration</b> without a recorded error, the graph's {@code GraphCanon} is
  * counted (complete and blocked separately; under a split control it is only handed to the control, which
@@ -246,7 +256,7 @@ public class MustStrategy extends TrackActiveTasksStrategy
     private static final Logger LOGGER = LogManager.getLogger(MustStrategy.class);
 
     /** A stack item: a snapshot and the change to apply on pop. */
-    private sealed interface Item permits Forward, Nondet, Backward, ForwardRead, ForwardWrite {}
+    private sealed interface Item permits Forward, Nondet, Branch, Backward, ForwardRead, ForwardWrite {}
 
     /**
      * Line 7: re-issue the receive of {@code task} on {@code g} (the snapshot before it) reading
@@ -261,6 +271,12 @@ public class MustStrategy extends TrackActiveTasksStrategy
      * {@code optionCount} options, taking the value {@code chosen}.
      */
     private record Nondet(Graph g, long task, int optionCount, int chosen, Set<EventKey> hbIn) implements Item {}
+
+    /**
+     * The other side of a symbolic condition: the condition of {@code task} on {@code g} (the snapshot before it) with
+     * the outcome false. Pushed only if that side is satisfiable with the conditions of {@code g}.
+     */
+    private record Branch(Graph g, long task, SymBool formula, Set<EventKey> hbIn) implements Item {}
 
     /** Line 13: the restricted graph with the revisit applied. */
     private record Backward(Graph g) implements Item {}
@@ -364,6 +380,8 @@ public class MustStrategy extends TrackActiveTasksStrategy
     private String fault;
     /** The kind of the run's first fault, or {@code null} while there is none; never reset. */
     private MpFailureKind failureKind;
+    /** Whether a fault was recorded that concerns a symbolic condition or the base constraint; never reset. */
+    private boolean symbolicFault;
     /** The checker's report, given at {@link #initIteration}. */
     private JmcModelCheckerReport report;
     /** Iterations that ended with a blocked graph, or at a collision ({@link #collisions}). */
@@ -632,6 +650,43 @@ public class MustStrategy extends TrackActiveTasksStrategy
     private long segmentStartNotFound;
     private long segmentStartNoSig;
 
+    // ---------------------------------------------------------------- symbolic conditions
+
+    /** The solver setting; symbolic conditions need {@link #Z3}. */
+    private String solverSetting = "off";
+    /** What the parameters of the program satisfy; {@code null} for no constraint. */
+    private SymBool baseConstraint;
+    /** Test seam: makes the solver of a check, on the check thread before the first iteration; null for the usual. */
+    Supplier<PathSolver> newSolver;
+    /** Test seam: called at each {@link SolverStep}, and may throw in place of the work there; null for none. */
+    Consumer<SolverStep> solverHook;
+    /** The solver of the running check; {@code null} without one. Set and closed by the check thread only. */
+    private volatile PathSolver solver;
+    /** The number of the solver's last reset, which belongs to the current iteration. */
+    private volatile long solverNumber;
+    /** Why the check has no verdict, or {@code null}. */
+    private volatile String unknown;
+    /** Whether the base constraint has no solution. */
+    private boolean emptyTemplate;
+
+    /** The one solver that {@link PathSolver} supports. */
+    private static final String Z3 = "z3";
+    /** {@link #unknown} and the fault with it, until the details are known: constants, so that no memory is needed. */
+    private static final String UNDECIDED = "a symbolic condition or the start of the path solver failed";
+    private static final String UNDECIDED_FAULT = "verdict unknown: " + UNDECIDED;
+
+    /** The steps at which {@link #solverHook} is called: one at each reset, three for each new condition. */
+    enum SolverStep {
+        /** On the check thread: the solver is about to get the conditions of an iteration, also of the first one. */
+        RESET,
+        /** The solver has answered both questions, and at least one outcome is possible; it does not keep it yet. */
+        ANSWERED,
+        /** The solver keeps the condition; the graph does not have it yet. */
+        KEPT,
+        /** The graph has the condition too; the item of the other outcome, if any, is not on the stack yet. */
+        APPENDED
+    }
+
     /** Whether a strategy built now searches with shared memory ({@link #memory}). */
     private static boolean memoryEnabled() {
         return Boolean.getBoolean("jmc.must.memory") || Boolean.getBoolean("jmc.agent.readValues");
@@ -647,6 +702,20 @@ public class MustStrategy extends TrackActiveTasksStrategy
      */
     public static MustStrategy create(Long seed, String reportPath) {
         return memoryEnabled() ? new MemoryMustStrategy(seed, reportPath) : new MustStrategy(seed, reportPath);
+    }
+
+    /**
+     * As {@link #create(Long, String)}, with a solver for symbolic conditions ({@link #setSolver}).
+     *
+     * @param seed unused (FIFO scheduling)
+     * @param reportPath unused
+     * @param solver the solver setting
+     * @return the strategy
+     */
+    public static MustStrategy create(Long seed, String reportPath, String solver) {
+        MustStrategy s = create(seed, reportPath);
+        s.setSolver(solver);
+        return s;
     }
 
     /**
@@ -751,6 +820,149 @@ public class MustStrategy extends TrackActiveTasksStrategy
         segments = new SegmentDeclarations();
     }
 
+    /**
+     * Sets the solver for symbolic conditions ({@code api.mp.Symbolic}): {@code "z3"}. With any other setting, {@code
+     * "off"} (the default) included, a check makes no solver and refuses the first condition that the program asks for;
+     * a program without conditions is explored the same with every setting. To be called before the check starts.
+     *
+     * @param setting the solver setting; {@code null} for {@code "off"}
+     */
+    public void setSolver(String setting) {
+        refuseInCutoffMode("a path solver");
+        solverSetting = setting == null ? "off" : setting;
+    }
+
+    /**
+     * Sets what the parameters of the program (the variables of its conditions) satisfy: only the executions of
+     * parameters with this property are explored. If there are none, the program is not run ({@link #emptyTemplate()}).
+     * Needs a solver ({@link #setSolver}); without one the check fails. To be called before the check starts.
+     *
+     * @param base the constraint; {@code null} for none
+     */
+    public void setBaseConstraint(SymBool base) {
+        refuseInCutoffMode("a base constraint");
+        baseConstraint = base;
+    }
+
+    /**
+     * Why the check has no verdict: the solver did not decide a condition, or failed. The check then ends with an
+     * error, which is not one of the program. What else the check reports has no meaning then.
+     *
+     * @return the reason, or {@code null} if there was no such case
+     */
+    public String unknown() {
+        return unknown;
+    }
+
+    /**
+     * Whether the base constraint has no solution. The check then ends without an error and without an iteration, and
+     * {@link #exhausted()} is false: probably the constraint is a mistake.
+     *
+     * @return whether it has none
+     */
+    public boolean emptyTemplate() {
+        return emptyTemplate;
+    }
+
+    /**
+     * Starts the solver of a check, if it can be used, and tests the base constraint. In a mode that refuses symbolic
+     * conditions none is started: {@link #updateEvent} refuses them.
+     *
+     * @throws HaltCheckerException (ok) if the base constraint has no solution
+     */
+    private void startSolver() throws HaltCheckerException, HaltExecutionException {
+        closeSolver();
+        unknown = null;
+        emptyTemplate = false;
+        String mode = modeWithoutConditions();
+        boolean usable = Z3.equalsIgnoreCase(solverSetting);
+        if (!usable || mode != null) {
+            if (baseConstraint != null) {
+                symbolicFault = true;
+                throw halt("a base constraint " + (mode != null ? mode : "without a path solver (solver = \"" + Z3
+                        + "\" is needed, it is \"" + solverSetting + "\")") + " is not supported by must");
+            }
+            return;
+        }
+        PathSolver.Answer base = PathSolver.Answer.SAT;
+        String why = null;
+        try {
+            solver = newSolver == null ? new PathSolver() : newSolver.get();
+            resetSolver(graph);
+            if (baseConstraint != null) {
+                base = solver.sat();
+                why = solver.unknownReason();
+            }
+        } catch (RuntimeException | Error e) {
+            throw noVerdict("the path solver failed at the start of the check", null, e);
+        }
+        if (base == PathSolver.Answer.UNKNOWN) {
+            throw noVerdict("the path solver did not decide the base constraint ", baseConstraint, why);
+        }
+        if (base == PathSolver.Answer.UNSAT) {
+            emptyTemplate = true;
+            LOGGER.warn("must: empty template: the base constraint {} has no solution; the program is not run",
+                    baseConstraint);
+            throw HaltCheckerException.ok();
+        }
+    }
+
+    /** Gives the solver the base constraint and all conditions of a graph, with their outcomes, in stamp order. */
+    private void resetSolver(Graph g) {
+        List<MpLabel.Constraint> conditions = new ArrayList<>();
+        for (Graph.Node n : g.nodesByStamp()) {
+            if (n.label instanceof MpLabel.Constraint c) {
+                conditions.add(c);
+            }
+        }
+        atStep(SolverStep.RESET);
+        solverNumber = solver.reset(baseConstraint == null ? SymBool.of(true) : baseConstraint, conditions);
+    }
+
+    /** Ends the solver of the check, if there is one. */
+    private void closeSolver() {
+        PathSolver s = solver;
+        solver = null;
+        if (s != null) {
+            s.close();
+        }
+    }
+
+    /**
+     * Records that the check has no verdict, and the fault of the iteration with it. Both are recorded before anything
+     * is allocated or called; the text with the details, which can fail for lack of memory or stack, replaces them.
+     *
+     * @param what what happened
+     * @param about the formula concerned, put after {@code what}; or {@code null}
+     * @param why the reason: a text or an exception
+     * @return the exception for the caller to throw
+     */
+    private HaltExecutionException noVerdict(String what, SymBool about, Object why) {
+        if (unknown == null) {
+            unknown = UNDECIDED;
+        }
+        if (fault == null) {
+            fault = UNDECIDED_FAULT;
+        }
+        if (failureKind == null) {
+            failureKind = MpFailureKind.RULE;
+        }
+        try {
+            String text = what + (about == null ? "" : about) + ": " + (why instanceof Throwable t ? describe(t) : why);
+            String faultText = "verdict unknown: " + text;
+            if (unknown == UNDECIDED) {
+                unknown = text;
+            }
+            if (fault == UNDECIDED_FAULT) {
+                fault = faultText;
+            }
+            LOGGER.error("must: {}", faultText);
+        } catch (RuntimeException | Error noDetails) {
+            // The constant texts stay.
+        }
+        return HaltExecutionException.error("must: " + fault);
+    }
+
     // ---------------------------------------------------------------- iteration lifecycle
 
     @Override
@@ -771,6 +983,7 @@ public class MustStrategy extends TrackActiveTasksStrategy
         }
         if (iteration == 0) {
             graph = new Graph();
+            startSolver();
             active = true;
             exploreStartNanos = System.nanoTime();
             if (split != null) {
@@ -812,6 +1025,13 @@ public class MustStrategy extends TrackActiveTasksStrategy
             for (Map.Entry<Long, List<Graph.Node>> e : g.tasks().entrySet()) {
                 guideLen.put(e.getKey(), e.getValue().size());
             }
+            if (solver != null) {
+                try {
+                    resetSolver(g);
+                } catch (RuntimeException | Error e) {
+                    throw noVerdict("the path solver failed at the start of an iteration", null, e);
+                }
+            }
             LOGGER.debug("must: iteration {} guided by {} events", iteration, g.size());
             active = true;
             return;
@@ -832,7 +1052,7 @@ public class MustStrategy extends TrackActiveTasksStrategy
     /**
      * A snapshot entry handed to the stack. {@link #apply} uses a {@link Backward}'s graph
      * itself, which the exploration then changes; when the control may hand the same entry out again (a rebuild in
-     * this JVM), the entry is given a copy of its graph. {@link Forward} and {@link Nondet} copy theirs on apply.
+     * this JVM), the entry is given a copy of its graph. The other items copy theirs on apply.
      */
     private Item fresh(Item item) {
         if (item instanceof Backward b && split.reusesEntries()) {
@@ -842,9 +1062,9 @@ public class MustStrategy extends TrackActiveTasksStrategy
     }
 
     /**
-     * The graph of a popped item. O6.3b of DESIGN-A 7: a {@link Forward} or {@link Nondet} item adds its one event,
-     * with the other source or index, to a copy of the graph before that event; a {@link Backward} item has its graph
-     * complete, and adds nothing.
+     * The graph of a popped item. O6.3b of DESIGN-A 7: a {@link Forward}, {@link Nondet} or {@link Branch}
+     * item adds its one event, with the other source, index or outcome, to a copy of the graph before that event; a
+     * {@link Backward} item has its graph complete, and adds nothing.
      */
     private Graph apply(Item item) {
         if (item instanceof Backward b) {
@@ -874,6 +1094,11 @@ public class MustStrategy extends TrackActiveTasksStrategy
             Graph g = fw.g().copy();
             Graph.Node w = g.append(fw.task(), fw.label(), null, fw.hbIn());
             g.placeCo(w.key, fw.position());
+            return g;
+        }
+        if (item instanceof Branch b) {
+            Graph g = b.g().copy();
+            g.append(b.task(), new MpLabel.Constraint(b.formula(), false), null, b.hbIn());
             return g;
         }
         Nondet n = (Nondet) item;
@@ -1190,7 +1415,11 @@ public class MustStrategy extends TrackActiveTasksStrategy
 
     @Override
     public void teardown(JmcModelCheckerReport report) {
-        super.teardown(report);
+        try {
+            super.teardown(report);
+        } finally {
+            closeSolver();
+        }
         // In the cutoff mode only the (empty) tracker is cleared: the engine may have been left in any state.
         if (report != null && cutoff == null) {
             report.setBlockedIterations(blockedIterations);
@@ -1209,7 +1438,11 @@ public class MustStrategy extends TrackActiveTasksStrategy
                 || isLegacySymbolic(event.getType()))) {
             // First, before anything of the iteration changes; a guard on the scheduler thread has no task either.
             // After a collision the iteration is no execution of the program, and the event is ignored like any other.
-            throw halt(symbolicRefusal(event));
+            String refusal = symbolicRefusal(event);
+            if (refusal != null) {
+                symbolicFault = true;
+                throw halt(refusal);
+            }
         }
         if (event.getType() == JmcRuntimeEvent.Type.MP_ASSERT_FAILED_EVENT) {
             if (!collided) {
@@ -1262,12 +1495,14 @@ public class MustStrategy extends TrackActiveTasksStrategy
         if (asserted.containsKey(task) && event.getType() != JmcRuntimeEvent.Type.FINISH_EVENT) {
             // The process stops at its failed check: its word is its events before it. An event raised after it (e.g.
             // by a finally block) would add to that word, so it is refused.
+            symbolicFault |= event.getType() == JmcRuntimeEvent.Type.MP_CONSTRAINT_EVENT;
             throw halt("process " + nameOfId.get(task) + " (task " + runtimeTask + ") raised " + event.getType()
                     + " after its failed assertion; a process must raise no event after a failed JmcAssert.check");
         }
         if (firstBlocked != null && (createsItems(event) || memory && access)) {
             // A modeled operation after a Block: refused before it can snapshot a graph holding the Block
             // (a stack item replaying it would drift).
+            symbolicFault |= event.getType() == JmcRuntimeEvent.Type.MP_CONSTRAINT_EVENT;
             throw halt(afterBlock(task, event.getType()));
         }
         if (event.getType() == JmcRuntimeEvent.Type.TASK_CREATED_EVENT) {
@@ -1356,6 +1591,7 @@ public class MustStrategy extends TrackActiveTasksStrategy
             case MP_SEND_EVENT -> onSend(task, event);
             case MP_RECV_REQUEST_EVENT -> onRecv(task, event);
             case ND_EVENT -> onNondet(task, event);
+            case MP_CONSTRAINT_EVENT -> onConstraint(task, event);
             case READ_EVENT ->
             {
                 if (memory) {
@@ -1404,6 +1640,7 @@ public class MustStrategy extends TrackActiveTasksStrategy
                 if (replaying(task)) {
                     // The guide has events this task never raised (TraceForge validates the end
                     // event the same way): the graph would contain events that did not execute.
+                    symbolicFault |= guideNode(task).label instanceof MpLabel.Constraint;
                     fail("replay drift: task " + task + " finished at guide position "
                             + pos.getOrDefault(task, 0) + " of " + guideLen.get(task));
                 }
@@ -1446,8 +1683,9 @@ public class MustStrategy extends TrackActiveTasksStrategy
     }
 
     /**
-     * Why a symbolic event is refused. A place or a mode that excludes symbolic conditions is named first. Whether a
-     * program has such conditions is not known before it raises one, so the modes cannot refuse it earlier.
+     * Why a symbolic event is refused, or {@code null} if it is not. A place or a mode that excludes symbolic
+     * conditions is named first. Whether a program has such conditions is not known before it raises one, so the modes
+     * cannot refuse it earlier.
      */
     private String symbolicRefusal(JmcRuntimeEvent event) {
         if (isLegacySymbolic(event.getType())) {
@@ -1456,7 +1694,19 @@ public class MustStrategy extends TrackActiveTasksStrategy
         }
         String where = inGuard ? "inside a receive guard"
                 : Long.valueOf(1L).equals(event.getTaskId()) ? "evaluated by main"
-                : split != null ? "in a split run"
+                : modeWithoutConditions();
+        if (where == null && solver != null) {
+            return null;
+        }
+        return "a symbolic condition (" + event.getType() + ") "
+                + (where != null ? where + " is not supported by must"
+                        : "is not supported yet by must without a path solver: solver = \"" + Z3
+                                + "\" is needed, it is \"" + solverSetting + "\"");
+    }
+
+    /** The mode of this strategy that excludes symbolic conditions, for a message; {@code null} if there is none. */
+    private String modeWithoutConditions() {
+        return split != null ? "in a split run"
                 : witnessSink != null ? "in a run that writes witnesses"
                 : graphSink != null ? "in a run that writes the graph store"
                 : spec != null ? "in a run with the online check"
@@ -1465,8 +1715,6 @@ public class MustStrategy extends TrackActiveTasksStrategy
                 : ownership ? "with the ownership check (jmc.must.ownership)"
                 : segments != null ? "with recorded declared states"
                 : null;
-        return "a symbolic condition (" + event.getType() + ") "
-                + (where == null ? "is not supported yet by must" : where + " is not supported by must");
     }
 
     /**
@@ -1584,6 +1832,7 @@ public class MustStrategy extends TrackActiveTasksStrategy
         for (Map.Entry<Long, Integer> e : guideLen.entrySet()) {
             int at = pos.getOrDefault(e.getKey(), 0);
             if (at < e.getValue()) {
+                symbolicFault |= graph.task(e.getKey()).get(at).label instanceof MpLabel.Constraint;
                 return "task " + e.getKey() + " ended at guide position " + at + " of " + e.getValue();
             }
         }
@@ -2444,6 +2693,110 @@ public class MustStrategy extends TrackActiveTasksStrategy
         }
     }
 
+    /**
+     * A symbolic condition. Replayed from the guide, whose conditions the solver has already; or free: the solver says
+     * which outcomes are possible with the conditions of the graph. If both are, the true side is explored and a {@link
+     * Branch} item is pushed for the other one.
+     */
+    private void onConstraint(long task, JmcRuntimeEvent event) throws HaltExecutionException {
+        SymBool formula = event.getParam("formula");
+        if (replaying(task)) {
+            Graph.Node n = guideNode(task);
+            if (!(n.label instanceof MpLabel.Constraint c) || !c.formula().equals(formula)) {
+                symbolicFault = true;
+                throw drift(task, n, "a symbolic condition " + formula);
+            }
+            checkPending(task, n);
+            answers.put(task, new PrimitiveValue(c.taken()));
+            advance(task);
+            return;
+        }
+        branch(task, formula);
+    }
+
+    /**
+     * A new condition: asks the solver for its possible outcomes, gives it the condition with the outcome to be
+     * explored, true if possible, and adds the event and the item. Runs on the thread of the process and can take
+     * long, so the iteration can end meanwhile. Then the thread ends here, by the runtime's exit, and changes nothing:
+     * the number of the solver's reset is read before the test for that, so it is the one of the thread's own
+     * iteration.
+     *
+     * <p>Whatever is thrown between the first question and the push, the check has no verdict: the program can catch
+     * it, and the solver may keep a condition that the graph does not have.
+     *
+     * @throws HaltExecutionException if there is no answer; what the solver throws never reaches the program
+     */
+    private void branch(long task, SymBool formula) throws HaltExecutionException {
+        long number = solverNumber;
+        PathSolver s = solver;
+        Generation.exitIfLeftover();
+        if (unknown != null) {
+            // The program has caught the exception that ended the run.
+            throw halt("verdict unknown: " + unknown);
+        }
+        HaltExecutionException recorded = null;
+        boolean kept = false;
+        try {
+            PathSolver.Branches possible = s.branches(number, formula);
+            String why = s.unknownReason();
+            Generation.exitIfLeftover();
+            if (possible.whenTrue() == PathSolver.Answer.UNKNOWN || possible.whenFalse() == PathSolver.Answer.UNKNOWN) {
+                recorded = noVerdict("the path solver did not decide the symbolic condition ", formula, why);
+                throw recorded;
+            }
+            boolean taken = possible.whenTrue() == PathSolver.Answer.SAT;
+            boolean other = possible.whenFalse() == PathSolver.Answer.SAT;
+            if (!taken && !other) {
+                symbolicFault = true;
+                recorded = halt("internal error: the conditions before the symbolic condition " + formula
+                        + " have no common solution");
+                throw recorded;
+            }
+            atStep(SolverStep.ANSWERED);
+            s.assertBranch(number, formula, taken);
+            kept = true;
+            Generation.exitIfLeftover();
+            atStep(SolverStep.KEPT);
+            Graph before = taken && other ? graph.copy() : null;
+            Set<EventKey> hbIn = takePending(task);
+            graph.append(task, new MpLabel.Constraint(formula, taken), null, hbIn);
+            atStep(SolverStep.APPENDED);
+            advance(task);
+            if (before != null) {
+                stack.push(new Branch(before, task, formula, hbIn));
+            }
+            answers.put(task, new PrimitiveValue(taken));
+        } catch (RuntimeException | Error e) {
+            if (e == recorded) {
+                throw e;
+            }
+            boolean leftover = false;
+            try {
+                leftover = Generation.isLeftover();
+            } catch (Error noStack) {
+                // Taken for a thread of this iteration: at worst "unknown" without need.
+            }
+            if (leftover) {
+                Generation.exitIfLeftover();
+            }
+            // Here and not only in noVerdict: after a stack overflow the call itself can fail.
+            if (unknown == null) {
+                unknown = UNDECIDED;
+            }
+            if (fault == null) {
+                fault = UNDECIDED_FAULT;
+            }
+            throw noVerdict(kept ? "a failure while the outcome was recorded of the symbolic condition "
+                    : "the path solver failed at the symbolic condition ", formula, e);
+        }
+    }
+
+    private void atStep(SolverStep step) {
+        if (solverHook != null) {
+            solverHook.accept(step);
+        }
+    }
+
     /** The answer that delivers a send's message to a receive, in the runtime's numbering. */
     private MpDeliveryValue delivery(EventKey send) {
         return MpDeliveryValue.of(
@@ -2656,6 +3009,7 @@ public class MustStrategy extends TrackActiveTasksStrategy
      */
     private boolean revisitCondition(Graph.Node e, Graph.Node s) {
         if (e.label instanceof MpLabel.Constraint) {
+            symbolicFault = true;
             throw halt("a backward revisit that deletes a symbolic condition (event " + e.key + ") is not supported"
                     + " yet by must");
         }
@@ -3045,6 +3399,7 @@ public class MustStrategy extends TrackActiveTasksStrategy
 
     /** The halt for a replay that diverges from the guide (the program is nondeterministic). */
     private HaltExecutionException drift(long task, Graph.Node expected, String got) {
+        symbolicFault |= expected.label instanceof MpLabel.Constraint;
         return halt("replay drift: task " + task + " raised " + got + " where the guide expected " + expected);
     }
 
@@ -3093,12 +3448,13 @@ public class MustStrategy extends TrackActiveTasksStrategy
     }
 
     /**
-     * Whether an event may create a stack item (a send, a receive request, a nondet); the requests that
+     * Whether an event may create a stack item (a send, a receive request, a nondet, a condition); the requests that
      * only park are not: an await of a blocked process, main's drain, and a failed assume.
      */
     private static boolean createsItems(JmcRuntimeEvent event) {
         JmcRuntimeEvent.Type ty = event.getType();
-        if (ty == JmcRuntimeEvent.Type.MP_SEND_EVENT || ty == JmcRuntimeEvent.Type.ND_EVENT) {
+        if (ty == JmcRuntimeEvent.Type.MP_SEND_EVENT || ty == JmcRuntimeEvent.Type.ND_EVENT
+                || ty == JmcRuntimeEvent.Type.MP_CONSTRAINT_EVENT) {
             return true;
         }
         return ty == JmcRuntimeEvent.Type.MP_RECV_REQUEST_EVENT && optParam(event, "awaitOfBlocked") == null
@@ -3106,8 +3462,8 @@ public class MustStrategy extends TrackActiveTasksStrategy
     }
 
     /**
-     * Whether an event is a request of a process, which ends its local segment: a send, a choice, or a receive, a
-     * failed assume included; not an await of a blocked process and not main's drain.
+     * Whether an event is a request of a process, which ends its local segment: a send, a choice, a condition, or a
+     * receive, a failed assume included; not an await of a blocked process and not main's drain.
      */
     private static boolean isRequest(JmcRuntimeEvent event) {
         return createsItems(event) || event.getType() == JmcRuntimeEvent.Type.MP_RECV_REQUEST_EVENT
@@ -3117,7 +3473,8 @@ public class MustStrategy extends TrackActiveTasksStrategy
     /** The fault of a message-passing operation after the iteration's first Block. */
     private String afterBlock(long task, JmcRuntimeEvent.Type type) {
         String what = type == JmcRuntimeEvent.Type.MP_SEND_EVENT ? "a send"
-                : type == JmcRuntimeEvent.Type.ND_EVENT ? "a nondet" : "a receive";
+                : type == JmcRuntimeEvent.Type.ND_EVENT ? "a nondet"
+                : type == JmcRuntimeEvent.Type.MP_CONSTRAINT_EVENT ? "a symbolic condition" : "a receive";
         return "task " + nameOfId.get(task) + " raised " + what + " after process " + nameOfId.get(firstBlocked)
                 + " was blocked; no message-passing operation may run once a process is blocked (a modeled operation"
                 + " in a finally block, a suppressed JMC control-flow exception, a thread started from a blocked"
@@ -3623,7 +3980,9 @@ public class MustStrategy extends TrackActiveTasksStrategy
      * Whether the enumeration is complete: the exploration stack ran empty, or the run stopped (e.g. at
      * the iteration budget) after an iteration with no work left — the stack empty and no iteration
      * in progress. A budget that is reached while work remains is not exhaustion. In split mode
-     * only the first holds: the run is exhausted when the last item has been explored.
+     * only the first holds: the run is exhausted when the last item has been explored. False after a check without a
+     * verdict ({@link #unknown()}), and after one with a refusal or another fault that concerns a symbolic
+     * condition or the base constraint. After any other fault it still only says that no work was left.
      *
      * @return whether the enumeration is complete
      */
@@ -3636,7 +3995,7 @@ public class MustStrategy extends TrackActiveTasksStrategy
             // empty stack says nothing there; the flag is set when the last item is done.
             return exhausted;
         }
-        return exhausted || (iterations > 0 && !active && stack.isEmpty());
+        return unknown == null && !symbolicFault && (exhausted || (iterations > 0 && !active && stack.isEmpty()));
     }
 
     /**
@@ -4212,6 +4571,7 @@ public class MustStrategy extends TrackActiveTasksStrategy
         public String variants() {
             StringBuilder b = new StringBuilder();
             for (Item e : entries) {
+                refuseBranch(e);
                 b.append(e instanceof Forward ? 'F' : e instanceof Nondet ? 'N' : e instanceof ForwardRead ? 'R'
                         : e instanceof ForwardWrite ? 'W' : 'B');
             }
@@ -4340,10 +4700,18 @@ public class MustStrategy extends TrackActiveTasksStrategy
         return splitView(stack);
     }
 
+    /** Split runs refuse symbolic conditions, so that none of their entries is a {@link Branch}. */
+    private static void refuseBranch(Item item) {
+        if (item instanceof Branch) {
+            throw new IllegalStateException("a symbolic condition among the entries of a split run");
+        }
+    }
+
     /** The view of the given entries, top first, with the name table. */
     private SplitView splitView(Iterable<Item> topFirst) {
         List<EntryView> entries = new ArrayList<>();
         for (Item item : topFirst) {
+            refuseBranch(item);
             if (item instanceof Forward f) {
                 entries.add(new EntryView("Forward", graphView(f.g()), f.task(), f.label(), f.send(), -1, -1,
                         new TreeSet<>(f.hbIn())));
@@ -4666,6 +5034,7 @@ public class MustStrategy extends TrackActiveTasksStrategy
             }
         }
 
+        /** The graph of an item. None is a {@link Branch}: a cutoff run refuses symbolic conditions. */
         private static Graph graphOf(Item item) {
             return item instanceof Forward f ? f.g() : item instanceof Nondet n ? n.g() : ((Backward) item).g();
         }

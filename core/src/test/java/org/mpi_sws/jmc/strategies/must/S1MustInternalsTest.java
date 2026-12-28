@@ -332,7 +332,8 @@ class S1MustInternalsTest {
         for (Class<?> c : item.getPermittedSubclasses()) {
             names.add(c.getSimpleName());
         }
-        assertEquals(new TreeSet<>(List.of("Backward", "Forward", "ForwardRead", "ForwardWrite", "Nondet")), names,
+        assertEquals(new TreeSet<>(List.of("Backward", "Branch", "Forward", "ForwardRead", "ForwardWrite",
+                "Nondet")), names,
                 "with a new item, splitView must handle or refuse it, and needs a test");
     }
 

@@ -477,9 +477,10 @@ class S1NormalEndTest {
      * exception of the reset, so {@code check} returns a report without an error, under a strategy that keeps the
      * refusal itself ({@code must}, {@code mp-random}). The others give it to the record of the checker, which reports
      * it. This is the life cycle of the checker for any fault of a strategy, not only the symbolic one: under {@code
-     * must} the refusal of MBOX is lost in the same way, also in commit 7ab24645. No method of the API throws these two
-     * exceptions; the program has to name the class of the runtime. If this test fails because the refusal is reported,
-     * the limit is gone: then turn the test around.
+     * must} the refusal of MBOX is lost in the same way, also in commit 7ab24645. Since step C3 {@code exhausted()} is
+     * false after the refusal of a symbolic condition, but the report still has no error. No method of the
+     * API throws these two exceptions; the program has to name the class of the runtime. If this test fails because the
+     * refusal is reported, the limit is gone: then turn the test around.
      */
     @Test
     void knownLimit_normalEndByTheProgram_hidesTheRefusal() {
@@ -497,7 +498,8 @@ class S1NormalEndTest {
                     wrong.add(s + ": " + r.text() + "; without the exception: " + control.text());
                 }
             }
-            for (Runnable refusal : List.<Runnable>of(S1NormalEndTest::refuse, S1NormalEndTest::refuseMbox)) {
+            for (boolean symbolic : new boolean[] {true, false}) {
+                Runnable refusal = symbolic ? S1NormalEndTest::refuse : S1NormalEndTest::refuseMbox;
                 for (boolean choice : new boolean[] {false, true}) {
                     MustStrategy m = check("must", n -> {
                         if (choice) {
@@ -509,7 +511,7 @@ class S1NormalEndTest {
                     // what still tells: no graph, a skipped iteration, the kind of the fault
                     assertEquals(List.of(0, 0, 1, 1, MpFailureKind.RULE), List.of(m.distinctCompleteGraphs(),
                             m.distinctBlockedGraphs(), m.iterations(), m.skippedIterations(), m.failureKind()));
-                    assertEquals(!choice, m.exhausted(), "exhausted only says that no work was left");
+                    assertEquals(!choice && !symbolic, m.exhausted(), "no work was left, and no condition refused");
                 }
             }
         }
@@ -580,7 +582,8 @@ class S1NormalEndTest {
         /**
          * A program.
          *
-         * @param args {@code return}, {@code ok} or {@code process}, where a process has the refusal and the exception
+         * @param args {@code return}, {@code ok}, {@code mbox} (as ok, with the refusal of a send of that model) or
+         *     {@code process}, where a process has the refusal and the exception
          */
         public Launched(String... args) {
             end = args[0];
@@ -592,6 +595,9 @@ class S1NormalEndTest {
                 MpProcess.spawn("p", Launched::act).await();
             } else if (end.equals("ok")) {
                 act();
+            } else if (end.equals("mbox")) {
+                refuseMbox();
+                throw HaltCheckerException.ok();
             } else {
                 refuse();
             }
@@ -604,23 +610,47 @@ class S1NormalEndTest {
     }
 
     /**
-     * KNOWN LIMIT, the same one: {@code MpLauncher count} then has the status 0, "nothing to report", with no graph and
-     * an exhausted stack. Without the exception it refuses with status 2.
+     * {@code MpLauncher count} says that the exploration is incomplete, with status 3, if the program swallows the
+     * refusal of a symbolic condition; without the exception it refuses with status 2. Until step C3 the status was 0.
+     */
+    @Test
+    void launcher_aSwallowedCondition_isIncomplete() throws Exception {
+        String none = " graphs:     0 distinct complete, 0 distinct blocked; stack not exhausted";
+        assertEquals("2" + none, launch("return"));
+        assertEquals("3" + none, launch("ok"));
+        assertEquals("3" + none, launch("process"));
+        String split = launch(List.of("count", "--program"), "ok", "--split", "1");
+        assertFalse(split.startsWith("0 ") || split.contains("stack exhausted"), split);
+    }
+
+    /**
+     * KNOWN LIMIT, the same one, what remains of it in the launcher: after the refusal of a send of the model MBOX the
+     * status is 0, with no graph and an exhausted stack. The positional form has the status 0 for each run that ended
+     * without a failure, also after a symbolic condition; there only the line of the graphs tells.
      */
     @Test
     void knownLimit_launcher() throws Exception {
-        assertEquals("2 graphs:     0 distinct complete, 0 distinct blocked; stack exhausted", launch("return"));
-        assertEquals("0 graphs:     0 distinct complete, 0 distinct blocked; stack exhausted", launch("ok"));
-        assertEquals("0 graphs:     0 distinct complete, 0 distinct blocked; stack exhausted", launch("process"));
+        assertEquals("0 graphs:     0 distinct complete, 0 distinct blocked; stack exhausted", launch("mbox"));
+        assertEquals("0 graphs:     0 distinct complete, 0 distinct blocked; stack not exhausted",
+                launch(List.of(), "ok"));
     }
 
     private static String launch(String end) throws Exception {
+        return launch(List.of("count", "--program"), end);
+    }
+
+    private static String launch(List<String> form, String end, String... options) throws Exception {
         Path dir = Files.createTempDirectory("s1-end");
         Path out = dir.resolve("out");
-        Process p = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(), "-ea",
-                "-cp", System.getProperty("java.class.path"), MpLauncher.class.getName(), "count", "--program",
-                Launched.class.getName() + ":" + end, "--report-dir", dir.resolve("report").toString())
-                .redirectErrorStream(true).redirectOutput(out.toFile()).start();
+        List<String> cmd = new ArrayList<>(List.of(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                "-ea", "-cp", System.getProperty("java.class.path"), MpLauncher.class.getName()));
+        cmd.addAll(form);
+        cmd.add(Launched.class.getName() + ":" + end);
+        // the positional form: strategy, iterations, seed, report path
+        cmd.addAll(form.isEmpty() ? List.of("must", "0", "1", dir.resolve("report").toString())
+                : List.of("--report-dir", dir.resolve("report").toString()));
+        cmd.addAll(List.of(options));
+        Process p = new ProcessBuilder(cmd).redirectErrorStream(true).redirectOutput(out.toFile()).start();
         try {
             assertTrue(p.waitFor(100, TimeUnit.SECONDS), "the child does not end");
             String graphs = Files.readAllLines(out).stream().filter(l -> l.startsWith("graphs:")).findFirst()
