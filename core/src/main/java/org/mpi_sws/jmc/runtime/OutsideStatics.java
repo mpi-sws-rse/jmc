@@ -44,6 +44,8 @@ public final class OutsideStatics {
     /** What code outside a check has done with the static fields of a class. */
     private static final class Use {
         private final Set<String> written = ConcurrentHashMap.newKeySet();
+        /** Fields written by reflection, which is told before the write; no later write takes that back. */
+        private final Set<String> writtenByReflection = ConcurrentHashMap.newKeySet();
         /** Fields with an object that was read and can change. */
         private final Set<String> read = ConcurrentHashMap.newKeySet();
     }
@@ -100,10 +102,13 @@ public final class OutsideStatics {
         if (JmcRuntime.isOutside()) {
             Use use = use(owner, name);
             if (use != null) {
-                if (hasValueOfEveryExecution(declaring(owner, name), name)) {
-                    use.written.remove(name);
-                } else {
-                    use.written.add(name);
+                // Of two threads that write, the one that comes here last sees the last value.
+                synchronized (use) {
+                    if (hasValueOfEveryExecution(declaring(owner, name), name)) {
+                        use.written.remove(name);
+                    } else {
+                        use.written.add(name);
+                    }
                 }
             }
         }
@@ -115,7 +120,34 @@ public final class OutsideStatics {
      * @param field a static field
      */
     static void read(Field field) {
-        readPrimitive(field.getDeclaringClass(), field.getName());
+        Class<?> declaring = field.getDeclaringClass();
+        String name = field.getName();
+        if (!JmcRuntime.isOutside()) {
+            if (used) {
+                readInCheck(valueOf(field), declaring, name);
+            }
+        } else if (!field.isSynthetic()) {
+            Object value = valueOf(field);
+            if (value != null && canChange(value, declaring.getName(), name) && !runsAgain()) {
+                USED.computeIfAbsent(declaring, c -> new Use()).read.add(name);
+                used = true;
+            }
+        }
+    }
+
+    /** The object in the field, {@code null} for a primitive one; if it cannot be read, one that can change. */
+    private static Object valueOf(Field field) {
+        if (field.getType().isPrimitive()) {
+            return null;
+        }
+        try {
+            // Not the object of the program, whose access checks stay as they are.
+            Field own = field.getDeclaringClass().getDeclaredField(field.getName());
+            own.setAccessible(true);
+            return own.get(null);
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+            return new Object();
+        }
     }
 
     /**
@@ -126,18 +158,18 @@ public final class OutsideStatics {
     static void written(Field field) {
         Class<?> declaring = field.getDeclaringClass();
         if (JmcRuntime.isOutside() && !field.isSynthetic() && !runsAgain()) {
-            USED.computeIfAbsent(declaring, c -> new Use()).written.add(field.getName());
+            USED.computeIfAbsent(declaring, c -> new Use())
+                    .writtenByReflection
+                    .add(field.getName());
             used = true;
         }
     }
 
-    private static void readPrimitive(Class<?> declaring, String name) {
-        if (used && !JmcRuntime.isOutside()) {
-            readInCheck(null, declaring, name);
-        }
-    }
-
-    /** Whether the field has its default value and no static initializer runs that could set another one. */
+    /**
+     * Whether the field has its default value and no static initializer of its class runs that could set
+     * another one. A field that is not final and has a constant in the class file, which javac does not
+     * write, is taken for one without.
+     */
     private static boolean hasValueOfEveryExecution(Class<?> declaring, String name) {
         if (!StaticInit.setsDefaults(declaring, name)) {
             return false;
@@ -174,7 +206,7 @@ public final class OutsideStatics {
             return;
         }
         String how;
-        if (use.written.contains(name)) {
+        if (use.written.contains(name) || use.writtenByReflection.contains(name)) {
             how = ", which instrumented code outside a check has written";
         } else if (use.read.contains(name)) {
             how = ", which instrumented code outside a check has read";

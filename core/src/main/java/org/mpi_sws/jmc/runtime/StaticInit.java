@@ -325,7 +325,6 @@ public final class StaticInit {
         }
         Class<?> declaring = field.getDeclaringClass();
         ensureDeclared(declaring);
-        OutsideStatics.written(field);
         if (declaredFinal(declaring, field.getName())) {
             throw new IllegalAccessException(
                     "Can not set static final "
@@ -335,6 +334,7 @@ public final class StaticInit {
                             + "."
                             + field.getName());
         }
+        OutsideStatics.written(field);
     }
 
     /** The static initializers that the JVM runs once and that a thread is inside of. */

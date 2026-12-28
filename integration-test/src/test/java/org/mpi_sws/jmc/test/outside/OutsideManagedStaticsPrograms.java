@@ -28,6 +28,16 @@ public class OutsideManagedStaticsPrograms {
         static int limit;
     }
 
+    /** With a list that a set-up gets by reflection. */
+    static class Listed {
+        static java.util.List<String> all = new java.util.ArrayList<>();
+    }
+
+    /** With a field that nothing can write. */
+    static class Fixed {
+        static final Integer LIMIT = Integer.valueOf(3);
+    }
+
     /** Set to the value it has anyway. */
     static class Counter {
         static int count;
@@ -61,6 +71,23 @@ public class OutsideManagedStaticsPrograms {
 
     static int reflected() {
         return Reflected.limit;
+    }
+
+    @SuppressWarnings("unchecked")
+    static void addToTheListByReflection() throws ReflectiveOperationException {
+        ((java.util.List<String>) Listed.class.getDeclaredField("all").get(null)).add("a");
+    }
+
+    static int listed() {
+        return Listed.all.size();
+    }
+
+    static void failToSetFixed() throws ReflectiveOperationException {
+        Fixed.class.getDeclaredField("LIMIT").set(null, 5);
+    }
+
+    static int fixed() {
+        return Fixed.LIMIT;
     }
 
     static int readByReflection() {

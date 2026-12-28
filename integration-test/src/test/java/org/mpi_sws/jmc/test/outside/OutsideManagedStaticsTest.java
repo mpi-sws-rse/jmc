@@ -40,12 +40,19 @@ class OutsideManagedStaticsTest {
 
     private static void assertRefused(
             String field, String strategy, JmcFunctionalTestTarget.Target program) {
+        assertRefused(field, "written", strategy, program);
+    }
+
+    private static void assertRefused(
+            String field, String use, String strategy, JmcFunctionalTestTarget.Target program) {
         assertEquals(
                 "not supported: the static field "
                         + OutsideManagedStaticsPrograms.class.getName()
                         + "$"
                         + field
-                        + ", which instrumented code outside a check has written: every execution sets"
+                        + ", which instrumented code outside a check has "
+                        + use
+                        + ": every execution sets"
                         + " it again; move that code into the check (a set-up, or an assertion after an"
                         + " earlier check)",
                 assertThrows(JmcCheckerException.class, () -> check(strategy, program)).getMessage());
@@ -100,5 +107,23 @@ class OutsideManagedStaticsTest {
         assertRefused("Counter.count", strategy, OutsideManagedStaticsPrograms::count);
         OutsideManagedStaticsPrograms.resetCounter(0);
         check(strategy, OutsideManagedStaticsPrograms::count);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "trust"})
+    void anObjectThatReflectionGives(String strategy) throws Exception {
+        // A class with an initializer can be used outside a check only after a check.
+        check(strategy, OutsideManagedStaticsPrograms.Listed::new);
+        OutsideManagedStaticsPrograms.addToTheListByReflection();
+        assertRefused("Listed.all", "read", strategy, OutsideManagedStaticsPrograms::listed);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "trust"})
+    void aWriteThatJavaRefuses(String strategy) throws Exception {
+        check(strategy, OutsideManagedStaticsPrograms.Fixed::new);
+        assertThrows(
+                IllegalAccessException.class, OutsideManagedStaticsPrograms::failToSetFixed);
+        check(strategy, OutsideManagedStaticsPrograms::fixed);
     }
 }
