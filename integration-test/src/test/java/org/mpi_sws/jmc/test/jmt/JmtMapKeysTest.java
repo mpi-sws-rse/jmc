@@ -127,12 +127,12 @@ public class JmtMapKeysTest {
     }
 
     /**
-     * The strategy explores three executions; the fourth, in which both get null, is possible in Java,
-     * so the report has to say that it is not covered. A program with one thread has no such limit.
+     * The strategy explores the six orders of the four calls. In none of them both get null, which is
+     * possible in Java, so the report has to say that it is not covered. A program with one thread has no such limit.
      */
     @Test
     public void bothGetNull() throws Exception {
-        assertEquals(3, executions(JmtMapKeysProgram::eachGetsTheOther));
+        assertEquals(6, executions(JmtMapKeysProgram::eachGetsTheOther));
         assertTrue(lastReport.getLimits().toString().contains("have one order that every thread sees"));
         executions(JmtMapKeysProgram::callsOfGet);
         assertEquals(0, lastReport.getLimits().size());
