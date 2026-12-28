@@ -51,7 +51,11 @@ public class ThreadLocalRandomTest {
                 + " "
                 + bounded(cast)
                 + " "
-                + cast.ints(2, 0, 100).sum();
+                + cast.ints(2, 0, 100).sum()
+                + " "
+                + cast.longs(2, 0, 1000).sum()
+                + " "
+                + cast.doubles(2).sum();
     }
 
     private static void twoThreads(String key) throws InterruptedException {

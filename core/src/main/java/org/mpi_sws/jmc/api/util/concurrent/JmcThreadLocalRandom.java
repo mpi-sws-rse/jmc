@@ -1,5 +1,6 @@
 package org.mpi_sws.jmc.api.util.concurrent;
 
+import org.mpi_sws.jmc.runtime.CheckAssumptions;
 import org.mpi_sws.jmc.runtime.CheckLimits;
 import org.mpi_sws.jmc.runtime.Generation;
 
@@ -19,7 +20,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * those that the JDK would give for some seed.
  *
  * <p>A check therefore covers one sequence of numbers for each task. A failure that needs other
- * numbers is not found; the report of the check says so.
+ * numbers is not found; the report of the check says so, and so does the line with its result.
  */
 public final class JmcThreadLocalRandom extends Random {
 
@@ -29,6 +30,10 @@ public final class JmcThreadLocalRandom extends Random {
     static final String LIMIT =
             "ThreadLocalRandom gives each task the same numbers in every execution; behaviour that"
                     + " needs other numbers is not covered.";
+
+    /** What "completed" assumes for a program that has drawn a number. */
+    static final String ASSUMPTION =
+            "each thread or pool task gets one fixed sequence of numbers from ThreadLocalRandom";
 
     /** The generator of one task. */
     private static final class State extends Random {
@@ -79,6 +84,7 @@ public final class JmcThreadLocalRandom extends Random {
             states = execution.states();
         }
         CheckLimits.note(LIMIT);
+        CheckAssumptions.note(ASSUMPTION);
         return states.computeIfAbsent(task, t -> new State(mix(number(t))));
     }
 
