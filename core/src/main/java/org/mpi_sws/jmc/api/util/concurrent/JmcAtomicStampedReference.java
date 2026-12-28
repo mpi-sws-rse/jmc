@@ -202,6 +202,8 @@ public class JmcAtomicStampedReference<V> {
      */
     public V get(int[] stampHolder) {
         refuse();
+        V result;
+        int resultStamp;
         lock.lock();
         try {
             JmcRuntimeUtils.readEventWithoutYield(
@@ -209,7 +211,7 @@ public class JmcAtomicStampedReference<V> {
                     "org/mpi_sws/jmc/api/util/concurrent/JmcAtomicStampedReference",
                     "value",
                     "Ljava/lang/Object;");
-            V result = value;
+            result = value;
             JmcRuntime.yield();
 
             JmcRuntimeUtils.readEventWithoutYield(
@@ -217,14 +219,14 @@ public class JmcAtomicStampedReference<V> {
                     "org/mpi_sws/jmc/api/util/concurrent/JmcAtomicStampedReference",
                     "stamp",
                     "I");
-            int resultStamp = stamp;
+            resultStamp = stamp;
             JmcRuntime.yield();
-
-            JmcArrays.storeInt(stampHolder, 0, resultStamp);
-            return result;
         } finally {
             lock.unlock();
         }
+        // Not under the lock: other operations can come between the read and this store.
+        JmcArrays.storeInt(stampHolder, 0, resultStamp);
+        return result;
     }
 
     /**

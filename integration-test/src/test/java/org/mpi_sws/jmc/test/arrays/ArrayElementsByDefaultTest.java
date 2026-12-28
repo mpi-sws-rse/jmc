@@ -83,6 +83,16 @@ class ArrayElementsByDefaultTest {
         assertNull(report.getIncomplete());
     }
 
+    /** The JDK reads the pair in one step and stores the stamp in a later one. */
+    @ParameterizedTest
+    @ValueSource(strings = {"FIFO", "LIFO", "RANDOM"})
+    void theStampIsStoredAfterTheRead(String policy) throws Exception {
+        Set<String> seen = new HashSet<>();
+        check("trust", policy, () -> ArrayPrograms.stampStoredLate(seen::add));
+        // the value main reads in the array, and the last one
+        assertEquals(Set.of("0 0", "-1 0", "-1 1", "1 1"), seen);
+    }
+
     @Test
     void twoElementsAreTwoLocations() throws Exception {
         assertEquals(1, check("trust", "FIFO", ArrayPrograms::twoElements).getTotalIterations());
