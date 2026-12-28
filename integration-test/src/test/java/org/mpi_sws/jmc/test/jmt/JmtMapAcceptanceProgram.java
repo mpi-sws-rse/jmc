@@ -33,6 +33,21 @@ public class JmtMapAcceptanceProgram {
         String on(ConcurrentHashMap<String, String> map);
     }
 
+    /** A call of {@code put}. */
+    public static Call put(String key, String value) {
+        return m -> m.put(key, value);
+    }
+
+    /** A call of {@code putIfAbsent}. */
+    public static Call putIfAbsent(String key, String value) {
+        return m -> m.putIfAbsent(key, value);
+    }
+
+    /** A call of {@code get}. */
+    public static Call get(String key) {
+        return m -> m.get(key);
+    }
+
     private void run(Call first, Call second) {
         Thread a =
                 new Thread(

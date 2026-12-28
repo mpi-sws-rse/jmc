@@ -53,7 +53,7 @@ public class JmtMapAcceptanceTest {
     public void putsOnDifferentKeysAreNotOrdered() {
         reports(
                 "different keys: both read 0",
-                p -> p.differentKeys(m -> m.put("a", "1"), m -> m.put("b", "2")));
+                p -> p.differentKeys(JmtMapAcceptanceProgram.put("a", "1"), JmtMapAcceptanceProgram.put("b", "2")));
     }
 
     /** A put and a get on different keys are not ordered. */
@@ -61,7 +61,7 @@ public class JmtMapAcceptanceTest {
     public void putAndGetOnDifferentKeysAreNotOrdered() {
         reports(
                 "different keys: both read 0",
-                p -> p.differentKeys(m -> m.put("a", "1"), m -> m.get("b")));
+                p -> p.differentKeys(JmtMapAcceptanceProgram.put("a", "1"), JmtMapAcceptanceProgram.get("b")));
     }
 
     /** Two calls of putIfAbsent on different keys are not ordered. */
@@ -69,7 +69,7 @@ public class JmtMapAcceptanceTest {
     public void putIfAbsentOnDifferentKeysIsNotOrdered() {
         reports(
                 "different keys: both read 0",
-                p -> p.differentKeys(m -> m.putIfAbsent("a", "1"), m -> m.putIfAbsent("b", "2")));
+                p -> p.differentKeys(JmtMapAcceptanceProgram.putIfAbsent("a", "1"), JmtMapAcceptanceProgram.putIfAbsent("b", "2")));
     }
 
     /** Two gets on different keys, of a map without entries, are not ordered. */
@@ -77,19 +77,19 @@ public class JmtMapAcceptanceTest {
     public void getsOnDifferentKeysAreNotOrdered() {
         reports(
                 "different keys: both read 0",
-                p -> p.differentKeys(m -> m.get("a"), m -> m.get("b")));
+                p -> p.differentKeys(JmtMapAcceptanceProgram.get("a"), JmtMapAcceptanceProgram.get("b")));
     }
 
     /** Two puts on one key: exactly one gets the value of the other and is ordered after it. */
     @Test
     public void putsOnTheSameKeyAreOrdered() throws Exception {
-        check(p -> p.sameKey(m -> m.put("k", "a"), m -> m.put("k", "b")));
+        check(p -> p.sameKey(JmtMapAcceptanceProgram.put("k", "a"), JmtMapAcceptanceProgram.put("k", "b")));
     }
 
     /** The same for putIfAbsent: exactly one call finds the key absent. */
     @Test
     public void putIfAbsentOnTheSameKeyIsOrdered() throws Exception {
-        check(p -> p.sameKey(m -> m.putIfAbsent("k", "a"), m -> m.putIfAbsent("k", "b")));
+        check(p -> p.sameKey(JmtMapAcceptanceProgram.putIfAbsent("k", "a"), JmtMapAcceptanceProgram.putIfAbsent("k", "b")));
     }
 
     /** A get that returns the value of a put in another thread is ordered after that put. */
