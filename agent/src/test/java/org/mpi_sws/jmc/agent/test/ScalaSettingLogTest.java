@@ -25,6 +25,9 @@ class ScalaSettingLogTest {
     private static final Pattern RACES = Pattern.compile("\\braces?\\b");
     private static final Pattern COLLECTIONS = Pattern.compile("\\bcollections\\b");
 
+    private static final Pattern HANG = Pattern.compile("\\bhangs?\\b");
+    private static final Pattern LOST = Pattern.compile("\\b(loses?|lost)\\b");
+
     /** The prefix with its dot, and nothing right after it that would be copied with it. */
     private static final Pattern MUTABLE =
             Pattern.compile("(?<![\\w.])scala\\.collection\\.mutable\\.(?=[\\s'\"`,;:)]|$)");
@@ -169,6 +172,10 @@ class ScalaSettingLogTest {
         assertTrue(MUTABLE.matcher(text).find(), text);
         assertTrue(text.contains("random"), text);
         assertTrue(text.contains("pct"), text);
+        // A correct program can hang under trust, and executions can be lost.
+        assertTrue(text.contains("trust"), text);
+        assertTrue(HANG.matcher(text).find(), text);
+        assertTrue(LOST.matcher(text).find(), text);
         assertFalse(text.contains("\n"), text);
         assertTrue(text.endsWith(" scalaLibrary=true"), text);
     }

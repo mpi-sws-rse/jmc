@@ -120,6 +120,7 @@ public final class ScalaClassFiles extends ClassLoader {
 
     static final String TRIE_MAP = "scala/collection/concurrent/TrieMap";
     static final String TRIE_MAP_OBJECT = "scala/collection/concurrent/TrieMap$";
+    static final String TRIE_MAP_ITERATOR = "scala/collection/concurrent/TrieMapIterator";
 
     /** The length of a wait; the promise of these files is completed if a wait gets one. */
     static final String DURATION = "scala/concurrent/duration/Duration";
@@ -723,6 +724,18 @@ public final class ScalaClassFiles extends ClassLoader {
         call(apply, Opcodes.INVOKEVIRTUAL, TRIE_MAP_OBJECT, "from", from);
         finish(apply, Opcodes.ARETURN);
         files.put(TRIE_MAP_OBJECT, end(companion));
+
+        String parts = "scala/collection/Seq";
+        files.put(parts, end(trait(parts)));
+        ClassWriter walk = type(TRIE_MAP_ITERATOR, OBJECT);
+        constructor(walk, "()V", OBJECT, "()V");
+        MethodVisitor hasNext = begin(walk, "hasNext", "()Z");
+        callReached(hasNext);
+        hasNext.visitInsn(Opcodes.ICONST_1);
+        finish(hasNext, Opcodes.IRETURN);
+        method(walk, Opcodes.ACC_PUBLIC, "next", "()L" + TUPLE + ";");
+        method(walk, Opcodes.ACC_PUBLIC, "subdivide", "()L" + parts + ";");
+        files.put(TRIE_MAP_ITERATOR, end(walk));
     }
 
     private static void constructorsOfTrieMap(ClassWriter w) {

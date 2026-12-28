@@ -99,6 +99,18 @@ class ScalaTrieMapTest {
         return calls;
     }
 
+    /** The operations on an iterator that is made here, outside a check. */
+    private static Map<String, Callable<?>> iterations(ScalaClassFiles library) throws Exception {
+        Object iterator = library.make(ScalaClassFiles.TRIE_MAP_ITERATOR);
+        Map<String, Callable<?>> calls = new LinkedHashMap<>();
+        for (String name : new String[] {"hasNext", "next", "subdivide"}) {
+            var found = ScalaClassFiles.calls(iterator, name);
+            assertEquals(1, found.size(), name);
+            calls.put(name + " of the iterator", found.get(0));
+        }
+        return calls;
+    }
+
     /** Refused by the name of the map before its content is touched, and as before outside a check. */
     private static void refused(Map<String, Callable<?>> calls) throws Exception {
         for (Map.Entry<String, Callable<?>> entry : calls.entrySet()) {
@@ -134,6 +146,12 @@ class ScalaTrieMapTest {
         refused(operations(new ScalaClassFiles(options)));
     }
 
+    @ParameterizedTest
+    @MethodSource("leftOut")
+    void iteratorMadeBeforeTheCheck(String options) throws Exception {
+        refused(iterations(new ScalaClassFiles(options)));
+    }
+
     /** Refused by the list for Java, as without the refusal by name. */
     @ParameterizedTest
     @ValueSource(
@@ -160,7 +178,9 @@ class ScalaTrieMapTest {
             assertEquals(before, ScalaClassFiles.count(), entry.getKey());
         }
         // The model has no updater in its operations, so nothing refuses them.
-        for (Map.Entry<String, Callable<?>> entry : operations(library).entrySet()) {
+        Map<String, Callable<?>> others = operations(library);
+        others.putAll(iterations(library));
+        for (Map.Entry<String, Callable<?>> entry : others.entrySet()) {
             int before = ScalaClassFiles.count();
             assertNull(ScalaClassFiles.thrownInACheck(entry.getValue()), entry.getKey());
             assertEquals(before + 1, ScalaClassFiles.count(), entry.getKey());

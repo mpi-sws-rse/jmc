@@ -83,7 +83,10 @@ class ScalaAwaitTest {
                 "instrumentingPackages=com.example,scalaLibrary=true,excludedPackages=scala.concurrent.impl."
                         + " | scala.concurrent.impl.CompletionLatch",
                 "instrumentingPackages=com.example,scalaLibrary=true,excludedPackages=scala.concurrent.Future$never$"
-                        + " | scala.concurrent.Future.never"
+                        + " | scala.concurrent.Future.never",
+                "instrumentingPackages=com.example,scalaLibrary=true,"
+                        + "excludedPackages=scala.concurrent.impl.Promise$DefaultPromise"
+                        + " | scala.concurrent.impl.Promise.DefaultPromise"
             })
     void refusedIfAWaitIsNotInstrumented(String options, String missing) throws Exception {
         for (Map.Entry<String, Callable<?>> entry : calls(options).entrySet()) {
