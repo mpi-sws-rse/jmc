@@ -28,7 +28,9 @@ import java.util.stream.Collectors;
  *       JDK; the program can implement the interface itself;
  *   <li>{@code remove} and {@code poll} of a {@code java.lang.ref.ReferenceQueue}, and {@code register} of
  *       a {@code java.lang.ref.Cleaner};
- *   <li>{@code clear} and {@code enqueue} of a {@code java.lang.ref.Reference};
+ *   <li>{@code clear} and {@code enqueue} of a {@code java.lang.ref.Reference}, or of one of Scala's
+ *       library;
+ *   <li>{@code schedule} and {@code scheduleAtFixedRate} of a {@code java.util.Timer};
  *   <li>{@code wait} with a time limit, and {@code tryLock} with a time limit;
  *   <li>{@code wait} and {@code notify} that have not been replaced;
  *   <li>{@code interrupt()} on a thread or a group of threads. Whether the object is one is
@@ -45,7 +47,7 @@ import java.util.stream.Collectors;
  * method of an interface of the program. A class that extends a replacement, except those of
  * the thread pools, also gets a
  * refusing method for each method of the JDK's class that the replacement does not model. So does a class
- * that extends a reference or a {@code ReferenceQueue}, for the methods named above.
+ * that extends a reference, a {@code ReferenceQueue} or a {@code Timer}, for the methods named above.
  *
  * <p>Not seen: calls by reflection or method handles; the methods named above of a reference or a
  * {@code ReferenceQueue} whose class extends one of a library that is not instrumented; that the garbage

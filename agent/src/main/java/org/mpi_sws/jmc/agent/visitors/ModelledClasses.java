@@ -21,7 +21,8 @@ import java.util.concurrent.ConcurrentHashMap;
  * one place that lists them; everything that is not listed is refused (see {@link
  * JmcUnmodelledVisitor}). So are the calls that depend on the garbage collector: taking a reference from
  * a {@code ReferenceQueue}, and giving a {@code Cleaner} an action; and {@code clear} and {@code enqueue} of
- * a reference, which are no events.
+ * a reference, which are no events; and giving a {@code java.util.Timer} a task, which a thread of the JDK
+ * would run.
  *
  * <p>A class for which the agent writes another class name into the program, such as {@code
  * JmcAtomicInteger} for {@code AtomicInteger}, is not listed: its JDK name does not occur in the
@@ -99,7 +100,13 @@ final class ModelledClasses {
                     "java/lang/ref/Reference",
                     "java/lang/ref/WeakReference",
                     "java/lang/ref/SoftReference",
-                    "java/lang/ref/PhantomReference");
+                    "java/lang/ref/PhantomReference",
+                    // of Scala's library, around one of these
+                    "scala/ref/Reference",
+                    "scala/ref/ReferenceWrapper",
+                    "scala/ref/WeakReference",
+                    "scala/ref/SoftReference",
+                    "scala/ref/PhantomReference");
 
     /** What a class file declares; the replacements and their superclasses only. */
     private record Declared(
@@ -127,7 +134,7 @@ final class ModelledClasses {
      */
     static boolean isModelled(String owner, String name, String descriptor, boolean special) {
         String method = name + descriptor;
-        if (owner.equals("java/lang/ref/ReferenceQueue")) {
+        if (owner.equals("java/lang/ref/ReferenceQueue") || owner.equals("scala/ref/ReferenceQueue")) {
             // depends on the garbage collector, and on Reference.enqueue(), which is no event
             return !name.equals("remove") && !name.equals("poll");
         }
@@ -137,7 +144,12 @@ final class ModelledClasses {
         }
         if (owner.equals("java/lang/ref/Cleaner")) {
             // the action runs on a thread of the JDK, outside the schedule
-            return !name.equals("register");
+            return !name.equals("register")
+                    && !(name.equals("create") && descriptor.startsWith("(Ljava/util/concurrent/ThreadFactory;"));
+        }
+        if (owner.equals("java/util/Timer")) {
+            // the task runs on a thread of the JDK, outside the schedule
+            return !name.equals("schedule") && !name.equals("scheduleAtFixedRate");
         }
         if (owner.startsWith(REPLACEMENTS)) {
             return !method.equals(TIMED_LOCK) && isDeclared(owner, method);
@@ -172,8 +184,8 @@ final class ModelledClasses {
     /**
      * The methods that a class would inherit from the class of the JDK in whose place it extends a
      * replacement, and that JMC does not model. None for the thread pools: their replacements extend
-     * the classes of the JDK, whose code calls such methods itself. Also the methods of a reference or a
-     * {@code ReferenceQueue} that JMC refuses; the garbage collector does not call them.
+     * the classes of the JDK, whose code calls such methods itself. Also the methods of a reference, a
+     * {@code ReferenceQueue} or a {@code Timer} that JMC refuses; the garbage collector does not call them.
      *
      * @param superName the internal name of the superclass of a class
      * @return the methods; none if it is neither a replacement nor one of these classes
@@ -182,6 +194,15 @@ final class ModelledClasses {
         List<Method> methods = new ArrayList<>();
         if (superName != null && REFERENCES.contains(superName)) {
             return List.of(new Method("clear", "()V"), new Method("enqueue", "()Z"));
+        }
+        if ("java/util/Timer".equals(superName)) {
+            return List.of(
+                    new Method("schedule", "(Ljava/util/TimerTask;J)V"),
+                    new Method("schedule", "(Ljava/util/TimerTask;Ljava/util/Date;)V"),
+                    new Method("schedule", "(Ljava/util/TimerTask;JJ)V"),
+                    new Method("schedule", "(Ljava/util/TimerTask;Ljava/util/Date;J)V"),
+                    new Method("scheduleAtFixedRate", "(Ljava/util/TimerTask;JJ)V"),
+                    new Method("scheduleAtFixedRate", "(Ljava/util/TimerTask;Ljava/util/Date;J)V"));
         }
         if ("java/lang/ref/ReferenceQueue".equals(superName)) {
             return List.of(

@@ -53,4 +53,14 @@ class ModelledClassesTest {
         assertEquals("java.util.concurrent.Executors", ModelledClasses.jdkName(R + "JmcExecutors"));
         assertEquals("java.util.concurrent.Semaphore", ModelledClasses.jdkName(C + "Semaphore"));
     }
+
+    /** Scala's references are not subclasses of those of the JDK. */
+    @Test
+    void referencesOfScala() {
+        assertFalse(modelled("scala/ref/WeakReference", "clear", "()V"));
+        assertFalse(modelled("scala/ref/Reference", "enqueue", "()Z"));
+        assertFalse(modelled("scala/ref/ReferenceQueue", "poll", "()Lscala/Option;"));
+        assertFalse(modelled("scala/ref/ReferenceQueue", "remove", "()Lscala/Option;"));
+        assertTrue(modelled("scala/ref/WeakReference", "get", "()Lscala/Option;"));
+    }
 }

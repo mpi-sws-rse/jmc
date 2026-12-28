@@ -25,6 +25,9 @@ import java.lang.ref.Reference;
 import java.lang.ref.ReferenceQueue;
 import java.lang.ref.SoftReference;
 import java.lang.ref.WeakReference;
+import java.util.Date;
+import java.util.Timer;
+import java.util.TimerTask;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentHashMap;
@@ -630,6 +633,49 @@ public class UnmodelledCallTest {
                 () -> new OwnReferenceQueue().remove(1));
         accepted(() -> new OwnReferenceQueue());
         accepted(Cleaner::create);
+    }
+
+    private static class OwnTimer extends Timer {
+        OwnTimer() {
+            super(true);
+        }
+    }
+
+    private static TimerTask task(Runnable body) {
+        return new TimerTask() {
+            @Override
+            public void run() {
+                body.run();
+            }
+        };
+    }
+
+    /** A thread of the JDK runs the task. Here main can read 0 or 1. */
+    @Test
+    void timers() throws Exception {
+        refused(
+                "java.util.Timer.schedule(TimerTask, long)",
+                () -> {
+                    Flag flag = new Flag();
+                    Timer timer = new Timer(true);
+                    timer.schedule(task(() -> flag.set = 1), 0);
+                    int seen = flag.set;
+                    timer.cancel();
+                });
+        refused(
+                "java.util.Timer.scheduleAtFixedRate(TimerTask, long, long)",
+                () -> new Timer(true).scheduleAtFixedRate(task(() -> {}), 60_000, 60_000));
+        refused(
+                "java.util.Timer.schedule(TimerTask, Date)",
+                () -> new OwnTimer().schedule(task(() -> {}), new Date(Long.MAX_VALUE)));
+        accepted(() -> new Timer(true).cancel());
+    }
+
+    @Test
+    void cleanersWithAThreadOfTheProgram() {
+        refused(
+                "java.lang.ref.Cleaner.create(ThreadFactory)",
+                () -> Cleaner.create(body -> null));
     }
 
     private static class OwnReferenceQueue extends ReferenceQueue<Object> {}
