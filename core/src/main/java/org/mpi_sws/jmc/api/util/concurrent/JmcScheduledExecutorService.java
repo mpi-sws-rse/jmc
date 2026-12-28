@@ -63,7 +63,7 @@ public class JmcScheduledExecutorService  extends ScheduledThreadPoolExecutor {
         super(corePoolSize);
         counter = new AtomicInteger(0);
         capacity = corePoolSize;
-        names = new JmcPoolNames(capacity, false, false);
+        names = new JmcPoolNames(capacity);
         startWorkers();
     }
 
@@ -77,7 +77,7 @@ public class JmcScheduledExecutorService  extends ScheduledThreadPoolExecutor {
         super(corePoolSize, threadFactory);
         counter = new AtomicInteger(0);
         capacity = corePoolSize;
-        names = new JmcPoolNames(capacity, false, true);
+        names = new JmcPoolNames(capacity);
         startWorkers();
 
     }
@@ -98,7 +98,6 @@ public class JmcScheduledExecutorService  extends ScheduledThreadPoolExecutor {
         }
         forgetEarlierTasks();
         submitted.add(runnable);
-        names.submitted();
         if (counter.get() < capacity) {
             //If we know that the task will be immediately picked up,
             // We pause and wait for the matching yield

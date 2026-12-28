@@ -63,7 +63,7 @@ public class JmcExecutorService extends ThreadPoolExecutor {
                 new LinkedBlockingQueue<>(),
                 new JmcThreadFactory());
         this.capacity = capacity;
-        this.names = new JmcPoolNames(capacity, true, false);
+        this.names = new JmcPoolNames(capacity);
         startWorkers();
     }
 
@@ -82,7 +82,7 @@ public class JmcExecutorService extends ThreadPoolExecutor {
                 new LinkedBlockingQueue<>(),
                 threadFactory);
         this.capacity = capacity;
-        this.names = new JmcPoolNames(capacity, true, true);
+        this.names = new JmcPoolNames(capacity);
         startWorkers();
     }
 
@@ -112,7 +112,7 @@ public class JmcExecutorService extends ThreadPoolExecutor {
                 receivedQueue
         );
         this.capacity = maximumPoolSize;
-        this.names = new JmcPoolNames(capacity, corePoolSize == maximumPoolSize, false);
+        this.names = new JmcPoolNames(capacity);
         startWorkers();
     }
 
@@ -300,7 +300,6 @@ public class JmcExecutorService extends ThreadPoolExecutor {
         }
         forgetEarlierTasks();
         submitted.add(future);
-        names.submitted();
         if (counter.get() < capacity) {
             // If we know that the task will be immediately picked up,
             // We pause and wait for the matching yield

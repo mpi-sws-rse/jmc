@@ -160,10 +160,6 @@ public record JmcTaskName(JmcTaskName maker, int number, String initialized) {
         }
     }
 
-    boolean isMadeByMain() {
-        return MAIN.equals(maker);
-    }
-
     /**
      * The name as a decimal number, for a name such as {@code Thread-2}. Main's objects are counted;
      * the number of another task's object is that of the task, followed by the object's own with three
@@ -173,7 +169,7 @@ public record JmcTaskName(JmcTaskName maker, int number, String initialized) {
      * @param first the number of main's first object: 2 for a thread, as main is task 1
      */
     String digits(int first) {
-        if (isMadeByMain()) {
+        if (MAIN.equals(maker)) {
             return String.valueOf(first + number - 1);
         }
         String own = (number < 10 ? "00" : number < 100 ? "0" : "") + number;
