@@ -172,8 +172,7 @@ states.
       - a write by code that still runs after the check has ended its process (a `finally` block, say) is not
         looked at;
       - a write that the agent does not report is not seen: by an enum's own code, by a class the agent does not
-        instrument, by reflection or a `VarHandle`, and in the arguments of a constructor's `this(...)` or
-        `super(...)` call;
+        instrument, and by reflection or a `VarHandle`;
       - in a program with a class loader of its own, a write through a subclass can be judged by the subclass
         where the class is not found by the thread's context class loader.
     The check is made under the agent only, and not with the agent option

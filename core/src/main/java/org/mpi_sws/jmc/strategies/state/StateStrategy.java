@@ -1158,8 +1158,7 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
      *   <li>Changes to an object that a static field of any class refers to are writes to that object, not
      *       to the field, and are not seen here.
      *   <li>Only writes that instrumented code reports are seen: not those of an enum's own code or of a
-     *       class that is not instrumented, not a write by reflection or through a {@code VarHandle}, not
-     *       a write in the arguments of a constructor's call of {@code this(...)} or {@code super(...)},
+     *       class that is not instrumented, not a write by reflection or through a {@code VarHandle},
      *       and none at all where the agent is told to report synchronisation points only.
      *   <li>The declaring class is looked up through the context class loader of the writing thread. Where
      *       that loader does not find the class named at the write, the named class decides: a write
