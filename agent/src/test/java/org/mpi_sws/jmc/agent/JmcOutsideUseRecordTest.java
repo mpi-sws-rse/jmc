@@ -1,0 +1,182 @@
+package org.mpi_sws.jmc.agent;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+
+import org.junit.jupiter.api.Test;
+
+import java.util.Collections;
+
+/**
+ * What the scan of classes outside the agent's packages records for the checks of the JVM. The
+ * record and the state of the scan last for the life of the JVM, so each case runs {@link
+ * JmcOutsideUseRecordScenarios} in a JVM of its own.
+ *
+ * <p>In most cases {@code outside.Reader} reads {@code outside.Sub.value}, where {@code Sub}
+ * inherits the field from {@code inside.Owner} and its loader does not give its class file. The
+ * scan learns what {@code Sub} is only when the agent is shown that class.
+ */
+class JmcOutsideUseRecordTest {
+
+    /** Time after which a child is killed, in seconds. */
+    private static final long BOUND = 60;
+
+    /** The refusal for the use in most cases. */
+    private static final String USE = use("outside.Reader", "inside.Owner.value");
+
+    /** The refusal for a class that uses a static field. */
+    private static String use(String reader, String field) {
+        return "not supported: class "
+                + reader
+                + ", which is outside the instrumented packages, uses the static field "
+                + field
+                + ", which is initialized at its first use in instrumented code only; have that"
+                + " class instrumented too (instrumentingPackages, and not in excludedPackages)";
+    }
+
+    /**
+     * The refusal for a class outside whose class file cannot be read.
+     *
+     * @param name the name of the class
+     * @return the message
+     */
+    static String unreadable(String name) {
+        return "not supported: class "
+                + name
+                + ", which is outside the instrumented packages, has a class file that could not"
+                + " be read; it may use a static field that is initialized at its first use in"
+                + " instrumented code only";
+    }
+
+    /** The refusal for a class that could not be instrumented. */
+    private static String broken(String name) {
+        return "not supported: class " + name + " could not be instrumented";
+    }
+
+    /**
+     * Runs a scenario and compares its facts.
+     *
+     * @param scenario the name
+     * @param facts keys, each followed by the expected refusal or {@code null}
+     */
+    private static void run(String scenario, String... facts) throws Exception {
+        ChildJvm.Result result =
+                ChildJvm.run(
+                        Collections.emptyList(),
+                        Collections.emptyList(),
+                        JmcOutsideUseRecordScenarios.class.getName(),
+                        Collections.singletonList(scenario),
+                        BOUND);
+        assertFalse(result.timedOut, result.describe());
+        assertEquals("1", result.get("DONE"), result.describe());
+        for (int i = 0; i < facts.length; i += 2) {
+            assertEquals(
+                    String.valueOf(facts[i + 1]),
+                    result.get(facts[i]),
+                    facts[i] + ": " + result.describe());
+        }
+    }
+
+    @Test
+    void aUseThroughAMissingClassIsRecordedWhenThatClassIsShown() throws Exception {
+        run("late", "READER", null, "SUB", USE);
+    }
+
+    /** {@code Sub} extends {@code Mid}, which has no class file either. */
+    @Test
+    void aUseThroughTwoMissingClassesIsRecordedWhenBothAreShown() throws Exception {
+        run("late-chain", "READER", null, "SUB", null, "MID", USE);
+    }
+
+    @Test
+    void aMissingClassThatLeadsToNoManagedFieldRecordsNothing() throws Exception {
+        run("late-no-use", "READER", null, "PLAIN", null, "HIDING", null, "CONSTANT", null);
+    }
+
+    /** The loader that defines a class need not be the one that was asked for it. */
+    @Test
+    void aMissingClassThatTheParentLoaderDefinesIsRecorded() throws Exception {
+        run("late-parent", "READER", null, "SUB", USE);
+    }
+
+    /** A class of the same name in an unrelated loader is another class. */
+    @Test
+    void aClassOfAnotherLoaderDoesNotEndTheLookup() throws Exception {
+        run("late-two-loaders", "READER", null, "UNRELATED", null, "SUB", USE);
+    }
+
+    /** The JVM loads a class once, so the agent is not shown {@code Sub} again. */
+    @Test
+    void aUseThroughAClassThatWasShownBeforeIsRecorded() throws Exception {
+        run("shown-before", "SUB", null, "READER", USE);
+    }
+
+    /** {@code Mid} is loaded for another class before {@code Sub} is. */
+    @Test
+    void aUseThroughASuperclassThatWasShownBeforeIsRecorded() throws Exception {
+        run("superclass-shown-before", "READER", null, "SUB", USE);
+    }
+
+    @Test
+    void aClassFileThatIsGarbageIsRecorded() throws Exception {
+        run("garbage", "READER", unreadable("outside.Reader"));
+    }
+
+    @Test
+    void aClassFileOfAnUnknownVersionIsRecorded() throws Exception {
+        run("version", "READER", unreadable("outside.Reader"));
+    }
+
+    /**
+     * A class inside the packages is reported only if it is given as one loaded before the agent
+     * itself, not as the superclass of another class.
+     */
+    @Test
+    void aSuperclassInsideIsNotReportedAsNotInstrumented() throws Exception {
+        run(
+                "hook-inside",
+                "HOOK", null,
+                "BEFORE_SUB", null,
+                "BEFORE_OWNER", broken("inside.Owner"));
+    }
+
+    /** The JVM loads the classes above a class with it. */
+    @Test
+    void aUseInASuperclassOrAnInterfaceOfALoadedClassIsRecorded() throws Exception {
+        run("hook-superclass", "HOOK", USE);
+        run("hook-interface", "HOOK", USE);
+    }
+
+    /** Without named packages the agent's own libraries are inside, and loaded before it. */
+    @Test
+    void withoutNamedPackagesAClassInsideIsNotReported() throws Exception {
+        run("no-packages", "INSIDE", null, "READER", USE);
+    }
+
+    @Test
+    void aLoadedClassIsNotScannedBeforeTheStart() throws Exception {
+        run("not-started", "LOADED", null);
+    }
+
+    /** The loader throws an error for every class file; no exception leaves the scan. */
+    @Test
+    void anErrorOfTheLoaderCountsAsAMissingClassFile() throws Exception {
+        run("loader-error", "OUTSIDE", null, "INSIDE", USE);
+    }
+
+    /** Code that is not instrumented can be the cause of anything else, so it is named first. */
+    @Test
+    void aClassThatCouldNotBeInstrumentedComesBeforeAUse() throws Exception {
+        String use = use("a.Outside", "b.Inside.field");
+        String broken = broken("c.Broken");
+        run(
+                "precedence",
+                "CALL", "not supported: the call",
+                "USE", use,
+                "BOTH", broken,
+                "THROWN", broken,
+                "ENDED", null,
+                "NEXT", broken);
+        run("precedence-reversed", "BOTH", broken);
+    }
+}

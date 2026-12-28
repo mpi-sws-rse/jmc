@@ -37,6 +37,9 @@ class OutsideUseAgentTest {
     /** The class with a use of an absent class, which this test writes. */
     static final String OPTIONAL_USER = "org.mpi_sws.jmcoutside.OptionalUser";
 
+    /** The class with a class file of an unknown version, which this test writes. */
+    static final String UNREADABLE = "org.mpi_sws.jmcoutside.Unreadable";
+
     private static final String INSIDE = "org.mpi_sws.jmcagentfixtures.outside.";
 
     private static final String OUTSIDE = "org.mpi_sws.jmcoutside.";
@@ -121,7 +124,7 @@ class OutsideUseAgentTest {
         assertEquals("1", result.get("DONE"), result.describe());
         assertEquals(0, result.exitCode, result.describe());
         Run run = new Run(result, Files.readString(log));
-        run.fact("MODE", option.equals(ON) ? "on" : "off");
+        run.fact("MODE", option.startsWith(ON) ? "on" : "off");
         return run;
     }
 
@@ -247,6 +250,70 @@ class OutsideUseAgentTest {
         run.loaded(OPTIONAL_USER, true);
         run.passed("FIRST");
         run.fact("ABSENT", "java.lang.NoClassDefFoundError");
+    }
+
+    /**
+     * The reader is in a package that the agent is told to leave out, below one that it
+     * instruments. It is loaded unchanged, as any class outside; instrumented, it is supported.
+     */
+    @Test
+    void aReaderInAnExcludedPackageIsRefused() throws Exception {
+        String excluded = "org.mpi_sws.jmcagentfixtures.excluded";
+        Run run = run("excluded", ON + ",excludedPackages=" + excluded);
+        String message = run.result.get("FIRST");
+        assertNotNull(message, run.result.describe());
+        assertTrue(
+                message.startsWith(
+                        "not supported: class "
+                                + excluded
+                                + ".ExcludedReader, which is outside the instrumented packages,"
+                                + " uses the static field "
+                                + INSIDE
+                                + "Names.NAME,"),
+                run.result.describe());
+        run.fact("FIRST_STARTED", 1);
+
+        run("excluded", ON).passed("FIRST");
+    }
+
+    /**
+     * The class file has a version that neither ASM nor the JVM knows. The JVM shows it to the
+     * agent and then refuses to define the class. The agent cannot exclude a use in it.
+     */
+    @Test
+    void aClassFileThatCannotBeReadIsRefused() throws Exception {
+        String internalName = UNREADABLE.replace('.', '/');
+        byte[] classFile =
+                new HandStatics.Builder(internalName, Opcodes.V17, "java/lang/Object").bytes();
+        // The major version is the unsigned short at offset 6.
+        classFile[6] = 0;
+        classFile[7] = (byte) 200;
+        Path classes = dir.resolve("classes");
+        Path file = classes.resolve(internalName + ".class");
+        Files.createDirectories(file.getParent());
+        Files.write(file, classFile);
+        List<String> classPath = Collections.singletonList(classes.toString());
+
+        Run on = run("unreadable", ON, Collections.emptyList(), classPath);
+        on.fact("LOADED", "java.lang.UnsupportedClassVersionError");
+        on.fact("FIRST", JmcOutsideUseRecordTest.unreadable(UNREADABLE));
+        on.fact("FIRST_STARTED", 1);
+
+        Run off = run("unreadable", OFF, Collections.emptyList(), classPath);
+        off.fact("LOADED", "java.lang.UnsupportedClassVersionError");
+        off.passed("FIRST");
+    }
+
+    /**
+     * The reader names an outside subclass that has no class file and is not loaded yet, which
+     * refuses nothing. The access loads the subclass, and with it the field turns out to be one
+     * of a class inside the packages.
+     */
+    @Test
+    void aUseThatIsKnownOnlyAfterTheAccessIsRefused() throws Exception {
+        Run run = run("late", ON);
+        run.passed("FIRST");
+        run.refused("SECOND", "LateReader", "Names.NAME", 1);
     }
 
     /**

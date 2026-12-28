@@ -27,6 +27,10 @@ import java.util.function.Predicate;
  *
  * <p>A field counts if the agent moves the initialization of the class that declares it. In a
  * plain JVM the access of the outside class initializes that class; after the move it does not.
+ *
+ * <p>What the scan records is the subject of {@link JmcOutsideUseRecordTest}. The search alone
+ * records nothing and keeps nothing but the class files it has read, by loader; every test here
+ * has loaders of its own.
  */
 class JmcOutsideUseScanTest {
 
@@ -74,7 +78,7 @@ class JmcOutsideUseScanTest {
     }
 
     /** A class file in the making. */
-    private static final class Source {
+    static final class Source {
         private final ClassWriter writer = new ClassWriter(ClassWriter.COMPUTE_MAXS);
         private int methods;
 
@@ -466,6 +470,7 @@ class JmcOutsideUseScanTest {
         assertNull(find(reader().reads(OWNER, "value", INT), files));
     }
 
+    /** Such a class is often absent on purpose, and then the access never succeeds. */
     @Test
     void anAbsentClassOutsideIsNotFound() {
         assertNull(find(reader().reads("outside/Absent", "value", INT), new Files()));

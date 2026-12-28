@@ -1,5 +1,6 @@
 package org.mpi_sws.jmcagentfixtures.outside;
 
+import org.mpi_sws.jmcagentfixtures.excluded.ExcludedReader;
 import org.mpi_sws.jmcoutside.ColorReader;
 import org.mpi_sws.jmcoutside.CounterCaller;
 import org.mpi_sws.jmcoutside.LimitReader;
@@ -13,6 +14,13 @@ public class Programs {
     /** Correct: the outside class reads the value that the initializer sets. */
     public static void nameIsSet() {
         if (!"set".equals(NameReader.read())) {
+            throw new AssertionError("the name is not set");
+        }
+    }
+
+    /** Correct, as {@link #nameIsSet}; the reader is in another package. */
+    public static void nameIsSetForTheOtherReader() {
+        if (!"set".equals(ExcludedReader.read())) {
             throw new AssertionError("the name is not set");
         }
     }

@@ -6,9 +6,11 @@ import org.mpi_sws.jmc.checker.JmcModelChecker;
 import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 import org.mpi_sws.jmc.runtime.JmcClassMetadata;
 import org.mpi_sws.jmcagentfixtures.outside.Programs;
+import org.objectweb.asm.Opcodes;
 
 import java.lang.reflect.InvocationTargetException;
 import java.nio.file.Files;
+import java.util.Map;
 
 /**
  * Checks of programs with classes outside the agent's packages. Run only by {@link
@@ -57,6 +59,16 @@ public final class OutsideUseScenarios {
                     break;
                 case "color":
                     check("FIRST", Programs::colorIsRed);
+                    break;
+                case "excluded":
+                    check("FIRST", Programs::nameIsSetForTheOtherReader);
+                    break;
+                case "unreadable":
+                    fact("LOADED", loadUnreadable());
+                    check("FIRST", Programs::countsFromEleven);
+                    break;
+                case "late":
+                    late();
                     break;
                 case "optional":
                     check(
@@ -125,6 +137,64 @@ public final class OutsideUseScenarios {
         }
         fact(id, outcome);
         fact(id + "_STARTED", started);
+    }
+
+    /**
+     * Loads the outside class whose class file has an unknown version.
+     *
+     * @return the name of the class of what the JVM threw, or {@code none}
+     * @throws ClassNotFoundException if the class file is missing
+     */
+    private static String loadUnreadable() throws ClassNotFoundException {
+        try {
+            Class.forName(OutsideUseAgentTest.UNREADABLE);
+            return "none";
+        } catch (LinkageError e) {
+            return e.getClass().getName();
+        }
+    }
+
+    /**
+     * An outside class reads a field through an outside subclass of the class that declares it.
+     * The loader of the two outside classes defines them from bytes and has no class files of
+     * them. The first check loads the reader only, the second one makes the access.
+     *
+     * @throws Exception if a check cannot be set up
+     */
+    private static void late() throws Exception {
+        HandStatics.Builder sub =
+                new HandStatics.Builder(
+                        "org/mpi_sws/jmcoutside/LateSub",
+                        Opcodes.V17,
+                        "org/mpi_sws/jmcagentfixtures/outside/Names");
+        HandStatics.Builder reader =
+                new HandStatics.Builder(
+                        "org/mpi_sws/jmcoutside/LateReader", Opcodes.V17, "java/lang/Object");
+        reader.staticMethod(
+                "read",
+                "()Ljava/lang/String;",
+                mv -> {
+                    mv.visitFieldInsn(
+                            Opcodes.GETSTATIC, sub.name, "NAME", "Ljava/lang/String;");
+                    mv.visitInsn(Opcodes.ARETURN);
+                });
+        ClassLoader loader =
+                new StaticsAsm.BytesLoader(
+                        Map.of(sub.binary(), sub.bytes(), reader.binary(), reader.bytes()));
+        check("FIRST", () -> callLate(reader.binary(), loader, false));
+        check("SECOND", () -> callLate(reader.binary(), loader, true));
+    }
+
+    /** Loads the reader and, if asked, calls it; the value that it returns is not judged. */
+    private static void callLate(String reader, ClassLoader loader, boolean read) {
+        try {
+            Class<?> c = Class.forName(reader, true, loader);
+            if (read) {
+                c.getMethod("read").invoke(null);
+            }
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     /**

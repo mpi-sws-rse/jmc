@@ -34,13 +34,15 @@ import org.objectweb.asm.Opcodes;
  * enum, a class with a finalizer or a class marked to be ignored (the JVM initializes these), or
  * if the field is final with a constant value. A class file inside the packages that cannot be
  * read counts. One outside them does not, since such a class is often absent on purpose; the
- * lookup is kept and finished when the agent is shown that class.
+ * lookup then uses the class file that the agent was shown for that class by the loader of the
+ * reading class or one of its parents, or is kept and finished when it is shown.
  *
  * <p>Not seen: an access by reflection, by a method or variable handle that is looked up at run
  * time, or by native code; a use in a hidden class, or in a class of JMC other than its tests
  * and example programs; a use in a class that the JVM loads without showing it to the agent
  * (while another class is transformed, or before the agent starts) if its loader does not give
- * its class file.
+ * its class file. A class inside the packages that is loaded while another class is
+ * transformed has no instrumentation, and this is not reported.
  */
 public final class JmcOutsideUseScan {
 
@@ -103,6 +105,9 @@ public final class JmcOutsideUseScan {
             String owner,
             String field,
             Predicate<String> inScope) {}
+
+    /** The class files of the classes outside the packages that the agent was shown. */
+    private static final Map<LoaderKey, Map<String, Info>> SHOWN = new ConcurrentHashMap<>();
 
     /** The lookups to finish when the agent is shown a class, by its internal name. */
     private static final Map<String, List<Waiting>> WAITING = new ConcurrentHashMap<>();
@@ -205,7 +210,15 @@ public final class JmcOutsideUseScan {
         }
         String field;
         try {
-            finishWaiting(classFile, name.replace('.', '/'));
+            // Kept for a class that names this one and cannot read its class file from a loader.
+            Info info = new Info();
+            new ClassReader(classFile)
+                    .accept(collector(info), ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG);
+            info.readable = true;
+            String type = name.replace('.', '/');
+            SHOWN.computeIfAbsent(new LoaderKey(loader), l -> new ConcurrentHashMap<>())
+                    .put(type, info);
+            finishWaiting(type, loader);
             field = find(classFile, loader, inScope, name);
         } catch (RuntimeException e) {
             // For example a class file of a version that cannot be read here.
@@ -247,24 +260,24 @@ public final class JmcOutsideUseScan {
     }
 
     /**
-     * The lookups that stopped at this class, which the agent is shown only here, are finished
-     * with its class file; a use that counts is reported for the class that names the field.
+     * Finishes the lookups that stopped at a class, with the class file that the agent is shown
+     * here; a use that counts is reported for the class that names the field. A lookup waits on
+     * if the class is not one that the loader of its reader can see through its parents.
      */
-    private static void finishWaiting(byte[] classFile, String type) {
-        List<Waiting> waiting = WAITING.remove(type);
+    private static void finishWaiting(String type, ClassLoader defining) {
+        List<Waiting> waiting = WAITING.get(type);
         if (waiting == null) {
             return;
         }
-        Info info = new Info();
-        new ClassReader(classFile)
-                .accept(collector(info), ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG);
-        info.readable = true;
         for (Waiting lookup : waiting) {
             ClassLoader loader = lookup.loader().get();
             if (loader == null) {
+                waiting.remove(lookup);
                 continue;
             }
-            known(loader).put(type, info);
+            if (!isSelfOrParent(defining, loader) || !waiting.remove(lookup)) {
+                continue;
+            }
             List<String> missing = new ArrayList<>();
             String declaring =
                     lookUp(lookup.owner(), lookup.field(), loader, lookup.inScope(), 0, missing);
@@ -278,6 +291,27 @@ public final class JmcOutsideUseScan {
                 }
             }
         }
+    }
+
+    private static boolean isSelfOrParent(ClassLoader candidate, ClassLoader loader) {
+        for (ClassLoader l = loader; l != null; l = l.getParent()) {
+            if (l == candidate) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** The class file that the agent was shown for a class which the loader or a parent defines. */
+    private static Info shownTo(String type, ClassLoader loader) {
+        for (ClassLoader l = loader; l != null; l = l.getParent()) {
+            Map<String, Info> shown = SHOWN.get(new LoaderKey(l));
+            Info info = shown == null ? null : shown.get(type);
+            if (info != null) {
+                return info;
+            }
+        }
+        return null;
     }
 
     private static String find(
@@ -372,6 +406,7 @@ public final class JmcOutsideUseScan {
 
     private static Map<String, Info> known(ClassLoader loader) {
         KNOWN.keySet().removeIf(key -> key.get() == null);
+        SHOWN.keySet().removeIf(key -> key.get() == null);
         return KNOWN.computeIfAbsent(new LoaderKey(loader), l -> new ConcurrentHashMap<>());
     }
 
@@ -381,6 +416,13 @@ public final class JmcOutsideUseScan {
         if (info == null) {
             info = read(type, loader);
             known.put(type, info);
+        }
+        if (!info.readable) {
+            // The class may have been defined from bytes that no loader gives as a resource.
+            Info shown = shownTo(type, loader);
+            if (shown != null) {
+                return shown;
+            }
         }
         return info;
     }
