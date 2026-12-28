@@ -120,6 +120,22 @@ public class JmcModelCheckerReport {
     }
 
     /**
+     * Records what the result assumes (see {@link org.mpi_sws.jmc.runtime.CheckAssumptions}).
+     *
+     * @param assumption a clause that can follow "completed, assuming"
+     */
+    public void setAssumption(String assumption) {
+        setParam("assumption", assumption);
+    }
+
+    /**
+     * @return what the result of a check without a failure assumes, or {@code null} if there is nothing
+     */
+    public String getAssumption() {
+        return getParam("assumption");
+    }
+
+    /**
      * Records the seed needed to reproduce (replay) the recorded schedule; written by the strategy.
      *
      * @param replaySeed the replay seed

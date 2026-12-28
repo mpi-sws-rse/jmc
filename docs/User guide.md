@@ -99,6 +99,13 @@ the execution ends when none can go on.
 The strategies `random` and `pct` end an execution with main. What the other threads would do after
 that, a failure included, is not seen: let main join its threads.
 
+## What a result assumes
+
+Some replacements of classes of the JDK show fewer executions than Java allows. If the program uses one of them in this
+way and the check finds no failure, the log says "completed, assuming ..." with the assumption, and
+`JmcModelCheckerReport.getAssumption()` returns it; a JUnit test still passes. An incomplete result stays incomplete and
+names the assumption too. A failure is reported without it.
+
 ## Array elements
 
 Under `trust` and the estimators, every access to an array element in instrumented code is an event, as an access to a

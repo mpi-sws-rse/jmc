@@ -4,6 +4,7 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 import org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException;
+import org.mpi_sws.jmc.runtime.CheckAssumptions;
 import org.mpi_sws.jmc.runtime.HaltCheckerException;
 import org.mpi_sws.jmc.runtime.HaltExecutionException;
 import org.mpi_sws.jmc.runtime.HaltTaskException;
@@ -249,6 +250,7 @@ public class JmcModelChecker {
             timeoutMarker = startTime + config.getTimeout().toMillis();
         }
         emptySolvers();
+        CheckAssumptions.begin();
         JmcRuntime.setup(runtimeConfig);
         int numIterations = config.getNumIterations();
         int iteration = 0;
@@ -434,15 +436,25 @@ public class JmcModelChecker {
                 }
                 report.setTotalIterations(completedIterations);
                 String incomplete = JmcRuntime.incomplete();
-                if (incomplete == null) {
+                String assumption = CheckAssumptions.noted();
+                if (assumption != null) {
+                    report.setAssumption(assumption);
+                }
+                if (incomplete == null && assumption != null) {
+                    LOGGER.info(
+                            "Model checking completed, assuming {}. It covered {} iterations",
+                            assumption,
+                            completedIterations);
+                } else if (incomplete == null) {
                     LOGGER.info(
                             "Model checking completed covering: {} iterations", completedIterations);
                 } else {
                     report.setIncomplete(incomplete);
                     LOGGER.warn(
-                            "Model checking incomplete: {}. It covered {} iterations",
+                            "Model checking incomplete: {}. It covered {} iterations{}",
                             incomplete,
-                            completedIterations);
+                            completedIterations,
+                            assumption == null ? "" : ", assuming " + assumption);
                 }
             } else if (e.isTimeout()) {
                 report.setTotalIterations(
