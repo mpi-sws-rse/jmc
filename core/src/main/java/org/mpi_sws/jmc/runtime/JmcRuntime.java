@@ -952,12 +952,14 @@ public class JmcRuntime {
     }
 
     /**
-     * Returns the current task id.
+     * Returns the current task id: that of the task whose turn it is. A thread that runs no task is
+     * refused, because it would be taken for that task.
      *
      * @return the current task id
      */
     public static Long currentTask() {
         Generation.exitIfLeftover();
+        JmcRefusal.refuseUnknownThread();
         Long currentTask = scheduler.currentTask();
         if (currentTask == null) {
             LOGGER.error("No current task.");

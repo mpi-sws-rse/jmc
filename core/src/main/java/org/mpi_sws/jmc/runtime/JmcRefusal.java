@@ -55,6 +55,8 @@ public final class JmcRefusal {
     /** One check or replay and its first refusal. */
     private static final class Run {
         final AtomicReference<Refusal> refused = new AtomicReference<>();
+        /** The thread of the check; it runs the main task of the program. */
+        final Thread checker = Thread.currentThread();
     }
 
     /** The running check, or null. */
@@ -123,6 +125,24 @@ public final class JmcRefusal {
             current.refused.compareAndSet(null, new Refusal(message, null, null));
         }
         throw new JmcUnsupportedFeatureException(message);
+    }
+
+    /**
+     * Refuses a call of the runtime by a thread that runs no task, for example a thread of the JDK or of
+     * a library that calls a function of the program. The runtime would take it for the task whose turn
+     * it is, and the check would miss executions or report failures that do not exist.
+     *
+     * <p>Limit: the check ends with the refusal only if the thread comes here before the last iteration
+     * has ended.
+     *
+     * @throws JmcUnsupportedFeatureException if a check is running and the calling thread runs no task
+     */
+    static void refuseUnknownThread() {
+        Run current = run;
+        Thread caller = Thread.currentThread();
+        if (current != null && caller != current.checker && !Generation.isKnownThread()) {
+            refuse("code of the program on a thread that JMC does not control (" + caller.getClass().getName() + ")");
+        }
     }
 
     /**
