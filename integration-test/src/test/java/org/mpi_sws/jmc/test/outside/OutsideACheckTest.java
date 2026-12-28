@@ -3,6 +3,7 @@ package org.mpi_sws.jmc.test.outside;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -24,6 +25,7 @@ import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
 import org.mpi_sws.jmc.checker.JmcModelChecker;
 import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
 import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
+import org.mpi_sws.jmc.runtime.JmcClassMetadata;
 import org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException;
 
 /** Instrumented code runs as plain Java before, between and after checks. */
@@ -46,10 +48,19 @@ class OutsideACheckTest {
                 .check(new JmcFunctionalTestTarget("outside", program));
     }
 
+    /**
+     * An agent that manages static initialization refuses a class with an initializer that is used
+     * outside a check before a check has used it.
+     */
+    private static void unlessStaticsAreManaged() {
+        assumeFalse("on".equals(System.getProperty(JmcClassMetadata.MANAGED_STATICS_PROPERTY)));
+    }
+
     /** The first test of the class, so there has been no check in this JVM if the class runs alone. */
     @Test
     @Order(1)
     void beforeTheFirstCheck() throws Exception {
+        unlessStaticsAreManaged();
         assertEquals(3, OutsidePrograms.early());
         oneThread();
         refusals();
@@ -60,6 +71,7 @@ class OutsideACheckTest {
     @Order(2)
     @ValueSource(strings = {"random", "pct", "trust"})
     void afterACheck(String strategy) throws Exception {
+        unlessStaticsAreManaged();
         int executions = check(strategy).getTotalIterations();
         assertEquals(4, OutsidePrograms.late());
         oneThread();
