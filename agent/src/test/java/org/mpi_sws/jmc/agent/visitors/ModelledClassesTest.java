@@ -134,4 +134,21 @@ class ModelledClassesTest {
         assertEquals("java.util.concurrent.Executors", ModelledClasses.jdkName(R + "JmcExecutors"));
         assertEquals("java.util.concurrent.Semaphore", ModelledClasses.jdkName(C + "Semaphore"));
     }
+
+    /** Scala's references are not subclasses of those of the JDK. */
+    @Test
+    void referencesOfScala() {
+        assertFalse(modelled("scala/ref/WeakReference", "clear", "()V"));
+        assertFalse(modelled("scala/ref/Reference", "enqueue", "()Z"));
+        assertFalse(modelled("scala/ref/ReferenceQueue", "poll", "()Lscala/Option;"));
+        assertFalse(modelled("scala/ref/ReferenceQueue", "remove", "()Lscala/Option;"));
+        assertTrue(modelled("scala/ref/WeakReference", "get", "()Lscala/Option;"));
+        // what a class that mixes in the trait calls, with Scala 2.13 and 2.11
+        String wrapper = "(Lscala/ref/ReferenceWrapper;)";
+        assertFalse(modelled("scala/ref/ReferenceWrapper", "clear$", wrapper + "V"));
+        assertFalse(modelled("scala/ref/ReferenceWrapper$class", "enqueue", wrapper + "Z"));
+        assertFalse(modelled("scala/ref/ReferenceWrapper", "clear", "()V"));
+        assertTrue(modelled("scala/ref/ReferenceWrapper", "get$", wrapper + "Lscala/Option;"));
+        assertEquals(3, ModelledClasses.unmodelledMethods("scala/ref/ReferenceQueue").size());
+    }
 }

@@ -250,7 +250,7 @@ final class ClassHierarchy {
     }
 
     /** The class or interface that declares a method that {@code type} has, or null if none is found. */
-    private String declaring(String type, String name, String descriptor) {
+    String declaring(String type, String name, String descriptor) {
         Set<String> seen = new HashSet<>();
         Deque<String> open = new ArrayDeque<>();
         open.add(type);

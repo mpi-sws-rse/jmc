@@ -26,6 +26,14 @@ import java.util.stream.Collectors;
  *       not have (see {@link ModelledClasses});
  *   <li>a call to an interface of {@code java.util.concurrent}. It is refused if it runs code of the
  *       JDK; the program can implement the interface itself;
+ *   <li>{@code remove} and {@code poll} of a {@code java.lang.ref.ReferenceQueue}, and {@code register} of
+ *       a {@code java.lang.ref.Cleaner};
+ *   <li>{@code clear} and {@code enqueue} of a {@code java.lang.ref.Reference}, or of one of Scala's
+ *       library;
+ *   <li>{@code schedule} and {@code scheduleAtFixedRate} of a {@code java.util.Timer};
+ *   <li>{@code parallel} of a stream, {@code parallelStream} of a collection, a {@code StreamSupport} method
+ *       asked for a parallel stream, and the parallel methods of {@code java.util.Arrays} that call functions
+ *       of the program;
  *   <li>{@code wait} with a time limit, and {@code tryLock} with a time limit;
  *   <li>{@code wait} and {@code notify} that have not been replaced;
  *   <li>{@code interrupt()} on a thread or a group of threads. Whether the object is one is
@@ -50,7 +58,8 @@ import java.util.stream.Collectors;
  * library may have made, is treated as the others, and cannot be read back. A serializable one to
  * {@code interrupt()} is left as it is, also one to a method of an interface of the program. A class
  * that extends a replacement, except those of the thread pools, also gets a refusing method for each
- * method of the JDK's class that the replacement does not model.
+ * method of the JDK's class that the replacement does not model. So does a class that extends a
+ * reference, a {@code ReferenceQueue} or a {@code Timer}, for the methods named above.
  *
  * <p>Not seen:
  *
@@ -70,6 +79,11 @@ import java.util.stream.Collectors;
  *       as a function given to {@code Hashtable.computeIfAbsent}: if another thread needs the
  *       monitor, the check can hang. This includes a synchronized wrapper that was made outside the
  *       check, and one around a collection of the JDK that holds or calls a replacement;
+ *   <li>the methods named above of a reference or a {@code ReferenceQueue} whose class extends one of
+ *       a library that is not instrumented; that the garbage collector clears a reference; a task
+ *       that a {@code Timer} got before the check;
+ *   <li>a method reference to a method of {@code StreamSupport}; a parallel stream that a library
+ *       makes;
  *   <li>classes that the agent leaves as they are, such as enums.
  * </ul>
  */
@@ -356,6 +370,12 @@ public class JmcUnmodelledVisitor extends ClassVisitor {
                         "refuseIfTimed",
                         "(JLjava/lang/String;)V",
                         false);
+            } else if (owner.equals("java/util/stream/StreamSupport") && descriptor.contains("Z)")) {
+                // the last argument is whether the stream is parallel
+                super.visitInsn(Opcodes.DUP);
+                super.visitLdcInsn(display(owner, name, descriptor) + " for a parallel stream");
+                super.visitMethodInsn(
+                        Opcodes.INVOKESTATIC, REFUSAL, "refuseIf", "(ZLjava/lang/String;)V", false);
             } else if (isRefused(
                     opcode, owner, name, descriptor, opcode == Opcodes.INVOKESPECIAL)) {
                 refuse(mv, display(owner, name, descriptor));
@@ -406,7 +426,9 @@ public class JmcUnmodelledVisitor extends ClassVisitor {
                     || !interrupt
                             && !dependsOnObject(opcode, owner, handle.getName())
                             && (opcode == Opcodes.INVOKEINTERFACE
-                                    || !isRefused(
+                                    ? ModelledClasses.isModelled(
+                                            owner, handle.getName(), handle.getDesc(), false)
+                                    : !isRefused(
                                             opcode,
                                             owner,
                                             handle.getName(),
@@ -415,7 +437,10 @@ public class JmcUnmodelledVisitor extends ClassVisitor {
                 return handle;
             }
             // If it depends on the object, the call goes through an added method.
-            if (serializable && (interrupt || !dependsOnObject(opcode, owner, handle.getName()))) {
+            if (serializable
+                    && (interrupt
+                            || opcode != Opcodes.INVOKEINTERFACE
+                                    && !dependsOnObject(opcode, owner, handle.getName()))) {
                 if (isRefused(
                         opcode, owner, handle.getName(), handle.getDesc(), opcode == Opcodes.NEW)) {
                     refuse(mv, display(owner, handle.getName(), handle.getDesc()));

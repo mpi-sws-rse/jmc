@@ -90,7 +90,7 @@ The `pct` strategy implements Probabilistic Concurrency Testing (PCT) [5], a ran
 
 PCT characterizes a bug by its *depth* `d`, the minimum number of ordering constraints between instructions required to trigger it. Many common concurrency bugs have a small depth: ordering errors are typically depth 1, while atomicity violations and circular-lock deadlocks are typically depth 2. For a program that runs at most `n` threads and `k` scheduling steps, a single run of PCT finds a bug of depth `d` with probability at least `1 / (n · k^(d-1))`. Running more iterations increases the probability of finding the bug to any desired level.
 
-You select the target depth with the `bugDepth` parameter (default `3`); PCT then places `d - 1` priority-change points. The step bound `k` is learned automatically across iterations, so you do not need to provide it. To use the `pct` strategy, specify it in the `JmcCheckConfiguration` annotation:
+You select the target depth with the `bugDepth` parameter (default `3`); PCT then places `d - 1` priority-change points. The step bound `k` is learned automatically across iterations, so you do not need to provide it. Do not choose a depth near or above `k` (the number of steps at which more than one thread can run, which is small in a short program): PCT then changes the priorities at nearly every step, the threads almost only alternate, and most other orders are never tried, although the check completes. To use the `pct` strategy, specify it in the `JmcCheckConfiguration` annotation:
 
 ```java
 @JmcCheck
@@ -508,6 +508,7 @@ Regular tests still run normally with `./gradlew :iceberg-core:test`.
 | `instrumentingPackage` | List    | Packages to instrument                                                                      | `[]`                             |
 | `excludedPackages`     | List    | Packages to skip                                                                            | `[]`                             |
 | `instrumentationLevel` | String  | Instrumentation granularity: `"full"` or `"sync_points_only"` (see below)                   | `"full"`                         |
+| `arrayElements`        | boolean | Whether accesses to array elements are events under `trust` (see below)                     | `true`                           |
 | `target`               | String  | Subproject path (e.g. `":iceberg-core"`). Empty = current project.                          | `""`                             |
 | `testTask`             | String  | Task name (e.g. `"jmcTest"`). Creates the task if it doesn't exist. Empty = all Test tasks. | `""`                             |
 | `debug`                | boolean | Dump instrumented bytecode to disk                                                          | `false`                          |
@@ -532,6 +533,14 @@ jmc {
     instrumentationLevel = "sync_points_only"
 }
 ```
+
+A check with `trust` and `sync_points_only` says that it is incomplete: it does not see the plain fields and array elements.
+
+### Array elements
+
+Under `trust`, every access to an array element in instrumented code is an event. `arrayElements = false` (agent option
+`arrayElements=false`) switches this off; a check of a program that uses an array then says that it is incomplete. See
+the [user guide](docs/User%20guide.md#array-elements).
 
 When using the agent directly (without the plugin):
 

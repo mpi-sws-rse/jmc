@@ -10,7 +10,8 @@ import java.util.List;
  * -javaagent:agent.jar=debug=true,instrumentingPackages=com.example}. It is a comma-separated list
  * of tokens; each token is either a {@code key=value} pair or the bare flag {@code debug}. List-valued
  * options ({@code instrumentingPackages}, {@code excludedPackages}) use a semicolon-separated value.
- * Unrecognized keys are ignored.
+ * Unrecognized keys are ignored. The option {@code jmcManagedStatics} takes {@code on} or {@code
+ * off}; any other value, an empty value and the bare key are errors.
  *
  * <p>An {@code AgentArgs} instance is built once in {@link InstrumentationAgent#premain} and consumed
  * by {@link PremainInstrumentor} (via {@link JmcMatcher}) to decide which classes to instrument and
@@ -31,7 +32,19 @@ public class AgentArgs {
     private static final String INSTRUMENTATION_LEVEL_FLAG = "instrumentationLevel";
     /** Argument key for letting the scheduling strategy supply the values of field reads. */
     private static final String READ_VALUES_FLAG = "readValues";
+    /** Argument key for switching the events of array elements off. */
+    private static final String ARRAY_ELEMENTS_FLAG = "arrayElements";
 
+    /**
+     * Argument key selecting who manages static initialization: {@code on} (JMC) or {@code off}.
+     */
+    private static final String MANAGED_STATICS_FLAG = "jmcManagedStatics";
+
+    /**
+     * Whether JMC manages static initialization. Off unless {@code jmcManagedStatics=on} is given;
+     * with it off the agent instruments static initializers the legacy way.
+     */
+    private boolean managedStatics = false;
     /** Whether debug mode is enabled; when {@code true}, instrumented classes are written to disk. */
     private boolean debug = false;
     /** Directory in which instrumented {@code .class} files are saved when {@link #debug} is on. */
@@ -50,6 +63,11 @@ public class AgentArgs {
      * memory.
      */
     private boolean readValues = false;
+    /**
+     * Whether accesses to array elements are events for a strategy that needs them; defaults to
+     * {@code true}. If it is off, a check with such a strategy says that it is incomplete.
+     */
+    private boolean arrayElements = true;
 
     /**
      * Parses the raw agent argument string, populating the option fields.
@@ -57,16 +75,37 @@ public class AgentArgs {
      * <p>When {@code agentArgs} is non-{@code null} it is split on commas into tokens; each token is
      * then split on {@code =}. A two-part token sets the matching option ({@code debug},
      * {@code debugSavePath}, {@code instrumentingPackages}, {@code excludedPackages},
-     * {@code jmcRuntimeJarPath}, {@code instrumentationLevel}, {@code readValues}), with the list options further split on {@code ;}. A single-part
+     * {@code jmcRuntimeJarPath}, {@code instrumentationLevel}, {@code readValues}, {@code arrayElements}), with the list options further split on {@code ;}. A single-part
      * token equal to {@code debug} enables debug mode. Any option not present keeps its default.
      *
      * @param agentArgs the raw agent argument string (may be {@code null}, in which case all defaults
      *     are kept)
+     * @throws IllegalArgumentException if {@code jmcManagedStatics} is given with a value other
+     *     than {@code on} or {@code off}, with an empty value or without a value; a misspelt value
+     *     must not silently select the other mode
      */
     public AgentArgs(String agentArgs) {
         if (agentArgs != null) {
             String[] args = agentArgs.split(",");
             for (String arg : args) {
+                // Handled before the generic split: an empty, missing or malformed value of this
+                // option must stop the agent, not fall through as an unknown token.
+                if (arg.equals(MANAGED_STATICS_FLAG)
+                        || arg.startsWith(MANAGED_STATICS_FLAG + "=")) {
+                    String value =
+                            arg.equals(MANAGED_STATICS_FLAG)
+                                    ? ""
+                                    : arg.substring(MANAGED_STATICS_FLAG.length() + 1);
+                    if (value.equals("on")) {
+                        managedStatics = true;
+                    } else if (value.equals("off")) {
+                        managedStatics = false;
+                    } else {
+                        throw new IllegalArgumentException(
+                                MANAGED_STATICS_FLAG + " must be on or off, got: '" + value + "'");
+                    }
+                    continue;
+                }
                 String[] parts = arg.split("=");
                 if (parts.length == 2) {
                     if (parts[0].equals(DEBUG_FLAG)) {
@@ -83,6 +122,8 @@ public class AgentArgs {
                         instrumentationLevel = InstrumentationLevel.fromString(parts[1]);
                     } else if (parts[0].equals(READ_VALUES_FLAG)) {
                         readValues = Boolean.parseBoolean(parts[1]);
+                    } else if (parts[0].equals(ARRAY_ELEMENTS_FLAG)) {
+                        arrayElements = Boolean.parseBoolean(parts[1]);
                     }
                 } else {
                     if (arg.equals(DEBUG_FLAG)) {
@@ -130,6 +171,15 @@ public class AgentArgs {
     }
 
     /**
+     * Tells whether JMC manages static initialization in this JVM.
+     *
+     * @return {@code true} if {@code jmcManagedStatics=on} was given, {@code false} otherwise
+     */
+    public boolean isManagedStatics() {
+        return managedStatics;
+    }
+
+    /**
      * Gets the path to the JMC runtime jar.
      *
      * @return the path to the JMC runtime jar
@@ -157,6 +207,15 @@ public class AgentArgs {
     }
 
     /**
+     * Checks whether accesses to array elements are events for a strategy that needs them.
+     *
+     * @return false if the {@code arrayElements} option is switched off, true otherwise
+     */
+    public boolean isArrayElements() {
+        return arrayElements;
+    }
+
+    /**
      * Returns a human-readable representation of all parsed options, used for debug logging of the
      * agent configuration.
      *
@@ -180,6 +239,10 @@ public class AgentArgs {
                 + instrumentationLevel
                 + ", readValues="
                 + readValues
+                + ", arrayElements="
+                + arrayElements
+                + ", managedStatics="
+                + managedStatics
                 + '}';
     }
 }

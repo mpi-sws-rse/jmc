@@ -508,7 +508,7 @@ public class JmcScheduledExecutorService  extends ScheduledThreadPoolExecutor {
     @Override
     public boolean awaitTermination(long l, TimeUnit timeUnit) throws InterruptedException {
         if (!seesShutdown()) {
-            JmcRuntime.yield();
+            JmcRuntime.yieldWithoutEvent();
             return false;
         }
         forgetEarlierTasks();

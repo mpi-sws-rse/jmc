@@ -136,7 +136,8 @@ public class JmcObject {
     }
 
     /**
-     * Replacement for {@code o.notify()}: reports a {@code NOTIFY_EVENT} and yields.
+     * Replacement for {@code o.notify()}: reports a {@code NOTIFY_EVENT}, and yields
+     * unless the strategy needs an event in each step.
      *
      * <p>Looks up the monitor's {@link JmcReentrantLock} (throwing if the task does not
      * hold the monitor); {@code TrackWaitNotify} then moves one of the object's waiters
@@ -167,7 +168,8 @@ public class JmcObject {
     }
 
     /**
-     * Replacement for {@code o.notifyAll()}: reports a {@code NOTIFY_ALL_EVENT} and yields.
+     * Replacement for {@code o.notifyAll()}: reports a {@code NOTIFY_ALL_EVENT}, and
+     * yields unless the strategy needs an event in each step.
      *
      * <p>Looks up the monitor's {@link JmcReentrantLock} (throwing if the task does not
      * hold the monitor); {@code TrackWaitNotify} then moves all of the object's waiters
@@ -188,10 +190,14 @@ public class JmcObject {
         reportNotification(event);
     }
 
-    /** Reports the event and yields. Neither an interrupt meanwhile nor a halt without an error is the matter of notify. */
+    /**
+     * Reports the event, and yields unless the strategy needs an event in each step. Neither an interrupt
+     * meanwhile nor a halt without an error is the matter of notify.
+     */
     private static void reportNotification(JmcRuntimeEvent event) {
         try {
-            JmcRuntime.updateEventAndYield(event);
+            JmcRuntime.updateEvent(event);
+            JmcRuntime.yieldAfterUnorderedEvent();
         } catch (HaltExecutionException e) {
             if (!(e.givenCause() instanceof InterruptedException)
                     && e.getType() != HaltExecutionException.Type.ALL_OK) {

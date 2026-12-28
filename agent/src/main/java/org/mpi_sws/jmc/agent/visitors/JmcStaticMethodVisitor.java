@@ -19,9 +19,12 @@ import java.util.Objects;
  *       runtime to deterministically re-run static init each iteration;
  *   <li>{@code $staticInitImplicit()} — brackets {@code $staticInitBody} with {@code
  *       JmcRuntimeUtils.startStaticInitEventWithoutYield()} / {@code endStaticInitEventWithoutYield()};
- *   <li>a recreated {@code <clinit>} that registers the class via {@code
- *       JmcRuntimeUtils.registerStaticInitializedClass}, calls {@code $staticInitImplicit}, and
- *       registers any static {@code ExecutorService} fields.
+ *   <li>a recreated {@code <clinit>} that calls {@code $staticInitImplicit} between {@code
+ *       StaticInitOrder.begin} and {@code StaticInitOrder.end}, then registers the class via
+ *       {@code JmcRuntimeUtils.registerStaticInitializedClass} (so a class is registered after
+ *       the classes that the JVM initializes inside its initializer), and registers any static
+ *       {@code ExecutorService} fields. For an agent that does not instrument field accesses
+ *       the class registers first and the two calls are left out.
  * </ul>
  *
  * <p>It also strips {@code final} from static-final fields (so they can be re-initialized) and handles
@@ -42,10 +45,21 @@ public class JmcStaticMethodVisitor extends ClassVisitor {
     private final List<ExecutorFieldInfo> staticExecutorFields = new ArrayList<>();
 
     /**
-     * @param classVisitor the downstream {@link ClassVisitor} to delegate to
+     * Whether a class registers when its initializer has finished, and tells the runtime when the
+     * initializer starts and ends. Otherwise it registers before its initializer runs.
      */
-    public JmcStaticMethodVisitor(ClassVisitor classVisitor) {
+    private final boolean registersAtEnd;
+
+    /**
+     * @param classVisitor the downstream {@link ClassVisitor} to delegate to
+     * @param registersAtEnd whether a class registers when its initializer has finished. The
+     *     runtime then runs the initializer of a class that was initialized inside another one
+     *     first, and has to see the accesses to static fields to find the cases in which that
+     *     order is wrong: only for an agent that instruments field accesses
+     */
+    public JmcStaticMethodVisitor(ClassVisitor classVisitor, boolean registersAtEnd) {
         super(Opcodes.ASM9, classVisitor);
+        this.registersAtEnd = registersAtEnd;
     }
 
     /**
@@ -279,9 +293,10 @@ public class JmcStaticMethodVisitor extends ClassVisitor {
 
     /**
      * Regenerates the real {@code <clinit>} for a class (reusing the original access/signature captured
-     * in {@link #staticMethodInfo}). The generated body registers the class with {@code
-     * JmcRuntimeUtils.registerStaticInitializedClass}, calls {@code $staticInitImplicit()}, and then
-     * registers each recorded static executor field via {@code JmcRuntimeUtils.registerStaticExecutorField}
+     * in {@link #staticMethodInfo}). The generated body calls {@code $staticInitImplicit()}, registers
+     * the class with {@code JmcRuntimeUtils.registerStaticInitializedClass} (before that call
+     * if {@link #registersAtEnd} is false), and then registers
+     * each recorded static executor field via {@code JmcRuntimeUtils.registerStaticExecutorField}
      * (using reflection-based registration to avoid triggering field-read instrumentation).
      */
     private void createClinit() {
@@ -293,20 +308,32 @@ public class JmcStaticMethodVisitor extends ClassVisitor {
                 this.staticMethodInfo.exceptions());
         mv.visitCode();
 
-        mv.visitLdcInsn(Type.getObjectType(className));
-        mv.visitMethodInsn(
-                Opcodes.INVOKESTATIC,
-                "org/mpi_sws/jmc/runtime/JmcRuntimeUtils",
-                "registerStaticInitializedClass",
-                "(Ljava/lang/Class;)V",
-                false);
-
+        // The runtime is told when the initializer starts and when it ends, also by a throwable:
+        // it looks for an initializer that depends on one inside which it runs.
+        Label start = new Label();
+        Label end = new Label();
+        Label thrown = new Label();
+        if (registersAtEnd) {
+            mv.visitTryCatchBlock(start, end, thrown, null);
+            visitOrderCall(mv, "begin");
+        } else {
+            visitRegistration(mv);
+        }
+        mv.visitLabel(start);
         mv.visitMethodInsn(
                 Opcodes.INVOKESTATIC,
                 className,
                 "$staticInitImplicit",
                 "()V",
                 false);
+        mv.visitLabel(end);
+        if (registersAtEnd) {
+            visitOrderCall(mv, "end");
+            // Registered once the initializer has finished: a class that this initializer made
+            // the JVM initialize has then registered before this one, and the runtime, which
+            // runs the initializers again in the order of registration, runs that one first.
+            visitRegistration(mv);
+        }
 
         // Register static ExecutorService fields AFTER initialization completes
         // Use reflection-based registration to avoid triggering field read instrumentation
@@ -327,8 +354,35 @@ public class JmcStaticMethodVisitor extends ClassVisitor {
         }
 
         mv.visitInsn(Opcodes.RETURN);
+        if (registersAtEnd) {
+            mv.visitLabel(thrown);
+            visitOrderCall(mv, "end");
+            mv.visitInsn(Opcodes.ATHROW);
+        }
         mv.visitMaxs(-1, -1);
         mv.visitEnd();
+    }
+
+    /** Emits the call that registers this class with the runtime. */
+    private void visitRegistration(MethodVisitor mv) {
+        mv.visitLdcInsn(Type.getObjectType(className));
+        mv.visitMethodInsn(
+                Opcodes.INVOKESTATIC,
+                "org/mpi_sws/jmc/runtime/JmcRuntimeUtils",
+                "registerStaticInitializedClass",
+                "(Ljava/lang/Class;)V",
+                false);
+    }
+
+    /** Emits a call that tells the runtime that the initializer of this class starts or ends. */
+    private void visitOrderCall(MethodVisitor mv, String method) {
+        mv.visitLdcInsn(Type.getObjectType(className));
+        mv.visitMethodInsn(
+                Opcodes.INVOKESTATIC,
+                "org/mpi_sws/jmc/runtime/StaticInitOrder",
+                method,
+                "(Ljava/lang/Class;)V",
+                false);
     }
 
 
