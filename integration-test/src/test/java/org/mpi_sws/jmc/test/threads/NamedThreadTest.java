@@ -238,11 +238,19 @@ public class NamedThreadTest {
         pools();
     }
 
+    /** As {@link #pools}, but no pool has more tasks than workers: trust supports that only for a fixed pool of one. */
     @JmcCheck
     @JmcCheckConfiguration(numIterations = 100)
     @JmcTrustStrategy
     public void poolsTrust() {
-        pools();
+        Check.that(
+                namesIn(Executors.newFixedThreadPool(2), 2)
+                        .equals(List.of("pool-1-thread-1", "pool-1-thread-2")));
+        Check.that(
+                namesIn(Executors.newSingleThreadExecutor(), 3)
+                        .equals(Collections.nCopies(3, "pool-2-thread-1")));
+        Check.that(
+                namesIn(Executors.newScheduledThreadPool(1), 1).equals(List.of("pool-3-thread-1")));
     }
 
     /** A pool that a task creates is numbered after the task, whichever comes first. */
