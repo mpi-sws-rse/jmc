@@ -635,7 +635,7 @@ public class JmcRuntimeUtils {
      * @param instance the instance to unlock
      */
     public static void syncMethodUnLock(Object instance) {
-        if (Generation.isLeftover()) {
+        if (JmcReentrantLock.unlockUncontrolled() || Generation.isLeftover()) {
             return;
         }
         leaveMonitor(instance);
@@ -658,6 +658,9 @@ public class JmcRuntimeUtils {
     }
 
     private static void lockMonitor(Object instance) {
+        if (JmcReentrantLock.lockUncontrolled()) {
+            return;
+        }
         if (JmcRuntime.isOutside()) {
             // A wait for the lock gives OUTSIDE up.
             synchronized (JmcReentrantLock.OUTSIDE) {
@@ -673,6 +676,9 @@ public class JmcRuntimeUtils {
      * example in a wait that has given the monitor up, and must not free it for another one.
      */
     private static void leaveMonitor(Object instance) {
+        if (JmcReentrantLock.unlockUncontrolled()) {
+            return;
+        }
         if (JmcRuntime.isOutside()) {
             synchronized (JmcReentrantLock.OUTSIDE) {
                 JmcReentrantLock lock = syncMethodLocksStore.getWithRegister(instance);
@@ -697,7 +703,7 @@ public class JmcRuntimeUtils {
      * @param instance the instance to unlock
      */
     public static void syncBlockUnLock(Object instance) {
-        if (Generation.isLeftover()) {
+        if (JmcReentrantLock.unlockUncontrolled() || Generation.isLeftover()) {
             return;
         }
         leaveMonitor(instance);

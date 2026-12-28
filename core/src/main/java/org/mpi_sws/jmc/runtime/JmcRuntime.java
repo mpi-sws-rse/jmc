@@ -124,14 +124,24 @@ public class JmcRuntime {
      * @throws LeftoverThreadExit if the calling thread is left over from an execution
      */
     public static boolean isOutside() {
-        if (JmcRefusal.isUnknownThread()) {
+        if (isUncontrolled()) {
             return true;
         }
         if (running) {
-            return JmcRefusal.helpsAfterARefusal();
+            return false;
         }
         Generation.exitIfLeftover();
         return true;
+    }
+
+    /**
+     * Whether the calling thread runs code that JMC has refused and that goes on as plain Java while the
+     * check runs: a thread that JMC does not control, or a task in the work that it takes over from one.
+     *
+     * @return {@code false} if no check is running
+     */
+    public static boolean isUncontrolled() {
+        return JmcRefusal.isUnknownThread() || running && JmcRefusal.helpsAfterARefusal();
     }
 
     /**

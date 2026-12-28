@@ -74,6 +74,45 @@ public class JmcReentrantLock {
         return TAKEN_OUTSIDE.isEmpty() ? null : TAKEN_OUTSIDE.iterator().next().hold.thread();
     }
 
+    /**
+     * Stands for every lock and monitor in code that JMC has refused and that goes on as plain Java (see
+     * {@link JmcRuntime#isUncontrolled}). The check goes on around that code and clears its own locks. One
+     * lock for all excludes more than Java does, but its result is of no importance: the check fails.
+     */
+    private static final java.util.concurrent.locks.ReentrantLock UNCONTROLLED =
+            new java.util.concurrent.locks.ReentrantLock();
+
+    /**
+     * Takes the lock of refused code, if the calling thread runs such code or has taken it before.
+     *
+     * @return {@code false} if it does not
+     */
+    public static boolean lockUncontrolled() {
+        if (!UNCONTROLLED.isHeldByCurrentThread() && !JmcRuntime.isUncontrolled()) {
+            return false;
+        }
+        UNCONTROLLED.lock();
+        return true;
+    }
+
+    /** Whether the calling thread holds the lock of refused code. */
+    public static boolean holdsUncontrolled() {
+        return UNCONTROLLED.isHeldByCurrentThread();
+    }
+
+    /**
+     * Releases the lock of refused code, if the calling thread holds it.
+     *
+     * @return {@code false} if it does not
+     */
+    public static boolean unlockUncontrolled() {
+        if (!UNCONTROLLED.isHeldByCurrentThread()) {
+            return false;
+        }
+        UNCONTROLLED.unlock();
+        return true;
+    }
+
     /** The threads that wait for this lock outside a check. Guarded by {@link #OUTSIDE}. */
     private int waitingOutside;
 
@@ -201,6 +240,9 @@ public class JmcReentrantLock {
 
     /** What {@link #lock} does. A subclass can override that one, and not what the other methods do. */
     private void acquire() {
+        if (lockUncontrolled()) {
+            return;
+        }
         if (JmcRuntime.isOutside()) {
             acquireOutside(true);
             return;
@@ -256,6 +298,9 @@ public class JmcReentrantLock {
      * @throws IllegalMonitorStateException if the thread does not hold the lock
      */
     public void unlock() {
+        if (unlockUncontrolled()) {
+            return;
+        }
         if (Generation.isLeftover()) {
             token = 0;
             return;
@@ -330,6 +375,9 @@ public class JmcReentrantLock {
      * @return {@code true} if the lock was acquired
      */
     public boolean tryLock() {
+        if (lockUncontrolled()) {
+            return true;
+        }
         if (JmcRuntime.isOutside()) {
             return acquireOutside(false);
         }

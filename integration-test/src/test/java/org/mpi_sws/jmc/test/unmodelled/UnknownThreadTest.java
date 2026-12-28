@@ -162,6 +162,7 @@ public class UnknownThreadTest {
                     (a, b) -> {
                         synchronized (monitor) {
                             value = calls.incrementAndGet();
+                            monitor.notifyAll();
                         }
                         return a.compareTo(b);
                     });
