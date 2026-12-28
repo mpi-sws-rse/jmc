@@ -435,7 +435,17 @@ public class JmcModelChecker {
                                     .exploredExecutions();
                 }
                 report.setTotalIterations(completedIterations);
-                LOGGER.info("Model checking completed covering: {} iterations", completedIterations);
+                String incomplete = JmcRuntime.incomplete();
+                if (incomplete == null) {
+                    LOGGER.info(
+                            "Model checking completed covering: {} iterations", completedIterations);
+                } else {
+                    report.setIncomplete(incomplete);
+                    LOGGER.warn(
+                            "Model checking incomplete: {}. It covered {} iterations",
+                            incomplete,
+                            completedIterations);
+                }
             } else if (e.isTimeout()) {
                 report.setTotalIterations(
                         JmcRuntime.strategy() instanceof ExecutionReportingStrategy

@@ -19,7 +19,10 @@ import java.util.concurrent.ConcurrentHashMap;
 /**
  * Which classes and methods of {@code java.util.concurrent} a checked program may use. This is the
  * one place that lists them; everything that is not listed is refused (see {@link
- * JmcUnmodelledVisitor}).
+ * JmcUnmodelledVisitor}). So are the calls that depend on the garbage collector: taking a reference from
+ * a {@code ReferenceQueue}, and giving a {@code Cleaner} an action; and {@code clear} and {@code enqueue} of
+ * a reference, which are no events; and giving a {@code java.util.Timer} a task, which a thread of the JDK
+ * would run; and a parallel stream.
  *
  * <p>A class for which the agent writes another class name into the program, such as {@code
  * JmcAtomicInteger} for {@code AtomicInteger}, is not listed: its JDK name does not occur in the
@@ -120,6 +123,19 @@ final class ModelledClasses {
                             "java/util/concurrent/locks/ReentrantReadWriteLock",
                     REPLACEMENTS + "JmcThread", "java/lang/Thread");
 
+    /** The classes whose {@code clear} and {@code enqueue} change what {@code get} returns. */
+    private static final Set<String> REFERENCES =
+            Set.of(
+                    "java/lang/ref/Reference",
+                    "java/lang/ref/WeakReference",
+                    "java/lang/ref/SoftReference",
+                    "java/lang/ref/PhantomReference",
+                    // of Scala's library, around one of these
+                    "scala/ref/Reference",
+                    "scala/ref/WeakReference",
+                    "scala/ref/SoftReference",
+                    "scala/ref/PhantomReference");
+
     /** What a class file declares; the replacements and their superclasses only. */
     private record Declared(
             String superName,
@@ -146,6 +162,30 @@ final class ModelledClasses {
      */
     static boolean isModelled(String owner, String name, String descriptor, boolean special) {
         String method = name + descriptor;
+        if (owner.equals("java/lang/ref/ReferenceQueue") || owner.equals("scala/ref/ReferenceQueue")) {
+            // depends on the garbage collector, and on Reference.enqueue(), which is no event
+            return !name.equals("remove") && !name.equals("poll");
+        }
+        if (REFERENCES.contains(owner)) {
+            // no events, although another thread can see the change with get()
+            return !method.equals("clear()V") && !method.equals("enqueue()Z");
+        }
+        if (isParallel(owner, name, descriptor)) {
+            return false;
+        }
+        if (owner.startsWith("scala/ref/ReferenceWrapper")) {
+            // the bodies of the trait, which a class that mixes it in calls: clear$ and, before 2.12, $class
+            return !name.startsWith("clear") && !name.startsWith("enqueue");
+        }
+        if (owner.equals("java/lang/ref/Cleaner")) {
+            // the action runs on a thread of the JDK, outside the schedule
+            return !name.equals("register")
+                    && !(name.equals("create") && descriptor.startsWith("(Ljava/util/concurrent/ThreadFactory;"));
+        }
+        if (owner.equals("java/util/Timer")) {
+            // the task runs on a thread of the JDK, outside the schedule
+            return !name.equals("schedule") && !name.equals("scheduleAtFixedRate");
+        }
         if (owner.startsWith(REPLACEMENTS)) {
             return !method.equals(TIMED_LOCK) && isDeclared(owner, method);
         }
@@ -163,6 +203,23 @@ final class ModelledClasses {
         String subclass = SUBCLASSED.get(owner);
         // a constructor or superclass call that still names the JDK's class runs the JDK's code
         return subclass != null && !special && isDeclared(subclass, method);
+    }
+
+    /**
+     * Whether a call lets the threads of the common pool, outside the schedule, run functions of the
+     * program: it makes a stream parallel, or is one of the methods of {@code Arrays} that do so.
+     */
+    private static boolean isParallel(String owner, String name, String descriptor) {
+        if (owner.equals("java/util/Arrays")) {
+            return name.equals("parallelSetAll")
+                    || name.equals("parallelPrefix")
+                    // of objects: compareTo or a comparator
+                    || name.equals("parallelSort") && descriptor.startsWith("([Ljava/lang/");
+        }
+        return name.equals("parallelStream") && descriptor.equals("()Ljava/util/stream/Stream;")
+                || name.equals("parallel")
+                        && owner.startsWith("java/util/stream/")
+                        && descriptor.startsWith("()");
     }
 
     /**
@@ -196,13 +253,38 @@ final class ModelledClasses {
     /**
      * The methods that a class would inherit from the class of the JDK in whose place it extends a
      * replacement, and that JMC does not model. None for the thread pools: their replacements extend
-     * the classes of the JDK, whose code calls such methods itself.
+     * the classes of the JDK, whose code calls such methods itself. Also the methods of a reference, a
+     * {@code ReferenceQueue} or a {@code Timer} that JMC refuses; the garbage collector does not call them.
      *
      * @param superName the internal name of the superclass of a class
-     * @return the methods; none if it is not a replacement
+     * @return the methods; none if it is neither a replacement nor one of these classes
      */
     static List<Method> unmodelledMethods(String superName) {
         List<Method> methods = new ArrayList<>();
+        if (superName != null && REFERENCES.contains(superName)) {
+            return List.of(new Method("clear", "()V"), new Method("enqueue", "()Z"));
+        }
+        if ("java/util/Timer".equals(superName)) {
+            return List.of(
+                    new Method("schedule", "(Ljava/util/TimerTask;J)V"),
+                    new Method("schedule", "(Ljava/util/TimerTask;Ljava/util/Date;)V"),
+                    new Method("schedule", "(Ljava/util/TimerTask;JJ)V"),
+                    new Method("schedule", "(Ljava/util/TimerTask;Ljava/util/Date;J)V"),
+                    new Method("scheduleAtFixedRate", "(Ljava/util/TimerTask;JJ)V"),
+                    new Method("scheduleAtFixedRate", "(Ljava/util/TimerTask;Ljava/util/Date;J)V"));
+        }
+        if ("scala/ref/ReferenceQueue".equals(superName)) {
+            return List.of(
+                    new Method("poll", "()Lscala/Option;"),
+                    new Method("remove", "()Lscala/Option;"),
+                    new Method("remove", "(J)Lscala/Option;"));
+        }
+        if ("java/lang/ref/ReferenceQueue".equals(superName)) {
+            return List.of(
+                    new Method("poll", "()Ljava/lang/ref/Reference;"),
+                    new Method("remove", "()Ljava/lang/ref/Reference;"),
+                    new Method("remove", "(J)Ljava/lang/ref/Reference;"));
+        }
         if (superName == null || !superName.startsWith(REPLACEMENTS)) {
             return methods;
         }

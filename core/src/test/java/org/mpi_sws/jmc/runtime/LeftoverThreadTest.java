@@ -137,6 +137,20 @@ class LeftoverThreadTest {
         assertNoEventOfTheThreadInIteration1(s);
     }
 
+    /** Else the check, now in its next iteration, would end as not supported. */
+    @Test
+    @Timeout(120)
+    void aRefusalIsNotRecorded() {
+        Scenario s = new Scenario();
+        AtomicReference<String> refused = new AtomicReference<>();
+        s.action = () -> JmcRefusal.record("a call of the leftover thread");
+        s.afterEnd = () -> refused.set(JmcRefusal.refused());
+        s.run();
+        assertRec(s, "woken LeftoverThreadExit", "action LeftoverThreadExit");
+        assertNull(refused.get());
+        assertNull(s.checkResult);
+    }
+
     @Test
     @Timeout(120)
     void constructingAThreadWithAnIdEnds() {

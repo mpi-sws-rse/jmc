@@ -31,6 +31,8 @@ public class AgentArgs {
     private static final String INSTRUMENTATION_LEVEL_FLAG = "instrumentationLevel";
     /** Argument key for letting the scheduling strategy supply the values of field reads. */
     private static final String READ_VALUES_FLAG = "readValues";
+    /** Argument key for switching the events of array elements off. */
+    private static final String ARRAY_ELEMENTS_FLAG = "arrayElements";
 
     /** Whether debug mode is enabled; when {@code true}, instrumented classes are written to disk. */
     private boolean debug = false;
@@ -50,6 +52,11 @@ public class AgentArgs {
      * memory.
      */
     private boolean readValues = false;
+    /**
+     * Whether accesses to array elements are events for a strategy that needs them; defaults to
+     * {@code true}. If it is off, a check with such a strategy says that it is incomplete.
+     */
+    private boolean arrayElements = true;
 
     /**
      * Parses the raw agent argument string, populating the option fields.
@@ -57,7 +64,7 @@ public class AgentArgs {
      * <p>When {@code agentArgs} is non-{@code null} it is split on commas into tokens; each token is
      * then split on {@code =}. A two-part token sets the matching option ({@code debug},
      * {@code debugSavePath}, {@code instrumentingPackages}, {@code excludedPackages},
-     * {@code jmcRuntimeJarPath}, {@code instrumentationLevel}, {@code readValues}), with the list options further split on {@code ;}. A single-part
+     * {@code jmcRuntimeJarPath}, {@code instrumentationLevel}, {@code readValues}, {@code arrayElements}), with the list options further split on {@code ;}. A single-part
      * token equal to {@code debug} enables debug mode. Any option not present keeps its default.
      *
      * @param agentArgs the raw agent argument string (may be {@code null}, in which case all defaults
@@ -83,6 +90,8 @@ public class AgentArgs {
                         instrumentationLevel = InstrumentationLevel.fromString(parts[1]);
                     } else if (parts[0].equals(READ_VALUES_FLAG)) {
                         readValues = Boolean.parseBoolean(parts[1]);
+                    } else if (parts[0].equals(ARRAY_ELEMENTS_FLAG)) {
+                        arrayElements = Boolean.parseBoolean(parts[1]);
                     }
                 } else {
                     if (arg.equals(DEBUG_FLAG)) {
@@ -157,6 +166,15 @@ public class AgentArgs {
     }
 
     /**
+     * Checks whether accesses to array elements are events for a strategy that needs them.
+     *
+     * @return false if the {@code arrayElements} option is switched off, true otherwise
+     */
+    public boolean isArrayElements() {
+        return arrayElements;
+    }
+
+    /**
      * Returns a human-readable representation of all parsed options, used for debug logging of the
      * agent configuration.
      *
@@ -180,6 +198,8 @@ public class AgentArgs {
                 + instrumentationLevel
                 + ", readValues="
                 + readValues
+                + ", arrayElements="
+                + arrayElements
                 + '}';
     }
 }

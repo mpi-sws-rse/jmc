@@ -12,6 +12,8 @@ import org.mpi_sws.jmc.runtime.HaltExecutionException;
 import org.mpi_sws.jmc.runtime.HaltTaskException;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
 import org.mpi_sws.jmc.runtime.scheduling.SchedulingChoice;
+import org.mpi_sws.jmc.strategies.pct.PCTSchedulingStrategy;
+import org.mpi_sws.jmc.strategies.RandomSchedulingStrategy;
 import org.mpi_sws.jmc.strategies.SchedulingStrategy;
 import org.mpi_sws.jmc.util.StringUtil;
 import org.mpi_sws.jmc.util.FileUtil;
@@ -182,6 +184,21 @@ public class MeasureGraphCoverageStrategy implements SchedulingStrategy {
     @Override
     public SchedulingChoice<?> nextTask() {
         return this.schedulingStrategy.nextTask();
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public boolean needsArrayElements() {
+        // The graphs of random and pct are compared with those of trust.
+        return this.schedulingStrategy.needsArrayElements()
+                || this.schedulingStrategy instanceof PCTSchedulingStrategy
+                || this.schedulingStrategy.getClass() == RandomSchedulingStrategy.class;
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public boolean knowsUpdateEvents() {
+        return this.schedulingStrategy.knowsUpdateEvents();
     }
 
     /** {@inheritDoc} */

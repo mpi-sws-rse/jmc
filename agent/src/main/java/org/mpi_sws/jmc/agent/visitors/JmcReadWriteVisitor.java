@@ -4,7 +4,11 @@ import org.objectweb.asm.ClassVisitor;
 import org.objectweb.asm.FieldVisitor;
 import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
+import org.objectweb.asm.Label;
+import org.objectweb.asm.Handle;
 
+import java.util.HashMap;
+import java.util.Map;
 import java.util.HashSet;
 import java.util.Objects;
 import java.util.Set;
@@ -29,13 +33,25 @@ public class JmcReadWriteVisitor {
         /** Set of final field names in this class (format: "owner/name") */
         private final Set<String> finalFields = new HashSet<>();
 
+        /** The names of the fields that the compiler has added to this class. */
+        private final Set<String> syntheticFields = new HashSet<>();
+
+        /**
+         * Whether only the compiler writes fields before the call of {@code super(...)}: the class file
+         * names a Java source file and is older than Java 22, which allows such writes in the source.
+         */
+        private boolean onlySyntheticBeforeSuper;
+
+        /** Whether the class file is older than Java 22. */
+        private boolean beforeJava22;
+
         /**
          * Constructor.
          *
          * @param cv The underlying ClassVisitor
          */
         public ReadWriteClassVisitor(ClassVisitor cv) {
-            this(cv, false);
+            this(cv, false, Set.of(), null);
         }
 
         /**
@@ -44,11 +60,26 @@ public class JmcReadWriteVisitor {
          * @param cv The underlying ClassVisitor
          * @param readValues Whether a field read takes its value from the scheduling strategy
          *     when the strategy supplies one
+         * @param withoutArrays the methods (name and descriptor) whose array instructions stay as they
+         *     are, because the method would become too large; the runtime is told when one runs
+         * @param hierarchy Knows which classes are of a library, or {@code null}
          */
-        public ReadWriteClassVisitor(ClassVisitor cv, boolean readValues) {
+        public ReadWriteClassVisitor(
+                ClassVisitor cv,
+                boolean readValues,
+                Set<String> withoutArrays,
+                ClassHierarchy hierarchy) {
             super(Opcodes.ASM9, cv);
             this.readValues = readValues;
+            this.withoutArrays = withoutArrays;
+            this.hierarchy = hierarchy;
         }
+
+        /** Knows which classes are of a library, or {@code null}. */
+        private final ClassHierarchy hierarchy;
+
+        /** The methods whose array instructions stay as they are. */
+        private final Set<String> withoutArrays;
 
         /** Whether a field read takes its value from the scheduling strategy. */
         private final boolean readValues;
@@ -75,12 +106,20 @@ public class JmcReadWriteVisitor {
                 String superName,
                 String[] interfaces) {
             className = name;
+            beforeJava22 = (version & 0xFFFF) < Opcodes.V22;
 
             if ((access & Opcodes.ACC_INTERFACE) != 0) {
                 isInterface = true;
             }
 
             super.visit(version, access, name, signature, superName, interfaces);
+        }
+
+        @Override
+        public void visitSource(String source, String debug) {
+            onlySyntheticBeforeSuper =
+                    beforeJava22 && source != null && source.endsWith(".java");
+            super.visitSource(source, debug);
         }
 
         /**
@@ -99,6 +138,9 @@ public class JmcReadWriteVisitor {
             // Track final fields
             if ((access & Opcodes.ACC_FINAL) != 0) {
                 finalFields.add(className + "/" + name);
+            }
+            if ((access & Opcodes.ACC_SYNTHETIC) != 0) {
+                syntheticFields.add(name);
             }
             return super.visitField(access, name, descriptor, signature, value);
         }
@@ -130,8 +172,12 @@ public class JmcReadWriteVisitor {
                 return mv;
             }
 
-            return new ReadWriteMethodVisitor(
-                    mv, access, descriptor, "<init>".equals(name), className, finalFields, readValues);
+            ReadWriteMethodVisitor method =
+                    new ReadWriteMethodVisitor(
+                            mv, access, descriptor, "<init>".equals(name), className, finalFields, readValues,
+                            !withoutArrays.contains(name + descriptor), hierarchy);
+            method.syntheticFields = onlySyntheticBeforeSuper ? syntheticFields : null;
+            return method;
         }
     }
 
@@ -147,6 +193,10 @@ public class JmcReadWriteVisitor {
         private final boolean constructor;
         /** For a constructor, whether {@code super(...)}/{@code this(...)} has run yet (see {@link #constructorNotInitialized}). */
         private boolean constructorInitialized = false;
+        /** The objects made in the arguments of that call whose own constructor has not been called yet. */
+        private int newObjects = 0;
+        /** The fields that the compiler has added, or {@code null} if others can be written before {@code super(...)}. */
+        private Set<String> syntheticFields;
 
         /** Internal name of the class being visited. */
         private final String className;
@@ -167,7 +217,7 @@ public class JmcReadWriteVisitor {
         public ReadWriteMethodVisitor(
                 MethodVisitor mv, int access, String descriptor, boolean constructor,
                 String className, Set<String> finalFields) {
-            this(mv, access, descriptor, constructor, className, finalFields, false);
+            this(mv, access, descriptor, constructor, className, finalFields, false, true, null);
         }
 
         /** Whether a field read takes its value from the scheduling strategy. */
@@ -184,12 +234,17 @@ public class JmcReadWriteVisitor {
          * @param finalFields Set of final field keys (format: "owner/name")
          * @param readValues Whether a field read takes its value from the scheduling strategy
          *     when the strategy supplies one
+         * @param arrays Whether the array instructions are replaced
+         * @param hierarchy Knows which classes are of a library, or {@code null}
          */
         public ReadWriteMethodVisitor(
                 MethodVisitor mv, int access, String descriptor, boolean constructor,
-                String className, Set<String> finalFields, boolean readValues) {
+                String className, Set<String> finalFields, boolean readValues, boolean arrays,
+                ClassHierarchy hierarchy) {
             super(Opcodes.ASM9, mv, access, descriptor);
             this.readValues = readValues;
+            this.arrays = arrays;
+            this.hierarchy = hierarchy;
             this.instrumented = false;
             this.constructor = constructor;
             this.className = className;
@@ -201,8 +256,8 @@ public class JmcReadWriteVisitor {
          * field is exempt.
          *
          * <p>Exemptions (no instrumentation): {@code java/lang/System} fields, the compiler-generated
-         * {@code $assertionsDisabled} field, a constructor's fields before {@code super(...)} has run
-         * (see {@link #constructorNotInitialized}), and final fields. When instrumentation is emitted,
+         * {@code $assertionsDisabled} field, a write to the object of the constructor before {@code
+         * super(...)} has run (see {@link #mayWriteNewObject}), and final fields. When instrumentation is emitted,
          * {@link #instrumented} is set so the caller inserts a following yield.
          *
          * @param owner the internal name of the field's owner
@@ -221,7 +276,7 @@ public class JmcReadWriteVisitor {
                 // Ignore assertionsDisabled field
                 return;
             }
-            if (constructorNotInitialized()) {
+            if (isWrite && mayWriteNewObject(owner, name)) {
                 return;
             }
             // Skip final fields - they don't need synchronization
@@ -239,8 +294,7 @@ public class JmcReadWriteVisitor {
 
         /**
          * Reports whether we are inside a constructor before its {@code super(...)}/{@code this(...)}
-         * call has run — the window in which field writes must not be instrumented (the object is not
-         * yet fully constructed).
+         * call has run: the code of the arguments of that call.
          *
          * @return {@code true} only for a constructor whose initializer chain has not yet executed
          */
@@ -252,6 +306,22 @@ public class JmcReadWriteVisitor {
         }
 
         /**
+         * Whether a write can be one to the object of the constructor before {@code super(...)} has run.
+         * The object cannot be passed to a method then, so the write is not reported. No other thread
+         * can see it.
+         *
+         * <p>Before Java 22 the source cannot contain such a write; the compiler adds some, for the
+         * outer object and captured variables. From Java 22 on, and in other languages, there can be
+         * more. In a class file of Java 22 or later, or one that does not name a Java source file, a
+         * write to another object of the same class is therefore not reported here.
+         */
+        private boolean mayWriteNewObject(String owner, String name) {
+            return constructorNotInitialized()
+                    && owner.equals(className)
+                    && (syntheticFields == null || syntheticFields.contains(name));
+        }
+
+        /**
          * Instrument field accesses. GETFIELD and GETSTATIC are considered "Read" accesses,
          * PUTFIELD and PUTSTATIC are considered "Write" accesses.
          *
@@ -260,6 +330,7 @@ public class JmcReadWriteVisitor {
          */
         @Override
         public void visitFieldInsn(int opcode, String owner, String name, String descriptor) {
+            fresh = false;
             boolean shouldInstrument = false;
             boolean isWrite = false;
             boolean isStatic = false;
@@ -334,8 +405,8 @@ public class JmcReadWriteVisitor {
 
         /**
          * Checks whether a (static) field should be instrumented, applying the same exemptions as
-         * {@link #insertUpdateEventCall}: {@code java/lang/System} fields, {@code $assertionsDisabled},
-         * pre-{@code super()} constructor fields, and final fields are all excluded.
+         * {@link #insertUpdateEventCall}: {@code java/lang/System} fields, {@code $assertionsDisabled}
+         * and final fields are excluded.
          *
          * @param owner the internal name of the field's owner
          * @param name the field name
@@ -346,9 +417,6 @@ public class JmcReadWriteVisitor {
                 return false;
             }
             if (Objects.equals(name, "$assertionsDisabled")) {
-                return false;
-            }
-            if (constructorNotInitialized()) {
                 return false;
             }
             String fieldKey = owner + "/" + name;
@@ -379,8 +447,8 @@ public class JmcReadWriteVisitor {
 
         /**
          * Tracks constructor initialization; it does not itself instrument calls. An {@code
-         * INVOKESPECIAL <init>} marks the constructor's {@code super(...)}/{@code this(...)} as having
-         * run (setting {@link #constructorInitialized}), which re-enables field-write instrumentation
+         * INVOKESPECIAL <init>} that is not the one of an object made in the arguments marks the
+         * constructor's {@code super(...)}/{@code this(...)} as having run (setting {@link #constructorInitialized}), which re-enables field-write instrumentation
          * for the remainder of the constructor. The call is forwarded unchanged.
          *
          * @param opcode the invocation opcode
@@ -396,29 +464,156 @@ public class JmcReadWriteVisitor {
                 // We do not instrument method calls in this visit method
                 if (Objects.equals(name, "<init>")) {
                     // If this is a constructor, we need to track if it has been initialized
-                    constructorInitialized = true;
+                    if (newObjects > 0) {
+                        newObjects--;
+                    } else {
+                        constructorInitialized = true;
+                    }
                 }
             }
-            // We do not instrument method calls in this visit method
+            if (arrays && JmcArrayCalls.replace(mv, hierarchy, opcode, owner, name, descriptor)) {
+                fresh = JmcArrayCalls.makesArray(hierarchy, opcode, owner, name, descriptor);
+                return;
+            }
+            if (JmcArrayCalls.isUnknown(hierarchy, owner, name, descriptor, arrays, fresh)) {
+                noteUnknown(owner, name, JmcArrayCalls.keepsArray(owner, name));
+            } else {
+                JmcArrayCalls.noteObjects(mv, hierarchy, owner, name, descriptor, fresh);
+            }
+            fresh = JmcArrayCalls.makesArray(hierarchy, opcode, owner, name, descriptor);
             super.visitMethodInsn(opcode, owner, name, descriptor, isInterface);
+        }
+
+        private void noteUnknown(String owner, String name, boolean kept) {
+            mv.visitLdcInsn(
+                    owner.replace('/', '.') + (name.equals("<init>") ? "" : "." + name));
+            mv.visitMethodInsn(
+                    Opcodes.INVOKESTATIC,
+                    ARRAYS,
+                    kept ? "notTrackedIn" : "notTrackedNow",
+                    "(Ljava/lang/String;)V",
+                    false);
+        }
+
+        /** A reference to a method is noted where it is made, not where it is called. */
+        @Override
+        public void visitInvokeDynamicInsn(
+                String name, String descriptor, Handle bootstrap, Object... arguments) {
+            for (Object argument : arguments) {
+                if (argument instanceof Handle handle
+                        && handle.getTag() >= Opcodes.H_INVOKEVIRTUAL
+                        && (handle.getOwner().startsWith("[")
+                                || JmcArrayCalls.isUnknown(
+                                        hierarchy,
+                                        handle.getOwner(),
+                                        handle.getName(),
+                                        handle.getDesc(),
+                                        false,
+                                        false))) {
+                    // The program can keep the reference and call it in a later check.
+                    noteUnknown(handle.getOwner(), handle.getName(), true);
+                }
+            }
+            fresh = false;
+            super.visitInvokeDynamicInsn(name, descriptor, bootstrap, arguments);
+        }
+
+        /**
+         * Whether the last instruction has made an array or stored an element. If a call follows, the
+         * compiler has made the array for this call.
+         */
+        private boolean fresh;
+
+        /** Whether the last instruction has left a copy of the value below an array and its index. */
+        private boolean copied;
+
+        @Override
+        public void visitVarInsn(int opcode, int index) {
+            fresh = false;
+            super.visitVarInsn(opcode, index);
+        }
+
+        @Override
+        public void visitTypeInsn(int opcode, String type) {
+            if (opcode == Opcodes.NEW && constructorNotInitialized()) {
+                newObjects++;
+            }
+            fresh = opcode == Opcodes.ANEWARRAY || opcode == Opcodes.CHECKCAST && fresh;
+            super.visitTypeInsn(opcode, type);
+        }
+
+        @Override
+        public void visitIntInsn(int opcode, int operand) {
+            fresh = opcode == Opcodes.NEWARRAY;
+            super.visitIntInsn(opcode, operand);
+        }
+
+        @Override
+        public void visitLdcInsn(Object value) {
+            fresh = false;
+            super.visitLdcInsn(value);
+        }
+
+        /** Whether the instruction before is followed by the next one. */
+        private boolean continues = true;
+
+        /** For a label to which the code before it jumps, whether each jump comes from such an array. */
+        private final Map<Label, Boolean> jumps = new HashMap<>();
+
+        @Override
+        public void visitJumpInsn(int opcode, Label label) {
+            jumps.merge(label, opcode == Opcodes.GOTO && fresh, Boolean::logicalAnd);
+            fresh = false;
+            continues = opcode != Opcodes.GOTO;
+            super.visitJumpInsn(opcode, label);
+        }
+
+        @Override
+        public void visitLabel(Label label) {
+            Boolean jump = jumps.get(label);
+            if (!continues) {
+                fresh = jump != null && jump;
+            } else if (jump != null) {
+                fresh &= jump;
+            }
+            continues = true;
+            super.visitLabel(label);
+        }
+
+        /** Whether the array instructions are replaced. */
+        private final boolean arrays;
+
+        /** Knows which classes are of a library, or {@code null}. */
+        private final ClassHierarchy hierarchy;
+
+        /** Tells the runtime when a method runs whose array instructions are not replaced. */
+        @Override
+        public void visitCode() {
+            super.visitCode();
+            if (!arrays) {
+                mv.visitMethodInsn(Opcodes.INVOKESTATIC, ARRAYS, "notTracked", "()V", false);
+            }
         }
 
         /** The class whose static methods stand for the array load and store instructions. */
         private static final String ARRAYS = "org/mpi_sws/jmc/runtime/JmcArrays";
 
         /**
-         * With the option {@code readValues}, replaces an array load or store instruction by a
-         * call that reports the access as an event and, for a load, returns the value the
-         * strategy supplies. The call takes the operands of the instruction and leaves its
-         * result. For {@code aaload} the instruction is kept, because only it gives the value
-         * the static type of the element; a call before it reports the read, and one after it
-         * restores the element. Without the option the instructions are not changed.
+         * Replaces an array load or store instruction by a call of {@code JmcArrays}, which decides
+         * in each check whether the access is an event. The call takes the operands of the
+         * instruction and leaves its result. For {@code aaload} the instruction is kept, because
+         * only it gives the value the static type of the element; a call before it reports the read,
+         * and one after it restores the element.
          *
          * @param opcode the opcode of the instruction
          */
         @Override
         public void visitInsn(int opcode) {
-            if (!readValues) {
+            // The value of an assignment, as in f(a[0] = b), is copied just before the store.
+            fresh = opcode >= Opcodes.IASTORE && opcode <= Opcodes.SASTORE && !copied;
+            copied = opcode == Opcodes.DUP_X2 || opcode == Opcodes.DUP2_X2;
+            continues = opcode != Opcodes.ATHROW;
+            if (!arrays) {
                 super.visitInsn(opcode);
                 return;
             }

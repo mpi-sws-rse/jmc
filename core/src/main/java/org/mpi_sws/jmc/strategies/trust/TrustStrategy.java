@@ -767,6 +767,12 @@ public class TrustStrategy extends TrackActiveTasksStrategy
 
     /** {@inheritDoc} */
     @Override
+    public boolean needsArrayElements() {
+        return true;
+    }
+
+    /** {@inheritDoc} */
+    @Override
     public boolean needsOrderOfPoolTasks() {
         return true;
     }

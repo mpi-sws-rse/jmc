@@ -49,7 +49,8 @@ public class ArrayTest {
     @JmcCheck
     @JmcCheckConfiguration(numIterations = 100000)
     @JmcTrustStrategy
-    @JmcExpectExecutions(36) // For input 5 = 14400
+    // (3!)^2 = 36 ways to order the accesses to x, 90 with the order of the writes to the same element.
+    @JmcExpectExecutions(90)
     public void runDetArrayTest() {
         detArray(3);
     }
