@@ -2,6 +2,7 @@ package org.mpi_sws.jmc.agent;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.mpi_sws.jmc.runtime.JmcClassMetadata;
 
 import java.io.File;
 import java.io.InputStream;
@@ -65,6 +66,11 @@ public class InstrumentationAgent {
      * loaded. A failure to construct or register the transformer is logged and rethrown as a {@link
      * RuntimeException} so the run fails fast instead of proceeding without instrumentation.
      *
+     * <p>Before the transformer is registered, the mode of static initialization is published
+     * as the system property {@code jmc.managedStatics} ({@code on} or {@code off}). The mode is
+     * fixed for the JVM, since a class is transformed only once. Neither the agent nor the
+     * runtime reads the property; it tells other code in the JVM, such as a test, the mode.
+     *
      * @param agentArgs the raw agent argument string passed after the jar path in the {@code
      *     -javaagent} flag (may be {@code null}); parsed by {@link AgentArgs}
      * @param inst the {@link Instrumentation} instance provided by the JVM, used to load the runtime
@@ -83,6 +89,9 @@ public class InstrumentationAgent {
         System.setProperty("jmc.agent.instrumentationLevel", args.getInstrumentationLevel().name());
 
         try {
+            System.setProperty(
+                    JmcClassMetadata.MANAGED_STATICS_PROPERTY,
+                    args.isManagedStatics() ? "on" : "off");
             PremainInstrumentor instrumentor = new PremainInstrumentor(args, inst);
             inst.addTransformer(instrumentor, true);
         } catch (Exception e) {

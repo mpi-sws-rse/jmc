@@ -88,7 +88,6 @@ class UnknownThreadRefusalTest {
     @Test
     void outsideACheckNothingIsRefused() throws Exception {
         setUp(RecStrategy.withoutExecutors());
-        onAStranger(JmcRuntime::countStep);
-        assertNull(JmcRefusal.refused());
+        assertNull(onAStranger(JmcRuntime::countStep));
     }
 }

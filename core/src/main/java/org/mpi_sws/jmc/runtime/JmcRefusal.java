@@ -144,7 +144,9 @@ public final class JmcRefusal {
      *
      * <p>Limits. The check ends with the refusal only if the thread comes here before the last iteration
      * has ended. It does not end if the program then waits for ever for what the thread should have done,
-     * in a loop or inside a library. A thread that an earlier check has left behind is refused in this one.
+     * in a loop or inside a library. If a library shares work between the calling thread and its own, as a
+     * parallel stream does, and the calling thread does all of it, nothing is refused. A thread that an
+     * earlier check has left behind is refused in this one.
      *
      * @throws JmcUnsupportedFeatureException if a check is running and the calling thread runs no task
      */
