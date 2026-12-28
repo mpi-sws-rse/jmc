@@ -64,7 +64,7 @@ import java.util.stream.Stream;
  * that is added again refers to the removed ones before it.
  *
  * <p>A stream of a map that has never had an entry sees those that are added before it runs; the
- * JDK's stream does not.
+ * JDK's stream does not. The estimated size of a spliterator is unknown. The report names both.
  *
  * <p>The bulk calls with a parallelism threshold, parallel streams, serialization and a
  * modification of the map by a function that the map runs are not supported and end the check. So
@@ -91,7 +91,9 @@ public class JmcConcurrentHashMap<K, V> extends AbstractMap<K, V>
     static final String ORDER_LIMIT =
             "ConcurrentHashMap: the entries come in the order in which their keys were first added, and"
                     + " an iterator takes a value and finds the next entry in one step; behaviour that"
-                    + " needs another order, or a change of the map between the two, is not covered.";
+                    + " needs another order, or a change of the map between the two, is not covered."
+                    + " A stream that is made before the map has had an entry sees later entries, which"
+                    + " the JDK's does not, and estimateSize() of a spliterator is Long.MAX_VALUE.";
 
     /** What a check that runs a function inside the map has to be read with. */
     static final String FUNCTION_LIMIT =

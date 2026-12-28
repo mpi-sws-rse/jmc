@@ -20,6 +20,7 @@ import java.util.Objects;
 import java.util.Spliterator;
 import java.util.Spliterators;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.IntFunction;
@@ -44,9 +45,8 @@ import java.util.stream.StreamSupport;
  * also those of the interfaces; the list inherited from the superclass stays empty. The methods
  * that JDK 21 adds are declared as well.
  *
- * <p>{@code subList}, {@code reversed}, {@code parallelStream} and serialization are not supported
- * and throw an error, also outside a check. A stream that the program itself makes parallel is not
- * noticed here.
+ * <p>{@code subList}, {@code reversed}, parallel streams, {@code trySplit} of a spliterator and
+ * serialization are not supported and throw an error, also outside a check.
  *
  * <p>As in the JDK, {@code isEmpty}, {@code contains}, {@code toArray(IntFunction)}, {@code stream}
  * and the methods that add or remove the first or the last element call other methods of the list,
@@ -65,6 +65,7 @@ public class JmcCopyOnWriteArrayList<E> extends CopyOnWriteArrayList<E> {
             "org/mpi_sws/jmc/api/util/concurrent/JmcCopyOnWriteArrayList$Cell";
     private static final String FIELD = "array";
     private static final String DESCRIPTOR = "[Ljava/lang/Object;";
+    private static final String PARALLEL = "stream().parallel(), or trySplit of a spliterator";
 
     /**
      * Holds the content. The events name this object and not the list, whose hash code depends on
@@ -542,7 +543,35 @@ public class JmcCopyOnWriteArrayList<E> extends CopyOnWriteArrayList<E> {
 
     @Override
     public Spliterator<E> spliterator() {
-        return Spliterators.spliterator(load(), Spliterator.IMMUTABLE | Spliterator.ORDERED);
+        Spliterator<E> elements =
+                Spliterators.spliterator(load(), Spliterator.IMMUTABLE | Spliterator.ORDERED);
+        return new Spliterator<>() {
+            @Override
+            public boolean tryAdvance(Consumer<? super E> action) {
+                return elements.tryAdvance(action);
+            }
+
+            @Override
+            public void forEachRemaining(Consumer<? super E> action) {
+                elements.forEachRemaining(action);
+            }
+
+            /** Called by a parallel stream, whose threads JMC does not control. */
+            @Override
+            public Spliterator<E> trySplit() {
+                throw unsupported(PARALLEL);
+            }
+
+            @Override
+            public long estimateSize() {
+                return elements.estimateSize();
+            }
+
+            @Override
+            public int characteristics() {
+                return elements.characteristics();
+            }
+        };
     }
 
     @Override
@@ -550,10 +579,25 @@ public class JmcCopyOnWriteArrayList<E> extends CopyOnWriteArrayList<E> {
         return toArray(generator.apply(0));
     }
 
-    /** A sequential stream over the content at the time of this call. */
+    /**
+     * A sequential stream over the content at the time of this call. Whether the program has made it
+     * parallel is asked when it runs: one element is not split, but later stages can have more.
+     */
     @Override
     public Stream<E> stream() {
-        return StreamSupport.stream(spliterator(), false);
+        Spliterator<E> elements = spliterator();
+        AtomicReference<Stream<E>> stream = new AtomicReference<>();
+        stream.set(
+                StreamSupport.stream(
+                        () -> {
+                            if (stream.get().isParallel()) {
+                                throw unsupported(PARALLEL);
+                            }
+                            return elements;
+                        },
+                        elements.characteristics(),
+                        false));
+        return stream.get();
     }
 
     /** Not supported: the stream runs on threads of the JDK that the checker does not control. */

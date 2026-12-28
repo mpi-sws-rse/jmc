@@ -27,6 +27,7 @@ import java.util.concurrent.locks.ReentrantLock;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
+import java.util.stream.StreamSupport;
 
 /**
  * A call that a replacement does not support ends the check, wherever the program makes it: an
@@ -327,7 +328,59 @@ public class ReplacementRefusalTest {
                     name,
                     () -> map.get().keySet().stream().parallel().anyMatch(k -> k == 1));
             refused(strategy, name, () -> map.get().keySet().spliterator().trySplit());
+            refused(strategy, name, () -> map.get().keySet(3).stream().parallel().toList());
+            refused(
+                    strategy,
+                    name,
+                    () -> ConcurrentHashMap.newKeySet().stream().parallel().toList());
         }
+    }
+
+    /** The JDK's threads would run the function after sorted, also if the first stage is not split. */
+    @Test
+    public void parallelStreamOfASkipListMap() {
+        String name = MAP + "parallel stream, or trySplit, of a view";
+        Supplier<ConcurrentSkipListMap<Integer, Integer>> map =
+                () -> new ConcurrentSkipListMap<>(Map.of(1, 1, 2, 2));
+        for (String strategy : List.of("trust", "random")) {
+            refused(
+                    strategy,
+                    name,
+                    () -> map.get().keySet().stream().parallel().sorted().forEach(k -> {}));
+            refused(strategy, name, () -> map.get().values().stream().parallel().count());
+            refused(strategy, name, () -> map.get().entrySet().stream().parallel().toList());
+            refused(strategy, name, () -> map.get().values().spliterator().trySplit());
+        }
+    }
+
+    /** Whatever the number of elements. */
+    @Test
+    public void parallelStreamOfAList() {
+        String name = LIST + "stream().parallel(), or trySplit of a spliterator";
+        for (List<Integer> elements : List.of(List.<Integer>of(), List.of(1), List.of(1, 2, 3))) {
+            Supplier<List<Integer>> list = () -> new CopyOnWriteArrayList<>(elements);
+            for (String strategy : List.of("trust", "random")) {
+                refused(strategy, name, () -> list.get().stream().parallel().forEach(x -> {}));
+                refused(
+                        strategy,
+                        name,
+                        () ->
+                                list.get().stream()
+                                        .map(x -> x + 1)
+                                        .parallel()
+                                        .flatMap(x -> List.of(x, x).stream())
+                                        .sorted()
+                                        .forEach(x -> {}));
+                refused(strategy, name, () -> list.get().spliterator().trySplit());
+            }
+        }
+        refused(
+                "trust",
+                name,
+                () ->
+                        StreamSupport.stream(
+                                        new CopyOnWriteArrayList<>(List.of(1, 2)).spliterator(), true)
+                                .forEach(x -> {}));
     }
 
     @Test
