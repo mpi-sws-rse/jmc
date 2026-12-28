@@ -412,11 +412,28 @@ public final class JmcRefusal {
                 }
             };
 
+    /** What runs before the JVM-wide records are read, or {@code null}. */
+    private static volatile Runnable beforeRead;
+
+    /**
+     * Sets what runs each time before the JVM-wide records are read: a last look of the agent
+     * for a class that it has to record. It has to be quick when there is nothing new.
+     *
+     * @param look what runs
+     */
+    public static void beforeTheRecordIsRead(Runnable look) {
+        beforeRead = look;
+    }
+
     /**
      * The message for a class that could not be instrumented, else for a class outside the agent's
      * packages that uses a managed static field, or {@code null} if there is neither.
      */
     private static String notInstrumentedMessage() {
+        Runnable first = beforeRead;
+        if (first != null) {
+            first.run();
+        }
         String className = NOT_INSTRUMENTED.get();
         return className == null
                 ? OUTSIDE_USE.get()

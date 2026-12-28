@@ -3,14 +3,17 @@ package org.mpi_sws.jmc.agent.visitors;
 import java.io.InputStream;
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.WeakHashMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.mpi_sws.jmc.runtime.JmcRefusal;
@@ -137,7 +140,61 @@ public final class JmcOutsideUseScan {
     /** Whether a class inside the packages that was loaded without the agent is reported. */
     private static volatile boolean reportsInside;
 
+    /** The loaded classes that were compared with the classes shown to the agent. */
+    private static final Set<Class<?>> COMPARED =
+            Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
+
+    /** Whether the agent was shown a class since the loaded classes were compared last. */
+    private static volatile boolean loadedSinceCompared;
+
     private JmcOutsideUseScan() {}
+
+    /** Notes that a class is being loaded or has just been loaded. */
+    public static void noteLoad() {
+        loadedSinceCompared = true;
+    }
+
+    /**
+     * Takes the classes that were loaded before the agent started as compared.
+     *
+     * @param loaded these classes
+     */
+    public static void seenBefore(Class<?>[] loaded) {
+        COMPARED.addAll(List.of(loaded));
+    }
+
+    /**
+     * Compares the classes that the JVM has loaded with the classes that the agent was shown,
+     * if a class was loaded since the last comparison. A class inside the packages that was
+     * never shown has no instrumentation and is reported as not instrumented, if the packages
+     * were named; a class outside them that was never shown is scanned for a use that counts.
+     * The JVM loads a class without showing it while another class is transformed.
+     *
+     * @param loaded gives the classes that the JVM has loaded
+     */
+    public static void checkLoaded(Supplier<Class<?>[]> loaded) {
+        if (!loadedSinceCompared || scope == null) {
+            return;
+        }
+        loadedSinceCompared = false;
+        for (Class<?> c : loaded.get()) {
+            if (!COMPARED.add(c)) {
+                continue;
+            }
+            try {
+                ClassLoader loader = c.getClassLoader();
+                if (loader == null) {
+                    continue;
+                }
+                Map<String, Info> shown = SHOWN.get(new LoaderKey(loader));
+                if (shown == null || !shown.containsKey(c.getName().replace('.', '/'))) {
+                    checkOne(c, reportsInside && !isShownInside(c));
+                }
+            } catch (RuntimeException | LinkageError e) {
+                LOGGER.debug("Class {} could not be compared: {}", c.getName(), e.toString());
+            }
+        }
+    }
 
     /**
      * Tells the scan which classes are inside the packages, for {@link #check(Class)}.
