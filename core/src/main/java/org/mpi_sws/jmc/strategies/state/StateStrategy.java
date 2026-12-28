@@ -706,7 +706,7 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
      * @param iteration the number of the iteration; 0 starts the clock of the time limit
      * @param report the checker's report
      * @throws HaltCheckerException always {@link HaltCheckerException#ok()}, when the search is over, the
-     *     time limit has passed or the heap is nearly full. {@link #status()} says how the search ended,
+     *     time limit has passed or the heap is nearly full (a search only, not a replay). {@link #status()} says how the search ended,
      *     not which budget stopped it: it is {@code BOUNDED} after the time limit, a full heap and another
      *     budget alike ({@link #stoppedByHeap()} tells the heap apart), and {@code DRIFT} if the budget
      *     of eager steps ran out while the recorded path was repeated
@@ -724,8 +724,9 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
         }
         // So is the heap. The states and graphs that the search keeps are never given back, and a JVM whose
         // heap is full of them does not fail: it collects garbage without end. The search is ended while
-        // it still can be, as one that a budget stopped.
-        if (search.status() == Search.Status.RUNNING && iteration > 0 && heap.full()) {
+        // it still can be, as one that a budget stopped. A replay keeps one path only and is never ended
+        // so: it is the confirmation of an error, and may run in a JVM that an earlier search has filled.
+        if (replay == null && search.status() == Search.Status.RUNNING && iteration > 0 && heap.full()) {
             heapFull = true;
             search.stop();
         }
@@ -2433,8 +2434,8 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
     }
 
     /**
-     * Whether the search was stopped because the heap of the JVM was nearly full of what the search keeps.
-     * The status is then {@code BOUNDED}, unless an error or a drift came first.
+     * Whether the search was stopped because the heap of the JVM was nearly full. The status is then {@code
+     * BOUNDED}. Never true for a replay, nor for a search that an error or a drift ended.
      *
      * @return whether the heap ended the search
      */

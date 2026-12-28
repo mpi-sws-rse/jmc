@@ -1010,6 +1010,7 @@ class StateMemoryEventTest {
      * <ul>
      *   <li>No limit, or a limit of 2 iterations: complete, 5 states.
      *   <li>A limit of 1 iteration: the first path only, 3 states and 2 transitions, and states left to visit.
+     *   <li>A heap that is full before the second iteration: the first path only, and the line names the heap.
      *   <li>Paths of length 1: each iteration takes the first delivery and records the state after it, where the bound
      *       stops it: 3 states, 2 transitions, 2 iterations.
      *   <li>A replay of one path: 3 states, 2 transitions, 1 iteration.
@@ -1037,6 +1038,12 @@ class StateMemoryEventTest {
         logs("bounded", Level.WARN, "mp-state: search NOT complete, a bound of the search or its time limit was"
                         + " reached: 3 states, 2 transitions, 2 iterations", f,
                 () -> runState("log bounded", program, shallow));
+        StateStrategy filled = new StateStrategy(o);
+        filled.watchHeap(new HeapWatch(() -> 1000, 1000, () -> { }, 90));
+        logs("heap", Level.WARN, "mp-state: search NOT complete, the heap is nearly full (0 MB of 0 MB in use after a"
+                        + " collection); give the JVM more memory (-Xmx) or bound the search: 3 states, 2 transitions,"
+                        + " 1 iterations", f,
+                () -> runWith("log heap", filled, program, false));
         List<Decision> path = List.of(Decision.deliver(2, 4, 0), Decision.deliver(2, 3, 0));
         logs("replay", Level.INFO, "mp-state: replay of a path ended with status COMPLETE: 3 states, 2 transitions,"
                         + " 1 iterations", f,

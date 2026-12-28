@@ -196,9 +196,13 @@ states.
   - `mp-state: search NOT complete, a bound of the search or its time limit was reached`: a path was longer than
     100,000 decisions, or the processes ran 1,000,000 steps between two decisions or after the last one, while
     the execution was being finished;
-  - `mp-state: search NOT complete, the heap is nearly full`: the states the search remembers filled the heap
-    of the JVM (90 % of its greatest size still in use after a collection; `-Djmc.mpstate.maxHeapPercent=P`
-    sets another percentage, 0 none). Give the JVM more memory or check a smaller instance.
+  - `mp-state: search NOT complete, the heap is nearly full`: the heap of the JVM filled while the search ran,
+    as a rule with the states it remembers: at least 90 % of its greatest size was in use, and still at least
+    80 % after a collection. Give the JVM more memory or check a smaller instance.
+    `-Djmc.mpstate.maxHeapPercent=P` sets the first number (the second is 10 points lower), 0 turns the check
+    off. The heap is looked at between two executions only, so one execution that fills it alone is not
+    stopped; and in a JVM that does not collect on request (`-XX:+DisableExplicitGC`) the search is stopped
+    at the first number, garbage included.
 
   A program that is not deterministic (when an execution is repeated it sends, receives or chooses differently,
   or exceeds the 1,000,000 steps) does not pass: the test fails with a message that says the program is not

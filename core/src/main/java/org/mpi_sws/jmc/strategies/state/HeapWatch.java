@@ -8,19 +8,35 @@ import java.util.function.LongSupplier;
  * in use until the search ends; a search that fills the heap with them does not fail with an error for a
  * long time, it only gets slower and slower.
  *
- * <p>{@link #full()} is cheap while less than the limit is in use. Above the limit some of what is in use
- * may be garbage, so the watch asks for one collection and looks again: the heap counts as full if, after
- * the collection, the part in use is still above the limit less {@link #MARGIN} points. With that margin a
- * collection that frees enough is not asked for again before a tenth of the heap has been filled anew.
+ * <p>{@link #full()} is cheap while less than the limit is in use. From the limit on, some of what is in
+ * use may be garbage, so the watch asks for one collection and looks again: the heap counts as full if,
+ * after the collection, the part in use is still at least the limit less {@link #MARGIN} points. With that
+ * margin a collection that frees enough is not asked for again before a tenth of the heap has been filled
+ * anew.
  *
- * <p>A JVM that ignores requests for a collection ({@code -XX:+DisableExplicitGC}) makes the watch report a
- * full heap as soon as the limit is passed, garbage included.
+ * <p>Limits of the watch:
+ *
+ * <ul>
+ *   <li>It sees the whole heap, not what one search keeps: objects that something else in the JVM holds,
+ *       an earlier search for instance, count as well.
+ *   <li>It is asked when its owner asks it, between two executions of a search. An execution that fills
+ *       the heap by itself is not stopped.
+ *   <li>A heap of which much, but less than the limit less the margin, stays in use can make the watch ask
+ *       for a collection of the whole heap each time a tenth of it has been filled: the search goes on,
+ *       more slowly.
+ *   <li>A JVM that ignores requests for a collection ({@code -XX:+DisableExplicitGC}), or answers them
+ *       with a partial one, makes the watch report a full heap as soon as the limit is reached, garbage
+ *       included; {@link #found()} then names what was in use without a collection.
+ * </ul>
  */
 final class HeapWatch {
 
     /**
      * The system property that sets the limit, a percentage of the greatest heap size of the JVM, from 1
-     * to 100; 0 turns the watch off. Read when a strategy is created.
+     * to 100; 0 turns the watch off. Read when a strategy is created. At the ends of the range the watch
+     * is of little use: with 100 it answers only when the heap is full to the last byte, later than the
+     * JVM begins to collect without end; with a limit up to {@link #MARGIN} it answers as soon as the
+     * limit is reached, whatever a collection frees.
      */
     static final String PROPERTY = "jmc.mpstate.maxHeapPercent";
 
@@ -65,24 +81,47 @@ final class HeapWatch {
      */
     static HeapWatch ofJvm() {
         Runtime runtime = Runtime.getRuntime();
-        String given = System.getProperty(PROPERTY);
-        int percent = DEFAULT_PERCENT;
-        if (given != null) {
-            try {
-                percent = Integer.parseInt(given.trim());
-            } catch (NumberFormatException e) {
-                throw new IllegalArgumentException(PROPERTY + " must be from 0 to 100, not " + given, e);
-            }
-        }
         return new HeapWatch(() -> runtime.totalMemory() - runtime.freeMemory(), runtime.maxMemory(),
-                System::gc, percent);
+                System::gc, percent(System.getProperty(PROPERTY)));
+    }
+
+    /**
+     * The limit that a value of {@link #PROPERTY} stands for.
+     *
+     * @param given the value of the property, or {@code null} if it is not set
+     * @return the limit: {@link #DEFAULT_PERCENT} without a value
+     * @throws IllegalArgumentException if the value is not a whole number from 0 to 100
+     */
+    static int percent(String given) {
+        if (given == null) {
+            return DEFAULT_PERCENT;
+        }
+        int percent;
+        try {
+            percent = Integer.parseInt(given.trim());
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException(PROPERTY + " must be from 0 to 100, not " + given, e);
+        }
+        if (percent < 0 || percent > 100) {
+            throw new IllegalArgumentException(PROPERTY + " must be from 0 to 100, not " + given);
+        }
+        return percent;
+    }
+
+    /**
+     * A watch that never finds the heap full.
+     *
+     * @return the watch
+     */
+    static HeapWatch off() {
+        return new HeapWatch(() -> 0, 0, () -> { }, 0);
     }
 
     /**
      * Whether the heap is nearly full of objects in use. Asks for a collection only if the part in use is
-     * at or above the limit.
+     * at least the limit.
      *
-     * @return whether the part in use after a collection is above the limit less the margin
+     * @return whether the part in use after a collection is at least the limit less the margin
      */
     boolean full() {
         if (percent == 0 || max <= 0 || max == Long.MAX_VALUE || !above(used.getAsLong(), percent)) {
