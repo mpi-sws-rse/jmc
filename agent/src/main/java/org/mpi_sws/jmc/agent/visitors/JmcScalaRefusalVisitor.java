@@ -63,12 +63,14 @@ import java.util.stream.Stream;
  *   <li>the methods of {@code SyncVar}, {@code Channel} and {@code SyncChannel} that wait.
  * </ul>
  *
- * <p>{@code TrieMap} is refused only if the agent does not instrument it, since JMC then does not see
- * the operations on it: its constructors, the method with which every operation on its content first
- * reads the root, and, for an iterator made before the check, the methods that read from the map. The
- * text does not name the options: an instrumented {@code TrieMap} is refused too, as a user of
- * classes of {@code java.util.concurrent}. Not refused are the methods that do not read the content,
- * such as {@code isReadOnly}, and {@code knownSize} of a map that is not a read-only snapshot.
+ * <p>{@code TrieMap} is refused only if the agent does not instrument it or one of the classes of its
+ * nodes that hold the shared state, since JMC then does not see all operations on it: its
+ * constructors, the method with which every operation on its content first reads the root, and, for an
+ * iterator made before the check, the methods that read from the map. The text does not name the
+ * options: an instrumented {@code TrieMap} is refused too when it is made or changed, since it uses
+ * atomic field updaters; a lookup in one made before the check is seen by JMC. Not refused are the
+ * methods that do not read the content, such as {@code isReadOnly}, and {@code knownSize} of a map
+ * that is not a read-only snapshot.
  *
  * <p>Outside a check nothing is refused.
  *
@@ -123,6 +125,14 @@ public final class JmcScalaRefusalVisitor extends ClassVisitor {
     private static final String NEVER = "scala/concurrent/Future$never$";
 
     private static final String TRIE_MAP = "scala/collection/concurrent/TrieMap";
+
+    /** The map, and its nodes with a field that threads share. */
+    private static final List<String> TRIE_MAP_STATE =
+            List.of(
+                    TRIE_MAP,
+                    "scala/collection/concurrent/INodeBase",
+                    "scala/collection/concurrent/INode",
+                    "scala/collection/concurrent/MainNode");
 
     private static final String TAKE = "java/util/concurrent/LinkedBlockingQueue.take";
 
@@ -292,7 +302,9 @@ public final class JmcScalaRefusalVisitor extends ClassVisitor {
         }
         if (type.startsWith(TRIE_MAP)) {
             // The options are not named: an instrumented map is refused too.
-            return instrumented.test(shown(TRIE_MAP)) ? Map.of() : outside;
+            boolean isSeen =
+                    TRIE_MAP_STATE.stream().allMatch(name -> instrumented.test(shown(name)));
+            return isSeen ? Map.of() : outside;
         }
         String missing = notInstrumented(type, instrumented);
         if (missing == null) {
