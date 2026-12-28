@@ -50,7 +50,7 @@ public class AgentArgs {
     private boolean debug = false;
     /** Directory in which instrumented {@code .class} files are saved when {@link #debug} is on. */
     private String debugSavePath = "build/generated/instrumented";
-    /** Package prefixes to instrument; empty means everything but {@code scala.} by default. */
+    /** Package prefixes to instrument; those of the program have to be named. */
     private List<String> instrumentingPackages = new ArrayList<>();
     /** Package prefixes to exclude from instrumentation; a class matching any prefix is skipped. */
     private List<String> excludedPackages = new ArrayList<>();
@@ -71,12 +71,11 @@ public class AgentArgs {
      * {@code true} a correct program with a {@code List} in an {@code object} can fail, and the
      * strategy {@code trust} can hang. With {@code false}, a class in the package {@code scala} is
      * instrumented only if {@link #instrumentingPackages} has a prefix of its name that is longer
-     * than {@code scala.},
-     * such as {@code scala.concurrent.mytest} for a program with that package. The prefixes {@code
-     * scala} and {@code scala.} do not turn the library on, and are an error if the option is absent.
-     * So is {@code scala.*}, since prefixes have no wildcards and it covers nothing. With {@code
-     * false} given, {@code scala} still covers other packages, such as {@code scalax} and
-     * {@code scalatest}.
+     * than {@code scala.}, such as {@code scala.concurrent.mytest} for a program with that package.
+     * The prefixes {@code scala} and {@code scala.} do not turn the library on, and are an error if
+     * the option is absent. So is {@code scala.*}, since prefixes have no wildcards and it covers
+     * nothing. With {@code false} given, {@code scala} still covers other packages, such as {@code
+     * scalax} and {@code scalatest}.
      */
     private boolean scalaLibrary = false;
 

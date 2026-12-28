@@ -220,8 +220,8 @@ open class JmcExtension {
      * does not see what the program does inside the library, for example in a mutable collection.
      *
      * To see most races in the mutable collections only, name `scala.collection.mutable.` in
-     * `instrumentingPackage` next to the packages of the program, also if there were none before: the
-     * program is left out if it is not named. Use `random` or `pct` then, not `trust`.
+     * `instrumentingPackage` next to the packages of the program, which is left out if it is not
+     * named. Use `random` or `pct` then, not `trust`.
      *
      * If the library is off, a program whose own package is in `scala` has to name it in
      * `instrumentingPackage`, for example `scala.concurrent.mytest`; `scala` and `scala.` alone do not

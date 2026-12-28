@@ -563,7 +563,7 @@ jmc {
 }
 ```
 
-Name your packages also if you gave none before: once a prefix is given, only the named packages are instrumented. With `scala.collection.mutable.` alone your program is left out, and a check of it can pass although it has a bug.
+Only the named packages are instrumented. With `scala.collection.mutable.` alone your program is left out, and a check of it can pass although it has a bug.
 
 JMC then sees most races inside these collections. It does not see
 
@@ -574,7 +574,7 @@ Use `random` or `pct` with it: by default, under `trust` a correct program with,
 
 If your own package is in `scala`, for example `scala.concurrent.mytest`, and the library is off, `instrumentingPackage` has to name that package. A prefix that is longer than `scala.` is then instrumented, also if it covers classes of the library. The prefixes `scala` and `scala.` alone do not turn the library on: if `scalaLibrary` is not set, the agent stops at the start with an error. The same holds for `scala.*`: prefixes have no wildcards, so it covers no class. If you set `scalaLibrary = false`, all three are accepted, but no class in the package `scala` is instrumented because of them; `scala` still covers other packages, such as `scalax` and `scalatest`.
 
-If you give no packages at all, everything but the package `scala` is instrumented. A prefix shorter than `scala`, such as `sc`, does not cover the package `scala` either. A program whose own package is in `scala` is left out in both cases, and a check of it can pass although it has a bug. Only the line in the agent's log says so.
+The packages of your program always have to be named in `instrumentingPackage`. A prefix shorter than `scala`, such as `sc`, does not cover the package `scala`. A program whose own package is in `scala` is then left out, and a check of it can pass although it has a bug. Only the line in the agent's log says so.
 
 With every setting a check ends with "not supported" if the program uses
 
