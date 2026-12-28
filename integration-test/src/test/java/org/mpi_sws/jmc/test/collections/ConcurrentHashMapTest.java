@@ -6,6 +6,7 @@ import org.mpi_sws.jmc.annotations.JmcExpectAssertionFailure;
 import org.mpi_sws.jmc.annotations.JmcExpectExecutions;
 import org.mpi_sws.jmc.annotations.strategies.JmcTrustStrategy;
 
+import java.util.BitSet;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Enumeration;
@@ -634,7 +635,8 @@ public class ConcurrentHashMapTest {
 
     /**
      * A call for the same key waits for the function: 2 orders, and it never returns the old value
-     * while the function runs, as it can in the JDK.
+     * while the function runs, as it can in the JDK. The flags are in a class of the JDK, whose accesses
+     * are no events: else the function could also start between the return of the call and the read.
      */
     @JmcCheck
     @JmcCheckConfiguration(numIterations = 1000)
@@ -642,23 +644,23 @@ public class ConcurrentHashMapTest {
     @JmcExpectExecutions(2)
     public void sameKeyWhileAFunctionRuns() throws InterruptedException {
         ConcurrentHashMap<Integer, String> map = new ConcurrentHashMap<>(Map.of(1, "a"));
-        boolean[] runs = new boolean[1];
-        boolean[] during = new boolean[1];
+        BitSet runs = new BitSet();
+        BitSet during = new BitSet();
         run(
                 () ->
                         map.compute(
                                 1,
                                 (k, v) -> {
-                                    runs[0] = true;
+                                    runs.set(0);
                                     Thread.yield();
-                                    runs[0] = false;
+                                    runs.clear(0);
                                     return "b";
                                 }),
                 () -> {
                     map.putIfAbsent(1, "c");
-                    during[0] = runs[0];
+                    during.set(0, runs.get(0));
                 });
-        Check.that(map.get(1).equals("b") && !during[0]);
+        Check.that(map.get(1).equals("b") && !during.get(0));
     }
 
     /** 2 orders. The exception reaches the caller, the entry stays, and the lock is free again. */
