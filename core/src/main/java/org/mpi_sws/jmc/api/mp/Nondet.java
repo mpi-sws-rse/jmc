@@ -2,7 +2,6 @@ package org.mpi_sws.jmc.api.mp;
 
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
-import org.mpi_sws.jmc.runtime.JmcUnsupportedEventException;
 import org.mpi_sws.jmc.runtime.scheduling.PrimitiveValue;
 
 import java.util.List;

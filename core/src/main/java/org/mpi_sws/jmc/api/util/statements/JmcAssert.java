@@ -3,6 +3,7 @@ package org.mpi_sws.jmc.api.util.statements;
 import org.mpi_sws.jmc.api.mp.MpThread;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
+import org.mpi_sws.jmc.runtime.scheduling.PrimitiveValue;
 import org.mpi_sws.jmc.strategies.mp.AssertionSummariser;
 import org.mpi_sws.jmc.api.symbolic.bool.JmcBooleanFormula;
 
@@ -68,14 +69,7 @@ public class JmcAssert {
      * @param formula the symbolic boolean formula that must hold
      */
     public static void check(JmcBooleanFormula formula) {
-        JmcRuntimeEvent event =
-                new JmcRuntimeEvent.Builder()
-                        .type(JmcRuntimeEvent.Type.SYMB_ASSERT_EVENT)
-                        .taskId(JmcRuntime.currentTask())
-                        .param("booleanFormula", formula)
-                        .build();
-        boolean result = JmcRuntime.updateEventAndYield(event);
-        check(result);
+        check(ask(formula));
     }
 
     /**
@@ -88,13 +82,22 @@ public class JmcAssert {
      * @param message the failure message
      */
     public static void check(JmcBooleanFormula formula, String message) {
+        check(ask(formula), message);
+    }
+
+    /** Asks the strategy whether the formula holds. Without an answer the check fails. */
+    private static boolean ask(JmcBooleanFormula formula) {
         JmcRuntimeEvent event =
                 new JmcRuntimeEvent.Builder()
                         .type(JmcRuntimeEvent.Type.SYMB_ASSERT_EVENT)
                         .taskId(JmcRuntime.currentTask())
                         .param("booleanFormula", formula)
                         .build();
-        boolean result = JmcRuntime.updateEventAndYield(event);
-        check(result, message);
+        Object answer = JmcRuntime.updateEventAndYield(event);
+        if (answer instanceof PrimitiveValue value) {
+            return value.asBoolean();
+        }
+        throw JmcRuntime.unanswered(
+                JmcRuntimeEvent.Type.SYMB_ASSERT_EVENT, "the strategy (it gave no answer: " + answer + ")");
     }
 }

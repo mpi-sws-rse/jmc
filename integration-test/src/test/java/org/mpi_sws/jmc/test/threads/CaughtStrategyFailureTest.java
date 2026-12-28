@@ -3,11 +3,13 @@ package org.mpi_sws.jmc.test.threads;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mpi_sws.jmc.annotations.JmcIgnoreInstrumentation;
+import org.mpi_sws.jmc.api.symbolic.bool.JmcBooleanFormula;
+import org.mpi_sws.jmc.api.util.statements.JmcAssert;
 import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
 import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
 import org.mpi_sws.jmc.checker.JmcModelChecker;
@@ -91,24 +93,48 @@ class CaughtStrategyFailureTest {
         assertTrue(e.getMessage().contains("the strategy is broken"), e.getMessage());
     }
 
-    /** Random does not answer a symbolic question: the program gets an exception where it asks for the answer. */
-    @Test
-    void aMissingAnswerFailsTheCheck() throws Exception {
+    /** Random and pct do not decide a formula: the program gets an exception where it asks for the answer. */
+    @ParameterizedTest
+    @CsvSource({"random,question", "random,assertion", "random,message", "pct,question", "pct,assertion", "pct,message"})
+    void aMissingAnswerFailsTheCheck(String strategy, String kind) throws Exception {
         JmcModelChecker checker =
                 new JmcModelChecker(
-                        new JmcCheckerConfiguration.Builder().strategyType("random").numIterations(3).build());
+                        new JmcCheckerConfiguration.Builder()
+                                .strategyType(strategy)
+                                .numIterations(3)
+                                .reportPath("build/test-results/caught-strategy-failure")
+                                .build());
         JmcCheckerException e =
                 assertThrows(
                         JmcCheckerException.class,
-                        () -> checker.check(new JmcFunctionalTestTarget("question", CaughtStrategyFailureTest::askAndCatch)));
+                        () -> checker.check(new JmcFunctionalTestTarget("question", () -> ask(kind))));
         assertTrue(e.getMessage().contains("not supported by the strategy"), e.getMessage());
     }
 
-    private static void askAndCatch() {
+    private static void ask(String kind) {
+        if (kind.equals("question")) {
+            try {
+                JmcRuntimeUtils.SymEvent(null);
+            } catch (RuntimeException caught) {
+                // goes on
+            }
+            return;
+        }
+        // Not caught: it ends the thread, and in Java an exception does no more than that.
+        Thread thread =
+                new Thread(
+                        () -> {
+                            if (kind.equals("message")) {
+                                JmcAssert.check((JmcBooleanFormula) null, "text");
+                            } else {
+                                JmcAssert.check((JmcBooleanFormula) null);
+                            }
+                        });
+        thread.start();
         try {
-            JmcRuntimeUtils.SymEvent(null);
-        } catch (RuntimeException caught) {
-            // goes on
+            thread.join();
+        } catch (InterruptedException e) {
+            throw new IllegalStateException(e);
         }
     }
 }
