@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
@@ -498,6 +499,7 @@ public class ReplacementRefusalTest {
      * The refused call ends a thread that holds a lock, and another thread waits for that lock without end.
      * The check still ends, and names the call.
      */
+    @Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
     @ParameterizedTest
     @ValueSource(strings = {"random", "pct", "trust", "must", "mp-random"})
     public void refusedWithTheLockHeld(String strategy) {
@@ -521,20 +523,17 @@ public class ReplacementRefusalTest {
     private static void keepsTheLock() {
         ReentrantLock lock = new ReentrantLock();
         Condition condition = lock.newCondition();
-        Thread waits =
-                new Thread(
-                        () -> {
-                            lock.lock();
-                            try {
-                                condition.awaitNanos(1);
-                            } catch (InterruptedException e) {
-                                throw new IllegalStateException(e);
-                            }
-                            lock.unlock(); // not in a finally block, so the refusal leaves the lock taken
-                        });
-        waits.start();
-        lock.lock();
-        lock.unlock();
+        inThread(
+                () -> {
+                    lock.lock();
+                    try {
+                        condition.awaitNanos(1);
+                    } catch (InterruptedException e) {
+                        throw new IllegalStateException(e);
+                    }
+                    lock.unlock(); // not in a finally block, so the refusal leaves the lock taken
+                });
+        // The first thread has ended with the lock, so this one waits in every execution.
         inThread(
                 () -> {
                     lock.lock();
