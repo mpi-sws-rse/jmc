@@ -78,14 +78,22 @@ class ScalaSymbolTest {
         return w.toByteArray();
     }
 
-    /** In {@code TwoThreads} trust would have one execution, which shows nothing. */
+    /**
+     * In {@code TwoThreads} trust would have one execution, which shows nothing. {@code
+     * BeforeTwoThreads} needs {@code SymbolLiteral} to be left as it is: its bootstrap method stores
+     * into an array. If that were an event for trust, only the first execution would have it, and
+     * the check would end with "no result" at the second one.
+     */
     static Stream<Arguments> programs() {
         return Stream.of(
                         "TwoThreads random",
                         "TwoThreads pct",
                         "AfterTwoThreads random",
                         "AfterTwoThreads pct",
-                        "AfterTwoThreads trust")
+                        "AfterTwoThreads trust",
+                        "BeforeTwoThreads random",
+                        "BeforeTwoThreads pct",
+                        "BeforeTwoThreads trust")
                 .map(row -> row.split(" "))
                 .flatMap(
                         row ->

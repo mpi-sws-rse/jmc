@@ -65,4 +65,15 @@ public final class Programs {
             check(Literal.symbol(), byName());
         }
     }
+
+    /** One thread uses the literal first; all executions of trust repeat this part. */
+    public static final class BeforeTwoThreads implements Runnable {
+        @Override
+        public void run() {
+            Symbol literal = Literal.symbol();
+            Shared shared = new Shared();
+            together(shared::add, shared::add);
+            check(literal, byName());
+        }
+    }
 }

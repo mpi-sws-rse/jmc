@@ -661,7 +661,8 @@ class JmcOutsideUseScanTest {
                     "scala.concurrent.BlockContext$DefaultBlockContext$",
                     "scala.Symbol",
                     "scala.Symbol$",
-                    "scala.UniquenessCache");
+                    "scala.UniquenessCache",
+                    "scala.runtime.SymbolLiteral");
 
     /** The scope of the agent for a program in {@code com.example}. */
     static Predicate<String> scope(boolean scalaLibrary, String... excluded) {
@@ -707,7 +708,7 @@ class JmcOutsideUseScanTest {
                     "scala.Symbol$X",
                     "scala.UniquenessCacheX",
                     "scala.UniquenessCache$X",
-                    "scala.runtime.SymbolLiteral",
+                    "scala.runtime.SymbolLiteralX",
                     "com.other.scala.Symbol"
                 }) {
             assertFalse(JmcOutsideUseScan.isLeftOut(new Files(), name), name);

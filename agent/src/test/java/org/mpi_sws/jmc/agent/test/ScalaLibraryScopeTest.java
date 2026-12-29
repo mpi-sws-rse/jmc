@@ -24,7 +24,8 @@ class ScalaLibraryScopeTest {
 
     /**
      * The classes that are never instrumented: those with which the global pool works outside a check,
-     * the default context, which one of them reads, and a symbol with its cache.
+     * the default context, which one of them reads, and a symbol with its cache
+     * and the class that links a literal.
      */
     private static final List<String> AS_THEY_ARE =
             List.of(
@@ -36,7 +37,8 @@ class ScalaLibraryScopeTest {
                     "scala/concurrent/BlockContext$DefaultBlockContext$",
                     "scala/Symbol",
                     "scala/Symbol$",
-                    ScalaClassFiles.UNIQUENESS_CACHE);
+                    ScalaClassFiles.UNIQUENESS_CACHE,
+                    "scala/runtime/SymbolLiteral");
 
     /** The output for a class that has nothing to refuse. */
     private static byte[] transformed(String options, String name, byte[] file) throws Exception {
@@ -86,7 +88,7 @@ class ScalaLibraryScopeTest {
                 "instrumentingPackages=com.example,scalaLibrary=true | scala/Symbol$X",
                 "instrumentingPackages=com.example,scalaLibrary=true | scala/UniquenessCacheX",
                 "instrumentingPackages=com.example,scalaLibrary=true | scala/UniquenessCache$X",
-                "instrumentingPackages=com.example,scalaLibrary=true | scala/runtime/SymbolLiteral",
+                "instrumentingPackages=com.example,scalaLibrary=true | scala/runtime/SymbolLiteralX",
                 "instrumentingPackages=scala.Symbol | scala/SymbolX",
                 "instrumentingPackages=com.example | com/example/scala/Symbol",
             })
@@ -121,6 +123,7 @@ class ScalaLibraryScopeTest {
                 "instrumentingPackages=com.example,scalaLibrary=true,jmcManagedStatics=on",
                 "instrumentingPackages=com.example,scalaLibrary=true,excludedPackages=scala.concurrent.,jmcManagedStatics=on",
                 "instrumentingPackages=scala.Symbol",
+                "instrumentingPackages=scala.runtime.",
                 "instrumentingPackages=com.example;scala.Symbol;scala.UniquenessCache,scalaLibrary=true",
                 "instrumentingPackages=com.example;scala.Symbol;scala.UniquenessCache,jmcManagedStatics=on"
             })
