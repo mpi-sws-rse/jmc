@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.Duration;
+import java.util.concurrent.locks.ReentrantLock;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -58,6 +59,11 @@ public class RandomValueTest {
                             }
                         });
         thread.start();
+        try {
+            thread.join();
+        } catch (InterruptedException e) {
+            throw new IllegalStateException(e);
+        }
         if (number[0] == 1) {
             throw new AssertionError("one");
         }
@@ -93,23 +99,20 @@ public class RandomValueTest {
         assertInstanceOf(JmcUnsupportedEventException.class, e.getCause());
     }
 
-    /** The thread waits for ever and is released when the execution has ended: nobody sees the number. */
+    /** The thread waits for ever for a lock and is released when the execution has ended: nobody sees the number. */
     @ParameterizedTest
     @ValueSource(strings = {"random", "pct", "trust"})
     void afterTheEndOfTheExecutionNothingIsRefused(String strategy) throws Exception {
         check(
                 strategy,
                 () -> {
-                    Object monitor = new Object();
+                    ReentrantLock lock = new ReentrantLock();
+                    lock.lock();
                     Thread thread =
                             new Thread(
                                     () -> {
                                         try {
-                                            synchronized (monitor) {
-                                                monitor.wait();
-                                            }
-                                        } catch (InterruptedException e) {
-                                            throw new IllegalStateException(e);
+                                            lock.lock();
                                         } finally {
                                             new JmcRandom().nextInt(2);
                                         }
