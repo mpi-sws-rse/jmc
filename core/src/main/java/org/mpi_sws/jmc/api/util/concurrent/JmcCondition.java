@@ -38,8 +38,8 @@ import java.util.concurrent.locks.Condition;
  * a wait to end without a signal; the JDK's class does not do this, and neither does this one.
  *
  * <p>A signal that comes before the wait is lost, and the thread can wait without end. The strategy
- * jmt reports this as a deadlock. Under random and pct such a check does not end, as for {@link
- * Object#wait()}.
+ * jmt reports this as a deadlock. Under random, pct and fair-pct the execution ends, is counted as
+ * blocked, and the check goes on.
  *
  * <p>A thread that holds the lock more than once gives it up as often, and takes it as often after
  * the wait.
