@@ -57,6 +57,9 @@ class OutsideUseAgentTest {
     /** A class inside the packages. */
     static final String NAMES = INSIDE + "Names";
 
+    /** An interface inside the packages that is not public. */
+    static final String PACKAGE_ONLY = INSIDE + "PackageOnly";
+
     private static final String OUTSIDE = "org.mpi_sws.jmcoutside.";
 
     private static final String ON = ",jmcManagedStatics=on";
@@ -511,6 +514,17 @@ class OutsideUseAgentTest {
         Run during = run("loader-makes-proxy", ON);
         during.loadedDuringTheTransformation(during.result.get("PROXY"));
         during.passed("FIRST");
+    }
+
+    /** The class of a proxy for an interface that is not public is in the interface's package. */
+    @Test
+    void aProxyInsideThatALoaderMakesDuringATransformationRefusesNothing() throws Exception {
+        Run run = run("loader-makes-inside-proxy", ON);
+        String proxy = run.result.get("PROXY");
+        assertNotNull(proxy, run.result.describe());
+        assertTrue(proxy.startsWith(INSIDE), proxy);
+        run.loadedDuringTheTransformation(proxy);
+        run.passed("FIRST");
     }
 
     /** The class of a lambda is hidden; it is never shown, and a use in it is not looked for. */

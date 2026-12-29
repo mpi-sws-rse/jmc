@@ -277,6 +277,9 @@ public final class JmcOutsideUseRecordScenarios {
             case "compare-fails-at-class":
                 compareFailsAtClass();
                 break;
+            case "compare-waited-for":
+                compareWaitedFor();
+                break;
             case "compare-concurrent":
                 compareConcurrent();
                 break;
@@ -712,6 +715,42 @@ public final class JmcOutsideUseRecordScenarios {
         record("FAILED");
         compare(unseen);
         record("AGAIN");
+    }
+
+    /**
+     * A reader of a child loader names a field through {@code NameHeir}, a class of the class
+     * path that inherits it. The child does not ask its parent for class files, so the lookup
+     * stops at that class. The fact {@code ASKED_FIRST} is whether the lookup has asked the
+     * child, and {@code ASKED} how often the comparison has.
+     */
+    private static void compareWaitedFor() throws Exception {
+        Predicate<String> inside = name -> name.startsWith("org.mpi_sws.jmcagentfixtures.");
+        JmcOutsideUseScan.start(inside, true);
+        ClassLoader application = ClassLoader.getSystemClassLoader();
+        compare(Class.forName("org.mpi_sws.jmcoutside.CounterCaller", false, application));
+        record("NOT_WAITED_FOR");
+
+        int[] asked = new int[1];
+        Program child =
+                new Program(application) {
+                    @Override
+                    public InputStream getResourceAsStream(String name) {
+                        asked[0]++;
+                        return super.getResourceAsStream(name);
+                    }
+                };
+        String heir = "org/mpi_sws/jmcoutside/NameHeir";
+        byte[] reader =
+                new Source(CLASS, READER, OBJECT)
+                        .reads(heir, "NAME", "Ljava/lang/String;")
+                        .bytes();
+        JmcOutsideUseScan.check(reader, child, READER.replace('/', '.'), inside);
+        record("READER");
+        int before = asked[0];
+        System.out.println("ASKED_FIRST=" + (before > 0));
+        compare(Class.forName(heir.replace('/', '.'), false, application));
+        record("HEIR");
+        System.out.println("ASKED=" + (asked[0] - before));
     }
 
     private static void await(CountDownLatch latch) {

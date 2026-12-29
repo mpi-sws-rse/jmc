@@ -364,6 +364,22 @@ class JmcOutsideUseRecordTest {
     }
 
     /**
+     * A class of the class path is scanned in the comparison, but not if a lookup for a class of
+     * another loader has stopped at it: the scan would finish that lookup and ask that loader,
+     * which is code of the program, for the class file of the superclass.
+     */
+    @Test
+    void aClassThatAReaderOfAnotherLoaderWaitsForIsReportedWithoutAScan() throws Exception {
+        run(
+                "compare-waited-for",
+                "NOT_WAITED_FOR", null,
+                "READER", null,
+                "ASKED_FIRST", "true",
+                "HEIR", loadedUnseen("org.mpi_sws.jmcoutside.NameHeir"),
+                "ASKED", "0");
+    }
+
+    /**
      * A second thread reads the records while the first one lists the loaded classes. The second
      * reading has to know the class as well.
      */

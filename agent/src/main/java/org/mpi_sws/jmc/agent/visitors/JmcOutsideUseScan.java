@@ -237,7 +237,9 @@ public final class JmcOutsideUseScan {
         List<Waiting> waiting = WAITING.get(type);
         if (waiting != null) {
             for (Waiting lookup : waiting) {
-                if (lookup.loader().get() != loader) {
+                // A lookup whose loader is gone, or cannot see the class, is not finished.
+                ClassLoader reading = lookup.loader().get();
+                if (reading != null && reading != loader && isSelfOrParent(loader, reading)) {
                     return true;
                 }
             }

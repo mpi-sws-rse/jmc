@@ -139,6 +139,12 @@ public final class OutsideUseScenarios {
                     duringATransformation(
                             () -> fact("PROXY", proxy(parent()).getClass().getName()), false);
                     break;
+                case "loader-makes-inside-proxy":
+                    // Loaded here, so that only the class of the proxy is not shown.
+                    Class<?> face = Class.forName(OutsideUseAgentTest.PACKAGE_ONLY);
+                    duringATransformation(
+                            () -> fact("PROXY", proxyOf(face).getClass().getName()), false);
+                    break;
                 case "loader-reflects":
                     duringATransformation(() -> reflectOften(), false);
                     break;
@@ -569,6 +575,12 @@ public final class OutsideUseScenarios {
                         loader, new Class<?>[] {Runnable.class}, (self, method, args) -> null);
         ((Runnable) proxy).run();
         return proxy;
+    }
+
+    /** Makes a proxy for an interface with the loader of the interface. */
+    private static Object proxyOf(Class<?> face) {
+        return Proxy.newProxyInstance(
+                face.getClassLoader(), new Class<?>[] {face}, (self, method, args) -> null);
     }
 
     /** Calls a method by reflection so often that a JDK before 18 generates a class for it. */
