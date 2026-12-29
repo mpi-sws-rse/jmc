@@ -27,6 +27,7 @@ import java.util.concurrent.ConcurrentSkipListSet;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
+import java.util.function.Predicate;
 
 /**
  * The Runtime environment complete with a scheduler and configuration options used by the model
@@ -455,12 +456,18 @@ public class JmcRuntime {
      * main, or a direct call of a run method, did not catch, an operation that the strategy refused, or
      * an error of the strategy while it handled an event of the task, main included.
      *
-     * @param taskId the task whose body threw or whose event failed
+     * @param taskId the task whose body threw or whose event failed; {@code null} for a call of JMC while no
+     *     task had the turn
      * @param error what was thrown; for a refused operation the {@link
      *     JmcUnsupportedEventException} itself, not the halt that carried it
      * @param text the text of {@code error} ({@link #textOf})
      */
-    public record TaskFailure(Long taskId, Throwable error, String text) {}
+    public record TaskFailure(Long taskId, Throwable error, String text) {
+        /** What failed, as the start of a sentence. */
+        public String who() {
+            return taskId == null ? "A call of JMC where no task runs, such as in the guard of a receive," : "Task " + taskId;
+        }
+    }
 
     /** Stands in {@link #TASK_FAILURES} for an iteration whose record was read without one. */
     private static final TaskFailure NO_FAILURE = new TaskFailure(0L, null, "");
@@ -495,13 +502,15 @@ public class JmcRuntime {
 
     /**
      * Whether the calling thread was told to stop ({@link #noteStop()}) in the task that it runs, and
-     * not in an earlier one.
+     * not in an earlier one. The guard of a receive is none of that task's code: the thread of any task can
+     * evaluate it.
      *
      * @return whether the current task is halted
      */
     public static boolean isTaskHalted() {
         Long stopped = TOLD_TO_STOP.get();
         return stopped != null
+                && IN_GUARD.get() == null
                 && stopped == Generation.ofCallingThread()
                 && NEXT_TASK_BEGUN.get() == null;
     }
@@ -764,7 +773,8 @@ public class JmcRuntime {
         try {
             long generation = Generation.ofCallingThread();
             Long stopped = TOLD_TO_STOP.get();
-            boolean stoppedBefore = stopped != null && stopped == generation;
+            // A guard is none of the stopped task's code.
+            boolean stoppedBefore = stopped != null && stopped == generation && IN_GUARD.get() == null;
             // The program's own claim after a failed assumption says nothing, and the worker of a pool has no next
             // task then. A refusal and a failure of the strategy count: the other tasks go on without what the
             // task would have done.
@@ -944,7 +954,7 @@ public class JmcRuntime {
         if (isOutside()) {
             return null;
         }
-        Long currentTask = scheduler.currentTask();
+        Long currentTask = IN_GUARD.get() == null ? scheduler.currentTask() : currentTask();
         try {
             LOGGER.debug("Yielding task {}", currentTask);
             scheduler.yield();
@@ -1149,6 +1159,9 @@ public class JmcRuntime {
         if (isOutside() || JmcRefusal.refuseDividedWork(true)) {
             return;
         }
+        if (IN_GUARD.get() != null) {
+            currentTask();
+        }
         boolean passed;
         Generation.beginDelivery();
         try {
@@ -1161,9 +1174,39 @@ public class JmcRuntime {
         }
     }
 
+    /** What a call of JMC in the guard of a receive throws. */
+    public static final String CALL_IN_GUARD =
+            "No current task. A receive guard performed an instrumented access or called JMC; a guard may read"
+                    + " only its argument and captured locals or final fields";
+
+    /** Set while the calling thread evaluates the guard of a receive. */
+    private static final ThreadLocal<Boolean> IN_GUARD = new ThreadLocal<>();
+
+    /**
+     * The guard of a receive, as the strategies get it. A strategy evaluates a guard when it needs its value, on
+     * the turn of the receiver or of another task or on no turn: no call of JMC in it has a current task.
+     *
+     * @param guard the guard of the program
+     * @return a guard with the same values, in which {@link #currentTask()} throws
+     */
+    public static <T> Predicate<T> asGuard(Predicate<T> guard) {
+        return m -> {
+            Boolean outer = IN_GUARD.get();
+            IN_GUARD.set(Boolean.TRUE);
+            try {
+                return guard.test(m);
+            } finally {
+                if (outer == null) {
+                    IN_GUARD.remove();
+                }
+            }
+        };
+    }
+
     /**
      * Returns the current task id: that of the task whose turn it is. A thread that runs no task is
-     * refused, because it would be taken for that task.
+     * refused, because it would be taken for that task. A call while no task has the turn, as in the guard of
+     * a receive, fails the check, also if the program catches the exception.
      *
      * @return the current task id
      */
@@ -1172,10 +1215,16 @@ public class JmcRuntime {
         if (isOutside()) {
             return NO_TASK;
         }
-        Long currentTask = scheduler.currentTask();
+        Long currentTask = IN_GUARD.get() == null ? scheduler.currentTask() : null;
         if (currentTask == null) {
-            LOGGER.error("No current task.");
-            throw HaltExecutionException.error("No current task.");
+            String text = IN_GUARD.get() == null ? "No current task." : CALL_IN_GUARD;
+            LOGGER.error(text);
+            HaltExecutionException e = HaltExecutionException.error(text);
+            if (JmcRefusal.inACheck()) {
+                // The program can catch it, in the guard of a receive for example, and go on without the result.
+                taskFailed(null, e);
+            }
+            throw e;
         }
         return currentTask;
     }
