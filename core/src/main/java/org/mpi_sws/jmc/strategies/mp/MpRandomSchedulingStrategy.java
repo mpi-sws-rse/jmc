@@ -233,6 +233,7 @@ public class MpRandomSchedulingStrategy extends RandomSchedulingStrategy
         super.initIteration(iteration, report);
         this.report = report;
         iterationBlocked = false;
+        endedAtDeadlock = false;
         if (iteration == 0) {
             blockedIterations = 0;
         }
@@ -732,8 +733,8 @@ public class MpRandomSchedulingStrategy extends RandomSchedulingStrategy
      * A deadlock of locks, notifications and joins, with no task parked on a receive: the iteration is counted
      * as blocked in this strategy's own count, once, like one that a blocked receive ended. It is not an error:
      * the check goes on with the next iteration, as under the strategy for threads that this one extends. A fault
-     * that is latched, and a process that was created and never started, are still reported when the iteration
-     * is reset.
+     * that is latched is still reported when the iteration is reset. An execution in which a process was created
+     * and never started does not come here: that process is not parked, so the scheduler does not ask.
      */
     @Override
     protected int countDeadlock() {

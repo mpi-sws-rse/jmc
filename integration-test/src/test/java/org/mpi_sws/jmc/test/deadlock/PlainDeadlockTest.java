@@ -1,15 +1,21 @@
 package org.mpi_sws.jmc.test.deadlock;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mpi_sws.jmc.api.mp.Channel;
+import org.mpi_sws.jmc.api.mp.MpProcess;
 import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
 import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
 import org.mpi_sws.jmc.checker.JmcModelChecker;
 import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
+import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
+import org.mpi_sws.jmc.mp.events.CommunicationModel;
 
 import java.util.concurrent.locks.ReentrantLock;
 
@@ -98,5 +104,37 @@ public class PlainDeadlockTest {
         assertEquals(200, report.getTotalIterations(), "executions");
         int blocked = report.getBlockedIterations();
         assertTrue(blocked > 0 && blocked < 200, "blocked executions: " + blocked);
+    }
+
+    /**
+     * A process waits for a message that nobody sends, and the threads deadlock: {@code mp-random} first ends the
+     * waiting process as blocked and then meets the deadlock. The execution is counted as blocked once.
+     */
+    @Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    @Test
+    @SuppressWarnings("checkstyle:MethodName")
+    public void blockedReceiveAndDeadlock_countOnce() throws Exception {
+        JmcModelCheckerReport report = check("mp-random", "receive-and-held-lock", EXECUTIONS,
+                () -> MpProcess.runMain(() -> {
+                    MpProcess.spawn(() -> Channel.recv(CommunicationModel.P2P));
+                    heldLock();
+                }));
+        assertEquals(EXECUTIONS, report.getTotalIterations(), "executions");
+        assertEquals(EXECUTIONS, report.getBlockedIterations(), "blocked executions");
+    }
+
+    /** A process fails and the threads deadlock: the failure is the result of the check, not a blocked execution. */
+    @Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    @Test
+    @SuppressWarnings("checkstyle:MethodName")
+    public void processFailureAndDeadlock_theFailureIsReported() {
+        JmcCheckerException e = assertThrows(JmcCheckerException.class,
+                () -> check("mp-random", "failure-and-held-lock", EXECUTIONS, () -> MpProcess.runMain(() -> {
+                    MpProcess.spawn(() -> {
+                        throw new AssertionError("bug of the process");
+                    });
+                    heldLock();
+                })));
+        assertTrue(String.valueOf(e.getMessage()).contains("bug of the process"), e.getMessage());
     }
 }
