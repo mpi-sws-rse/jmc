@@ -112,6 +112,30 @@ class StartedThreadsTest {
     }
 
     @Test
+    void aThreadThatWasTooLateIsAwaitedForAShortTime() {
+        long next = Long.getLong(StartedThreads.NEXT_WAIT_PROPERTY, StartedThreads.DEFAULT_NEXT_WAIT_MILLIS);
+        held();
+        try {
+            StartedThreads.setNextWaitMillis(1);
+            String why = StartedThreads.awaitEndBeforeNext();
+            assertTrue(why != null && why.contains("time limit of 1 ms"), why);
+            StartedThreads.setNextWaitMillis(next);
+            why = StartedThreads.awaitEndBeforeNext();
+            assertTrue(why != null && why.endsWith("an earlier check has waited for it"), why);
+            Thread releases =
+                    new Thread(
+                            () -> {
+                                LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(100));
+                                release.countDown();
+                            });
+            releases.start();
+            assertNull(StartedThreads.awaitEndBeforeNext());
+        } finally {
+            StartedThreads.setNextWaitMillis(next);
+        }
+    }
+
+    @Test
     void aThreadThatStillGoesOnIsNamed() throws Exception {
         AtomicBoolean end = new AtomicBoolean();
         Thread t =

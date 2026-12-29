@@ -57,6 +57,9 @@ final class StartedThreads {
     private static volatile long nextWaitMillis =
             Math.max(0, Long.getLong(NEXT_WAIT_PROPERTY, DEFAULT_NEXT_WAIT_MILLIS));
 
+    /** How long a check waits for a thread for which an earlier one was refused after a time limit. */
+    private static final long AGAIN_MILLIS = 1_000;
+
     /** How often a thread may go on after it was told to end. */
     static final int MAX_EXITS = 10_000;
 
@@ -124,7 +127,7 @@ final class StartedThreads {
      *   <li>waits without a time limit for a lock that is never given back: its owner is the calling thread, a
      *       thread that has ended, or one that waits for such a lock itself, in a circle for example;
      *   <li>still runs after {@link #nextWaitMillis}, or after the limit of {@link MpThread} for a process if that
-     *       is longer. Only this one depends on time, and the text says so. A later check does not wait for it again;
+     *       is longer. Only this one depends on time, and the text says so. A later check waits for it only for {@link #AGAIN_MILLIS};
      *       for a process {@link MpThread} waits then.
      * </ul>
      *
@@ -136,17 +139,16 @@ final class StartedThreads {
         dropEnded();
         List<Thread> left;
         List<Thread> processes;
+        List<Thread> tooLate;
         synchronized (THREADS) {
             if (THREADS.isEmpty() && EARLIER.isEmpty()) {
                 return null;
-            }
-            if (!TOO_LATE.isEmpty()) {
-                return text(TOO_LATE.iterator().next(), "still runs; an earlier check has waited for it");
             }
             left = new ArrayList<>(EARLIER);
             left.addAll(THREADS);
             left.removeIf(t -> t == Thread.currentThread());
             processes = new ArrayList<>(PROCESSES);
+            tooLate = new ArrayList<>(TOO_LATE);
         }
         long begin = System.nanoTime();
         long pause = TimeUnit.MICROSECONDS.toNanos(20);
@@ -185,6 +187,10 @@ final class StartedThreads {
                     stuckBefore = stuck;
                 }
                 for (Thread t : left) {
+                    if (waited >= TimeUnit.MILLISECONDS.toNanos(Math.min(nextWaitMillis, AGAIN_MILLIS))
+                            && tooLate.stream().anyMatch(l -> l == t)) {
+                        return text(t, "still runs; an earlier check has waited for it");
+                    }
                     boolean process = processes.stream().anyMatch(p -> p == t);
                     long limit = process ? Math.max(nextWaitMillis, MpThread.staleWaitMillis()) : nextWaitMillis;
                     if (waited >= TimeUnit.MILLISECONDS.toNanos(limit)) {
