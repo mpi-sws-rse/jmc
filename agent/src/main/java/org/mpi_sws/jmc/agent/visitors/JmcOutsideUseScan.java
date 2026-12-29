@@ -50,7 +50,7 @@ import org.objectweb.asm.Opcodes;
  * the agent was not shown: the agent loads these libraries itself, before it starts and during
  * a transformation. Any other class outside the packages that the JVM loads while another class
  * is transformed, and whose class file is not seen, is reported when the records are next read
- * as a class whose class file could not be read. A class inside the packages
+ * as loaded without being shown to the agent. A class inside the packages
  * that the JVM loads while another class is transformed, without showing it to the agent, is
  * reported as not instrumented when the records are next read, if the packages were named; if
  * they were not, nothing reports it. A class that was shown, whose definition failed, and that
@@ -170,9 +170,9 @@ public final class JmcOutsideUseScan {
      * Compares the classes that the JVM has loaded with the classes that the agent was shown,
      * if a class was loaded since the last comparison. A class inside the packages that was
      * never shown has no instrumentation and is reported as not instrumented, if the packages
-     * were named; a class outside them whose class file was never seen is reported as a class
-     * whose class file could not be read. The JVM loads a class without showing it while
-     * another class is transformed.
+     * were named; a class outside them whose class file was never seen is reported as loaded
+     * without being shown to the agent. The JVM loads a class without showing it while another
+     * class is transformed.
      *
      * @param loaded gives the classes that the JVM has loaded
      */
@@ -181,7 +181,16 @@ public final class JmcOutsideUseScan {
             return;
         }
         loadedSinceCompared = false;
-        for (Class<?> c : loaded.get()) {
+        Class<?>[] classes;
+        try {
+            classes = loaded.get();
+        } catch (RuntimeException | LinkageError e) {
+            // Not compared: the next reading of the records tries again.
+            loadedSinceCompared = true;
+            LOGGER.warn("The loaded classes could not be listed: {}", e.toString());
+            return;
+        }
+        for (Class<?> c : classes) {
             if (!COMPARED.add(c)) {
                 continue;
             }
@@ -198,7 +207,7 @@ public final class JmcOutsideUseScan {
                     // Its class file was never seen, so what it uses is not known. The agent
                     // loads classes of its own libraries during a transformation.
                     if (!isAgentLibrary(c.getName())) {
-                        JmcRefusal.outsideClassUsesStatic(c.getName(), null);
+                        JmcRefusal.outsideClassLoadedUnseen(c.getName());
                     }
                 } else if (reportsInside) {
                     JmcRefusal.classNotInstrumented(c.getName());

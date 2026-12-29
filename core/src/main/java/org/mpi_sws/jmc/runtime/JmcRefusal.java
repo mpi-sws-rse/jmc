@@ -126,6 +126,23 @@ public final class JmcRefusal {
     }
 
     /**
+     * Records that a class outside the agent's packages was loaded without being shown to the
+     * agent, while the agent manages static initialization: what it uses is not known. Called by
+     * the agent, on any thread, inside or outside a check; nothing is thrown.
+     *
+     * @param className the name of the class, with dots
+     */
+    public static void outsideClassLoadedUnseen(String className) {
+        OUTSIDE_USE.compareAndSet(
+                null,
+                "not supported: class "
+                        + className
+                        + ", which is outside the instrumented packages, was loaded without being"
+                        + " shown to the agent; it may use a static field that is initialized at"
+                        + " its first use in instrumented code only");
+    }
+
+    /**
      * Returns the first class of this JVM that the agent could not instrument.
      *
      * @return its name, or {@code null} if there is none
@@ -417,7 +434,9 @@ public final class JmcRefusal {
 
     /**
      * Sets what runs each time before the JVM-wide records are read: a last look of the agent
-     * for a class that it has to record. It has to be quick when there is nothing new.
+     * for a class that it has to record. It has to be quick when there is nothing new. The
+     * records are read at the end of every execution, also of one that has failed. What the
+     * look throws is dropped, and the records are read as they are.
      *
      * @param look what runs
      */
@@ -432,7 +451,11 @@ public final class JmcRefusal {
     private static String notInstrumentedMessage() {
         Runnable first = beforeRead;
         if (first != null) {
-            first.run();
+            try {
+                first.run();
+            } catch (RuntimeException | LinkageError e) {
+                // The look is code of the agent; a failure there must not replace the result.
+            }
         }
         String className = NOT_INSTRUMENTED.get();
         return className == null
