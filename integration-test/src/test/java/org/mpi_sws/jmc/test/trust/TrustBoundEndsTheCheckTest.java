@@ -45,8 +45,11 @@ class TrustBoundEndsTheCheckTest {
         return new JmcCheckerConfiguration.Builder()
                 .strategyType(strategy)
                 .schedulingPolicy(policy)
-                .solver("trust".equals(strategy) ? "z3" : "off")
                 .numIterations(bound);
+    }
+
+    private static JmcCheckerConfiguration.Builder trust(SchedulingPolicy policy, int bound, String program) {
+        return configuration("trust", policy, bound).solver(program.equals("symbolic") ? "z3" : "off");
     }
 
     /** With each bound up to the number of executions; only the last one leaves nothing. */
@@ -54,9 +57,12 @@ class TrustBoundEndsTheCheckTest {
     @EnumSource(SchedulingPolicy.class)
     void eachBound(SchedulingPolicy policy) throws Exception {
         for (String program : PROGRAMS) {
-            JmcModelCheckerReport complete = check(configuration("trust", policy, 1000), program);
+            JmcModelCheckerReport complete = check(trust(policy, 1000, program), program);
             int executions = complete.getTotalIterations();
             assertTrue(executions > 1 && executions < 20, program + " has " + executions);
+            if (program.equals("symbolic")) {
+                assertEquals(12, executions, "three executions, two results of each comparison");
+            }
             assertNull(complete.getIncomplete(), program);
             assertEquals(
                     program.equals("deadlock") || program.equals("assumption"),
@@ -64,7 +70,7 @@ class TrustBoundEndsTheCheckTest {
                     program);
             for (int bound = 1; bound <= executions; bound++) {
                 String row = program + ", bound " + bound + " of " + executions;
-                JmcModelCheckerReport report = check(configuration("trust", policy, bound), program);
+                JmcModelCheckerReport report = check(trust(policy, bound, program), program);
                 assertEquals(bound, report.getTotalIterations(), row);
                 assertNull(report.getErrorMessage(), row);
                 assertEquals(
