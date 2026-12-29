@@ -85,14 +85,14 @@ public class JmcThread extends Thread implements GenerationCarrier {
      * Constructs a new JmcThread object.
      */
     public JmcThread() {
-        this(JmcRuntime.addNewTask());
+        this(JmcRuntime.addNewThread());
     }
 
     /**
      * Constructs a new JmcThread object with the given Runnable.
      */
     public JmcThread(Runnable r) {
-        this(r, JmcRuntime.addNewTask());
+        this(r, JmcRuntime.addNewThread());
     }
 
     /**
@@ -598,6 +598,7 @@ public class JmcThread extends Thread implements GenerationCarrier {
         // The started task inherits the starter's causal past, which need not be the creator's.
         // Thread.start() orders this write before run() reads it.
         startedBy = taskId;
+        JmcRuntime.threadStarts(jmcThreadId);
         JmcRuntime.pause(taskId);
         super.start();
         JmcRuntime.wait(taskId);
@@ -616,6 +617,7 @@ public class JmcThread extends Thread implements GenerationCarrier {
         }
         inAPool = true;
         startedBy = JmcRuntime.currentTask();
+        JmcRuntime.threadStarts(jmcThreadId);
         return this;
     }
 

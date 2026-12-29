@@ -1299,8 +1299,30 @@ public class JmcRuntime {
      * @return the ID of the new task
      */
     public static Long addNewTask() {
+        return addNewTask(false);
+    }
+
+    /**
+     * Adds the task of a thread that the program makes, and may never start ({@link #threadStarts}).
+     *
+     * @return the ID of the new task
+     */
+    public static Long addNewThread() {
+        return addNewTask(true);
+    }
+
+    /**
+     * Notes that a thread of {@link #addNewThread} is started, or given to a pool.
+     *
+     * @param taskId the task of the thread
+     */
+    public static void threadStarts(Long taskId) {
+        taskManager.starts(taskId);
+    }
+
+    private static Long addNewTask(boolean ofAThread) {
         refuseOutside("a new thread or a task of a thread pool");
-        Long newTaskId = taskManager.addNextTask();
+        Long newTaskId = ofAThread ? taskManager.addThread() : taskManager.addNextTask();
         RegionProfiler.count(RegionProfiler.Counter.TASKS);
         RegionProfiler.firstStartClose();
         LOGGER.debug("Adding new task {}", newTaskId);
