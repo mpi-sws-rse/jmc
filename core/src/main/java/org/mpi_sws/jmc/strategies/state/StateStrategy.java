@@ -419,6 +419,13 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
     /** The time of the start of iteration 0; the time limit counts from it. */
     private long startMillis;
 
+    /** Whether a check has begun with this object. */
+    private boolean usedForACheck;
+
+    /** The failure of a second check that is given an object which a check has used. */
+    public static final String USED_BEFORE =
+            "mp-state: this strategy object was used for a check before; make a new one for each check";
+
     /** Tells when the heap is nearly full of what the search remembers; looked at between iterations. */
     private HeapWatch heap = HeapWatch.ofJvm();
 
@@ -718,6 +725,12 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
         super.initIteration(iteration, report);
         this.report = report;
         if (iteration == 0) {
+            if (usedForACheck) {
+                // The search of the first check is over, or holds that check's states: a second check would
+                // run no execution and pass, or search the wrong program.
+                throw HaltCheckerException.error(USED_BEFORE);
+            }
+            usedForACheck = true;
             startMillis = System.currentTimeMillis();
         }
         // The time limit is looked at only between iterations, so it never interrupts an iteration.
