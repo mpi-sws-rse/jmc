@@ -25,7 +25,7 @@ public class JmcMatcher {
             "scala.concurrent.impl.ExecutionContextImpl$DefaultThreadFactory";
 
     /**
-     * The classes of the Scala library that are never instrumented, for two reasons.
+     * The classes of the Scala library that are never instrumented, for three reasons.
      *
      * <p>The global pool has to work outside a check; in a check it is refused. The factory of the
      * pool, its threads and the handler of their exceptions, which {@code ExecutionContextImpl$}
@@ -50,11 +50,11 @@ public class JmcMatcher {
      * is one of the JDK that JMC does not control, so a check with such a class can hang. A check
      * does not see the order of the accesses to the cache.
      *
-     * <p>{@code SymbolLiteral} makes the call site of a literal. The JVM runs its code when the
-     * literal is first used, so not again in later executions. If it were instrumented, its store
-     * into an array would be an event for the strategy {@code trust} that only one execution has. A
-     * strategy could also stop the task at this event, and the JVM would keep that error for the
-     * call site.
+     * <p>{@code SymbolLiteral} makes the call site of a literal. The JVM runs its code when that
+     * place in the program is first reached, so not again in later executions; another place with
+     * the same literal has its own call site. If it were instrumented, its store into an array
+     * would be an event for the strategy {@code trust} that only one execution has. A strategy
+     * could also stop the task at this event, and the JVM would keep that error for the call site.
      *
      * <p>Read in Scala 2.13.16.
      */

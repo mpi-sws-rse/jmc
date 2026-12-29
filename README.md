@@ -602,9 +602,10 @@ With every setting a check ends with "not supported" if the program uses
 With `scalaLibrary = true` a check also ends with "not supported" if the program uses
 
 - `TrieMap`, which uses atomic field updaters. It cannot be used by leaving it out with `excludedPackages`: it is then refused by name;
-- the deserialization of a Scala function, because the library makes it with a method handle that JMC does not know.
+- the deserialization of a Scala function, because the library makes it with a method handle that JMC does not know;
+- under `trust`, `write` of a `scala.concurrent.Channel` while several threads wait in its `read`, because `trust` refuses `notify()` when several threads wait.
 
-With every setting, JMC leaves `Symbol` and its cache (`scala.UniquenessCache`) as they are, so that two symbols with the same name are the same object in every execution. A check does not see the order in which threads use this cache.
+With every setting, JMC leaves `Symbol`, its cache (`scala.UniquenessCache`) and the code for symbol literals as they are, so that two symbols with the same name are the same object in every execution. A check does not see the order in which threads use this cache.
 
 With `scalaLibrary = true`, JMC assumes that `format` and `formatLocal` of a string get their arguments in a sequence of the library. If you pass a sequence class of your own whose `map` returns the sequence itself and whose `toArray` returns an array that other threads have too, a check does not see a race on that array, and `trust` does not say that it is incomplete.
 
