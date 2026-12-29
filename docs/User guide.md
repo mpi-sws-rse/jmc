@@ -172,6 +172,8 @@ The agent rewrites the calls in the classes that it instruments. It does not see
   interface of the program gives the name without a note in the report, and a `ConcurrentHashMap` that a library has made
   and that the program holds as a `java.util.Map` runs the JDK's code.
 
+What a library does with threads of its own is described in the next section.
+
 ## Threads that JMC does not control
 
 JMC controls main, the threads that instrumented code makes with `new Thread` or with an instrumented subclass of it, and

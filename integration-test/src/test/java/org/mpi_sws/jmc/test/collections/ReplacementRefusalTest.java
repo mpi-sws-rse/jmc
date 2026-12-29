@@ -8,6 +8,7 @@ import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
 import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
 import org.mpi_sws.jmc.checker.JmcModelChecker;
 import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
+import org.mpi_sws.jmc.uninstrumented.ParallelStreams;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -308,6 +309,29 @@ public class ReplacementRefusalTest {
                         ConcurrentHashMap<Integer, Integer> map = new ConcurrentHashMap<>();
                         map.computeIfAbsent(1, k -> map.putIfAbsent(2, 2));
                     });
+        }
+    }
+
+    /** Such a call is not seen; the collection refuses when the stream splits it, on the calling thread. */
+    @Test
+    public void parallelStreamOfALibrary() {
+        String view = "parallel stream, or trySplit, of a view";
+        for (String strategy : List.of("trust", "random")) {
+            Supplier<ConcurrentHashMap<Integer, Integer>> map =
+                    () -> new ConcurrentHashMap<>(Map.of(1, 1, 2, 2));
+            String ofMap = "java.util.concurrent.ConcurrentHashMap: " + view;
+            refused(strategy, ofMap, () -> ParallelStreams.forEach(map.get().keySet()));
+            refused(strategy, ofMap, () -> ParallelStreams.sorted(map.get().values()));
+            Supplier<ConcurrentSkipListMap<Integer, Integer>> sorted =
+                    () -> new ConcurrentSkipListMap<>(Map.of(1, 1, 2, 2));
+            refused(strategy, MAP + view, () -> ParallelStreams.forEach(sorted.get().keySet()));
+            refused(strategy, MAP + view, () -> ParallelStreams.sorted(sorted.get().values()));
+            for (List<Integer> elements : List.of(List.<Integer>of(), List.of(1), List.of(1, 2, 3))) {
+                Supplier<List<Integer>> list = () -> new CopyOnWriteArrayList<>(elements);
+                String ofList = LIST + "stream().parallel(), or trySplit of a spliterator";
+                refused(strategy, ofList, () -> ParallelStreams.forEach(list.get()));
+                refused(strategy, ofList, () -> ParallelStreams.sorted(list.get()));
+            }
         }
     }
 
