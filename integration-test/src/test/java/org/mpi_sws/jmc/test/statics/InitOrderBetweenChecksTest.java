@@ -37,7 +37,9 @@ import org.mpi_sws.jmc.runtime.JmcClassMetadata;
  * <p>An initialiser can use a class whose own initialiser is still running. JMC cannot repeat what
  * the JVM does then: from the first execution that runs the initialisers again on, a check that
  * uses such classes ends as not supported. What a program finds in that execution is no answer of
- * the check. The programs of these tests are in {@link InitOrderPrograms}.
+ * the check. The programs of these tests are in {@link InitOrderPrograms}. Those with an
+ * initialiser that throws, or that reads a field of an interface, refuse every later check of the
+ * JVM; their tests are in {@link FailedInitialiserTest} and {@link InterfaceReadByInitialiserTest}.
  *
  * <p>The execution in which the JVM initialises a class runs the initialiser at the first use,
  * later ones at their start. The strategy {@code trust} can compare the two and end the check
@@ -630,18 +632,6 @@ public class InitOrderBetweenChecksTest {
     }
 
     /**
-     * The nested initialiser of a cycle throws, and with it the outer one; the program catches the
-     * error. Classes that are initialised after that are not taken for a part of the cycle.
-     */
-    @ParameterizedTest
-    @ValueSource(strings = {"random", "pct", "trust"})
-    void acyclicPairAfterThrowingCycle(String strategy) throws JmcCheckerException {
-        InitOrderPrograms programs = InitOrderPrograms.of(strategy);
-        assertEquals(List.of("unusable"), observe(strategy, 1, programs::throwingPair), strategy);
-        assertTwoRacyChecksInitial(strategy, "11 10", programs::pairAfterThrowing);
-    }
-
-    /**
      * The nested initialiser assigns 20 to the field of the outer class, which was 10. Run again,
      * the outer initialiser comes last and gives 10.
      */
@@ -857,36 +847,6 @@ public class InitOrderBetweenChecksTest {
     }
 
     /**
-     * The initialiser of an interface runs inside the one of a class and calls a method that
-     * assigns 20 to the field of the class, which was 10. Only the class assigns its field
-     * again: 10.
-     */
-    @Disabled(
-            "The initialiser of an interface is not run again, so what it assigns to a class is "
-                    + "missing: Java gives 20, the check reports 10.")
-    @ParameterizedTest
-    @ValueSource(strings = {"random", "pct", "trust"})
-    void interfaceInsideAssignsOuter(String strategy) {
-        InitOrderPrograms programs = InitOrderPrograms.of(strategy);
-        assertInitialOrRefused(strategy, "20", programs::nestedInterface);
-    }
-
-    /**
-     * The initialiser of an interface creates an object of a class, whose initialiser finds the
-     * second field of the interface unassigned. Run again, it finds the object of the JVM there.
-     */
-    @Disabled(
-            "The fields of an interface are not assigned again and keep their objects, so a nested "
-                    + "initialiser finds them assigned: Java gives true false, the "
-                    + "check reports true true.")
-    @ParameterizedTest
-    @ValueSource(strings = {"random", "pct", "trust"})
-    void nestedReadsOuterInterface(String strategy) {
-        InitOrderPrograms programs = InitOrderPrograms.of(strategy);
-        assertInitialOrRefused(strategy, "true false", programs::outerInterface);
-    }
-
-    /**
      * Both initialisers add to one list, each through another static field of a third class. Run
      * again, the nested one adds first.
      */
@@ -924,12 +884,11 @@ public class InitOrderBetweenChecksTest {
     }
 
     /**
-     * An initialiser that throws, in a program that catches the error. The execution in which it
-     * throws runs to its end, and so do the later ones and the next check. The class stays
-     * unusable, as in the JVM; the other class starts initial. The first check has one iteration,
-     * so that later executions cannot make up for the one in which the initialiser throws.
-     * An initialiser that throws leaves its start event without an end event, and the tasks other
-     * than main are then never scheduled.
+     * An initialiser that throws, in a program that catches the error and then starts a thread. The
+     * execution in which it throws runs to its end, and finds the other class initial. The check
+     * has one iteration: every later execution in the JVM is refused, for which {@link
+     * FailedInitialiserTest} has the tests. An initialiser that throws leaves its start event
+     * without an end event, and the tasks other than main are then never scheduled.
      */
     @Disabled(
             "An initialiser that throws leaves its start event without an end event, so the "
@@ -938,9 +897,7 @@ public class InitOrderBetweenChecksTest {
     @ValueSource(strings = {"random", "pct", "trust"})
     void failedInitialiserLeavesOthersInitial(String strategy) throws JmcCheckerException {
         Supplier<String> program = () -> InitOrderStatePrograms.FailingInitialiser.run(strategy);
-        String initial = "unusable 3";
         assertAllInitial(
-                initial, observe(strategy, 1, program), strategy + ", initialiser throws");
-        assertTwoRacyChecksInitial(strategy, initial, program);
+                "unusable 3", observe(strategy, 1, program), strategy + ", initialiser throws");
     }
 }

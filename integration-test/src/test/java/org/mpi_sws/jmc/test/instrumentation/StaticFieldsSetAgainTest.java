@@ -2,6 +2,7 @@ package org.mpi_sws.jmc.test.instrumentation;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -11,6 +12,7 @@ import org.mpi_sws.jmc.annotations.JmcIgnoreInstrumentation;
 import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
 import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
 import org.mpi_sws.jmc.checker.JmcModelChecker;
+import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 import org.mpi_sws.jmc.runtime.JmcRuntimeUtils;
 
 /**
@@ -92,12 +94,23 @@ public class StaticFieldsSetAgainTest {
         answers(false, OUTER + "Constants");
     }
 
-    /** An interface with an initializer is registered; its constant stays the same object. */
+    /**
+     * An interface with an initializer is registered, but its array stays the same object: the
+     * first use in a check ends the check as not supported.
+     */
     @Test
     void interfaceWithInitializer() throws Exception {
         String name = OUTER + "WithConstant";
         assertFalse(JmcRuntimeUtils.isRegisteredWithStaticInitializer(name));
-        assertEquals(List.of(1, 2, 3), values(StaticFieldsProgram::ofAnInterface));
+        JmcCheckerException refusal =
+                assertThrows(
+                        JmcCheckerException.class,
+                        () -> values(StaticFieldsProgram::ofAnInterface));
+        assertEquals(
+                "not supported: class "
+                        + name
+                        + " is an interface with a field that is not a constant",
+                refusal.getMessage());
         answers(true, name);
     }
 

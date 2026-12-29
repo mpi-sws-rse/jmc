@@ -223,6 +223,42 @@ class OutsideUseAgentTest {
         run.passed("FIRST");
     }
 
+    /** The JVM sets the field of an interface once, so the list keeps its element. */
+    @Test
+    void aFieldOfAnInterfaceIsRefused() throws Exception {
+        Run run = run("tag", ON);
+        run.loaded(OUTSIDE + "TagReader", true);
+        run.refused("FIRST", "TagReader", "Tags.USED", 1);
+    }
+
+    /** The outside class names the class that inherits the field; the message the interface. */
+    @Test
+    void aFieldOfAnInterfaceThroughAClassIsRefused() throws Exception {
+        Run run = run("tag-through-class", ON);
+        run.loaded(OUTSIDE + "TaggedReader", true);
+        run.refused("FIRST", "TaggedReader", "Tags.USED", 1);
+    }
+
+    /**
+     * Pins a limit: without the option a use in an outside class is not seen. The first execution
+     * finds one element and passes, the second one finds two and fails, which Java never does.
+     */
+    @Test
+    void aFieldOfAnInterfaceIsNotSeenWithoutTheOption() throws Exception {
+        Run run = run("tag", OFF);
+        run.fact("FIRST", "Assertion error in iteration 1: not one tag");
+        run.fact("FIRST_STARTED", 2);
+    }
+
+    /** The compiler copies the constant; the other interface is one that the agent leaves out. */
+    @Test
+    void aConstantAndAnIgnoredInterfaceAreSupported() throws Exception {
+        Run run = run("tag-limit", ON);
+        run.loaded(OUTSIDE + "TagLimitReader", true);
+        run.loaded(OUTSIDE + "IgnoredTagReader", true);
+        run.passed("FIRST");
+    }
+
     /** The second program does not use the outside class; the record does not say who does. */
     @Test
     void aLaterCheckOfTheSameJvmIsRefusedToo() throws Exception {

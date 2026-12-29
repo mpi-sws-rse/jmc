@@ -11,12 +11,17 @@ import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
 
 /**
  * While a class is initialised JMC runs no other thread; Java does. In a class of its own: once an
- * initialiser has failed, the class cannot be used again in the same JVM.
+ * initialiser has failed, no later check in the same JVM is supported, unless the agent manages
+ * static initialisation.
  */
 @Timeout(300)
 public class WaitInStaticInitialiserTest {
 
-    /** The checks after it do not run the initialiser of the class, which is unusable. */
+    /**
+     * The refusal ends the initialiser by a throwable of JMC. The JVM does not run it again and
+     * what it has done cannot be repeated, so the later checks are refused too, whatever they use.
+     * With managed static initialisation every execution starts anew, and they pass.
+     */
     @Test
     void aStaticInitialiserThatWaitsIsNoDeadlock() throws Exception {
         DeadlockEndsExecutionTest.refused(
@@ -27,16 +32,31 @@ public class WaitInStaticInitialiserTest {
                         throw new AssertionError("goes on");
                     }
                 });
+        boolean managed = "on".equals(System.getProperty("jmc.managedStatics"));
         for (int iterations : new int[] {1, 3}) {
-            JmcCheckerConfiguration configuration =
-                    new JmcCheckerConfiguration.Builder()
-                            .strategyType("random")
-                            .numIterations(iterations)
-                            .build();
-            JmcModelCheckerReport later =
-                    new JmcModelChecker(configuration)
-                            .check(new JmcFunctionalTestTarget("later", () -> {}));
-            assertEquals(iterations, later.getTotalIterations());
+            if (managed) {
+                assertPasses(iterations);
+                continue;
+            }
+            DeadlockEndsExecutionTest.refused(
+                    "random",
+                    "the static initializer of class "
+                            + "org.mpi_sws.jmc.test.deadlock.WaitsWhileInitialised"
+                            + " has ended with an exception; JMC cannot repeat what it did"
+                            + " before, so no further execution in this JVM is checked",
+                    () -> {});
         }
+    }
+
+    private static void assertPasses(int iterations) throws Exception {
+        JmcCheckerConfiguration configuration =
+                new JmcCheckerConfiguration.Builder()
+                        .strategyType("random")
+                        .numIterations(iterations)
+                        .build();
+        JmcModelCheckerReport later =
+                new JmcModelChecker(configuration)
+                        .check(new JmcFunctionalTestTarget("later", () -> {}));
+        assertEquals(iterations, later.getTotalIterations());
     }
 }

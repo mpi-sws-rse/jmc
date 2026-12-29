@@ -79,6 +79,15 @@ public final class OutsideUseScenarios {
                 case "color":
                     check("FIRST", Programs::colorIsRed);
                     break;
+                case "tag":
+                    check("FIRST", Programs::oneTag);
+                    break;
+                case "tag-through-class":
+                    check("FIRST", Programs::oneTagThroughTheClass);
+                    break;
+                case "tag-limit":
+                    check("FIRST", Programs::limitOfTags);
+                    break;
                 case "excluded":
                     check("FIRST", Programs::nameIsSetForTheOtherReader);
                     break;

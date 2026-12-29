@@ -1,6 +1,7 @@
 package org.mpi_sws.jmc.test.mp;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -75,9 +76,14 @@ public class MpInheritedStaticFieldTest {
         mustRefuses(() -> Base.x = 1, () -> Derived.x++);
     }
 
+    /** The first use of the field is refused, before the ownership of it is looked at. */
     @Test
     void fieldOfAnInterface() {
-        mustRefuses(() -> Tokens.TOKEN.hashCode(), () -> Holder.TOKEN.hashCode());
+        JmcCheckerException e = assertThrows(JmcCheckerException.class,
+                () -> must(() -> Tokens.TOKEN.hashCode(), () -> Holder.TOKEN.hashCode()));
+        assertEquals("not supported: class "
+                + "org.mpi_sws.jmc.test.mp.MpInheritedStaticFieldTest$Tokens"
+                + " is an interface with a field that is not a constant", e.getMessage());
     }
 
     @Test
