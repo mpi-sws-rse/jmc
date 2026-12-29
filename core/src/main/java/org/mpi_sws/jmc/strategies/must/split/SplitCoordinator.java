@@ -56,7 +56,8 @@ import java.util.regex.Pattern;
  * <p><b>Failures.</b> A fail marker of any kind ({@code worker-<id>.fail.json}, {@code
  * fail-<j>.<a>.json}) aborts the run, never retried, except an item's retryable marker of attempt 0 (the worker
  * ran out of memory), which is set aside and handled as the process death that follows it. An aborting item
- * marker's reason names the item, attempt and worker and how many items were committed. A worker process that
+ * marker's reason names the item, attempt and worker and how many items were committed; the results that are
+ * published when the marker is seen are committed first. A worker process that
  * exits with an outstanding assignment and neither its result nor a fail marker is a process death: the item is
  * retried exactly once (attempt 1, on a live worker or a restarted one; attempt 0 is first marked consumed, so no worker
  * executes it again); a second death of the same item aborts. A
@@ -1381,13 +1382,38 @@ public final class SplitCoordinator {
             Map<String, String> retried = new TreeMap<>();
             Set<String> tableNames = root.view.names().keySet();
             boolean export = root.summaryLines != null;
+            // When a fail marker is seen, the results that are published by then are committed first: whether the
+            // marker or a result is looked at first must not decide what the aborted run reports. A result that a
+            // worker publishes during this pass may be committed too.
+            java.util.function.Supplier<String> commitBeforeAbort = () -> {
+                StringBuilder refused = new StringBuilder();
+                for (Slot s : slots) {
+                    if (s.lost || s.process == null) {
+                        continue;
+                    }
+                    String bad;
+                    try {
+                        bad = commitIfPublished(dir, runId, root.fingerprint, s, tableNames, export, committed,
+                                summaries, lastCommitOut, checks, unions, tau, depth, queue, created,
+                                config.reversedAssignment());
+                    } catch (RuntimeException e) {
+                        bad = "item " + SplitWorker.join(s.address) + ": " + e;
+                    }
+                    if (bad != null) {
+                        refused.append("; not committed: ").append(bad);
+                    }
+                }
+                return refused.toString();
+            };
             while (committed.size() < created[0]) {
                 // A fail marker first: a failure published before the deadline was seen is reported as that
                 // failure (no export), not as a timeout (a partial export).
                 String marker = abortingFailMarker(dir, slots, retried);
                 if (marker != null) {
+                    String refused = commitBeforeAbort.get();
                     outcome[0] = failMarkerOutcome(dir, marker);
-                    return abort(slots, failMarkerReason(dir, marker, retried, committed.size(), created[0]));
+                    return abort(slots, failMarkerReason(dir, marker, retried, committed.size(), created[0])
+                            + refused);
                 }
                 if (System.currentTimeMillis() > deadline) {
                     timedOut[0] = true;
@@ -1407,9 +1433,10 @@ public final class SplitCoordinator {
                     if (!config.liveness().test(s.process)) {
                         marker = abortingFailMarker(dir, slots, retried);
                         if (marker != null) {
+                            String refused = commitBeforeAbort.get();
                             outcome[0] = failMarkerOutcome(dir, marker);
                             return abort(slots, failMarkerReason(dir, marker, retried, committed.size(),
-                                    created[0]));
+                                    created[0]) + refused);
                         }
                         // The result may have been renamed into place between the check above and the exit:
                         // look again now that the process is known to be dead.

@@ -2,6 +2,7 @@ package org.mpi_sws.jmc.agent.visitors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
 import org.mpi_sws.jmc.agent.AgentArgs;
@@ -18,6 +19,7 @@ import java.io.InputStream;
 import java.lang.instrument.Instrumentation;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.locks.ReentrantLock;
@@ -179,6 +181,60 @@ class ClassHierarchyTest {
                 new ClassHierarchy(
                         new ClassReader(files.get("only/A.class")), loader, n -> true, n -> null);
         assertEquals("only/Base", h.commonSuperClass("only/A", "only/B"));
+    }
+
+    /** These questions are asked for every call in a method. */
+    @Test
+    void readsAClassFileOnce() {
+        Map<String, Integer> reads = new HashMap<>();
+        ClassLoader loader =
+                new ClassLoader(null) {
+                    @Override
+                    public InputStream getResourceAsStream(String name) {
+                        reads.merge(name, 1, Integer::sum);
+                        return name.equals("only/Base.class")
+                                ? new ByteArrayInputStream(emptyClass("only/Base", "java/lang/Object"))
+                                : null;
+                    }
+                };
+        ClassHierarchy h =
+                new ClassHierarchy(
+                        new ClassReader(emptyClass("only/A", "only/Base")), loader, n -> true, n -> null);
+        for (int i = 0; i < 3; i++) {
+            assertTrue(h.isRewritten("only/Base", "m", "()V"));
+            assertTrue(h.isRewritten("only/Missing", "m", "()V"));
+            h.commonSuperClass("only/Base", "only/Missing");
+        }
+        assertEquals(1, reads.get("only/Base.class"));
+        assertEquals(1, reads.get("only/Missing.class"));
+    }
+
+    /** What the transformations share: the methods of a file of the system class loader, not that one is missing. */
+    @Test
+    void sharesTheMethodsOfFoundFilesOnly() throws Exception {
+        var field = ClassHierarchy.class.getDeclaredField("METHODS_OF_THE_SYSTEM");
+        field.setAccessible(true);
+        Map<?, ?> shared = (Map<?, ?>) field.get(null);
+        for (ClassLoader loader : new ClassLoader[] {null, ClassLoader.getSystemClassLoader()}) {
+            for (int i = 0; i < 2; i++) {
+                ClassHierarchy h =
+                        new ClassHierarchy(
+                                new ClassReader(emptyClass("only/A", "java/util/BitSet")),
+                                loader, n -> false, n -> null);
+                assertEquals("java/util/BitSet", h.declaring("only/A", "cardinality", "()I"));
+                assertNull(h.declaring("only/Missing", "m", "()V"));
+            }
+        }
+        assertTrue(shared.containsKey("java/util/BitSet"));
+        assertTrue(!shared.containsKey("only/Missing"));
+        assertTrue(!shared.containsKey("only/A"), "the class being transformed");
+
+        ClassLoader own = new ClassLoader(ClassLoader.getSystemClassLoader()) {};
+        ClassHierarchy h =
+                new ClassHierarchy(
+                        new ClassReader(emptyClass("only/A", "java/util/zip/CRC32C")), own, n -> false, n -> null);
+        assertEquals("java/util/zip/CRC32C", h.declaring("only/A", "reset", "()V"));
+        assertTrue(!shared.containsKey("java/util/zip/CRC32C"), "a loader of the program");
     }
 
     /** Out of scope and without a readable file: the class is loaded, as nothing instruments it. */
