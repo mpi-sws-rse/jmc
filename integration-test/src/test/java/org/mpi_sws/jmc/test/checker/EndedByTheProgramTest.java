@@ -100,7 +100,7 @@ public class EndedByTheProgramTest {
     @CsvSource({"must, false", "must, true", "mp-random, false", "mp-random, true"})
     void aFailureOfAProcessIsReported(String strategy, boolean await) throws Exception {
         int reported = 0;
-        for (long seed = 1; seed <= 10; seed++) {
+        for (long seed = 1; seed <= 200; seed++) {
             boolean[] failed = new boolean[1];
             String message = null;
             try {
