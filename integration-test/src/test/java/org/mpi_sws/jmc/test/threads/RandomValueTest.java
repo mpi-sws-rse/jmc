@@ -3,8 +3,11 @@ package org.mpi_sws.jmc.test.threads;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.time.Duration;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mpi_sws.jmc.api.util.JmcRandom;
@@ -42,19 +45,111 @@ public class RandomValueTest {
         assertFalse(e.getMessage().contains("failed"), e.getMessage());
     }
 
-    /** The task has been stopped by then: what it asks is no part of an execution. */
+    /** A thread that an assumption has halted writes the number, and main reads it. */
+    private static void writeOfAHaltedThread() {
+        int[] number = new int[1];
+        Thread thread =
+                new Thread(
+                        () -> {
+                            try {
+                                JmcAssume.assume(false);
+                            } finally {
+                                number[0] = new JmcRandom().nextInt(2);
+                            }
+                        });
+        thread.start();
+        if (number[0] == 1) {
+            throw new AssertionError("one");
+        }
+    }
+
     @ParameterizedTest
-    @ValueSource(strings = {"random", "pct", "trust", "must"})
-    void aStoppedTaskThatAsksIsNotRefused(String strategy) throws Exception {
+    @ValueSource(strings = {"random", "pct"})
+    void theNumberOfAHaltedThreadIsTheStrategys(String strategy) {
+        JmcCheckerException e = failure(strategy, RandomValueTest::writeOfAHaltedThread);
+        assertTrue(String.valueOf(e.getCause()).contains("one"), String.valueOf(e.getCause()));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"trust", "must"})
+    void theNumberOfAHaltedThreadIsRefused(String strategy) {
+        JmcCheckerException e =
+                failure(
+                        strategy,
+                        () -> {
+                            try {
+                                JmcAssume.assume(false);
+                            } finally {
+                                new JmcRandom().nextInt(2);
+                            }
+                        });
+        assertInstanceOf(JmcUnsupportedEventException.class, e.getCause());
+        assertTrue(e.getMessage().contains("RANDOM_VALUE"), e.getMessage());
+    }
+
+    @Test
+    void theWriteOfAHaltedThreadIsRefused() {
+        JmcCheckerException e = failure("trust", RandomValueTest::writeOfAHaltedThread);
+        assertInstanceOf(JmcUnsupportedEventException.class, e.getCause());
+    }
+
+    /** The thread waits for ever and is released when the execution has ended: nobody sees the number. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "trust"})
+    void afterTheEndOfTheExecutionNothingIsRefused(String strategy) throws Exception {
         check(
                 strategy,
                 () -> {
-                    try {
-                        JmcAssume.assume(false);
-                    } finally {
-                        new JmcRandom().nextInt(2);
-                    }
+                    Object monitor = new Object();
+                    Thread thread =
+                            new Thread(
+                                    () -> {
+                                        try {
+                                            synchronized (monitor) {
+                                                monitor.wait();
+                                            }
+                                        } catch (InterruptedException e) {
+                                            throw new IllegalStateException(e);
+                                        } finally {
+                                            new JmcRandom().nextInt(2);
+                                        }
+                                    });
+                    thread.start();
                 });
+    }
+
+    /** A halted task that catches its halt and asks again and again still ends for the number of events. */
+    @Test
+    void aLoopOfAHaltedTaskEnds() {
+        JmcCheckerConfiguration.Builder config =
+                new JmcCheckerConfiguration.Builder()
+                        .strategyType("random")
+                        .numIterations(1)
+                        .maxEvents(200)
+                        .reportPath("build/test-results/random-value");
+        JmcCheckerException e =
+                assertTimeoutPreemptively(
+                        Duration.ofSeconds(60),
+                        () ->
+                                assertThrows(
+                                        JmcCheckerException.class,
+                                        () ->
+                                                new JmcModelChecker(config.build())
+                                                        .check(
+                                                                new JmcFunctionalTestTarget(
+                                                                        "loop",
+                                                                        RandomValueTest::askForEver))));
+        assertTrue(e.getMessage().contains("The check is incomplete"), e.getMessage());
+    }
+
+    private static void askForEver() {
+        while (true) {
+            try {
+                new JmcRandom().nextInt(2);
+            } catch (RuntimeException e) {
+                // Goes on, as a program can.
+            }
+        }
     }
 
     private static void failForOne() {

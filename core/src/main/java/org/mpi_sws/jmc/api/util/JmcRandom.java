@@ -35,11 +35,6 @@ public class JmcRandom extends java.util.Random {
      */
     @Override
     public int next(int bits) {
-        if (JmcRuntime.isToldToStop()) {
-            // The value is no part of an execution. An event would take a step that an execution which is
-            // run again does not expect.
-            return super.next(bits);
-        }
         PrimitiveValue val =
                 JmcRuntime.<PrimitiveValue>updateEventAndYield(
                         new JmcRuntimeEvent.Builder()
@@ -48,11 +43,12 @@ public class JmcRandom extends java.util.Random {
                                 .param("bits", bits)
                                 .build());
         if (val == null) {
-            if (JmcRuntime.isToldToStop()) {
-                // Stopped at this very step: an exception would replace what stops the task.
+            if (JmcRuntime.hasExecutionEnded()) {
+                // No other task sees the value, and an exception would replace what stops this one. A task
+                // that was halted alone is refused: the others can see what it does with the value.
                 return super.next(bits);
             }
-            throw JmcRefusal.recorded(
+            throw JmcRefusal.recordedUnlessEnded(
                     new JmcUnsupportedEventException(
                             JmcRuntimeEvent.Type.REACTIVE_EVENT_RANDOM_VALUE, "the strategy (it gave no value)"));
         }
