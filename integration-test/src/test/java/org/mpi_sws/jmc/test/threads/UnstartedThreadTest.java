@@ -35,7 +35,7 @@ public class UnstartedThreadTest {
         "random, queued thread", "random, waits for itself", "pct, none", "pct, made",
         "pct, given to a pool", "pct, started", "pct, initializer", "pct, waits",
         "pct, queued", "pct, queued with a delay", "pct, queued thread", "pct, waits for itself",
-        "trust, none", "trust, made", "trust, initializer"
+        "random, size 0", "pct, size 0", "trust, none", "trust, made", "trust, initializer"
     })
     void theCheckEnds(String strategy, String how) throws Exception {
         // The second check runs the initializer again before its program begins.
@@ -85,6 +85,7 @@ public class UnstartedThreadTest {
                 queued(how);
                 return;
             }
+            case "size 0" -> get(Executors.newScheduledThreadPool(0).submit(() -> count++));
             case "waits for itself" -> {
                 ExecutorService pool = Executors.newFixedThreadPool(1);
                 get(pool.submit(() -> get(pool.submit(() -> {}))));
