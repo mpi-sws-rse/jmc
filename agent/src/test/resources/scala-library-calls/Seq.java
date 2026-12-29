@@ -1,8 +1,8 @@
 package scala.collection.immutable;
 
-import scala.reflect.ClassTag;
+import scala.Function1;
+import scala.collection.IterableOnceOps;
 
-public interface Seq {
-    /** Scala compiles the type Array[B] to Object. */
-    Object toArray(ClassTag tag);
+public interface Seq extends IterableOnceOps {
+    Object map(Function1<Object, Object> function);
 }

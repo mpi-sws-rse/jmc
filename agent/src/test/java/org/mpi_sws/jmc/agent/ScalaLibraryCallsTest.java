@@ -1,6 +1,7 @@
 package org.mpi_sws.jmc.agent;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Path;
@@ -61,7 +62,12 @@ class ScalaLibraryCallsTest {
                         Arguments.of("AnotherCallThenFormat", AS_LIST),
                         Arguments.of("FormatInTheProgram", FORMAT),
                         Arguments.of("FormatInBoth", FORMAT),
-                        Arguments.of("SameNameInTheProgram", FORMAT))
+                        Arguments.of("SameNameInTheProgram", FORMAT),
+                        Arguments.of("JoinInTheMethod", NOT_TRACKED + "java.lang.String.join"),
+                        Arguments.of(
+                                "FormatterInTheMethod", NOT_TRACKED + "java.util.Formatter.format"),
+                        Arguments.of("FormatInAnotherMethod", FORMAT),
+                        Arguments.of("FormatInAnotherClass", FORMAT))
                 .flatMap(
                         row ->
                                 Stream.of("", ON)
@@ -72,6 +78,50 @@ class ScalaLibraryCallsTest {
     @MethodSource("marks")
     void whatTrustHasNotSeen(String program, String more, String incomplete) throws Exception {
         passes(LIBRARY + more, program, "trust", incomplete);
+    }
+
+    /**
+     * The sequence of the library holds the program's array. {@code map} reads each element once, in
+     * instrumented code, and {@code String.format} gets a copy. Of all accesses only the read of the
+     * second element and the write of the other thread are not ordered. The read takes the value from
+     * before or the one of the other thread, so there are two executions, and nothing is missed.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"", ON})
+    void trustReadsBothValuesOfAFormattedArray(String more) throws Exception {
+        ChildJvm.Result result = run(LIBRARY + more, "FormatWhileWritten", "trust");
+        assertEquals("pass", result.get("OUTCOME"), result.describe());
+        assertEquals("2", result.get("EXECUTIONS"), result.describe());
+        assertEquals("true", result.get("SEEN_1"), result.describe());
+        assertEquals("true", result.get("SEEN_2"), result.describe());
+        assertEquals("null", result.get("INCOMPLETE"), result.describe());
+    }
+
+    /** One of these two executions fails: the one that reads the other thread's value. */
+    @ParameterizedTest
+    @ValueSource(strings = {"", ON})
+    void trustFindsTheRaceOnAFormattedArray(String more) throws Exception {
+        ChildJvm.Result result = run(LIBRARY + more, "FormatRacy", "trust");
+        String outcome = result.get("OUTCOME");
+        assertTrue(
+                outcome.startsWith("fail:") && outcome.contains("expected 1, found 2"),
+                result.describe());
+        assertNull(result.get("INCOMPLETE"), result.describe());
+    }
+
+    /**
+     * A known limit, described in the README, and not what a check should do: the sequence is a class
+     * of the program that gives the array itself to {@code String.format}. The JDK reads it unseen, so
+     * trust runs one execution and not two, and does not say that it is incomplete. If JMC no longer
+     * has this limit, a mark for {@code String.format} or a second execution is right.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"", ON})
+    void knownLimitNoMarkIfASeqOfTheProgramSharesItsArrayWithFormat(String more) throws Exception {
+        ChildJvm.Result result = run(LIBRARY + more, "FormatOfASharingSeq", "trust");
+        assertEquals("pass", result.get("OUTCOME"), result.describe());
+        assertEquals("null", result.get("INCOMPLETE"), result.describe());
+        assertEquals("1", result.get("EXECUTIONS"), result.describe());
     }
 
     /** The JDK reads the function by a call of the program's class, which asks the library for it. */

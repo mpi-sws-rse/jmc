@@ -94,6 +94,7 @@ public final class ScalaFirstUseScenario {
                     new JmcModelChecker(config)
                             .check(new JmcFunctionalTestTarget(name, program::run));
             fact("INCOMPLETE", report.getIncomplete());
+            fact("EXECUTIONS", report.getTotalIterations() - report.getBlockedIterations());
             outcome = "pass";
         } catch (JmcCheckerException e) {
             outcome = outcome(e);

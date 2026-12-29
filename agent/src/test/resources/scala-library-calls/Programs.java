@@ -10,14 +10,18 @@ import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 import java.lang.invoke.SerializedLambda;
 import java.util.Arrays;
+import java.util.Formatter;
 import java.util.Locale;
 import org.other.Reader;
 import scala.Function1;
+import scala.collection.OtherOps$;
 import scala.collection.StringOps$;
-import scala.collection.immutable.ArraySeq;
+import scala.collection.immutable.ArraySeq$;
+import scala.collection.immutable.Seq;
+import scala.reflect.ClassTag;
 import scala.runtime.LambdaDeserialize;
 
-/** The programs of the test, each a class of its own. All are right. */
+/** The programs of the test, each a class of its own. All but {@code FormatRacy} are right. */
 public final class Programs {
 
     private static void check(Object expected, Object found) {
@@ -26,8 +30,15 @@ public final class Programs {
         }
     }
 
+    /** The sequence has the array itself. */
+    private static Seq wrapped(Object[] array) {
+        return ArraySeq$.MODULE$.unsafeWrapArray(array);
+    }
+
     private static void format() {
-        check("a-1", StringOps$.MODULE$.format$extension("%s-%d", new ArraySeq("a", 1)));
+        check(
+                "a-1",
+                StringOps$.MODULE$.format$extension("%s-%d", wrapped(new Object[] {"a", 1})));
     }
 
     /** The array is a parameter, so this method does not show who else has it. */
@@ -52,7 +63,7 @@ public final class Programs {
             check(
                     "a-1",
                     StringOps$.MODULE$.formatLocal$extension(
-                            "%s-%d", Locale.ROOT, new ArraySeq("a", 1)));
+                            "%s-%d", Locale.ROOT, wrapped(new Object[] {"a", 1})));
         }
     }
 
@@ -96,6 +107,132 @@ public final class Programs {
 
         private static String format$extension(String format, Object[] arguments) {
             return String.format(format, arguments);
+        }
+    }
+
+    /** Another method of String, in a method of the library with the name format$extension. */
+    public static final class JoinInTheMethod implements Runnable {
+        @Override
+        public void run() {
+            check(
+                    "a-b",
+                    StringOps$.MODULE$.format$extension("-", new CharSequence[] {"a", "b"}));
+        }
+    }
+
+    /** A method format of another class, in a method of the library with the name format$extension. */
+    public static final class FormatterInTheMethod implements Runnable {
+        @Override
+        public void run() {
+            check(
+                    "a-1",
+                    StringOps$.MODULE$.format$extension(
+                            new Formatter(), "%s-%d", new Object[] {"a", 1}));
+        }
+    }
+
+    /** String.format in another method of the same class. */
+    public static final class FormatInAnotherMethod implements Runnable {
+        @Override
+        public void run() {
+            check(
+                    "a-1",
+                    StringOps$.MODULE$.other$extension("%s-%d", new Object[] {"a", 1}));
+        }
+    }
+
+    /** String.format in a method with the same name of another class of the library. */
+    public static final class FormatInAnotherClass implements Runnable {
+        @Override
+        public void run() {
+            check(
+                    "a-1",
+                    OtherOps$.MODULE$.format$extension("%s-%d", new Object[] {"a", 1}));
+        }
+    }
+
+    static final class Shared {
+        String text;
+    }
+
+    /**
+     * One thread formats the elements of the array; the other one writes the second element, which is
+     * 1 before and 2 after. Returns the number in the text.
+     */
+    private static int formatWhileWritten(Object[] array, Seq arguments) {
+        // The library is used first by one thread alone.
+        format();
+        Shared shared = new Shared();
+        Thread formatting =
+                new Thread(
+                        () ->
+                                shared.text =
+                                        StringOps$.MODULE$.format$extension("%s-%d", arguments));
+        Thread writing = new Thread(() -> array[1] = 2);
+        formatting.start();
+        writing.start();
+        try {
+            formatting.join();
+            writing.join();
+        } catch (InterruptedException e) {
+            throw new IllegalStateException(e);
+        }
+        return Integer.parseInt(shared.text.substring(2));
+    }
+
+    /** Right, since it does not say which number it expects; prints each one that it finds. */
+    public static final class FormatWhileWritten implements Runnable {
+        @Override
+        public void run() {
+            Object[] array = {"a", 1};
+            System.out.println("SEEN_" + formatWhileWritten(array, wrapped(array)) + "=true");
+        }
+    }
+
+    /** Wrong: the number can be 2. */
+    public static final class FormatRacy implements Runnable {
+        @Override
+        public void run() {
+            Object[] array = {"a", 1};
+            check(1, formatWhileWritten(array, wrapped(array)));
+        }
+    }
+
+    /** A sequence of the program that gives its own array to everybody. */
+    private static final class Sharing implements Seq {
+        private final Object[] array;
+
+        Sharing(Object[] array) {
+            this.array = array;
+        }
+
+        @Override
+        public Object map(Function1<Object, Object> function) {
+            return this;
+        }
+
+        @Override
+        public Object toArray(ClassTag tag) {
+            return array;
+        }
+
+        @Override
+        public int knownSize() {
+            return array.length;
+        }
+
+        @Override
+        public int copyToArray(Object to, int start, int length) {
+            throw new UnsupportedOperationException();
+        }
+    }
+
+    /** Has the same race as FormatWhileWritten, on the array of a sequence of its own. */
+    public static final class FormatOfASharingSeq implements Runnable {
+        @Override
+        public void run() {
+            Object[] array = {"a", 1};
+            formatWhileWritten(array, new Sharing(array));
         }
     }
 
