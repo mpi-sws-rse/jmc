@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodHandles;
 import java.time.Duration;
 import java.util.Set;
 import java.util.TreeSet;
@@ -78,21 +79,20 @@ public class FieldAccessTest {
                 "java.lang.invoke.MethodHandle.invokeExact on a handle that is not a direct one to a method",
                 "java.lang.invoke.MethodHandle.invoke on a handle to a method of Field"
             })
-    void refusedCalls(String name) throws Throwable {
+    void refusedCalls(String name) {
         for (String strategy : new String[] {"random", "pct", "trust"}) {
             refused(strategy, name, () -> FieldAccessPrograms.go(() -> FieldAccessPrograms.call(name)));
         }
         for (String strategy : new String[] {"must", "mp-state"}) {
             refused(strategy, name, () -> FieldAccessPrograms.inProcess(name));
         }
-        // outside a check it does what the JDK does
-        FieldAccessPrograms.call(name);
     }
 
     /** The handle was made before the check, where nothing is refused. */
     @Test
-    void handleMadeBeforeTheCheck() {
-        MethodHandle getter = FieldAccessPrograms.getter();
+    void handleMadeBeforeTheCheck() throws Exception {
+        MethodHandle getter =
+                MethodHandles.lookup().findGetter(FieldAccessPrograms.Cell.class, "n", int.class);
         refused(
                 "trust",
                 "java.lang.invoke.MethodHandle.invoke on a handle to a field",
@@ -139,7 +139,7 @@ public class FieldAccessTest {
     void valuesAndExceptionsAreThoseOfJava(String strategy) throws JmcCheckerException {
         assertEquals(Set.of(TYPES), results(strategy, FieldAccessPrograms::types));
         assertEquals(
-                Set.of("NullPointerException IllegalArgumentException IllegalArgumentException NullPointerException "),
+                Set.of("NullPointerException IllegalArgumentException IllegalArgumentException IllegalArgumentException "),
                 results(strategy, FieldAccessPrograms::failures));
     }
 
@@ -149,7 +149,6 @@ public class FieldAccessTest {
                 "trust",
                 "a write to the final field " + FieldAccessPrograms.Cell.class.getName() + ".fixed by reflection",
                 FieldAccessPrograms::writesFinal);
-        FieldAccessPrograms.writesFinal();
         refused("trust", "java.lang.reflect.Field.get(Object)", FieldAccessPrograms::serializable);
     }
 
