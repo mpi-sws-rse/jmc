@@ -118,6 +118,7 @@ final class JmcCondition implements Condition {
     @Override
     public void awaitUninterruptibly() {
         refuseWithoutWaiting("awaitUninterruptibly()");
+        CheckLimits.note(INTERRUPT_LIMIT);
         try {
             enqueueAndWait();
         } catch (InterruptedException e) {
@@ -148,8 +149,9 @@ final class JmcCondition implements Condition {
             JmcObject.waitOn(mine);
             mine.unlock();
         } catch (Throwable t) {
-            // It waits no longer: a signal after this goes to the next thread. No other thread has
-            // run since the wait ended.
+            // It waits no longer: a signal after this goes to the next thread. If the exception came while
+            // the lock was given up, a signal can have been lost on it before; only an interrupt by a
+            // library, which is not modelled, lets the execution go on then.
             waiting().remove(waiter);
             throw t;
         } finally {
