@@ -81,6 +81,9 @@ final class StartedThreads {
     /** How long to wait before the locks are looked at. */
     private static final long LOCKS_AFTER_NANOS = TimeUnit.MILLISECONDS.toNanos(20);
 
+    /** The time between two looks at the locks: a thread that was just woken may not have run yet. */
+    private static final long LOCKS_AGAIN_NANOS = TimeUnit.MILLISECONDS.toNanos(200);
+
     /** The threads that had not ended after an earlier check, by identity. Guarded by {@link #THREADS}. */
     private static final Set<Thread> EARLIER = Collections.newSetFromMap(new IdentityHashMap<>());
 
@@ -153,6 +156,7 @@ final class StartedThreads {
         long begin = System.nanoTime();
         long pause = TimeUnit.MICROSECONDS.toNanos(20);
         boolean interrupted = false;
+        long nextLook = LOCKS_AFTER_NANOS;
         Map<Thread, List<Long>> stuckBefore = Map.of();
         Map<Thread, Integer> exitsBefore = new IdentityHashMap<>();
         try {
@@ -176,7 +180,8 @@ final class StartedThreads {
                     Thread.onSpinWait();
                     continue;
                 }
-                if (waited >= LOCKS_AFTER_NANOS) {
+                if (waited >= nextLook) {
+                    nextLook = waited + LOCKS_AGAIN_NANOS;
                     Map<Thread, List<Long>> stuck = stuckOnLocks(left);
                     for (Thread t : left) {
                         List<Long> waits = stuck.get(t);

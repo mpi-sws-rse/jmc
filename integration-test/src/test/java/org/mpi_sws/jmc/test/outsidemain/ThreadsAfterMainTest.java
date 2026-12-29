@@ -70,7 +70,7 @@ class ThreadsAfterMainTest {
 
     /** Only the first check waits until the time limit. */
     @Test
-    void aLaterCheckIsRefusedAtOnce() {
+    void aLaterCheckIsRefusedAfterAShortWait() {
         assertThrows(JmcCheckerException.class, () -> check("random", 2, "computes"));
         long start = System.nanoTime();
         String message = assertThrows(JmcCheckerException.class, () -> check("random", 1, "writes")).getMessage();
