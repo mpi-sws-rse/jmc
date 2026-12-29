@@ -51,6 +51,9 @@ class TrustAtomicUpdateTest {
             case "compareAndSet":
                 AtomicInteger cell = new AtomicInteger();
                 return () -> cell.compareAndSet(0, 1);
+            case "field":
+                int[] field = {0};
+                return () -> ++field[0];
             case "boolean":
                 AtomicBoolean flag = new AtomicBoolean();
                 return () -> flag.compareAndSet(false, true);
@@ -94,7 +97,7 @@ class TrustAtomicUpdateTest {
         assertEquals(2, seen.size(), seen.toString());
     }
 
-    /** The estimate of each execution; two updates conflict. */
+    /** The estimate of each execution; two updates conflict. This estimator refuses the atomic classes. */
     private static List<Float> estimates() throws Exception {
         List<Float> estimates = new ArrayList<>();
         DagEstimator estimator = new DagEstimator();
@@ -105,7 +108,8 @@ class TrustAtomicUpdateTest {
                         estimates.add(estimator.getExpectedValue());
                         super.recordEstimation();
                     }
-                });
+                },
+                "field");
         return estimates;
     }
 
@@ -117,12 +121,13 @@ class TrustAtomicUpdateTest {
                         MeasureGraphCoverageStrategyConfig.builder()
                                 .recordPath(directory.toString())
                                 .recordPerIteration()
-                                .build()));
+                                .build()),
+                "increment");
         String json = Files.readString(directory.resolve("coverage.json"));
         return json.substring(json.indexOf("\"coverage\""));
     }
 
-    private static void run(SchedulingStrategy strategy) throws Exception {
+    private static void run(SchedulingStrategy strategy, String type) throws Exception {
         new JmcModelChecker(
                         new JmcCheckerConfiguration.Builder()
                                 .strategyConstructor(config -> strategy)
@@ -133,7 +138,7 @@ class TrustAtomicUpdateTest {
                         new JmcFunctionalTestTarget(
                                 "update",
                                 () -> {
-                                    Supplier<Object> update = update("increment");
+                                    Supplier<Object> update = update(type);
                                     Thread other = new Thread(update::get);
                                     other.start();
                                     update.get();

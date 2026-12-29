@@ -276,14 +276,15 @@ public class DeadlockEndsExecutionTest {
         join(second);
     }
 
-    /** The estimators are built on random; fj-pestor runs main only if no other task can run. */
+    /** These estimators refuse locks. */
     @ParameterizedTest
     @ValueSource(strings = {"pestor", "fj-pestor", "abs-dag-estimation"})
-    void estimatorsEnd(String strategy) throws Exception {
-        JmcModelCheckerReport report =
-                run(strategy, DeadlockEndsExecutionTest::oppositeLocksOfTwoThreads);
-        int blocked = report.getBlockedIterations();
-        assertTrue(blocked > 0 && blocked < ITERATIONS, "blocked executions: " + blocked);
+    void estimatorsRefuseTheLocks(String strategy) {
+        refused(
+                strategy,
+                "a lock, a monitor or an atomic variable under pestor, fj-pestor or abs-dag-estimation:"
+                        + " the estimate would be wrong",
+                DeadlockEndsExecutionTest::oppositeLocksOfTwoThreads);
     }
 
     private static void joinAfter(Object started, Thread thread) {

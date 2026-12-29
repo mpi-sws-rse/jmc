@@ -1,5 +1,6 @@
 package org.mpi_sws.jmc.strategies.estimation;
 
+import org.mpi_sws.jmc.runtime.JmcRefusal;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
 import org.mpi_sws.jmc.strategies.trust.Event;
 import org.mpi_sws.jmc.strategies.trust.EventFactory;
@@ -41,6 +42,28 @@ public interface EstimationStrategy {
             events.add(e);
         }
         return events;
+    }
+
+    /**
+     * Ends the check at a lock. The estimators that walk over the graph of all executions count the steps
+     * of a lock wrong, and so the estimate is wrong too. The atomic variables, the monitors and the
+     * concurrent collections of JMC take locks.
+     *
+     * @param event the event that the strategy gets
+     */
+    static void refuseLocks(JmcRuntimeEvent event) {
+        switch (event.getType()) {
+            case FAIR_BLOCKING_LOCK_ACQUIRE_EVENT,
+                    UNFAIR_BLOCKING_LOCK_ACQUIRE_EVENT,
+                    FAIR_NONBLOCKING_LOCK_ACQUIRE_EVENT,
+                    UNFAIR_NONBLOCKING_LOCK_ACQUIRE_EVENT,
+                    LOCK_ACQUIRED_EVENT -> JmcRefusal.refuse(
+                    "a lock, a monitor or an atomic variable under pestor, fj-pestor or"
+                            + " abs-dag-estimation: the estimate would be wrong");
+            default -> {
+                // Counted by the estimator.
+            }
+        }
     }
 
     /** Records the point estimate of the trial that just completed into the estimation collector. */
