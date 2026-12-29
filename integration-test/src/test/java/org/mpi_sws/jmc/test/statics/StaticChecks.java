@@ -84,6 +84,15 @@ final class StaticChecks {
                 + " cannot run it again, so the check cannot go on";
     }
 
+    /** As {@link #initialiserFailed}, if JMC has ended the thread inside the initialiser. */
+    static String initialiserStopped(Class<?> type) {
+        return "not supported: the static initializer of class "
+                + type.getName()
+                + " has ended with JMC ending its thread, not with an exception of the program; JMC"
+                + " cannot run it again, so the static fields that it has used can hold values that"
+                + " no execution in Java has";
+    }
+
     /**
      * The message for a use of a static field of a class whose initialiser failed at a rerun, or
      * of one that this initialiser had used in its first run.

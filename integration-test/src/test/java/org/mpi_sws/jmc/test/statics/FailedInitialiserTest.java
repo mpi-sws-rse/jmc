@@ -9,6 +9,7 @@ import static org.mpi_sws.jmc.test.statics.StaticChecks.checkCannotGoOn;
 import static org.mpi_sws.jmc.test.statics.StaticChecks.checkCannotGoOnAfterAStop;
 import static org.mpi_sws.jmc.test.statics.StaticChecks.failedWhenRunAgain;
 import static org.mpi_sws.jmc.test.statics.StaticChecks.initialiserFailed;
+import static org.mpi_sws.jmc.test.statics.StaticChecks.initialiserStopped;
 import static org.mpi_sws.jmc.test.statics.StaticChecks.observe;
 import static org.mpi_sws.jmc.test.statics.StaticChecks.refusalIn;
 
@@ -28,7 +29,8 @@ import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
  * initialisation. The JVM runs such an initialiser once and JMC does not run it again, while the
  * classes that it wrote get their initial values again. So the execution in which it fails is the
  * JVM's and counts, and the next one of the same check is refused, whatever it uses. A later
- * check is refused if it uses a static field which the initialiser has read or written.
+ * check is refused if it uses a static field of a class of which the initialiser has written a
+ * field or read one that holds an object. A number or a text that was only read stays right.
  *
  * <p>The methods can share a JVM: each has classes of its own, for each strategy.
  */
@@ -109,22 +111,33 @@ public class FailedInitialiserTest {
     }
 
     /**
-     * Pins that a class counts as used if the failing initialiser has only read its field. The
-     * field is 10 in every execution, as in Java, and the check is refused all the same.
+     * The failing initialiser has only read the number 10. The class of the number is set again
+     * in every execution of a later check, which finds 10 as in Java, also if it uses the failed
+     * class: the JVM gives the error of a later use, and the program catches both errors.
      */
     @ParameterizedTest
     @ValueSource(strings = {"random", "pct", "trust"})
     void onlyReadBeforeTheFailure(String strategy) throws JmcCheckerException {
         FailedInitialiserPrograms programs = FailedInitialiserPrograms.of(strategy);
         assertEquals(List.of(10), observe(strategy, 1, programs::catchesAfterRead));
+        StaticChecks.assertTwoChecksInitial(strategy, 10, programs::readsSource);
+        StaticChecks.assertTwoChecksInitial(strategy, 10, programs::catchesAfterRead);
+    }
+
+    /** As the test before, with a text: "ab" in every execution, as in Java. */
+    @Test
+    void onlyReadATextBeforeTheFailure() throws JmcCheckerException {
         assertEquals(
-                initialiserFailed(programs.onlyReads()),
-                refusalIn(1, strategy, List.of(), programs::readsSource));
+                List.of("ab"),
+                observe("random", 1, FailedInitialiserPrograms::catchesAfterReadOfText));
+        StaticChecks.assertTwoChecksInitial(
+                "random", "ab", FailedInitialiserPrograms::readsText);
     }
 
     /**
      * The failing initialiser reads a static field and adds to the list in it: size 1. In a later
-     * execution the list is a new one and nothing adds to it. The read makes the class count.
+     * execution the list is a new one and nothing adds to it. The field holds an object, so the
+     * read makes the class count.
      */
     @ParameterizedTest
     @ValueSource(strings = {"random", "pct", "trust"})
@@ -232,6 +245,61 @@ public class FailedInitialiserTest {
                 message,
                 refusalIn(1, "random", List.of(), FailedInitialiserPrograms::readsRegistry));
         assertTwoRacyChecksInitial("random", 1, FailedInitialiserPrograms::harmless);
+    }
+
+    /**
+     * No initialiser fails in the JVM. Run again in execution 2, the one here reads the number 4
+     * of another class and throws before it sets its own field, whose read is refused. It never
+     * changes the other class, so a later check that reads only the number finds 4, as in Java.
+     */
+    @Test
+    void numberOfAnotherClassWhenTheInitialiserFailsRunAgain() throws JmcCheckerException {
+        assertRefusedOnceRunAgain(
+                "random",
+                4,
+                FailedInitialiserPrograms::readsWidthOnce,
+                failedWhenRunAgain(
+                        FailedInitialiserPrograms.ReadsWidth.class, IllegalStateException.class));
+        StaticChecks.assertTwoChecksInitial("random", 4, FailedInitialiserPrograms::readsWidth);
+    }
+
+    /**
+     * JMC refuses a call in the inner initialiser, which ends the check. The JVM wraps the
+     * exception of JMC in an error, with which the outer initialiser ends. Only the outer one has
+     * set the table, so a later check that reads the table names the outer class, and JMC as
+     * what ended it.
+     */
+    @Test
+    void outerInitialiserOfOneThatJmcEnds() {
+        assertEquals(
+                "not supported: new java.util.concurrent.Semaphore(int)",
+                refusalIn(
+                        1, "random", List.of(), FailedInitialiserPrograms::usesOuterOfRefused));
+        assertEquals(
+                initialiserStopped(FailedInitialiserPrograms.OuterOfRefused.class),
+                refusalIn(
+                        1, "random", List.of(), FailedInitialiserPrograms::readsTableOfOuter));
+    }
+
+    /**
+     * An assumption that does not hold halts main inside the initialiser. The exception that then
+     * leaves it is a NumberFormatException of its {@code finally} block, which the program throws
+     * only because JMC has halted it: the messages name JMC.
+     */
+    @Test
+    void initialiserThrowsAfterJmcHasHaltedIt() {
+        Class<?> type = FailedInitialiserPrograms.ThrowsWhenHalted.class;
+        assertEquals(
+                checkCannotGoOnAfterAStop(type),
+                refusalIn(
+                        2,
+                        "random",
+                        List.of(0),
+                        FailedInitialiserPrograms::haltedInAnInitialiser));
+        assertEquals(
+                initialiserStopped(type),
+                refusalIn(
+                        1, "random", List.of(), FailedInitialiserPrograms::readsTableOfHalted));
     }
 
     /**

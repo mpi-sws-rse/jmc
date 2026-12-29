@@ -3,8 +3,10 @@ package org.mpi_sws.jmc.test.statics;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import org.mpi_sws.jmc.annotations.JmcIgnoreInstrumentation;
+import org.mpi_sws.jmc.api.util.statements.JmcAssume;
 
 /**
  * Programs in which a static initialiser throws, or catches what is thrown in it.
@@ -59,10 +61,10 @@ abstract class FailedInitialiserPrograms {
     /** An inner initialiser fails and the outer one with it. Java gives 3. */
     abstract int bothFail();
 
-    /** The class whose initialiser reads a field of another class and then throws. */
-    abstract Class<?> onlyReads();
-
-    /** Catches the error of {@link #onlyReads} and reads the same field. Java gives 10. */
+    /**
+     * An initialiser reads a number of another class and then throws. Catches the error and reads
+     * the same number. Java gives 10.
+     */
     abstract int catchesAfterRead();
 
     /** Reads the field without the class that fails. Java gives 10. */
@@ -238,11 +240,6 @@ abstract class FailedInitialiserPrograms {
         /** Its initialiser reads the field of {@link Source} and then throws. */
         static final class OnlyReads {
             static int number = Integer.parseInt("none" + Source.value);
-        }
-
-        @Override
-        Class<?> onlyReads() {
-            return OnlyReads.class;
         }
 
         @Override
@@ -433,11 +430,6 @@ abstract class FailedInitialiserPrograms {
         }
 
         @Override
-        Class<?> onlyReads() {
-            return OnlyReads.class;
-        }
-
-        @Override
         int catchesAfterRead() {
             try {
                 return OnlyReads.number;
@@ -622,11 +614,6 @@ abstract class FailedInitialiserPrograms {
         /** Its initialiser reads the field of {@link Source} and then throws. */
         static final class OnlyReads {
             static int number = Integer.parseInt("none" + Source.value);
-        }
-
-        @Override
-        Class<?> onlyReads() {
-            return OnlyReads.class;
         }
 
         @Override
@@ -848,6 +835,139 @@ abstract class FailedInitialiserPrograms {
     /** Returns the size of the list without the class that adds to it. Java gives 0. */
     static int readsRegistry() {
         return Registry.LIST.size();
+    }
+
+    /** Its own initialiser gives "ab", and nothing changes it. */
+    static final class Text {
+        static String text = "a".concat("b");
+    }
+
+    /** Its initialiser reads the field of {@link Text}, which is no number, and throws. */
+    static final class ReadsText {
+        static int number = Integer.parseInt(Text.text);
+    }
+
+    /** Catches the error of {@link ReadsText} and returns the text. Java gives "ab". */
+    static String catchesAfterReadOfText() {
+        try {
+            return "usable: " + ReadsText.number;
+        } catch (LinkageError e) {
+            return Text.text;
+        }
+    }
+
+    /** Returns the text without the class that fails. Java gives "ab". */
+    static String readsText() {
+        return Text.text;
+    }
+
+    /** As {@link OncePerJvm}, for {@link ReadsWidth}. */
+    @JmcIgnoreInstrumentation
+    static final class OnceForReadsWidth {
+        private static boolean called;
+
+        private OnceForReadsWidth() {}
+
+        static void call() {
+            if (called) {
+                throw new IllegalStateException("called before");
+            }
+            called = true;
+        }
+    }
+
+    /** Its own initialiser gives 4, and nothing changes it. */
+    static final class Width {
+        static int value = Integer.parseInt("4");
+    }
+
+    /** Its initialiser reads the field of {@link Width}, and throws after that when run again. */
+    static final class ReadsWidth {
+        static int value;
+
+        static {
+            int found = Width.value;
+            OnceForReadsWidth.call();
+            value = found;
+        }
+    }
+
+    /** Returns the field that is copied from {@link Width}. Java gives 4. */
+    static int readsWidthOnce() {
+        return ReadsWidth.value;
+    }
+
+    /** Returns the field of {@link Width} without the class that copies it. Java gives 4. */
+    static int readsWidth() {
+        return Width.value;
+    }
+
+    /** Set by the initialiser of {@link OuterOfRefused}. */
+    static final class TableOfOuter {
+        static int value = Integer.parseInt("0");
+    }
+
+    /** JMC ends its initialiser at a call that is not supported. */
+    static final class InnerIsRefused {
+        static int number;
+
+        static {
+            new Semaphore(1);
+            number = 1;
+        }
+    }
+
+    /** Its initialiser sets the field of {@link TableOfOuter} and then uses the refused class. */
+    static final class OuterOfRefused {
+        static int value;
+
+        static {
+            TableOfOuter.value = 7;
+            value = InnerIsRefused.number;
+        }
+    }
+
+    /** Uses the outer class. Java gives 1. */
+    static int usesOuterOfRefused() {
+        return OuterOfRefused.value;
+    }
+
+    /** Returns the field of {@link TableOfOuter} without the class that sets it. Java gives 0. */
+    static int readsTableOfOuter() {
+        return TableOfOuter.value;
+    }
+
+    /** Set by the initialiser of {@link ThrowsWhenHalted}. */
+    static final class TableOfHalted {
+        static int value = Integer.parseInt("0");
+    }
+
+    /** JMC halts its initialiser, whose {@code finally} block then throws another exception. */
+    static final class ThrowsWhenHalted {
+        static int number;
+
+        static {
+            TableOfHalted.value = 7;
+            try {
+                JmcAssume.assume(false);
+            } finally {
+                number = Integer.parseInt("none");
+            }
+        }
+    }
+
+    /** Catches the error of {@link ThrowsWhenHalted} and returns 0 without a further step. */
+    static int haltedInAnInitialiser() {
+        try {
+            return ThrowsWhenHalted.number;
+        } catch (LinkageError e) {
+            return 0;
+        }
+    }
+
+    /** Returns the field of {@link TableOfHalted} without the class that sets it. Java gives 0. */
+    static int readsTableOfHalted() {
+        return TableOfHalted.value;
     }
 
     /**
