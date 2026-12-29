@@ -188,6 +188,7 @@ public class RepeatedExecutionTest {
     @Order(4)
     @Test
     public void joinInPlaceOfAWrite() {
+        RepeatedExecutionProgram.WrittenOnce.done = false;
         isNotRepeated(
                 "write only once",
                 SchedulingPolicy.FIFO,
@@ -240,6 +241,7 @@ public class RepeatedExecutionTest {
     @Order(5)
     @Test
     public void afterAFailure() {
+        RepeatedExecutionProgram.WrittenOnce.done = false;
         String message =
                 assertThrows(
                                 JmcCheckerException.class,

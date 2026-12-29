@@ -53,10 +53,10 @@ final class RepeatedExecutionProgram {
         }
     }
 
-    /** Whether an execution of the program that writes once has written. */
+    /** Whether an execution of the check has asked. A test sets it back before its check. */
     @JmcIgnoreInstrumentation
     static final class WrittenOnce {
-        private static boolean done;
+        static boolean done;
 
         static boolean isFirst() {
             boolean first = !done;

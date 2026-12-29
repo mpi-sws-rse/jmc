@@ -302,7 +302,7 @@ public class Algo {
                 "task "
                         + task
                         + " took a step for which trust records no operation"
-                        + (unrecorded == null ? "" : " (" + unrecorded + ")")
+                        + (unrecorded == null ? "" : " (last event: " + unrecorded + ")")
                         + ", in an execution that is run again");
     }
 
