@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.nio.file.Path;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -84,12 +85,12 @@ class ScalaLibraryCallsTest {
      * The sequence of the library holds the program's array. {@code map} reads each element once, in
      * instrumented code, and {@code String.format} gets a copy. Of all accesses only the read of the
      * second element and the write of the other thread are not ordered. The read takes the value from
-     * before or the one of the other thread, so there are two executions, and nothing is missed.
+     * before or the one of the other thread, so there are two executions, and nothing is missed. This
+     * holds if JMC runs an initializer at the first use of its class in each execution.
      */
-    @ParameterizedTest
-    @ValueSource(strings = {"", ON})
-    void trustReadsBothValuesOfAFormattedArray(String more) throws Exception {
-        ChildJvm.Result result = run(LIBRARY + more, "FormatWhileWritten", "trust");
+    @Test
+    void trustReadsBothValuesOfAFormattedArray() throws Exception {
+        ChildJvm.Result result = run(LIBRARY + ON, "FormatWhileWritten", "trust");
         assertEquals("pass", result.get("OUTCOME"), result.describe());
         assertEquals("2", result.get("EXECUTIONS"), result.describe());
         assertEquals("true", result.get("SEEN_1"), result.describe());
@@ -97,7 +98,30 @@ class ScalaLibraryCallsTest {
         assertEquals("null", result.get("INCOMPLETE"), result.describe());
     }
 
-    /** One of these two executions fails: the one that reads the other thread's value. */
+    /**
+     * The same program with the default for static initializers is refused, although it is right. The
+     * first execution runs the initializer of {@code ArraySeq$} where the program first uses the
+     * class. Before the next one JMC runs it again at the start, so the program's thread has other
+     * events in another order. Trust sees that the execution is not the one that it ran before, and
+     * gives no result. The README names this limit. A program with one execution is not affected.
+     */
+    @Test
+    void trustGivesNoResultOnAFormattedArrayWithDefaultStatics() throws Exception {
+        ChildJvm.Result result = run(LIBRARY, "FormatWhileWritten", "trust");
+        String outcome = result.get("OUTCOME");
+        assertTrue(outcome.startsWith("refused: "), result.describe());
+        assertTrue(
+                outcome.contains("This is no result about the program"), result.describe());
+        assertTrue(
+                outcome.contains("the static field scala.collection.immutable.ArraySeq$.MODULE$"),
+                result.describe());
+    }
+
+    /**
+     * The same race, in a program that expects the value from before: the check ends with the failure
+     * of an execution that reads the other thread's value. It ends at the first failure, so this does
+     * not say how many executions there are.
+     */
     @ParameterizedTest
     @ValueSource(strings = {"", ON})
     void trustFindsTheRaceOnAFormattedArray(String more) throws Exception {
