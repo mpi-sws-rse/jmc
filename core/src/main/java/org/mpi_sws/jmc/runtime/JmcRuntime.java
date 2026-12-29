@@ -14,6 +14,7 @@ import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 import org.mpi_sws.jmc.runtime.scheduling.MpFaultValue;
 import org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException;
 import org.mpi_sws.jmc.runtime.scheduling.Scheduler;
+import org.mpi_sws.jmc.strategies.ExecutionReportingStrategy;
 import org.mpi_sws.jmc.strategies.JmcReplayUnsupported;
 import org.mpi_sws.jmc.strategies.ReplayableSchedulingStrategy;
 import org.mpi_sws.jmc.strategies.SchedulingStrategy;
@@ -381,6 +382,10 @@ public class JmcRuntime {
             // After the strategy, which can end the check here: then no execution follows.
             String runs = StartedThreads.awaitEndBeforeNext();
             if (runs != null) {
+                // A failure that the strategy holds, waiting for more executions, comes first.
+                if (strategy() instanceof ExecutionReportingStrategy reporting) {
+                    reporting.reportLastIteration();
+                }
                 // What it still writes would be seen by the next execution.
                 JmcRefusal.record(runs);
                 JmcRefusal.throwIfRefused();

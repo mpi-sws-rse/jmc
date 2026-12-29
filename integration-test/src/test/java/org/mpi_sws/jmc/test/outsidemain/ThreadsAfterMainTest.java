@@ -63,6 +63,28 @@ class ThreadsAfterMainTest {
         }
     }
 
+    @Test
+    void theNextExecutionDoesNotSeeTheWriteOfAProcess() throws Exception {
+        assertEquals(20, check("mp-random", 20, "process writes late").getTotalIterations());
+    }
+
+    @Test
+    void aProcessThatDoesNotEndIsNamed() {
+        String message =
+                assertThrows(JmcCheckerException.class, () -> check("mp-random", 20, "process goes on")).getMessage();
+        assertTrue(message.endsWith("goes on after it was told 10000 times to end"), message);
+    }
+
+    /** Only the first check waits until the time limit. */
+    @Test
+    void aLaterCheckIsRefusedAtOnce() {
+        assertThrows(JmcCheckerException.class, () -> check("random", 2, "computes"));
+        long start = System.nanoTime();
+        String message = assertThrows(JmcCheckerException.class, () -> check("random", 1, "writes")).getMessage();
+        assertTrue(message.endsWith("still runs; an earlier check has waited for it"), message);
+        assertTrue(System.nanoTime() - start < 8_000_000_000L, "it has waited");
+    }
+
     @ParameterizedTest
     @CsvSource({"writes, 200", "ends late, 10", "gives the lock back late, 10",
         "lock of a parked thread in a pool, 10", "own number, 10"})

@@ -163,6 +163,15 @@ public final class MpThread extends Thread {
         return CURRENT.get();
     }
 
+    /**
+     * Whether the calling thread runs a process, on a platform or a virtual thread.
+     *
+     * @return {@code true} if it does
+     */
+    public static boolean runsAProcess() {
+        return CURRENT.get() != null;
+    }
+
     /** Process threads started and not yet returned from {@link #run()}; guarded by itself. */
     private static final Set<MpThread> ALIVE = new HashSet<>();
 
@@ -175,6 +184,15 @@ public final class MpThread extends Thread {
      * Must strategy uses 300 s).
      */
     private static volatile long staleWaitMillis = DEFAULT_STALE_WAIT_MILLIS;
+
+    /**
+     * How long a process creation waits for the threads of earlier iterations to end.
+     *
+     * @return the bound in milliseconds
+     */
+    public static long staleWaitMillis() {
+        return staleWaitMillis;
+    }
 
     /**
      * Sets how long a process creation waits for the threads of earlier iterations to end.

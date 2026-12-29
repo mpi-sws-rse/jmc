@@ -278,8 +278,8 @@ public class JmcExecutorService extends ThreadPoolExecutor {
 
     /**
      * Stops the workers at the end of an iteration, whether or not the program has shut the executor
-     * down: interrupts them, and joins those that run no task any more. Only for the reset of an iteration, when no task of the program
-     * runs any more. An executor that the program has not shut down, and keeps for the next iteration,
+     * down: interrupts them, and joins those that run no task any more. Only for the reset of an iteration, when what
+     * still runs of the tasks only unwinds. An executor that the program has not shut down, and keeps for the next iteration,
      * starts new workers when it gets its next task.
      *
      * <p>A static method, so that a subclass of the program cannot override it by accident.

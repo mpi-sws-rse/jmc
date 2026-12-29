@@ -75,6 +75,12 @@ final class StartedThreads {
     /** The threads that had not ended after an earlier check, by identity. Guarded by {@link #THREADS}. */
     private static final Set<Thread> EARLIER = Collections.newSetFromMap(new IdentityHashMap<>());
 
+    /** Those of {@link #THREADS} that run a process of the message-passing API. Guarded by {@link #THREADS}. */
+    private static final Set<Thread> PROCESSES = Collections.newSetFromMap(new IdentityHashMap<>());
+
+    /** The threads for which a check was refused after a time limit, by identity. Guarded by {@link #THREADS}. */
+    private static final Set<Thread> TOO_LATE = Collections.newSetFromMap(new IdentityHashMap<>());
+
     private StartedThreads() {}
 
     /** Counts that the calling thread is told to end. It can catch this and go on. */
@@ -104,14 +110,14 @@ final class StartedThreads {
 
     /**
      * Waits until every thread kept has ended, before the next execution begins; called when the execution before
-     * is over. The processes of the message-passing API are left out, {@link MpThread} waits for them itself. A
-     * thread does not end if it
+     * is over. A thread does not end if it
      *
      * <ul>
      *   <li>was told to end {@link #MAX_EXITS} times and went on;
      *   <li>waits without a time limit for a lock that is never given back: its owner is the calling thread, a
      *       thread that has ended, or one that waits for such a lock itself, in a circle for example;
-     *   <li>still runs after {@link #nextWaitMillis}. Only this one depends on time, and the text says so.
+     *   <li>still runs after {@link #nextWaitMillis}, or after the limit of {@link MpThread} for a process if that
+     *       is longer. Only this one depends on time, and the text says so. A later check does not wait for it again.
      * </ul>
      *
      * <p>An interrupt of the calling thread does not shorten the wait. A thread that has not ended is kept.
@@ -121,16 +127,20 @@ final class StartedThreads {
     static String awaitEndBeforeNext() {
         dropEnded();
         List<Thread> left;
+        List<Thread> processes;
         synchronized (THREADS) {
             if (THREADS.isEmpty() && EARLIER.isEmpty()) {
                 return null;
             }
+            if (!TOO_LATE.isEmpty()) {
+                return text(TOO_LATE.iterator().next(), "still runs; an earlier check has waited for it");
+            }
             left = new ArrayList<>(EARLIER);
             left.addAll(THREADS);
+            left.removeIf(t -> t == Thread.currentThread());
+            processes = new ArrayList<>(PROCESSES);
         }
-        left.removeIf(t -> t == Thread.currentThread() || t instanceof MpThread);
         long begin = System.nanoTime();
-        long limit = TimeUnit.MILLISECONDS.toNanos(nextWaitMillis);
         long pause = TimeUnit.MICROSECONDS.toNanos(20);
         boolean interrupted = false;
         Map<Thread, List<Long>> stuckBefore = Map.of();
@@ -160,14 +170,20 @@ final class StartedThreads {
                     }
                     stuckBefore = stuck;
                 }
-                if (waited >= limit) {
-                    return text(
-                            left.get(0),
-                            "still runs after the time limit of "
-                                    + nextWaitMillis
-                                    + " ms (system property "
-                                    + NEXT_WAIT_PROPERTY
-                                    + ")");
+                for (Thread t : left) {
+                    boolean process = processes.stream().anyMatch(p -> p == t);
+                    long limit = process ? Math.max(nextWaitMillis, MpThread.staleWaitMillis()) : nextWaitMillis;
+                    if (waited >= TimeUnit.MILLISECONDS.toNanos(limit)) {
+                        synchronized (THREADS) {
+                            TOO_LATE.add(t);
+                        }
+                        return text(
+                                t,
+                                "still runs after the time limit of "
+                                        + limit
+                                        + " ms"
+                                        + (process ? "" : " (system property " + NEXT_WAIT_PROPERTY + ")"));
+                    }
                 }
                 LockSupport.parkNanos(pause);
                 interrupted |= Thread.interrupted();
@@ -280,6 +296,11 @@ final class StartedThreads {
         Thread t = Thread.currentThread();
         if (endsWithItsTask(t)) {
             keep(t);
+            if (MpThread.runsAProcess()) {
+                synchronized (THREADS) {
+                    PROCESSES.add(t);
+                }
+            }
         }
     }
 
@@ -306,6 +327,8 @@ final class StartedThreads {
         synchronized (THREADS) {
             THREADS.removeIf(StartedThreads::hasEnded);
             EARLIER.removeIf(StartedThreads::hasEnded);
+            PROCESSES.removeIf(t -> !t.isAlive());
+            TOO_LATE.removeIf(StartedThreads::hasEnded);
             GO_ON.removeIf(t -> !t.isAlive());
         }
     }
@@ -339,7 +362,12 @@ final class StartedThreads {
             Thread.currentThread().interrupt();
         }
         synchronized (THREADS) {
-            EARLIER.addAll(left);
+            for (Thread t : left) {
+                // For the processes of an earlier check MpThread waits when the next one is made.
+                if (PROCESSES.stream().noneMatch(p -> p == t)) {
+                    EARLIER.add(t);
+                }
+            }
         }
         return left;
     }

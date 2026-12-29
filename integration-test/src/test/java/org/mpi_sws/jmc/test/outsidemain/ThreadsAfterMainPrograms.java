@@ -2,6 +2,9 @@ package org.mpi_sws.jmc.test.outsidemain;
 
 import java.util.concurrent.Executors;
 import java.util.concurrent.locks.ReentrantLock;
+import org.mpi_sws.jmc.api.mp.Channel;
+import org.mpi_sws.jmc.api.mp.MpProcess;
+import org.mpi_sws.jmc.mp.events.CommunicationModel;
 
 /** Programs whose main ends while other threads wait. */
 final class ThreadsAfterMainPrograms {
@@ -150,6 +153,34 @@ final class ThreadsAfterMainPrograms {
                                 });
                 never.go = false;
             }
+            case "process writes late" -> {
+                MpProcess.createDaemon()
+                        .start(
+                                () -> {
+                                    try {
+                                        Channel.recv(CommunicationModel.ASYN);
+                                    } finally {
+                                        PlainLocks.sleep(50);
+                                        written = 1;
+                                    }
+                                });
+                MpProcess.spawn("other", () -> {}).await();
+                if (written != 0) {
+                    throw new AssertionError("a process of an earlier execution has written");
+                }
+            }
+            case "process goes on" ->
+                    MpProcess.createDaemon()
+                            .start(
+                                    () -> {
+                                        while (locks.goesOn()) {
+                                            try {
+                                                Channel.recv(CommunicationModel.ASYN);
+                                            } catch (Throwable e) {
+                                                // goes on
+                                            }
+                                        }
+                                    });
             case "own number" -> {
                 new OwnNumber(never).start();
                 never.awaitReady(1);

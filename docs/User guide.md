@@ -103,12 +103,13 @@ that, a failure included, is not seen: let main join its threads. Such a thread 
 ended, and the next execution begins when it has ended. If it does not end, the check ends with "not supported: a thread
 that main has not joined and that does not end with its execution". It names the thread and one of three reasons:
 
-- The thread catches the error by which JMC ends it, again and again (10,000 times).
+- The thread catches the error by which JMC ends it, again and again (10,000 times, also if it would end later).
 - It waits without a time limit for a lock that is never given back, such as the lock of a library that main has kept.
 - It still runs after a time limit, 10 s. The system property `jmc.reset.threadWaitMillis` changes the limit.
+  For a process of the message-passing API the limit is at least 30 s.
 
 The same holds for a task of a thread pool; the thread is then the worker that runs it. It also holds for a second check in
-the same JVM, which waits for the threads that an earlier check has left.
+the same JVM, which waits for the threads that an earlier check has left and is refused if one does not end.
 
 A second `start()` of a thread throws `IllegalThreadStateException`, as in Java. If another thread has made the first one, the
 check refuses it, also when a join fixes the order: which of the two fails is no event.
