@@ -351,9 +351,7 @@ class S5OracleTest {
                     Result a = first.results().get(i);
                     Result b = r.results().get(i);
                     assertEquals(a.template() + a.budget(), b.template() + b.budget(), c.name());
-                    // The branch that is taken first differs, and with it where a condition would have to be deleted.
-                    assertTrue(a.answer() == b.answer() || a.answer() == Answer.UNSUPPORTED
-                            || b.answer() == Answer.UNSUPPORTED, c.name() + ": " + a.answer() + ", " + b.answer());
+                    assertEquals(a.answer(), b.answer(), c.name());
                 }
             }
             totals[r.answer().ordinal()]++;
@@ -372,7 +370,6 @@ class S5OracleTest {
                                     assertTrue(x.executionsOfLength(len) >= many, "too few executions: " + where));
                         }
                         case FAILED -> replay(c, t, b, k, x.counterexample());
-                        case UNSUPPORTED -> assertTrue(x.reason().contains("deletes a symbolic condition"), where);
                         default -> throw new AssertionError("unexpected: " + where);
                     }
                 }
@@ -388,8 +385,6 @@ class S5OracleTest {
         int failed = pairs[Answer.FAILED.ordinal()];
         assertTrue(5 * failed >= proved + failed && 5 * proved >= proved + failed, "one-sided: " + Arrays.toString(pairs));
         assertTrue(totals[Answer.PROVED_UNDER_THE_ASSUMPTIONS.ordinal()] > 0 || k > 1, "no candidate is proved");
-        assertTrue(totals[Answer.UNSUPPORTED.ordinal()] <= Math.max(1, count / 50),
-                "too many unsupported: " + Arrays.toString(totals));
     }
 
     @Test

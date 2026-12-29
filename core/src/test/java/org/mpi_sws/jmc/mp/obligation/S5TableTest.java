@@ -55,13 +55,10 @@ class S5TableTest {
         compare(c, 4, 0, 2, true, proved(c, 4, 45, 54, 3, 6, 15, 18, 12));
     }
 
+    /** Unsupported up to C3. The executions do not depend on the order of the processes: the counts of d5. */
     @Test
     void d6_serverBeforeTheClients() {
-        Report r = run(twoClients("II", "QD", "DQ").order(2, 0, 1), 4);
-        assertEquals(Answer.UNSUPPORTED, r.answer(), r.toString());
-        Result x = r.result("DQ", 1, 2, 1);
-        assertEquals(Answer.UNSUPPORTED, x.answer(), x.toString());
-        assertTrue(x.reason().contains("deletes a symbolic condition"), x.reason());
+        proved(twoClients("II", "QD", "DQ").order(2, 0, 1), 4, 45, 54, 3, 6, 15, 18, 12);
     }
 
     @Test

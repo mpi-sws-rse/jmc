@@ -3,7 +3,6 @@ package org.mpi_sws.jmc.strategies.must;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mpi_sws.jmc.strategies.must.S3Support.X;
 import static org.mpi_sws.jmc.strategies.must.S3Support.count;
-import static org.mpi_sws.jmc.strategies.must.S3Support.halted;
 import static org.mpi_sws.jmc.strategies.must.S3Support.logs;
 import static org.mpi_sws.jmc.strategies.must.S3Support.prog;
 
@@ -73,11 +72,10 @@ class S3TableTest {
 
     @Test
     void r9_deletedCondition() {
-        S3Support.Run r = halted(prog("R9", c -> {
+        // A halt up to C3. Since C4, 2 sources x 2 outcomes.
+        logs(count(prog("R9", c -> {
             c.tryRecv();
             c.eval(X.gt(0));
-        }, c -> c.send(0, SymInt.of(1))));
-        assertEquals(1, r.started, "in the first iteration: " + r.text());
-        assertEquals(0, r.s.distinctCompleteGraphs(), r.text());
+        }, c -> c.send(0, SymInt.of(1))), 4, 0), "[_t, s]", "[_f, s]", "[1.0t, s]", "[1.0f, s]");
     }
 }

@@ -316,8 +316,9 @@ class S3RepairTest {
 
     @Test
     void x2_revisitAndContradiction() {
-        String deleted = "a backward revisit that deletes a symbolic condition";
-        symbolic("revisit", u -> u.base(X.gt(0)), deleted, RECEIVER, c -> c.send(0, SymInt.of(1)));
+        // A refusal up to C3. Since C4: 2 sources x the one outcome that the base leaves.
+        S3Support.count(prog("X/revisit", RECEIVER, c -> c.send(0, SymInt.of(1))), new S3Support.Setup().base(X.gt(0)),
+                2, 0);
         symbolic("both sides", u -> u.base(X.gt(0)).configure(s -> {
             s.mayDisagree = true;
             s.solverHook = at -> {
@@ -336,8 +337,13 @@ class S3RepairTest {
             } catch (RuntimeException e) {
                 throw HaltCheckerException.ok();
             }
-        }), new S3Support.Setup().base(X.gt(0)));
+        }), new S3Support.Setup().base(X.gt(0)).configure(s -> s.solverHook = at -> {
+            if (at == MustStrategy.SolverStep.DELETED) {
+                throw new IllegalStateException("injected");
+            }
+        }));
         assertNull(r.thrown, r.text());
+        assertNotNull(r.s.unknown(), r.text());
         assertTrue(stackIsEmpty(r), r.text());
         assertFalse(r.s.exhausted(), r.text());
         released(r);

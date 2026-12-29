@@ -7,8 +7,8 @@ import java.util.Objects;
 /**
  * A program in state-machine form: named processes, each with its initial state and its code. No message is in flight
  * at the start. The order of the processes is the order in which they are created and so the order in which the
- * scheduler prefers them. It does not change a proof, but a run can be refused in one order and not in another: put a
- * process that answers requests after those that make them.
+ * scheduler prefers them. It does not change the answer, except that it can change how many questions the solver gets
+ * and so whether one of them is not decided.
  */
 public final class StateMachineProgram {
 

@@ -449,14 +449,14 @@ class S1CaughtRefusalTest {
 
     /**
      * The same with one strategy object for two checks, for the families that allow this after a clean first check. The
-     * others are trust, its estimators and testor, jmt and jmt-blocked; mp-state, graph replay and measure(mp-random)
-     * were not examined. The checker makes a new object for each check. {@code jmt-well-behaved} is left out too: its
-     * object keeps the first refusal of any event for good, as on main.
+     * others are must, which refuses it (see the next test), trust, its estimators and testor, jmt and jmt-blocked;
+     * mp-state, graph replay and measure(mp-random) were not examined. The checker makes a new object for each check.
+     * {@code jmt-well-behaved} is left out too: its object keeps the first refusal of any event for good, as on main.
      */
     @Test
     void theNextCheck_withTheSameStrategyObject() {
         List<String> reusable = List.of("random", "pct", "fair-pct", "pestor", "abs-dag-estimation", "fj-pestor",
-                "must", "mp-random", "mp-recording", "measure(random)");
+                "mp-random", "mp-recording", "measure(random)");
         List<String> wrong = new ArrayList<>();
         int tested = 0;
         for (Family f : families()) {
@@ -477,6 +477,27 @@ class S1CaughtRefusalTest {
         }
         report(wrong);
         assertEquals(reusable.size(), tested);
+    }
+
+    /**
+     * An object of {@code must} is for one check: the second one is refused before the program starts, however the
+     * first one ended. Each kind starts the program, so the first check counts in each.
+     */
+    @Test
+    void must_refusesTheNextCheckWithTheSameObject() {
+        Family must = families().stream().filter(f -> f.name().equals("must")).findFirst().orElseThrow();
+        for (Act a : List.of(Act.CLEAN, Act.IN_MAIN, Act.IN_A_TASK, Act.THEN_ASSERT, Act.UNCAUGHT,
+                Act.UNCAUGHT_IN_A_TASK)) {
+            Maker used = once(must.maker());
+            Outcome first = bounded(must, used, a, "the first check, " + a);
+            assertEquals(a == Act.CLEAN, first.thrown() == null, a + ": " + first.text());
+            assertTrue(first.runs() > 0, a + ": " + first.text());
+            Outcome next = bounded(must, used, Act.CLEAN, "a clean check after " + a);
+            assertEquals(0, next.runs(), a + ": " + next.text());
+            assertTrue(next.thrown() != null, "a second check after " + a + " was not refused");
+            assertEquals("must: this strategy object was used for a check before; make a new one for each check",
+                    next.thrown().getMessage(), a.toString());
+        }
     }
 
     /** A refused execution leaves the estimator of a strategy as a new one, like a clean execution does. */

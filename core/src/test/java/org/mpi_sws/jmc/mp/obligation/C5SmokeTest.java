@@ -458,10 +458,30 @@ class C5SmokeTest {
         }
     }
 
+    /** Unsupported up to C3. The executions do not depend on the order of the processes: as {@link #twoClients_4}. */
     @Test
-    void serverIdFirst_isUnsupported() {
-        answered(Answer.UNSUPPORTED, runner(twoClients(true), 4, phasesModulo(4)).run(),
-                "a backward revisit that deletes a symbolic condition");
+    void serverIdFirst() {
+        counts(answered(PROVED, runner(twoClients(true), 4, phasesModulo(4)).run()), 45, 54, 4, 12);
+    }
+
+    /** Each question in turn is not decided, also those of a revisit over conditions: never a proof. */
+    @Test
+    void serverIdFirst_undecidedQuestion_isUnknown() {
+        int atARevisit = 0;
+        for (int k = 0; ; k++) {
+            int skip = k;
+            ObligationRunner r = runner(twoClients(true), 4, phasesModulo(4));
+            boolean[] injected = {false};
+            r.onStrategy = s -> C5SolverSeam.injectUnknown(s, skip, () -> injected[0] = true);
+            Report report = r.run();
+            if (!injected[0]) {
+                counts(answered(PROVED, report), 45, 54, 4, 12);
+                break;
+            }
+            neverPlain(answered(Answer.UNKNOWN, report));
+            atARevisit += report.toString().contains("for a backward revisit") ? 1 : 0;
+        }
+        assertTrue(atARevisit > 0, "no question of a revisit was reached");
     }
 
     @Test

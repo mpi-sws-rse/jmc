@@ -531,12 +531,6 @@ final class S3Support {
         return r;
     }
 
-    static Run halted(Prog p) {
-        Run r = failed(run(p, new Setup()), "a backward revisit that deletes a symbolic condition", "is not supported");
-        assertNull(r.s.unknown(), r.text());
-        return r;
-    }
-
     static Run empty(Prog p, SymBool base) {
         Run r = run(p, new Setup().base(base));
         // A run that checks nothing must not end like a passed check (order of the coordinator, step C5).
