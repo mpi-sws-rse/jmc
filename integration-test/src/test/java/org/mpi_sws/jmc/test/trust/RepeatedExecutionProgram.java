@@ -10,6 +10,7 @@ import java.util.function.IntConsumer;
 import org.mpi_sws.jmc.annotations.JmcIgnoreInstrumentation;
 import org.mpi_sws.jmc.api.util.JmcRandom;
 import org.mpi_sws.jmc.api.util.statements.JmcAssume;
+import org.mpi_sws.jmc.runtime.JmcRuntime;
 
 /**
  * Two threads add to a counter under one lock. Before that, main does something that an execution
@@ -64,7 +65,7 @@ final class RepeatedExecutionProgram {
         }
     }
 
-    /** Counts the assumptions of a check. No model checker sees the field. */
+    /** Counts the assumptions or the executions of a check. No model checker sees the field. */
     @JmcIgnoreInstrumentation
     static final class Assumptions {
         static int count;
@@ -211,6 +212,18 @@ final class RepeatedExecutionProgram {
                     Thread thread = new Thread(() -> p.add(lock));
                     thread.start();
                     if (WrittenOnce.isFirst()) {
+                        new Cell().value = 1;
+                    }
+                    thread.join();
+                    p.x = 0;
+                    p.addInTwoThreads(lock);
+                }
+                case "write, then step without an operation", "join, then step without an operation" -> {
+                    Thread thread = new Thread(() -> p.add(lock));
+                    thread.start();
+                    if (Assumptions.next() > 0) {
+                        JmcRuntime.yield();
+                    } else if (what.startsWith("write")) {
                         new Cell().value = 1;
                     }
                     thread.join();

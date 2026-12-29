@@ -195,6 +195,19 @@ public class RepeatedExecutionTest {
                 "Cell.value by task 1; now: request of a join by task 1");
     }
 
+    /** The execution that is run again takes a step without an operation where the first one writes or joins. */
+    @Order(4)
+    @ParameterizedTest
+    @ValueSource(strings = {"write", "join"})
+    public void stepWithoutAnOperation(String first) {
+        RepeatedExecutionProgram.Assumptions.count = 0;
+        ends(
+                first + ", then step without an operation",
+                SchedulingPolicy.FIFO,
+                "not supported: task 1 took a step for which trust records no operation, in an execution"
+                        + " that is run again");
+    }
+
     /**
      * The condition of an assumption is not the same when the execution is run again. A thread whose
      * assumption is false ends there.
