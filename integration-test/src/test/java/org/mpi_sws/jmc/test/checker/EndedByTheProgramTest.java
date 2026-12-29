@@ -135,7 +135,10 @@ public class EndedByTheProgramTest {
             }
             assertEquals(failed[0], message != null, "failed, and reported");
         }
-        assertTrue(reported > 0, "the process never ran");
+        if (await || !strategy.equals("must")) {
+            // The first execution of must runs main first.
+            assertTrue(reported > 0, "the process never ran");
+        }
     }
 
     /** In a thread the halt is an exception like any other: it ends the thread, and the exploration goes on. */
