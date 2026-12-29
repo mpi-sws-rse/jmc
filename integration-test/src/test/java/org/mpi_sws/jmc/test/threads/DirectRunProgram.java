@@ -1,11 +1,11 @@
 package org.mpi_sws.jmc.test.threads;
 
-import org.mpi_sws.jmc.runtime.JmcRuntime;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import org.mpi_sws.jmc.api.mp.Nondet;
+import org.mpi_sws.jmc.runtime.JmcRuntime;
 
 /**
  * Programs that call {@link Thread#run()} themselves. With {@code direct} the body is run by that
