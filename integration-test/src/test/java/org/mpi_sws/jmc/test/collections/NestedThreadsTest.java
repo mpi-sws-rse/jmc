@@ -250,14 +250,23 @@ public class NestedThreadsTest {
         assertEquals(1, found.size(), found.toString());
     }
 
-    private static final String MAKES_A_THREAD = "nested.threads.test.makes.a.thread";
+    /**
+     * Set while a test of the static initializers below runs. JMC runs them again in every later check of
+     * the JVM; they then do nothing that another test could see.
+     */
+    private static final String OWN_TEST = "nested.threads.test.of.initializers";
+
+    private static int drawInOwnTest() {
+        return System.getProperty(OWN_TEST) == null
+                ? 0
+                : ThreadLocalRandom.current().nextInt(1000);
+    }
 
     /** Its initializer runs in a thread at first, and in main from the second execution on. */
     private static class Configuration {
-        static int drawn = ThreadLocalRandom.current().nextInt(1000);
-        // Only for its own test: JMC runs this again in every later check of the JVM.
+        static int drawn = drawInOwnTest();
         static Thread made =
-                System.getProperty(MAKES_A_THREAD) == null
+                System.getProperty(OWN_TEST) == null
                         ? null
                         : new Thread(NestedThreadsTest::nothing);
     }
@@ -272,13 +281,13 @@ public class NestedThreadsTest {
 
     /** Their initializers run in the first execution only. */
     private interface Constants {
-        int DRAWN = ThreadLocalRandom.current().nextInt(1000);
+        int DRAWN = drawInOwnTest();
     }
 
     private enum Kind {
         ONLY;
 
-        final int drawn = ThreadLocalRandom.current().nextInt(1000);
+        final int drawn = drawInOwnTest();
     }
 
     private static Object initializer() {
@@ -295,17 +304,17 @@ public class NestedThreadsTest {
 
     @Test
     void staticInitializer() throws Exception {
-        System.setProperty(MAKES_A_THREAD, "yes");
+        System.setProperty(OWN_TEST, "yes");
         try {
             Set<String> found = outcomes("random", "RANDOM", NestedThreadsTest::initializer);
             assertEquals(1, found.size(), found.toString());
         } finally {
-            System.clearProperty(MAKES_A_THREAD);
+            System.clearProperty(OWN_TEST);
         }
     }
 
     private static class Drawn {
-        static int number = ThreadLocalRandom.current().nextInt(1000);
+        static int number = drawInOwnTest();
     }
 
     /**
@@ -333,7 +342,13 @@ public class NestedThreadsTest {
     /** One check only: a later check in the same JVM would run the initializer again. */
     @Test
     void staticInitializerTrust() throws Exception {
-        Set<String> found = outcomes("trust", "FIFO", NestedThreadsTest::initializerAfterADraw);
+        Set<String> found;
+        System.setProperty(OWN_TEST, "yes");
+        try {
+            found = outcomes("trust", "FIFO", NestedThreadsTest::initializerAfterADraw);
+        } finally {
+            System.clearProperty(OWN_TEST);
+        }
         assertEquals(2, found.size(), found.toString());
         Set<String> drawn = new TreeSet<>();
         found.forEach(f -> drawn.add(f.substring(2)));
