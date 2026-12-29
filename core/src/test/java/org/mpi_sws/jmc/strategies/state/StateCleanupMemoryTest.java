@@ -6,6 +6,7 @@ import static org.mpi_sws.jmc.strategies.state.StateTestSupport.WATCH;
 import static org.mpi_sws.jmc.strategies.state.StateTestSupport.expectError;
 import static org.mpi_sws.jmc.strategies.state.StateTestSupport.runStateRaw;
 
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.mpi_sws.jmc.api.mp.Channel;
@@ -57,6 +58,22 @@ class StateCleanupMemoryTest {
 
     /** The owner that the events name for a field. */
     private static final String OWNER = "Owner";
+
+    /**
+     * The class that the events name for a static field. The strategy accepts a write of main to a static field only
+     * if the class is registered with a static initializer. The agent registers a class in its initializer; here it is
+     * done by hand.
+     */
+    static final class Statics {
+
+        /** What the agent adds: the runtime calls it before each execution. */
+        static void $staticInitExplicit() {}
+    }
+
+    @BeforeAll
+    static void registerStatics() {
+        JmcRuntimeUtils.registerStaticInitializedClass(Statics.class);
+    }
 
     // ------------------------------------------------------------------ memory
 
@@ -142,7 +159,7 @@ class StateCleanupMemoryTest {
     }
 
     private static Flag field(Object object, String name) {
-        return new Field(object, OWNER, name, new boolean[1]);
+        return new Field(object, object == null ? Statics.class.getName() : OWNER, name, new boolean[1]);
     }
 
     // ------------------------------------------------------------------ programs
@@ -612,7 +629,9 @@ class StateCleanupMemoryTest {
 
     /**
      * Loads the classes below whose names begin with Init itself, and all others as usual. Each run of a program uses a
-     * loader of its own, so that the static initialisers run in each run.
+     * loader of its own, so that the static initialisers run in each run. A class whose static field main writes
+     * registers itself with the runtime, as the agent makes it do; the runtime then calls its {@code
+     * $staticInitExplicit} before each execution after that.
      */
     private static final class Fresh extends ClassLoader {
         private static final String PREFIX = StateCleanupMemoryTest.class.getName() + "$Init";
@@ -679,9 +698,15 @@ class StateCleanupMemoryTest {
         }
     }
 
-    /** Shared by the programs; without an initialiser. */
+    /** Shared by the programs. */
     static final class InitShared {
         static boolean done;
+
+        static {
+            JmcRuntimeUtils.registerStaticInitializedClass(InitShared.class);
+        }
+
+        static void $staticInitExplicit() {}
 
         static void set() {
             InitReport.write(null, InitShared.class, "done");
@@ -698,9 +723,12 @@ class StateCleanupMemoryTest {
         static boolean on;
 
         static {
+            JmcRuntimeUtils.registerStaticInitializedClass(InitConstant.class);
             InitReport.write(null, InitConstant.class, "on");
             on = true;
         }
+
+        static void $staticInitExplicit() {}
 
         static boolean get() {
             return InitReport.read(on, null, InitConstant.class, "on");
@@ -737,6 +765,7 @@ class StateCleanupMemoryTest {
         static boolean[] array;
 
         static {
+            JmcRuntimeUtils.registerStaticInitializedClass(InitHolder.class);
             InitSettings made = new InitSettings();
             InitReport.write(null, InitHolder.class, "settings");
             settings = made;
@@ -745,6 +774,8 @@ class StateCleanupMemoryTest {
             InitReport.write(null, InitHolder.class, "array");
             array = filled;
         }
+
+        static void $staticInitExplicit() {}
 
         static boolean get() {
             InitSettings s = settings;
@@ -821,10 +852,13 @@ class StateCleanupMemoryTest {
         static boolean seen;
 
         static {
+            JmcRuntimeUtils.registerStaticInitializedClass(InitCopy.class);
             boolean v = InitShared.get();
             InitReport.write(null, InitCopy.class, "seen");
             seen = v;
         }
+
+        static void $staticInitExplicit() {}
 
         static boolean get() {
             return InitReport.read(seen, null, InitCopy.class, "seen");
@@ -986,9 +1020,12 @@ class StateCleanupMemoryTest {
         static Thread creator;
 
         static {
+            JmcRuntimeUtils.registerStaticInitializedClass(InitThread.class);
             InitReport.write(null, InitThread.class, "creator");
             creator = Thread.currentThread();
         }
+
+        static void $staticInitExplicit() {}
 
         static Thread get() {
             Thread t = creator;
