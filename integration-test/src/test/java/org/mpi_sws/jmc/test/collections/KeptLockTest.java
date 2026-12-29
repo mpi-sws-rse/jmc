@@ -1,7 +1,6 @@
 package org.mpi_sws.jmc.test.collections;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -22,11 +21,6 @@ import java.util.function.Supplier;
  * execution must not be there in the next.
  */
 public class KeptLockTest {
-
-    /** The constant of an interface is made once, not for each execution. */
-    private interface Kept {
-        ReentrantReadWriteLock LOCK = new ReentrantReadWriteLock();
-    }
 
     private static class Shared {
         int x;
@@ -87,14 +81,21 @@ public class KeptLockTest {
     @ParameterizedTest
     @ValueSource(strings = {"FIFO", "LIFO", "RANDOM"})
     void sameExecutionsAsANewLock(String policy) throws Exception {
-        assumeFalse(
-                "on".equals(System.getProperty("jmc.managedStatics")),
-                "such a constant is then refused under trust");
-        // The lock is made here: under trust its creation would be in the first execution only.
-        assertEquals("[0, 1]", check("random", "RANDOM", () -> Kept.LOCK).substring(0, 6));
+        // The lock is made here, and not used: its creation in a check under trust would be in the
+        // first execution only.
+        ReentrantReadWriteLock[] kept = new ReentrantReadWriteLock[1];
+        check(
+                "random",
+                "RANDOM",
+                () -> {
+                    if (kept[0] == null) {
+                        kept[0] = new ReentrantReadWriteLock();
+                    }
+                    return new ReentrantReadWriteLock();
+                });
         String expected = check("trust", policy, ReentrantReadWriteLock::new);
         assertEquals("[0, 1]", expected.substring(0, 6));
-        assertEquals(expected, check("trust", policy, () -> Kept.LOCK));
-        assertEquals(expected, check("trust", policy, () -> Kept.LOCK));
+        assertEquals(expected, check("trust", policy, () -> kept[0]));
+        assertEquals(expected, check("trust", policy, () -> kept[0]));
     }
 }
