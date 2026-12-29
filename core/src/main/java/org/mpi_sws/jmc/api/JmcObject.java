@@ -49,9 +49,28 @@ public class JmcObject {
      */
     public static void objectWait(Object o, long timeoutMillis) throws InterruptedException {
         JmcRuntime.refuseOutside("java.lang.Object.wait()");
-        JmcReentrantLock lock = heldMonitor(o);
-        boolean onThread = o instanceof Thread;
-        o = lock.getInstance();
+        waitOn(heldMonitor(o), timeoutMillis, o instanceof Thread);
+    }
+
+    /**
+     * Waits on the monitor that a lock stands for, without a time limit. For the replacements; not
+     * for programs.
+     *
+     * @param lock the lock of the monitor, held by the calling thread
+     * @throws InterruptedException if the wait or wakeup is interrupted
+     */
+    public static void waitOn(JmcReentrantLock lock) throws InterruptedException {
+        waitOn(lock, 0, false);
+    }
+
+    private static void waitOn(JmcReentrantLock lock, long timeoutMillis, boolean onThread)
+            throws InterruptedException {
+        if (notifiesNobody()) {
+            // It is no waiter either: it would take a notification from another one. It is halted again,
+            // with the monitor held, so that its cleanup goes on.
+            JmcRuntime.haltAgain();
+        }
+        Object o = lock.getInstance();
         JmcRuntimeEvent event =
                 new JmcRuntimeEvent.Builder()
                         .type(JmcRuntimeEvent.Type.WAIT_EVENT)
@@ -123,8 +142,7 @@ public class JmcObject {
     }
 
     /**
-     * Replacement for {@code o.notify()}: reports a {@code NOTIFY_EVENT}, and yields
-     * unless the strategy needs an event in each step.
+     * Replacement for {@code o.notify()}: reports a {@code NOTIFY_EVENT}, and yields.
      *
      * <p>Looks up the monitor's {@link JmcReentrantLock} (throwing if the task does not
      * hold the monitor); {@code TrackWaitNotify} then moves one of the object's waiters
@@ -143,7 +161,17 @@ public class JmcObject {
             // Nobody waits: that is refused there.
             return;
         }
-        o = lock.getInstance();
+        notifyOn(lock);
+    }
+
+    /**
+     * Notifies one task that waits on the monitor that a lock stands for. For {@link
+     * #objectNotify(Object)} and the replacements; not for programs.
+     *
+     * @param lock the lock of the monitor, held by the calling task
+     */
+    public static void notifyOn(JmcReentrantLock lock) {
+        Object o = lock.getInstance();
         JmcRuntimeEvent event =
                 new JmcRuntimeEvent.Builder()
                         .type(JmcRuntimeEvent.Type.NOTIFY_EVENT)
@@ -155,7 +183,7 @@ public class JmcObject {
 
     /**
      * Replacement for {@code o.notifyAll()}: reports a {@code NOTIFY_ALL_EVENT}, and
-     * yields unless the strategy needs an event in each step.
+     * yields.
      *
      * <p>Looks up the monitor's {@link JmcReentrantLock} (throwing if the task does not
      * hold the monitor); {@code TrackWaitNotify} then moves all of the object's waiters
@@ -185,13 +213,32 @@ public class JmcObject {
     }
 
     /**
-     * Reports the event, and yields unless the strategy needs an event in each step. Neither an interrupt
-     * meanwhile nor a halt without an error is the matter of notify.
+     * Whether a notification of the calling task wakes nobody. A task that was halted notifies nobody:
+     * what it does in a {@code finally} block, for example after a false assumption, is no part of the
+     * execution. For this class and the replacements; not for programs.
+     *
+     * @return whether the calling task was halted while the execution goes on
+     */
+    public static boolean notifiesNobody() {
+        if (JmcRuntime.isTaskHalted() && !JmcRuntime.hasExecutionEnded()) {
+            // It goes on with its cleanup, which can release a lock that another task waits for.
+            JmcRuntime.countStep();
+            return true;
+        }
+        return false;
+    }
+
+    /**
+     * Reports the event, and yields. Neither an interrupt meanwhile nor a halt without an error is the
+     * matter of notify.
      */
     private static void reportNotification(JmcRuntimeEvent event) {
+        if (notifiesNobody()) {
+            return;
+        }
         try {
             JmcRuntime.updateEvent(event);
-            JmcRuntime.yieldAfterUnorderedEvent();
+            JmcRuntime.yield();
         } catch (HaltExecutionException e) {
             if (!(e.givenCause() instanceof InterruptedException)
                     && e.getType() != HaltExecutionException.Type.ALL_OK) {

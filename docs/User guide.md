@@ -82,10 +82,35 @@ has no execution in which the time runs out, and would miss what the program doe
 pool never times out: after a shutdown it waits until all tasks have ended and returns `true`; without a shutdown it
 returns `false` at once. A failure that needs the time to run out after the shutdown, while tasks still run, is not
 found. If the tasks can never end because of a deadlock, the check ends with "not supported": under `trust` and the
-estimators built on it for a deadlock on locks, under `random`, `pct` and `fair-pct` for every deadlock
+estimators built on it if a thread waits for a lock or for a notification, under `random`, `pct` and `fair-pct` for every deadlock
 that they find. The same holds for a deadlock after a call that can end a wait in Java but not in JMC, wherever it was in
 the execution: `Future.cancel`, `shutdownNow`, `invokeAll`, `invokeAny`, a periodic task, or an interrupt of main or of
 a pool's thread. The failure of a thread or task that came before is reported instead. `invokeAll` and `invokeAny` ignore their time limit.
+
+## Conditions, and tasks that wait for a worker
+
+- **Conditions**: `await()` and `awaitUninterruptibly()` of a condition of a `ReentrantLock` work under `trust`,
+  `random`, `pct`, `fair-pct` and `jmt`. Under the estimators built on `trust`, `must`, `mp-state` and `mp-random`, and when graph
+  coverage is measured, they are refused ("not supported"). A wait with a time limit is refused under every strategy. A call of
+  `interrupt()` on a waiting thread is refused, and an interrupt by a library is not modelled. A signal that comes
+  before the wait is lost, as in Java. If main then waits without end, `jmt` reports a deadlock; `random`, `pct` and
+  `fair-pct` count the execution as blocked, log the deadlock and go on, so the check can pass. `trust` counts an
+  execution in which any thread waits without end as blocked, and goes on too.
+- **Pools under `trust`, `trust-estimation`, `wg-trust-estimation` and `testor`**: a task that finds no free worker ends
+  the check as incomplete ("a task has to wait for a worker of a thread pool"), because the order in which such tasks
+  start is not explored. This holds for pools with two or more workers, and for a scheduled pool also with one. Use a
+  pool with as many workers as tasks, or the strategy `random` or `pct`, which do not explore every execution. In a pool
+  with one worker made by `newFixedThreadPool` or `newSingleThreadExecutor` tasks can wait: they run in the order of
+  their submission. Under these four strategies, `isTerminated()` of any pool that is shut down ends the check as
+  incomplete, unless the same thread has called `awaitTermination()` after the shutdown and before it.
+
+## wait and notify under trust
+
+`trust` explores programs with `wait()`, `notifyAll()` and `notify()`. An execution in which a thread waits for ever is
+counted as blocked and is no failure, also if main has ended or the thread is a daemon thread. A thread that a false
+assumption has stopped sends no more notifications and does not wait. The check ends with "not
+supported" at a `notify()` while several threads wait on the object, at a wait with a time limit, and at a wait on a
+`Thread` object. The estimators built on `trust` refuse every wait.
 
 ## Threads that main does not join
 
@@ -113,6 +138,63 @@ the same JVM, which waits for the threads that an earlier check has left and is 
 
 A second `start()` of a thread throws `IllegalThreadStateException`, as in Java. If another thread has made the first one, the
 check refuses it, also when a join fixes the order: which of the two fails is no event.
+
+## Thread names
+
+The main thread is called `main` in a check. A thread that the program does not name, and a thread of a pool, gets a
+name of the JDK's form, `Thread-N` or `pool-N-thread-M`. A strategy that repeats an execution finds the same names,
+except `M` in a pool with several threads. The numbers can differ from the JDK's: main's first unnamed thread is
+`Thread-2`, and the first one that this thread creates is `Thread-2001`. JMC does not call the `ThreadFactory` of a pool,
+so the names it gives are not seen.
+
+`getName()`, `toString()` and `setName()` are no events: a strategy does not explore the two orders of a `setName()` and another use
+of the same name. The report of a check names two limits (`getLimits()`, and a warning in the log):
+
+- the program has read a name that was generated;
+- one task has set a name that another task uses. This is not reported if the task that has created the thread names it
+  and then starts it, and after that only this task and the thread itself read the name.
+
+As in the JDK, `toString()` of a thread leaves out the thread group once the thread has ended. If the thread is not
+joined before, the text can differ when an execution is repeated, and the report does not say so.
+
+## Collections
+
+JMC replaces three collections of `java.util.concurrent`, so that the strategy sees their accesses:
+
+| Class | Modelled as | Refused |
+|---|---|---|
+| `CopyOnWriteArrayList` | one read event for a call that reads; a critical section for a call that modifies | `subList`, `reversed` |
+| `ConcurrentSkipListMap` | the same for each entry; an iterator or a bulk call reads once for each step | submaps, descending views, `clone` |
+| `ConcurrentHashMap`, `newKeySet` | as above; `compute`, `computeIfAbsent`, `computeIfPresent` and `merge` run their function in the critical section | bulk calls with a parallelism threshold, a modification of the map by such a function |
+
+All three refuse parallel streams (`parallelStream()`, `stream().parallel()`), `trySplit()` of a spliterator and
+serialization; the strategy `jmt` does not support the two maps. A refused call ends the check with "not supported" and
+the name of the call. Other classes of `java.util.concurrent` with shared state, such as `ConcurrentLinkedQueue`, are
+refused where they are created. A collection of these classes that a library has made is refused where the program uses
+it through a type of `java.util.concurrent`.
+
+The report names the limits of the calls that the program has used. For both maps `size()` is exact, while the JDK's can
+miss unfinished modifications, and an iterator takes a value and finds the next entry in one step. For
+`ConcurrentHashMap`:
+
+- the entries come in the order in which their keys were first added, not in the order of the hash codes;
+- while a function runs, every other modification of the map waits; in the JDK only some with a key in the same bin do,
+  so a deadlock that JMC finds there may not exist in the JDK;
+- a stream that is made before the map has had an entry sees later entries, and `estimateSize()` of a spliterator is
+  `Long.MAX_VALUE`.
+
+## Calls that JMC does not see
+
+The agent rewrites the calls in the classes that it instruments. It does not see, and does not refuse:
+
+- calls by reflection or method handles, except those listed under "Fields reached without a field instruction";
+- calls in enums, in classes with a `finalize()` method, in classes marked `@JmcIgnoreInstrumentation` and in
+  libraries outside the instrumented packages;
+- calls through an interface that does not belong to `java.util.concurrent`: `getName()` of a thread through an
+  interface of the program gives the name without a note in the report, and a `ConcurrentHashMap` that a library has made
+  and that the program holds as a `java.util.Map` runs the JDK's code.
+
+What a library does with threads of its own is described in the next section.
 
 ## Threads that JMC does not control
 
@@ -201,7 +283,7 @@ not repeat an execution" and names the first difference. This says nothing about
 - a static field that keeps its value from an earlier execution, for example a cache or a counter;
 - a static initialiser: the execution that uses a class first in the JVM runs it at that point, later ones at their
   start. The class can be one that the compiler adds, as for a `switch` over an enum;
-- the clock, and random numbers.
+- the clock, and random numbers other than those of `JmcRandom` and `ThreadLocalRandom`.
 
 The second cause concerns correct programs too: one is refused if it uses a class with a static initialiser for the
 first time after another recorded step, such as a write of a field that threads can share, making a lock, or the use of
@@ -222,7 +304,12 @@ There are two remedies:
   and the Gradle plugin has no setting for it. Much of what it cannot handle ends with "not supported", for example an
   interface with a field that is not a constant, or under `trust` a class that is first used after a thread was started
   and then used by a second thread, main included. The static fields of an enum, and of a class that is not instrumented,
-  keep their values from one execution to the next.
+  keep their values from one execution to the next. A check also ends with "not supported" once a
+  class outside the instrumented packages has been loaded that reads or writes a static field of a
+  class inside them: that access would not initialise the class. The message names the class; have
+  it instrumented too. An access by reflection from such a class is not noticed, nor is an access
+  from a class of the packages `org.apache.logging.log4j` or `org.objectweb.asm` that is loaded
+  before the agent starts.
 
 Not everything is noticed: a difference in values alone, as long as the program reads, writes and locks the same, and a
 difference after the part that is run again.
@@ -239,9 +326,11 @@ and `mp-state`, and those built on them, do not give any numbers: the check ends
 `JmcAssume` that does not hold, because other threads can see the number. Under `must`, use `Nondet`: every choice is
 explored.
 
-**Not noticed:** random numbers of Java itself, such as `java.util.Random`, `Math.random()` and `ThreadLocalRandom`. No
-strategy chooses or records them. A check tries the values that happen to come, and it can say "completed" although
-another value fails.
+`ThreadLocalRandom` gives each task the same numbers in every execution, and the report of the check says that behaviour
+that needs other numbers is not covered. In an enum, in a class with a finalizer and in a library it is Java's own.
+
+**Not noticed:** random numbers of Java itself, such as `java.util.Random` and `Math.random()`. No strategy chooses or
+records them. A check tries the values that happen to come, and it can say "completed" although another value fails.
 
 ## Instrumented code outside a check
 

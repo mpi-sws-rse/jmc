@@ -36,7 +36,7 @@ public class DagEstimator implements MetaGraphEstimator {
 
     /** Creates an estimator with an empty simulator graph. */
     public DagEstimator() {
-        this.executionGraph = new ExecutionGraphSimulator();
+        this.executionGraph = new ExecutionGraphSimulator(false);
     }
 
     /**

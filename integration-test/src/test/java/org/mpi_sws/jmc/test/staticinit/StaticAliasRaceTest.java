@@ -8,9 +8,9 @@ import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
 import org.mpi_sws.jmc.checker.JmcModelChecker;
 
 import java.nio.file.Files;
+import java.util.HashSet;
 import java.util.Set;
 import java.util.TreeSet;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * One static field reached through two class names. {@code Sub} inherits {@code Base.x}; javac
@@ -65,7 +65,7 @@ public class StaticAliasRaceTest {
      * @throws Exception if the run fails
      */
     static Set<Integer> explore(boolean throughSub) throws Exception {
-        Set<Integer> seen = ConcurrentHashMap.newKeySet();
+        Set<Integer> seen = new HashSet<>();
         JmcCheckerConfiguration config = new JmcCheckerConfiguration.Builder()
                 .strategyType("trust")
                 .numIterations(100)

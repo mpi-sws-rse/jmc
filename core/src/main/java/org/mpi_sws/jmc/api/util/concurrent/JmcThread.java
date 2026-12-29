@@ -6,6 +6,7 @@ import java.lang.invoke.MethodType;
 import java.util.function.BooleanSupplier;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.mpi_sws.jmc.runtime.CheckLimits;
 import org.mpi_sws.jmc.runtime.Generation;
 import org.mpi_sws.jmc.runtime.GenerationCarrier;
 import org.mpi_sws.jmc.runtime.HaltExecutionException;
@@ -18,6 +19,8 @@ import org.mpi_sws.jmc.runtime.JmcUnsupportedEventException;
 import org.mpi_sws.jmc.runtime.LeftoverThreadExit;
 import org.mpi_sws.jmc.runtime.ThreadExit;
 import org.mpi_sws.jmc.strategies.tracker.TrackTasks;
+
+import java.util.Objects;
 
 /**
  * This class is a wrapper around the Java Thread class - {@link java.lang.Thread}. It is used to
@@ -75,6 +78,9 @@ public class JmcThread extends Thread implements GenerationCarrier {
     /** Whether the JVM has called {@link #run()} on this thread. Read and written by this thread only. */
     private boolean entered;
 
+    /** The name as the program sees it; for a wrapper that of the thread it stands for. */
+    private final JmcThreadName name;
+
     /** The text of the first throwable told to the runtime; {@code null} if there was none. */
     private volatile String failureText;
 
@@ -96,6 +102,29 @@ public class JmcThread extends Thread implements GenerationCarrier {
     }
 
     /**
+     * Constructs a new JmcThread object with the given name.
+     *
+     * @throws NullPointerException if the name is null; no task is created then
+     */
+    public JmcThread(String name) {
+        this(null, name);
+    }
+
+    /**
+     * Constructs a new JmcThread object with the given Runnable and name.
+     *
+     * @throws NullPointerException if the name is null; no task is created then
+     */
+    public JmcThread(Runnable r, String name) {
+        this(r, Objects.requireNonNull(name, "'name' cannot be null"), JmcRuntime.addNewThread());
+    }
+
+    private JmcThread(Runnable r, String name, Long jmcThreadId) {
+        this(r, jmcThreadId);
+        setName(name);
+    }
+
+    /**
      * Private constructor for wrapping an existing thread/runnable.
      *
      * <p>When {@code initialize} is {@code true} a new runtime task is allocated and the interrupt
@@ -109,13 +138,23 @@ public class JmcThread extends Thread implements GenerationCarrier {
         super(r);
         if (initialize) {
             this.jmcThreadId = JmcRuntime.addNewTask();
+            this.generation = Generation.current(); // first: currentTask() ends a leftover thread
             this.createdBy = JmcRuntime.currentTask();
-            this.generation = Generation.current();
+            JmcTaskName.made(jmcThreadId, createdBy, generation);
             super.setUncaughtExceptionHandler(this::handleInterrupt);
+            this.name = nameAfterTask();
         } else {
             this.jmcThreadId = null;
             this.createdBy = null;
             this.generation = NONE;
+            JmcThreadName ofWorker = JmcPoolNames.ofWorker();
+            this.name =
+                    ofWorker != null
+                            ? ofWorker
+                            : isMainTask()
+                                    ? JmcThreadName.ofMain()
+                                    : JmcThreadName.ofUnknown((Thread) r);
+            setName(name.current());
         }
         this.startedBy = createdBy;
     }
@@ -126,10 +165,12 @@ public class JmcThread extends Thread implements GenerationCarrier {
     public JmcThread(Long jmcThreadId) {
         super();
         this.jmcThreadId = jmcThreadId;
+        this.generation = Generation.current(); // first: currentTask() ends a leftover thread
         this.createdBy = JmcRuntime.currentTask();
         this.startedBy = createdBy;
-        this.generation = Generation.current();
+        JmcTaskName.made(jmcThreadId, createdBy, generation);
         super.setUncaughtExceptionHandler(this::handleInterrupt);
+        this.name = nameAfterTask();
         LOGGER = LogManager.getLogger(JmcThread.class.getName() + " Task=" + jmcThreadId);
     }
 
@@ -139,10 +180,67 @@ public class JmcThread extends Thread implements GenerationCarrier {
     public JmcThread(Runnable r, Long jmcThreadId) {
         super(r);
         this.jmcThreadId = jmcThreadId;
+        this.generation = Generation.current(); // first: currentTask() ends a leftover thread
         this.createdBy = JmcRuntime.currentTask();
         this.startedBy = createdBy;
-        this.generation = Generation.current();
+        JmcTaskName.made(jmcThreadId, createdBy, generation);
         super.setUncaughtExceptionHandler(this::handleInterrupt);
+        this.name = nameAfterTask();
+    }
+
+    /**
+     * Names an unnamed thread after its task, by the number that {@link JmcTaskName#digits} gives.
+     * The JDK's own numbers go on from one execution to the next, and depend on the order in which
+     * tasks create threads, so that a program which uses such a name would not repeat itself. The
+     * first unnamed thread of main, which is task 1, is {@code Thread-2}.
+     */
+    private JmcThreadName nameAfterTask() {
+        JmcTaskName task = JmcTaskName.of(jmcThreadId);
+        setName("Thread-" + (task == null ? jmcThreadId : task.digits(2)));
+        return new JmcThreadName(this, createdBy, jmcThreadId);
+    }
+
+    /**
+     * Replaces {@link Thread#getName()}, which is final. The call is no event.
+     *
+     * @param thread the thread
+     * @return its name
+     */
+    public static String nameOf(Thread thread) {
+        return thread instanceof JmcThread t
+                ? t.name.get()
+                : new JmcThreadName(thread.getName()).get();
+    }
+
+    /**
+     * Replaces {@link Thread#setName(String)}, which is final. The call is no event.
+     *
+     * @param thread the thread
+     * @param name its new name
+     */
+    public static void rename(Thread thread, String name) {
+        thread.setName(name);
+        if (thread instanceof JmcThread t) {
+            t.name.set(name);
+        } else if (JmcRefusal.inACheck()) {
+            // a thread of a library: who else uses its name is not known
+            CheckLimits.note(JmcThreadName.SET_LIMIT);
+        }
+    }
+
+    /**
+     * Whether the calling thread, which is not a JmcThread, runs the main task of a check. The JVM's
+     * thread can have any name then, such as that of the build tool's worker.
+     */
+    private static boolean isMainTask() {
+        if (Generation.isLeftover()) {
+            return false;
+        }
+        try {
+            return JmcRuntime.currentTask() == 1L;
+        } catch (HaltExecutionException | NullPointerException e) {
+            return false; // no check is running
+        }
     }
 
     /**
@@ -598,6 +696,7 @@ public class JmcThread extends Thread implements GenerationCarrier {
         // The started task inherits the starter's causal past, which need not be the creator's.
         // Thread.start() orders this write before run() reads it.
         startedBy = taskId;
+        name.started(taskId);
         JmcRuntime.threadStarts(jmcThreadId);
         JmcRuntime.pause(taskId);
         super.start();
@@ -617,6 +716,7 @@ public class JmcThread extends Thread implements GenerationCarrier {
         }
         inAPool = true;
         startedBy = JmcRuntime.currentTask();
+        name.started(startedBy);
         JmcRuntime.threadStarts(jmcThreadId);
         return this;
     }
@@ -782,14 +882,16 @@ public class JmcThread extends Thread implements GenerationCarrier {
         }
     }
 
-    /**
-     * Returns a string representation of this thread, including the
-     * thread's name, priority, and thread group.
-     *
-     * @return a string representation of this thread.
-     */
+    /** The text of the JDK, which contains the name: a use of it by the program, as {@link #nameOf}. */
     @Override
     public String toString() {
-        return "JmcThread-" + jmcThreadId;
+        ThreadGroup group = getThreadGroup();
+        return "Thread["
+                + name.get()
+                + ","
+                + getPriority()
+                + ","
+                + (group == null ? "" : group.getName())
+                + "]";
     }
 }

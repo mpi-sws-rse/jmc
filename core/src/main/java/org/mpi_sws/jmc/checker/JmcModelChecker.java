@@ -4,6 +4,7 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 import org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException;
+import org.mpi_sws.jmc.runtime.CheckLimits;
 import org.mpi_sws.jmc.runtime.HaltCheckerException;
 import org.mpi_sws.jmc.runtime.HaltExecutionException;
 import org.mpi_sws.jmc.runtime.HaltTaskException;
@@ -248,6 +249,7 @@ public class JmcModelChecker {
             timeoutMarker = startTime + config.getTimeout().toMillis();
         }
         emptySolvers();
+        CheckLimits.begin();
         // Before the set-up: from then on the runtime takes a thread that it does not know for a task.
         JmcRefusal.begin();
         boolean setUp = false;
@@ -496,6 +498,10 @@ public class JmcModelChecker {
             LOGGER.info("Model checking explored: {} completed iterations", totalIterations -
                     report.getBlockedIterations());
             LOGGER.info("Model checking explored: {} blocked iterations", report.getBlockedIterations());
+            report.setLimits(CheckLimits.noted());
+            for (String limit : report.getLimits()) {
+                LOGGER.warn("The result holds under this limit: {}", limit);
+            }
         }
         return report;
     }
@@ -556,6 +562,7 @@ public class JmcModelChecker {
     public void replay(JmcTestTarget target) throws JmcCheckerException {
         JmcRuntimeConfiguration runtimeConfig = config.toRuntimeConfiguration();
         emptySolvers();
+        CheckLimits.begin();
         JmcRefusal.begin();
         boolean setUp = false;
         try {

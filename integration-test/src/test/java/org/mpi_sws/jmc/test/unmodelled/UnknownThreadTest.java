@@ -16,13 +16,16 @@ import org.mpi_sws.jmc.checker.JmcModelChecker;
 import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 import org.mpi_sws.jmc.annotations.JmcIgnoreInstrumentation;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.List;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ForkJoinPool;
+import java.util.concurrent.ForkJoinTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
@@ -89,8 +92,22 @@ public class UnknownThreadTest {
             for (int i = 0; i < numbers.length; i++) {
                 numbers[i] = i * 7919 % numbers.length;
             }
-            Arrays.parallelSort(numbers, order);
+            if (ForkJoinPool.getCommonPoolParallelism() > 1) {
+                Arrays.parallelSort(numbers, order);
+                return;
+            }
+            // On a machine with two processors the JDK sorts in the caller alone.
+            int part = numbers.length / 4;
+            List<ForkJoinTask<?>> parts = new ArrayList<>();
+            for (int i = 0; i < 4; i++) {
+                int from = i * part;
+                parts.add(OWN_POOL.submit(() -> Arrays.sort(numbers, from, from + part, order)));
+            }
+            parts.forEach(ForkJoinTask::join);
+            OWN_POOL.submit(() -> Arrays.sort(numbers, order)).join();
         }
+
+        private static final ForkJoinPool OWN_POOL = new ForkJoinPool(4);
 
         /** The caller waits for ever if the function throws. */
         static void runAndWait(Runnable function) {
@@ -105,7 +122,8 @@ public class UnknownThreadTest {
         }
 
         static boolean emptyThePool() {
-            return ForkJoinPool.commonPool().awaitQuiescence(30, TimeUnit.SECONDS);
+            return ForkJoinPool.commonPool().awaitQuiescence(30, TimeUnit.SECONDS)
+                    && OWN_POOL.awaitQuiescence(30, TimeUnit.SECONDS);
         }
 
         /** Keeps all threads of the common pool busy, so that the caller does the whole work. */

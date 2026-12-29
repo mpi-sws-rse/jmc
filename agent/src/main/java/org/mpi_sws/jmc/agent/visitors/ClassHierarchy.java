@@ -210,6 +210,56 @@ final class ClassHierarchy {
         return false;
     }
 
+    /**
+     * Whether a call runs code of the JDK that JMC does not control, because of the superclasses of the
+     * class that it names. That is so for every method of a class outside the agent's scope that extends
+     * {@code Thread} or a class of {@code java.util.concurrent}: also a method that it declares itself can
+     * use what it inherits. Of an instrumented class whose superclass JMC does not replace, it is so for
+     * the methods that it inherits; if the superclass is a thread pool, for all methods. An instrumented
+     * class whose superclass is a replacement has no such method here, and neither has a class that
+     * extends a harmless one, such as an exception.
+     *
+     * @param type the internal name of the class that the call names
+     * @param name the name of the method
+     * @param descriptor its descriptor
+     * @return whether the call has to be refused; false for the constructor of an instrumented class,
+     *     which calls the one of the superclass, where the refusal is
+     */
+    boolean isUncontrolled(String type, String name, String descriptor) {
+        if (type.startsWith("[") || isJmcOrJdk(type)) {
+            return false;
+        }
+        Set<String> seen = new HashSet<>();
+        String below = type;
+        String up = header(type).superName;
+        while (up != null && !isJmcOrJdk(up) && seen.add(up)) {
+            below = up;
+            up = header(up).superName;
+        }
+        if (up == null || !ModelledClasses.isUncontrolled(up)) {
+            return false;
+        }
+        if (name.equals("<init>")) {
+            return !isInstrumented(type);
+        }
+        if (ModelledClasses.canBeOfTheJdk(up) || !isInstrumented(below)) {
+            return true;
+        }
+        // the JVM looks in all superclasses before it looks in an interface
+        String declaring = type;
+        while (declaring != null && !declares(declaring, name, descriptor)) {
+            declaring = header(declaring).superName;
+        }
+        if (declaring == null) {
+            declaring = declaring(type, name, descriptor);
+        }
+        return declaring != null && isJmcOrJdk(declaring);
+    }
+
+    private static boolean isJmcOrJdk(String type) {
+        return type.startsWith("java/") || type.startsWith("org/mpi_sws/jmc/api/");
+    }
+
     /** Whether values of the replacement can be used as values of the replaced type. */
     boolean extendsReplaced(String replacement, String replaced) {
         return isAssignable(replaced, replacement);
@@ -343,7 +393,10 @@ final class ClassHierarchy {
         }
         if (!instrumented) {
             try {
-                return header(Class.forName(type.replace('/', '.'), false, loader));
+                Class<?> found = Class.forName(type.replace('/', '.'), false, loader);
+                // A class that is loaded here is not shown to the agent.
+                JmcOutsideUseScan.check(found);
+                return header(found);
             } catch (ClassNotFoundException | LinkageError e) {
                 return UNKNOWN;
             }
@@ -422,12 +475,7 @@ final class ClassHierarchy {
                         written[0] = superName;
                     }
                 };
-        // Every visitor of the chain of JmcVisitor that replaces a superclass.
-        new JmcScheduledExecutorVisitor.JmcScheduledExecutorClassVisitor(
-                        new JmcFutureVisitor.JmcExecutorsClassVisitor(
-                                new JmcAtomicVisitor(
-                                        new JmcReentrantLockVisitor(
-                                                new JmcThreadVisitor.ThreadClassVisitor(end)))))
+        JmcVisitor.replaceLibraryClasses(end)
                 .visit(Opcodes.V17, 0, "C", null, superName, null);
         return written[0];
     }

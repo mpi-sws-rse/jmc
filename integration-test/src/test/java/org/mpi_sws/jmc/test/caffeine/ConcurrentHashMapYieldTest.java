@@ -1,6 +1,5 @@
 package org.mpi_sws.jmc.test.caffeine;
 
-import org.junit.jupiter.api.Disabled;
 import org.mpi_sws.jmc.annotations.JmcCheck;
 import org.mpi_sws.jmc.annotations.JmcCheckConfiguration;
 
@@ -10,34 +9,20 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * Reproduces the JDK monitor / yield deadlock issue.
- *
- * Caffeine calls user code (removal listeners, weighers) from inside
- * ConcurrentHashMap.compute(). The JDK holds an internal bin-level monitor
- * during compute(). If JMC yields inside the compute lambda (due to field
- * read/write instrumentation), another JMC-scheduled task that also tries
- * to access the same ConcurrentHashMap bin will block on the real JVM monitor.
- * But JMC's scheduler doesn't know about this JVM-level blocking, so it may
- * never schedule the lock holder back, causing a deadlock.
- *
- * This test creates exactly that scenario:
- * - Thread A calls map.compute(key, ...) which holds an internal JDK monitor on the bin
- * - Inside the compute lambda, instrumented field reads yield to the scheduler
- * - Thread B is scheduled and tries map.get(key) or map.compute(key, ...)
- * - Thread B blocks on the JDK monitor, but JMC doesn't know it's blocked
- *
- * EXPECTED: Deadlock/hang with current JMC (yields inside compute are unsafe)
- * FIX NEEDED: Suppress yields while inside ConcurrentHashMap.compute/merge/computeIfAbsent
+ * Functions that run inside a {@link ConcurrentHashMap} and make steps the strategy sees, as Caffeine
+ * does when it calls a weigher inside {@code compute}. The JDK's map holds a monitor meanwhile, for
+ * which JMC does not know that another thread waits; JMC's map holds a lock of JMC.
  */
 public class ConcurrentHashMapYieldTest {
 
     /**
      * Two threads both call compute() on the same key.
      * Inside the compute function, we access an instrumented field (which triggers a yield).
-     * With current JMC, this can deadlock because the JDK bin-level lock is held during compute.
+     * The other thread has to wait until the function has ended.
      */
-    @Disabled
-    public void testComputeOnSameKeyDeadlock() throws Exception {
+    @JmcCheck
+    @JmcCheckConfiguration(numIterations = 200, strategy = "random")
+    public void testComputeOnSameKey() throws Exception {
         ConcurrentHashMap<String, Integer> map = new ConcurrentHashMap<>();
         map.put("key", 0);
 
@@ -47,7 +32,7 @@ public class ConcurrentHashMapYieldTest {
         Thread t1 = new Thread(() -> {
             map.compute("key", (k, v) -> {
                 // This field read is instrumented and yields.
-                // The JDK bin-level monitor is held here.
+                // The map's lock is held here.
                 int current = sharedCounter.get();
                 return (v == null ? 0 : v) + 1;
             });
@@ -73,10 +58,10 @@ public class ConcurrentHashMapYieldTest {
     /**
      * One thread calls computeIfAbsent, another calls get on the same key.
      * computeIfAbsent holds the JDK bin lock while the mapping function runs.
-     * If JMC yields inside the mapping function and schedules thread B,
-     * thread B's get() on the same bin will block on the JDK monitor.
+     * A get meanwhile does not wait and finds nothing.
      */
-    @Disabled
+    @JmcCheck
+    @JmcCheckConfiguration(numIterations = 200, strategy = "random")
     public void testComputeIfAbsentVsGet() throws Exception {
         ConcurrentHashMap<String, Integer> map = new ConcurrentHashMap<>();
         AtomicInteger result = new AtomicInteger(-1);
@@ -92,8 +77,6 @@ public class ConcurrentHashMapYieldTest {
         });
 
         Thread t2 = new Thread(() -> {
-            // This get() on the same key may block on the JDK bin monitor
-            // if the scheduler yields T1 inside computeIfAbsent and schedules T2
             Integer val = map.get("key");
             if (val != null) {
                 result.set(val);
@@ -115,7 +98,8 @@ public class ConcurrentHashMapYieldTest {
      * This is more realistic for Caffeine which accesses weigher results,
      * node fields, etc. inside compute lambdas.
      */
-    @Disabled
+    @JmcCheck
+    @JmcCheckConfiguration(numIterations = 200, strategy = "random")
     public void testComputeWithPlainFieldAccess() throws Exception {
         ConcurrentHashMap<Integer, Integer> map = new ConcurrentHashMap<>();
         for (int i = 0; i < 5; i++) {

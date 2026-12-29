@@ -8,11 +8,18 @@ import org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException;
 import java.lang.invoke.MethodType;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentSkipListMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.ForkJoinTask;
 import java.util.concurrent.ForkJoinWorkerThread;
 import java.util.concurrent.Future;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -21,6 +28,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.atomic.AtomicReferenceArray;
 import java.util.concurrent.atomic.AtomicStampedReference;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.concurrent.locks.ReentrantReadWriteLock;
 
 /**
  * Ends a check whose program reaches a call that JMC does not model.
@@ -45,6 +53,11 @@ import java.util.concurrent.locks.ReentrantLock;
  * its packages, an enum, a class with a finalizer, a class marked to be ignored) is not reported.
  * The record is in this class as the checker loads it: a second copy of this class in another
  * class loader has its own record.
+ *
+ * <p>The same holds for a class outside the agent's packages that uses a static field of a class
+ * inside them while the agent manages static initialization: its access has no call that runs the
+ * initializer, so it can read the field before the initializer has run in an execution. The agent
+ * reports it with {@link #outsideClassUsesStatic}.
  *
  * <p>Limits. As the runtime, this serves one check at a time. The check ends with the iteration, so
  * not at all if the program catches the exception and then runs for ever. A class whose static
@@ -81,6 +94,9 @@ public final class JmcRefusal {
 
     /** The first class of this JVM that the agent could not instrument, or null. */
     private static final AtomicReference<String> NOT_INSTRUMENTED = new AtomicReference<>();
+
+    /** The first use of a managed static field by a class outside the agent's packages, or null. */
+    private static final AtomicReference<String> OUTSIDE_USE = new AtomicReference<>();
 
     private JmcRefusal() {}
 
@@ -119,6 +135,37 @@ public final class JmcRefusal {
      */
     public static void classNotInstrumented(String className) {
         NOT_INSTRUMENTED.compareAndSet(null, className);
+    }
+
+    /**
+     * Records that a class outside the agent's packages uses a static field of a class inside
+     * them, while the agent manages static initialization. Called by the agent when it sees the
+     * class, on any thread, inside or outside a check; nothing is thrown.
+     *
+     * @param className the name of the class that uses the field, with dots
+     * @param field the field, as the name of its class, a dot and its name; {@code null} if the
+     *     class file could not be read, so that a use cannot be excluded
+     */
+    public static void outsideClassUsesStatic(String className, String field) {
+        String start =
+                "not supported: class "
+                        + className
+                        + ", which is outside the instrumented packages, ";
+        OUTSIDE_USE.compareAndSet(
+                null,
+                field == null
+                        ? start
+                                + "has a class file that could not be read; it may use a static"
+                                + " field that is initialized at its first use in instrumented"
+                                + " code only"
+                        : start
+                                + "uses the static field "
+                                + field
+                                + ", which is initialized at its first use in instrumented code"
+                                + " only; have class "
+                                + className
+                                + " instrumented too (instrumentingPackages, and not in"
+                                + " excludedPackages)");
     }
 
     /**
@@ -450,9 +497,10 @@ public final class JmcRefusal {
     }
 
     /**
-     * Refuses a call to an interface of {@code java.util.concurrent}, unless it runs code of the
-     * program, or of one of JMC's replacements that model the method. A class of the program can
-     * inherit the method from a class of {@code java.util.concurrent}; the call is refused then.
+     * Refuses a call to an interface of {@code java.util.concurrent}, or to a list, map, read-write lock or
+     * thread pool that a library may have made, unless it runs code of the program, or of one of JMC's
+     * replacements that model the method. A class of the program can inherit the method from a class of
+     * {@code java.util.concurrent}; the call is refused then.
      *
      * @param object the object of the call; {@code null} is left to the call
      * @param modelled whether the replacements model the method
@@ -471,6 +519,22 @@ public final class JmcRefusal {
         if ((origin == Origin.JDK || origin == Origin.REPLACEMENT && !modelled)
                 && !isDeclaredByProgram(type, method, descriptor)) {
             refuse(name);
+        }
+    }
+
+    /**
+     * Refuses to wrap a collection that JMC replaces in a synchronized one of the JDK. The wrapper
+     * calls the collection while it holds a monitor that JMC does not see. JMC can switch the thread
+     * in that call, and the next thread that waits for the monitor would stop the check for ever.
+     *
+     * @param object the collection
+     * @param name the name of the call
+     * @throws JmcUnsupportedFeatureException if JMC, or a class of the program that extends one of
+     *     JMC's, implements the collection and a check is running
+     */
+    public static void refuseReplacement(Object object, String name) {
+        if (run != null && object != null && ORIGIN.get(object.getClass()) == Origin.REPLACEMENT) {
+            refuse(name + " of a collection that JMC replaces");
         }
     }
 
@@ -494,6 +558,24 @@ public final class JmcRefusal {
         return object;
     }
 
+    /**
+     * The classes of the JDK that JMC replaces, that can be extended, and whose objects a call can reach
+     * through an interface or a class of {@code java.util.concurrent}. A subclass whose superclass is not
+     * JMC's runs the JDK's code, on threads or locks that JMC does not control.
+     */
+    private static final Set<Class<?>> EXTENSIBLE =
+            Set.of(
+                    ThreadPoolExecutor.class,
+                    ScheduledThreadPoolExecutor.class,
+                    FutureTask.class,
+                    ReentrantLock.class,
+                    ReentrantReadWriteLock.class,
+                    ReentrantReadWriteLock.ReadLock.class,
+                    ReentrantReadWriteLock.WriteLock.class,
+                    ConcurrentSkipListMap.class,
+                    ConcurrentHashMap.class,
+                    CopyOnWriteArrayList.class);
+
     /** The classes of the JDK that JMC replaces and whose objects a library can make. */
     private static final List<Class<?>> REPLACED =
             List.of(
@@ -506,6 +588,10 @@ public final class JmcRefusal {
                     AtomicReferenceArray.class,
                     AtomicStampedReference.class,
                     ExecutorService.class,
+                    CopyOnWriteArrayList.class,
+                    ConcurrentSkipListMap.class,
+                    ReentrantReadWriteLock.class,
+                    ConcurrentHashMap.class,
                     Future.class);
 
     /**
@@ -592,7 +678,7 @@ public final class JmcRefusal {
 
     /** Whether the method that an object of the class runs is written in the program. */
     private static boolean isDeclaredByProgram(Class<?> type, String method, String descriptor) {
-        if (declaredIn(type) != Origin.PROGRAM) {
+        if (declaredIn(type) != Origin.PROGRAM || extendsUncontrolled(type)) {
             return false;
         }
         try {
@@ -605,6 +691,18 @@ public final class JmcRefusal {
             // also if a class named in the declaration of some method does not exist
             return false;
         }
+    }
+
+    /**
+     * Whether a class extends one that JMC replaces, and not the replacement, such as a class of a
+     * library. What it declares itself may still use what it inherits.
+     */
+    private static boolean extendsUncontrolled(Class<?> type) {
+        Class<?> c = type;
+        while (c != null && declaredIn(c) == Origin.PROGRAM) {
+            c = c.getSuperclass();
+        }
+        return EXTENSIBLE.contains(c);
     }
 
     private enum Origin {
@@ -642,18 +740,22 @@ public final class JmcRefusal {
                 }
             };
 
-    /** The message for a class that could not be instrumented, or {@code null} if none. */
+    /**
+     * The message for a class that could not be instrumented, else for a class outside the agent's
+     * packages that uses a managed static field, or {@code null} if there is neither.
+     */
     private static String notInstrumentedMessage() {
         String className = NOT_INSTRUMENTED.get();
         return className == null
-                ? null
+                ? OUTSIDE_USE.get()
                 : "not supported: class " + className + " could not be instrumented";
     }
 
     /**
-     * Returns the refusal of the running check: a class that could not be instrumented, or else
-     * the first refused call. The class comes first because code that runs without the strategy
-     * can be the cause of anything else the check sees.
+     * Returns the refusal of the running check: a class that could not be instrumented, a class
+     * outside the agent's packages that uses a managed static field, or else the first refused
+     * call. The class comes first because code that runs without the strategy can be the cause
+     * of anything else the check sees.
      *
      * @return its message, or {@code null} if there is none
      */

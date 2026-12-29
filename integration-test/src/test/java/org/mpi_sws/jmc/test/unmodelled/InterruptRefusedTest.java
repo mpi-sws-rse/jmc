@@ -667,7 +667,7 @@ public class InterruptRefusedTest {
         incomplete("trust", InterruptPrograms::mainLoopsAndInterruptsItselfAtTheEnd);
     }
 
-    // The next program has no row for trust, which has no model of wait.
+    // The next program has no row for trust, which ends the execution where main waits.
 
     /** The bound ends main in a wait, without an InterruptedException; strategy random. */
     @Test

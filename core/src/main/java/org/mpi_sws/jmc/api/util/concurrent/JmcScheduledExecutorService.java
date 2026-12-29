@@ -47,6 +47,8 @@ public class JmcScheduledExecutorService  extends ScheduledThreadPoolExecutor {
     private final AtomicBoolean isShutdown = new AtomicBoolean(false);
     /** Whether the workers were stopped at the end of an iteration; new ones start with the next task. */
     private boolean workersStopped;
+    /** The names of the workers. */
+    private final JmcPoolNames names;
     /** The execution in which the executor was registered last. */
     private long registeredIn = GenerationCarrier.NONE;
     /** The tasks submitted in this iteration, for {@link #awaitTermination}. */
@@ -69,6 +71,7 @@ public class JmcScheduledExecutorService  extends ScheduledThreadPoolExecutor {
         super(corePoolSize);
         counter = new AtomicInteger(0);
         capacity = Math.max(1, corePoolSize);
+        names = new JmcPoolNames(capacity);
         startWorkers();
     }
 
@@ -82,6 +85,7 @@ public class JmcScheduledExecutorService  extends ScheduledThreadPoolExecutor {
         super(corePoolSize, threadFactory);
         counter = new AtomicInteger(0);
         capacity = Math.max(1, corePoolSize);
+        names = new JmcPoolNames(capacity);
         startWorkers();
 
     }
@@ -341,7 +345,7 @@ public class JmcScheduledExecutorService  extends ScheduledThreadPoolExecutor {
             return;
         }
         for (int i = 0; i < capacity; i++) {
-            JmcScheduledExecutorWorker worker = new JmcScheduledExecutorWorker(i, queue, counter);
+            JmcScheduledExecutorWorker worker = new JmcScheduledExecutorWorker(i, queue, counter, names);
             workers.add(worker);
             worker.start();
         }
@@ -612,6 +616,8 @@ public class JmcScheduledExecutorService  extends ScheduledThreadPoolExecutor {
         private final AtomicInteger workCounter;
         /** This worker's index in the pool. */
         private final int id;
+        /** The names of the pool; the worker gets one with each task. */
+        private final JmcPoolNames names;
 
         /**
          * The generation of the task this worker runs now, or {@link GenerationCarrier#NONE} while it
@@ -623,9 +629,11 @@ public class JmcScheduledExecutorService  extends ScheduledThreadPoolExecutor {
          * @param id this worker's index
          * @param queue the shared queue of tasks to run
          * @param workCounter the shared running-task counter
+         * @param names the names of the pool
          */
-        public JmcScheduledExecutorWorker(int id, BlockingQueue<Runnable> queue,
-                                            AtomicInteger workCounter) {
+        JmcScheduledExecutorWorker(int id, BlockingQueue<Runnable> queue,
+                                            AtomicInteger workCounter, JmcPoolNames names) {
+            this.names = names;
             this.queue = queue;
             this.workCounter = workCounter;
             this.id = id;
@@ -691,6 +699,7 @@ public class JmcScheduledExecutorService  extends ScheduledThreadPoolExecutor {
                     LOGGER.debug("Scheduled worker {}  received task {}", id,  taskId);
                     workCounter.incrementAndGet();
                     carried = generation;
+                    names.start(carried);
                     try {
                         JmcRuntime.threadStarts(taskId);
                         if (task instanceof JmcFuture) {
@@ -701,6 +710,7 @@ public class JmcScheduledExecutorService  extends ScheduledThreadPoolExecutor {
                     } catch (LeftoverThreadExit x) {
                         // A task of an earlier iteration or check ended; nothing is reported for it.
                     }
+                    names.end();
                     workCounter.decrementAndGet();
 
                 } catch (InterruptedException e) {
