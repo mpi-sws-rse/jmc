@@ -306,6 +306,11 @@ public class MeasureGraphCoverageStrategy implements SchedulingStrategy {
     }
 
     @Override
+    public void writtenAfterTheEnd(JmcRuntimeEvent event) {
+        schedulingStrategy.writtenAfterTheEnd(event);
+    }
+
+    @Override
     public boolean needsAnEventInEachStep() {
         return schedulingStrategy.needsAnEventInEachStep();
     }

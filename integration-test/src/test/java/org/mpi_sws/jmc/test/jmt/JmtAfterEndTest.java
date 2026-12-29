@@ -98,12 +98,18 @@ public class JmtAfterEndTest {
     /**
      * The value that a stopped thread leaves in a static field must not hide a failure either:
      * the program fails in one of its two executions, so the check must not pass, whichever of
-     * them comes first.
+     * them comes first. The one that reads 0 comes first here.
      */
     @Test
     public void staticWriteOfAStoppedThreadHidesNoFailure() throws Exception {
-        checkFails("jmt-blocked", 10000, program -> program.hiddenFailure(0));
-        checkFails("jmt-blocked", 10000, program -> program.hiddenFailure(1));
+        JmcCheckerException inTheFirst =
+                checkFails("jmt-blocked", 10000, program -> program.hiddenFailure(0));
+        assertTrue(mentions(inTheFirst, "fails at 0"), String.valueOf(inTheFirst));
+        JmcCheckerException inTheSecond =
+                checkFails("jmt-blocked", 10000, program -> program.hiddenFailure(1));
+        assertTrue(
+                mentions(inTheSecond, "cannot tell the initial value of the static field"),
+                String.valueOf(inTheSecond));
     }
 
     /**

@@ -19,6 +19,9 @@ public class JmtAfterEndProgram {
     /** As {@link #s3}, for the other value of the read. */
     static int s4;
 
+    /** Written only by {@link #staticWriteInFinallyOfAnotherThread}; no initializer. */
+    static int s5;
+
     private volatile int v;
 
     private static void waitWithoutEnd() {
@@ -66,14 +69,14 @@ public class JmtAfterEndProgram {
         Thread u =
                 new Thread(
                         () -> {
-                            if (s != 0) {
+                            if (s5 != 0) {
                                 throw new AssertionError(
-                                        "read " + s + " from the static field in the thread");
+                                        "read " + s5 + " from the static field in the thread");
                             }
                             try {
                                 waitWithoutEnd();
                             } finally {
-                                s = 1;
+                                s5 = 1;
                             }
                         });
         t.start();

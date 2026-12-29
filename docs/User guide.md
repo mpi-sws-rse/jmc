@@ -97,7 +97,8 @@ the execution ends when none can go on.
   execution counts as completed. While main itself waits, such a deadlock without a lock hangs the check.
 
 The strategies `random` and `pct` end an execution with main. What the other threads would do after
-that, a failure included, is not seen: let main join its threads.
+that, a failure included, is not seen: let main join its threads. Such a thread still runs its `finally` blocks when it is
+ended, possibly while the next execution has begun, which can then read a static field that the block has written.
 
 ## Programs that do not repeat an execution
 
