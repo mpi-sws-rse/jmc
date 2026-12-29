@@ -1,5 +1,6 @@
 package org.mpi_sws.jmc.test.threads;
 
+import org.mpi_sws.jmc.runtime.JmcRuntime;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -211,16 +212,21 @@ final class DirectRunProgram {
         }
     }
 
+    /** The task of the worker in {@link #failsInAWorker}. */
+    static long failingWorker;
+
     /** A worker runs a body that fails. */
     static void failsInAWorker() {
         Thread worker =
                 new Thread(
-                        () ->
-                                new Thread(
-                                                () -> {
-                                                    throw new AssertionError("of the body");
-                                                })
-                                        .run());
+                        () -> {
+                            failingWorker = JmcRuntime.currentTask();
+                            new Thread(
+                                            () -> {
+                                                throw new AssertionError("of the body");
+                                            })
+                                    .run();
+                        });
         worker.start();
         join(worker);
     }

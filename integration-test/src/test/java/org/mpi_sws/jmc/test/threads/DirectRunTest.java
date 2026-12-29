@@ -151,7 +151,11 @@ public class DirectRunTest {
                 assertThrows(
                         JmcCheckerException.class,
                         () -> check("trust", DirectRunProgram::failsInAWorker));
-        // not main, which is task 1; the number is higher if a static initializer has made a thread
-        assertTrue(e.getMessage().matches("(?s)Task ([2-9]|\\d\\d+) failed in iteration 0.*"), e.getMessage());
+        assertTrue(DirectRunProgram.failingWorker > 1);
+        assertTrue(
+                e.getMessage()
+                        .startsWith(
+                                "Task " + DirectRunProgram.failingWorker + " failed in iteration 0"),
+                e.getMessage());
     }
 }
