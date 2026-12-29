@@ -1,6 +1,7 @@
 package org.mpi_sws.jmc.strategies.must;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -64,12 +65,14 @@ class MustObjectOnceTest {
                                         + " check"),
                 e.getMessage());
         assertEquals(0, runs.get());
+        assertFalse(used.exhausted());
     }
 
     @Test
     void afterACompleteCheck() throws Exception {
         MustStrategy s = new MustStrategy(1L, REPORT);
         assertEquals(4, check(s, 100, () -> choices(false)).getTotalIterations());
+        assertTrue(s.exhausted());
         assertRefused(s);
         assertRefused(s);
     }
