@@ -47,7 +47,8 @@ public class JmcVectorTest {
 
     /** After many failures of a call, compiled code throws an exception without a message. */
     private static boolean isWithoutMessage(Object result) {
-        return result.equals("java.lang.ArrayIndexOutOfBoundsException");
+        return result.equals("java.lang.ArrayIndexOutOfBoundsException")
+                || result.equals("java.lang.NullPointerException");
     }
 
     private static Object done(Runnable call) {

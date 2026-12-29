@@ -3,12 +3,17 @@ package org.mpi_sws.jmc.test.jmt;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import org.junit.jupiter.api.Test;
 import org.mpi_sws.jmc.annotations.JmcCheck;
 import org.mpi_sws.jmc.annotations.JmcCheckConfiguration;
 import org.mpi_sws.jmc.annotations.JmcExpectExecutions;
+import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
+import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
+import org.mpi_sws.jmc.checker.JmcModelChecker;
 
 import java.util.Enumeration;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Vector;
 
 /**
@@ -21,6 +26,23 @@ public class JmtVectorTest {
     private static final class Holder {
         private Enumeration<Integer> elements;
         private Iterator<Integer> iterator;
+    }
+
+    /** No stream can see the vector while it is sorted, so there is no limit to report. */
+    @Test
+    public void sortHasNoLimit() throws Exception {
+        List<String> limits =
+                new JmcModelChecker(
+                                new JmcCheckerConfiguration.Builder()
+                                        .strategyType("jmt")
+                                        .numIterations(10)
+                                        .reportPath("build/test-results/jmt-vector")
+                                        .build())
+                        .check(
+                                new JmcFunctionalTestTarget(
+                                        "sort", () -> new Vector<>(List.of(2, 1)).sort(null)))
+                        .getLimits();
+        assertEquals(List.of(), limits);
     }
 
     /** The 2 orders of the critical sections. */

@@ -52,7 +52,8 @@ import java.util.stream.StreamSupport;
  * <p>The events name this object, or the array of an element, and not the vector, whose hash code
  * depends on its content.
  *
- * <p>Outside a check there are no events, and the calls hold the monitor of the JVM.
+ * <p>Outside a check there are no events. The calls hold the same lock there, which then keeps the
+ * threads of the JVM apart.
  *
  * @param <E> the type of the elements
  */
@@ -152,11 +153,6 @@ final class JmcVectorContent<E> {
 
     /** Runs a call with the monitor of the vector, which the calling thread may hold already. */
     <R> R locked(Supplier<R> call) {
-        if (!isChecked()) {
-            synchronized (vector) {
-                return call.get();
-            }
-        }
         JmcRuntimeUtils.syncMethodLock(vector);
         try {
             return call.get();
@@ -832,7 +828,8 @@ final class JmcVectorContent<E> {
     /**
      * Sorts a copy in a check, and then writes the elements that have changed, from the first to the
      * last. The JDK writes in another order, and an element can have other values in between, so a
-     * stream can see other states there; the report says so if more than one element is written.
+     * stream can see other states there; the report says so if more than one element is written, except
+     * under the strategy {@code jmt}, which refuses these streams.
      */
     @SuppressWarnings("unchecked")
     void sort(Comparator<? super E> c) {
@@ -857,7 +854,7 @@ final class JmcVectorContent<E> {
                                 IntStream.range(0, size)
                                         .filter(i -> after[i] != array[i])
                                         .toArray();
-                        if (changed.length > 1) {
+                        if (changed.length > 1 && !isJmt()) {
                             CheckLimits.note(SORT_ORDER_LIMIT);
                         }
                         for (int i : changed) {

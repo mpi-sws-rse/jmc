@@ -1,6 +1,8 @@
 package org.mpi_sws.jmc.test.outside;
 
+import java.util.List;
 import java.util.Random;
+import java.util.Vector;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.ConcurrentSkipListMap;
@@ -112,6 +114,31 @@ public class OutsidePrograms {
                 } finally {
                     readWrite.writeLock().unlock();
                 }
+            }
+        }
+    }
+
+    /** A counter that the monitor of a vector guards, in blocks and in calls of the vector. */
+    static class VectorCounter {
+        final Vector<Integer> vector = new Vector<>(List.of(0));
+        int count;
+
+        void add(int times) {
+            for (int i = 0; i < times; i++) {
+                if (i % 2 == 0) {
+                    synchronized (vector) {
+                        vector.set(0, i);
+                        count++;
+                    }
+                } else {
+                    vector.forEach(x -> addInABlock());
+                }
+            }
+        }
+
+        private void addInABlock() {
+            synchronized (vector) {
+                count++;
             }
         }
     }
@@ -280,6 +307,11 @@ public class OutsidePrograms {
                 counter.lock.unlock();
             }
         }
+    }
+
+    /** Runs the action in a call of a vector, which holds the monitor. */
+    static void insideAVector(Runnable action) {
+        new Vector<>(List.of(1)).forEach(x -> action.run());
     }
 
     static ExecutorService newPool(boolean scheduled) {
