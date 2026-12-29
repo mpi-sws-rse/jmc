@@ -85,9 +85,12 @@ public class JmcRuntime {
         INCOMPLETE.add(reason);
     }
 
+    /** The reason if main has ended the check itself. */
+    public static final String ENDED_BY_THE_PROGRAM = "the program ended the check with HaltCheckerException";
+
     /** Notes that main has ended the check itself: the check ends as incomplete, and says so. */
     public static void noteEndedByTheProgram() {
-        noteIncomplete("the program ended the check with HaltCheckerException");
+        noteIncomplete(ENDED_BY_THE_PROGRAM);
     }
 
     /**

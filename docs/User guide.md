@@ -121,6 +121,13 @@ libraries that are not instrumented have threads of their own, and these can run
 - **Not seen:** a thread that gets there only after the last execution has ended, and one that does nothing that is an
   event. Under `random` and `pct`, for example, accesses to array elements are no events by default.
 
+## A program that ends the check itself
+
+If main throws `HaltCheckerException.ok()` or `HaltCheckerException.timeout()`, the check ends at once and its result is
+"incomplete", with the reason `the program ended the check with HaltCheckerException`: the execution under way is not
+judged, and other executions are missing. A failure found before is still reported. In another thread these exceptions end
+that thread only.
+
 ## Array elements
 
 Under `trust` and the estimators, every access to an array element in instrumented code is an event, as an access to a

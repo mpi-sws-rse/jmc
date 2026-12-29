@@ -1362,8 +1362,9 @@ public final class MpLauncher {
             stopReason = "first-miss";
         } else if (m.exhausted()) {
             stopReason = "exhausted";
-        } else if (report != null && report.getIncomplete() != null) {
-            // Main has ended the check itself.
+        } else if (report != null
+                && report.getIncomplete() != null
+                && report.getIncomplete().contains(JmcRuntime.ENDED_BY_THE_PROGRAM)) {
             stopReason = "program";
         } else {
             stopReason = "budget";
