@@ -1,0 +1,42 @@
+package org.mpi_sws.jmc.runtime;
+
+import org.mpi_sws.jmc.strategies.SchedulingStrategy;
+
+/** What the agent calls before the program gets random numbers of Java that no seed of the program determines. */
+public final class JmcRandomNumbers {
+
+    /** What a check of a program with random identifiers does not cover. */
+    static final String IDS =
+            "The program uses UUID.randomUUID(); the result assumes that the values of random UUIDs do not matter.";
+
+    private JmcRandomNumbers() {}
+
+    /**
+     * Refuses a call under a strategy that repeats executions.
+     *
+     * @param name the name of the call
+     */
+    public static void beforeUnseeded(String name) {
+        if (repeats()) {
+            JmcRefusal.refuse(
+                    name
+                            + ": its random numbers differ in each execution, and the strategy has to repeat"
+                            + " executions; use a java.util.Random with a fixed seed");
+        }
+    }
+
+    /** Notes the assumption about random identifiers under a strategy that repeats executions. */
+    public static void beforeRandomId() {
+        if (repeats()) {
+            CheckLimits.note(IDS);
+        }
+    }
+
+    private static boolean repeats() {
+        if (!JmcRefusal.inACheck() || JmcRuntime.isOutside()) {
+            return false;
+        }
+        SchedulingStrategy strategy = JmcRuntime.strategy();
+        return strategy != null && strategy.repeatsExecutions();
+    }
+}

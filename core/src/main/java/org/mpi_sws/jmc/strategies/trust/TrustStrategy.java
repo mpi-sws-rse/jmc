@@ -815,6 +815,12 @@ public class TrustStrategy extends TrackActiveTasksStrategy
 
     /** {@inheritDoc} */
     @Override
+    public boolean repeatsExecutions() {
+        return true;
+    }
+
+    /** {@inheritDoc} */
+    @Override
     public boolean needsArrayElements() {
         return true;
     }

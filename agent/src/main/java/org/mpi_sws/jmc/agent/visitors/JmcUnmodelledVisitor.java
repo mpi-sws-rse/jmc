@@ -39,6 +39,8 @@ import java.util.stream.Collectors;
  *   <li>a read or a write of a field or an array element by {@code VarHandle}, {@code Unsafe}, {@code
  *       java.lang.reflect.Array} or {@code MethodHandle} (see {@link FieldAccessCalls}). For a {@code
  *       MethodHandle} the runtime asks whether it is a direct one to a method, which is not refused;
+ *   <li>a call that gives random numbers of Java without a seed (see {@link RandomNumberCalls}), under a
+ *       strategy that repeats executions; {@code UUID.randomUUID()} is only noted there;
  *   <li>{@code interrupt()} on a thread or a group of threads. Whether the object is one is
  *       asked when the program runs, right before the call in the calling method, since a class or
  *       an interface of the program can have a method of that name; the runtime then also says
@@ -98,6 +100,8 @@ public class JmcUnmodelledVisitor extends ClassVisitor {
     private static final String REFUSAL = "org/mpi_sws/jmc/runtime/JmcRefusal";
 
     private static final String RUNTIME = "org/mpi_sws/jmc/runtime/JmcRuntime";
+
+    private static final String RANDOM_NUMBERS = "org/mpi_sws/jmc/runtime/JmcRandomNumbers";
 
     /** The start of the names of added methods; a program must not use it. */
     private static final String ADDED = "jmc$call$";
@@ -245,7 +249,7 @@ public class JmcUnmodelledVisitor extends ClassVisitor {
             mv.visitInsn(Opcodes.RETURN);
             mv.visitLabel(make);
         } else {
-            refuse(mv, display(call.owner, call.name, call.descriptor));
+            before(mv, call.owner, call.name, call.descriptor);
         }
         if (call.opcode == Opcodes.NEW) {
             mv.visitTypeInsn(Opcodes.NEW, call.owner);
@@ -366,6 +370,19 @@ public class JmcUnmodelledVisitor extends ClassVisitor {
         mv.visitEnd();
     }
 
+    /** Refuses the call, or lets the runtime decide or note it. */
+    private static void before(MethodVisitor mv, String owner, String name, String descriptor) {
+        if (RandomNumberCalls.isRandomId(owner, name)) {
+            mv.visitMethodInsn(Opcodes.INVOKESTATIC, RANDOM_NUMBERS, "beforeRandomId", "()V", false);
+        } else if (RandomNumberCalls.isUnseeded(owner, name, descriptor)) {
+            mv.visitLdcInsn(display(owner, name, descriptor));
+            mv.visitMethodInsn(
+                    Opcodes.INVOKESTATIC, RANDOM_NUMBERS, "beforeUnseeded", "(Ljava/lang/String;)V", false);
+        } else {
+            refuse(mv, display(owner, name, descriptor));
+        }
+    }
+
     private static void refuse(MethodVisitor mv, String name) {
         mv.visitLdcInsn(name);
         mv.visitMethodInsn(
@@ -435,6 +452,8 @@ public class JmcUnmodelledVisitor extends ClassVisitor {
         return (opcode == Opcodes.INVOKEVIRTUAL || opcode == Opcodes.INVOKESPECIAL)
                         && isMonitorMethod(name, descriptor)
                 || FieldAccessCalls.isRefused(owner, name)
+                || RandomNumberCalls.isUnseeded(owner, name, descriptor)
+                || RandomNumberCalls.isRandomId(owner, name)
                 || !ModelledClasses.isModelled(owner, name, descriptor, special)
                 || opcode != Opcodes.INVOKESTATIC
                         && !(name.equals("getClass") && descriptor.equals("()Ljava/lang/Class;"))
@@ -490,7 +509,7 @@ public class JmcUnmodelledVisitor extends ClassVisitor {
                         Opcodes.INVOKESTATIC, REFUSAL, "refuseIf", "(ZLjava/lang/String;)V", false);
             } else if (isRefused(
                     opcode, owner, name, descriptor, opcode == Opcodes.INVOKESPECIAL)) {
-                refuse(mv, display(owner, name, descriptor));
+                before(mv, owner, name, descriptor);
             } else if (isInterrupt(opcode, owner, name, descriptor)) {
                 Label make = new Label();
                 Label done = new Label();
@@ -561,7 +580,7 @@ public class JmcUnmodelledVisitor extends ClassVisitor {
                                 handle.getName(),
                                 handle.getDesc(),
                                 opcode == Opcodes.NEW)) {
-                    refuse(mv, display(owner, handle.getName(), handle.getDesc()));
+                    before(mv, owner, handle.getName(), handle.getDesc());
                 }
                 return handle;
             }

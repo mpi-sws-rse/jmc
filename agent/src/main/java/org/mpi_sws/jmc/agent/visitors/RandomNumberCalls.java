@@ -1,0 +1,37 @@
+package org.mpi_sws.jmc.agent.visitors;
+
+/**
+ * The calls that give the program random numbers of Java, or a generator of them, without a seed of the
+ * program. The numbers differ in each execution, so a strategy that repeats executions cannot use them.
+ *
+ * <p>Not seen: a generator that a library makes, and the hash code of an object.
+ */
+final class RandomNumberCalls {
+
+    private RandomNumberCalls() {}
+
+    /** Whether the numbers differ in each execution. */
+    static boolean isUnseeded(String owner, String name, String descriptor) {
+        return switch (owner) {
+            case "java/util/Random", "java/util/SplittableRandom", "scala/util/Random" ->
+                    name.equals("<init>") && descriptor.equals("()V");
+            // also with a seed: the default generator adds it to a random one
+            case "java/security/SecureRandom" ->
+                    name.equals("<init>") || name.startsWith("getInstance") || name.equals("getSeed");
+            case "java/lang/Math", "java/lang/StrictMath" -> name.equals("random");
+            case "java/util/Collections" ->
+                    name.equals("shuffle") && descriptor.equals("(Ljava/util/List;)V");
+            case "java/util/random/RandomGenerator" -> name.equals("getDefault") || name.equals("of");
+            case "java/util/random/RandomGeneratorFactory" ->
+                    name.equals("create") && descriptor.startsWith("()");
+            // the one generator of Scala's library
+            case "scala/util/Random$" -> !name.equals("javaRandomToRandom");
+            default -> false;
+        };
+    }
+
+    /** Whether the call gives an identifier made of random numbers. */
+    static boolean isRandomId(String owner, String name) {
+        return owner.equals("java/util/UUID") && name.equals("randomUUID");
+    }
+}
