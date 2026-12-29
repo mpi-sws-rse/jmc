@@ -334,7 +334,9 @@ know that two such calls of different threads depend on each other:
   lock or `synchronized` around the calls. `must` and `mp-state` see no such call either; see "Memory" in
   [must-api.md](must-api.md).
 - `random`, `pct` and `fair-pct` see the orders that come from their switches between threads at other events. Inside such a
-  call they switch only if it runs code of the program, such as an `equals`. If the object has a monitor of its own, as a
+  call they switch only if it runs code of the program, such as an `equals`. So no strategy finds an error that needs two
+  threads inside such calls at the same time, such as an element that is lost when two threads call `add` on one
+  `ArrayList`; the check passes, without a note. If the object has a monitor of its own, as a
   `Vector` or a `Hashtable` has, the check can hang then.
 
 So protect such an object with a lock that JMC models, or use a class that it replaces.
