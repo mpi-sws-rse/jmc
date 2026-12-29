@@ -77,8 +77,8 @@ public class TaskManager {
     private final Map<Long, CompletableFuture<?>> taskFutures;
 
     /**
-     * The tasks of threads that the program has made and neither started nor given to a pool. Guarded by
-     * {@link #tasksLock}.
+     * The tasks of threads that the program has made and neither started nor given to a pool, and the tasks that
+     * wait in the queue of a pool. Guarded by {@link #tasksLock}.
      */
     private final Set<Long> notStarted = new HashSet<>();
 
@@ -213,10 +213,22 @@ public class TaskManager {
     }
 
     /**
-     * Notes that the thread of the task is started, or given to a pool. Called while the starting task still
-     * runs.
+     * Notes that no worker of the pool is free for the task. Called before the task is put into the queue.
      *
-     * @param taskId the task of the thread
+     * @param taskId the task
+     */
+    public void waitsForAWorker(Long taskId) {
+        synchronized (tasksLock) {
+            Generation.exitIfLeftover();
+            notStarted.add(taskId);
+        }
+    }
+
+    /**
+     * Notes that the thread of the task is started or given to a pool, or that a worker has taken the task from
+     * the queue. Called while the starting task still runs, or by the worker before it runs the task.
+     *
+     * @param taskId the task
      */
     public void starts(Long taskId) {
         synchronized (tasksLock) {
@@ -356,9 +368,9 @@ public class TaskManager {
 
     /**
      * Whether every task that has not ended is parked, and only the scheduler can resume it. This is
-     * not so while a thread pool has yet to begin a task, while a thread is on its way to its park,
-     * or if one was interrupted. A thread that the program has made but not started does not count: only a task
-     * that goes on could start it.
+     * not so while a thread pool has yet to begin a task that a worker is free for, while a thread is on its way
+     * to its park, or if one was interrupted. A thread that the program has made but not started does not count,
+     * nor does a task for which no worker is free: only a task that goes on could start it, or free a worker.
      *
      * <p>Looks twice. A task that was not parked yet can interrupt one that was already looked at,
      * and park before its own turn comes. After the first look all were parked, so no task of the

@@ -37,7 +37,7 @@ public class JmcScheduledExecutorService  extends ScheduledThreadPoolExecutor {
     //Worker thread management - same pattern as JmcExecutorService
     /** Number of tasks currently running; updated by the worker threads. */
     private AtomicInteger counter;
-    /** Number of worker threads in the pool. */
+    /** Number of worker threads in the pool. As in Java, a pool of size 0 has one for its tasks. */
     private final int capacity;
     /** Queue of submitted tasks the workers pull from (holds {@code JmcFuture}/{@code JmcScheduledFuture} and markers). */
     private BlockingQueue<Runnable> queue;
@@ -70,7 +70,7 @@ public class JmcScheduledExecutorService  extends ScheduledThreadPoolExecutor {
     public JmcScheduledExecutorService(int corePoolSize) {
         super(corePoolSize);
         counter = new AtomicInteger(0);
-        capacity = corePoolSize;
+        capacity = Math.max(1, corePoolSize);
         names = new JmcPoolNames(capacity);
         startWorkers();
     }
@@ -84,10 +84,16 @@ public class JmcScheduledExecutorService  extends ScheduledThreadPoolExecutor {
     public JmcScheduledExecutorService(int corePoolSize, ThreadFactory threadFactory) {
         super(corePoolSize, threadFactory);
         counter = new AtomicInteger(0);
-        capacity = corePoolSize;
+        capacity = Math.max(1, corePoolSize);
         names = new JmcPoolNames(capacity);
         startWorkers();
 
+    }
+
+    private static Long taskIdOf(Runnable task) {
+        return task instanceof JmcFuture<?> future
+                ? future.getTaskId()
+                : ((JmcScheduledFuture<?>) task).getTaskId();
     }
 
     /**
@@ -135,6 +141,7 @@ public class JmcScheduledExecutorService  extends ScheduledThreadPoolExecutor {
         } else {
             //Otherwise all other actual JVM threads are blocked.
             // Hence, we just yield and allow one of them to continue
+            JmcRuntime.taskWaitsForAWorker(taskIdOf(runnable));
             putInQueue(runnable);
             JmcRuntime.yield();
         }
@@ -689,6 +696,7 @@ public class JmcScheduledExecutorService  extends ScheduledThreadPoolExecutor {
                     carried = generation;
                     names.start(carried);
                     try {
+                        JmcRuntime.threadStarts(taskId);
                         if (task instanceof JmcFuture) {
                             ((JmcFuture<?>) task).runByWorker();
                         } else {

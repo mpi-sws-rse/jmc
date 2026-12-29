@@ -776,6 +776,9 @@ public class JmcReadWriteVisitor {
                             || name.startsWith("weakCompareAnd");
                 case "java/lang/invoke/MethodHandle":
                     return name.startsWith("invoke");
+                case JmcUnmodelledVisitor.FIELD_ACCESS:
+                    // stands for the call of a method handle that it replaces
+                    return name.equals("invokeWithArguments");
                 default:
                     return false;
             }

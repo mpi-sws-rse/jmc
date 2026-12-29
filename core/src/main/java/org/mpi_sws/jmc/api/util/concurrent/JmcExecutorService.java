@@ -568,6 +568,7 @@ public class JmcExecutorService extends ThreadPoolExecutor {
         } else {
             // Otherwise, all other actual JVM threads are blocked.
             // Hence, we just yield and allow one of them to continue
+            JmcRuntime.taskWaitsForAWorker(future.getTaskId());
             putInQueue(future);
             JmcRuntime.yield();
         }
@@ -850,6 +851,7 @@ public class JmcExecutorService extends ThreadPoolExecutor {
                     carried = task.taskGeneration();
                     names.start(carried);
                     try {
+                        JmcRuntime.threadStarts(task.getTaskId());
                         task.runByWorker();
                     } catch (LeftoverThreadExit x) {
                         // A task of an earlier iteration or check ended; nothing is reported for it.

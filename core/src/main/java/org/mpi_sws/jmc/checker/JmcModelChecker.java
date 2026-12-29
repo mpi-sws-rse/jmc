@@ -135,8 +135,7 @@ public class JmcModelChecker {
             return null;
         }
         String message =
-                "Task "
-                        + failed.taskId()
+                failed.who()
                         + " failed in iteration "
                         + iteration
                         + ": "
@@ -148,7 +147,7 @@ public class JmcModelChecker {
         Throwable error = failed.error();
         try {
             if (error instanceof AssertionError && deferredToStrategy(error)) {
-                LOGGER.debug("Failure of task {} left to the strategy", failed.taskId());
+                LOGGER.debug("{}: failure left to the strategy", failed.who());
                 return null;
             }
         } catch (RuntimeException | Error thrownByTheStrategy) {
@@ -174,7 +173,7 @@ public class JmcModelChecker {
         }
         JmcRuntime.TaskFailure failed = JmcRuntime.taskFailure();
         if (failed != null) {
-            LOGGER.error("Task {} failed: {}", failed.taskId(), failed.text());
+            LOGGER.error("{} failed: {}", failed.who(), failed.text());
         }
     }
 
@@ -194,7 +193,7 @@ public class JmcModelChecker {
         if (failed == null) {
             return false;
         }
-        String message = "Task " + failed.taskId() + " failed: " + failed.text();
+        String message = failed.who() + " failed: " + failed.text();
         report.setErrorMessage(message);
         LOGGER.error(message);
         return true;
