@@ -263,7 +263,8 @@ class ScalaDirectWaitTest {
         Object caller = library.make(ScalaClassFiles.HOOK_CALLER);
         refusedBefore("not supported: scala.sys.ShutdownHookThread.remove()", caller, "remove");
         Object hook = library.make(ScalaClassFiles.HOOK);
-        outsideACheck("remove", () -> use(caller, "remove", hook), 1);
+        // The method of the hook and the one that calls it.
+        outsideACheck("remove", () -> use(caller, "remove", hook), 2);
     }
 
     /** The call itself is reached, with null for the thread. */
