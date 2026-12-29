@@ -1,5 +1,8 @@
 package org.mpi_sws.jmc.test.trust;
 
+import org.mpi_sws.jmc.api.symbolic.SymbolicFormula;
+import org.mpi_sws.jmc.api.symbolic.integer.ArithmeticFormula;
+import org.mpi_sws.jmc.api.symbolic.integer.SymbolicInteger;
 import org.mpi_sws.jmc.api.util.statements.JmcAssume;
 
 import java.util.concurrent.locks.ReentrantLock;
@@ -50,6 +53,19 @@ final class TrustBoundEndsTheCheckProgram {
                     together(
                             () -> x = 1,
                             () -> JmcAssume.assume(x == 1));
+            // As store buffering, with two results of each comparison: trust has a solver state per revisit.
+            case "symbolic" ->
+                    together(
+                            () -> {
+                                x = 1;
+                                seen(y);
+                                compare("a");
+                            },
+                            () -> {
+                                y = 1;
+                                seen(x);
+                                compare("b");
+                            });
             default -> throw new IllegalArgumentException(program);
         }
     }
@@ -59,6 +75,10 @@ final class TrustBoundEndsTheCheckProgram {
         second.lock();
         second.unlock();
         first.unlock();
+    }
+
+    private static void compare(String name) {
+        new SymbolicFormula().evaluate(new ArithmeticFormula().gt(new SymbolicInteger(name), 5));
     }
 
     private static void seen(int value) {
