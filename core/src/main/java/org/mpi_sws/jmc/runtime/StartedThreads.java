@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.LockSupport;
 import org.mpi_sws.jmc.api.mp.MpThread;
 import org.mpi_sws.jmc.api.util.concurrent.JmcThread;
@@ -59,12 +60,17 @@ final class StartedThreads {
     /** How often a thread may go on after it was told to end. */
     static final int MAX_EXITS = 10_000;
 
-    /** How often the calling thread was told to end. */
-    private static final ThreadLocal<int[]> EXITS = ThreadLocal.withInitial(() -> new int[1]);
+    /**
+     * How often such a thread is told to end once more while {@link #awaitEndBeforeNext()} waits, before it counts as
+     * one that goes on: it can be on its way out when the wait begins.
+     */
+    private static final int MORE_EXITS = 100;
 
-    /** The threads that were told {@link #MAX_EXITS} times to end, by identity. */
-    private static final Set<Thread> GO_ON =
-            Collections.synchronizedSet(Collections.newSetFromMap(new IdentityHashMap<>()));
+    /** How often the calling thread was told to end. */
+    private static final ThreadLocal<AtomicInteger> EXITS = ThreadLocal.withInitial(AtomicInteger::new);
+
+    /** The threads that were told {@link #MAX_EXITS} times to end, by identity, each with its {@link #EXITS}. */
+    private static final Map<Thread, AtomicInteger> GO_ON = Collections.synchronizedMap(new IdentityHashMap<>());
 
     /** How long to look at the threads without a pause before {@link #awaitEndBeforeNext()} pauses. */
     private static final long SPIN_NANOS = TimeUnit.MICROSECONDS.toNanos(50);
@@ -85,8 +91,9 @@ final class StartedThreads {
 
     /** Counts that the calling thread is told to end. It can catch this and go on. */
     static void noteExit() {
-        if (++EXITS.get()[0] == MAX_EXITS) {
-            GO_ON.add(Thread.currentThread());
+        AtomicInteger exits = EXITS.get();
+        if (exits.incrementAndGet() == MAX_EXITS) {
+            GO_ON.put(Thread.currentThread(), exits);
         }
     }
 
@@ -113,7 +120,7 @@ final class StartedThreads {
      * is over. A thread does not end if it
      *
      * <ul>
-     *   <li>was told to end {@link #MAX_EXITS} times and went on;
+     *   <li>was told to end {@link #MAX_EXITS} times and still goes on;
      *   <li>waits without a time limit for a lock that is never given back: its owner is the calling thread, a
      *       thread that has ended, or one that waits for such a lock itself, in a circle for example;
      *   <li>still runs after {@link #nextWaitMillis}, or after the limit of {@link MpThread} for a process if that
@@ -145,6 +152,7 @@ final class StartedThreads {
         long pause = TimeUnit.MICROSECONDS.toNanos(20);
         boolean interrupted = false;
         Map<Thread, List<Long>> stuckBefore = Map.of();
+        Map<Thread, Integer> exitsBefore = new IdentityHashMap<>();
         try {
             while (true) {
                 left.removeIf(StartedThreads::hasEnded);
@@ -152,7 +160,12 @@ final class StartedThreads {
                     return null;
                 }
                 for (Thread t : left) {
-                    if (GO_ON.contains(t)) {
+                    AtomicInteger exits = GO_ON.get(t);
+                    if (exits == null) {
+                        continue;
+                    }
+                    int now = exits.get();
+                    if (now - exitsBefore.computeIfAbsent(t, x -> now) >= MORE_EXITS) {
                         return text(t, "goes on after it was told " + MAX_EXITS + " times to end");
                     }
                 }
@@ -342,7 +355,7 @@ final class StartedThreads {
             EARLIER.removeIf(StartedThreads::hasEnded);
             PROCESSES.removeIf(t -> !t.isAlive());
             TOO_LATE.removeIf(StartedThreads::hasEnded);
-            GO_ON.removeIf(t -> !t.isAlive());
+            GO_ON.keySet().removeIf(t -> !t.isAlive());
         }
     }
 
