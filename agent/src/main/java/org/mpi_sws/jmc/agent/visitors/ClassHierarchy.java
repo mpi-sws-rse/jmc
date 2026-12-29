@@ -14,6 +14,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.function.Predicate;
@@ -61,6 +62,12 @@ final class ClassHierarchy {
     private final Map<String, Header> headers = new HashMap<>();
 
     private final Map<String, Set<String>> methods = new HashMap<>();
+
+    /** The class files read so far; empty for a class of which none can be read. */
+    private final Map<String, Optional<ClassReader>> readers = new HashMap<>();
+
+    /** Whether the agent instruments a class of its scope; it is asked for every call in a method. */
+    private final Map<String, Boolean> instrumented = new HashMap<>();
 
     /** The class being transformed. */
     private final ClassReader transformed;
@@ -262,11 +269,17 @@ final class ClassHierarchy {
         if (type.equals(transformed.getClassName())) {
             return true;
         }
-        if (!inScope.test(type.replace('/', '.'))) {
-            return false;
+        Boolean known = instrumented.get(type);
+        if (known == null) {
+            known = inScope.test(type.replace('/', '.')) && !isLeftUnchanged(type);
+            instrumented.put(type, known);
         }
+        return known;
+    }
+
+    private boolean isLeftUnchanged(String type) {
         ClassReader reader = reader(type);
-        return reader == null || !isLeftUnchanged(reader);
+        return reader != null && isLeftUnchanged(reader);
     }
 
     private Header header(String type) {
@@ -321,6 +334,15 @@ final class ClassHierarchy {
 
     /** The class file, or null if there is none that ASM can read. */
     private ClassReader reader(String type) {
+        Optional<ClassReader> known = readers.get(type);
+        if (known == null) {
+            known = Optional.ofNullable(readClassFile(type));
+            readers.put(type, known);
+        }
+        return known.orElse(null);
+    }
+
+    private ClassReader readClassFile(String type) {
         String file = type + ".class";
         try (InputStream in =
                 loader == null
