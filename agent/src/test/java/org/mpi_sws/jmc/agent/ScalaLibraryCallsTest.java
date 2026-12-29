@@ -1,0 +1,132 @@
+package org.mpi_sws.jmc.agent;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.nio.file.Path;
+import java.util.stream.Stream;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
+
+/**
+ * Calls of the Scala library whose arrays, method handles or static fields need care: what a check
+ * says at its end. As in {@link ScalaFirstUseTest} there is no Scala library on the class path. The
+ * classes are those of {@code src/test/resources/scala-library-calls}, with the names of the library
+ * and the same calls of the JDK, and each case is a check in a JVM of its own.
+ */
+class ScalaLibraryCallsTest {
+
+    private static final String PROGRAM = "instrumentingPackages=com.example";
+    private static final String LIBRARY = PROGRAM + ",scalaLibrary=true";
+    private static final String ON = ",jmcManagedStatics=on";
+
+    private static final String NOT_TRACKED = "array elements not tracked in ";
+    private static final String FORMAT = NOT_TRACKED + "java.lang.String.format";
+    private static final String AS_LIST = NOT_TRACKED + "java.util.Arrays.asList";
+
+    @TempDir static Path classes;
+
+    @BeforeAll
+    static void compile() throws Exception {
+        ScalaFirstUseTest.compile("src/test/resources/scala-library-calls", classes);
+    }
+
+    private static ChildJvm.Result run(String options, String program, String strategy)
+            throws Exception {
+        return ScalaFirstUseTest.run(classes, options, program, strategy);
+    }
+
+    private static void passes(String options, String program, String strategy, String incomplete)
+            throws Exception {
+        ChildJvm.Result result = run(options, program, strategy);
+        assertEquals("pass", result.get("OUTCOME"), result.describe());
+        assertEquals(
+                String.valueOf(incomplete), result.get("INCOMPLETE"), result.describe());
+    }
+
+    /**
+     * What trust says that it has not seen. In {@code format} and {@code formatLocal} of the library
+     * nobody else has the array that {@code String.format} gets. A mark for another call stays.
+     */
+    static Stream<Arguments> marks() {
+        return Stream.of(
+                        Arguments.of("Format", null),
+                        Arguments.of("FormatLocal", null),
+                        Arguments.of("FormatThenAnotherCall", AS_LIST),
+                        Arguments.of("AnotherCallThenFormat", AS_LIST),
+                        Arguments.of("FormatInTheProgram", FORMAT),
+                        Arguments.of("FormatInBoth", FORMAT),
+                        Arguments.of("SameNameInTheProgram", FORMAT))
+                .flatMap(
+                        row ->
+                                Stream.of("", ON)
+                                        .map(more -> Arguments.of(row.get()[0], more, row.get()[1])));
+    }
+
+    @ParameterizedTest
+    @MethodSource("marks")
+    void whatTrustHasNotSeen(String program, String more, String incomplete) throws Exception {
+        passes(LIBRARY + more, program, "trust", incomplete);
+    }
+
+    /** The JDK reads the function by a call of the program's class, which asks the library for it. */
+    @ParameterizedTest
+    @CsvSource({
+        "Deserialize, random", "Deserialize, pct", "Deserialize, trust",
+        "DeserializeWithAValue, random", "DeserializeWithAValue, pct", "DeserializeWithAValue, trust"
+    })
+    void deserializationOfAFunctionIsRefused(String program, String strategy) throws Exception {
+        for (String more : new String[] {"", ON}) {
+            ChildJvm.Result result = run(LIBRARY + more, program, strategy);
+            String outcome = result.get("OUTCOME");
+            assertTrue(
+                    outcome.startsWith(
+                            "refused: not supported: java.lang.invoke.MethodHandle.invoke"),
+                    more + ": " + result.describe());
+        }
+    }
+
+    /** The handle is then used in a class that JMC leaves as it is. */
+    @ParameterizedTest
+    @ValueSource(strings = {"Deserialize", "DeserializeWithAValue"})
+    void deserializationWithoutTheLibraryIsNotRefused(String program) throws Exception {
+        for (String options : new String[] {PROGRAM, PROGRAM + ON}) {
+            ChildJvm.Result result = run(options, program, "random");
+            assertEquals("pass", result.get("OUTCOME"), options + ": " + result.describe());
+        }
+    }
+
+    /** A class of the program outside the packages reads an object of the instrumented library. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "trust"})
+    void aReaderOutsideThePackagesIsRefused(String strategy) throws Exception {
+        ChildJvm.Result result = run(LIBRARY + ON, "ReaderOutside", strategy);
+        assertEquals(
+                "refused: "
+                        + JmcOutsideUseRecordTest.use(
+                                "org.other.Reader", "scala.math.package$.MODULE$"),
+                result.get("OUTCOME"),
+                result.describe());
+    }
+
+    /** The JVM initializes the object at the read if JMC does not manage its initializer. */
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                PROGRAM,
+                PROGRAM + ON,
+                LIBRARY,
+                LIBRARY + ",excludedPackages=scala." + ON
+            })
+    void aReaderOutsideThePackagesOfAnObjectThatIsNotManaged(String options) throws Exception {
+        for (String strategy : new String[] {"random", "pct", "trust"}) {
+            ChildJvm.Result result = run(options, "ReaderOutside", strategy);
+            assertEquals("pass", result.get("OUTCOME"), strategy + ": " + result.describe());
+        }
+    }
+}

@@ -16,6 +16,7 @@ import org.objectweb.asm.Type;
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.function.Predicate;
 
@@ -645,5 +646,74 @@ class JmcOutsideUseScanTest {
         assertFalse(JmcOutsideUseScan.isLeftOut(program, "outside.Reader"));
         assertFalse(
                 JmcOutsideUseScan.isLeftOut(ClassLoader.getSystemClassLoader(), "outside.Reader"));
+    }
+
+    /**
+     * The classes of the Scala library that JMC leaves as they are with every setting: they do not
+     * need the fields that they read.
+     */
+    static final List<String> LEFT_AS_THEY_ARE =
+            List.of(
+                    "scala.concurrent.impl.ExecutionContextImpl$",
+                    "scala.concurrent.impl.ExecutionContextImpl$DefaultThreadFactory",
+                    "scala.concurrent.impl.ExecutionContextImpl$DefaultThreadFactory$$anon$1",
+                    "scala.concurrent.BlockContext$",
+                    "scala.concurrent.BlockContext$DefaultBlockContext$");
+
+    /** The scope of the agent for a program in {@code com.example}. */
+    static Predicate<String> scope(boolean scalaLibrary, String... excluded) {
+        JmcMatcher matcher =
+                new JmcMatcher(List.of("com.example"), List.of(excluded), scalaLibrary);
+        return name -> matcher.matches(name, null);
+    }
+
+    private static final String MATH = "scala/math/package$";
+    private static final String MATH_TYPE = "Lscala/math/package$;";
+
+    /** The class file of an object of the library. */
+    static byte[] mathObject() {
+        return type(MATH, OBJECT).field(STATIC_FINAL, "MODULE$", MATH_TYPE, null).bytes();
+    }
+
+    /** The class file of a class that reads the object. */
+    static byte[] readerOfMath(String name) {
+        return type(name.replace('.', '/'), OBJECT).reads(MATH, "MODULE$", MATH_TYPE).bytes();
+    }
+
+    @Test
+    void theClassesOfScalaThatAreLeftAsTheyAreAreLeftOut() {
+        for (String name : LEFT_AS_THEY_ARE) {
+            assertTrue(JmcOutsideUseScan.isLeftOut(new Files(), name), name);
+        }
+    }
+
+    /** Neither a class of the program nor another class of the library, whatever its name begins with. */
+    @Test
+    void otherClassesThatUseTheLibraryAreNotLeftOut() {
+        for (String name :
+                new String[] {
+                    "com.other.Reader",
+                    "com.other.scala.concurrent.BlockContext$",
+                    "scala.collection.immutable.List",
+                    "scala.concurrent.BlockContext",
+                    "scala.concurrent.BlockContext$Other",
+                    "scala.concurrent.impl.ExecutionContextImpl",
+                    "scala.concurrent.impl.ExecutionContextImpl$$anon$3",
+                    "scala.concurrent.impl.ExecutionContextImpl$DefaultThreadFactoryOther"
+                }) {
+            assertFalse(JmcOutsideUseScan.isLeftOut(new Files(), name), name);
+        }
+    }
+
+    /** An object of the library is managed only if the library is instrumented. */
+    @Test
+    void aReadOfAnObjectOfTheLibraryIsFoundOnlyIfTheLibraryIsInScope() {
+        Files files = new Files().with(MATH, mathObject());
+        byte[] reader = readerOfMath("com.other.Reader");
+        assertEquals(
+                "scala.math.package$.MODULE$",
+                JmcOutsideUseScan.find(reader, files, scope(true)));
+        assertNull(JmcOutsideUseScan.find(reader, files, scope(false)));
+        assertNull(JmcOutsideUseScan.find(reader, files, scope(true, "scala.")));
     }
 }

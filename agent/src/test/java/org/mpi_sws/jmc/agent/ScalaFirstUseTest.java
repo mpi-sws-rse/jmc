@@ -58,11 +58,16 @@ class ScalaFirstUseTest {
 
     @BeforeAll
     static void compile() throws Exception {
+        compile(SOURCES, classes);
+    }
+
+    /** Compiles all Java files below a directory. */
+    static void compile(String sources, Path classes) throws Exception {
         List<String> arguments =
                 new ArrayList<>(
                         List.of("-g", "--release", "17", "-proc:none", "-nowarn", "-d"));
         arguments.add(classes.toString());
-        try (Stream<Path> files = Files.walk(Path.of(SOURCES))) {
+        try (Stream<Path> files = Files.walk(Path.of(sources))) {
             files.map(Path::toString)
                     .filter(file -> file.endsWith(".java"))
                     .sorted()
@@ -75,6 +80,12 @@ class ScalaFirstUseTest {
     }
 
     private static ChildJvm.Result run(String options, String program, String strategy)
+            throws Exception {
+        return run(classes, options, program, strategy);
+    }
+
+    /** Runs one program of a directory of class files in a JVM of its own. */
+    static ChildJvm.Result run(Path classes, String options, String program, String strategy)
             throws Exception {
         ChildJvm.Result result =
                 ChildJvm.run(

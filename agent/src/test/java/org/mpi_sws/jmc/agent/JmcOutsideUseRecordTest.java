@@ -240,4 +240,30 @@ class JmcOutsideUseRecordTest {
                 "NEXT", broken);
         run("precedence-reversed", "BOTH", broken);
     }
+
+    /**
+     * The library is instrumented. The few classes of it that JMC leaves as they are read an object
+     * of it and nothing is recorded; a class of the program that is outside the packages reads the
+     * same object.
+     */
+    @Test
+    void aClassOfScalaThatIsLeftAsItIsRecordsNothing() throws Exception {
+        String object = "scala.math.package$.MODULE$";
+        run("scala-on", "LEFT", null, "PROGRAM", use("com.other.Reader", object));
+    }
+
+    /** Leaving out these classes does not leave out others of the library. */
+    @Test
+    void anotherClassOfScalaThatIsExcludedIsRecorded() throws Exception {
+        String context = "scala.concurrent.BlockContext";
+        run(
+                "scala-in-part",
+                "LEFT", null,
+                "EXCLUDED", use(context, "scala.math.package$.MODULE$"));
+    }
+
+    @Test
+    void withoutTheScalaLibraryNothingIsRecorded() throws Exception {
+        run("scala-off", "LEFT", null, "PROGRAM", null, "EXCLUDED", null);
+    }
 }

@@ -12,12 +12,13 @@ import java.util.stream.Stream;
 import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
 import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
 import org.mpi_sws.jmc.checker.JmcModelChecker;
+import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
 import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 import org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException;
 import org.mpi_sws.jmc.runtime.StaticInit;
 
 /**
- * Runs one program of the directory {@code scala-first-use}, or the global pool outside a check, in a
+ * Runs one program of the directory {@code scala-first-use} or {@code scala-library-calls}, or the global pool outside a check, in a
  * JVM of its own. The classes are defined as the agent transforms them. Prints one {@code KEY=value}
  * line for each fact, then {@code DONE=1}.
  */
@@ -89,7 +90,10 @@ public final class ScalaFirstUseScenario {
                         .build();
         String outcome;
         try {
-            new JmcModelChecker(config).check(new JmcFunctionalTestTarget(name, program::run));
+            JmcModelCheckerReport report =
+                    new JmcModelChecker(config)
+                            .check(new JmcFunctionalTestTarget(name, program::run));
+            fact("INCOMPLETE", report.getIncomplete());
             outcome = "pass";
         } catch (JmcCheckerException e) {
             outcome = outcome(e);

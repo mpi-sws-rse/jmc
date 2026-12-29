@@ -228,6 +228,22 @@ public final class JmcOutsideUseRecordScenarios {
                 JmcRefusal.outsideClassUsesStatic("a.Outside", "b.Inside.field");
                 record("BOTH");
                 break;
+            case "scala-on":
+                Predicate<String> on = JmcOutsideUseScanTest.scope(true);
+                leftAsTheyAre(on);
+                readsMath("com.other.Reader", on, "PROGRAM");
+                break;
+            case "scala-in-part":
+                Predicate<String> part = JmcOutsideUseScanTest.scope(true, "scala.concurrent.");
+                leftAsTheyAre(part);
+                readsMath("scala.concurrent.BlockContext", part, "EXCLUDED");
+                break;
+            case "scala-off":
+                Predicate<String> off = JmcOutsideUseScanTest.scope(false);
+                leftAsTheyAre(off);
+                readsMath("com.other.Reader", off, "PROGRAM");
+                readsMath("scala.concurrent.BlockContext", off, "EXCLUDED");
+                break;
             default:
                 throw new IllegalArgumentException(scenario);
         }
@@ -237,6 +253,22 @@ public final class JmcOutsideUseRecordScenarios {
     private static void record(String key) {
         System.out.println(key + "=" + JmcRefusal.refused());
         System.out.flush();
+    }
+
+    /** Shows a class that reads an object of the Scala library. */
+    private static void readsMath(String name, Predicate<String> inScope, String key) {
+        Program program =
+                new Program(null).with("scala/math/package$", JmcOutsideUseScanTest.mathObject());
+        JmcOutsideUseScan.check(
+                JmcOutsideUseScanTest.readerOfMath(name), program, name, inScope);
+        record(key);
+    }
+
+    /** The first record stays, so the last fact is that of all these classes. */
+    private static void leftAsTheyAre(Predicate<String> inScope) {
+        for (String name : JmcOutsideUseScanTest.LEFT_AS_THEY_ARE) {
+            readsMath(name, inScope, "LEFT");
+        }
     }
 
     private static void late() {
