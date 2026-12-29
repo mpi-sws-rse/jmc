@@ -5,7 +5,6 @@ import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.Duration;
-import java.util.Random;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Predicate;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -14,6 +13,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.mpi_sws.jmc.api.mp.Channel;
 import org.mpi_sws.jmc.api.mp.MpProcess;
 import org.mpi_sws.jmc.api.mp.Nondet;
+import org.mpi_sws.jmc.api.util.JmcRandom;
 import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
 import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
 import org.mpi_sws.jmc.checker.JmcModelChecker;
@@ -30,7 +30,7 @@ public class MpCallInGuardTest {
 
     private static void call(String name) {
         switch (name) {
-            case "random" -> new Random().nextInt(2);
+            case "random" -> new JmcRandom().nextInt(2);
             case "lock" -> new ReentrantLock().lock();
             case "nondet" -> Nondet.chooseIndex(2);
             case "self" -> MpProcess.self();
@@ -94,8 +94,9 @@ public class MpCallInGuardTest {
         JmcCheckerException own = assertThrows(JmcCheckerException.class, () -> check(strategy, () -> ownMessage(name)));
         JmcCheckerException other =
                 assertThrows(JmcCheckerException.class, () -> check(strategy, () -> messageOfAnother(name)));
-        System.out.println("CALL " + strategy + " " + name + ": " + own.getMessage() + " | " + other.getMessage());
-        assertTrue(own.getMessage() != null && other.getMessage() != null);
+        String text = "A call of JMC where no task runs, such as in the guard of a receive, failed";
+        assertTrue(own.getMessage().startsWith(text), own.getMessage());
+        assertTrue(other.getMessage().startsWith(text), other.getMessage());
     }
 
     @ParameterizedTest
