@@ -16,15 +16,9 @@ import java.util.Set;
  */
 public final class JmcFieldAccess {
 
-    /** Handles to methods of these classes can read or write a field themselves. */
-    private static final Set<String> REACH_FIELDS =
-            Set.of(
-                    "Ljava/lang/invoke/VarHandle;",
-                    "Ljava/lang/invoke/MethodHandle;",
-                    "Ljava/lang/reflect/Field;",
-                    "Ljava/lang/reflect/Array;",
-                    "Lsun/misc/Unsafe;",
-                    "Ljdk/internal/misc/Unsafe;");
+    /** What follows {@code get} and {@code set} in the names of the methods of {@code Field}. */
+    private static final Set<String> VALUES =
+            Set.of("", "Boolean", "Byte", "Char", "Short", "Int", "Long", "Float", "Double");
 
     private JmcFieldAccess() {}
 
@@ -76,6 +70,21 @@ public final class JmcFieldAccess {
         JmcRuntime.yield();
     }
 
+    /** Whether a method of the JDK can itself read or write a field or an array element, given by its caller. */
+    private static boolean reachesField(String owner, String name) {
+        return switch (owner) {
+            // a fence touches no field; libraries call it by a handle, to run on older versions of Java too
+            case "Ljava/lang/invoke/VarHandle;" -> !name.endsWith("Fence");
+            case "Lsun/misc/Unsafe;", "Ljdk/internal/misc/Unsafe;" ->
+                    !name.endsWith("Fence") && !name.equals("allocateInstance");
+            case "Ljava/lang/invoke/MethodHandle;" -> name.startsWith("invoke");
+            case "Ljava/lang/reflect/Array;" -> !name.equals("newInstance") && !name.equals("getLength");
+            case "Ljava/lang/reflect/Field;" ->
+                    (name.startsWith("get") || name.startsWith("set")) && VALUES.contains(name.substring(3));
+            default -> false;
+        };
+    }
+
     private static String owner(Field field) {
         return field.getDeclaringClass().getName().replace('.', '/');
     }
@@ -106,7 +115,7 @@ public final class JmcFieldAccess {
         switch (direct.kind()) {
             case GETTER, SETTER, STATIC_GETTER, STATIC_SETTER -> JmcRefusal.refuse(name + " on a handle to a field");
             default -> {
-                if (REACH_FIELDS.contains(direct.owner().descriptorString())) {
+                if (reachesField(direct.owner().descriptorString(), direct.methodName())) {
                     JmcRefusal.refuse(name + " on a handle to a method of " + direct.owner().displayName());
                 }
             }

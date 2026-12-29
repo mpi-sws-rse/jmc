@@ -120,6 +120,18 @@ libraries that are not instrumented have threads of their own, and these can run
 - **Not seen:** a thread that gets there only after the last execution has ended, and one that does nothing that is an
   event. Under `random` and `pct`, for example, accesses to array elements are no events by default.
 
+## Fields reached without a field instruction
+
+Instrumented code can read and write a field without naming it. JMC treats the ways differently:
+
+- `java.lang.reflect.Field`: `get`, `set` and their typed forms are events, as a direct access to the field is. A write to
+  a final field is refused, because reads of final fields are no events.
+- `VarHandle`, `Unsafe` and the `get` and `set` methods of `java.lang.reflect.Array` are refused ("not supported"). Calls that
+  touch no shared memory, such as fences, look-ups, offsets and `allocateInstance`, are allowed.
+- `MethodHandle`: `invoke`, `invokeExact` and `invokeWithArguments` are allowed for a direct handle to a method or a
+  constructor. Every other handle is refused, also a bound or combined one, because JMC cannot tell what it does.
+- **Not seen:** a handle that a library invokes, and what classes do that are not instrumented.
+
 ## Array elements
 
 Under `trust` and the estimators, every access to an array element in instrumented code is an event, as an access to a

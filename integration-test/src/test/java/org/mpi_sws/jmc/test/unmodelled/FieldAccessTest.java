@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.lang.invoke.MethodHandle;
+import java.time.Duration;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.function.Supplier;
@@ -30,6 +31,7 @@ public class FieldAccessTest {
         return new JmcModelChecker(
                         new JmcCheckerConfiguration.Builder()
                                 .numIterations(strategy.equals("random") || strategy.equals("pct") ? 200 : 0)
+                                .timeout(Duration.ofSeconds(120))
                                 .strategyType(strategy)
                                 .seed(1L)
                                 .reportPath("build/test-results/jmc-report")

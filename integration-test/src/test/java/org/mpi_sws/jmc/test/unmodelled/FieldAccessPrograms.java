@@ -186,6 +186,11 @@ public final class FieldAccessPrograms {
                             MethodHandles.lookup()
                                     .findConstructor(Cell.class, MethodType.methodType(void.class, int.class));
                     same(6, ((Cell) make.invoke(6)).fixed);
+                    // Scala's library does this for its immutable collections
+                    MethodHandle fence =
+                            MethodHandles.lookup()
+                                    .findStatic(VarHandle.class, "releaseFence", MethodType.methodType(void.class));
+                    fence.invoke();
                 });
     }
 
