@@ -25,26 +25,40 @@ public class JmcMatcher {
             "scala.concurrent.impl.ExecutionContextImpl$DefaultThreadFactory";
 
     /**
-     * The classes of the Scala library that are never instrumented, so that the global pool works
-     * outside a check; in a check it is refused. The factory of the pool, its threads and the handler
-     * of their exceptions, which {@code ExecutionContextImpl$} makes, use the pool's own threads as
-     * {@code Thread}, which an instrumented class cannot do. {@code BlockContext$} has to see the
-     * real current thread, so that the pool makes up for a thread that waits. It returns the object
-     * {@code BlockContext$DefaultBlockContext$}. If that class were instrumented and initialized at
-     * its first use, {@code BlockContext$} could find {@code null}, since it has no call that
-     * initializes the classes it uses. None has state that the threads of a check share. The classes
-     * nested in the factory belong to it. {@code ExecutionContextImpl$} reads objects of {@code
-     * scala.math} and {@code scala.runtime} and does not use what it finds, and that of {@code
-     * ExecutionContext$} only for default arguments. Nothing in the library asks it for these, but a
-     * class of the program could, and would find {@code null} if that object is not initialized yet.
-     * Read in Scala 2.13.16.
+     * The classes of the Scala library that are never instrumented, for two reasons.
+     *
+     * <p>The global pool has to work outside a check; in a check it is refused. The factory of the
+     * pool, its threads and the handler of their exceptions, which {@code ExecutionContextImpl$}
+     * makes, use the pool's own threads as {@code Thread}, which an instrumented class cannot do.
+     * {@code BlockContext$} has to see the real current thread, so that the pool makes up for a
+     * thread that waits. It returns the object {@code BlockContext$DefaultBlockContext$}. If that
+     * class were instrumented and initialized at its first use, {@code BlockContext$} could find
+     * {@code null}, since it has no call that initializes the classes it uses. None of these has
+     * state that the threads of a check share. The classes nested in the factory belong to it.
+     * {@code ExecutionContextImpl$} reads objects of {@code scala.math} and {@code scala.runtime}
+     * and does not use what it finds, and that of {@code ExecutionContext$} only for default
+     * arguments. Nothing in the library asks it for these, but a class of the program could, and
+     * would find {@code null} if that object is not initialized yet.
+     *
+     * <p>Two symbols with one name have to be one object. The JVM keeps the symbol of a literal at
+     * its call site (see {@code scala.runtime.SymbolLiteral}). If {@code Symbol$} were
+     * instrumented, each execution would start with a new cache and make another object for that
+     * name. The cache is {@code UniquenessCache}, the superclass of {@code Symbol$}. The three
+     * classes use no static field of another class of the library, and they call no instrumented
+     * code while they hold the lock of the cache. A check does not see the order of the accesses to
+     * the cache.
+     *
+     * <p>Read in Scala 2.13.16.
      */
     private static final Set<String> SCALA_AS_IT_IS =
             Set.of(
                     "scala.concurrent.impl.ExecutionContextImpl$",
                     SCALA_THREAD_FACTORY,
                     "scala.concurrent.BlockContext$",
-                    "scala.concurrent.BlockContext$DefaultBlockContext$");
+                    "scala.concurrent.BlockContext$DefaultBlockContext$",
+                    "scala.Symbol",
+                    "scala.Symbol$",
+                    "scala.UniquenessCache");
 
     /** Package prefixes to instrument; when empty, every non-filtered class matches. */
     private final List<String> matchingPackages;
@@ -59,8 +73,8 @@ public class JmcMatcher {
      * @param matchingPackages the list of packages to match
      * @param excludedPackages the list of packages to exclude
      * @param scalaLibrary whether all classes in the package {@code scala} match, except the few
-     *     that JMC leaves out so that the global pool works outside a check; if not, only those
-     *     match for which {@code matchingPackages} has a prefix longer than {@code scala.}
+     *     that JMC always leaves out (see {@link #SCALA_AS_IT_IS}); if not, only those match for
+     *     which {@code matchingPackages} has a prefix longer than {@code scala.}
      */
     public JmcMatcher(
             List<String> matchingPackages, List<String> excludedPackages, boolean scalaLibrary) {

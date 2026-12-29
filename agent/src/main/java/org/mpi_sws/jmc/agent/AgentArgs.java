@@ -67,17 +67,18 @@ public class AgentArgs {
      */
     private boolean readValues = false;
     /**
-     * Whether the classes of the Scala library are instrumented, except a few that JMC leaves out so
-     * that the global pool works outside a check; defaults to {@code false}. By default JMC runs
-     * static initialisers again at the start of an execution, and the library has many: then with
-     * {@code true} a correct program can be refused, because initialisers need each other, and the
-     * strategy {@code trust} can hang. With {@code false}, a class in the package {@code scala} is
-     * instrumented only if {@link #instrumentingPackages} has a prefix of its name that is longer
-     * than {@code scala.}, such as {@code scala.concurrent.mytest} for a program with that package.
-     * The prefixes {@code scala} and {@code scala.} do not turn the library on, and are an error if
-     * the option is absent. So is {@code scala.*}, since prefixes have no wildcards and it covers
-     * nothing. With {@code false} given, {@code scala} still covers other packages, such as {@code
-     * scalax} and {@code scalatest}.
+     * Whether the classes of the Scala library are instrumented, except a few that JMC leaves out
+     * so that the global pool works outside a check and a symbol stays the same object; defaults to
+     * {@code false}. By default JMC runs static initialisers again at the start of an execution,
+     * and the library has many: then with {@code true} a correct program can be refused, because
+     * initialisers need each other, and the strategy {@code trust} can hang. With {@code false}, a
+     * class in the package {@code scala} is instrumented only if {@link #instrumentingPackages} has
+     * a prefix of its name that is longer than {@code scala.}, such as {@code
+     * scala.concurrent.mytest} for a program with that package. The prefixes {@code scala} and
+     * {@code scala.} do not turn the library on, and are an error if the option is absent. So is
+     * {@code scala.*}, since prefixes have no wildcards and it covers nothing. With {@code false}
+     * given, {@code scala} still covers other packages, such as {@code scalax} and {@code
+     * scalatest}.
      */
     private boolean scalaLibrary = false;
 
@@ -270,13 +271,13 @@ public class AgentArgs {
     }
 
     /**
-     * Checks whether the classes of the Scala library are instrumented, except a few that JMC leaves
-     * out so that the global pool works outside a check. By default they are not. Then a prefix in
-     * {@code instrumentingPackages} that is longer than {@code scala.} still has the classes
-     * instrumented whose names begin with it, for a program whose own package is in {@code scala}.
-     * The prefixes {@code scala}, {@code scala.} and {@code scala.*} do not turn the library on; they
-     * are accepted only if the option is given, and {@code scala} then still covers other packages, such
-     * as {@code scalax} and {@code scalatest}.
+     * Checks whether the classes of the Scala library are instrumented, except a few that JMC
+     * leaves out so that the global pool works outside a check and a symbol stays the same object.
+     * By default they are not. Then a prefix in {@code instrumentingPackages} that is longer than
+     * {@code scala.} still has the classes instrumented whose names begin with it, for a program
+     * whose own package is in {@code scala}. The prefixes {@code scala}, {@code scala.} and {@code
+     * scala.*} do not turn the library on; they are accepted only if the option is given, and
+     * {@code scala} then still covers other packages, such as {@code scalax} and {@code scalatest}.
      *
      * @return true if the {@code scalaLibrary} option is true, false otherwise
      */
