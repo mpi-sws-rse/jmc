@@ -327,11 +327,14 @@ records them. A check tries the values that happen to come, and it can say "comp
 
 A test can call instrumented code before a check, between two checks and after the last one, for example to prepare the
 input. That code runs as plain Java: its steps are no part of any execution, and no strategy chooses anything in it.
-`Random` and `ThreadLocalRandom` give random numbers there. Locks and `synchronized` exclude the threads of the test from each other, and the
-operations of the atomic classes are atomic. A `ReentrantReadWriteLock` keeps two readers apart there too. What JMC refuses in a check, such as `Semaphore` or `LockSupport`, works too.
+`Random` and `ThreadLocalRandom` give random numbers there. Locks and `synchronized` exclude the threads of the test from
+each other, and the operations of the atomic classes are atomic. A `ReentrantReadWriteLock` keeps two readers apart there
+too. Classes that JMC refuses as a whole in a check, such as `Semaphore` or `LockSupport`, work too. A single method that
+JMC refuses on a class that it replaces, such as `tryLock` of a read-write lock, throws an exception there as well.
 
 Creating or starting an instrumented thread, giving a task to a thread pool, `Object.wait`, `Condition.await`, `join` and
-`tryLock` with a time limit need the scheduler. Outside a check they throw `JmcUnsupportedFeatureException` ("not supported outside a check").
+`tryLock` with a time limit need the scheduler. Outside a check they throw `JmcUnsupportedFeatureException` ("not
+supported outside a check").
 
 No thread may hold a lock or a monitor that instrumented code has taken when a check starts: the check is refused then.
 This section does not cover a thread of the test that runs instrumented code while a check runs.

@@ -26,8 +26,10 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.ForkJoinTask;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.locks.ReentrantReadWriteLock;
 import java.util.function.Consumer;
 import java.util.function.IntConsumer;
 import java.util.stream.IntStream;
@@ -193,6 +195,28 @@ public class UnknownThreadTest {
             ExecutorService pool = Executors.newFixedThreadPool(1);
             Library.run(() -> pool.isTerminated());
             pool.shutdown();
+        }
+
+        /** An exception on a pool thread would leave the caller waiting for ever. */
+        void readWriteLockInASortByALibrary() {
+            ReentrantReadWriteLock lock = new ReentrantReadWriteLock();
+            DividingLibrary.sort(
+                    (a, b) -> {
+                        lock.writeLock().lock();
+                        lock.readLock().lock();
+                        value = a;
+                        lock.writeLock().unlock();
+                        lock.readLock().unlock();
+                        return a.compareTo(b);
+                    });
+        }
+
+        void randomNumberInASortByALibrary() {
+            DividingLibrary.sort(
+                    (a, b) -> {
+                        value = ThreadLocalRandom.current().nextInt(10);
+                        return a.compareTo(b);
+                    });
         }
 
         void sortByALibrary() {
@@ -441,6 +465,17 @@ public class UnknownThreadTest {
     void aMonitorThatIsKeptThereDoesNotStopTheNextCheck(String strategy) {
         assertRefusedInTheEnd(strategy, () -> new Program().keepAMonitorOnALibraryThread());
         assertRefusedInTheEnd(strategy, () -> new Program().lockOnALibraryThread());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "trust"})
+    @Timeout(60)
+    void replacementsWithATaskNameEndThere(String strategy) throws JmcCheckerException {
+        for (int i = 0; i < 5; i++) {
+            assertRefusedInTheEnd(strategy, () -> new Program().readWriteLockInASortByALibrary());
+            assertRefusedInTheEnd(strategy, () -> new Program().randomNumberInASortByALibrary());
+            check(strategy, () -> new Program().value = 1);
+        }
     }
 
     /** After 10 s the thread gets the exception after all. */

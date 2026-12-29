@@ -224,7 +224,9 @@ public class JmcReentrantReadWriteLock extends ReentrantReadWriteLock {
             return false;
         }
         if (hold == null) {
-            gate.unlock(); // throws, unless refused code has locked in an earlier execution
+            // Refused code may have locked in an earlier execution. Its locks are all one lock, so
+            // there this throws only if the thread holds none; between checks, it always throws.
+            gate.unlock();
             return true;
         }
         if ((write ? hold.writes : hold.reads) == 0) {
