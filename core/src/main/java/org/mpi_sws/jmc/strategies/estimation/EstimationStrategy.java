@@ -46,8 +46,8 @@ public interface EstimationStrategy {
 
     /**
      * Ends the check at a lock. The estimators that walk over the graph of all executions count the steps
-     * of a lock wrong, and so the estimate is wrong too. The atomic variables, the monitors and the
-     * concurrent collections of JMC take locks.
+     * of a lock wrong, and so the estimate is wrong too. Monitors, updates of atomic variables and changes
+     * of concurrent collections take a lock of JMC.
      *
      * @param event the event that the strategy gets
      */
@@ -58,8 +58,8 @@ public interface EstimationStrategy {
                     FAIR_NONBLOCKING_LOCK_ACQUIRE_EVENT,
                     UNFAIR_NONBLOCKING_LOCK_ACQUIRE_EVENT,
                     LOCK_ACQUIRED_EVENT -> JmcRefusal.refuse(
-                    "a lock, a monitor or an atomic variable under pestor, fj-pestor or"
-                            + " abs-dag-estimation: the estimate would be wrong");
+                    "a lock under pestor, fj-pestor or abs-dag-estimation, also that of a monitor, an atomic"
+                            + " variable or a concurrent collection: the estimate would be wrong");
             default -> {
                 // Counted by the estimator.
             }

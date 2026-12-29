@@ -77,6 +77,42 @@ final class EstimatorLocksProgram {
                 ConcurrentHashMap<Integer, Integer> map = new ConcurrentHashMap<>();
                 together(() -> map.put(1, 1), () -> map.put(1, 2));
             }
+            case "one thread" -> x = 1;
+            case "a lock each" -> {
+                Lock first = new ReentrantLock();
+                Lock second = new ReentrantLock();
+                together(
+                        () -> {
+                            first.lock();
+                            first.unlock();
+                        },
+                        () -> {
+                            second.lock();
+                            second.unlock();
+                        });
+            }
+            // The first thread can read y at once when it gets the lock it has waited for.
+            case "waits for a lock" -> {
+                Lock lock = new ReentrantLock();
+                together(
+                        () -> {
+                            lock.lock();
+                            seen(y);
+                            lock.unlock();
+                        },
+                        () -> {
+                            lock.lock();
+                            Thread third =
+                                    new Thread(
+                                            () -> {
+                                                lock.lock();
+                                                lock.unlock();
+                                                y = 1;
+                                            });
+                            third.start();
+                            lock.unlock();
+                        });
+            }
             default -> throw new IllegalArgumentException(program);
         }
     }

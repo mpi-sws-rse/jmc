@@ -282,8 +282,8 @@ public class DeadlockEndsExecutionTest {
     void estimatorsRefuseTheLocks(String strategy) {
         refused(
                 strategy,
-                "a lock, a monitor or an atomic variable under pestor, fj-pestor or abs-dag-estimation:"
-                        + " the estimate would be wrong",
+                "a lock under pestor, fj-pestor or abs-dag-estimation, also that of a monitor, an atomic"
+                        + " variable or a concurrent collection: the estimate would be wrong",
                 DeadlockEndsExecutionTest::oppositeLocksOfTwoThreads);
     }
 

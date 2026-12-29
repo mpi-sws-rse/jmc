@@ -139,6 +139,10 @@ public class TrustEstimationStrategy extends TrustStrategy implements Estimation
      */
     @Override
     public void updateEvent(JmcRuntimeEvent event) throws HaltTaskException, HaltExecutionException {
+        if (tEst.isReExecutionNeeded()) {
+            // A task runs on after it gets a lock. Another revisit would take the place of the chosen one.
+            return;
+        }
         super.updateEvent(event);
         if (!tEst.isReExecutionNeeded()) {
             tEst.updateTree(algoInstance);

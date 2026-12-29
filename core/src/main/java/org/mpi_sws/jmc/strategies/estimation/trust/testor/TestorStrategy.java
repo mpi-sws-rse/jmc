@@ -144,6 +144,10 @@ public class TestorStrategy extends TrustStrategy implements EstimationStrategy 
      */
     @Override
     public void updateEvent(JmcRuntimeEvent event) throws HaltTaskException, HaltExecutionException {
+        if (testor.isReExecutionNeeded()) {
+            // A task runs on after it gets a lock. Another revisit would take the place of the chosen one.
+            return;
+        }
         super.updateEvent(event);
         if (!testor.isReExecutionNeeded()) {
             testor.updateTree(algoInstance);
@@ -212,5 +216,14 @@ public class TestorStrategy extends TrustStrategy implements EstimationStrategy 
                 "build/test-results/jmc-report/",
                 "testor-estimation-result.txt",
                 "testor-final-result.txt");
+    }
+
+    /**
+     * Returns the estimates of the trials so far.
+     *
+     * @return the collector.
+     */
+    public EstimationCollector getEstimationCollector() {
+        return estimationCollector;
     }
 }

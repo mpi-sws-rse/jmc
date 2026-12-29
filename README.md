@@ -385,7 +385,7 @@ public void testCounter() {
 }
 ```
 
-`pestor`, `fj-pestor` and `abs-dag-estimation` refuse a program that uses a lock, a monitor, an atomic variable or a concurrent collection, because their estimate would be wrong. Use `testor` or `trust-estimation` for such a program. `abs-dag-estimation` is experimental: its estimates are wrong also for programs without locks.
+`pestor`, `fj-pestor` and `abs-dag-estimation` refuse a program that takes a lock, because their estimate would be wrong. Monitors, updates of atomic variables and changes of concurrent collections take one. `abs-dag-estimation` is experimental: its estimates are wrong also for programs without locks.
 
 ### Replay
 
