@@ -330,7 +330,7 @@ input. That code runs as plain Java: its steps are no part of any execution, and
 `Random` gives random numbers there. Locks and `synchronized` exclude the threads of the test from each other, and the
 operations of the atomic classes are atomic. What JMC refuses in a check, such as `Semaphore` or `LockSupport`, works too.
 
-Creating or starting an instrumented thread, giving a task to a thread pool, `Object.wait`, `join` and `tryLock` with a time limit
+Creating or starting an instrumented thread, giving a task to a thread pool, `Object.wait`, `Condition.await`, `join` and `tryLock` with a time limit
 need the scheduler. Outside a check they throw `JmcUnsupportedFeatureException` ("not supported outside a check").
 
 No thread may hold a lock or a monitor that instrumented code has taken when a check starts: the check is refused then.

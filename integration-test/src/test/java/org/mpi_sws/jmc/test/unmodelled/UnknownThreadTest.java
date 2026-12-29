@@ -28,6 +28,8 @@ import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.ForkJoinTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.locks.Condition;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Consumer;
 import java.util.function.IntConsumer;
 import java.util.stream.IntStream;
@@ -291,6 +293,50 @@ public class UnknownThreadTest {
             DividingLibrary.runAndWait(() -> value = 1);
         }
 
+        private final ReentrantLock lock = new ReentrantLock();
+        private final Condition signalled = lock.newCondition();
+
+        /** When it returns, a thread waits for the signal. */
+        private void startAWaitingThread() {
+            Condition ready = lock.newCondition();
+            Thread waiter =
+                    new Thread(
+                            () -> {
+                                lock.lock();
+                                ready.signal();
+                                signalled.awaitUninterruptibly();
+                                lock.unlock();
+                            });
+            lock.lock();
+            waiter.start();
+            ready.awaitUninterruptibly();
+            lock.unlock();
+        }
+
+        private void signal(boolean all) {
+            lock.lock();
+            if (all) {
+                signalled.signalAll();
+            } else {
+                signalled.signal();
+            }
+            lock.unlock();
+        }
+
+        void signalOnALibraryThread(boolean all) {
+            startAWaitingThread();
+            DividingLibrary.runAndWait(() -> signal(all));
+        }
+
+        void signalInASortByALibrary() {
+            startAWaitingThread();
+            DividingLibrary.sort(
+                    (a, b) -> {
+                        signal(true);
+                        return a.compareTo(b);
+                    });
+        }
+
         void noEventOnALibraryThread() {
             Library.run(() -> Math.abs(1));
             value = 2;
@@ -404,6 +450,19 @@ public class UnknownThreadTest {
     @Timeout(60)
     void aWaitForALibraryThreadEnds(String strategy) {
         assertRefusedInTheEnd(strategy, () -> new Program().waitForALibraryThread());
+    }
+
+    /** The signal wakes no task of the check; an exception would leave main waiting for ever. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "trust"})
+    @Timeout(60)
+    void aSignalThereEnds(String strategy) throws JmcCheckerException {
+        for (int i = 0; i < 5; i++) {
+            assertRefusedInTheEnd(strategy, () -> new Program().signalOnALibraryThread(false));
+            assertRefusedInTheEnd(strategy, () -> new Program().signalOnALibraryThread(true));
+            assertRefusedInTheEnd(strategy, () -> new Program().signalInASortByALibrary());
+            check(strategy, () -> new Program().value = 1);
+        }
     }
 
     /** The parts of the sort that still run when main has got the refusal are no part of the next check. */
