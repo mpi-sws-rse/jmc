@@ -92,7 +92,7 @@ a pool's thread. The failure of a thread or task that came before is reported in
 - **Conditions**: `await()` and `awaitUninterruptibly()` of a condition of a `ReentrantLock` work under `trust`,
   `random`, `pct`, `fair-pct` and `jmt`. Under the estimators built on `trust`, `must` and `mp-state`, and when graph
   coverage is measured, they are refused ("not supported"). A wait with a time limit is refused under every strategy. A call of
-  `interrupt()` on a waiting thread is refused, and an interrupt by a library does not end the wait. A signal that comes
+  `interrupt()` on a waiting thread is refused, and an interrupt by a library is not modelled. A signal that comes
   before the wait is lost, as in Java. If main then waits without end, `jmt` reports a deadlock; `random`, `pct` and
   `fair-pct` count the execution as blocked, log the deadlock and go on, so the check can pass. `trust` counts an
   execution in which any thread waits without end as blocked, and goes on too.

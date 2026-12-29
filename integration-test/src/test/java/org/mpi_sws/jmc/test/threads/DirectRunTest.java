@@ -151,6 +151,11 @@ public class DirectRunTest {
                 assertThrows(
                         JmcCheckerException.class,
                         () -> check("trust", DirectRunProgram::failsInAWorker));
-        assertTrue(e.getMessage().startsWith("Task 2 failed in iteration 0"), e.getMessage());
+        assertTrue(DirectRunProgram.failingWorker > 1);
+        assertTrue(
+                e.getMessage()
+                        .startsWith(
+                                "Task " + DirectRunProgram.failingWorker + " failed in iteration 0"),
+                e.getMessage());
     }
 }

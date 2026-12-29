@@ -413,7 +413,7 @@ public class TrustStrategy extends TrackActiveTasksStrategy
      *
      * @return {@code true} unless a subclass does not support it
      */
-    protected boolean supportsWait() {
+    public boolean supportsWait() {
         return true;
     }
 

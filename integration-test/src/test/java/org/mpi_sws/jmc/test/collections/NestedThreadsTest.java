@@ -250,10 +250,16 @@ public class NestedThreadsTest {
         assertEquals(1, found.size(), found.toString());
     }
 
+    private static final String MAKES_A_THREAD = "nested.threads.test.makes.a.thread";
+
     /** Its initializer runs in a thread at first, and in main from the second execution on. */
     private static class Configuration {
         static int drawn = ThreadLocalRandom.current().nextInt(1000);
-        static Thread made = new Thread(NestedThreadsTest::nothing);
+        // Only for its own test: JMC runs this again in every later check of the JVM.
+        static Thread made =
+                System.getProperty(MAKES_A_THREAD) == null
+                        ? null
+                        : new Thread(NestedThreadsTest::nothing);
     }
 
     /**
@@ -289,8 +295,13 @@ public class NestedThreadsTest {
 
     @Test
     void staticInitializer() throws Exception {
-        Set<String> found = outcomes("random", "RANDOM", NestedThreadsTest::initializer);
-        assertEquals(1, found.size(), found.toString());
+        System.setProperty(MAKES_A_THREAD, "yes");
+        try {
+            Set<String> found = outcomes("random", "RANDOM", NestedThreadsTest::initializer);
+            assertEquals(1, found.size(), found.toString());
+        } finally {
+            System.clearProperty(MAKES_A_THREAD);
+        }
     }
 
     private static class Drawn {

@@ -2,12 +2,14 @@ package org.mpi_sws.jmc.api.util.concurrent;
 
 import org.mpi_sws.jmc.api.JmcObject;
 import org.mpi_sws.jmc.runtime.CheckLimits;
+import org.mpi_sws.jmc.runtime.Generation;
 import org.mpi_sws.jmc.runtime.JmcRefusal;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.strategies.SchedulingStrategy;
 import org.mpi_sws.jmc.strategies.must.MustStrategy;
 import org.mpi_sws.jmc.strategies.state.StateStrategy;
 import org.mpi_sws.jmc.strategies.trust.MeasureGraphCoverageStrategy;
+import org.mpi_sws.jmc.strategies.trust.TrustStrategy;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -44,7 +46,7 @@ import java.util.concurrent.locks.Condition;
  * the wait.
  *
  * <p>Not modelled, and ends the check: a wait with a time limit, and a wait under a strategy other
- * than trust, random, pct, fair-pct and jmt. An interrupt does not end a wait; the report of the check
+ * than trust (not the estimators built on it), random, pct, fair-pct and jmt. An interrupt of a waiting thread is not modelled either; the report of the check
  * names this limit.
  */
 final class JmcCondition implements Condition {
@@ -52,7 +54,7 @@ final class JmcCondition implements Condition {
     private static final String NAME = "java.util.concurrent.locks.Condition.";
 
     static final String INTERRUPT_LIMIT =
-            "An interrupt does not end the wait of a thread for a lock or at a condition;"
+            "An interrupt of a thread that waits for a lock or at a condition is not modelled;"
                     + " behaviour that needs this is not covered.";
 
     private final JmcReentrantLock lock;
@@ -60,8 +62,25 @@ final class JmcCondition implements Condition {
     /** A waiting thread and the monitor it waits on. */
     private record Waiter(Thread thread, JmcReentrantLock monitor) {}
 
-    /** The waiting threads, the longest wait first; guarded by {@link #lock}. */
-    private final Deque<Waiter> waiting = new ArrayDeque<>();
+    /** The waiting threads, the longest wait first; guarded by {@link #lock}. See {@link #waiting()}. */
+    private final Deque<Waiter> queue = new ArrayDeque<>();
+
+    /** The execution that {@link #queue} belongs to. */
+    private long queueOf;
+
+    /**
+     * The waiting threads of this execution. The condition can be older, and a thread that was stopped at
+     * the end of an earlier execution can still be in the queue.
+     */
+    private Deque<Waiter> waiting() {
+        long now = Generation.current(); // first: a leftover thread then empties no newer queue
+        Generation.exitIfLeftover();
+        if (queueOf < now) {
+            queue.clear();
+            queueOf = now;
+        }
+        return queue;
+    }
 
     JmcCondition(JmcReentrantLock lock) {
         this.lock = lock;
@@ -74,13 +93,13 @@ final class JmcCondition implements Condition {
 
     /** The number of waiting threads. The caller holds the lock. */
     int waiters() {
-        return waiting.size();
+        return waiting().size();
     }
 
     /** The waiting threads, the longest wait first. The caller holds the lock. */
     List<Thread> waitingThreads() {
         List<Thread> threads = new ArrayList<>();
-        for (Waiter waiter : waiting) {
+        for (Waiter waiter : waiting()) {
             threads.add(waiter.thread());
         }
         return threads;
@@ -113,21 +132,25 @@ final class JmcCondition implements Condition {
         if (holds == 0) {
             throw new IllegalMonitorStateException();
         }
+        if (JmcObject.notifiesNobody()) {
+            // A stopped thread does not wait in its cleanup: a signal for another thread would go to it.
+            JmcRuntime.stopWith(null);
+        }
         JmcReentrantLock mine = new JmcReentrantLock(new Object());
         mine.lock();
         // The program works with this class also for main and the threads of a pool.
         Waiter waiter = new Waiter(JmcThread.currentThread(), mine);
-        waiting.addLast(waiter);
-        for (int i = 0; i < holds; i++) {
-            lock.release();
-        }
+        waiting().addLast(waiter);
         try {
+            for (int i = 0; i < holds; i++) {
+                lock.release();
+            }
             JmcObject.waitOn(mine);
             mine.unlock();
         } catch (Throwable t) {
             // It waits no longer: a signal after this goes to the next thread. No other thread has
             // run since the wait ended.
-            waiting.remove(waiter);
+            waiting().remove(waiter);
             throw t;
         } finally {
             // Also if the wait ends by an exception: in Java the thread holds the lock then too.
@@ -152,13 +175,13 @@ final class JmcCondition implements Condition {
         if (JmcObject.notifiesNobody()) {
             return;
         }
-        while (!waiting.isEmpty()) {
+        while (!waiting().isEmpty()) {
             wakeFirst();
         }
     }
 
     private void wakeFirst() {
-        Waiter first = waiting.pollFirst();
+        Waiter first = waiting().pollFirst();
         if (first != null) {
             JmcReentrantLock monitor = first.monitor();
             monitor.lock();
@@ -189,13 +212,14 @@ final class JmcCondition implements Condition {
     }
 
     /**
-     * These strategies drop the events of a wait, and the thread would go on without a signal. Trust
-     * refuses the waits that it does not explore itself.
+     * These strategies drop the events of a wait, and the thread would go on without a signal, or refuse
+     * the wait under the name of {@code Object.wait()}.
      */
     private static void refuseWithoutWaiting(String method) {
         SchedulingStrategy strategy = JmcRuntime.strategy();
         if (strategy == null
                 || strategy instanceof MeasureGraphCoverageStrategy
+                || strategy instanceof TrustStrategy trust && !trust.supportsWait()
                 || strategy instanceof MustStrategy
                 || strategy instanceof StateStrategy) {
             throw refused(method + " under this strategy; random, pct, trust and jmt support it");

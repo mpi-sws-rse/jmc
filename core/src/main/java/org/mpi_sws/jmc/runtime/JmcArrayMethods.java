@@ -22,7 +22,8 @@ import java.util.function.IntUnaryOperator;
  *
  * <p>Java does not say in which order these methods use the elements. A check explores the one order from
  * the first element to the last. A method that throws an exception after it has written some elements has
- * written none here, except {@link #arraycopy} and {@link #setAll}.
+ * written none here, except {@link #arraycopy}, {@link #setAll} and the methods of a class that is marked
+ * {@link ReportsArrayWrites}.
  *
  * <p>Not covered: every other method of a library that gets an array of the program, and references to
  * methods. A check whose strategy needs the accesses then says that it is incomplete, and names the
