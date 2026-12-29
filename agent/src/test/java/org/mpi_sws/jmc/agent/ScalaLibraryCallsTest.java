@@ -107,9 +107,11 @@ class ScalaLibraryCallsTest {
     void aReaderOutsideThePackagesIsRefused(String strategy) throws Exception {
         ChildJvm.Result result = run(LIBRARY + ON, "ReaderOutside", strategy);
         assertEquals(
-                "refused: "
-                        + JmcOutsideUseRecordTest.use(
-                                "org.other.Reader", "scala.math.package$.MODULE$"),
+                "refused: not supported: class org.other.Reader, which is outside the"
+                        + " instrumented packages, uses the static field"
+                        + " scala.math.package$.MODULE$, which is initialized at its first use in"
+                        + " instrumented code only; have class org.other.Reader instrumented too"
+                        + " (instrumentingPackages, and not in excludedPackages)",
                 result.get("OUTCOME"),
                 result.describe());
     }
