@@ -11,6 +11,7 @@ import java.util.concurrent.locks.ReentrantLock;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mpi_sws.jmc.annotations.JmcIgnoreInstrumentation;
 import org.mpi_sws.jmc.api.util.JmcRandom;
 import org.mpi_sws.jmc.api.util.statements.JmcAssume;
 import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
@@ -99,26 +100,61 @@ public class RandomValueTest {
         assertInstanceOf(JmcUnsupportedEventException.class, e.getCause());
     }
 
-    /** The thread waits for ever for a lock and is released when the execution has ended: nobody sees the number. */
+    /** Counts the numbers that tasks got after the end of an execution. No model checker sees the field. */
+    @JmcIgnoreInstrumentation
+    static final class AfterTheEnd {
+        private static int numbers;
+
+        static void count() {
+            numbers++;
+        }
+
+        /** The numbers since the last call. */
+        static int take() {
+            int taken = numbers;
+            numbers = 0;
+            return taken;
+        }
+    }
+
+    private static void takeBoth(ReentrantLock one, ReentrantLock other) {
+        boolean both = false;
+        try {
+            one.lock();
+            other.lock();
+            both = true;
+            other.unlock();
+            one.unlock();
+        } finally {
+            if (!both) {
+                new JmcRandom().nextInt(2);
+                AfterTheEnd.count();
+            }
+        }
+    }
+
+    /** Two threads wait for each other's lock. The deadlock ends the execution, and nobody sees the numbers. */
     @ParameterizedTest
     @ValueSource(strings = {"random", "pct", "trust"})
     void afterTheEndOfTheExecutionNothingIsRefused(String strategy) throws Exception {
+        AfterTheEnd.take();
         check(
                 strategy,
                 () -> {
-                    ReentrantLock lock = new ReentrantLock();
-                    lock.lock();
-                    Thread thread =
-                            new Thread(
-                                    () -> {
-                                        try {
-                                            lock.lock();
-                                        } finally {
-                                            new JmcRandom().nextInt(2);
-                                        }
-                                    });
-                    thread.start();
+                    ReentrantLock one = new ReentrantLock();
+                    ReentrantLock other = new ReentrantLock();
+                    Thread first = new Thread(() -> takeBoth(one, other));
+                    Thread second = new Thread(() -> takeBoth(other, one));
+                    first.start();
+                    second.start();
+                    try {
+                        first.join();
+                        second.join();
+                    } catch (InterruptedException e) {
+                        throw new IllegalStateException(e);
+                    }
                 });
+        assertTrue(AfterTheEnd.take() > 0, "no execution ended in the deadlock");
     }
 
     /** A halted task that catches its halt and asks again and again still ends for the number of events. */
