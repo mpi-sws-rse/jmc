@@ -3,6 +3,7 @@ package org.mpi_sws.jmc.test.collections;
 import org.mpi_sws.jmc.annotations.JmcCheck;
 import org.mpi_sws.jmc.annotations.JmcCheckConfiguration;
 import org.mpi_sws.jmc.annotations.JmcExpectAssertionFailure;
+import org.mpi_sws.jmc.annotations.JmcExpectExecutions;
 import org.mpi_sws.jmc.annotations.strategies.JmcTrustStrategy;
 import org.mpi_sws.jmc.strategies.trust.TrustStrategy;
 
@@ -149,6 +150,51 @@ public class ArrayArgumentsTest {
         Object[] result = addedMeanwhile(array, (map, a) -> map.keySet().toArray(a));
         Check.that(
                 result == array || result.length != 3 || !array[1].equals(2) || !result[2].equals(3));
+    }
+
+    /** Whether main sees the null that is written behind the only element. */
+    private static void behindTheElements(boolean early) throws InterruptedException {
+        ConcurrentHashMap<String, String> map = new ConcurrentHashMap<>();
+        map.put("a", "b");
+        String[] array = {"x", "x"};
+        Thread thread = new Thread(() -> map.keySet().toArray(array));
+        thread.start();
+        boolean missed = array[1] != null;
+        thread.join();
+        Check.that(missed != early);
+    }
+
+    @JmcCheck
+    @JmcCheckConfiguration(numIterations = 1000)
+    @JmcTrustStrategy(schedulingPolicy = TrustStrategy.SchedulingPolicy.FIFO)
+    @JmcExpectAssertionFailure
+    public void readFirstNullBehindTheElements() throws InterruptedException {
+        behindTheElements(true);
+    }
+
+    @JmcCheck
+    @JmcCheckConfiguration(numIterations = 1000)
+    @JmcTrustStrategy(schedulingPolicy = TrustStrategy.SchedulingPolicy.FIFO)
+    @JmcExpectAssertionFailure
+    public void readLastNullBehindTheElements() throws InterruptedException {
+        behindTheElements(false);
+    }
+
+    /** The result is a new array and the given one is not written, so there is one execution. */
+    @JmcCheck
+    @JmcCheckConfiguration(numIterations = 1000)
+    @JmcTrustStrategy(schedulingPolicy = TrustStrategy.SchedulingPolicy.FIFO)
+    @JmcExpectExecutions(1)
+    public void arrayThatIsTooSmallIsNotWritten() throws InterruptedException {
+        ConcurrentHashMap<String, String> map = new ConcurrentHashMap<>();
+        map.put("a", "b");
+        map.put("c", "d");
+        String[] array = {"x"};
+        Thread thread = new Thread(() -> map.keySet().toArray(array));
+        thread.start();
+        Check.that(array[0].equals("x"));
+        thread.join();
+        Check.that(array[0].equals("x"));
     }
 
     /** Without another thread: the array itself with a null behind the elements, or a new one. */
