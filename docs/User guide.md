@@ -251,6 +251,9 @@ Not noticed, so the check says "completed": an array that a library returns and 
 an array that a library gets inside another object, and an array that is passed as `Object`, except to the methods that are known to use it, such as `Array.get`, and to
 Scala's library, which gets generic arrays in this way. (`Option`, tuples and functions only pass it on and do not count.)
 
+`pestor`, `fj-pestor` and `abs-dag-estimation` end the check with "Reading from an empty coKey" at a read of a field or an
+array element that nothing has written before, such as `a[0]++` on a new array. Let the program write the first value itself.
+
 `random`, `pct` and `fair-pct` have no events for array elements and do not say so: they do not switch threads there.
 
 ## Programs that do not repeat an execution
