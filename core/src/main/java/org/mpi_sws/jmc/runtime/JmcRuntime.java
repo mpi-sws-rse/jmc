@@ -343,12 +343,18 @@ public class JmcRuntime {
      * main, or a direct call of a run method, did not catch, an operation that the strategy refused, or
      * an error of the strategy while it handled an event of the task, main included.
      *
-     * @param taskId the task whose body threw or whose event failed
+     * @param taskId the task whose body threw or whose event failed; {@code null} for a call of JMC while no
+     *     task had the turn
      * @param error what was thrown; for a refused operation the {@link
      *     JmcUnsupportedEventException} itself, not the halt that carried it
      * @param text the text of {@code error} ({@link #textOf})
      */
-    public record TaskFailure(Long taskId, Throwable error, String text) {}
+    public record TaskFailure(Long taskId, Throwable error, String text) {
+        /** What failed, as the start of a sentence. */
+        public String who() {
+            return taskId == null ? "A call of JMC where no task runs, such as in the guard of a receive," : "Task " + taskId;
+        }
+    }
 
     /** Stands in {@link #TASK_FAILURES} for an iteration whose record was read without one. */
     private static final TaskFailure NO_FAILURE = new TaskFailure(0L, null, "");
@@ -1003,7 +1009,8 @@ public class JmcRuntime {
 
     /**
      * Returns the current task id: that of the task whose turn it is. A thread that runs no task is
-     * refused, because it would be taken for that task.
+     * refused, because it would be taken for that task. A call while no task has the turn, as in the guard of
+     * a receive, fails the check, also if the program catches the exception.
      *
      * @return the current task id
      */
@@ -1013,7 +1020,12 @@ public class JmcRuntime {
         Long currentTask = scheduler.currentTask();
         if (currentTask == null) {
             LOGGER.error("No current task.");
-            throw HaltExecutionException.error("No current task.");
+            HaltExecutionException e = HaltExecutionException.error("No current task.");
+            if (JmcRefusal.inACheck()) {
+                // The program can catch it, in the guard of a receive for example, and go on without the result.
+                taskFailed(null, e);
+            }
+            throw e;
         }
         return currentTask;
     }
