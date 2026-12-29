@@ -188,6 +188,11 @@ public class MustStrategy extends TrackActiveTasksStrategy
     }
 
     @Override
+    public boolean knowsUpdateEvents() {
+        return true;
+    }
+
+    @Override
     public boolean summarisesAssertions() {
         return collided || assertionsAsErr;
     }

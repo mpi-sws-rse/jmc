@@ -17,6 +17,8 @@ import org.mpi_sws.jmc.strategies.ReplayableSchedulingStrategy;
 import org.mpi_sws.jmc.strategies.SchedulingStrategy;
 import org.mpi_sws.jmc.strategies.tracker.TrackExecutors;
 
+import java.util.concurrent.ConcurrentSkipListSet;
+import java.util.Set;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
@@ -70,6 +72,28 @@ public class JmcRuntime {
      */
     private static JmcRuntimeConfiguration config;
 
+    /** Why the running check, or the last one, is incomplete. */
+    private static final Set<String> INCOMPLETE = new ConcurrentSkipListSet<>();
+
+    /**
+     * Notes that the check has not explored every execution, although its strategy would do so. It then
+     * ends as incomplete with this reason, and not as completed, unless it finds a failure.
+     *
+     * @param reason what the check has not seen
+     */
+    static void noteIncomplete(String reason) {
+        INCOMPLETE.add(reason);
+    }
+
+    /**
+     * Why the check has not explored every execution, although its strategy would do so.
+     *
+     * @return the reasons, or {@code null} if there is none
+     */
+    public static String incomplete() {
+        return INCOMPLETE.isEmpty() ? null : String.join("; ", INCOMPLETE);
+    }
+
     /**
      * Sets up the runtime with the given configuration.
      *
@@ -80,6 +104,8 @@ public class JmcRuntime {
         Generation.takeExpiredWaits();
         forgetTaskFailures();
         JmcRuntime.config = config;
+        INCOMPLETE.clear();
+        JmcArrays.begin(config.getStrategy());
         scheduler =
                 new Scheduler(
                         config.getStrategy(),
@@ -105,6 +131,8 @@ public class JmcRuntime {
         Generation.takeExpiredWaits();
         forgetTaskFailures();
         JmcRuntime.config = config;
+        INCOMPLETE.clear();
+        JmcArrays.begin(config.getStrategy());
         SchedulingStrategy strategy = config.getStrategy();
         if (!(strategy instanceof ReplayableSchedulingStrategy)) {
             LOGGER.error(
@@ -169,6 +197,7 @@ public class JmcRuntime {
             scheduler.shutdown(report);
         } finally {
             awaitStartedThreads();
+            JmcArrays.end();
         }
     }
 
@@ -220,8 +249,9 @@ public class JmcRuntime {
      * <p>When debug logging is enabled, redirects logs to a per-iteration file. Initializes the
      * strategy for the iteration, creates the main task (marking it {@link
      * TaskManager.TaskState#BLOCKED}), binds the scheduler to the task manager, emits the {@link
-     * JmcRuntimeEvent.Type#START_EVENT} for the main task, and yields control to the scheduler. From
-     * the second iteration onward, re-invokes the static initializers of instrumented classes.
+     * JmcRuntimeEvent.Type#START_EVENT} for the main task, and yields control to the scheduler. Then
+     * re-invokes the static initializers of the instrumented classes that the JVM has initialized
+     * so far, in this check or an earlier one.
      *
      * @param iteration the iteration number
      * @param report the model checker report, forwarded to the strategy via the scheduler
@@ -251,13 +281,13 @@ public class JmcRuntime {
                 LOGGER.error("Failed to start main thread.");
             }
             JmcRuntime.yield();
-            if (iteration != 0) {
-                RegionProfiler.enter(RegionProfiler.Region.RESET_STATICS);
-                try {
-                    JmcRuntimeUtils.invokeStaticInitializedClasses(iteration);
-                } finally {
-                    RegionProfiler.exit(RegionProfiler.Region.RESET_STATICS);
-                }
+            // In the first iteration too: an earlier check in this JVM can have initialized classes,
+            // and all iterations have to begin with the same steps.
+            RegionProfiler.enter(RegionProfiler.Region.RESET_STATICS);
+            try {
+                JmcRuntimeUtils.invokeStaticInitializedClasses(iteration);
+            } finally {
+                RegionProfiler.exit(RegionProfiler.Region.RESET_STATICS);
             }
         } finally {
             RegionProfiler.exit(RegionProfiler.Region.RESET_INIT);
@@ -758,6 +788,7 @@ public class JmcRuntime {
      *     as a strategy-provided random value or a symbolic result); may be {@code null}
      */
     public static <T> T yield() {
+        JmcRefusal.refuseUnknownThread();
         Long currentTask = scheduler.currentTask();
         try {
             LOGGER.debug("Yielding task {}", currentTask);
@@ -926,11 +957,38 @@ public class JmcRuntime {
     }
 
     /**
+     * Yields after an event that the strategy may not order, such as a notification. Under a strategy
+     * that needs an event in each step, the task goes on instead, unless the execution has ended: main
+     * is then stopped at the yield. The event is counted already.
+     */
+    public static void yieldAfterUnorderedEvent() {
+        if (!strategy().needsAnEventInEachStep()
+                || scheduler.isBoundPassed()
+                || strategy().endedInDeadlock()) {
+            JmcRuntime.yield();
+        }
+    }
+
+    /**
+     * Yields after an operation that reports no event. Under a strategy that needs an event in each
+     * step ({@link org.mpi_sws.jmc.strategies.SchedulingStrategy#needsAnEventInEachStep}), the task
+     * goes on instead, and the operation is only counted.
+     */
+    public static void yieldWithoutEvent() {
+        if (strategy().needsAnEventInEachStep()) {
+            countStep();
+        } else {
+            JmcRuntime.yield();
+        }
+    }
+
+    /**
      * Counts a step of the calling task that is no event and no scheduling point, such as taking a
      * lock again that it holds. A loop of such steps then ends with the bound of the events. Ends a
      * thread that is left over from an earlier execution, as an event does.
      */
     public static void countStep() {
+        JmcRefusal.refuseUnknownThread();
         boolean passed;
         Generation.beginDelivery();
         try {
@@ -944,12 +1002,14 @@ public class JmcRuntime {
     }
 
     /**
-     * Returns the current task id.
+     * Returns the current task id: that of the task whose turn it is. A thread that runs no task is
+     * refused, because it would be taken for that task.
      *
      * @return the current task id
      */
     public static Long currentTask() {
         Generation.exitIfLeftover();
+        JmcRefusal.refuseUnknownThread();
         Long currentTask = scheduler.currentTask();
         if (currentTask == null) {
             LOGGER.error("No current task.");

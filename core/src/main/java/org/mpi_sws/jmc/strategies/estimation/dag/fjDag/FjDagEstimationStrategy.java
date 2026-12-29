@@ -160,5 +160,9 @@ public class FjDagEstimationStrategy extends RandomSchedulingStrategy implements
         return estimationCollector;
     }
 
-
+    /** The estimate is for the executions of trust, which has these events. */
+    @Override
+    public boolean needsArrayElements() {
+        return true;
+    }
 }

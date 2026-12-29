@@ -339,12 +339,18 @@ public class Scheduler {
         return task != null && !isInStopAllMode() && bound.countStep(task);
     }
 
+    /** Whether the current task has to yield, because the execution has passed the bound of the events. */
+    public boolean isBoundPassed() {
+        return currentTask() != null && !isInStopAllMode() && bound.passed();
+    }
+
     /**
      * Forwards an event to the scheduling strategy.
      *
      * <p>No-op while the scheduler is in "stop all" mode: the event does not count for the bound either,
      * since a thread that is being stopped must reach its last step for the next one to be stopped.
-     * The same holds for main after a deadlock.
+     * The same holds for main after a deadlock. The strategy is told of the writes ({@link
+     * SchedulingStrategy#writtenAfterTheEnd}), because their values stay in memory.
      *
      * @param event the event to be forwarded
      * @throws HaltTaskException if the strategy requires the originating task to be halted
@@ -352,11 +358,13 @@ public class Scheduler {
     public void updateEvent(JmcRuntimeEvent event) throws HaltTaskException {
         if (isInStopAllMode()) {
             LOGGER.debug("Event {} received while in stop all mode, ignoring.", event);
+            noteWriteAfterTheEnd(event);
             return;
         }
         if (strategy.endedInDeadlock()) {
             // Main is stopped last, outside this mode.
             LOGGER.debug("Event {} received after a deadlock, ignoring.", event);
+            noteWriteAfterTheEnd(event);
             return;
         }
         bound.count(event);
@@ -366,6 +374,12 @@ public class Scheduler {
             strategy.updateEvent(event);
         } finally {
             RegionProfiler.exit(RegionProfiler.Region.STRAT_EVENT);
+        }
+    }
+
+    private void noteWriteAfterTheEnd(JmcRuntimeEvent event) {
+        if (event.getType() == JmcRuntimeEvent.Type.WRITE_EVENT) {
+            strategy.writtenAfterTheEnd(event);
         }
     }
 
@@ -517,7 +531,9 @@ public class Scheduler {
                 return;
             }
             SchedulingChoice<?> nextTask = null;
-            for (int i = 0; i < schedulerTries; i++) {
+            // Past the bound the execution ends below, whatever the strategy would choose. It is not
+            // asked: a strategy that follows a schedule would report the step as a wrong one.
+            for (int i = 0; i < schedulerTries && !bound.passed(); i++) {
                 RegionProfiler.enter(RegionProfiler.Region.STRAT_NEXT);
                 try {
                     nextTask = strategy.nextTask();
@@ -529,7 +545,6 @@ public class Scheduler {
                 }
                 if (!interrupted
                         && taskManager.allParked(paused)
-                        && !bound.passed()
                         && strategy.endsExecutionAtDeadlock()) {
                     deadlock = true;
                     break;

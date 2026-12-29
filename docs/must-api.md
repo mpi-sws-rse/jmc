@@ -138,8 +138,45 @@ states.
   - *Other concurrency.* Java locks, `synchronized` blocks, `wait`/`notify` and threads that are not processes of
     this API fail the run.
   - *Static initialisers.* A static initialiser may compute and fill fields but must not call this API. The checker
-    runs it again at the start of every later execution, so it must assign every static field it uses, not only
+    runs it again at the start of every later execution, those of later checks in the same JVM and replays
+    included, so it must assign every static field it uses, not only
     add to it.
+  - *Static fields.* A write to a static field ends the run with "not supported" unless the class that declares
+    the field has a static initialiser that JMC runs again before each execution: nothing else would give the
+    field its first value back. A class has a static initialiser if it has a static block or a static field with
+    an initial value, except a `static final` field whose value is a compile-time constant
+    (`static final int N = 3;` alone gives none; an `assert` in the class gives one). Enums and classes that
+    the agent does not instrument have none that JMC runs again,
+    so a write to their static fields from outside is refused too. Give the class a static initialiser that
+    assigns the field, or keep the value in an object of the process. A write made inside the static initialiser
+    of a class (not of an interface) is accepted, because the checker runs the initialiser again. Known holes,
+    where the run can pass or fail wrongly:
+      - in a class that has a static initialiser, a static field that the initialiser does not assign
+        (`static int x;` beside `static int y = 1;`) keeps its value from one execution to the next, and so does
+        an object that the initialiser does not create anew; the same holds for a field that the initialiser
+        assigns on some of its runs only, or from what was there before (a counter of another class that it
+        advances gives 1, then 2);
+      - an initialiser that reads a static field of another class is run again before the execution starts: it
+        copies the initial value where the program had already changed the field before it first used the class;
+      - the initialiser of an interface, an enum or a class the agent does not instrument runs once in the JVM:
+        the objects it creates and what it does to other classes are not renewed; an initialiser that failed
+        with an exception is not run again either, and what it wrote before stays;
+      - initialisers are run again before the execution starts, in the order in which they finished: a write
+        that an initialiser makes to a field of another class is already there in an execution that does not use
+        the writing class or reads the field before using it; initialisers that need each other in a cycle are
+        refused, and a dependence that goes through no static field (a file, a system property) is not seen;
+      - a refused write has happened: a later check in the same JVM starts from its value, as it does for
+        everything else in this list that an initialiser does not give back or computes from what was there
+        before;
+      - a write by code that still runs after the check has ended its process (a `finally` block, say) is not
+        looked at;
+      - a write that the agent does not report is not seen: by an enum's own code, by a class the agent does not
+        instrument, and by reflection or a `VarHandle`;
+      - in a program with a class loader of its own, a write through a subclass can be judged by the subclass
+        where the class is not found by the thread's context class loader.
+    The check is made under the agent only, and not with the agent option
+    `instrumentationLevel=sync_points_only`,
+    which reports no field access.
   - *Guards.* A guard runs on the checker's own thread. Under the agent it may read its argument through record
     accessors and use captured local values. A field access that the agent reports as an event (a non-final
     field, a static field that is not a compile-time constant, an enum constant) fails the run when it happens

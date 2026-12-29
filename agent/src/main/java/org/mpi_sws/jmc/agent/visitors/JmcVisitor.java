@@ -4,11 +4,14 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.mpi_sws.jmc.agent.InstrumentationLevel;
 import org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException;
+import org.mpi_sws.jmc.runtime.JmcClassMetadata;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassVisitor;
 import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.MethodTooLargeException;
 
+import java.util.HashSet;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.function.Predicate;
 
@@ -31,7 +34,8 @@ public class JmcVisitor {
      * Applies the pipeline using {@link InstrumentationLevel#FULL} instrumentation.
      *
      * @param classFileBuffer the input class file as a byte array
-     * @return the transformed bytes, or the original bytes for an enum or a class with a finalizer
+     * @return the transformed bytes, or those of an enum or a class with a finalizer, where only the
+     *     accesses to array elements are noted ({@link JmcUntrackedArrays})
      * @see #transform(byte[], InstrumentationLevel)
      */
     public static byte[] transform(byte[] classFileBuffer) {
@@ -70,7 +74,8 @@ public class JmcVisitor {
      *
      * @param classFileBuffer the input class file as a byte array
      * @param level the instrumentation level controlling which visitors are applied
-     * @return the transformed bytes, or the original bytes for an enum or a class with a finalizer
+     * @return the transformed bytes, or those of an enum or a class with a finalizer, where only the
+     *     accesses to array elements are noted ({@link JmcUntrackedArrays})
      */
     public static byte[] transform(byte[] classFileBuffer, InstrumentationLevel level) {
         return transform(classFileBuffer, level, false);
@@ -86,7 +91,8 @@ public class JmcVisitor {
      * @param classFileBuffer the input class file as a byte array
      * @param level the instrumentation level controlling which visitors are applied
      * @param readValues whether field reads take their values from the scheduling strategy
-     * @return the transformed bytes, or the original bytes for an enum or a class with a finalizer
+     * @return the transformed bytes, or those of an enum or a class with a finalizer, where only the
+     *     accesses to array elements are noted ({@link JmcUntrackedArrays})
      */
     public static byte[] transform(
             byte[] classFileBuffer, InstrumentationLevel level, boolean readValues) {
@@ -99,9 +105,8 @@ public class JmcVisitor {
      *
      * @param classFileBuffer the input class file as a byte array
      * @param managedStatics whether JMC manages static initialization in this JVM
-     * @return the transformed bytes; for an enum or a class with a finalizer {@code
-     *     classFileBuffer} itself or, with {@code managedStatics}, the result of {@link
-     *     #staticUseCalls}
+     * @return the transformed bytes; for an enum or a class with a finalizer see {@link
+     *     #transform(byte[], InstrumentationLevel, boolean, boolean, ClassLoader, Predicate, Function)}
      * @see #transform(byte[], InstrumentationLevel, boolean, boolean)
      */
     public static byte[] transform(byte[] classFileBuffer, boolean managedStatics) {
@@ -140,9 +145,9 @@ public class JmcVisitor {
      * @param level the instrumentation level controlling which visitors are applied
      * @param readValues whether field reads take their values from the scheduling strategy
      * @param managedStatics whether JMC manages static initialization in this JVM
-     * @return the transformed class file as a byte array; for an enum or a class with a finalizer
-     *     {@code classFileBuffer} itself or, with {@code managedStatics}, the result of {@link
-     *     #staticUseCalls}
+     * @return the transformed class file as a byte array; for an enum or a class with a
+     *     finalizer see {@link
+     *     #transform(byte[], InstrumentationLevel, boolean, boolean, ClassLoader, Predicate, Function)}
      */
     public static byte[] transform(
             byte[] classFileBuffer,
@@ -175,8 +180,9 @@ public class JmcVisitor {
      *     class can get another superclass
      * @param loaded the loaded class with a given name (with dots) that {@code loader} sees, or
      *     {@code null} if there is none; it must not load a class
-     * @return the transformed bytes; for an enum or a class with a finalizer the original bytes
-     *     or, with {@code managedStatics}, the result of {@link #staticUseCalls}
+     * @return the transformed bytes; for an enum or a class with a finalizer those where only the
+     *     accesses to array elements are noted ({@link JmcUntrackedArrays}), with {@code
+     *     managedStatics} also with the calls of {@link #staticUseCalls}
      */
     public static byte[] transform(
             byte[] classFileBuffer,
@@ -210,7 +216,8 @@ public class JmcVisitor {
 
         if (enumVisitor.isEnum()) {
             ONLY_CALLS.set(true);
-            return managedStatics ? staticUseCalls(classFileBuffer) : classFileBuffer;
+            byte[] noted = JmcUntrackedArrays.note(classFileBuffer, level, hierarchy);
+            return managedStatics ? staticUseCalls(noted) : noted;
         }
 
         ClassReader finalizerCr = new ClassReader(classFileBuffer);
@@ -221,34 +228,54 @@ public class JmcVisitor {
 
         if (finalizerVisitor.hasFinalizer()) {
             ONLY_CALLS.set(true);
-            return managedStatics ? staticUseCalls(classFileBuffer) : classFileBuffer;
+            byte[] noted = JmcUntrackedArrays.note(classFileBuffer, level, hierarchy);
+            return managedStatics ? staticUseCalls(noted) : noted;
         }
 
 
         // Phase 3: the main transformation chain (outermost visitor listed first).
-        try {
-            return instrument(
-                    classFileBuffer,
-                    level,
-                    readValues,
-                    managedStatics,
-                    hierarchy,
-                    syncScanData,
-                    true);
-        } catch (MethodTooLargeException e) {
-            LOGGER.warn(
-                    "The method {}.{} is too large for the checks of stores in arrays",
-                    e.getClassName(),
-                    e.getMethodName());
-            return instrument(
-                    classFileBuffer,
-                    level,
-                    readValues,
-                    managedStatics,
-                    hierarchy,
-                    syncScanData,
-                    false);
+        boolean refusesStores = true;
+        Set<String> withoutArrays = new HashSet<>();
+        while (true) {
+            try {
+                return instrument(
+                        classFileBuffer,
+                        level,
+                        readValues,
+                        managedStatics,
+                        hierarchy,
+                        syncScanData,
+                        refusesStores,
+                        withoutArrays);
+            } catch (MethodTooLargeException e) {
+                if (refusesStores) {
+                    refusesStores = false;
+                    LOGGER.warn(
+                            "The method {}.{} is too large for the checks of stores in arrays",
+                            e.getClassName(),
+                            e.getMethodName());
+                } else if (!readValues
+                        && level != InstrumentationLevel.SYNC_POINTS_ONLY
+                        && withoutArrays.add(receivedName(e) + e.getDescriptor())) {
+                    LOGGER.warn(
+                            "The method {}.{} is too large for the events of array elements",
+                            e.getClassName(),
+                            e.getMethodName());
+                } else {
+                    throw e;
+                }
+            }
         }
+    }
+
+    /**
+     * The name that a method which became too large has for the visitor of array instructions. With
+     * managed static initialization the static initializer gets another name after that visitor.
+     */
+    private static String receivedName(MethodTooLargeException e) {
+        return e.getMethodName().equals(JmcClassMetadata.STATIC_INIT_BODY_NAME)
+                ? "<clinit>"
+                : e.getMethodName();
     }
 
     /** Whether the last transformation by the calling thread left out the main chain. */
@@ -280,7 +307,10 @@ public class JmcVisitor {
         return JmcStaticUseVisitor.addCalls(classFileBuffer);
     }
 
-    /** The main part of the pipeline; without {@code refusesStores} it adds less code. */
+    /**
+     * The main part of the pipeline; without {@code refusesStores} it adds less code, and in the
+     * methods {@code withoutArrays} (name and descriptor) as well.
+     */
     private static byte[] instrument(
             byte[] classFileBuffer,
             InstrumentationLevel level,
@@ -288,11 +318,12 @@ public class JmcVisitor {
             boolean managedStatics,
             ClassHierarchy hierarchy,
             JmcSyncScanData syncScanData,
-            boolean refusesStores) {
+            boolean refusesStores,
+            Set<String> withoutArrays) {
         ClassReader cr = new ClassReader(classFileBuffer);
         ClassWriter cw = new HierarchyClassWriter(hierarchy);
         if (managedStatics) {
-            JmcStaticInitScan.rejectReservedNames(classFileBuffer);
+            JmcStaticInitScan.rejectReservedNames(classFileBuffer, hierarchy);
             JmcStaticInitScan staticScan = JmcStaticInitScan.scan(classFileBuffer);
             // The guard sees every member that reaches the writer, including the generated ones.
             ClassVisitor guarded = new JmcMemberCountGuard(cw);
@@ -305,7 +336,8 @@ public class JmcVisitor {
                             level,
                             readValues,
                             hierarchy,
-                            refusesStores));
+                            refusesStores,
+                            withoutArrays));
             return cw.toByteArray();
         }
 
@@ -316,7 +348,8 @@ public class JmcVisitor {
             // Skip JmcReadWriteVisitor — no field read/write instrumentation
             innermost = cw;
         } else {
-            innermost = new JmcReadWriteVisitor.ReadWriteClassVisitor(cw, readValues);
+            innermost = new JmcReadWriteVisitor.ReadWriteClassVisitor(
+                            cw, readValues, withoutArrays, hierarchy);
         }
 
         // sees what the visitors before it have not replaced
@@ -334,7 +367,8 @@ public class JmcVisitor {
         ClassVisitor cv =
                 new JmcWaitNotifyVisitor(
                         new JmcStaticMethodVisitor(
-                                new JmcSyncMethodVisitor(replacing, syncScanData)));
+                                new JmcSyncMethodVisitor(replacing, syncScanData),
+                                level != InstrumentationLevel.SYNC_POINTS_ONLY));
         accept(cr, cv);
         return cw.toByteArray();
     }
@@ -355,6 +389,8 @@ public class JmcVisitor {
      * @param hierarchy the classes that the class uses, for the visitors of lambdas and of
      *     methods of a library
      * @param refusesStores whether the code that refuses stores in arrays is added
+     * @param withoutArrays the methods (name and descriptor) whose array instructions stay as they
+     *     are
      * @return the outermost visitor of the chain
      */
     private static ClassVisitor managedChain(
@@ -364,12 +400,17 @@ public class JmcVisitor {
             InstrumentationLevel level,
             boolean readValues,
             ClassHierarchy hierarchy,
-            boolean refusesStores) {
+            boolean refusesStores,
+            Set<String> withoutArrays) {
         ClassVisitor inner = new JmcManagedStaticVisitor(cw, staticScan);
         if (level != InstrumentationLevel.SYNC_POINTS_ONLY) {
             inner =
                     new JmcReadWriteVisitor.ReadWriteClassVisitor(
-                            inner, readValues, staticScan.getEmittedFinalStatics());
+                            inner,
+                            readValues,
+                            staticScan.getEmittedFinalStatics(),
+                            withoutArrays,
+                            hierarchy);
         }
         // sees what the visitors before it have not replaced
         inner = new JmcUnmodelledVisitor(inner);

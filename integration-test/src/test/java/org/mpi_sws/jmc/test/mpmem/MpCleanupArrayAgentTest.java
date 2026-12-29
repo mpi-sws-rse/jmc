@@ -131,4 +131,18 @@ public class MpCleanupArrayAgentTest {
             program(() -> flag.compareAndSet(true, false), () -> assertTrue(!flag.get(), "nobody has set the flag"));
         });
     }
+
+    /** A class that fills an array when it is initialised. */
+    private static final class Table {
+        static int[] numbers = {1, 2};
+    }
+
+    /** The {@code finally} block is the first code to use the class; main reads the array: the check passes. */
+    @Test
+    @SuppressWarnings("checkstyle:MethodName")
+    public void arrayOfInitialiserFirstUsedByCleanup_passes() throws Exception {
+        JmcModelCheckerReport r = check("cleanup-initialises-array", () -> program(
+                () -> assertEquals(2, Table.numbers[1]), () -> assertEquals(2, Table.numbers[1])));
+        assertEquals(1, r.getTotalIterations());
+    }
 }
