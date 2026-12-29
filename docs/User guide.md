@@ -123,10 +123,11 @@ libraries that are not instrumented have threads of their own, and these can run
 
 ## A check that ends at its bound on iterations
 
-If the bound (`numIterations`) ends a check under `must` or `jmt` while executions are left to explore, the result is
-"incomplete", with the reason `the bound of 100 iterations ended the exploration`; a JUnit test still passes. If the bound
+If the bound (`numIterations`) ends a check under `trust`, `must`, `jmt` or `mp-state` while executions are left to
+explore, the result is "incomplete", with the reason `the bound of 100 iterations ended the exploration`; a JUnit test still passes. If the bound
 is the number of executions that the program needs, the check is complete. `random`, `pct` and `fair-pct` never explore
-every execution and do not say so.
+every execution and do not say so, nor do the estimators. The other limits of `mp-state`, such as its time limit, are
+named only in the log.
 
 ## A program that ends the check itself
 
