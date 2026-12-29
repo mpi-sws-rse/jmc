@@ -3450,11 +3450,14 @@ public class MustStrategy extends TrackActiveTasksStrategy
      * the iteration budget) after an iteration with no work left — the stack empty and no iteration
      * in progress. A budget that is reached while work remains is not exhaustion. In split mode
      * only the first holds: the run is exhausted when the last item has been explored. A run that the
-     * program has ended itself is not complete.
+     * program has ended itself is not complete, and the answer is false after a second check that was refused.
      *
      * @return whether the enumeration is complete
      */
     public boolean exhausted() {
+        if (checks > 1) {
+            return false;
+        }
         if (endedByTheProgram) {
             return false;
         }
