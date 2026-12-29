@@ -54,6 +54,16 @@ final class ChoiceTrail {
      *
      * @return {@code false} if every path has been explored
      */
+    /** Whether {@link #advance} would find another sequence of choices; changes nothing. */
+    boolean hasNext() {
+        for (int i = 0; i < taken.size(); i++) {
+            if (taken.get(i) + 1 < options.get(i)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     boolean advance() {
         position = 0;
         int last = taken.size() - 1;
