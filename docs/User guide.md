@@ -88,7 +88,8 @@ a pool's thread. The failure of a thread or task that came before is reported in
 ## wait and notify under trust
 
 `trust` explores programs with `wait()`, `notifyAll()` and `notify()`. An execution in which a thread waits for ever is
-counted as blocked and is no failure, also if main has ended or the thread is a daemon thread. The check ends with "not
+counted as blocked and is no failure, also if main has ended or the thread is a daemon thread. A thread that a false
+assumption has stopped sends no more notifications. The check ends with "not
 supported" at a `notify()` while several threads wait on the object, at a wait with a time limit, and at a wait on a
 `Thread` object. The estimators built on `trust` refuse every wait.
 

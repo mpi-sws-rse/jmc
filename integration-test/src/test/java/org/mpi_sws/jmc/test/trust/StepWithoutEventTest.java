@@ -18,7 +18,10 @@ import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
 import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 import org.mpi_sws.jmc.strategies.trust.TrustStrategy;
 
-/** A call that takes a step, but for which the execution graph has no event, does not confuse trust. */
+/**
+ * A call that takes a step without an event in the execution graph does not confuse trust, and neither does
+ * a notification that nobody waits for.
+ */
 @JmcIgnoreInstrumentation
 public class StepWithoutEventTest {
 

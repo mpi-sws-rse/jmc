@@ -7,7 +7,8 @@ import java.util.function.IntConsumer;
 
 /**
  * Two threads that add to a number one after the other, and one more call, by main before it starts
- * them or by each of them. The call takes a scheduling step, but orders nothing.
+ * them or by each of them. The call takes a scheduling step. Only a notification has an event in the
+ * graph, and no thread waits for it here.
  */
 final class StepWithoutEventProgram {
 
