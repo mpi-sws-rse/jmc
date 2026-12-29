@@ -136,7 +136,10 @@ public class RefusedEventsTest {
         }
     }
 
-    /** A task that an assumption has stopped sends in its clean-up code. The other tasks go on and can see what is missing. */
+    /**
+     * A task that an assumption has stopped sends in its clean-up code. The other tasks go on and can see what is
+     * missing.
+     */
     @ParameterizedTest
     @ValueSource(strings = {"random", "pct"})
     void isRecordedAfterTheTaskWasStopped(String strategy) {
@@ -223,13 +226,18 @@ public class RefusedEventsTest {
     /** A stopped task gets no interrupt from a wait that is refused: the loop would never end. */
     @Test
     @Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
-    void aWaitInTheCleanUpOfAStoppedTaskEnds() throws Exception {
-        stoppedTaskCleansUp(
-                "trust",
-                () -> {
-                    Object monitor = new Object();
-                    return () -> waitForEver(monitor);
-                });
+    void aWaitInTheCleanUpOfAStoppedTaskEnds() {
+        JmcCheckerException e =
+                assertThrows(
+                        JmcCheckerException.class,
+                        () ->
+                                stoppedTaskCleansUp(
+                                        "trust",
+                                        () -> {
+                                            Object monitor = new Object();
+                                            return () -> waitForEver(monitor);
+                                        }));
+        assertTrue(e.getMessage().contains("java.lang.Object.wait()"), e.getMessage());
     }
 
     private static void waitForEver(Object monitor) {

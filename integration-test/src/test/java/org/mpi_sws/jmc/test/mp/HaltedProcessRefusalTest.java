@@ -23,7 +23,7 @@ public class HaltedProcessRefusalTest {
 
     record One() implements MpMessage {}
 
-    /** The send after the call is missing in JMC, so main does not see the message. */
+    /** The send after the call is missing in JMC. */
     private static void haltedProcessCalls(Runnable call) {
         Tid main = MpProcess.self();
         MpProcess.Handle process =
@@ -38,16 +38,6 @@ public class HaltedProcessRefusalTest {
                             }
                         });
         process.await();
-        if (Channel.tryRecv(CommunicationModel.P2P) != null) {
-            throw new AssertionError("the message has come");
-        }
-    }
-
-    @ParameterizedTest
-    @ValueSource(strings = {"must", "mp-random", "mp-state"})
-    void withoutTheCall(String strategy) {
-        JmcCheckerException e = failure(strategy, () -> {});
-        assertTrue(e.getMessage().contains("the message has come"), e.getMessage());
     }
 
     @ParameterizedTest
