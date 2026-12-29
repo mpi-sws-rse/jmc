@@ -239,8 +239,11 @@ Instrumented code can read and write a field without naming it. JMC treats the w
 If the bound (`numIterations`) ends a check under `trust`, `must`, `jmt` or `mp-state` while executions are left to
 explore, the result is "incomplete", with the reason `the bound of 100 iterations ended the exploration`; a JUnit test still passes. If the bound
 is the number of executions that the program needs, the check is complete. `random`, `pct` and `fair-pct` never explore
-every execution and do not say so, nor do the estimators. The other limits of `mp-state`, such as its time limit, are
-named only in the log.
+every execution and do not say so, nor do the estimators. If one of the other limits of `mp-state` was reached (its time limit, the length of a path, the number of states, the
+steps of the processes between two decisions), the check is "incomplete" as well, with the reason
+`mp-state reached a limit of its own` and the list of these limits. If the heap was nearly full, the search is stopped
+and the reason is `mp-state ended its search because the heap was nearly full; give the JVM more memory (-Xmx) or bound
+the search`.
 
 ## A program that ends the check itself
 

@@ -1,6 +1,7 @@
 package org.mpi_sws.jmc.test.deadlock;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -16,6 +17,7 @@ import org.mpi_sws.jmc.checker.JmcModelChecker;
 import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
 import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 import org.mpi_sws.jmc.mp.events.CommunicationModel;
+import org.mpi_sws.jmc.runtime.HaltCheckerException;
 
 import java.util.concurrent.locks.ReentrantLock;
 
@@ -90,6 +92,24 @@ public class PlainDeadlockTest {
         JmcModelCheckerReport report = check(strategy, "held-lock", EXECUTIONS, PlainDeadlockTest::heldLock);
         assertEquals(EXECUTIONS, report.getTotalIterations(), "executions");
         assertEquals(EXECUTIONS, report.getBlockedIterations(), "blocked executions");
+    }
+
+    /** Main cannot end the check any more when the execution has ended in a deadlock: the check goes on. */
+    @Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "mp-random"})
+    @SuppressWarnings("checkstyle:MethodName")
+    public void deadlockThenMainEndsTheCheck_theCheckGoesOn(String strategy) throws Exception {
+        JmcModelCheckerReport report = check(strategy, "held-lock-then-end", EXECUTIONS, () -> {
+            try {
+                heldLock();
+            } catch (Throwable t) {
+                throw HaltCheckerException.ok();
+            }
+        });
+        assertEquals(EXECUTIONS, report.getTotalIterations(), "executions");
+        assertEquals(EXECUTIONS, report.getBlockedIterations(), "blocked executions");
+        assertNull(report.getIncomplete());
     }
 
     /**

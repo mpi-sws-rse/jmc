@@ -111,6 +111,17 @@ public class JmcRuntime {
     }
 
     /**
+     * Notes that a limit of the strategy itself (its time limit or a bound of its search, say) has ended the
+     * exploration before every execution was explored. The strategy calls this before it ends the check: the
+     * report takes the reasons when the check ends, which is before the strategy is torn down.
+     *
+     * @param limit what ended the exploration, as the report is to say it
+     */
+    public static void noteEndedByALimit(String limit) {
+        noteIncomplete(limit);
+    }
+
+    /**
      * Why the check has not explored every execution, although its strategy would do so.
      *
      * @return the reasons, or {@code null} if there is none
