@@ -26,6 +26,10 @@ import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 @JmcIgnoreInstrumentation
 public class FieldAccessTest {
 
+    /** What {@link FieldAccessPrograms#types} gives in Java. */
+    static final String TYPES =
+            "truetrue 11 c99 33.0 44.0 81985529216486895 1.51.5 2.5 text false9x8765.04.0null";
+
     static JmcModelCheckerReport check(String strategy, JmcFunctionalTestTarget.Target program)
             throws JmcCheckerException {
         return new JmcModelChecker(
@@ -92,7 +96,7 @@ public class FieldAccessTest {
         refused(
                 "trust",
                 "java.lang.invoke.MethodHandle.invoke on a handle to a field",
-                () -> FieldAccessPrograms.go(() -> getter.invoke(new FieldAccessPrograms.Cell(1))));
+                () -> FieldAccessPrograms.invokes(getter));
     }
 
     @ParameterizedTest
@@ -133,9 +137,10 @@ public class FieldAccessTest {
     @ParameterizedTest
     @ValueSource(strings = {"random", "trust"})
     void valuesAndExceptionsAreThoseOfJava(String strategy) throws JmcCheckerException {
-        assertEquals(Set.of(FieldAccessPrograms.types()), results(strategy, FieldAccessPrograms::types));
+        assertEquals(Set.of(TYPES), results(strategy, FieldAccessPrograms::types));
         assertEquals(
-                Set.of(FieldAccessPrograms.failures()), results(strategy, FieldAccessPrograms::failures));
+                Set.of("NullPointerException IllegalArgumentException IllegalArgumentException NullPointerException "),
+                results(strategy, FieldAccessPrograms::failures));
     }
 
     @Test

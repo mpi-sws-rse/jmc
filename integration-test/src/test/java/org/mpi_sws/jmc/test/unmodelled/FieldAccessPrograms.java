@@ -99,6 +99,10 @@ public final class FieldAccessPrograms {
         }
     }
 
+    static void invokes(MethodHandle getter) {
+        go(() -> getter.invoke(new Cell(1)));
+    }
+
     static MethodHandle plus() {
         try {
             return MethodHandles.lookup()
@@ -207,7 +211,7 @@ public final class FieldAccessPrograms {
             threads[i].start();
         }
         for (Thread t : threads) {
-            go(t::join);
+            go(() -> t.join());
         }
     }
 

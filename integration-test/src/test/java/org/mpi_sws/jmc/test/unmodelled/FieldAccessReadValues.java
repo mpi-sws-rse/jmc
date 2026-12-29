@@ -24,7 +24,7 @@ public final class FieldAccessReadValues {
             }
         }
         Set<Object> types = FieldAccessTest.results(strategy, FieldAccessPrograms::types);
-        if (!types.equals(Set.of(FieldAccessPrograms.types()))) {
+        if (!types.equals(Set.of(FieldAccessTest.TYPES))) {
             text.append(types);
         }
         return text.toString();

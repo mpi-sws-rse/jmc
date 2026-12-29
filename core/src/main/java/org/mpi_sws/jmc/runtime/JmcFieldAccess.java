@@ -23,7 +23,7 @@ public final class JmcFieldAccess {
     private JmcFieldAccess() {}
 
     /**
-     * Reports the read of a field that is not final, and yields.
+     * Reports the read of a field that is not final, and yields. Outside a check it does nothing.
      *
      * @param value what the call returned, boxed if primitive
      * @param field the field
@@ -31,7 +31,7 @@ public final class JmcFieldAccess {
      * @return the value that the read takes, of the class of {@code value} if that is a primitive one
      */
     public static Object afterRead(Object value, Field field, Object object) {
-        if (Modifier.isFinal(field.getModifiers())) {
+        if (Modifier.isFinal(field.getModifiers()) || !JmcRefusal.inACheck()) {
             return value;
         }
         JmcRuntimeUtils.readEventWithoutYield(
@@ -47,7 +47,7 @@ public final class JmcFieldAccess {
     }
 
     /**
-     * Reports the write of a field, and yields. In a check, refuses the write of a final field, which
+     * Reports the write of a field, and yields. Outside a check it does nothing. Refuses the write of a final field, which
      * reflection can do after {@code setAccessible}.
      *
      * @param field the field
@@ -55,6 +55,9 @@ public final class JmcFieldAccess {
      * @param value the value the call got, boxed if primitive
      */
     public static void afterWrite(Field field, Object object, Object value) {
+        if (!JmcRefusal.inACheck()) {
+            return;
+        }
         if (Modifier.isFinal(field.getModifiers())) {
             // reads of final fields are no events
             JmcRefusal.refuse(
