@@ -46,8 +46,9 @@ import java.util.concurrent.locks.Condition;
  * the wait.
  *
  * <p>Not modelled, and ends the check: a wait with a time limit, and a wait under a strategy other
- * than trust (not the estimators built on it), random, pct, fair-pct, the estimators built on random, and
- * jmt. It ends the check also when graph coverage is measured. An interrupt of a waiting thread is not modelled either; the report of the check
+ * than trust (not the estimators built on it), random, pct, fair-pct and jmt. It ends the check also when graph
+ * coverage is measured. The estimators built on random run the wait, but their graphs have no event for
+ * it. An interrupt of a waiting thread is not modelled either; the report of the check
  * names this limit.
  */
 final class JmcCondition implements Condition {
@@ -232,7 +233,8 @@ final class JmcCondition implements Condition {
     /**
      * Most of these strategies drop the events of a wait, and the thread would go on without a signal, or
      * refuse the wait under the name of {@code Object.wait()}. Those for message passing do not end an
-     * execution in which a thread waits without end. A measurement of the coverage does not count the wait.
+     * execution in which a thread waits without end. With a
+     * measurement of the coverage the wait has not been tested.
      */
     private static void refuseWithoutWaiting(String method) {
         SchedulingStrategy strategy = JmcRuntime.strategy();
