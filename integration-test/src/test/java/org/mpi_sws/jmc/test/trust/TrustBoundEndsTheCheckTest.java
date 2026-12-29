@@ -28,7 +28,7 @@ import java.nio.file.Path;
 class TrustBoundEndsTheCheckTest {
 
     private static final String[] PROGRAMS = {
-        "store buffering", "reads in other threads", "deadlock", "assumption"
+        "store buffering", "reads in other threads", "deadlock", "assumption", "symbolic"
     };
 
     private static JmcModelCheckerReport check(JmcCheckerConfiguration.Builder configuration, String program)
@@ -45,6 +45,7 @@ class TrustBoundEndsTheCheckTest {
         return new JmcCheckerConfiguration.Builder()
                 .strategyType(strategy)
                 .schedulingPolicy(policy)
+                .solver("trust".equals(strategy) ? "z3" : "off")
                 .numIterations(bound);
     }
 
