@@ -45,14 +45,9 @@ import java.util.concurrent.locks.Condition;
  * <p>A thread that holds the lock more than once gives it up as often, and takes it as often after
  * the wait.
  *
-<<<<<<< HEAD
  * <p>Not modelled, and ends the check: a wait with a time limit, and a wait under a strategy other
- * than random, pct, fair-pct and jmt. An interrupt does not end a wait; the report of the check names this limit.
-=======
- * <p>Not modelled, and ends the check: a wait with a time limit, and a wait under a strategy that has
- * no waiting. An interrupt of a waiting thread is not modelled either; the report of the check
- * names this limit.
->>>>>>> t3-1229-79c38992
+ * than random, pct, fair-pct and jmt. An interrupt of a waiting thread is not modelled either; the
+ * report of the check names this limit.
  */
 final class JmcCondition implements Condition {
 
@@ -153,8 +148,8 @@ final class JmcCondition implements Condition {
             JmcObject.waitOn(mine);
             mine.unlock();
         } catch (Throwable t) {
-            // It waits no longer: a signal after this goes to the next thread. No other thread has
-            // run since the wait ended.
+            // It waits no longer: a signal after this goes to the next thread. If the wait has ended, no
+            // other thread has run since.
             waiting().remove(waiter);
             throw t;
         } finally {
