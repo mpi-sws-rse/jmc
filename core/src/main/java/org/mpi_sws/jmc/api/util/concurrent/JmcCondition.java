@@ -152,11 +152,26 @@ final class JmcCondition implements Condition {
             // the lock was given up, a signal can have been lost on it before; only an interrupt by a
             // library, which is not modelled, lets the execution go on then.
             waiting().remove(waiter);
+            giveBack(mine, t);
             throw t;
         } finally {
             // Also if the wait ends by an exception: in Java the thread holds the lock then too.
             for (int i = 0; i < holds; i++) {
                 lock.acquire();
+            }
+        }
+    }
+
+    /** Leaves the monitor after a wait that ended by an exception, as the end of a synchronized block does. */
+    private static void giveBack(JmcReentrantLock mine, Throwable reason) {
+        try {
+            if (mine.isHeldByCaller()) {
+                mine.unlock();
+            }
+        } catch (Throwable t) {
+            // The first exception is the one that ended the wait.
+            if (t != reason) {
+                reason.addSuppressed(t);
             }
         }
     }
