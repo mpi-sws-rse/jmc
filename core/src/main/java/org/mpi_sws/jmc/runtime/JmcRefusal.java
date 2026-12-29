@@ -177,6 +177,22 @@ public final class JmcRefusal {
     }
 
     /**
+     * As {@link #recorded}, but also for a task that was halted while the execution goes on. For something
+     * whose result the other tasks can see.
+     *
+     * @param refusal the exception that the caller throws
+     * @return {@code refusal}
+     */
+    public static JmcUnsupportedEventException recordedUnlessEnded(JmcUnsupportedEventException refusal) {
+        Run current = run;
+        if (current != null && !JmcRuntime.hasExecutionEnded()) {
+            Generation.exitIfLeftover();
+            current.refused.compareAndSet(null, new Refusal(refusal.getMessage(), refusal.type(), refusal.by()));
+        }
+        return refusal;
+    }
+
+    /**
      * Records a refusal without an exception: the check ends with it after this iteration, whatever
      * else ends the iteration. For a strategy that finds in a scheduling step that it cannot go on. A
      * thread left over from an earlier iteration is ended while a check runs, and nothing is recorded.

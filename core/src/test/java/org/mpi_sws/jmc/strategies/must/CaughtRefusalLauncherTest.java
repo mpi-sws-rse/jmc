@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 import org.mpi_sws.jmc.api.mp.Channel;
 import org.mpi_sws.jmc.api.mp.MpProcess;
+import org.mpi_sws.jmc.api.util.JmcRandom;
 import org.mpi_sws.jmc.mp.cli.MpLauncher;
 import org.mpi_sws.jmc.mp.cli.MpProgram;
 import org.mpi_sws.jmc.mp.events.CommunicationModel;
@@ -49,17 +50,20 @@ class CaughtRefusalLauncherTest {
 
         private final boolean byMain;
         private final boolean guard;
+        private final boolean random;
         private final String end;
 
         /**
          * A program.
          *
-         * @param args {@code main} or {@code client}, who sends, or {@code guard}: main receives with a guard that throws; and {@code clean}: no refused send; {@code clean-ok}: none, and the sender ends the check; {@code alone}: the
+         * @param args {@code main} or {@code client}, who sends (or, with {@code random-} before it, asks for a
+         *     random number instead), or {@code guard}: main receives with a guard that throws; and {@code clean}: no refused send; {@code clean-ok}: none, and the sender ends the check; {@code alone}: the
          *     sender does not catch the refusal; {@code return}, {@code ok}, {@code timeout}: it catches it and then
          *     ends so
          */
         public Program(String... args) {
-            byMain = args[0].equals("main");
+            byMain = args[0].endsWith("main");
+            random = args[0].startsWith("random-");
             guard = args[0].equals("guard");
             end = args[1];
         }
@@ -109,7 +113,11 @@ class CaughtRefusalLauncherTest {
                 throw HaltCheckerException.ok();
             }
             try {
-                Channel.send(CommunicationModel.MBOX, server.tid(), new Number(2));
+                if (random) {
+                    new JmcRandom().nextInt(2);
+                } else {
+                    Channel.send(CommunicationModel.MBOX, server.tid(), new Number(2));
+                }
             } catch (RuntimeException e) {
                 end(e);
                 return;
@@ -217,6 +225,16 @@ class CaughtRefusalLauncherTest {
             assertEquals("exit 2" + NOTHING + "; FAILED", failed(launch("count", end), MBOX), end);
             assertEquals("exit 2" + NOTHING + "; FAILED; header aborted, summaries 0", failed(export(end), why), end);
             assertEquals("exit 2" + NOTHING + NO_LOOKUP + "; verdict: partial; FAILED", failed(online(end), why), end);
+        }
+    }
+
+    /** A random number: must gives none. A refusal, so not the status of a violation, whoever asks. */
+    @Test
+    void randomNumberIsRefused() throws Exception {
+        for (String end : List.of("random-client,alone", "random-client,return", "random-client,ok",
+                "random-main,alone", "random-main,return", "random-main,ok")) {
+            assertEquals("exit 2" + NOTHING + "; FAILED",
+                    failed(launch("count", end), "RANDOM_VALUE is not supported by the strategy must"), end);
         }
     }
 
