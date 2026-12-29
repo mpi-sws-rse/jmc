@@ -1,6 +1,7 @@
 package org.mpi_sws.jmc.test.deadlock;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -86,8 +87,7 @@ public class PlainDeadlockTest {
     }
 
     /**
-     * Some executions deadlock and some do not: the check runs all of them, and counts the same ones as blocked
-     * under both strategies, which make the same choices from the same seed on a program without message passing.
+     * Some executions deadlock and some do not: the check runs all of them and counts some, not all, as blocked.
      */
     @Timeout(value = 120, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
     @ParameterizedTest
@@ -97,7 +97,6 @@ public class PlainDeadlockTest {
         JmcModelCheckerReport report = check(strategy, "two-locks", 200, PlainDeadlockTest::twoLocks);
         assertEquals(200, report.getTotalIterations(), "executions");
         int blocked = report.getBlockedIterations();
-        System.out.println("PLAIN-DEADLOCK " + strategy + " blocked=" + blocked);
-        org.junit.jupiter.api.Assertions.assertTrue(blocked > 0 && blocked < 200, "blocked executions: " + blocked);
+        assertTrue(blocked > 0 && blocked < 200, "blocked executions: " + blocked);
     }
 }

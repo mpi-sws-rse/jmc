@@ -519,6 +519,17 @@ public class MpRecordingStrategy extends MpRandomSchedulingStrategy {
         }
     }
 
+    /**
+     * An execution that ended at a deadlock of locks, notifications and joins is not one of the format: it is not
+     * exported, and the run fails with this reason unless the base class reports a fault of its own.
+     */
+    @Override
+    protected int countDeadlock() {
+        inconsistent("the execution ended at a deadlock of locks, notifications or joins, not at a receive; such an"
+                + " execution cannot be exported");
+        return super.countDeadlock();
+    }
+
     /** Records the first reason this iteration cannot be exported; later ones are only logged. */
     private void inconsistent(String why) {
         if (inconsistency == null) {
