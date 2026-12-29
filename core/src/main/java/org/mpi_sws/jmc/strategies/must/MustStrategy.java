@@ -3458,8 +3458,22 @@ public class MustStrategy extends TrackActiveTasksStrategy
         return exhausted || (iterations > 0 && !active && stack.isEmpty());
     }
 
+    /**
+     * {@inheritDoc}
+     *
+     * <p>The stack can hold alternatives that are no executions, such as a write placed before an earlier one of the
+     * same task. Those on top are dropped here, as {@link #initIteration} does, so {@link #exhausted()} is true
+     * afterwards if no other is left.
+     */
     @Override
     public boolean hasUnexplored() {
+        if (split == null && !endedByTheProgram) {
+            // Only looked at: apply changes no entry.
+            while (!stack.isEmpty()
+                    && MpConsistency.check(apply(stack.peekFirst()).toExecutionGraph()).isPresent()) {
+                stack.pollFirst();
+            }
+        }
         return !exhausted();
     }
 

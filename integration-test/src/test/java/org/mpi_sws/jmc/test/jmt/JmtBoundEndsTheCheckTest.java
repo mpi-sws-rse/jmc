@@ -37,7 +37,7 @@ public class JmtBoundEndsTheCheckTest {
         for (String strategy : strategies()) {
             JmcModelCheckerReport report = check(strategy, 1);
             assertEquals(
-                    "the bound of 1 iterations ended the exploration",
+                    "the bound of 1 iteration ended the exploration",
                     report.getIncomplete(),
                     strategy);
             assertNull(report.getErrorMessage(), strategy);

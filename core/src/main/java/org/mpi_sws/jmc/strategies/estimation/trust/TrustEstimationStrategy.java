@@ -202,4 +202,10 @@ public class TrustEstimationStrategy extends TrustStrategy implements Estimation
         LOGGER.info("The branching information per each iteration can be found in the file: " +
                 "{}", path1.toString());
     }
+
+    /** The bound on iterations is the number of trials: an estimate explores a part only. */
+    @Override
+    public boolean hasUnexplored() {
+        return false;
+    }
 }

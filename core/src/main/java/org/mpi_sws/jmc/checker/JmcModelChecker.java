@@ -443,7 +443,8 @@ public class JmcModelChecker {
                         // in place of the budget.
                         reportLastIteration();
                         if (JmcRuntime.strategy().hasUnexplored()) {
-                            JmcRuntime.noteEndedByTheBound(numIterations);
+                            // The bound that was asked for: the local one grows with each re-execution.
+                            JmcRuntime.noteEndedByTheBound(config.getNumIterations());
                         }
                         throw HaltCheckerException.ok();
                     }

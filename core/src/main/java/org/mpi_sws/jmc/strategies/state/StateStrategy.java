@@ -832,6 +832,20 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
     }
 
     /**
+     * Whether the bound on iterations ended the check while the search still had decisions to take. The search
+     * decides at the end of each iteration whether a decision is left, so the answer is no if the bound is exactly
+     * the number of iterations that the search needs. A replay explores nothing and says no.
+     *
+     * <p>The limits of this strategy (its time limit, the depth of a path, the number of states, the heap) do not
+     * come here: they end the search itself, the check then ends when the next iteration would begin, and only
+     * the log line of {@link #teardown} and {@link #status} say that the search is not complete.
+     */
+    @Override
+    public boolean hasUnexplored() {
+        return replay == null && search.status() == Search.Status.RUNNING;
+    }
+
+    /**
      * Whether the search was stopped because main ended the check itself, with {@code HaltCheckerException}.
      *
      * @return true if it was

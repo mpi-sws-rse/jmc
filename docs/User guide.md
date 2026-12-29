@@ -233,6 +233,14 @@ Instrumented code can read and write a field without naming it. JMC treats the w
   depending on the version of the compiler. This is not tested.
 - With `instrumentationLevel=sync_points_only` field accesses are no events, those by `Field` neither.
 
+## A check that ends at its bound on iterations
+
+If the bound (`numIterations`) ends a check under `trust`, `must`, `jmt` or `mp-state` while executions are left to
+explore, the result is "incomplete", with the reason `the bound of 100 iterations ended the exploration`; a JUnit test still passes. If the bound
+is the number of executions that the program needs, the check is complete. `random`, `pct` and `fair-pct` never explore
+every execution and do not say so, nor do the estimators. The other limits of `mp-state`, such as its time limit, are
+named only in the log.
+
 ## A program that ends the check itself
 
 If main throws `HaltCheckerException.ok()` or `HaltCheckerException.timeout()`, the check ends at once and its result is
