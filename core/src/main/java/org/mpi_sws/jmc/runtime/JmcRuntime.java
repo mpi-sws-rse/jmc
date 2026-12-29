@@ -94,6 +94,15 @@ public class JmcRuntime {
     }
 
     /**
+     * Notes that the bound on iterations has ended the check before its strategy had explored every execution.
+     *
+     * @param iterations the bound
+     */
+    public static void noteEndedByTheBound(int iterations) {
+        noteIncomplete("the bound of " + iterations + " iterations ended the exploration");
+    }
+
+    /**
      * Why the check has not explored every execution, although its strategy would do so.
      *
      * @return the reasons, or {@code null} if there is none

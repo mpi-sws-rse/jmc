@@ -333,6 +333,11 @@ public class MeasureGraphCoverageStrategy implements SchedulingStrategy {
     }
 
     @Override
+    public boolean hasUnexplored() {
+        return schedulingStrategy.hasUnexplored();
+    }
+
+    @Override
     public boolean needsAnEventInEachStep() {
         return schedulingStrategy.needsAnEventInEachStep();
     }

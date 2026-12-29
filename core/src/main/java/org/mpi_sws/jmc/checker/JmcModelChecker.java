@@ -430,6 +430,9 @@ public class JmcModelChecker {
                         // A failure the strategy holds for this iteration ends the checking
                         // in place of the budget.
                         reportLastIteration();
+                        if (JmcRuntime.strategy().hasUnexplored()) {
+                            JmcRuntime.noteEndedByTheBound(numIterations);
+                        }
                         throw HaltCheckerException.ok();
                     }
                     long curTime = System.currentTimeMillis();

@@ -66,6 +66,18 @@ public interface SchedulingStrategy {
     }
 
     /**
+     * Whether executions are left that the strategy would still explore. Asked when the bound on iterations
+     * ends the check without a failure, after the last {@link #resetIteration} and after {@link
+     * ExecutionReportingStrategy#reportLastIteration}. If so, the check ends as incomplete, and the report says
+     * why. A strategy that never claims to have explored every execution leaves the default.
+     *
+     * @return whether the exploration is not complete
+     */
+    default boolean hasUnexplored() {
+        return false;
+    }
+
+    /**
      * Returns the next scheduling choice to apply.
      *
      * <p>May return {@code null} if no task is runnable yet; the scheduling step retries in that
