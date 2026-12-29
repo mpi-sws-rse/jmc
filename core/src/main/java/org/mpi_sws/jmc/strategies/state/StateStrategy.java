@@ -31,6 +31,7 @@ import org.mpi_sws.jmc.runtime.HaltCheckerException;
 import org.mpi_sws.jmc.runtime.HaltExecutionException;
 import org.mpi_sws.jmc.runtime.HaltTaskException;
 import org.mpi_sws.jmc.runtime.JmcRefusal;
+import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
 import org.mpi_sws.jmc.runtime.JmcRuntimeUtils;
 import org.mpi_sws.jmc.runtime.scheduling.MpDeliveryValue;
@@ -726,6 +727,11 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
         searchClosed = false;
     }
 
+    @Override
+    public boolean knowsUpdateEvents() {
+        return true;
+    }
+
     /**
      * Prepares the fields of one iteration, all but {@link #iterationOpen} and {@link #searchClosed}, which
      * {@link #initIteration} sets once the search has begun the iteration. The path to replay and a late
@@ -976,7 +982,9 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
                 // out: neither the task tracker nor the cycle check hears of it, and the process does not
                 // pause in it. An await cannot be stopped by blocking its task (it goes on to wait for the
                 // other thread), so the process is ended by an exception that the await lets pass. It is not
-                // recorded: what a halted process throws is no failure.
+                // recorded: what a halted process throws is no failure. The process may not know yet that it is
+                // halted, if the await of a halted process has returned to it.
+                JmcRuntime.noteStop();
                 throw HaltExecutionException.error("task " + task + " was halted; its await is not carried"
                         + " out");
             }
@@ -1149,8 +1157,7 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
      *   <li>Changes to an object that a static field of any class refers to are writes to that object, not
      *       to the field, and are not seen here.
      *   <li>Only writes that instrumented code reports are seen: not those of an enum's own code or of a
-     *       class that is not instrumented, not a write by reflection or through a {@code VarHandle}, not
-     *       a write in the arguments of a constructor's call of {@code this(...)} or {@code super(...)},
+     *       class that is not instrumented, not a write by reflection or through a {@code VarHandle},
      *       and none at all where the agent is told to report synchronisation points only.
      *   <li>The declaring class is looked up through the context class loader of the writing thread. Where
      *       that loader does not find the class named at the write, the named class decides: a write

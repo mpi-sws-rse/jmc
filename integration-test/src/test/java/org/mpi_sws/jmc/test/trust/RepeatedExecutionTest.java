@@ -57,6 +57,7 @@ public class RepeatedExecutionTest {
     @CsvSource({
         "nothing, FIFO", "nothing, LIFO", "nothing, RANDOM",
         "pool, FIFO", "pool, LIFO", "pool, RANDOM",
+        "no such element, FIFO", "no such element, LIFO", "no such element, RANDOM",
         "notification, FIFO", "notification, LIFO", "notification, RANDOM",
         "early wait for a pool, FIFO", "early wait for a pool, LIFO", "early wait for a pool, RANDOM"
     })
@@ -143,6 +144,15 @@ public class RepeatedExecutionTest {
     public void otherObject(String what) {
         isNotRepeated(
                 what, SchedulingPolicy.FIFO, "Cell.value by task 1; now: the same on another object");
+    }
+
+    /** An element of an array: the other index, or the same index of another array. */
+    @Order(3)
+    @ParameterizedTest
+    @CsvSource({"other element, write of element", "other array, the same on another object"})
+    public void otherElement(String what, String now) {
+        isNotRepeated(
+                what, SchedulingPolicy.FIFO, "before: write of element ", " of an array of int by task 1; now: " + now);
     }
 
     /** The first execution writes where the next one goes on to the join. */

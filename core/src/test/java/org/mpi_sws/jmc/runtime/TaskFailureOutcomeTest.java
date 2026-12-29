@@ -619,8 +619,11 @@ class TaskFailureOutcomeTest {
     // other, no stop. Each method of the subclasses here counts its calls and throws, so a count
     // of zero also covers methods that do not return.
 
-    /** The strategy answers the read of the worker; its {@code finally} block throws an error. */
-    private static void errorAfterAnswerIsReported(RuntimeException answer) {
+    /**
+     * The strategy answers the read of the worker; its {@code finally} block throws an error. The
+     * failure of the strategy comes first, so it is the one reported.
+     */
+    private static void answerIsReportedBeforeAnError(RuntimeException answer) {
         AssertionError error = new AssertionError("of the finally block");
         Prescribed s = new Prescribed();
         answer(s, JmcRuntimeEvent.Type.READ_EVENT, WORKER, answer);
@@ -638,22 +641,24 @@ class TaskFailureOutcomeTest {
                                                         .<RuntimeException>sneakyThrow(error);
                                             }
                                         }));
-        assertSame(error, failureOfWorker(result, 0));
+        Throwable reported = failureOfWorker(result, 0);
+        assertEquals(HaltExecutionException.class, reported.getClass());
+        assertSame(answer, reported.getCause());
     }
 
-    /** The worker is not marked as stopped by a subclass of the halt of a task. */
+    /** A subclass of the halt of a task does not stop the worker, it is a failure. */
     @Test
     void errorAfterASubclassOfATaskHaltFailsTheCheck() {
         OwnTaskHalt answer = new OwnTaskHalt();
-        errorAfterAnswerIsReported(answer);
+        answerIsReportedBeforeAnError(answer);
         assertEquals(0, answer.calls.get(), "calls of its methods");
     }
 
-    /** The worker is not marked as stopped by a subclass of the halt of the execution. */
+    /** A subclass of the halt of the execution does not stop the worker, it is a failure. */
     @Test
     void errorAfterASubclassOfAnExecutionHaltFailsTheCheck() {
         OwnExecutionHalt answer = new OwnExecutionHalt();
-        errorAfterAnswerIsReported(answer);
+        answerIsReportedBeforeAnError(answer);
         assertEquals(0, answer.calls.get(), "calls of its methods");
     }
 

@@ -662,6 +662,9 @@ public class Event {
             // The runtime names a monitor by a number.
             return "a monitor";
         }
+        if (owner instanceof Class<?> c && c.isArray()) {
+            return "element " + member + " of an array of " + c.getComponentType().getTypeName();
+        }
         if (owner instanceof Class<?> c) {
             return c.getName() + "." + member;
         }
