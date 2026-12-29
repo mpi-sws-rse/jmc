@@ -46,7 +46,8 @@ import java.util.concurrent.locks.Condition;
  * the wait.
  *
  * <p>Not modelled, and ends the check: a wait with a time limit, and a wait under a strategy other
- * than trust (not the estimators built on it), random, pct, fair-pct and jmt. An interrupt of a waiting thread is not modelled either; the report of the check
+ * than trust (not the estimators built on it), random, the strategies built on random such as pct and
+ * fair-pct, and jmt. An interrupt of a waiting thread is not modelled either; the report of the check
  * names this limit.
  */
 final class JmcCondition implements Condition {
@@ -134,8 +135,8 @@ final class JmcCondition implements Condition {
             throw new IllegalMonitorStateException();
         }
         if (JmcObject.notifiesNobody()) {
-            // A stopped thread does not wait in its cleanup: a signal for another thread would go to it.
-            JmcRuntime.stopWith(null);
+            // It would take a signal from another thread. It is halted again, with the lock held.
+            JmcRuntime.rethrowIfCutShort();
         }
         JmcReentrantLock mine = new JmcReentrantLock(new Object());
         mine.lock();

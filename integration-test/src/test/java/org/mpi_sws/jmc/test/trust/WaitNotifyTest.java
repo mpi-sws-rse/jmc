@@ -419,6 +419,54 @@ public class WaitNotifyTest {
         assertTrue(blocked[0] > 0);
     }
 
+    /**
+     * A halted thread that calls wait is no waiter: it takes no notification from another one. It has the
+     * monitor once, anywhere between the others, who have it 2 times if the thread does not wait and 3
+     * times if it does.
+     */
+    @ParameterizedTest
+    @EnumSource(SchedulingPolicy.class)
+    void waitOfAHaltedThread(SchedulingPolicy policy) throws Exception {
+        assertEquals(
+                List.of("0", "0", "0", "1", "1", "1", "1"),
+                results(
+                        configuration(policy).build(),
+                        WaitNotifyProgram::waitsAfterAnAssumption,
+                        new int[1]));
+    }
+
+    /** As above: main joins the thread that waits in every execution. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct"})
+    void waitOfAHaltedThreadUnordered(String strategy) throws Exception {
+        List<String> results =
+                results(
+                        configuration(SchedulingPolicy.FIFO)
+                                .strategyType(strategy)
+                                .numIterations(500)
+                                .build(),
+                        WaitNotifyProgram::waitsAfterAnAssumption,
+                        new int[1]);
+        assertEquals(Set.of("0", "1"), Set.copyOf(results));
+        assertEquals(500, results.size());
+    }
+
+    /** The same with a condition: the halted thread takes no signal and gives the lock up at its end. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct"})
+    void awaitOfAHaltedThread(String strategy) throws Exception {
+        List<String> results =
+                results(
+                        configuration(SchedulingPolicy.FIFO)
+                                .strategyType(strategy)
+                                .numIterations(500)
+                                .build(),
+                        WaitNotifyProgram::awaitsAfterAnAssumption,
+                        new int[1]);
+        assertEquals(Set.of("0", "1"), Set.copyOf(results));
+        assertEquals(500, results.size());
+    }
+
     /** The halted thread goes on with its cleanup after the notification: main can see its write. */
     @ParameterizedTest
     @ValueSource(strings = {"trust", "random"})

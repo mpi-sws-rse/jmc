@@ -64,6 +64,11 @@ public class JmcObject {
 
     private static void waitOn(JmcReentrantLock lock, long timeoutMillis, boolean onThread)
             throws InterruptedException {
+        if (notifiesNobody()) {
+            // It is no waiter either: it would take a notification from another one. It is halted again,
+            // with the monitor held, so that its cleanup goes on.
+            JmcRuntime.rethrowIfCutShort();
+        }
         Object o = lock.getInstance();
         JmcRuntimeEvent event =
                 new JmcRuntimeEvent.Builder()

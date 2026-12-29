@@ -2317,7 +2317,8 @@ public class ExecutionGraph {
 
     /**
      * Returns whether a read is from-read-maximal, i.e. the write it reads from is coherence-maximal.
-     * Non-reads are trivially considered maximal.
+     * Non-reads are trivially considered maximal. A read of the initial value is maximal until something
+     * is written to its location: the init event is before the writes of every location.
      *
      * @param event the event to test.
      * @return true if the read's source write is co-maximal (or the event is not a read).
@@ -2331,8 +2332,7 @@ public class ExecutionGraph {
                     throw HaltCheckerException.error(
                             "The read event does not have a FR predecessor.");
                 }
-                ExecutionGraphNode w = getEventNode(pred.get(0));
-                return isCoMax(w.getEvent());
+                return getCoMax(event.getLocation()).key().equals(pred.get(0));
             } catch (NoSuchEventException e) {
                 throw new RuntimeException(e);
             }

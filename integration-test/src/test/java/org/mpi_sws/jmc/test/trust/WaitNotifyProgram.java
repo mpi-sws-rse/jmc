@@ -8,6 +8,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.ReentrantLock;
 import org.mpi_sws.jmc.api.util.statements.JmcAssume;
 
@@ -312,6 +313,106 @@ final class WaitNotifyProgram {
         threads.add(halted);
         joinAll(threads);
         return "complete";
+    }
+
+    /**
+     * A thread waits until main has written, and main notifies once. Another thread is halted by an
+     * assumption, and calls wait in a finally block. Main joins the first one.
+     *
+     * @return whether the first thread has waited, 0 or 1
+     */
+    static String waitsAfterAnAssumption() {
+        WaitNotifyProgram program = new WaitNotifyProgram();
+        int[] waited = new int[1];
+        Thread waiting =
+                new Thread(
+                        () -> {
+                            synchronized (program) {
+                                while (program.x == 0) {
+                                    waited[0] = 1;
+                                    waitOn(program);
+                                }
+                            }
+                        });
+        Thread halted =
+                new Thread(
+                        () -> {
+                            synchronized (program) {
+                                try {
+                                    JmcAssume.assume(false);
+                                } finally {
+                                    waitOn(program);
+                                }
+                            }
+                        });
+        waiting.start();
+        halted.start();
+        synchronized (program) {
+            program.x = 1;
+            program.notify();
+        }
+        joinAll(List.of(waiting));
+        return "" + waited[0];
+    }
+
+    /**
+     * As {@link #waitsAfterAnAssumption}, with a condition of a lock.
+     *
+     * @return whether the first thread has waited, 0 or 1
+     */
+    static String awaitsAfterAnAssumption() {
+        WaitNotifyProgram program = new WaitNotifyProgram();
+        ReentrantLock lock = new ReentrantLock();
+        Condition changed = lock.newCondition();
+        int[] waited = new int[1];
+        Thread waiting =
+                new Thread(
+                        () -> {
+                            lock.lock();
+                            while (program.x == 0) {
+                                waited[0] = 1;
+                                awaitOn(changed);
+                            }
+                            lock.unlock();
+                        });
+        Thread halted =
+                new Thread(
+                        () -> {
+                            lock.lock();
+                            try {
+                                JmcAssume.assume(false);
+                            } finally {
+                                try {
+                                    awaitOn(changed);
+                                } finally {
+                                    lock.unlock();
+                                }
+                            }
+                        });
+        waiting.start();
+        halted.start();
+        lock.lock();
+        program.x = 1;
+        changed.signal();
+        lock.unlock();
+        joinAll(List.of(waiting));
+        return "" + waited[0];
+    }
+
+    private static void awaitOn(Condition condition) {
+        try {
+            condition.await();
+        } catch (InterruptedException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static void waitOn(Object monitor) {
+        try {
+            monitor.wait();
+        } catch (InterruptedException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     /**
