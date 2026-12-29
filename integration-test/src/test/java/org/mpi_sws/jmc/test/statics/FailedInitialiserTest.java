@@ -6,11 +6,13 @@ import static org.mpi_sws.jmc.test.statics.StaticChecks.assertRacyCheckInitial;
 import static org.mpi_sws.jmc.test.statics.StaticChecks.assertRefusedOnceRunAgain;
 import static org.mpi_sws.jmc.test.statics.StaticChecks.assertTwoRacyChecksInitial;
 import static org.mpi_sws.jmc.test.statics.StaticChecks.checkCannotGoOn;
+import static org.mpi_sws.jmc.test.statics.StaticChecks.checkCannotGoOnAfterAStop;
 import static org.mpi_sws.jmc.test.statics.StaticChecks.failedWhenRunAgain;
 import static org.mpi_sws.jmc.test.statics.StaticChecks.initialiserFailed;
 import static org.mpi_sws.jmc.test.statics.StaticChecks.observe;
 import static org.mpi_sws.jmc.test.statics.StaticChecks.refusalIn;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
@@ -189,7 +191,8 @@ public class FailedInitialiserTest {
                 List.of(5),
                 observe("random", 1, FailedInitialiserPrograms::outerCatchesTheFirstErrorOnly));
         assertEquals(
-                failedWhenRunAgain(FailedInitialiserPrograms.OuterOnce.class),
+                failedWhenRunAgain(
+                        FailedInitialiserPrograms.OuterOnce.class, NoClassDefFoundError.class),
                 refusalIn(
                         1,
                         "random",
@@ -207,8 +210,99 @@ public class FailedInitialiserTest {
                 "random",
                 5,
                 FailedInitialiserPrograms::callsOnce,
-                failedWhenRunAgain(FailedInitialiserPrograms.CallsOnce.class));
+                failedWhenRunAgain(
+                        FailedInitialiserPrograms.CallsOnce.class, IllegalStateException.class));
         assertTwoRacyChecksInitial("random", 1, FailedInitialiserPrograms::harmless);
+    }
+
+    /**
+     * No initialiser fails in the JVM: the one here adds to the list of another class, size 1. In
+     * execution 2 the list is a new one, and the initialiser throws before it adds to it: size 0.
+     * It has read the field with the list in its first run, so the read is refused, also in a
+     * later check that does not use the class of the initialiser.
+     */
+    @Test
+    void listOfAnotherClassWhenTheInitialiserFailsRunAgain() throws JmcCheckerException {
+        String message =
+                failedWhenRunAgain(
+                        FailedInitialiserPrograms.Registers.class, IllegalStateException.class);
+        assertRefusedOnceRunAgain(
+                "random", 1, FailedInitialiserPrograms::registersOnce, message);
+        assertEquals(
+                message,
+                refusalIn(1, "random", List.of(), FailedInitialiserPrograms::readsRegistry));
+        assertTwoRacyChecksInitial("random", 1, FailedInitialiserPrograms::harmless);
+    }
+
+    /**
+     * Execution 1 leaves a thread behind. During execution 2 it is the first to use a class; JMC
+     * ends it at the first event of the initialiser, and the class is unusable in the JVM. The
+     * thread is one of this check, so execution 3 is refused when it starts.
+     */
+    @Test
+    void initialiserOnAThreadOfAnEarlierExecution() {
+        FailedInitialiserPrograms.LeftBehind behind =
+                new FailedInitialiserPrograms.LeftBehind(
+                        FailedInitialiserPrograms.UsedBySameCheck::use);
+        assertEquals(
+                checkCannotGoOnAfterAStop(FailedInitialiserPrograms.UsedBySameCheck.class),
+                refusalIn(
+                        3,
+                        "random",
+                        List.of(0, 1),
+                        () -> FailedInitialiserPrograms.leavesAThreadBehind(behind)));
+    }
+
+    /**
+     * As the test before, but the thread is left behind by an earlier check, whose end waits one
+     * second for it. This check does not use the class, and nothing is refused.
+     */
+    @Test
+    void initialiserOnAThreadOfAnEarlierCheck() throws JmcCheckerException {
+        FailedInitialiserPrograms.LeftBehind behind =
+                new FailedInitialiserPrograms.LeftBehind(
+                        FailedInitialiserPrograms.UsedByEarlierCheck::use);
+        assertEquals(
+                List.of(0),
+                observe(
+                        "random",
+                        1,
+                        () -> FailedInitialiserPrograms.leavesAThreadBehind(behind)));
+        assertEquals(
+                List.of(1, 1, 1),
+                observe(
+                        "random",
+                        3,
+                        () -> FailedInitialiserPrograms.leavesAThreadBehind(behind)));
+        assertThrows(NoClassDefFoundError.class, FailedInitialiserPrograms.UsedByEarlierCheck::use);
+    }
+
+    /**
+     * Pins a wrong result. The thread of execution 1 makes the class unusable during execution 2,
+     * which then uses it itself. The refusal comes with the start of the next execution only, so
+     * the check ends with an error that the program does not have in Java.
+     */
+    @Test
+    void useInTheExecutionInWhichAnEarlierThreadFails() {
+        FailedInitialiserPrograms.LeftBehind behind =
+                new FailedInitialiserPrograms.LeftBehind(
+                        FailedInitialiserPrograms.UsedAtOnce::use);
+        List<Integer> seen = new ArrayList<>();
+        assertThrows(
+                NoClassDefFoundError.class,
+                () ->
+                        StaticChecks.check(
+                                "random",
+                                5,
+                                () -> {
+                                    int ended =
+                                            FailedInitialiserPrograms.leavesAThreadBehind(behind);
+                                    seen.add(ended);
+                                    if (ended == 1) {
+                                        FailedInitialiserPrograms.UsedAtOnce.use();
+                                    }
+                                }));
+        assertEquals(List.of(0, 1), seen);
     }
 
     /**

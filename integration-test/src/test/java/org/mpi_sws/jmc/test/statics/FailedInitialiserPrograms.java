@@ -2,6 +2,8 @@ package org.mpi_sws.jmc.test.statics;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import org.mpi_sws.jmc.annotations.JmcIgnoreInstrumentation;
 
 /**
@@ -803,6 +805,156 @@ abstract class FailedInitialiserPrograms {
         int found = CallsOnce.value;
         CallsOnce.value = found + 1;
         return found;
+    }
+
+    /** As {@link OncePerJvm}, for {@link Registers}. */
+    @JmcIgnoreInstrumentation
+    static final class OnceForRegisters {
+        private static boolean called;
+
+        private OnceForRegisters() {}
+
+        static void call() {
+            if (called) {
+                throw new IllegalStateException("called before");
+            }
+            called = true;
+        }
+    }
+
+    /** Has a list that another class adds to. */
+    static final class Registry {
+        static final List<String> LIST = new ArrayList<>();
+    }
+
+    /** Its initialiser adds to the list in the JVM, and throws before that when run again. */
+    static final class Registers {
+        static {
+            OnceForRegisters.call();
+            Registry.LIST.add("a");
+        }
+
+        private Registers() {}
+
+        static void use() {}
+    }
+
+    /** Uses the class that adds to the list and returns the size of the list. Java gives 1. */
+    static int registersOnce() {
+        Registers.use();
+        return Registry.LIST.size();
+    }
+
+    /** Returns the size of the list without the class that adds to it. Java gives 0. */
+    static int readsRegistry() {
+        return Registry.LIST.size();
+    }
+
+    /**
+     * Holds back a thread of execution 1 until a later execution lets it go on, and has it then
+     * use a class. The agent leaves it as it is: it reports no event, which would end the thread,
+     * and its waits are those of the JDK.
+     */
+    @JmcIgnoreInstrumentation
+    static final class LeftBehind {
+        private final CountDownLatch goOn = new CountDownLatch(1);
+        private final CountDownLatch ended = new CountDownLatch(1);
+        private final Runnable use;
+        private boolean started;
+
+        LeftBehind(Runnable use) {
+            this.use = use;
+        }
+
+        /** Whether this is the first call. */
+        boolean isFirst() {
+            boolean first = !started;
+            started = true;
+            return first;
+        }
+
+        /** Called by the thread when JMC ends it. */
+        void useLater() {
+            await(goOn);
+            try {
+                use.run();
+            } finally {
+                ended.countDown();
+            }
+        }
+
+        /** Lets the thread go on and waits until it has used the class. */
+        void finish() {
+            goOn.countDown();
+            await(ended);
+        }
+
+        private static void await(CountDownLatch latch) {
+            try {
+                if (!latch.await(30, TimeUnit.SECONDS)) {
+                    throw new IllegalStateException("waited for 30 seconds");
+                }
+            } catch (InterruptedException e) {
+                throw new IllegalStateException(e);
+            }
+        }
+    }
+
+    /** Is used first by a thread that an earlier execution of the same check left behind. */
+    static final class UsedBySameCheck {
+        static int value = Integer.parseInt("1");
+
+        private UsedBySameCheck() {}
+
+        static void use() {}
+    }
+
+    /** Is used first by a thread that an earlier check left behind. */
+    static final class UsedByEarlierCheck {
+        static int value = Integer.parseInt("1");
+
+        private UsedByEarlierCheck() {}
+
+        static void use() {}
+    }
+
+    /** As {@link UsedBySameCheck}, and then by main in the same execution. */
+    static final class UsedAtOnce {
+        static int value = Integer.parseInt("1");
+
+        private UsedAtOnce() {}
+
+        static void use() {}
+    }
+
+    /**
+     * In the first execution, main ends while a thread is inside its loop. JMC ends the thread
+     * at its next event, and its {@code finally} block stays until a later execution.
+     *
+     * @return 0 in the first execution, 1 in a later one, after the thread has used the class
+     */
+    static int leavesAThreadBehind(LeftBehind behind) {
+        if (!behind.isFirst()) {
+            behind.finish();
+            return 1;
+        }
+        Cell cell = new Cell();
+        Thread thread =
+                new Thread(
+                        () -> {
+                            try {
+                                while (true) {
+                                    cell.value = 1;
+                                }
+                            } finally {
+                                behind.useLater();
+                            }
+                        });
+        thread.start();
+        while (cell.value == 0) {
+            // until the thread is inside its loop
+        }
+        return 0;
     }
 
     /** Hands over a list. The agent leaves it as it is, so its accesses are not seen. */

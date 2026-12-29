@@ -55,29 +55,46 @@ final class StaticChecks {
 
     /**
      * The message for a use of a static field that the initialiser of the class has used before
-     * it failed, in every execution after that one.
+     * it failed with a NumberFormatException, in every execution after that one.
      */
     static String initialiserFailed(Class<?> type) {
         return "not supported: the static initializer of class "
                 + type.getName()
-                + " has ended with an exception; JMC cannot run it again, so the static fields"
+                + " has ended with an exception (java.lang.NumberFormatException); JMC cannot run"
+                + " it again, so the static fields"
                 + " that it has used can hold values that no execution in Java has";
     }
 
-    /** The message of the second execution of the check in which the initialiser has failed. */
+    /**
+     * The message of the second execution of the check in which the initialiser has failed with a
+     * NumberFormatException.
+     */
     static String checkCannotGoOn(Class<?> type) {
         return "not supported: the static initializer of class "
                 + type.getName()
-                + " has ended with an exception; JMC cannot run it again, so the check cannot go"
-                + " on";
+                + " has ended with an exception (java.lang.NumberFormatException); JMC cannot run"
+                + " it again, so the check cannot go on";
     }
 
-    /** The message for a use of a static field of a class whose initialiser failed at a rerun. */
-    static String failedWhenRunAgain(Class<?> type) {
+    /** As {@link #checkCannotGoOn}, if JMC has ended the thread inside the initialiser. */
+    static String checkCannotGoOnAfterAStop(Class<?> type) {
         return "not supported: the static initializer of class "
                 + type.getName()
-                + " has ended with an exception when JMC ran it again, so its static fields can"
-                + " hold values that no execution in Java has";
+                + " has ended with JMC ending its thread, not with an exception of the program; JMC"
+                + " cannot run it again, so the check cannot go on";
+    }
+
+    /**
+     * The message for a use of a static field of a class whose initialiser failed at a rerun, or
+     * of one that this initialiser had used in its first run.
+     */
+    static String failedWhenRunAgain(Class<?> type, Class<? extends Throwable> thrown) {
+        return "not supported: the static initializer of class "
+                + type.getName()
+                + " has ended with an exception ("
+                + thrown.getName()
+                + ") when JMC ran it again, so the static fields that it uses can hold values that"
+                + " no execution in Java has";
     }
 
     /** How the message for a use of a field of an interface ends. */

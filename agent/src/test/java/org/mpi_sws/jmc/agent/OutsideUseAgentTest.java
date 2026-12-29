@@ -105,6 +105,21 @@ class OutsideUseAgentTest {
             fact(id + "_STARTED", executions);
         }
 
+        /** As {@link #refused}, for a field of an interface; the whole message. */
+        void refusedForInterface(String id, String reader, String field, int executions) {
+            fact(
+                    id,
+                    "not supported: class "
+                            + OUTSIDE
+                            + reader
+                            + ", which is outside the instrumented packages, uses the static field "
+                            + INSIDE
+                            + field
+                            + " of an interface, which is not a constant and is not set again in"
+                            + " every execution; declare the field in a class");
+            fact(id + "_STARTED", executions);
+        }
+
         /** Whether the child loaded a class. */
         void loaded(String className, boolean want) {
             assertEquals(want, loaded.contains(" " + className + " source:"), className);
@@ -228,7 +243,7 @@ class OutsideUseAgentTest {
     void aFieldOfAnInterfaceIsRefused() throws Exception {
         Run run = run("tag", ON);
         run.loaded(OUTSIDE + "TagReader", true);
-        run.refused("FIRST", "TagReader", "Tags.USED", 1);
+        run.refusedForInterface("FIRST", "TagReader", "Tags.USED", 1);
     }
 
     /** The outside class names the class that inherits the field; the message the interface. */
@@ -236,7 +251,7 @@ class OutsideUseAgentTest {
     void aFieldOfAnInterfaceThroughAClassIsRefused() throws Exception {
         Run run = run("tag-through-class", ON);
         run.loaded(OUTSIDE + "TaggedReader", true);
-        run.refused("FIRST", "TaggedReader", "Tags.USED", 1);
+        run.refusedForInterface("FIRST", "TaggedReader", "Tags.USED", 1);
     }
 
     /**
