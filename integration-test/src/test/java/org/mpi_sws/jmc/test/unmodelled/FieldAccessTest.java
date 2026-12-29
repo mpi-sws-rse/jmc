@@ -10,9 +10,11 @@ import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.reflect.Method;
 import java.time.Duration;
+import java.util.Arrays;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -46,6 +48,18 @@ public class FieldAccessTest {
                                 .reportPath("build/test-results/jmc-report")
                                 .build())
                 .check(new JmcFunctionalTestTarget("fields", program));
+    }
+
+    /** What the check has not seen, without what a call before it, by another test, has left for all checks of the JVM. */
+    private static String incomplete(JmcModelCheckerReport report) {
+        if (report.getIncomplete() == null) {
+            return null;
+        }
+        String own =
+                Arrays.stream(report.getIncomplete().split("; "))
+                        .filter(note -> !note.endsWith(", called outside a check or in a static initializer"))
+                        .collect(Collectors.joining("; "));
+        return own.isEmpty() ? null : own;
     }
 
     static void refused(String strategy, String name, JmcFunctionalTestTarget.Target program) {
@@ -108,23 +122,35 @@ public class FieldAccessTest {
     @ParameterizedTest
     @ValueSource(strings = {"random", "pct", "trust"})
     void harmlessCalls(String strategy) throws JmcCheckerException {
-        assertNull(check(strategy, FieldAccessPrograms::harmless).getIncomplete());
+        assertNull(incomplete(check(strategy, FieldAccessPrograms::harmless)));
     }
 
     /** Not refused; trust still says that it does not see what the handle does with the array. */
     @Test
     void lengthOfAnArray() throws JmcCheckerException {
-        assertNull(check("random", FieldAccessPrograms::length).getIncomplete());
+        assertNull(incomplete(check("random", FieldAccessPrograms::length)));
         assertEquals(
                 "array elements not tracked in java.lang.invoke.MethodHandle.invokeExact",
-                check("trust", FieldAccessPrograms::length).getIncomplete());
+                incomplete(check("trust", FieldAccessPrograms::length)));
+    }
+
+    /** A call outside a check, such as one of an earlier test, does not count for these tests. */
+    @Test
+    void aNoteFromBefore() throws JmcCheckerException {
+        FieldAccessPrograms.sharedArguments();
+        JmcModelCheckerReport report = check("trust", FieldAccessPrograms::harmless);
+        assertEquals(
+                "array elements not tracked in java.lang.invoke.MethodHandle.invokeWithArguments"
+                        + ", called outside a check or in a static initializer",
+                report.getIncomplete());
+        assertNull(incomplete(report));
     }
 
     @Test
     void arrayOfArguments() throws JmcCheckerException {
         assertEquals(
                 "array elements not tracked in java.lang.invoke.MethodHandle.invokeWithArguments",
-                check("trust", FieldAccessPrograms::sharedArguments).getIncomplete());
+                incomplete(check("trust", FieldAccessPrograms::sharedArguments)));
     }
 
     @ParameterizedTest

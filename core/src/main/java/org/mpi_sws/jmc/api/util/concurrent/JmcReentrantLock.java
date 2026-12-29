@@ -10,7 +10,10 @@ import org.mpi_sws.jmc.strategies.must.MustStrategy;
 import org.mpi_sws.jmc.strategies.trust.MeasureGraphCoverageStrategy;
 import org.mpi_sws.jmc.strategies.trust.TrustStrategy;
 import java.util.Collection;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.Lock;
@@ -35,7 +38,10 @@ public class JmcReentrantLock implements Lock {
     /** What {@link #isFair()} answers. */
     private final boolean fair;
 
-    /** Who holds the lock, or {@code null}. Only the thread that has control reads and writes it. */
+    /**
+     * Who holds the lock, or {@code null}. In an execution only the thread that has control reads and
+     * writes it; outside a check it is guarded by {@link #OUTSIDE}.
+     */
     private Hold hold;
 
     /**
@@ -53,6 +59,170 @@ public class JmcReentrantLock implements Lock {
      * @param times how many more times it has taken the lock than released it
      */
     private record Hold(long generation, Thread thread, int times) {}
+
+    /**
+     * Guards the locks, and the table of the monitors, for code outside a check. There no scheduler
+     * keeps threads apart, so a lock is a real one.
+     */
+    public static final Object OUTSIDE = new Object();
+
+    /**
+     * The locks that were taken outside a check and not released there. A thread that is not of the
+     * check can take one between two executions; it is not held any more when the generation has moved.
+     * Guarded by {@link #OUTSIDE}.
+     */
+    private static final Set<JmcReentrantLock> TAKEN_OUTSIDE =
+            Collections.newSetFromMap(new IdentityHashMap<>());
+
+    /**
+     * A thread that holds a lock or a monitor that it has taken outside a check. The caller has {@link
+     * #OUTSIDE}.
+     *
+     * @return one of them, or {@code null}
+     */
+    public static Thread holderOutside() {
+        TAKEN_OUTSIDE.removeIf(lock -> !lock.isHeldOutside());
+        return TAKEN_OUTSIDE.isEmpty() ? null : TAKEN_OUTSIDE.iterator().next().hold.thread();
+    }
+
+    /**
+     * The lock that the calling thread has taken in code that JMC has refused and that goes on as plain Java
+     * (see {@link JmcRuntime#refusesCaller}), or {@code null}. It stands for every lock and monitor there. The
+     * check goes on around that code and clears its own locks. One lock for all excludes more than Java does,
+     * but the result of that code is of no importance: the check fails.
+     */
+    private static final ThreadLocal<java.util.concurrent.locks.ReentrantLock> UNCONTROLLED = new ThreadLocal<>();
+
+    /**
+     * Takes the lock of refused code, if the calling thread runs such code or has taken it before. Asks this
+     * before anything else, so that the code is refused here and not at the event of the lock.
+     *
+     * @return {@code false} if it does not
+     * @throws org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException if the thread does not get
+     *     the lock in the time that refused code has
+     */
+    public static boolean lockUncontrolled() {
+        java.util.concurrent.locks.ReentrantLock held = UNCONTROLLED.get();
+        if (held != null) {
+            held.lock();
+            return true;
+        }
+        if (!JmcRuntime.refusesCaller()) {
+            return false;
+        }
+        UNCONTROLLED.set(JmcRefusal.lockForPlainCode());
+        return true;
+    }
+
+    /** As {@link #lockUncontrolled}, but does not wait: {@code null} if the caller is not of refused code. */
+    private static Boolean tryLockUncontrolled() {
+        java.util.concurrent.locks.ReentrantLock held = UNCONTROLLED.get();
+        if (held == null) {
+            if (!JmcRuntime.refusesCaller()) {
+                return null;
+            }
+            held = JmcRefusal.tryLockForPlainCode();
+            if (held == null) {
+                return false;
+            }
+            UNCONTROLLED.set(held);
+            return true;
+        }
+        held.lock();
+        return true;
+    }
+
+    /** Whether the calling thread holds the lock of refused code. */
+    public static boolean holdsUncontrolled() {
+        return UNCONTROLLED.get() != null;
+    }
+
+    /**
+     * Releases the lock of refused code, if the calling thread holds it.
+     *
+     * @return {@code false} if it does not
+     */
+    public static boolean unlockUncontrolled() {
+        java.util.concurrent.locks.ReentrantLock held = UNCONTROLLED.get();
+        if (held == null) {
+            return false;
+        }
+        if (held.getHoldCount() == 1) {
+            UNCONTROLLED.remove();
+        }
+        held.unlock();
+        return true;
+    }
+
+    /** The threads that wait for this lock outside a check. Guarded by {@link #OUTSIDE}. */
+    private int waitingOutside;
+
+    /** Whether a thread holds the lock, for code outside a check. The caller has {@link #OUTSIDE}. */
+    private boolean isHeldOutside() {
+        return hold != null && hold.generation() == Generation.current();
+    }
+
+    /**
+     * Takes the lock outside a check.
+     *
+     * @param wait whether to wait for it; an interrupt does not end the wait, as in Java
+     * @return whether the thread has the lock
+     */
+    private boolean acquireOutside(boolean wait) {
+        boolean interrupted = false;
+        try {
+            synchronized (OUTSIDE) {
+                while (isHeldOutside() && hold.thread() != Thread.currentThread()) {
+                    if (!wait) {
+                        return false;
+                    }
+                    waitingOutside++;
+                    try {
+                        OUTSIDE.wait();
+                    } catch (InterruptedException e) {
+                        interrupted = true;
+                    } finally {
+                        waitingOutside--;
+                    }
+                }
+                int times = isHeldOutside() ? hold.times() + 1 : 1;
+                TAKEN_OUTSIDE.add(this);
+                hold = new Hold(Generation.current(), Thread.currentThread(), times);
+                token = 1;
+                return true;
+            }
+        } finally {
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    private void releaseOutside() {
+        synchronized (OUTSIDE) {
+            if (!isHeldOutside() || hold.thread() != Thread.currentThread()) {
+                throw new IllegalMonitorStateException();
+            }
+            if (hold.times() > 1) {
+                hold = new Hold(hold.generation(), hold.thread(), hold.times() - 1);
+                return;
+            }
+            hold = null;
+            token = 0;
+            TAKEN_OUTSIDE.remove(this);
+            OUTSIDE.notifyAll();
+        }
+    }
+
+    /**
+     * Whether no thread holds the lock or waits for it, for code outside a check. The caller has
+     * {@link #OUTSIDE}.
+     *
+     * @return whether the lock can be forgotten
+     */
+    public boolean isUnusedOutside() {
+        return !isHeldOutside() && waitingOutside == 0;
+    }
 
     /**
      * Creates a standalone lock (the replacement for {@code new ReentrantLock()}). Reports the initial
@@ -123,6 +293,13 @@ public class JmcReentrantLock implements Lock {
 
     /** What {@link #lock} does. A subclass can override that one, and not what the other methods do. */
     void acquire() {
+        if (lockUncontrolled()) {
+            return;
+        }
+        if (JmcRuntime.isBetweenExecutions()) {
+            acquireOutside(true);
+            return;
+        }
         if (isHeldByCaller()) {
             hold = new Hold(hold.generation(), hold.thread(), hold.times() + 1);
             JmcRuntime.countStep();
@@ -180,8 +357,15 @@ public class JmcReentrantLock implements Lock {
 
     /** What {@link #unlock} does; see {@link #acquire}. */
     void release() {
+        if (unlockUncontrolled()) {
+            return;
+        }
         if (Generation.isLeftover()) {
             token = 0;
+            return;
+        }
+        if (JmcRuntime.isOutside()) {
+            releaseOutside();
             return;
         }
         if (!isHeldByCaller()) {
@@ -251,6 +435,13 @@ public class JmcReentrantLock implements Lock {
      */
     @Override
     public boolean tryLock() {
+        Boolean uncontrolled = tryLockUncontrolled();
+        if (uncontrolled != null) {
+            return uncontrolled;
+        }
+        if (JmcRuntime.isBetweenExecutions()) {
+            return acquireOutside(false);
+        }
         refuseWithoutAnswer("tryLock()");
         if (isHeldByCaller()) {
             acquire();
@@ -338,7 +529,7 @@ public class JmcReentrantLock implements Lock {
         if (!(condition instanceof JmcCondition own) || !own.isOf(this)) {
             throw new IllegalArgumentException("not owner");
         }
-        if (!isHeldByCaller()) {
+        if (!isHeldByCaller() && !holdsUncontrolled()) {
             throw new IllegalMonitorStateException();
         }
         return own;
@@ -349,9 +540,10 @@ public class JmcReentrantLock implements Lock {
         return isHeldByCaller() ? hold.times() : 0;
     }
 
-    /** Ends the check. Outside a check the time limit is ignored. */
+    /** Not supported: ends the check, and is refused outside a check too. */
     @Override
     public boolean tryLock(long timeout, TimeUnit unit) throws InterruptedException {
+        JmcRuntime.refuseOutside("java.util.concurrent.locks.ReentrantLock.tryLock(long, TimeUnit)");
         JmcRefusal.refuse("java.util.concurrent.locks.ReentrantLock.tryLock(long, TimeUnit)");
         if (isHeldByCaller()) {
             acquire();
@@ -445,6 +637,11 @@ public class JmcReentrantLock implements Lock {
      * @return {@code true} if the lock is held
      */
     public boolean isLocked() {
+        if (JmcRuntime.isOutside()) {
+            synchronized (OUTSIDE) {
+                return isHeldOutside();
+            }
+        }
         refuseWithoutAnswer("isLocked()");
         return JmcRuntimeUtils.isLockedEvent(
                 "org/mpi_sws/jmc/api/util/concurrent/JmcReentrantLock",
@@ -465,6 +662,9 @@ public class JmcReentrantLock implements Lock {
      * @return {@code true} if the calling thread holds the lock
      */
     public boolean isHeldByCurrentThread() {
+        if (holdsUncontrolled()) {
+            return true;
+        }
         refuseWithoutAnswer("isHeldByCurrentThread()");
         JmcRuntime.countStep();
         return isHeldByCaller();

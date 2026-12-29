@@ -45,6 +45,8 @@ public class JmcExecutorService extends ThreadPoolExecutor {
     private boolean workersStopped;
     /** The names of the workers. */
     private final JmcPoolNames names;
+    /** The execution in which the executor was registered last. */
+    private long registeredIn = GenerationCarrier.NONE;
     /** The tasks submitted in this iteration, for {@link #awaitTermination}. */
     private final List<JmcFuture<?>> submitted = new ArrayList<>();
     /**
@@ -144,12 +146,23 @@ public class JmcExecutorService extends ThreadPoolExecutor {
         queue = new LinkedBlockingQueue<>();
         workers.clear();
         accepted.clear();
+        if (JmcRuntime.isOutside()) {
+            // The first task starts them, in the execution that ends them.
+            workersStopped = true;
+            return;
+        }
         for (int i = 0; i < capacity; i++) {
             JmcExecutorWorker worker = new JmcExecutorWorker(i, queue, counter, names);
             workers.add(worker);
             worker.start();
         }
         workersStopped = false;
+        register();
+    }
+
+    /** Lets the runtime stop the workers at the end of the execution, if the strategy wants that. */
+    private void register() {
+        registeredIn = Generation.current();
         JmcRuntimeUtils.registerExecutor(this);
     }
 
@@ -433,6 +446,8 @@ public class JmcExecutorService extends ThreadPoolExecutor {
      * @throws RejectedExecutionException if the executor has been shut down
      */
     private void offer(JmcFuture future) {
+        // Before the pool changes: the task can be a thread that was made earlier.
+        JmcRuntime.refuseOutside("a task of a thread pool");
         if (!needsOrder()) {
             enqueue(future, false);
         } else if (capacity > 1) {
@@ -520,6 +535,9 @@ public class JmcExecutorService extends ThreadPoolExecutor {
         if (!refused) {
             if (workersStopped) {
                 startWorkers();
+            } else if (registeredIn != Generation.current() && !JmcRuntime.isOutside()) {
+                // The workers are of an earlier execution, under a strategy that does not stop them.
+                register();
             }
             forgetEarlierTasks();
             submitted.add(future);

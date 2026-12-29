@@ -88,6 +88,7 @@ final class JmcCondition implements Condition {
 
     @Override
     public void await() throws InterruptedException {
+        JmcRuntime.refuseOutside(NAME + "await()");
         refuseWithoutWaiting("await()");
         CheckLimits.note(INTERRUPT_LIMIT);
         if (Thread.interrupted()) {
@@ -98,6 +99,7 @@ final class JmcCondition implements Condition {
 
     @Override
     public void awaitUninterruptibly() {
+        JmcRuntime.refuseOutside(NAME + "awaitUninterruptibly()");
         refuseWithoutWaiting("awaitUninterruptibly()");
         try {
             enqueueAndWait();
@@ -162,7 +164,8 @@ final class JmcCondition implements Condition {
     }
 
     private void checkHeld() {
-        if (!lock.isHeldByCaller()) {
+        // In refused code one lock stands for all; no thread waits there.
+        if (!lock.isHeldByCaller() && !JmcReentrantLock.holdsUncontrolled()) {
             throw new IllegalMonitorStateException();
         }
     }

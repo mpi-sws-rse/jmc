@@ -284,6 +284,28 @@ public class JmcStaticUseVisitor extends ClassVisitor {
                             false);
                 }
                 super.visitFieldInsn(opcode, owner, field, desc);
+                // The class gets no events, which tell the runtime of the access in other classes.
+                if (isStaticAccess
+                        && !marksInterfaces
+                        && isHooked(owner)
+                        && !(owner.equals(className) && ownStaticFields.contains(field))) {
+                    boolean object = opcode == Opcodes.GETSTATIC && desc.length() > 1;
+                    if (object) {
+                        this.mv.visitInsn(Opcodes.DUP);
+                    }
+                    this.mv.visitLdcInsn(owner);
+                    this.mv.visitLdcInsn(field);
+                    this.mv.visitMethodInsn(
+                            Opcodes.INVOKESTATIC,
+                            "org/mpi_sws/jmc/runtime/OutsideStatics",
+                            opcode == Opcodes.PUTSTATIC
+                                    ? "written"
+                                    : object ? "read" : "readPrimitive",
+                            object
+                                    ? "(Ljava/lang/Object;Ljava/lang/String;Ljava/lang/String;)V"
+                                    : "(Ljava/lang/String;Ljava/lang/String;)V",
+                            false);
+                }
             }
         };
     }

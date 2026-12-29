@@ -1778,8 +1778,10 @@ class ManagedStaticSplitTest {
                 "getX()I" + own,
                 "readOther()I" + own,
                 "readOther()I ensureField " + other.binary() + " x",
+                "readOther()I readPrimitive " + other.binary() + " x",
                 "writeOther()V" + own,
                 "writeOther()V ensureField " + other.binary() + " x",
+                "writeOther()V written " + other.binary() + " x",
                 "makeOther()Ljava/lang/Object;" + own,
                 "makeOther()Ljava/lang/Object; ensure " + other.binary());
         assertNull(org.mpi_sws.jmc.runtime.JmcClassMetadata.lookup(

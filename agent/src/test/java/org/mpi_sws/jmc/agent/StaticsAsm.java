@@ -205,7 +205,8 @@ final class StaticsAsm {
     /**
      * Removes from a class every call of {@code ensure} and {@code ensureField} of {@link
      * #STATIC_INIT} together with the instructions that push its arguments, which must stand
-     * directly before it. Fails on any other call of that class.
+     * directly before it. Fails on any other call of that class. Also removes the calls of {@code
+     * OutsideStatics}, which follow an access to a static field, with their arguments.
      *
      * @param cn the class, which is changed
      * @return the removed calls, sorted, one text each: the method, {@code ensure} or {@code
@@ -216,6 +217,11 @@ final class StaticsAsm {
         List<String> out = new ArrayList<>();
         for (MethodNode m : cn.methods) {
             for (AbstractInsnNode i : real(m)) {
+                if (i instanceof MethodInsnNode
+                        && ((MethodInsnNode) i).owner.equals(OUTSIDE_STATICS)) {
+                    out.add(removeUseOfField(m, (MethodInsnNode) i));
+                    continue;
+                }
                 if (!(i instanceof MethodInsnNode)
                         || !((MethodInsnNode) i).owner.equals(STATIC_INIT)) {
                     continue;
@@ -253,6 +259,33 @@ final class StaticsAsm {
         }
         Collections.sort(out);
         return out;
+    }
+
+    private static final String OUTSIDE_STATICS = "org/mpi_sws/jmc/runtime/OutsideStatics";
+
+    /** The call that tells the runtime which object was read from a static field. */
+    private static final String OUTSIDE_READ =
+            "INVOKESTATIC " + OUTSIDE_STATICS + ".read(Ljava/lang/Object;Ljava/lang/String;Ljava/lang/String;)V";
+
+    /**
+     * Removes the call that tells the runtime of an access to a static field, and what pushes its
+     * arguments.
+     */
+    private static String removeUseOfField(MethodNode m, MethodInsnNode call) {
+        AbstractInsnNode name = call.getPrevious();
+        AbstractInsnNode owner = name.getPrevious();
+        if (call.name.equals("read")) {
+            AbstractInsnNode dup = owner.getPrevious();
+            if (dup.getOpcode() != Opcodes.DUP) {
+                throw new AssertionError("object pushed by " + describe(dup));
+            }
+            m.instructions.remove(dup);
+        }
+        m.instructions.remove(name);
+        m.instructions.remove(owner);
+        m.instructions.remove(call);
+        return m.name + m.desc + " " + call.name + " "
+                + ((String) ((LdcInsnNode) owner).cst).replace('/', '.') + " " + ((LdcInsnNode) name).cst;
     }
 
     /** The lookup of a class by its name. */
@@ -558,7 +591,8 @@ final class StaticsAsm {
      * Tells whether the static field access at a position carries its own event, exactly as the
      * read/write visitor emits it: for {@code GETSTATIC}, immediately after it {@code ACONST_NULL}
      * and three constants equal to this instruction's owner, name and descriptor, then {@code
-     * JmcRuntimeUtils.readEventWithoutYield}; for {@code PUTSTATIC}, a {@code DUP}/{@code DUP2}
+     * JmcRuntimeUtils.readEventWithoutYield} (the object can be passed to {@code OutsideStatics.read}
+     * before); for {@code PUTSTATIC}, a {@code DUP}/{@code DUP2}
      * immediately before it and, after it (past an optional boxing {@code valueOf}), {@code
      * ACONST_NULL; SWAP}, the three constants, then {@code JmcRuntimeUtils.writeEventWithoutYield}.
      * An event of a neighbouring access, even of a field with the same name, does not count.
@@ -576,9 +610,20 @@ final class StaticsAsm {
         }
         FieldInsnNode f = (FieldInsnNode) at;
         if (f.getOpcode() == Opcodes.GETSTATIC) {
-            // GETSTATIC; ACONST_NULL; LDC owner; LDC name; LDC desc; INVOKESTATIC readEventWithoutYield
-            return isOp(insns, pos + 1, Opcodes.ACONST_NULL)
-                    && eventArgsAndCall(insns, pos + 2, f, "readEventWithoutYield");
+            // GETSTATIC; [DUP; LDC owner; LDC name; INVOKESTATIC OutsideStatics.read]; ACONST_NULL;
+            // LDC owner; LDC name; LDC desc; INVOKESTATIC readEventWithoutYield
+            int k = pos + 1;
+            if (isOp(insns, k, Opcodes.DUP)
+                    && k + 3 < insns.size()
+                    && insns.get(k + 1) instanceof LdcInsnNode
+                    && f.owner.equals(((LdcInsnNode) insns.get(k + 1)).cst)
+                    && insns.get(k + 2) instanceof LdcInsnNode
+                    && f.name.equals(((LdcInsnNode) insns.get(k + 2)).cst)
+                    && describe(insns.get(k + 3)).equals(OUTSIDE_READ)) {
+                k += 4;
+            }
+            return isOp(insns, k, Opcodes.ACONST_NULL)
+                    && eventArgsAndCall(insns, k + 1, f, "readEventWithoutYield");
         }
         if (f.getOpcode() == Opcodes.PUTSTATIC) {
             // DUP|DUP2; PUTSTATIC; [boxing valueOf]; ACONST_NULL; SWAP; LDC owner; LDC name; LDC desc;

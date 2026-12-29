@@ -206,6 +206,7 @@ public class RandomValueTest {
                         new JmcCheckerConfiguration.Builder()
                                 .strategyType(strategy)
                                 .numIterations(100)
+                                .seed(1L)
                                 .reportPath("build/test-results/random-value")
                                 .build())
                 .check(new JmcFunctionalTestTarget("value", program::run));

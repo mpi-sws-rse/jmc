@@ -48,6 +48,7 @@ public class JmcObject {
      * @throws IllegalMonitorStateException if the task does not hold the monitor
      */
     public static void objectWait(Object o, long timeoutMillis) throws InterruptedException {
+        JmcRuntime.refuseOutside("java.lang.Object.wait()");
         waitOn(heldMonitor(o), timeoutMillis, o instanceof Thread);
     }
 
@@ -147,7 +148,16 @@ public class JmcObject {
      * @throws IllegalMonitorStateException if the task does not hold the monitor
      */
     public static void objectNotify(Object o) {
-        notifyOn(heldMonitor(o));
+        if (JmcReentrantLock.holdsUncontrolled()) {
+            // As outside a check: nobody waits there.
+            return;
+        }
+        JmcReentrantLock lock = heldMonitor(o);
+        if (JmcRuntime.isOutside()) {
+            // Nobody waits: that is refused there.
+            return;
+        }
+        notifyOn(lock);
     }
 
     /**
@@ -179,7 +189,15 @@ public class JmcObject {
      * @throws IllegalMonitorStateException if the task does not hold the monitor
      */
     public static void objectNotifyAll(Object o) {
+        if (JmcReentrantLock.holdsUncontrolled()) {
+            // As outside a check: nobody waits there.
+            return;
+        }
         JmcReentrantLock lock = heldMonitor(o);
+        if (JmcRuntime.isOutside()) {
+            // Nobody waits: that is refused there.
+            return;
+        }
         o = lock.getInstance();
         JmcRuntimeEvent event =
                 new JmcRuntimeEvent.Builder()

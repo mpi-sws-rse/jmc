@@ -61,6 +61,18 @@ class AllParkedTest {
         assertTrue(tasks.allParked(1L), "task 2 has ended");
     }
 
+    /** A thread that nobody has started waits for nothing; one on its way does. */
+    @Test
+    void threadThatIsNotStarted() throws Exception {
+        park();
+        Long made = tasks.addThread();
+        assertTrue(tasks.allParked(1L), "task 3 is not started");
+        tasks.starts(made);
+        assertFalse(tasks.allParked(1L), "task 3 is on its way");
+        tasks.resume(2L);
+        waiter.join();
+    }
+
     /** The interrupted thread is held where it has left its park and cleared the interrupt. */
     @Test
     void interruptedTask() throws Exception {

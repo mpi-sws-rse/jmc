@@ -1,6 +1,5 @@
 package org.mpi_sws.jmc.test.unmodelled;
 
-import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -137,50 +136,60 @@ public class RefusedEventsTest {
         }
     }
 
-    /** A task that an assumption has stopped sends in its clean-up code: that is no part of an execution. */
+    /**
+     * A task that an assumption has stopped sends in its clean-up code. The other tasks go on and can see what is
+     * missing.
+     */
     @ParameterizedTest
     @ValueSource(strings = {"random", "pct"})
-    void isNotRecordedAfterTheTaskWasStopped(String strategy) {
-        stoppedTaskCleansUp(strategy, () -> () -> operate("send"));
+    void isRecordedAfterTheTaskWasStopped(String strategy) {
+        JmcCheckerException e =
+                assertThrows(
+                        JmcCheckerException.class,
+                        () -> stoppedTaskCleansUp(strategy, () -> () -> operate("send")));
+        assertTrue(e.getMessage().startsWith("MP_SEND_EVENT is not supported by "), e.getMessage());
     }
 
     /** As before, with a call that trust refuses. */
     @Test
-    void refusedCallIsNotRecordedAfterTheTaskWasStopped() {
-        stoppedTaskCleansUp(
-                "trust",
-                () -> {
-                    ReentrantLock lock = new ReentrantLock();
-                    return lock::isLocked;
-                });
+    void refusedCallIsRecordedAfterTheTaskWasStopped() {
+        JmcCheckerException e =
+                assertThrows(
+                        JmcCheckerException.class,
+                        () ->
+                                stoppedTaskCleansUp(
+                                        "trust",
+                                        () -> {
+                                            ReentrantLock lock = new ReentrantLock();
+                                            return lock::isLocked;
+                                        }));
+        assertTrue(e.getMessage().contains("not supported"), e.getMessage());
     }
 
     /** {@code program} is called by main and gives what the stopped task does in its clean-up code. */
-    private static void stoppedTaskCleansUp(String strategy, Supplier<Runnable> program) {
-        assertDoesNotThrow(
-                () ->
-                        new JmcModelChecker(configuration(strategy).build())
-                                .check(
-                                        new JmcFunctionalTestTarget(
-                                                "stopped",
-                                                () -> {
-                                                    Runnable cleanUp = program.get();
-                                                    Thread thread =
-                                                            new Thread(
-                                                                    () -> {
-                                                                        try {
-                                                                            JmcAssume.assume(false);
-                                                                        } finally {
-                                                                            cleanUp.run();
-                                                                        }
-                                                                    });
-                                                    thread.start();
-                                                    try {
-                                                        thread.join();
-                                                    } catch (InterruptedException e) {
-                                                        throw new IllegalStateException(e);
-                                                    }
-                                                })));
+    private static void stoppedTaskCleansUp(String strategy, Supplier<Runnable> program) throws JmcCheckerException {
+        new JmcModelChecker(configuration(strategy).build())
+                .check(
+                        new JmcFunctionalTestTarget(
+                                "stopped",
+                                () -> {
+                                    Runnable cleanUp = program.get();
+                                    Thread thread =
+                                            new Thread(
+                                                    () -> {
+                                                        try {
+                                                            JmcAssume.assume(false);
+                                                        } finally {
+                                                            cleanUp.run();
+                                                        }
+                                                    });
+                                    thread.start();
+                                    try {
+                                        thread.join();
+                                    } catch (InterruptedException e) {
+                                        throw new IllegalStateException(e);
+                                    }
+                                }));
     }
 
     /**
@@ -218,12 +227,17 @@ public class RefusedEventsTest {
     @Test
     @Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
     void aWaitInTheCleanUpOfAStoppedTaskEnds() {
-        stoppedTaskCleansUp(
-                "trust",
-                () -> {
-                    Object monitor = new Object();
-                    return () -> waitForEver(monitor);
-                });
+        JmcCheckerException e =
+                assertThrows(
+                        JmcCheckerException.class,
+                        () ->
+                                stoppedTaskCleansUp(
+                                        "trust",
+                                        () -> {
+                                            Object monitor = new Object();
+                                            return () -> waitForEver(monitor);
+                                        }));
+        assertTrue(e.getMessage().contains("java.lang.Object.wait()"), e.getMessage());
     }
 
     private static void waitForEver(Object monitor) {

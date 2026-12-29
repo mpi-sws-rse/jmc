@@ -376,6 +376,7 @@ class TaskFailedTest {
     /** Ends the iteration in progress: the next record is open. */
     private static void nextIteration() {
         JmcRuntime.resetIteration(0);
+        JmcRuntime.beginExecutionForTest();
     }
 
     /** Checks the record without calling a method of the throwable. */
@@ -406,6 +407,32 @@ class TaskFailedTest {
     private static JmcUnsupportedEventException refusal() {
         return new JmcUnsupportedEventException(
                 JmcRuntimeEvent.Type.FAIR_NONBLOCKING_LOCK_ACQUIRE_EVENT, "the test");
+    }
+
+    /**
+     * After a failed assumption an error of the task says nothing, nor does one of the next task of its worker. A
+     * failure of the strategy counts.
+     */
+    @Test
+    void afterAFailedAssumptionOnlyTheStrategyFails() {
+        JmcRuntime.noteFailedAssumption();
+        JmcRuntime.taskFailed(2L, new ProgramError());
+        JmcRuntime.noteNextTask();
+        JmcRuntime.taskFailed(2L, new ProgramError());
+        JmcRuntime.noteFailedAssumption();
+        Throwable ofTheStrategy = HaltExecutionException.error("of the strategy");
+        isFailure(ofTheStrategy, ofTheStrategy);
+    }
+
+    /** After a stop by JMC nothing counts, also if an assumption has failed before. */
+    @Test
+    void afterAStopNothingFails() {
+        JmcRuntime.noteFailedAssumption();
+        JmcRuntime.noteStop();
+        JmcRuntime.taskFailed(2L, HaltExecutionException.error("of the strategy"));
+        JmcRuntime.taskFailed(2L, refusal());
+        assertNull(JmcRuntime.taskFailure());
+        nextIteration();
     }
 
     // Errors.
