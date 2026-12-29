@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.util.ArrayList;
@@ -32,6 +33,10 @@ final class StaticChecks {
     /** The seed of a check that names none. */
     static final long SEED = 1;
 
+    /** How the message starts if {@code trust} finds that an execution was not repeated. */
+    private static final String NOT_REPEATED =
+            "This is no result about the program: it did not repeat an execution";
+
     private StaticChecks() {}
 
     /** Skips the test unless the agent of this JVM manages static initialisation. */
@@ -39,6 +44,127 @@ final class StaticChecks {
         assumeTrue(
                 "on".equals(System.getProperty(JmcClassMetadata.MANAGED_STATICS_PROPERTY)),
                 "the agent does not manage static initialisation in this JVM");
+    }
+
+    /** Skips the test if the agent of this JVM manages static initialisation. */
+    static void assumeNoManagedStatics() {
+        assumeFalse(
+                "on".equals(System.getProperty(JmcClassMetadata.MANAGED_STATICS_PROPERTY)),
+                "the agent manages static initialisation in this JVM");
+    }
+
+    /**
+     * The message for a use of a static field that the initialiser of the class has used before
+     * it failed with a NumberFormatException, in every execution after that one.
+     */
+    static String initialiserFailed(Class<?> type) {
+        return "not supported: the static initializer of class "
+                + type.getName()
+                + " has ended with an exception (java.lang.NumberFormatException); JMC cannot run"
+                + " it again, so the static fields"
+                + " that it has used can hold values that no execution in Java has";
+    }
+
+    /**
+     * The message of the second execution of the check in which the initialiser has failed with a
+     * NumberFormatException.
+     */
+    static String checkCannotGoOn(Class<?> type) {
+        return "not supported: the static initializer of class "
+                + type.getName()
+                + " has ended with an exception (java.lang.NumberFormatException); JMC cannot run"
+                + " it again, so the check cannot go on";
+    }
+
+    /** As {@link #checkCannotGoOn}, if JMC has ended the thread inside the initialiser. */
+    static String checkCannotGoOnAfterAStop(Class<?> type) {
+        return "not supported: the static initializer of class "
+                + type.getName()
+                + " has ended with JMC ending its thread, not with an exception of the program; JMC"
+                + " cannot run it again, so the check cannot go on";
+    }
+
+    /** As {@link #initialiserFailed}, if JMC has ended the thread inside the initialiser. */
+    static String initialiserStopped(Class<?> type) {
+        return "not supported: the static initializer of class "
+                + type.getName()
+                + " has ended with JMC ending its thread, not with an exception of the program; JMC"
+                + " cannot run it again, so the static fields that it has used can hold values that"
+                + " no execution in Java has";
+    }
+
+    /**
+     * The message for a use of a static field of a class whose initialiser failed at a rerun, or
+     * of one that this initialiser had used in its first run.
+     */
+    static String failedWhenRunAgain(Class<?> type, Class<? extends Throwable> thrown) {
+        return "not supported: the static initializer of class "
+                + type.getName()
+                + " has ended with an exception ("
+                + thrown.getName()
+                + ") when JMC ran it again, so the static fields that it uses can hold values that"
+                + " no execution in Java has";
+    }
+
+    /** How the message for a use of a field of an interface ends. */
+    static final String INTERFACE_FIELD = " is an interface with a field that is not a constant";
+
+    /** The message for a use of a field of the interface. */
+    static String fieldOfInterface(Class<?> type) {
+        return "not supported: class " + type.getName() + INTERFACE_FIELD;
+    }
+
+    /**
+     * Runs a check of five iterations that has to end as not supported after the given execution.
+     * What that execution itself finds is no answer of the check and is not looked at. Under
+     * {@code trust} a second execution can end while the initialisers are run again, before the
+     * program starts: they come at another place than in the first one.
+     *
+     * @param execution the number of the execution, from 1
+     * @param before what the executions before it have to find
+     * @return the message
+     */
+    static <T> String refusalIn(
+            int execution, String strategy, List<T> before, Supplier<T> program) {
+        int[] started = new int[1];
+        List<T> seen = new ArrayList<>();
+        JmcCheckerException thrown =
+                assertThrows(
+                        JmcCheckerException.class,
+                        () ->
+                                check(
+                                        strategy,
+                                        5,
+                                        () -> {
+                                            started[0]++;
+                                            seen.add(program.get());
+                                        }),
+                        () -> strategy + ": not refused, found " + seen);
+        assertEquals(
+                JmcUnsupportedFeatureException.class,
+                thrown.getCause() == null ? null : thrown.getCause().getClass(),
+                strategy + ": " + thrown.getMessage() + ", found " + seen);
+        boolean endedEarly =
+                "trust".equals(strategy) && execution == 2 && started[0] == execution - 1;
+        assertTrue(
+                started[0] == execution || endedEarly,
+                strategy + ": started " + started[0] + ", found " + seen);
+        assertTrue(seen.size() >= before.size(), strategy + ": found " + seen);
+        assertEquals(before, seen.subList(0, before.size()), strategy + ": before the refusal");
+        return thrown.getMessage();
+    }
+
+    /**
+     * Asserts that the first execution finds the value and that the second one, the first that
+     * runs the initialisers again, is refused with the message. Under {@code trust} the check can
+     * end there because the initialisers have come at another place.
+     */
+    static <T> void assertRefusedOnceRunAgain(
+            String strategy, T first, Supplier<T> program, String message) {
+        String found = refusalIn(2, strategy, List.of(first), program);
+        if (!"trust".equals(strategy) || !found.startsWith(NOT_REPEATED)) {
+            assertEquals(message, found, strategy);
+        }
     }
 
     /**

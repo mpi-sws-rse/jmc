@@ -880,6 +880,9 @@ public class JmcRuntimeUtils {
             if (staticInitializedClasses.add(clazz.getName())) {
                 LOGGER.debug("Static classes registered are : {}", clazz.getName());
                 staticInitializedClassesList.add(clazz);
+                if (clazz.isInterface()) {
+                    StaticInitOrder.interfaceWithInitializer(clazz);
+                }
             }
         }
     }
@@ -943,6 +946,7 @@ public class JmcRuntimeUtils {
      * Called by {@link #invokeStaticInitializedClasses(int)}.
      */
     private static void invokeInstrumentedStaticMethod() {
+        StaticInitOrder.beforeRunningAgain();
         if (staticInitializedClasses.isEmpty()) {
             LOGGER.debug("No static initialized classes to invoke.");
             return;
@@ -951,7 +955,6 @@ public class JmcRuntimeUtils {
         synchronized (staticInitializedClassesList) {
             snapshot = new ArrayList<>(staticInitializedClassesList);
         }
-        StaticInitOrder.beforeRunningAgain();
 
         // Determine which method to call based on iteration
         String methodName = "$staticInitExplicit";
@@ -979,6 +982,7 @@ public class JmcRuntimeUtils {
                 }
                 LOGGER.debug("Invoked {} in class: {}", methodName, clazz.getName());
             } catch (InvocationTargetException ite) {
+                StaticInitOrder.failedAgain(clazz, ite.getCause());
                 ite.getCause().printStackTrace();
                 LOGGER.error("Error invoking {} in {}", methodName, clazz.getName(), ite.getCause());
             } catch (IllegalAccessException e) {

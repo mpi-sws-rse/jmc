@@ -859,26 +859,22 @@ public class InitOrderBetweenChecksTest {
     /**
      * The initialiser of an interface runs inside the one of a class and calls a method that
      * assigns 20 to the field of the class, which was 10. Only the class assigns its field
-     * again: 10.
+     * again: 10. Its initialiser reads a field of the interface, so the use of the class is
+     * refused from the second execution on. The interface registers first and takes its steps
+     * before the class when they are run again.
      */
-    @Disabled(
-            "The initialiser of an interface is not run again, so what it assigns to a class is "
-                    + "missing: Java gives 20, the check reports 10.")
     @ParameterizedTest
     @ValueSource(strings = {"random", "pct", "trust"})
     void interfaceInsideAssignsOuter(String strategy) {
         InitOrderPrograms programs = InitOrderPrograms.of(strategy);
-        assertInitialOrRefused(strategy, "20", programs::nestedInterface);
+        assertInitialOrRefused(strategy, "20", programs::nestedInterface, true);
     }
 
     /**
      * The initialiser of an interface creates an object of a class, whose initialiser finds the
      * second field of the interface unassigned. Run again, it finds the object of the JVM there.
+     * The program reads a field of the interface itself, so its first execution is refused.
      */
-    @Disabled(
-            "The fields of an interface are not assigned again and keep their objects, so a nested "
-                    + "initialiser finds them assigned: Java gives true false, the "
-                    + "check reports true true.")
     @ParameterizedTest
     @ValueSource(strings = {"random", "pct", "trust"})
     void nestedReadsOuterInterface(String strategy) {

@@ -318,9 +318,31 @@ There are two remedies:
   keep their values from one execution to the next. A check also ends with "not supported" once a
   class outside the instrumented packages has been loaded that reads or writes a static field of a
   class inside them: that access would not initialise the class. The message names the class; have
-  it instrumented too. An access by reflection from such a class is not noticed, nor is an access
-  from a class of the packages `org.apache.logging.log4j` or `org.objectweb.asm` that is loaded
-  before the agent starts.
+  it instrumented too. The JVM does not show the agent a class that is loaded while another class
+  is being loaded. Such a class ends the check as well if it is inside the instrumented packages,
+  or if it is outside them and a class loader of the program defines it or it has no class file;
+  the message says so, and loading the class before the check starts avoids it, unless the
+  program makes a new class loader in every execution. One on the class
+  path is read then and refused only for such an access; classes that Java generates for
+  reflection, proxies and lambdas are left out. Not noticed: an access by reflection from a class
+  outside the packages; an access from a class of the packages `org.apache.logging.log4j` or
+  `org.objectweb.asm` that the agent was not shown; and, if no packages are named, a class
+  inside the default scope that was loaded without being shown to the agent.
+
+Two more uses of static initialisers end a check with "not supported":
+
+- with or without the option, the use by instrumented code of a field of an interface that is not a constant, such
+  as `Duration LIMIT = Duration.ofSeconds(2)`: the JVM sets such a field once and JMC cannot set it again in every
+  execution. Declare the field in a class.
+- without the option, the static initialiser of an instrumented class that ends with an exception, or that JMC ends
+  with its thread. The JVM never runs it again, so the check is refused from its next execution on, and so is a later
+  check in the same JVM that uses a static field of a class of which the initialiser had written a field or read one
+  that holds an object other than a `String` or a boxed value. A use of the failed class itself still ends with the
+  `NoClassDefFoundError` of the JVM in two cases: in the execution in which another thread made the initialiser
+  fail, and in a later check. Not covered: the initialiser of an enum, of an interface or of a class that is not
+  instrumented, what the initialiser changed through such a class, a thread that JMC ends just after its initialiser
+  has returned, and both refusals under `instrumentationLevel=sync_points_only`. With the option, the initialiser of a class
+  runs again at the first use in every execution and its exception is the program's, as in Java.
 
 Not everything is noticed: a difference in values alone, as long as the program reads, writes and locks the same, and a
 difference after the part that is run again.
