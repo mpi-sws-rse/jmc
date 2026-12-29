@@ -356,7 +356,72 @@ final class NewWithBranchPrograms {
     /** Inherits the default method. */
     static final class InheritsThrowing implements Throwing {}
 
-    /** Returns whether the first object of the class ends with the error of the initialiser. */
+    /** The JVM initialises it. It makes the same object as the method below. */
+    enum MakesInheritsThrowing {
+        ONE;
+
+        /** Returns whether making the object ends with the error of the initialiser. */
+        static boolean initialiserOfInterfaceFails() {
+            try {
+                return new InheritsThrowing().one() == 0;
+            } catch (ExceptionInInitializerError e) {
+                return true;
+            }
+        }
+    }
+
+    /** Keeps a number. Is not to be instrumented, so JMC does not set the number back. */
+    @JmcIgnoreInstrumentation
+    static final class Memory {
+        private static int number;
+
+        private Memory() {}
+
+        static int set(int n) {
+            number = n;
+            return n;
+        }
+
+        static int get() {
+            return number;
+        }
+    }
+
+    /** Its initialiser, which JMC runs in every execution, sets the number to 5. */
+    static class SetsMemory {
+        static int x = Memory.set(5);
+    }
+
+    /** Its initialiser, which the JVM runs once, reads the number. Is made by an enum only. */
+    @JmcIgnoreInstrumentation
+    static final class ReadsMemoryForEnum extends SetsMemory {
+        static final int SEEN = Memory.get();
+    }
+
+    /** As {@link ReadsMemoryForEnum}, but is made by an instrumented class only. */
+    @JmcIgnoreInstrumentation
+    static final class ReadsMemoryForInstrumented extends SetsMemory {
+        static final int SEEN = Memory.get();
+    }
+
+    /** The JVM initialises it. */
+    enum MakesReadsMemory {
+        ONE;
+
+        /** Makes an object, and returns what the initialiser of its class has read. */
+        static int run() {
+            new ReadsMemoryForEnum();
+            return ReadsMemoryForEnum.SEEN;
+        }
+    }
+
+    /** Makes an object, and returns what the initialiser of its class has read. */
+    static int makesReadsMemory() {
+        new ReadsMemoryForInstrumented();
+        return ReadsMemoryForInstrumented.SEEN;
+    }
+
+    /** Returns whether making the object ends with the error of the initialiser. */
     static boolean initialiserOfInterfaceFails() {
         try {
             return new InheritsThrowing().one() == 0;

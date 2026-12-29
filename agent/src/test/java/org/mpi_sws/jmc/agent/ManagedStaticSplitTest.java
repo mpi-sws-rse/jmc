@@ -1817,13 +1817,14 @@ class ManagedStaticSplitTest {
     }
 
     /**
-     * Asserts that each {@code new} of a class of the program is directly followed by the call
-     * that initializes the class.
+     * Asserts that the call that initializes the class stands directly beside each {@code new} of
+     * a class of the program, and on the given side only.
      *
      * @param cn the class
+     * @param after whether the call has to follow the instruction and not to precede it
      * @return the number of these instructions
      */
-    private static int newFollowedByTheCall(ClassNode cn) {
+    private static int newWithTheCall(ClassNode cn, boolean after) {
         int found = 0;
         for (MethodNode m : cn.methods) {
             List<String> code = StaticsAsm.opcodes(m);
@@ -1831,10 +1832,14 @@ class ManagedStaticSplitTest {
                 String prefix = "NEW " + NewObjectSources.PKG.replace('.', '/');
                 if (code.get(i).startsWith(prefix)) {
                     String type = code.get(i).substring("NEW ".length());
-                    assertEquals(Arrays.asList("LDC L" + type + ";",
+                    List<String> call = Arrays.asList("LDC L" + type + ";",
                             "INVOKESTATIC " + StaticsAsm.STATIC_INIT
-                                    + ".ensure(Ljava/lang/Class;)V"),
-                            code.subList(i + 1, i + 3), cn.name + "." + m.name);
+                                    + ".ensure(Ljava/lang/Class;)V");
+                    String where = cn.name + "." + m.name + " at " + i;
+                    assertEquals(!after, i >= 2 && code.subList(i - 2, i).equals(call),
+                            where + ": call before");
+                    assertEquals(after, code.subList(i + 1, i + 3).equals(call),
+                            where + ": call after");
                     found++;
                 }
             }
@@ -1845,9 +1850,10 @@ class ManagedStaticSplitTest {
     /**
      * A branch in the arguments of a constructor puts a frame between {@code new} and the call of
      * the constructor, which names the object by the position of its {@code new}. A class that
-     * keeps the frames of its class file and one whose frames are computed both have the call
-     * after that instruction, and both verify. Outside a check the call refuses the class {@code
-     * X}, which {@code run()} uses first, while the object is on the stack.
+     * gets only the calls keeps the frames of its class file, and has the call after that
+     * instruction; a class that is instrumented in full has computed frames, and the call before
+     * it. Both verify. Outside a check the call refuses the class {@code X}, which {@code run()}
+     * uses first; in the former the object is then on the stack.
      *
      * <p>Seven {@code new} in the source: one in conditional and in inLoop, two in nested and in
      * inTry, one in numbered. The initializer of the enum makes its constant with one more.
@@ -1874,7 +1880,8 @@ class ManagedStaticSplitTest {
                     assertEquals(framesWithANewObject(in), framesWithANewObject(cn), name);
                 }
                 int own = user.equals("OfEnum") ? 1 : 0;
-                assertEquals(7 + own, newFollowedByTheCall(cn), name);
+                boolean after = !user.equals(NewObjectSources.IN_FULL);
+                assertEquals(7 + own, newWithTheCall(cn, after), name);
                 Class<?> c = loadSet(name, out);
                 InvocationTargetException e = assertThrows(
                         InvocationTargetException.class, () -> c.getMethod("run").invoke(null));

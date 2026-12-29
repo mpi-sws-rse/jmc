@@ -1,11 +1,17 @@
 package org.mpi_sws.jmc.test.statics;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mpi_sws.jmc.test.statics.StaticChecks.INTERFACE_FIELD;
 import static org.mpi_sws.jmc.test.statics.StaticChecks.assertAllInitial;
 import static org.mpi_sws.jmc.test.statics.StaticChecks.assertRefused;
 import static org.mpi_sws.jmc.test.statics.StaticChecks.assertTwoRacyChecksInitial;
+import static org.mpi_sws.jmc.test.statics.StaticChecks.check;
 import static org.mpi_sws.jmc.test.statics.StaticChecks.observe;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -22,8 +28,9 @@ import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
  * object has to be initialised at {@code new}: before the arguments are evaluated, and before the
  * constructor reads a static field.
  *
- * <p>The methods can share a JVM. The tests are skipped if the agent of the JVM does not manage
- * static initialisation.
+ * <p>The methods can share a JVM. Three of them need an initialiser that the JVM has not run yet;
+ * each uses classes of its own for that, and can run only once in a JVM. The tests are skipped if
+ * the agent of the JVM does not manage static initialisation.
  */
 @JmcIgnoreInstrumentation
 @Timeout(value = 60, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
@@ -98,8 +105,9 @@ public class NewWithBranchTest {
      * An interface with a default method and a field whose initialiser throws. The JVM runs that
      * initialiser once, at the first {@code new} of a class that inherits the method; in Java
      * every execution catches the ExceptionInInitializerError. A second execution would get a
-     * NoClassDefFoundError in its place, so the check is refused, as for each class with such an
-     * interface.
+     * NoClassDefFoundError in its place. An instrumented class makes the object: the call before
+     * {@code new} refuses the class, as each one with such an interface, before the JVM runs the
+     * initialiser.
      */
     @Test
     void newOfAClassWhoseInterfaceFailsIsRefused() {
@@ -107,5 +115,59 @@ public class NewWithBranchTest {
                 "random",
                 NewWithBranchPrograms::initialiserOfInterfaceFails,
                 NewWithBranchPrograms.Throwing.class.getName() + INTERFACE_FIELD);
+    }
+
+    /**
+     * Pins a wrong result: the same object, made by an enum. The call follows {@code new}, which
+     * ends with an exception, so nothing is refused. Execution 1 catches the
+     * ExceptionInInitializerError, as Java does in every execution. For execution 2 the class is
+     * unusable in the JVM, and the program ends with a NoClassDefFoundError that it does not have
+     * in Java. The checker passes on such an error of main as it is.
+     */
+    @Test
+    void newInAnEnumOfAClassWhoseInterfaceFailsEndsWithAnError() {
+        List<Boolean> seen = new ArrayList<>();
+        NoClassDefFoundError thrown =
+                assertThrows(
+                        NoClassDefFoundError.class,
+                        () ->
+                                check(
+                                        "random",
+                                        5,
+                                        () ->
+                                                seen.add(
+                                                        NewWithBranchPrograms.MakesInheritsThrowing
+                                                                .initialiserOfInterfaceFails())));
+        assertEquals(List.of(true), seen);
+        String message = thrown.getMessage();
+        assertTrue(
+                message.contains(NewWithBranchPrograms.InheritsThrowing.class.getName()), message);
+    }
+
+    /**
+     * The initialiser of a superclass sets a number to 5, and that of the subclass, which the JVM
+     * runs, reads it. Java runs that of the superclass first, so the subclass reads 5. An
+     * instrumented class makes the object: the call before {@code new} runs the initialiser of the
+     * superclass, and then {@code new} that of the subclass. It keeps the 5 in later executions.
+     */
+    @Test
+    void newInitialisesTheSuperclassFirst() throws JmcCheckerException {
+        NewWithBranchPrograms.Memory.set(0);
+        assertEquals(
+                List.of(5, 5, 5),
+                observe("random", 3, NewWithBranchPrograms::makesReadsMemory));
+    }
+
+    /**
+     * Pins a wrong result: the same program in an enum. The JVM runs the initialiser of the
+     * subclass at {@code new}, where the number is 0; the call that follows runs that of the
+     * superclass. The subclass keeps the 0 in later executions. Java gives 5 in each.
+     */
+    @Test
+    void newInAnEnumInitialisesTheSuperclassLast() throws JmcCheckerException {
+        NewWithBranchPrograms.Memory.set(0);
+        assertEquals(
+                List.of(0, 0, 0),
+                observe("random", 3, NewWithBranchPrograms.MakesReadsMemory::run));
     }
 }
