@@ -6,12 +6,12 @@ import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
 
 /**
- * Selects an {@code estimation} strategy for a test.
+ * Meant to select an {@code estimation} strategy for a test.
  *
- * <p><strong>Note:</strong> this annotation is defined but <em>not currently consumed</em> — the
- * JUnit descriptors ({@code JmcDescriptorUtil}) only react to {@link JmcTrustStrategy} and {@link
- * JmcMeasureGraphCoverage}, so applying it has no effect at present. Applicable to methods and types;
- * retained at runtime.
+ * <p><strong>Note:</strong> at present this annotation selects <em>no</em> strategy: {@code
+ * JmcDescriptorUtil} takes a strategy only from {@link JmcTrustStrategy}. Its one effect is that, in a
+ * class with {@code @JmcCheckConfiguration}, it marks a method as a test, as the other JMC annotations
+ * for tests do. Applicable to methods and types; retained at runtime.
  */
 @Target({ElementType.METHOD, ElementType.TYPE})
 @Retention(RetentionPolicy.RUNTIME)

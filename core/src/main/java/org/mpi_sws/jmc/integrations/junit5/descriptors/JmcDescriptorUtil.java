@@ -1,5 +1,12 @@
 package org.mpi_sws.jmc.integrations.junit5.descriptors;
 
+import org.mpi_sws.jmc.annotations.JmcCheck;
+import org.mpi_sws.jmc.annotations.JmcCheckConfiguration;
+import org.mpi_sws.jmc.annotations.JmcExpectAssertionFailure;
+import org.mpi_sws.jmc.annotations.JmcExpectExecutions;
+import org.mpi_sws.jmc.annotations.JmcReplay;
+import org.mpi_sws.jmc.annotations.JmcTimeout;
+import org.mpi_sws.jmc.annotations.strategies.JmcEstimationStrategy;
 import org.mpi_sws.jmc.annotations.strategies.JmcMeasureGraphCoverage;
 import org.mpi_sws.jmc.annotations.strategies.JmcTrustStrategy;
 import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
@@ -9,16 +16,68 @@ import org.mpi_sws.jmc.strategies.trust.MeasureGraphCoverageStrategy;
 import org.mpi_sws.jmc.strategies.trust.MeasureGraphCoverageStrategyConfig;
 import org.mpi_sws.jmc.strategies.trust.TrustStrategy;
 
+import java.lang.annotation.Annotation;
 import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 import java.time.Duration;
+import java.util.List;
 
 /**
  * Utility class for handling JMC descriptor configurations.
  *
  * <p>This class provides methods to check and update JMC checker configurations based on
- * annotations present on classes or methods.
+ * annotations present on classes or methods, and decides which methods are tests.
  */
 public class JmcDescriptorUtil {
+
+    /**
+     * The other annotations that are meant for a test method. They make a method a test only if its
+     * class has {@link JmcCheckConfiguration}.
+     */
+    private static final List<Class<? extends Annotation>> OTHER_TEST_ANNOTATIONS =
+            List.of(
+                    JmcExpectAssertionFailure.class,
+                    JmcExpectExecutions.class,
+                    JmcReplay.class,
+                    JmcTimeout.class,
+                    JmcTrustStrategy.class,
+                    JmcEstimationStrategy.class,
+                    JmcMeasureGraphCoverage.class);
+
+    /**
+     * Decides whether a method is a JMC test of a class.
+     *
+     * <p>A method with its own {@link JmcCheck} or {@link JmcCheckConfiguration} always is, also if
+     * it cannot run: {@link JmcMethodTestDescriptor#execute()} then reports why. If the class has
+     * {@link JmcCheckConfiguration}, the same holds for a method with any other JMC annotation for
+     * tests, such as {@link JmcExpectExecutions}, and every other method that can be a test is one
+     * too: it is not private and not static, has no parameters and returns {@code void}. Synthetic
+     * methods, which include bridge methods, are never tests; the compiler copies annotations to
+     * bridge methods.
+     *
+     * @param testClass the class that is searched for tests; the method can be an inherited one
+     * @param method    the method
+     * @return {@code true} if the method is a test
+     */
+    public static boolean isTestMethod(Class<?> testClass, Method method) {
+        if (method.isSynthetic()) {
+            return false;
+        }
+        if (method.isAnnotationPresent(JmcCheckConfiguration.class)
+                || method.isAnnotationPresent(JmcCheck.class)) {
+            return true;
+        }
+        if (!testClass.isAnnotationPresent(JmcCheckConfiguration.class)) {
+            return false;
+        }
+        if (OTHER_TEST_ANNOTATIONS.stream().anyMatch(method::isAnnotationPresent)) {
+            return true;
+        }
+        return !Modifier.isPrivate(method.getModifiers())
+                && !Modifier.isStatic(method.getModifiers())
+                && method.getParameterCount() == 0
+                && method.getReturnType() == void.class;
+    }
 
     /**
      * Checks the provided class and method for JMC trust strategy annotations and updates the JMC

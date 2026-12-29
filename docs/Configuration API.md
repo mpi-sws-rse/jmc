@@ -17,8 +17,13 @@ public class JmcExampleTest {
 ./gradlew :core:test --tests org.mpi_sws.jmc.checker.JmcExampleTest.testRandomCorrectCounter
 ```
 
-A test runs under JMC when it is annotated with `@JmcCheck` (on a method or a class). `@JmcCheckConfiguration` (method
-or class; the method's wins) sets the exploration:
+A method with `@JmcCheck` or `@JmcCheckConfiguration` is a JMC test. `@JmcCheckConfiguration` on a class makes a test of
+every method, also an inherited one, that is not private, not static, has no parameters and returns `void`, public
+helper methods included, and of every method with another JMC annotation for tests, such as `@JmcTimeout`. `@JmcCheck`
+alone on a class makes no test of its methods. An annotated method that is static or has parameters is reported as a
+failed test, and so is a class with one of the two annotations but without a test.
+
+`@JmcCheckConfiguration` (method or class; the method's wins) sets the exploration:
 
 | Parameter | Default | Meaning |
 |---|---|---|

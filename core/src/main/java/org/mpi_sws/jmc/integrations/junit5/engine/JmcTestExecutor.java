@@ -49,9 +49,9 @@ public class JmcTestExecutor {
      *
      * <p>Builds a {@link JmcModelChecker} from {@code config} and runs {@code checker.check(target)}
      * on the target built by {@link #perIterationTarget}: every iteration obtains the receiver from
-     * {@code instanceSource} and calls {@code testMethod} on it. For an instance test method the
-     * JUnit descriptor passes a source that creates a fresh instance on every call, so no iteration
-     * gets the object that an earlier one has written to. Invoked by {@link
+     * {@code instanceSource} and calls {@code testMethod} on it. The JUnit descriptor
+     * passes a source that creates a fresh instance on every call, so no iteration gets the object
+     * that an earlier one has written to. Invoked by {@link
      * org.mpi_sws.jmc.integrations.junit5.descriptors.JmcMethodTestDescriptor#execute()} for
      * non-replay tests.
      *
@@ -158,9 +158,8 @@ public class JmcTestExecutor {
     }
 
     /**
-     * Supplies the receiver of the test method for one iteration. The JUnit descriptor passes either
-     * a constructor reference (a fresh instance per iteration, for instance test methods) or a
-     * fixed instance (static test methods, which have no receiver state).
+     * Supplies the receiver of the test method for one iteration. The JUnit descriptor passes a
+     * constructor reference, which gives a fresh instance per iteration.
      */
     @FunctionalInterface
     public interface InstanceSource {
