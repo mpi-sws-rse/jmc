@@ -331,7 +331,8 @@ know that two such calls of different threads depend on each other:
 
 - `trust`, the estimators built on it and `jmt` can miss executions. If two threads call `add` on one `Vector`, `trust` and
   `jmt` explore one order of the two calls and say "completed". `trust` explores both orders if the threads hold a common
-  lock or `synchronized` around the calls.
+  lock or `synchronized` around the calls. `must` and `mp-state` see no such call either; see "Memory" in
+  [must-api.md](must-api.md).
 - `random`, `pct` and `fair-pct` see the orders that come from their switches between threads at other events. Inside such a
   call they switch only if it runs code of the program, such as an `equals`. If the object has a monitor of its own, as a
   `Vector` or a `Hashtable` has, the check can hang then.
