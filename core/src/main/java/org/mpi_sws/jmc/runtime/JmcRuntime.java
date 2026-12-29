@@ -85,6 +85,11 @@ public class JmcRuntime {
         INCOMPLETE.add(reason);
     }
 
+    /** Notes that main has ended the check itself: the check ends as incomplete, and says so. */
+    public static void noteEndedByTheProgram() {
+        noteIncomplete("the program ended the check with HaltCheckerException");
+    }
+
     /**
      * Why the check has not explored every execution, although its strategy would do so.
      *

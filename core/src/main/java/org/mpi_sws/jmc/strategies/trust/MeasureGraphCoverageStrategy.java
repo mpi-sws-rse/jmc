@@ -328,6 +328,11 @@ public class MeasureGraphCoverageStrategy implements SchedulingStrategy {
     }
 
     @Override
+    public String endedByTheProgram() {
+        return schedulingStrategy.endedByTheProgram();
+    }
+
+    @Override
     public boolean needsAnEventInEachStep() {
         return schedulingStrategy.needsAnEventInEachStep();
     }

@@ -226,7 +226,8 @@ public class JmcModelChecker {
      * JmcRuntime#recordTrace()} and ends the run as a bug. Iteration count and timeout are checked each
      * pass, raising {@link HaltCheckerException#ok()} / {@link HaltCheckerException#timeout()} to stop;
      * a failure that the strategy holds for the last iteration takes their place (see {@link
-     * ExecutionReportingStrategy#reportLastIteration}).
+     * ExecutionReportingStrategy#reportLastIteration}). If the program throws one of the two itself, the
+     * check ends there, and it is incomplete.
      * On normal completion or timeout the report is finalized; other failures are rethrown as {@link
      * JmcCheckerException}. Once set up, the runtime is always torn down. (This method does not itself
      * perform bytecode instrumentation — that is done by the agent at class load.)
@@ -266,6 +267,9 @@ public class JmcModelChecker {
                 // it is then the one reported. A failed assertion of main that a strategy took
                 // over is not: the strategy may drop it.
                 boolean mainFailed = false;
+                // Whether main has ended the check itself. No strategy ends it that way while
+                // the program runs.
+                boolean endedByTheProgram = false;
                 try {
                     LOGGER.debug("Running iteration {}", iteration);
                     JmcRuntime.initIteration(iteration, report);
@@ -318,14 +322,18 @@ public class JmcModelChecker {
                         continue;
                     }
                     successfulIteration = false;
+                    if (started && isDoneOrTimeout(e) && JmcRuntime.boundMessage() == null) {
+                        endedByTheProgram = true;
+                        // Also in place of "out of time": the time of the check has not run out.
+                        throw HaltCheckerException.ok();
+                    }
                     // A halt by which the checking ends without a failure of main (done, out
                     // of time, or the execution ended for its number of events) is no failure
                     // of main: a failure of another task is then reported.
                     mainFailed =
-                            !(e.getClass() == HaltCheckerException.class
-                                    && (((HaltCheckerException) e).isOkay()
-                                            || ((HaltCheckerException) e).isTimeout()
-                                            || JmcRuntime.boundMessage() != null));
+                            !(isDoneOrTimeout(e)
+                                    || (e.getClass() == HaltCheckerException.class
+                                            && JmcRuntime.boundMessage() != null));
                     // Catchall for any other throwable. Throwable rather than Exception, because
                     // an AssertionError raised by the program under test is an Error; if it were
                     // not caught here, the finally block below would throw
@@ -355,6 +363,11 @@ public class JmcModelChecker {
                                     : failureOfATask(iteration, report, mainFailed);
                     if (taskFailure != null || JmcRefusal.refused() != null) {
                         successfulIteration = false;
+                    }
+                    String held = null;
+                    if (endedByTheProgram && taskFailure == null && JmcRefusal.refused() == null) {
+                        JmcRuntime.noteEndedByTheProgram();
+                        held = JmcRuntime.strategy().endedByTheProgram();
                     }
                     try {
                         try {
@@ -403,6 +416,13 @@ public class JmcModelChecker {
                     JmcRefusal.throwIfRefused();
                     if (taskFailure != null) {
                         throw taskFailure;
+                    }
+                    if (endedByTheProgram) {
+                        // As at the end of the budget: a failure that the strategy holds is reported.
+                        if (held != null) {
+                            throw HaltCheckerException.error(held);
+                        }
+                        reportLastIteration();
                     }
                     if (numIterations != 0 && iteration >= numIterations && successfulIteration) {
                         // A failure the strategy holds for this iteration ends the checking
@@ -697,6 +717,13 @@ public class JmcModelChecker {
                 throw HaltTaskException.blocked(1L);
             }
         }
+    }
+
+    /** Whether this is a halt of the checker that says that the checking is done or out of time. */
+    private static boolean isDoneOrTimeout(Throwable thrown) {
+        return thrown.getClass() == HaltCheckerException.class
+                && (((HaltCheckerException) thrown).isOkay()
+                        || ((HaltCheckerException) thrown).isTimeout());
     }
 
     /** Whether JMC itself has thrown this to end the execution or one of its threads. */

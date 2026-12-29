@@ -53,6 +53,18 @@ public interface SchedulingStrategy {
     default void writtenAfterTheEnd(JmcRuntimeEvent event) {}
 
     /**
+     * Tells that main has ended the check itself, by a {@link HaltCheckerException} that says "done" or
+     * "out of time". The execution under way is not complete, and none follows it. Called once, before
+     * {@link #resetIteration}. A strategy that says whether it has explored every execution must say no.
+     *
+     * @return a failure of the program that the strategy has found in this execution and not reported yet,
+     *     or {@code null}
+     */
+    default String endedByTheProgram() {
+        return null;
+    }
+
+    /**
      * Returns the next scheduling choice to apply.
      *
      * <p>May return {@code null} if no task is runnable yet; the scheduling step retries in that
