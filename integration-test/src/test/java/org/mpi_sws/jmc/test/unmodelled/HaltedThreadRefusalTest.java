@@ -67,13 +67,17 @@ public class HaltedThreadRefusalTest {
         }
     }
 
-    /** As {@link #goesOnAfterAnUnlockWithoutTheLock}, for main: its own assumption, or one of a removed task. */
+    /**
+     * As {@link #goesOnAfterAnUnlockWithoutTheLock}, for main: its own assumption, or one of a removed task. Few
+     * schedules of random and pct let the thread read between the write of main and the end of main.
+     */
     @ParameterizedTest
     @CsvSource({"random, false", "random, true", "pct, false", "pct, true", "trust, false", "trust, true"})
     void mainGoesOnAfterAnUnlockWithoutTheLock(String strategy, boolean inARemovedTask) {
         JmcCheckerException e =
                 failure(
                         strategy,
+                        1000,
                         () -> {
                             AtomicInteger x = new AtomicInteger();
                             new Thread(
@@ -273,14 +277,22 @@ public class HaltedThreadRefusalTest {
     }
 
     private static JmcCheckerException failure(String strategy, Runnable program) {
-        return assertThrows(JmcCheckerException.class, () -> check(strategy, program));
+        return failure(strategy, 20, program);
+    }
+
+    private static JmcCheckerException failure(String strategy, int iterations, Runnable program) {
+        return assertThrows(JmcCheckerException.class, () -> check(strategy, iterations, program));
     }
 
     private static void check(String strategy, Runnable program) throws JmcCheckerException {
+        check(strategy, 20, program);
+    }
+
+    private static void check(String strategy, int iterations, Runnable program) throws JmcCheckerException {
         new JmcModelChecker(
                         new JmcCheckerConfiguration.Builder()
                                 .strategyType(strategy)
-                                .numIterations(20)
+                                .numIterations(iterations)
                                 .seed(1L)
                                 .reportPath("build/test-results/halted-refusal")
                                 .build())

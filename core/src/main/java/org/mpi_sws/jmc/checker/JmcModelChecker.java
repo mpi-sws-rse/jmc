@@ -782,8 +782,8 @@ public class JmcModelChecker {
 
     /**
      * Runs the target. If JMC had stopped main, by an assumption that does not hold for example, what a
-     * {@code finally} block throws after that is not a behaviour of the program, and the reason noted for
-     * the stop is thrown in its place ({@link JmcRuntime#noteCutShort}). Nor is a failure from before the
+     * {@code finally} block throws after that is not a behaviour of the program, and what has stopped main
+     * is thrown in its place ({@link JmcRuntime#rethrowIfHalted}). Nor is a failure from before the
      * stop that has not left main a behaviour: if main waits for ever in {@code close()} or a {@code
      * finally} block, the failure never gets out.
      */
