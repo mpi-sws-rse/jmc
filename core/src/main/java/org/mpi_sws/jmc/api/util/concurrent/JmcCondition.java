@@ -113,6 +113,10 @@ final class JmcCondition implements Condition {
         if (holds == 0) {
             throw new IllegalMonitorStateException();
         }
+        if (JmcObject.notifiesNobody()) {
+            // It would take a signal from another thread. It is halted again, with the lock held.
+            JmcRuntime.rethrowIfCutShort();
+        }
         JmcReentrantLock mine = new JmcReentrantLock(new Object());
         mine.lock();
         // The program works with this class also for main and the threads of a pool.

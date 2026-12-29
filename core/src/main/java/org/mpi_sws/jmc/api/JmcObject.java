@@ -67,7 +67,7 @@ public class JmcObject {
         if (notifiesNobody()) {
             // It is no waiter either: it would take a notification from another one. It is halted again,
             // with the monitor held, so that its cleanup goes on.
-            JmcRuntime.stopWith(null);
+            JmcRuntime.rethrowIfCutShort();
         }
         Object o = lock.getInstance();
         JmcRuntimeEvent event =

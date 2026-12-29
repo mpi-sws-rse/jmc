@@ -451,6 +451,22 @@ public class WaitNotifyTest {
         assertEquals(500, results.size());
     }
 
+    /** The same with a condition: the halted thread takes no signal and gives the lock up at its end. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct"})
+    void awaitOfAHaltedThread(String strategy) throws Exception {
+        List<String> results =
+                results(
+                        configuration(SchedulingPolicy.FIFO)
+                                .strategyType(strategy)
+                                .numIterations(500)
+                                .build(),
+                        WaitNotifyProgram::awaitsAfterAnAssumption,
+                        new int[1]);
+        assertEquals(Set.of("0", "1"), Set.copyOf(results));
+        assertEquals(500, results.size());
+    }
+
     /** The halted thread goes on with its cleanup after the notification: main can see its write. */
     @ParameterizedTest
     @ValueSource(strings = {"trust", "random"})
