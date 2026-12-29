@@ -219,16 +219,19 @@ final class JmcCondition implements Condition {
 
     @Override
     public boolean await(long time, TimeUnit unit) {
+        JmcRuntime.refuseOutside(NAME + "await(long, TimeUnit)");
         throw refused("await(long, TimeUnit)");
     }
 
     @Override
     public long awaitNanos(long nanosTimeout) {
+        JmcRuntime.refuseOutside(NAME + "awaitNanos(long)");
         throw refused("awaitNanos(long)");
     }
 
     @Override
     public boolean awaitUntil(Date deadline) {
+        JmcRuntime.refuseOutside(NAME + "awaitUntil(Date)");
         throw refused("awaitUntil(Date)");
     }
 

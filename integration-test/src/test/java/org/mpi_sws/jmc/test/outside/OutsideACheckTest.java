@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.ExecutorService;
 import java.util.function.Consumer;
 import org.junit.jupiter.api.MethodOrderer;
@@ -160,6 +161,26 @@ class OutsideACheckTest {
         }
     }
 
+    /** The strategy of the check before does not refuse a map that is made after it; its use does. */
+    @ParameterizedTest
+    @Order(6)
+    @ValueSource(booleans = {false, true})
+    void aMapFromOutside(boolean sorted) throws Exception {
+        unlessStaticsAreManaged();
+        ConcurrentMap<Integer, Integer> before = OutsidePrograms.newMap(sorted);
+        for (int i = 0; i < 2; i++) {
+            String message =
+                    assertThrows(
+                                    JmcCheckerException.class,
+                                    () -> check("jmt", () -> OutsidePrograms.read(before)))
+                            .getMessage();
+            assertTrue(message.contains("use under jmt"), message);
+            ConcurrentMap<Integer, Integer> after = OutsidePrograms.newMap(sorted);
+            assertEquals(2, OutsidePrograms.read(after));
+            check("trust", () -> assertEquals(2, OutsidePrograms.read(after)));
+        }
+    }
+
     private static void oneThread() throws InterruptedException {
         assertEquals("7 2 true true false true false", OutsidePrograms.oneThread());
         assertEquals(1, OutsidePrograms.unmodelled());
@@ -167,6 +188,13 @@ class OutsideACheckTest {
         assertTrue(OutsidePrograms.poolWithoutATask());
         assertFalse(OutsidePrograms.poolThatIsNotShutDown(false));
         assertFalse(OutsidePrograms.poolThatIsNotShutDown(true));
+        assertEquals("1 2 0 1 0", OutsidePrograms.readWriteLock());
+        assertTrue(OutsidePrograms.threadLocalRandom());
+        assertEquals(2, OutsidePrograms.read(OutsidePrograms.newMap(false)));
+        assertEquals(2, OutsidePrograms.read(OutsidePrograms.newMap(true)));
+        assertThrows(
+                IllegalMonitorStateException.class, OutsidePrograms::unlockWriteWithoutLock);
+        assertThrows(IllegalMonitorStateException.class, OutsidePrograms::unlockReadOfAWriter);
         assertThrows(IllegalMonitorStateException.class, OutsidePrograms::unlockWithoutLock);
         assertThrows(IllegalMonitorStateException.class, OutsidePrograms::notifyWithoutMonitor);
     }
@@ -175,6 +203,9 @@ class OutsideACheckTest {
         refused("a new thread or a task of a thread pool", OutsidePrograms::newThread);
         refused("a new thread or a task of a thread pool", OutsidePrograms::pool);
         refused("java.lang.Object.wait()", OutsidePrograms::waits);
+        refused(
+                "java.util.concurrent.locks.Condition.await(long, TimeUnit)",
+                OutsidePrograms::waitsWithATimeLimit);
     }
 
     private static void refused(String operation, Executable program) {
@@ -188,6 +219,7 @@ class OutsideACheckTest {
                 List.of(
                         counter -> counter.lock(20_000),
                         counter -> counter.block(20_000),
+                        counter -> counter.write(20_000),
                         counter -> counter.add(20_000));
         for (Consumer<OutsidePrograms.Counter> program : programs) {
             OutsidePrograms.Counter counter = new OutsidePrograms.Counter();

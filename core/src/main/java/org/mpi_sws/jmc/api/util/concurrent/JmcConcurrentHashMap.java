@@ -194,9 +194,7 @@ public class JmcConcurrentHashMap<K, V> extends AbstractMap<K, V>
     }
 
     private JmcConcurrentHashMap(Map<? extends K, ? extends V> m, boolean valid) {
-        if (JmcRuntime.strategy() instanceof JmtStrategy) {
-            throw unsupported("use under jmt");
-        }
+        refuseUnderJmt();
         Place place = null;
         List<Node<K, V>> content = new ArrayList<>();
         for (Map.Entry<? extends K, ? extends V> e : m.entrySet()) {
@@ -215,9 +213,20 @@ public class JmcConcurrentHashMap<K, V> extends AbstractMap<K, V>
         return true;
     }
 
+    /**
+     * Not only when the map is made: that can be before the check. Outside a check, the strategy is
+     * still that of the check before.
+     */
+    private static void refuseUnderJmt() {
+        if (JmcRuntime.strategy() instanceof JmtStrategy && !JmcRuntime.isOutside()) {
+            throw unsupported("use under jmt");
+        }
+    }
+
     /** Reads the content: one read event. */
     @SuppressWarnings("unchecked")
     private List<Node<K, V>> load() {
+        refuseUnderJmt();
         JmcRuntimeUtils.readEventWithoutYield(cell, OWNER, FIELD, DESCRIPTOR);
         List<?> actual = cell.content;
         return (List<Node<K, V>>) JmcRuntimeUtils.yieldRead(actual);
@@ -225,6 +234,7 @@ public class JmcConcurrentHashMap<K, V> extends AbstractMap<K, V>
 
     /** Replaces the content: one write event. */
     private void store(List<Node<K, V>> content) {
+        refuseUnderJmt();
         JmcRuntimeUtils.writeEventWithoutYield(cell, content, OWNER, FIELD, DESCRIPTOR);
         cell.content = content;
         JmcRuntime.yield();

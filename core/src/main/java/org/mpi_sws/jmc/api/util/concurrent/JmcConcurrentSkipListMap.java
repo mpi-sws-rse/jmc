@@ -150,9 +150,7 @@ public class JmcConcurrentSkipListMap<K, V> extends ConcurrentSkipListMap<K, V> 
 
     private JmcConcurrentSkipListMap(TreeMap<K, V> content, boolean owned) {
         super(content.comparator());
-        if (JmcRuntime.strategy() instanceof JmtStrategy) {
-            throw unsupported("use under jmt");
-        }
+        refuseUnderJmt();
         if (content.comparator() != null) {
             CheckLimits.note(ORDER_LIMIT);
         }
@@ -169,9 +167,20 @@ public class JmcConcurrentSkipListMap<K, V> extends ConcurrentSkipListMap<K, V> 
         return empty;
     }
 
+    /**
+     * Not only when the map is made: that can be before the check. Outside a check, the strategy is
+     * still that of the check before.
+     */
+    private static void refuseUnderJmt() {
+        if (JmcRuntime.strategy() instanceof JmtStrategy && !JmcRuntime.isOutside()) {
+            throw unsupported("use under jmt");
+        }
+    }
+
     /** Reads the content: one read event. */
     @SuppressWarnings("unchecked")
     private TreeMap<K, V> load() {
+        refuseUnderJmt();
         JmcRuntimeUtils.readEventWithoutYield(cell, OWNER, FIELD, DESCRIPTOR);
         TreeMap<?, ?> actual = cell.content;
         return (TreeMap<K, V>) JmcRuntimeUtils.yieldRead(actual);
@@ -179,6 +188,7 @@ public class JmcConcurrentSkipListMap<K, V> extends ConcurrentSkipListMap<K, V> 
 
     /** Replaces the content: one write event. */
     private void store(TreeMap<K, V> content) {
+        refuseUnderJmt();
         JmcRuntimeUtils.writeEventWithoutYield(cell, content, OWNER, FIELD, DESCRIPTOR);
         cell.content = content;
         JmcRuntime.yield();

@@ -60,6 +60,10 @@ public class JmcReentrantReadWriteLock extends ReentrantReadWriteLock {
             "A subclass of ReentrantReadWriteLock that asks for its queue (hasQueuedThreads,"
                     + " getQueueLength) always sees an empty queue.";
 
+    private static final String UPGRADE =
+            "WriteLock.lock by a thread that holds only the read lock; this is a deadlock of the"
+                    + " program, the thread waits for itself";
+
     /** The two locks of one thread. */
     private static final class Slot {
         /** Locked by the thread while it comes in, and by a writer from its request to its end. */
@@ -79,6 +83,9 @@ public class JmcReentrantReadWriteLock extends ReentrantReadWriteLock {
 
         private int reads;
         private int writes;
+
+        /** Taken outside a check or in refused code; then it stands for the gate only. */
+        private boolean plain;
 
         /**
          * A lock operation was cut off because the execution ended; the thread's unlocks do
@@ -182,6 +189,57 @@ public class JmcReentrantReadWriteLock extends ReentrantReadWriteLock {
         return hold == null ? 0 : count.applyAsInt(hold);
     }
 
+    /**
+     * Locks for code outside a check and for refused code. No strategy sees the lock there, and
+     * their tasks have no names. The gate is a real lock there; it also keeps two readers apart.
+     *
+     * @return {@code false} if the calling thread runs in an execution
+     */
+    private boolean lockPlain(boolean write) {
+        Hold hold = current();
+        if (hold == null ? !JmcRuntime.isOutside() : !hold.plain) {
+            return false;
+        }
+        if (write && hold != null && hold.writes == 0) {
+            throw unsupported(UPGRADE);
+        }
+        gate.lock();
+        if (hold == null) {
+            hold = new Hold();
+            hold.plain = true;
+            holds.put(Thread.currentThread(), hold);
+        }
+        if (write) {
+            hold.writes++;
+        } else {
+            hold.reads++;
+        }
+        return true;
+    }
+
+    /** Unlocks what {@link #lockPlain} has locked. */
+    private boolean unlockPlain(boolean write) {
+        Hold hold = current();
+        if (hold == null ? !JmcRuntime.isOutside() : !hold.plain) {
+            return false;
+        }
+        if (hold == null) {
+            gate.unlock(); // throws, unless refused code has locked in an earlier execution
+            return true;
+        }
+        if ((write ? hold.writes : hold.reads) == 0) {
+            throw new IllegalMonitorStateException();
+        }
+        if (write) {
+            hold.writes--;
+        } else {
+            hold.reads--;
+        }
+        forget(hold);
+        gate.unlock();
+        return true;
+    }
+
     /** Gives the calling thread a slot. The caller holds the gate. */
     private void addSlot(Hold hold) {
         hold.slot = new Slot();
@@ -194,6 +252,9 @@ public class JmcReentrantReadWriteLock extends ReentrantReadWriteLock {
     // program cannot reach.
 
     private void lockRead() {
+        if (lockPlain(false)) {
+            return;
+        }
         Hold hold = hold();
         if (hold.reads == 0) {
             hold.cutOff = true;
@@ -227,6 +288,9 @@ public class JmcReentrantReadWriteLock extends ReentrantReadWriteLock {
     }
 
     private void unlockRead() {
+        if (unlockPlain(false)) {
+            return;
+        }
         Hold hold = hold();
         if (hold.cutOff) {
             return;
@@ -243,13 +307,14 @@ public class JmcReentrantReadWriteLock extends ReentrantReadWriteLock {
     }
 
     private void lockWrite() {
+        if (lockPlain(true)) {
+            return;
+        }
         Hold hold = hold();
         if (hold.writes == 0) {
             hold.cutOff = true;
             if (hold.reads > 0) {
-                throw unsupported(
-                        "WriteLock.lock by a thread that holds only the read lock; this is a"
-                                + " deadlock of the program, the thread waits for itself");
+                throw unsupported(UPGRADE);
             }
             gate.lock();
             for (Slot slot : slots) {
@@ -264,6 +329,9 @@ public class JmcReentrantReadWriteLock extends ReentrantReadWriteLock {
     }
 
     private void unlockWrite() {
+        if (unlockPlain(true)) {
+            return;
+        }
         Hold hold = hold();
         if (hold.cutOff) {
             return;
