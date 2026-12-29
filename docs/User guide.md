@@ -128,8 +128,8 @@ If main throws `HaltCheckerException.ok()` or `HaltCheckerException.timeout()`, 
 judged, and other executions are missing. A failure found before is still reported. In another thread these exceptions end
 that thread only. Two limits:
 
-- With the strategy `jmt`, a failure in the execution under way is reported only if it is certain that Java has such an
-  execution. Otherwise it is dropped with a warning in the log.
+- With the strategy `jmt`, a failure, in this execution or an earlier one, is reported only if it is already certain that
+  Java has such an execution. Otherwise it is dropped with a warning in the log.
 - A strategy can stop an execution early. If main throws one of the two exceptions from a `finally` block then, the whole
   check ends as incomplete too, although the strategy would have gone on with other executions.
 
