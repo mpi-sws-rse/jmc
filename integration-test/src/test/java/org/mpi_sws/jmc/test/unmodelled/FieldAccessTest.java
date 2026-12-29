@@ -123,6 +123,8 @@ public class FieldAccessTest {
             assertEquals(
                     direct, check("trust", () -> FieldAccessPrograms.adds(how)).getTotalIterations(), how);
         }
+        // under trust the initialiser must have run before the check
+        check("random", () -> FieldAccessPrograms.addsToStatic(false));
         assertEquals(
                 check("trust", () -> FieldAccessPrograms.addsToStatic(false)).getTotalIterations(),
                 check("trust", () -> FieldAccessPrograms.addsToStatic(true)).getTotalIterations());
