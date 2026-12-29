@@ -94,6 +94,9 @@ public class InstrumentationAgent {
                     args.isManagedStatics() ? "on" : "off");
             PremainInstrumentor instrumentor = new PremainInstrumentor(args, inst);
             inst.addTransformer(instrumentor, true);
+            if (args.isManagedStatics()) {
+                instrumentor.checkLoadedBefore(inst.getAllLoadedClasses());
+            }
         } catch (Exception e) {
             LOGGER.error("Failed to initialize JMC agent", e);
             System.err.println("Failed to initialize JMC agent: " + e.getMessage());
