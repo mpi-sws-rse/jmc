@@ -37,7 +37,7 @@ public class JmcScheduledExecutorService  extends ScheduledThreadPoolExecutor {
     //Worker thread management - same pattern as JmcExecutorService
     /** Number of tasks currently running; updated by the worker threads. */
     private AtomicInteger counter;
-    /** Number of worker threads in the pool. */
+    /** Number of worker threads in the pool. As in Java, a pool of size 0 has one for its tasks. */
     private final int capacity;
     /** Queue of submitted tasks the workers pull from (holds {@code JmcFuture}/{@code JmcScheduledFuture} and markers). */
     private BlockingQueue<Runnable> queue;
@@ -68,7 +68,7 @@ public class JmcScheduledExecutorService  extends ScheduledThreadPoolExecutor {
     public JmcScheduledExecutorService(int corePoolSize) {
         super(corePoolSize);
         counter = new AtomicInteger(0);
-        capacity = corePoolSize;
+        capacity = Math.max(1, corePoolSize);
         startWorkers();
     }
 
@@ -81,7 +81,7 @@ public class JmcScheduledExecutorService  extends ScheduledThreadPoolExecutor {
     public JmcScheduledExecutorService(int corePoolSize, ThreadFactory threadFactory) {
         super(corePoolSize, threadFactory);
         counter = new AtomicInteger(0);
-        capacity = corePoolSize;
+        capacity = Math.max(1, corePoolSize);
         startWorkers();
 
     }
