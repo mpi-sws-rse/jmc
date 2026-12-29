@@ -1,10 +1,15 @@
 package org.mpi_sws.jmc.api.util.concurrent;
 
+import org.mpi_sws.jmc.runtime.CheckLimits;
 import org.mpi_sws.jmc.runtime.Generation;
+import org.mpi_sws.jmc.runtime.HaltCheckerException;
+import org.mpi_sws.jmc.runtime.HaltExecutionException;
+import org.mpi_sws.jmc.runtime.HaltTaskException;
 import org.mpi_sws.jmc.runtime.JmcArrays;
 import org.mpi_sws.jmc.runtime.JmcRefusal;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeUtils;
+import org.mpi_sws.jmc.runtime.ThreadExit;
 import org.mpi_sws.jmc.strategies.jmt.JmtStrategy;
 
 import java.util.Arrays;
@@ -35,11 +40,16 @@ import java.util.stream.StreamSupport;
  * strategy orders all such calls, also two that only read. The JDK accesses three fields without the
  * monitor as well: {@code hasNext} and {@code hasMoreElements} read the number of elements, {@code
  * addAll} counts its modification, and a spliterator reads the elements and the number of
- * modifications. For these calls every write of the three fields is an event, in the order of the
- * JDK, and so is every read of the number of modifications. The other reads within the monitor are no
- * events: all writes of the number and of the elements hold the monitor.
+ * modifications. For these calls every write of the number of elements, of the number of
+ * modifications and of an element is an event, in the order of the JDK, and so is every read of the
+ * number of modifications. The other reads within the monitor are no events: all writes of the number
+ * and of the elements hold the monitor.
  *
- * <p>The events name this object and not the vector, whose hash code depends on its content.
+ * <p>Threads can share an iterator, an enumeration or a spliterator, and the JDK reads and writes its
+ * position partly without the monitor. So every access to the fields of such an object is an event.
+ *
+ * <p>The events name this object, or the array of an element, and not the vector, whose hash code
+ * depends on its content.
  *
  * <p>Outside a check there are no events, and the calls hold the monitor of the JVM.
  *
@@ -49,10 +59,15 @@ final class JmcVectorContent<E> {
 
     private static final String OWNER =
             "org/mpi_sws/jmc/api/util/concurrent/JmcVectorContent";
-    private static final String ELEMENTS = "elementData";
     private static final String COUNT = "elementCount";
     private static final String MODIFICATIONS = "modCount";
     private static final String PARALLEL = "stream().parallel(), or trySplit of a spliterator";
+
+    /** What a check does not cover in which the function that sorts a vector fails. */
+    static final String SORT_LIMIT =
+            "Vector.sort: the comparator, or compareTo of an element, has thrown an exception. The JDK"
+                    + " can leave the elements partly sorted; here they stay in their order, and what"
+                    + " the program does with a partly sorted vector is not covered.";
 
     /** The vector, whose monitor the calls hold and whose methods a subclass can override. */
     private final Vector<E> vector;
@@ -96,7 +111,6 @@ final class JmcVectorContent<E> {
         this.capacityIncrement = capacityIncrement;
         this.elementData = array;
         // The first events of the fields, so that no read comes before a write.
-        put(array, count);
         writeCount(count);
         writeModifications(0);
     }
@@ -124,6 +138,10 @@ final class JmcVectorContent<E> {
     private static boolean isChecked() {
         Generation.exitIfLeftover();
         return JmcRefusal.inACheck();
+    }
+
+    private static boolean isJmt() {
+        return JmcRuntime.strategy() instanceof JmtStrategy;
     }
 
     /** Runs a call with the monitor of the vector, which the calling thread may hold already. */
@@ -207,50 +225,94 @@ final class JmcVectorContent<E> {
         }
     }
 
+    /** The name of the location of an element; the object of the location is the array. */
+    private static String location(int index) {
+        return "elementData[" + index + "]";
+    }
+
     /** Reads an element without the monitor. */
     private E readElement(Object[] array, int index) {
         if (!isChecked()) {
             return element(array, index);
         }
-        readEvent(ELEMENTS, "[Ljava/lang/Object;");
+        JmcRuntimeUtils.readEventWithoutYield(
+                array, OWNER, location(index), "Ljava/lang/Object;");
         E element = element(array, index);
         JmcRuntime.yield();
         return element;
     }
 
     /**
-     * Changes elements in place, since a spliterator can still use the array: one write event.
-     *
-     * @param array the array
-     * @param content what it holds afterwards; it can be the array itself
+     * Writes an element in place, since a spliterator can still use the array. Under the strategy
+     * {@code jmt}, where no spliterator reads the elements, this is no event.
      */
-    private void store(Object[] array, Object[] content) {
-        if (!isChecked()) {
-            System.arraycopy(content, 0, array, 0, content.length);
+    private void store(Object[] array, int index, Object element) {
+        if (index < 0 || index >= array.length) {
+            throw new ArrayIndexOutOfBoundsException(
+                    "Index " + index + " out of bounds for length " + array.length);
+        }
+        if (!isChecked() || isJmt()) {
+            array[index] = element;
             return;
         }
-        writeEvent(array, ELEMENTS, "[Ljava/lang/Object;");
-        System.arraycopy(content, 0, array, 0, content.length);
+        JmcRuntimeUtils.writeEventWithoutYield(
+                array, element, OWNER, location(index), "Ljava/lang/Object;");
+        array[index] = element;
         JmcRuntime.yield();
     }
 
-    /** The first event of the elements. */
-    private void put(Object[] array, int count) {
-        store(array, Arrays.copyOf(array, count));
-    }
-
-    private void set(Object[] array, int index, Object element) {
-        Object[] after = array.clone();
-        after[index] = element;
-        store(array, after);
+    /** Moves elements within the array, one after the other, so that none is lost. */
+    private void move(int from, int to, int length) {
+        Object[] array = elementData;
+        // fails as in the JDK if the indices are wrong, before anything is written
+        System.arraycopy(array, from, array.clone(), to, length);
+        for (int k = 0; k < length; k++) {
+            int i = from < to ? length - 1 - k : k;
+            store(array, to + i, array[from + i]);
+        }
     }
 
     /** Clears the elements from {@code from} to before {@code to}. */
     private void setNull(Object[] array, int from, int to) {
-        if (from < to) {
-            Object[] after = array.clone();
-            Arrays.fill(after, from, to, null);
-            store(array, after);
+        for (int i = from; i < to; i++) {
+            store(array, i, null);
+        }
+    }
+
+    /**
+     * A field of an iterator, an enumeration or a spliterator. Every access is an event.
+     *
+     * @param <T> the type of the value
+     */
+    private static final class Field<T> {
+        private static final String OWNER = JmcVectorContent.OWNER + "$Field";
+        private static final String NAME = "value";
+        private static final String DESCRIPTOR = "Ljava/lang/Object;";
+
+        private T value;
+
+        Field(T first) {
+            set(first);
+        }
+
+        @SuppressWarnings("unchecked")
+        T get() {
+            if (!isChecked()) {
+                return value;
+            }
+            JmcRuntimeUtils.readEventWithoutYield(this, OWNER, NAME, DESCRIPTOR);
+            Object actual = value;
+            return (T) JmcRuntimeUtils.yieldRead(actual);
+        }
+
+        void set(T next) {
+            if (!isChecked()) {
+                value = next;
+                return;
+            }
+            JmcRuntimeUtils.writeEventWithoutYield(this, next, OWNER, NAME, DESCRIPTOR);
+            value = next;
+            JmcRuntime.yield();
         }
     }
 
@@ -288,23 +350,30 @@ final class JmcVectorContent<E> {
     }
 
     void copyInto(Object[] target) {
-        runLocked(
-                () -> {
-                    if (target.length < elementCount) {
-                        throw new ArrayIndexOutOfBoundsException(
-                                "last destination index "
-                                        + elementCount
-                                        + " out of bounds for length "
-                                        + target.length);
-                    }
-                    copyTo(target);
-                });
+        runLocked(() -> copyTo(target));
     }
 
-    /** Writes the elements to an array of the program, which are events if its elements are. */
+    /**
+     * Writes the elements to an array of the program, which are events if its elements are. As in the
+     * JDK, those before an element that the array cannot hold are written.
+     */
     private void copyTo(Object[] target) {
+        ArrayStoreException failure = null;
+        try {
+            // fails as in the JDK, but writes to a copy
+            System.arraycopy(
+                    elementData, 0, target == null ? null : target.clone(), 0, elementCount);
+        } catch (ArrayStoreException e) {
+            failure = e;
+        }
         for (int i = 0; i < elementCount; i++) {
-            JmcArrays.storeRef(target, i, elementData[i]);
+            Object element = elementData[i];
+            if (failure != null
+                    && element != null
+                    && !target.getClass().getComponentType().isInstance(element)) {
+                throw failure;
+            }
+            JmcArrays.storeRef(target, i, element);
         }
     }
 
@@ -356,9 +425,6 @@ final class JmcVectorContent<E> {
         runLocked(
                 () -> {
                     modified();
-                    if (newSize < 0) {
-                        throw new ArrayIndexOutOfBoundsException(newSize);
-                    }
                     if (newSize > elementData.length) {
                         grow(newSize);
                     }
@@ -370,21 +436,24 @@ final class JmcVectorContent<E> {
     /** Not synchronized, as in the JDK. */
     Enumeration<E> elements() {
         return new Enumeration<>() {
-            private int next;
+            private final Field<Integer> next = new Field<>(0);
 
             @Override
             public boolean hasMoreElements() {
-                return next < readCount();
+                int i = next.get();
+                return i < readCount();
             }
 
             @Override
             public E nextElement() {
                 return locked(
                         () -> {
-                            if (next >= elementCount) {
+                            int i = next.get();
+                            if (i >= elementCount) {
                                 throw new NoSuchElementException("Vector Enumeration");
                             }
-                            return element(elementData, next++);
+                            next.set(i + 1);
+                            return element(elementData, i);
                         });
             }
         };
@@ -476,7 +545,7 @@ final class JmcVectorContent<E> {
         runLocked(
                 () -> {
                     checkIndex(index);
-                    set(elementData, index, element);
+                    store(elementData, index, element);
                 });
     }
 
@@ -487,7 +556,7 @@ final class JmcVectorContent<E> {
                         throw new ArrayIndexOutOfBoundsException(index);
                     }
                     E old = element(elementData, index);
-                    set(elementData, index, element);
+                    store(elementData, index, element);
                     return old;
                 });
     }
@@ -496,9 +565,7 @@ final class JmcVectorContent<E> {
     private void closeGap(int index) {
         int moved = elementCount - index - 1;
         if (moved > 0) {
-            Object[] after = elementData.clone();
-            System.arraycopy(after, index + 1, after, index, moved);
-            store(elementData, after);
+            move(index + 1, index, moved);
         }
     }
 
@@ -586,10 +653,12 @@ final class JmcVectorContent<E> {
         if (count > elementData.length) {
             grow(count);
         }
-        Object[] after = elementData.clone();
-        System.arraycopy(after, index, after, index + elements.length, before - index);
-        System.arraycopy(elements, 0, after, index, elements.length);
-        store(elementData, after);
+        if (index != before) {
+            move(index, index + elements.length, before - index);
+        }
+        for (int i = 0; i < elements.length; i++) {
+            store(elementData, index + i, elements[i]);
+        }
         writeCount(count);
     }
 
@@ -665,15 +734,11 @@ final class JmcVectorContent<E> {
                         return false;
                     }
                     modified();
-                    Object[] after = array.clone();
                     int to = first;
                     for (int i = first; i < end; i++) {
                         if (!removed[i]) {
-                            after[to++] = array[i];
+                            store(array, to++, array[i]);
                         }
-                    }
-                    if (to > first) {
-                        store(array, after);
                     }
                     writeCount(kept);
                     setNull(array, kept, end);
@@ -686,9 +751,7 @@ final class JmcVectorContent<E> {
                 () -> {
                     modified();
                     int before = elementCount;
-                    Object[] after = elementData.clone();
-                    System.arraycopy(after, to, after, from, before - to);
-                    store(elementData, after);
+                    move(to, from, before - to);
                     int count = before - (to - from);
                     writeCount(count);
                     setNull(elementData, count, before);
@@ -717,27 +780,53 @@ final class JmcVectorContent<E> {
                     Object[] array = elementData;
                     int size = elementCount;
                     for (int i = 0; readModifications() == expected && i < size; i++) {
-                        set(array, i, operator.apply(element(array, i)));
+                        store(array, i, operator.apply(element(array, i)));
                     }
                     checkModifications(expected);
                     modified();
                 });
     }
 
+    /**
+     * Sorts a copy in a check, and then writes the elements that have changed, from the first to the
+     * last. The JDK does not say in which order it writes them.
+     */
     @SuppressWarnings("unchecked")
     void sort(Comparator<? super E> c) {
         runLocked(
                 () -> {
                     int expected = readModifications();
                     Object[] array = elementData;
-                    Object[] after = array.clone();
-                    Arrays.sort((E[]) after, 0, elementCount, c);
-                    if (elementCount > 1) {
-                        store(array, after);
+                    int size = elementCount;
+                    if (!isChecked()) {
+                        Arrays.sort((E[]) array, 0, size, c);
+                    } else {
+                        Object[] after = array.clone();
+                        try {
+                            Arrays.sort((E[]) after, 0, size, c);
+                        } catch (RuntimeException | Error e) {
+                            if (!isEndOfTask(e)) {
+                                CheckLimits.note(SORT_LIMIT);
+                            }
+                            throw e;
+                        }
+                        for (int i = 0; i < size; i++) {
+                            if (after[i] != array[i]) {
+                                store(array, i, after[i]);
+                            }
+                        }
                     }
                     checkModifications(expected);
                     modified();
                 });
+    }
+
+    /** Whether JMC ends the thread, and not the program. */
+    private static boolean isEndOfTask(Throwable e) {
+        return e instanceof ThreadExit
+                || e instanceof HaltTaskException
+                || e instanceof HaltExecutionException
+                || e instanceof HaltCheckerException;
     }
 
     boolean isEqualTo(Object o) {
@@ -798,69 +887,84 @@ final class JmcVectorContent<E> {
                 });
     }
 
-    /** Fails if the vector was modified meanwhile; {@code hasNext} does not hold the monitor. */
+    /**
+     * Fails if the vector was modified meanwhile. {@code hasNext} and some accesses of the other calls
+     * do not hold the monitor, as in the JDK.
+     */
     private final class Elements implements ListIterator<E> {
-        private int cursor;
-        private int last = -1;
-        private int expected = readModifications();
+        private final Field<Integer> cursor;
+        private final Field<Integer> last = new Field<>(-1);
+        private final Field<Integer> expected = new Field<>(readModifications());
 
         /** The caller holds the monitor. */
         Elements(int index) {
-            cursor = index;
+            cursor = new Field<>(index);
+        }
+
+        private boolean isUnmodified() {
+            int now = readModifications();
+            return now == expected.get();
+        }
+
+        private void checkUnmodified() {
+            if (!isUnmodified()) {
+                throw new ConcurrentModificationException();
+            }
         }
 
         @Override
         public boolean hasNext() {
-            return cursor != readCount();
+            int i = cursor.get();
+            return i != readCount();
         }
 
         @Override
         public E next() {
             return locked(
                     () -> {
-                        checkModifications(expected);
-                        int i = cursor;
+                        checkUnmodified();
+                        int i = cursor.get();
                         if (i >= elementCount) {
                             throw new NoSuchElementException();
                         }
-                        cursor = i + 1;
-                        last = i;
+                        cursor.set(i + 1);
+                        last.set(i);
                         return element(elementData, i);
                     });
         }
 
         @Override
         public boolean hasPrevious() {
-            return cursor != 0;
+            return cursor.get() != 0;
         }
 
         @Override
         public E previous() {
             return locked(
                     () -> {
-                        checkModifications(expected);
-                        int i = cursor - 1;
+                        checkUnmodified();
+                        int i = cursor.get() - 1;
                         if (i < 0) {
                             throw new NoSuchElementException();
                         }
-                        cursor = i;
-                        last = i;
+                        cursor.set(i);
+                        last.set(i);
                         return element(elementData, i);
                     });
         }
 
         @Override
         public int nextIndex() {
-            return cursor;
+            return cursor.get();
         }
 
         @Override
         public int previousIndex() {
-            return cursor - 1;
+            return cursor.get() - 1;
         }
 
         private void checkLast() {
-            if (last == -1) {
+            if (last.get() == -1) {
                 throw new IllegalStateException();
             }
         }
@@ -870,12 +974,13 @@ final class JmcVectorContent<E> {
             checkLast();
             runLocked(
                     () -> {
-                        checkModifications(expected);
-                        vector.remove(last);
-                        expected = readModifications();
+                        checkUnmodified();
+                        int i = last.get();
+                        vector.remove(i);
+                        expected.set(readModifications());
                     });
-            cursor = last;
-            last = -1;
+            cursor.set(last.get());
+            last.set(-1);
         }
 
         @Override
@@ -883,22 +988,23 @@ final class JmcVectorContent<E> {
             checkLast();
             runLocked(
                     () -> {
-                        checkModifications(expected);
-                        vector.set(last, e);
+                        checkUnmodified();
+                        int i = last.get();
+                        vector.set(i, e);
                     });
         }
 
         @Override
         public void add(E e) {
-            int i = cursor;
+            int i = cursor.get();
             runLocked(
                     () -> {
-                        checkModifications(expected);
+                        checkUnmodified();
                         vector.add(i, e);
-                        expected = readModifications();
+                        expected.set(readModifications());
                     });
-            cursor = i + 1;
-            last = -1;
+            cursor.set(i + 1);
+            last.set(-1);
         }
 
         @Override
@@ -907,18 +1013,18 @@ final class JmcVectorContent<E> {
             runLocked(
                     () -> {
                         int size = elementCount;
-                        int i = cursor;
+                        int i = cursor.get();
                         if (i >= size) {
                             return;
                         }
                         Object[] array = elementData;
-                        while (i < size && readModifications() == expected) {
+                        while (i < size && isUnmodified()) {
                             action.accept(element(array, i));
                             i++;
                         }
-                        cursor = i;
-                        last = i - 1;
-                        checkModifications(expected);
+                        cursor.set(i);
+                        last.set(i - 1);
+                        checkUnmodified();
                     });
         }
     }
@@ -928,40 +1034,51 @@ final class JmcVectorContent<E> {
     }
 
     /**
-     * Takes the array at its first use and reads it without the monitor afterwards. Under the strategy
-     * {@code jmt}, for which the array is one location, this is not supported.
+     * Takes the array at its first use and reads it without the monitor afterwards. Not supported under
+     * the strategy {@code jmt}, for which the copy in a larger array would need events as well.
      */
     private final class Remaining implements Spliterator<E> {
-        private Object[] array;
-        private int index;
-        private int fence = -1;
-        private int expected;
+        private final Field<Object[]> array = new Field<>(null);
+        private final Field<Integer> index = new Field<>(0);
+        private final Field<Integer> fence = new Field<>(-1);
+        private final Field<Integer> expected = new Field<>(0);
 
         private int fence() {
-            if (fence < 0) {
-                if (isChecked() && JmcRuntime.strategy() instanceof JmtStrategy) {
-                    throw unsupported("spliterator under jmt");
-                }
-                runLocked(
-                        () -> {
-                            array = elementData;
-                            expected = readModifications();
-                            fence = elementCount;
-                        });
+            int end = fence.get();
+            if (end >= 0) {
+                return end;
             }
-            return fence;
+            if (isChecked() && isJmt()) {
+                throw unsupported("spliterator under jmt");
+            }
+            return locked(
+                    () -> {
+                        array.set(elementData);
+                        expected.set(readModifications());
+                        int count = elementCount;
+                        fence.set(count);
+                        return count;
+                    });
+        }
+
+        private void checkUnmodified() {
+            int now = readModifications();
+            if (now != expected.get()) {
+                throw new ConcurrentModificationException();
+            }
         }
 
         @Override
         public boolean tryAdvance(Consumer<? super E> action) {
             Objects.requireNonNull(action);
-            if (index >= fence()) {
+            int end = fence();
+            int i = index.get();
+            if (i >= end) {
                 return false;
             }
-            int i = index;
-            index = i + 1;
-            action.accept(readElement(array, i));
-            checkModifications(expected);
+            index.set(i + 1);
+            action.accept(readElement(array.get(), i));
+            checkUnmodified();
             return true;
         }
 
@@ -969,12 +1086,13 @@ final class JmcVectorContent<E> {
         public void forEachRemaining(Consumer<? super E> action) {
             Objects.requireNonNull(action);
             int end = fence();
-            int i = index;
-            index = end;
+            Object[] elements = array.get();
+            int i = index.get();
+            index.set(end);
             for (; i < end; i++) {
-                action.accept(readElement(array, i));
+                action.accept(readElement(elements, i));
             }
-            checkModifications(expected);
+            checkUnmodified();
         }
 
         /** Called by a parallel stream, whose threads JMC does not control. */
@@ -985,7 +1103,8 @@ final class JmcVectorContent<E> {
 
         @Override
         public long estimateSize() {
-            return fence() - index;
+            int end = fence();
+            return end - index.get();
         }
 
         @Override

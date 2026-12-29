@@ -513,16 +513,22 @@ public class JmcUnmodelledVisitor extends ClassVisitor {
             super.visitMethodInsn(opcode, owner, name, descriptor, itf);
         }
 
-        /** A replaced vector does not use these fields, so an access fails outside a check too. */
+        /**
+         * A replaced vector does not use its protected fields, so an access fails outside a check too. The
+         * JDK's own, which a library extends, uses them, but no event shows it.
+         */
         @Override
         public void visitFieldInsn(int opcode, String owner, String name, String descriptor) {
-            if ((opcode == Opcodes.GETFIELD || opcode == Opcodes.PUTFIELD)
-                    && hierarchy.isFieldOfVector(owner, name)) {
+            String vector =
+                    opcode == Opcodes.GETFIELD || opcode == Opcodes.PUTFIELD
+                            ? hierarchy.vectorOfField(owner, name)
+                            : null;
+            if (vector != null) {
                 super.visitLdcInsn("java.util.Vector." + name);
                 super.visitMethodInsn(
                         Opcodes.INVOKESTATIC,
                         REFUSAL,
-                        "refuseAlways",
+                        vector.startsWith("java/") ? "refuse" : "refuseAlways",
                         "(Ljava/lang/String;)V",
                         false);
             }

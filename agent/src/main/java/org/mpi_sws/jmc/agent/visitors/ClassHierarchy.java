@@ -242,29 +242,30 @@ final class ClassHierarchy {
     }
 
     /**
-     * Whether a field that an instruction names is a protected one of {@code java.util.Vector}, which a
-     * class inherits and does not hide.
+     * Finds the vector whose protected field an instruction names, if a class inherits the field and
+     * does not hide it.
      *
      * @param type the internal name of the class that the instruction names
      * @param name the name of the field
-     * @return whether the field is one of the vector
+     * @return the internal name of {@code java.util.Vector} or {@code java.util.Stack}, or of the
+     *     replacement, whichever the class extends; null if the field is another one
      */
-    boolean isFieldOfVector(String type, String name) {
+    String vectorOfField(String type, String name) {
         switch (name) {
             case "elementData", "elementCount", "capacityIncrement", "modCount" -> {}
             default -> {
-                return false;
+                return null;
             }
         }
         Set<String> seen = new HashSet<>();
         String t = type;
         while (t != null && !isJmcOrJdk(t) && seen.add(t)) {
             if (declaresField(t, name)) {
-                return false;
+                return null;
             }
             t = header(t).superName;
         }
-        return t != null && ModelledClasses.isVector(t);
+        return t != null && ModelledClasses.isVector(t) ? t : null;
     }
 
     private boolean declaresField(String type, String name) {
