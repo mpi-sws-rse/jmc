@@ -1,12 +1,11 @@
 package org.mpi_sws.jmc.api.util.concurrent;
-
-import org.mpi_sws.jmc.runtime.JmcArrayMethods;
-import org.mpi_sws.jmc.runtime.ReportsArrayWrites;
-import org.mpi_sws.jmc.runtime.JmcArrays;
 import org.mpi_sws.jmc.runtime.CheckLimits;
+import org.mpi_sws.jmc.runtime.JmcArrayMethods;
+import org.mpi_sws.jmc.runtime.JmcArrays;
 import org.mpi_sws.jmc.runtime.JmcRefusal;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeUtils;
+import org.mpi_sws.jmc.runtime.ReportsArrayWrites;
 import org.mpi_sws.jmc.strategies.jmt.JmtStrategy;
 
 import java.io.IOException;
@@ -14,10 +13,10 @@ import java.io.ObjectOutputStream;
 import java.io.Serializable;
 import java.lang.reflect.Array;
 import java.util.AbstractCollection;
-import java.util.Arrays;
 import java.util.AbstractMap;
 import java.util.AbstractSet;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Enumeration;
 import java.util.Iterator;
