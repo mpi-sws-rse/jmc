@@ -1905,8 +1905,10 @@ class ManagedStaticSplitTest {
     /**
      * The exact code around {@code Class.forName} and the reads and writes of {@code
      * java.lang.reflect.Field}, in a class with the full instrumentation and in one that gets
-     * only the calls. The code is then run: values of one and of two words arrive in the fields
-     * of a class that is not managed, and the use of a managed class is refused outside a check.
+     * only the calls. In the first one, the access itself is a method that the agent adds, by
+     * which a strategy sees the access; the class is initialized before it. The code is then
+     * run: values of one and of two words arrive in the fields of a class that is not managed,
+     * and the use of a managed class is refused outside a check.
      *
      * @throws Exception if loading fails
      */
@@ -1951,9 +1953,17 @@ class ManagedStaticSplitTest {
             for (Map.Entry<String, List<String>> e : want.entrySet()) {
                 List<String> code = new ArrayList<>(Arrays.asList(
                         "LDC L" + b.name + ";", runtime + "ensure(Ljava/lang/Class;)V"));
-                code.addAll(e.getValue());
-                assertEquals(code, StaticsAsm.opcodes(StaticsAsm.method(cn, e.getKey(), null)),
-                        b.name + "." + e.getKey());
+                for (String s : e.getValue()) {
+                    code.add(b.name.endsWith("Reflecting") && s.startsWith(field)
+                            ? "INVOKESTATIC " + b.name + ".jmc$call" + s.substring(s.indexOf('('))
+                                    .replace("(", "(Ljava/lang/reflect/Field;")
+                            : s);
+                }
+                List<String> got = new ArrayList<>();
+                for (String s : StaticsAsm.opcodes(StaticsAsm.method(cn, e.getKey(), null))) {
+                    got.add(s.replaceAll("(jmc\\$call)\\$[0-9]+", "$1"));
+                }
+                assertEquals(code, got, b.name + "." + e.getKey());
             }
 
             Class<?> c = StaticsAsm.load(b.binary(), out, others);
