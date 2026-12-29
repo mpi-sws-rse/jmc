@@ -338,6 +338,9 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
     /** Whether the current run cannot satisfy its request any more. */
     private boolean abandoned;
 
+    /** Whether the last iteration of the budget left executions unexplored. */
+    private boolean unexplored;
+
     /**
      * Whether the main task has ended the check itself in the current run, with a halt of the
      * checker. It has no finish event then, and has not failed.
@@ -760,8 +763,18 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
             Message end = endWith(certainFailure);
             throw HaltCheckerException.error(end.error, end.cause);
         }
-        if (wellBehavedOnly || !resultOwed) {
+        if (wellBehavedOnly) {
             warnOfUnsupportedPins();
+            unexplored = trail != null && trail.hasNext();
+            warnOfUnexplored();
+            return;
+        }
+        if (!resultOwed) {
+            // The last iteration gave the explorer nothing, so its answer is not known: the
+            // exploration is not known to be complete.
+            warnOfUnsupportedPins();
+            unexplored = true;
+            warnOfUnexplored();
             return;
         }
         try {
@@ -774,7 +787,9 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
             return;
         }
         // The explorer asks for another run, which is not performed.
+        unexplored = true;
         warnOfUnsupportedPins();
+        warnOfUnexplored();
         if (failedRuns > 0) {
             LOGGER.warn(
                     "The checking ended before the exploration of the strategy jmt was complete;"
@@ -784,6 +799,26 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
                             + " are not executions of the program",
                     failedRuns);
         }
+    }
+
+    private void warnOfUnexplored() {
+        if (unexplored) {
+            LOGGER.warn(
+                    "The checking ended before the exploration of the strategy jmt was complete:"
+                            + " {} executions were reported so far. The strategy first runs"
+                            + " every execution without a data race and reports them afterwards,"
+                            + " so the number can be 0 after many runs.",
+                    exploredExecutions());
+        }
+    }
+
+    /**
+     * Whether the checking ended, at its last iteration, before the exploration was complete.
+     * Known after {@link #reportLastIteration}.
+     */
+    @Override
+    public synchronized boolean hasUnexplored() {
+        return unexplored;
     }
 
     @Override
