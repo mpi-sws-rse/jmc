@@ -44,9 +44,11 @@ public class JmcMatcher {
      * its call site (see {@code scala.runtime.SymbolLiteral}). If {@code Symbol$} were
      * instrumented, each execution would start with a new cache and make another object for that
      * name. The cache is {@code UniquenessCache}, the superclass of {@code Symbol$}. The three
-     * classes use no static field of another class of the library, and they call no instrumented
-     * code while they hold the lock of the cache. A check does not see the order of the accesses to
-     * the cache.
+     * classes use no static field of a class other than these three. {@code Symbol$} runs no
+     * instrumented code while it holds the lock of the cache. A subclass of {@code UniquenessCache}
+     * in the program would: its {@code valueFromKey} runs under that lock, which is one of the JDK
+     * that JMC does not control, so a check with such a class can hang. A check does not see the
+     * order of the accesses to the cache.
      *
      * <p>Read in Scala 2.13.16.
      */
