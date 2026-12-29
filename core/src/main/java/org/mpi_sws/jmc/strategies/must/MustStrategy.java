@@ -824,6 +824,11 @@ public class MustStrategy extends TrackActiveTasksStrategy
         String problem = fault;
         try {
             super.resetIteration(iteration);
+            if (problem == null && endedByTheProgram) {
+                // Main has cut this execution short: it is no outcome, and what is still open in it is no fault.
+                skippedIterations++;
+                return;
+            }
             if (problem == null && !collided && !pendingNotStarted.isEmpty()) {
                 long t = pendingNotStarted.iterator().next();
                 String role = roleOfStable.getOrDefault(t, "");

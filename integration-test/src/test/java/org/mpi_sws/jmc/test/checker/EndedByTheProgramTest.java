@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
@@ -13,6 +14,8 @@ import org.mpi_sws.jmc.checker.JmcModelChecker;
 import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
 import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 import org.mpi_sws.jmc.runtime.HaltCheckerException;
+
+import java.util.concurrent.atomic.AtomicInteger;
 
 /** Main ends the check itself. JMC has not explored every execution then, and says so. */
 public class EndedByTheProgramTest {
@@ -81,26 +84,45 @@ public class EndedByTheProgramTest {
         assertTrue(e.getMessage().contains("of the thread"), e.getMessage());
     }
 
-    /** A thread cannot end the check: its halt is not taken for the end of the exploration. */
+    /** In a thread the halt is an exception like any other: it ends the thread, and the exploration goes on. */
     @ParameterizedTest
-    @ValueSource(strings = {"random", "pct", "trust"})
-    void aThreadThatSaysItIsDone(String strategy) throws Exception {
-        String result;
-        try {
-            result =
-                    String.valueOf(
-                            check(
-                                            strategy,
-                                            () ->
-                                                    new Thread(
-                                                                    () -> {
-                                                                        throw HaltCheckerException.ok();
-                                                                    })
-                                                            .start())
-                                    .getIncomplete());
-        } catch (JmcCheckerException e) {
-            result = "failed: " + e.getMessage();
-        }
-        assertTrue(!result.equals("null"), "a silent pass");
+    @ValueSource(strings = {"random", "pct"})
+    void aHaltInAThreadDoesNotEndTheCheck(String strategy) throws Exception {
+        JmcModelCheckerReport report =
+                check(
+                        strategy,
+                        () ->
+                                new Thread(
+                                                () -> {
+                                                    throw HaltCheckerException.ok();
+                                                })
+                                        .start());
+        assertEquals(5, report.getTotalIterations());
+        assertNull(report.getIncomplete());
+    }
+
+    /** The same under a search: it takes as many executions as with an exception of the program. */
+    @Test
+    void aHaltInAThreadDoesNotEndTheSearch() throws Exception {
+        JmcModelCheckerReport halt = search(HaltCheckerException.ok());
+        JmcModelCheckerReport exception = search(new IllegalStateException("of the program"));
+        assertTrue(exception.getTotalIterations() > 1, "one execution only");
+        assertEquals(exception.getTotalIterations(), halt.getTotalIterations());
+        assertNull(halt.getIncomplete());
+    }
+
+    private static JmcModelCheckerReport search(RuntimeException end) throws JmcCheckerException {
+        return check(
+                "trust",
+                () -> {
+                    AtomicInteger x = new AtomicInteger();
+                    new Thread(
+                                    () -> {
+                                        x.set(1);
+                                        throw end;
+                                    })
+                            .start();
+                    x.get();
+                });
     }
 }
