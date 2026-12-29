@@ -65,6 +65,8 @@ allprojects {
                 force("com.google.guava:guava:33.7.2-jre")
             }
         }
+        // The default of 512 MB is soon too little for the test sources of core.
+        tasks.withType<Checkstyle>().configureEach { maxHeapSize.set("1g") }
     }
 
     // Pin a patched Bouncy Castle in the Kotlin Gradle Plugin's internal configuration

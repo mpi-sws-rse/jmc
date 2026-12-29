@@ -476,9 +476,15 @@ public class JmcRuntime {
      * is stopping all tasks, or the execution was ended for its number of events or in a deadlock.
      */
     public static boolean isToldToStop() {
-        if (isTaskHalted()) {
-            return true;
-        }
+        return isTaskHalted() || hasExecutionEnded();
+    }
+
+    /**
+     * Whether the execution under way has ended and only the clean-up of its tasks still runs: the scheduler
+     * is stopping all tasks, or the execution was ended for its number of events or in a deadlock. No other
+     * task sees what a task does then. After a halt of one task alone the others go on, and can.
+     */
+    public static boolean hasExecutionEnded() {
         Scheduler stopping = scheduler;
         return stopping != null
                 && (stopping.isInStopAllMode()
