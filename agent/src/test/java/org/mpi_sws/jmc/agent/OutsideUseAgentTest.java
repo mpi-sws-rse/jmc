@@ -359,7 +359,7 @@ class OutsideUseAgentTest {
         Run run = run("never-shown", ON);
         run.loaded(LOW, true);
         run.loaded(INSIDE + "Names", true);
-        run.fact("FIRST", "not supported: class " + INSIDE + "Names could not be instrumented");
+        run.fact("FIRST", JmcOutsideUseRecordTest.insideUnseen(INSIDE + "Names"));
         run.fact("FIRST_STARTED", 1);
     }
 
@@ -630,7 +630,7 @@ class OutsideUseAgentTest {
                         ON
                                 + ",instrumentingPackages=org.mpi_sws.jmcagentfixtures;"
                                 + library);
-        run.fact("FIRST", "not supported: class " + library + " could not be instrumented");
+        run.fact("FIRST", JmcOutsideUseRecordTest.insideUnseen(library));
         run.fact("FIRST_STARTED", 1);
     }
 
@@ -680,7 +680,7 @@ class OutsideUseAgentTest {
     void aClassInsideThatIsLoadedBeforeTheAgentIsRefused() throws Exception {
         List<String> early = loadedEarly(INSIDE + "Names");
         Run run = run("counter", ON, early, Collections.emptyList());
-        run.fact("FIRST", "not supported: class " + INSIDE + "Names could not be instrumented");
+        run.fact("FIRST", JmcOutsideUseRecordTest.insideUnseen(INSIDE + "Names"));
         run.fact("FIRST_STARTED", 1);
     }
 }

@@ -202,8 +202,8 @@ class JmcOutsideUseRecordTest {
      */
     @Test
     void aClassInsideThatWasNeverShownIsReported() throws Exception {
-        run("hook-never-shown", "HOOK", broken("inside.Owner"));
-        run("hook-never-shown-interface", "HOOK", broken("inside.Face"));
+        run("hook-never-shown", "HOOK", insideUnseen("inside.Owner"));
+        run("hook-never-shown-interface", "HOOK", insideUnseen("inside.Face"));
     }
 
     /**
@@ -219,13 +219,13 @@ class JmcOutsideUseRecordTest {
                 "HOOK", null,
                 "BEFORE_SUB", null,
                 "BEFORE_OWNER", null,
-                "BEFORE_OTHER", broken("inside.Owner"));
+                "BEFORE_OTHER", insideUnseen("inside.Owner"));
     }
 
     /** The class of the same name that was shown belongs to an unrelated loader. */
     @Test
     void aClassInsideThatWasShownForAnotherLoaderIsReported() throws Exception {
-        run("hook-shown-elsewhere", "HOOK", broken("inside.Owner"));
+        run("hook-shown-elsewhere", "HOOK", insideUnseen("inside.Owner"));
     }
 
     /** The JVM loads the classes above a class with it. */
