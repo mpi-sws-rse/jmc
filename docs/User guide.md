@@ -299,6 +299,14 @@ There are two remedies:
   `org.objectweb.asm` that the agent was not shown; and, if no packages are named, a class
   inside the default scope that was loaded without being shown to the agent.
 
+With or without the option, two uses of static initialisers end a check with "not supported":
+
+- an interface with a field that is not a constant, such as `Duration LIMIT = Duration.ofSeconds(2)`: the JVM sets
+  such a field once and JMC cannot set it again in every execution. Declare the field in a class.
+- a static initialiser that ends with an exception. The JVM never runs it again, so the rest of that check is refused,
+  and so is a later check in the same JVM that reads or writes a static field of a class that the initialiser had
+  used. A later check that uses the failed class itself ends with the `NoClassDefFoundError` of the JVM.
+
 Not everything is noticed: a difference in values alone, as long as the program reads, writes and locks the same, and a
 difference after the part that is run again.
 
