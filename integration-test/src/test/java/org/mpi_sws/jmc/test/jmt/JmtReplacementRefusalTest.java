@@ -1,10 +1,12 @@
 package org.mpi_sws.jmc.test.jmt;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mpi_sws.jmc.test.collections.ReplacementRefusalTest.inThread;
 import static org.mpi_sws.jmc.test.collections.ReplacementRefusalTest.refused;
 
 import org.junit.jupiter.api.Test;
 
+import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentSkipListMap;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
@@ -25,6 +27,27 @@ public class JmtReplacementRefusalTest {
         String name = "java.util.concurrent.ConcurrentHashMap: use under jmt";
         refused("jmt", name, () -> new ConcurrentHashMap<Integer, Integer>());
         refused("jmt", name, () -> ConcurrentHashMap.newKeySet());
+    }
+
+    /** The strategy of the check before does not refuse a map that is made after it; its use does. */
+    @Test
+    public void mapFromOutside() {
+        for (int i = 0; i < 2; i++) {
+            Map<Integer, Integer> hashed = new ConcurrentHashMap<>();
+            Map<Integer, Integer> sorted = new ConcurrentSkipListMap<>();
+            hashed.put(1, 2);
+            sorted.put(1, 2);
+            assertEquals(2, hashed.get(1));
+            assertEquals(2, sorted.get(1));
+            refused(
+                    "jmt",
+                    "java.util.concurrent.ConcurrentHashMap: use under jmt",
+                    () -> hashed.get(1));
+            refused(
+                    "jmt",
+                    "java.util.concurrent.ConcurrentSkipListMap: use under jmt",
+                    () -> sorted.get(1));
+        }
     }
 
     /** A ninth task makes its slot under the gate, which this strategy would take as an order. */

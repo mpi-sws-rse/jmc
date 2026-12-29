@@ -13,6 +13,7 @@ import java.util.Enumeration;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.NoSuchElementException;
 import java.util.Objects;
 import java.util.Random;
 import java.util.Set;
@@ -195,6 +196,147 @@ public class ConcurrentHashMapTest {
                 },
                 () -> map.put(2, "b"));
         Check.that(seen.equals(List.of(1)) || seen.equals(List.of(1, 2)));
+    }
+
+    /**
+     * Two threads that each take the next element of one iterator, if there is one.
+     *
+     * @return for each thread "taken", "end" or the name of the exception
+     */
+    private static List<String> takeTwice(Iterator<?> elements) throws InterruptedException {
+        String[] results = new String[2];
+        Runnable[] bodies = new Runnable[2];
+        for (int t = 0; t < 2; t++) {
+            int me = t;
+            bodies[t] =
+                    () -> {
+                        try {
+                            String result = "end";
+                            if (elements.hasNext()) {
+                                elements.next();
+                                result = "taken";
+                            }
+                            results[me] = result;
+                        } catch (NoSuchElementException e) {
+                            results[me] = e.getClass().getSimpleName();
+                        }
+                    };
+        }
+        run(bodies);
+        return List.of(results[0], results[1]);
+    }
+
+    /** Two threads that advance one spliterator; how many of them have got an element. */
+    private static int advanceTwice(Spliterator<?> elements) throws InterruptedException {
+        int[] taken = new int[2];
+        run(
+                () -> elements.tryAdvance(e -> taken[0] = 1),
+                () -> elements.tryAdvance(e -> taken[1] = 1));
+        return taken[0] + taken[1];
+    }
+
+    private static ConcurrentHashMap<Integer, String> one() {
+        return new ConcurrentHashMap<>(Map.of(1, "a"));
+    }
+
+    /**
+     * hasNext reads the next entry. next reads it again, writes the last entry, reads the index, writes
+     * it if the end was not found yet, and writes the next entry.
+     *
+     * <p>If one thread sees in hasNext or next that the other has taken the entry, it writes nothing:
+     * 2 * 2. Else both take the entry. Their writes of the last entry have 2 orders, and so have those of
+     * the next entry; the index is read by both before it is written, with 2 orders of the writes, or
+     * one thread reads what the other has written: 2 * 2 * (2 + 2). So 4 + 16.
+     */
+    @JmcCheck
+    @JmcCheckConfiguration(numIterations = 1000)
+    @JmcTrustStrategy
+    @JmcExpectExecutions(20)
+    public void sharedIterator() throws InterruptedException {
+        takeTwice(one().keySet().iterator());
+    }
+
+    /** The other thread takes the entry between hasNext and next. */
+    @JmcCheck
+    @JmcCheckConfiguration(numIterations = 1000)
+    @JmcTrustStrategy
+    @JmcExpectAssertionFailure
+    public void sharedIteratorCanFail() throws InterruptedException {
+        Check.that(!takeTwice(one().keySet().iterator()).contains("NoSuchElementException"));
+    }
+
+    /** As before, with the calls of an enumeration. */
+    @JmcCheck
+    @JmcCheckConfiguration(numIterations = 1000)
+    @JmcTrustStrategy
+    @JmcExpectAssertionFailure
+    public void sharedEnumerationCanFail() throws InterruptedException {
+        Enumeration<String> elements = one().elements();
+        boolean[] failed = new boolean[2];
+        Runnable[] bodies = new Runnable[2];
+        for (int t = 0; t < 2; t++) {
+            int me = t;
+            bodies[t] =
+                    () -> {
+                        try {
+                            if (elements.hasMoreElements()) {
+                                elements.nextElement();
+                            }
+                        } catch (NoSuchElementException e) {
+                            failed[me] = true;
+                        }
+                    };
+        }
+        run(bodies);
+        Check.that(!failed[0] && !failed[1]);
+    }
+
+    /**
+     * Both threads get the entry 1. One then finds 2, and the other one finds 3 from the index that the
+     * first has written. If the 3 is written last, nobody gets the 2.
+     */
+    @JmcCheck
+    @JmcCheckConfiguration(numIterations = 1000)
+    @JmcTrustStrategy
+    @JmcExpectAssertionFailure
+    public void sharedIteratorCanMissAnEntry() throws InterruptedException {
+        Iterator<Integer> keys = three().keySet().iterator();
+        Integer[] first = new Integer[2];
+        run(() -> first[0] = keys.next(), () -> first[1] = keys.next());
+        List<Integer> seen = new ArrayList<>(List.of(first[0], first[1]));
+        while (keys.hasNext()) {
+            seen.add(keys.next());
+        }
+        Check.that(seen.contains(2));
+    }
+
+    /**
+     * tryAdvance reads the position and writes it. If one thread reads what the other has written, it
+     * finds the end: 2. Else both get the entry, and the writes have 2 orders. For 3 views: 4^3.
+     */
+    @JmcCheck
+    @JmcCheckConfiguration(numIterations = 1000)
+    @JmcTrustStrategy
+    @JmcExpectExecutions(64)
+    public void sharedSpliterators() throws InterruptedException {
+        ConcurrentHashMap<Integer, String> map = one();
+        List<Spliterator<?>> views =
+                List.of(
+                        map.keySet().spliterator(),
+                        map.values().spliterator(),
+                        map.entrySet().spliterator());
+        for (Spliterator<?> elements : views) {
+            advanceTwice(elements);
+        }
+    }
+
+    /** Both threads read the position before one writes it. */
+    @JmcCheck
+    @JmcCheckConfiguration(numIterations = 1000)
+    @JmcTrustStrategy
+    @JmcExpectAssertionFailure
+    public void sharedSpliteratorCanGiveAnEntryTwice() throws InterruptedException {
+        Check.that(advanceTwice(one().keySet().spliterator()) == 1);
     }
 
     /**
@@ -391,7 +533,11 @@ public class ConcurrentHashMapTest {
 
     /** In one thread every call gives the same result, or exception, as on the JDK's map. */
     @JmcCheck
-    @JmcCheckConfiguration(strategy = "random", numIterations = 20, seed = 1)
+    @JmcCheckConfiguration(
+            strategy = "random",
+            numIterations = 20,
+            seed = 1,
+            maxEvents = 1000000)
     public void sameResultsAsTheJdk() {
         Map<Integer, Integer> jdk = jdkMap();
         Map<Integer, Integer> jmc = new ConcurrentHashMap<>();
@@ -419,7 +565,11 @@ public class ConcurrentHashMapTest {
      * keys are added first, in the order that the JDK's map gives them.
      */
     @JmcCheck
-    @JmcCheckConfiguration(strategy = "random", numIterations = 20, seed = 1)
+    @JmcCheckConfiguration(
+            strategy = "random",
+            numIterations = 20,
+            seed = 1,
+            maxEvents = 1000000)
     public void openIteratorsAsInTheJdk() {
         Map<Integer, Integer> jdk = jdkMap();
         Map<Integer, Integer> jmc = new ConcurrentHashMap<>();

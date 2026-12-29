@@ -1,13 +1,19 @@
 package org.mpi_sws.jmc.test.outside;
 
 import java.util.Random;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
+import java.util.concurrent.ConcurrentSkipListMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Semaphore;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.LockSupport;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.concurrent.locks.ReentrantReadWriteLock;
 import org.mpi_sws.jmc.api.util.JmcRandom;
 
 /** Instrumented code that the test calls outside a check. */
@@ -48,6 +54,7 @@ public class OutsidePrograms {
 
     public static class Counter {
         final ReentrantLock lock = new ReentrantLock();
+        final ReentrantReadWriteLock readWrite = new ReentrantReadWriteLock();
         final AtomicInteger atomic = new AtomicInteger();
         int count;
 
@@ -93,6 +100,19 @@ public class OutsidePrograms {
 
         synchronized void method() {
             count++;
+        }
+
+        void write(int times) {
+            for (int i = 0; i < times; i++) {
+                readWrite.writeLock().lock();
+                try {
+                    readWrite.readLock().lock();
+                    count++;
+                    readWrite.readLock().unlock();
+                } finally {
+                    readWrite.writeLock().unlock();
+                }
+            }
         }
     }
 
@@ -173,6 +193,69 @@ public class OutsidePrograms {
         Semaphore semaphore = new Semaphore(2);
         semaphore.acquireUninterruptibly();
         return semaphore.availablePermits();
+    }
+
+    /** A read-write lock and its counts. */
+    static String readWriteLock() {
+        ReentrantReadWriteLock lock = new ReentrantReadWriteLock();
+        lock.writeLock().lock();
+        lock.readLock().lock();
+        lock.readLock().lock();
+        String held = lock.getWriteHoldCount() + " " + lock.getReadHoldCount();
+        lock.writeLock().unlock();
+        lock.readLock().unlock();
+        held += " " + lock.getWriteHoldCount() + " " + lock.getReadHoldCount();
+        lock.readLock().unlock();
+        return held + " " + lock.getReadHoldCount();
+    }
+
+    static void unlockWriteWithoutLock() {
+        new ReentrantReadWriteLock().writeLock().unlock();
+    }
+
+    static void unlockReadOfAWriter() {
+        ReentrantReadWriteLock lock = new ReentrantReadWriteLock();
+        lock.writeLock().lock();
+        try {
+            lock.readLock().unlock();
+        } finally {
+            lock.writeLock().unlock();
+        }
+    }
+
+    /** Draws of every kind. */
+    static boolean threadLocalRandom() {
+        ThreadLocalRandom random = ThreadLocalRandom.current();
+        byte[] bytes = new byte[64];
+        random.nextBytes(bytes);
+        int set = 0;
+        for (byte b : bytes) {
+            set |= b;
+        }
+        int number = random.nextInt(3, 5);
+        return set != 0 && number >= 3 && number < 5 && !Double.isNaN(random.nextGaussian());
+    }
+
+    static ConcurrentMap<Integer, Integer> newMap(boolean sorted) {
+        ConcurrentMap<Integer, Integer> map =
+                sorted ? new ConcurrentSkipListMap<>() : new ConcurrentHashMap<>();
+        map.put(1, 2);
+        return map;
+    }
+
+    static int read(ConcurrentMap<Integer, Integer> map) {
+        return map.get(1);
+    }
+
+    static void waitsWithATimeLimit() throws InterruptedException {
+        ReentrantLock lock = new ReentrantLock();
+        Condition condition = lock.newCondition();
+        lock.lock();
+        try {
+            condition.await(1, TimeUnit.MILLISECONDS);
+        } finally {
+            lock.unlock();
+        }
     }
 
     static void waits() throws InterruptedException {
