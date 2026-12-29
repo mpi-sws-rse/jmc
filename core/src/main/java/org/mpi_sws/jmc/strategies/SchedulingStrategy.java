@@ -54,8 +54,9 @@ public interface SchedulingStrategy {
 
     /**
      * Tells that main has ended the check itself, by a {@link HaltCheckerException} that says "done" or
-     * "out of time". The execution under way is not complete, and none follows it. Called once, before
-     * {@link #resetIteration}. A strategy that says whether it has explored every execution must say no.
+     * "out of time". The execution under way is not complete, and none follows it. Called once, before the
+     * strategy is offered the failure of another task, and before {@link #resetIteration}. A strategy that says
+     * whether it has explored every execution must say no.
      *
      * @return a failure of the program that the strategy has found in this execution and not reported yet,
      *     or {@code null}

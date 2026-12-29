@@ -355,6 +355,11 @@ public class JmcModelChecker {
                     }
                 } finally {
                     RegionProfiler.enter(RegionProfiler.Region.RESET_END);
+                    // First, because the strategy can be offered the failure of a task next.
+                    String held =
+                            endedByTheProgram && JmcRefusal.refused() == null
+                                    ? JmcRuntime.strategy().endedByTheProgram()
+                                    : null;
                     // After a refusal, what else failed can be its consequence: the refusal
                     // is what the check reports, and the record of a task's failure is left.
                     HaltCheckerException taskFailure =
@@ -364,10 +369,8 @@ public class JmcModelChecker {
                     if (taskFailure != null || JmcRefusal.refused() != null) {
                         successfulIteration = false;
                     }
-                    String held = null;
                     if (endedByTheProgram && taskFailure == null && JmcRefusal.refused() == null) {
                         JmcRuntime.noteEndedByTheProgram();
-                        held = JmcRuntime.strategy().endedByTheProgram();
                     }
                     try {
                         try {
