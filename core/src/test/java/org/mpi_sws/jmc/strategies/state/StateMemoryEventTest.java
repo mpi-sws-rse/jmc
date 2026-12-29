@@ -9,6 +9,7 @@ import static org.mpi_sws.jmc.strategies.state.StateTestSupport.expectError;
 import static org.mpi_sws.jmc.strategies.state.StateTestSupport.options;
 import static org.mpi_sws.jmc.strategies.state.StateTestSupport.probe;
 import static org.mpi_sws.jmc.strategies.state.StateTestSupport.runState;
+import static org.mpi_sws.jmc.strategies.state.StateTestSupport.runStateRaw;
 import static org.mpi_sws.jmc.strategies.state.StateTestSupport.runWith;
 import static org.mpi_sws.jmc.strategies.state.StateTestSupport.settledStale;
 import static org.mpi_sws.jmc.strategies.state.StateTestSupport.staleSince;
@@ -35,6 +36,7 @@ import org.mpi_sws.jmc.mp.events.MpMessage;
 import org.mpi_sws.jmc.mp.events.Tid;
 import org.mpi_sws.jmc.mp.state.Decision;
 import org.mpi_sws.jmc.mp.state.Search;
+import org.mpi_sws.jmc.runtime.HaltCheckerException;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
 import org.mpi_sws.jmc.runtime.JmcRuntimeUtils;
@@ -1018,6 +1020,8 @@ class StateMemoryEventTest {
      *       state. The line lists that delivery.
      *   <li>Main chooses one of 2 in the first iteration and one of 3 later: the first iteration has 2 states and 1
      *       transition; the second differs from it at the first state, before a decision is taken.
+     *   <li>Main takes the first answer of a choice with two and ends the check itself: 1 state, 1 transition, 1
+     *       iteration, and the other answer is never tried.
      * </ul>
      */
     @Test
@@ -1048,6 +1052,12 @@ class StateMemoryEventTest {
         logs("not deterministic", Level.WARN, "mp-state: search NOT complete, the program behaved differently when an"
                         + " execution was repeated: 2 states, 1 transitions, 2 iterations", f,
                 () -> runState("log drift", () -> Nondet.chooseIndex(runs.getAndIncrement() == 0 ? 2 : 3), o));
+        logs("ended by the program", Level.WARN, "mp-state: search NOT complete, the program ended the check itself:"
+                        + " 1 states, 1 transitions, 1 iterations", f,
+                () -> runStateRaw("log halt", () -> MpProcess.runMain(() -> {
+                    Nondet.chooseIndex(2);
+                    throw HaltCheckerException.ok();
+                }), o));
         report(f);
     }
 }

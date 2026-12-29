@@ -416,6 +416,9 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
     /** The number of iterations that ended in a blocked terminal state. */
     private int blockedIterations;
 
+    /** Main has ended the check itself: the search was stopped there, and the log says so. */
+    private boolean endedByProgram;
+
     /** The time of the start of iteration 0; the time limit counts from it. */
     private long startMillis;
 
@@ -785,6 +788,33 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
      * @throws HaltExecutionException the iteration's error, if the checker has not recorded one for this
      *     iteration
      */
+    /**
+     * Main has ended the check itself, in the middle of an execution or after it: no execution follows, so the
+     * states that were left are never visited. The search is stopped and ends {@code BOUNDED}, never {@code
+     * COMPLETE}, also when the execution under way was the last one it had to make; the log names the reason.
+     * An error that the strategy has recorded in this execution is left to the end of the iteration, which
+     * reports it, and the search then ends at that error.
+     *
+     * @return always {@code null}: the strategy reports its errors itself when the iteration is ended
+     */
+    @Override
+    public String endedByTheProgram() {
+        if (fault == null && replay == null && search.status() == Search.Status.RUNNING) {
+            endedByProgram = true;
+            search.stop();
+        }
+        return null;
+    }
+
+    /**
+     * Whether the search was stopped because main ended the check itself, with {@code HaltCheckerException}.
+     *
+     * @return true if it was
+     */
+    public boolean stoppedByTheProgram() {
+        return endedByProgram;
+    }
+
     @Override
     public void resetIteration(int iteration) {
         // Before the runtime wakes the tasks still paused: their late events must be ignored.
@@ -1816,8 +1846,10 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
                     counts);
             case ERROR -> LOGGER.info("mp-state: search ended at an error after {}; decisions that lead to it: {}",
                     counts, counterexample());
-            case BOUNDED -> LOGGER.warn("mp-state: search NOT complete, a bound of the search or its time limit"
-                    + " was reached: {}", counts);
+            case BOUNDED -> LOGGER.warn(endedByProgram
+                    ? "mp-state: search NOT complete, the program ended the check itself: {}"
+                    : "mp-state: search NOT complete, a bound of the search or its time limit was reached: {}",
+                    counts);
             case DRIFT -> LOGGER.warn("mp-state: search NOT complete, the program behaved differently when an"
                     + " execution was repeated: {}", counts);
             default -> LOGGER.warn("mp-state: search NOT complete, the check ended (iterations or time ran out)"
