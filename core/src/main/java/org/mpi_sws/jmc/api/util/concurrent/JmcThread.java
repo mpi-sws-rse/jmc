@@ -578,11 +578,13 @@ public class JmcThread extends Thread implements GenerationCarrier {
         requireCurrentGeneration();
         refuseOwnRunMethodAtStart();
         Long taskId = JmcRuntime.currentTask();
-        if (getState() == State.NEW) {
-            // The started task inherits the starter's causal past, which need not be the creator's.
-            // Thread.start() orders this write before run() reads it.
-            startedBy = taskId;
+        if (getState() != State.NEW) {
+            // Before the pause, which nothing would take back: the program can catch this and go on.
+            throw new IllegalThreadStateException();
         }
+        // The started task inherits the starter's causal past, which need not be the creator's.
+        // Thread.start() orders this write before run() reads it.
+        startedBy = taskId;
         JmcRuntime.pause(taskId);
         super.start();
         JmcRuntime.wait(taskId);
