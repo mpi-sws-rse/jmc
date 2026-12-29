@@ -19,6 +19,7 @@ import org.mpi_sws.jmc.strategies.state.StateStrategy.Granularity;
 import org.mpi_sws.jmc.strategies.state.StateStrategy.Options;
 import org.mpi_sws.jmc.strategies.state.StateStrategy.Store;
 
+import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.BooleanSupplier;
@@ -589,5 +590,65 @@ public class MpStaticWriteRefusalTest {
         });
         assertEquals(PASSED, Checks.check(null, counts));
         assertEquals(PASSED, Checks.check(null, counts));
+    }
+
+    /** Sets the static field {@code name} by reflection; a failure of the lookup ends the program. */
+    private static void setByReflection(Class<?> named, String name, Object value) {
+        try {
+            Field f = named == ReflectedSub.class ? named.getField(name) : named.getDeclaredField(name);
+            if (value instanceof Integer i) {
+                f.setInt(null, i);
+            } else {
+                f.set(null, value);
+            }
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    static class Reflected {
+        static boolean s;
+        static int n;
+    }
+
+    /** A write by {@code Field.set} is a write like any other: the class has no initializer, so it is refused. */
+    @Test
+    void writeByReflection_isRefused() {
+        expect(refusal("Reflected.s"), () -> setByReflection(Reflected.class, "s", true));
+    }
+
+    /** The typed forms are seen too, here {@code setInt} called by a process. */
+    @Test
+    void typedWriteByReflectionOfAProcess_isRefused() {
+        expect(
+                refusal("Reflected.n"),
+                () -> MpProcess.spawn("p", () -> setByReflection(Reflected.class, "n", 1)).await());
+    }
+
+    static class ReflectedSetAgain {
+        static boolean s = false;
+    }
+
+    /** The initializer assigns the field in every execution, so the write by reflection is accepted. */
+    @Test
+    void writeByReflectionToAFieldThatTheInitializerAssigns_isAccepted() {
+        expect(
+                PASSED,
+                () ->
+                        setsOrRequiresUnset(
+                                () -> setByReflection(ReflectedSetAgain.class, "s", true),
+                                () -> ReflectedSetAgain.s));
+    }
+
+    public static class ReflectedBase {
+        public static boolean inherited;
+    }
+
+    public static class ReflectedSub extends ReflectedBase {}
+
+    /** The field is looked up in a subclass; the class that declares it decides. */
+    @Test
+    void writeByReflectionToAnInheritedField_isRefused() {
+        expect(refusal("ReflectedBase.inherited"), () -> setByReflection(ReflectedSub.class, "inherited", true));
     }
 }
