@@ -264,8 +264,9 @@ public class JmcCopyOnWriteArrayList<E> extends CopyOnWriteArrayList<E> {
     }
 
     @Override
+    @SuppressWarnings("unchecked")
     public <T> T[] toArray(T[] a) {
-        return snapshot().toArray(a);
+        return (T[]) JmcArrayMethods.toArray(snapshot(), a);
     }
 
     @Override

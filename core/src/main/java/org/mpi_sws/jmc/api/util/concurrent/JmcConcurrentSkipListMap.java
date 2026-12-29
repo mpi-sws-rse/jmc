@@ -1,5 +1,6 @@
 package org.mpi_sws.jmc.api.util.concurrent;
 
+import org.mpi_sws.jmc.runtime.JmcArrayMethods;
 import org.mpi_sws.jmc.runtime.CheckLimits;
 import org.mpi_sws.jmc.runtime.JmcRefusal;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
@@ -937,8 +938,9 @@ public class JmcConcurrentSkipListMap<K, V> extends ConcurrentSkipListMap<K, V> 
         }
 
         @Override
+        @SuppressWarnings("unchecked")
         public <T> T[] toArray(T[] a) {
-            return list(iterator()).toArray(a);
+            return (T[]) JmcArrayMethods.toArray(list(iterator()), a);
         }
 
         @Override
@@ -1001,8 +1003,9 @@ public class JmcConcurrentSkipListMap<K, V> extends ConcurrentSkipListMap<K, V> 
         }
 
         @Override
+        @SuppressWarnings("unchecked")
         public <T> T[] toArray(T[] a) {
-            return list(iterator()).toArray(a);
+            return (T[]) JmcArrayMethods.toArray(list(iterator()), a);
         }
 
         @Override
@@ -1066,8 +1069,9 @@ public class JmcConcurrentSkipListMap<K, V> extends ConcurrentSkipListMap<K, V> 
         }
 
         @Override
+        @SuppressWarnings("unchecked")
         public <T> T[] toArray(T[] a) {
-            return list(iterator()).toArray(a);
+            return (T[]) JmcArrayMethods.toArray(list(iterator()), a);
         }
 
         @Override

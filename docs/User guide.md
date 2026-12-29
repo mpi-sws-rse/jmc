@@ -214,7 +214,7 @@ not repeat an execution" and names the first difference. This says nothing about
 - a static field that keeps its value from an earlier execution, for example a cache or a counter;
 - a static initialiser: the execution that uses a class first in the JVM runs it at that point, later ones at their
   start. The class can be one that the compiler adds, as for a `switch` over an enum;
-- the clock, and random numbers.
+- the clock, and random numbers other than those of `JmcRandom` and `ThreadLocalRandom`.
 
 The second cause concerns correct programs too: one is refused if it uses a class with a static initialiser for the
 first time after another recorded step, such as a write of a field that threads can share, making a lock, or the use of
@@ -250,9 +250,11 @@ on `random`. They try some values, not all. A seed given to `JmcRandom` is ignor
 and `mp-state`, and those built on them, do not give any numbers: the check ends with an error that names the event
 `REACTIVE_EVENT_RANDOM_VALUE`. Under `must`, use `Nondet`: every choice is explored.
 
-**Not noticed:** random numbers of Java itself, such as `java.util.Random`, `Math.random()` and `ThreadLocalRandom`. No
-strategy chooses or records them. A check tries the values that happen to come, and it can say "completed" although
-another value fails.
+`ThreadLocalRandom` gives each task the same numbers in every execution, and the report of the check says that behaviour
+that needs other numbers is not covered. In an enum, in a class with a finalizer and in a library it is Java's own.
+
+**Not noticed:** random numbers of Java itself, such as `java.util.Random` and `Math.random()`. No strategy chooses or
+records them. A check tries the values that happen to come, and it can say "completed" although another value fails.
 
 ## Visualizing the execution graphs
 

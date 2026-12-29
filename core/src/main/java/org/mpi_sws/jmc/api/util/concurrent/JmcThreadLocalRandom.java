@@ -1,5 +1,6 @@
 package org.mpi_sws.jmc.api.util.concurrent;
 
+import org.mpi_sws.jmc.runtime.JmcArrays;
 import org.mpi_sws.jmc.runtime.CheckLimits;
 import org.mpi_sws.jmc.runtime.Generation;
 
@@ -100,6 +101,16 @@ public final class JmcThreadLocalRandom extends Random {
     @Override
     public double nextGaussian() {
         return state().nextGaussian();
+    }
+
+    /** Writes the elements of the array one by one, as events if the accesses to elements are. */
+    @Override
+    public void nextBytes(byte[] bytes) {
+        byte[] drawn = new byte[bytes.length];
+        state().nextBytes(drawn);
+        for (int i = 0; i < drawn.length; i++) {
+            JmcArrays.storeByte(bytes, i, drawn[i]);
+        }
     }
 
     /** As in the JDK, the seed cannot be set. */
