@@ -61,14 +61,16 @@ public class HaltedProcessRefusalTest {
         check(
                 strategy,
                 () ->
-                        MpProcess.spawnDaemon(
-                                () -> {
-                                    try {
-                                        Channel.recv(CommunicationModel.P2P);
-                                    } finally {
-                                        new Semaphore(1);
-                                    }
-                                }));
+                        MpProcess.runMain(
+                                () ->
+                                        MpProcess.spawnDaemon(
+                                                () -> {
+                                                    try {
+                                                        Channel.recv(CommunicationModel.P2P);
+                                                    } finally {
+                                                        new Semaphore(1);
+                                                    }
+                                                })));
     }
 
     private static JmcCheckerException failure(String strategy, Runnable call) {
