@@ -36,7 +36,7 @@ import java.util.Timer;
 import java.util.TimerTask;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.Callable;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -57,7 +57,7 @@ import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.LockSupport;
 import java.util.concurrent.locks.ReentrantLock;
-import java.util.concurrent.locks.ReentrantReadWriteLock;
+import java.util.concurrent.locks.StampedLock;
 import java.util.function.Consumer;
 import java.util.function.IntFunction;
 import java.util.function.IntPredicate;
@@ -126,11 +126,11 @@ public class UnmodelledCallTest {
         refused("new java.util.concurrent.Semaphore(int)", () -> new Semaphore(1).acquire());
         refused("new java.util.concurrent.CountDownLatch(int)", () -> new CountDownLatch(1));
         refused(
-                "new java.util.concurrent.ConcurrentHashMap()",
-                () -> new ConcurrentHashMap<Integer, Integer>().put(1, 1));
+                "new java.util.concurrent.ConcurrentLinkedQueue()",
+                () -> new ConcurrentLinkedQueue<Integer>().add(1));
         refused(
-                "new java.util.concurrent.locks.ReentrantReadWriteLock()",
-                () -> new ReentrantReadWriteLock().writeLock().lock());
+                "new java.util.concurrent.locks.StampedLock()",
+                () -> new StampedLock().writeLock());
     }
 
     /** The exception of a worker does not reach main. */
@@ -219,9 +219,9 @@ public class UnmodelledCallTest {
     @Test
     void methodReference() {
         refused(
-                "new java.util.concurrent.ConcurrentHashMap()",
+                "new java.util.concurrent.ConcurrentLinkedQueue()",
                 () -> {
-                    Supplier<Object> s = ConcurrentHashMap::new;
+                    Supplier<Object> s = ConcurrentLinkedQueue::new;
                     s.get();
                 });
     }
@@ -232,12 +232,12 @@ public class UnmodelledCallTest {
         Supplier<Object> made = Semaphore0::make;
         accepted(
                 () -> {
-                    Supplier<Object> s = ConcurrentHashMap::new;
+                    Supplier<Object> s = ConcurrentLinkedQueue::new;
                     assertEquals(false, s == null);
                 });
-        Supplier<Object> outside = ConcurrentHashMap::new;
-        assertEquals(ConcurrentHashMap.class, outside.get().getClass());
-        refused("new java.util.concurrent.ConcurrentHashMap()", () -> outside.get());
+        Supplier<Object> outside = ConcurrentLinkedQueue::new;
+        assertEquals(ConcurrentLinkedQueue.class, outside.get().getClass());
+        refused("new java.util.concurrent.ConcurrentLinkedQueue()", () -> outside.get());
         refused("new java.util.concurrent.Semaphore(int)", () -> made.get());
     }
 
@@ -264,7 +264,7 @@ public class UnmodelledCallTest {
                     Consumer<Semaphore> c = Semaphore::release;
                     c.accept(semaphore);
                 });
-        Lock lock = new ReentrantReadWriteLock().readLock();
+        Lock lock = new StampedLock().asReadLock();
         refused(
                 "java.util.concurrent.locks.Lock.lock()",
                 () -> {
@@ -325,16 +325,16 @@ public class UnmodelledCallTest {
     /** It keeps the method that it names, which reading it back compares. */
     @Test
     void serializableMethodReference() throws Exception {
-        SerializableSupplier made = ConcurrentHashMap::new;
+        SerializableSupplier made = ConcurrentLinkedQueue::new;
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         new ObjectOutputStream(bytes).writeObject(made);
         Object read =
                 new ObjectInputStream(new ByteArrayInputStream(bytes.toByteArray())).readObject();
-        assertEquals(ConcurrentHashMap.class, ((SerializableSupplier) read).get().getClass());
+        assertEquals(ConcurrentLinkedQueue.class, ((SerializableSupplier) read).get().getClass());
         refused(
-                "new java.util.concurrent.ConcurrentHashMap()",
+                "new java.util.concurrent.ConcurrentLinkedQueue()",
                 () -> {
-                    SerializableSupplier s = ConcurrentHashMap::new;
+                    SerializableSupplier s = ConcurrentLinkedQueue::new;
                 });
     }
 
@@ -397,8 +397,8 @@ public class UnmodelledCallTest {
                 "java.util.concurrent.locks.ReentrantLock.tryLock(long, TimeUnit)",
                 () -> new OwnLock().tryLock(1, TimeUnit.SECONDS));
         refused(
-                "java.util.concurrent.locks.ReentrantLock.newCondition()",
-                () -> new OwnLock().newCondition());
+                "java.util.concurrent.locks.ReentrantLock.hasQueuedThreads()",
+                () -> new OwnLock().hasQueuedThreads());
         refused(
                 "java.util.concurrent.locks.ReentrantLock.getQueuedThreads()",
                 () -> new OwnLock().queued());
@@ -499,9 +499,11 @@ public class UnmodelledCallTest {
                 "java.util.concurrent.atomic.AtomicInteger.lazySet(int)",
                 () -> new AtomicInteger(0).lazySet(1));
         refused(
-                "java.util.concurrent.locks.ReentrantLock.newCondition()",
-                () -> new ReentrantLock().newCondition());
-        refused("new java.lang.Thread(Runnable, String)", () -> new Thread(() -> {}, "name"));
+                "java.util.concurrent.locks.ReentrantLock.hasQueuedThreads()",
+                () -> new ReentrantLock().hasQueuedThreads());
+        refused(
+                "new java.lang.Thread(ThreadGroup, Runnable, String)",
+                () -> new Thread(null, () -> {}, "name"));
     }
 
     @Test
@@ -795,7 +797,7 @@ public class UnmodelledCallTest {
     @Test
     void locks() {
         refused("java.util.concurrent.locks.LockSupport.park()", () -> LockSupport.park());
-        Lock lock = new ReentrantReadWriteLock().readLock();
+        Lock lock = new StampedLock().asReadLock();
         refused("java.util.concurrent.locks.Lock.lock()", () -> lock.lock());
     }
 

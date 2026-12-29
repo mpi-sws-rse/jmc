@@ -5,6 +5,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import org.mpi_sws.jmc.api.mp.Nondet;
+import org.mpi_sws.jmc.runtime.JmcRuntime;
 
 /**
  * Programs that call {@link Thread#run()} themselves. With {@code direct} the body is run by that
@@ -211,16 +212,21 @@ final class DirectRunProgram {
         }
     }
 
+    /** The task of the worker in {@link #failsInAWorker}. */
+    static long failingWorker;
+
     /** A worker runs a body that fails. */
     static void failsInAWorker() {
         Thread worker =
                 new Thread(
-                        () ->
-                                new Thread(
-                                                () -> {
-                                                    throw new AssertionError("of the body");
-                                                })
-                                        .run());
+                        () -> {
+                            failingWorker = JmcRuntime.currentTask();
+                            new Thread(
+                                            () -> {
+                                                throw new AssertionError("of the body");
+                                            })
+                                    .run();
+                        });
         worker.start();
         join(worker);
     }
