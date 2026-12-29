@@ -81,7 +81,8 @@ public class JmcStaticUseVisitor extends ClassVisitor {
      */
     public static byte[] addCalls(byte[] classFile) {
         ClassReader reader = new ClassReader(classFile);
-        // The calls leave the operand stack as it was, so the frames of the class stay valid.
+        // The calls leave the operand stack as it was and none stands between a label and its
+        // NEW, so the frames of the class stay valid.
         ClassWriter writer = new ClassWriter(reader, ClassWriter.COMPUTE_MAXS);
         reader.accept(new JmcStaticUseVisitor(writer, false), 0);
         return writer.toByteArray();
@@ -208,10 +209,13 @@ public class JmcStaticUseVisitor extends ClassVisitor {
 
             @Override
             public void visitTypeInsn(int opcode, String type) {
+                super.visitTypeInsn(opcode, type);
                 if (opcode == Opcodes.NEW && isHooked(type)) {
+                    // After the instruction: a frame inside the arguments of the constructor
+                    // names the new object by the position of its NEW, which must stay the
+                    // instruction at that label.
                     ensure(this.mv, type);
                 }
-                super.visitTypeInsn(opcode, type);
             }
 
             @Override
