@@ -196,13 +196,14 @@ public class JmcManagedStaticVisitor extends ClassVisitor {
      *
      * <p>The pre-pass found the sequence in the received class file. If the buffered method does
      * not start with it any more, a visitor upstream changed it, and the class cannot be split
-     * correctly: this fails the instrumentation of the class.
+     * correctly: this fails the instrumentation of the class. One call may stand before it and stays:
+     * the note that the method is too large for the events of array elements.
      */
     private void removeAssertionStatusSequence() {
         List<AbstractInsnNode> real = new ArrayList<>(7);
         if (clinit != null) {
             for (AbstractInsnNode insn : clinit.instructions) {
-                if (insn.getOpcode() >= 0) {
+                if (insn.getOpcode() >= 0 && !(real.isEmpty() && isArrayNote(insn))) {
                     real.add(insn);
                     if (real.size() == 7) {
                         break;
@@ -216,6 +217,13 @@ public class JmcManagedStaticVisitor extends ClassVisitor {
         for (AbstractInsnNode insn : real) {
             clinit.instructions.remove(insn);
         }
+    }
+
+    /** Whether it is the call that {@link JmcReadWriteVisitor} puts at the beginning of a method. */
+    private static boolean isArrayNote(AbstractInsnNode insn) {
+        return insn instanceof MethodInsnNode call
+                && call.owner.equals("org/mpi_sws/jmc/runtime/JmcArrays")
+                && call.name.equals("notTracked");
     }
 
     /**

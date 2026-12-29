@@ -93,6 +93,20 @@ import java.util.function.UnaryOperator;
  * ended its wait and the waits that ended before. A wait ends only by a notification; a wait
  * with a timeout is treated like one without. A task that is not notified, or whose monitor
  * is never unlocked, waits without end.
+ * The two events around a static initialiser are accepted if the first says that the
+ * initialiser runs in every run (parameter {@code inEveryRun}) and names its class. They are
+ * no events of an execution, and what the initialiser does is events of its task like
+ * everything else the task does. Such an initialiser is accepted only if it begins while
+ * every other task that has started has finished: the threads started later are ordered
+ * after it by their start, as Java orders every use of a class after its initialisation.
+ * One that begins while another task has not finished is rejected: nothing would order it
+ * before a use of the class by that task, which task initialises would be no choice of the
+ * exploration, and the other tasks are kept waiting until it ends, which Java does not do.
+ * The start of a thread from inside an initialiser is rejected, as that thread would wait
+ * for its end.
+ * Every other static initialiser is rejected: it runs once, in whichever task uses the
+ * class first, and is repeated by the main task before the program in a later run, so the
+ * runs would not agree on it.
  * Every event the strategy has no case for is rejected with {@link
  * JmcUnsupportedEventException}: {@code tryLock} with a timeout, futures, executors, message
  * passing and parking among them, and also the join of a thread that is not started. The
@@ -102,8 +116,8 @@ import java.util.function.UnaryOperator;
  * MP_CONSTRAINT_EVENT}) is an exception: its refusal is also in the checker's own record, which
  * comes first, so it is reported in place of such a failure. The checker makes the report itself, with the
  * exception it sees, if the exception of the refusal leaves the main thread, and at the end
- * of the iteration if the exception leaves another thread: an earlier failure of the program
- * that the strategy holds is then not the one reported.
+ * of the iteration if the exception leaves another thread or the program catches it: an
+ * earlier failure of the program that the strategy holds is then not the one reported.
  *
  * <p>The checker offers the strategy the assertion failure of a thread other than the main
  * thread when the iteration has ended, and what leaves the main thread if it is not a halt
@@ -256,6 +270,9 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
      * runs, so the value such a field holds at the start of a run is not its initial value.
      */
     private final Set<String> staticsWrittenBefore = new HashSet<>();
+
+    /** For a task inside a static initialiser: how many static initialisers it is inside. */
+    private final Map<Long, Integer> initialising = new HashMap<>();
 
     /** For a task waiting at a join: the task it waits for. */
     private final Map<Long, Long> joining = new HashMap<>();
@@ -423,6 +440,11 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
     }
 
     @Override
+    public boolean knowsUpdateEvents() {
+        return true;
+    }
+
+    @Override
     public synchronized void initIteration(int iteration, JmcModelCheckerReport report)
             throws HaltCheckerException {
         super.initIteration(iteration, report);
@@ -455,6 +477,7 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
         waitOf.clear();
         waitLog.clear();
         waits = 0;
+        initialising.clear();
         lastAction.clear();
         startedByAnother.clear();
         staticsWrittenBefore.addAll(staticsWritten);
@@ -906,22 +929,44 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
         return wellBehavedOnly ? wellBehavedExecutions : explorer == null ? 0 : explorer.reported();
     }
 
+    /** The scheduler calls this for the tasks that it stops before main. */
+    @Override
+    public synchronized void writtenAfterTheEnd(JmcRuntimeEvent event) {
+        FieldLocation location = location(event);
+        if (location.isStatic()) {
+            // The event of a write of a static field follows the write.
+            staticsWritten.add(location.toString());
+        }
+    }
+
     @Override
     public synchronized void updateEvent(JmcRuntimeEvent event)
             throws HaltTaskException, HaltExecutionException {
         if (over) {
             // Not an event of the execution; see the field.
             if (event.getType() == JmcRuntimeEvent.Type.WRITE_EVENT) {
-                FieldLocation location = location(event);
-                if (location.isStatic()) {
-                    // The event of a write of a static field follows the write.
-                    staticsWritten.add(location.toString());
-                }
+                writtenAfterTheEnd(event);
             }
             return;
         }
-        super.updateEvent(event);
         Long task = event.getTaskId();
+        // Every beginning is counted here, also one that is rejected below and one of a run
+        // the bound has stopped, so that every end finds its beginning. An end without one is
+        // rejected before the trackers get it: theirs of the initialisers expects a beginning.
+        if (event.getType() == JmcRuntimeEvent.Type.START_STATIC_INIT_EVENT) {
+            initialising.merge(task, 1, Integer::sum);
+        } else if (event.getType() == JmcRuntimeEvent.Type.END_STATIC_INIT_EVENT) {
+            if (!initialising.containsKey(task)) {
+                if (undecided != null) {
+                    // The run is stopped; see below.
+                    return;
+                }
+                throw refusal(event.getType(), "the strategy jmt");
+            }
+            // An end is that of the initialiser begun last.
+            initialising.computeIfPresent(task, (t, in) -> in == 1 ? null : in - 1);
+        }
+        super.updateEvent(event);
         if (undecided != null) {
             // The bound has stopped the run; what its tasks do until they are stopped is no
             // event of it, and must not replace the error.
@@ -951,6 +996,13 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
             }
             abandoned = true;
             return;
+        }
+        if (!abandoned && event.getType() == JmcRuntimeEvent.Type.START_EVENT) {
+            Long starter = event.getParam("startedBy");
+            if (starter != null && !starter.equals(task) && initialising.containsKey(starter)) {
+                // The thread could not run before the initialiser ends.
+                throw refusal(event.getType(), "the strategy jmt inside a static initialiser");
+            }
         }
         switch (event.getType()) {
             case START_EVENT:
@@ -1009,6 +1061,20 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
                     abandoned = true;
                 }
                 break;
+            case START_STATIC_INIT_EVENT:
+                // The trackers have the event and keep the other tasks waiting until the
+                // initialiser ends.
+                if (!runsInEveryRun(event)) {
+                    throw refusal(event.getType(), "the strategy jmt");
+                }
+                if (!isAlone(task)) {
+                    throw refusal(
+                            event.getType(),
+                            "the strategy jmt while another thread has not finished");
+                }
+                break;
+            case END_STATIC_INIT_EVENT:
+                break;
             case HALT_EVENT:
                 // A task that ends with an error of the program that nothing in it catches (an
                 // assertion failure, for example) says so before it finishes. Nothing is
@@ -1022,6 +1088,26 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
             default:
                 throw refusal(event.getType(), "the strategy jmt");
         }
+    }
+
+    /**
+     * Whether the beginning of a static initialiser says that the initialiser runs at the
+     * first use of its class in every run, and names the class.
+     */
+    private static boolean runsInEveryRun(JmcRuntimeEvent event) {
+        return event.getParams() != null
+                && event.getParam("class") != null
+                && Boolean.TRUE.equals(event.getParam("inEveryRun"));
+    }
+
+    /** Whether every other task that has started has finished. */
+    private boolean isAlone(Long task) {
+        for (Map.Entry<Long, Status> other : status.entrySet()) {
+            if (!other.getKey().equals(task) && other.getValue() != Status.FINISHED) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**

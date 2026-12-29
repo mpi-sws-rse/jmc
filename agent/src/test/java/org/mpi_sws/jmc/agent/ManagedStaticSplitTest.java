@@ -2035,11 +2035,33 @@ class ManagedStaticSplitTest {
             assertTrue(methods.containsAll(added), "added: " + methods);
 
             Class<?> c = StaticsAsm.load(b.binary(), out, Collections.emptyMap());
-            Object got = desc.startsWith("(I)")
-                    ? c.getMethod(name, int.class).invoke(null, 1)
-                    : c.getMethod(name).invoke(null);
+            Method kept = publicStaticMethod(c, name, desc);
+            Object got = desc.startsWith("(I)") ? kept.invoke(null, 1) : kept.invoke(null);
             assertEquals(result, got, b.name + "." + name + desc);
         }
+    }
+
+    /**
+     * Finds a public static method by its name and whole descriptor. {@link Class#getMethod} does
+     * not take the return type: if a class has {@code run1()I} and {@code run1()V}, it can return
+     * either.
+     *
+     * @param c the class
+     * @param name the name of the method
+     * @param desc its descriptor
+     * @return the method
+     * @throws NoSuchMethodException if there is none
+     */
+    private static Method publicStaticMethod(Class<?> c, String name, String desc)
+            throws NoSuchMethodException {
+        for (Method m : c.getMethods()) {
+            if (m.getName().equals(name)
+                    && Modifier.isStatic(m.getModifiers())
+                    && org.objectweb.asm.Type.getMethodDescriptor(m).equals(desc)) {
+                return m;
+            }
+        }
+        throw new NoSuchMethodException(c.getName() + "." + name + desc);
     }
 
     /**

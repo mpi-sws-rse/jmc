@@ -2,7 +2,6 @@ package org.mpi_sws.jmc.api.mp;
 
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
-import org.mpi_sws.jmc.runtime.JmcUnsupportedEventException;
 import org.mpi_sws.jmc.runtime.scheduling.PrimitiveValue;
 import org.mpi_sws.jmc.strategies.mp.ApiCallers;
 import org.mpi_sws.jmc.strategies.mp.CallMarks;
@@ -82,7 +81,7 @@ public final class Nondet {
         MpThread.exitIfStale();
         MpThread.confirm(caller, answer);
         if (!(answer instanceof PrimitiveValue pv)) {
-            throw new JmcUnsupportedEventException(
+            throw JmcRuntime.unanswered(
                     JmcRuntimeEvent.Type.ND_EVENT,
                     "the configured strategy (no PrimitiveValue came back; got " + answer + ")");
         }

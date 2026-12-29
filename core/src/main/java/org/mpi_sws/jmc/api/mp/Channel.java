@@ -389,12 +389,12 @@ public final class Channel {
             throw HaltExecutionException.error(f.message());
         }
         if (!(answer instanceof MpDeliveryValue d)) {
-            throw new JmcUnsupportedEventException(
+            throw JmcRuntime.unanswered(
                     JmcRuntimeEvent.Type.MP_RECV_REQUEST_EVENT,
                     "the configured strategy (no MpDeliveryValue came back; got " + answer + ")");
         }
         if (!d.isBottom() && d.value() instanceof MpDeliveryValueAdapter.ReplayPlaceholder) {
-            throw new JmcUnsupportedEventException(
+            throw JmcRuntime.unanswered(
                     JmcRuntimeEvent.Type.MP_RECV_REQUEST_EVENT,
                     "replay (a recorded delivery reached the task unresolved; the replaying strategy "
                             + "must substitute the message from its own buffers)");

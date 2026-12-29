@@ -30,7 +30,10 @@ import org.mpi_sws.jmc.runtime.Generation;
 import org.mpi_sws.jmc.runtime.HaltCheckerException;
 import org.mpi_sws.jmc.runtime.HaltExecutionException;
 import org.mpi_sws.jmc.runtime.HaltTaskException;
+import org.mpi_sws.jmc.runtime.JmcRefusal;
+import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
+import org.mpi_sws.jmc.runtime.JmcUnsupportedEventException;
 import org.mpi_sws.jmc.runtime.scheduling.MpDeliveryValue;
 import org.mpi_sws.jmc.runtime.scheduling.MpFaultValue;
 import org.mpi_sws.jmc.runtime.scheduling.PrimitiveValue;
@@ -215,6 +218,11 @@ public class MustStrategy extends TrackActiveTasksStrategy
     public void setAssertionsAsErr(boolean on) {
         refuseInCutoffMode("failed assertions as a status");
         assertionsAsErr = on;
+    }
+
+    @Override
+    public boolean knowsUpdateEvents() {
+        return true;
     }
 
     @Override
@@ -1643,6 +1651,16 @@ public class MustStrategy extends TrackActiveTasksStrategy
             case MP_RECV_REQUEST_EVENT -> onRecv(task, event);
             case ND_EVENT -> onNondet(task, event);
             case MP_CONSTRAINT_EVENT -> onConstraint(task, event);
+            case REACTIVE_EVENT_RANDOM_VALUE ->
+            {
+                if (!JmcRuntime.isToldToStop()) {
+                    // Refused here and not in the API, so that it is no failure of the process.
+                    JmcUnsupportedEventException refusal = new JmcUnsupportedEventException(
+                            event.getType(), "the strategy must (Nondet explores a choice)");
+                    fail(refusal.getMessage());
+                    throw JmcRefusal.recorded(refusal);
+                }
+            }
             case READ_EVENT ->
             {
                 if (memory) {

@@ -68,7 +68,9 @@ What the program throws fails the test as follows:
   task, and `get()` throws it as an `ExecutionException`.
 
 An `Error` that the thread or the task catches itself does not fail the test. A call that JMC does not support fails the
-test in whichever thread it occurs, and so does an error of JMC itself unless the program catches it. An assumption that
+test in whichever thread it occurs. So does an exception of the strategy itself on an operation of the program, even if
+the program catches it: the strategy has lost an event, so the rest of the exploration cannot be trusted. An `Error`
+thrown there counts as one of the program, so it does not fail the test if the program catches it. An assumption that
 does not hold (`JmcAssume`) is no failure: it halts its thread or task, and whoever calls `get()` on that task. What
 the other threads do still counts. The processes of the message-passing API have
 [their own rules](must-api.md#failures-finally-assertions).
@@ -96,8 +98,106 @@ the execution ends when none can go on.
 - Threads or pool tasks that wait for each other at a join or `get()` after the end of main are not reported: the
   execution counts as completed. While main itself waits, such a deadlock without a lock hangs the check.
 
-The strategies `random` and `pct` end an execution with main. What the other threads would do after
-that, a failure included, is not seen: let main join its threads.
+The strategies `random`, `pct` and `fair-pct` end an execution with main. What the other threads would do after
+that, a failure included, is not seen: let main join its threads. Such a thread still runs its `finally` blocks when it is
+ended, possibly while the next execution has begun, which can then read a static field that the block has written.
+
+## Threads that JMC does not control
+
+JMC controls main, the threads that instrumented code makes with `new Thread` or with an instrumented subclass of it, and
+the tasks of the thread pools that it replaces. Virtual threads made by the program are not supported. The JDK and
+libraries that are not instrumented have threads of their own, and these can run functions of the program.
+
+- Calls that are known to do this are refused in instrumented code ("not supported"), among them: tasks for a
+  `java.util.Timer`, actions of a `java.lang.ref.Cleaner`, parallel streams, `Arrays.parallelSetAll`,
+  `Arrays.parallelPrefix`, `Arrays.parallelSort` of an array of objects, and the classes of `java.util.concurrent` that
+  JMC does not replace.
+- Otherwise the check ends with "not supported: code of the program on a thread that JMC does not control" when such a
+  thread reaches an event or a scheduling point, and names the thread. If the program waits in a loop or inside a library
+  for what that thread should have done, the check can hang instead.
+- **Not always seen:** a parallel stream that a library starts, or that the program starts by reflection. If the calling
+  thread happens to do all the work itself, no other thread reaches JMC, and the check can say "completed" although it has
+  not explored the other orders. The same holds for any library that gives work to its own threads only sometimes.
+- **Not seen:** a thread that gets there only after the last execution has ended, and one that does nothing that is an
+  event. Under `random` and `pct`, for example, accesses to array elements are no events by default.
+
+## Array elements
+
+Under `trust` and the estimators, every access to an array element in instrumented code is an event, as an access to a
+field is. It adds executions only where threads share elements. The option `arrayElements=false` switches the events off.
+
+If a check with such a strategy finds no failure but has not seen all accesses, its result is "incomplete", with a reason
+such as `array elements not tracked in java.nio.ByteBuffer.wrap`: executions can be missing. The log says so, and
+`JmcModelCheckerReport.getIncomplete()` returns the reason; a JUnit test still passes. The reasons are:
+
+- The events are switched off, or `instrumentationLevel` is `sync_points_only`.
+- A library got an array of the program (as an array; for `Object` see below): what it does with the elements is not
+  seen. An array made for the call alone, as for `String.format("%s", x)`, does not count. If the call came in a static
+  initializer or before the check, all later checks of the JVM say so. Copy the elements in a loop instead, or let the
+  agent instrument the library.
+- An enum or a class with a finalizer uses an array: the agent does not change such classes.
+- A method is too large for the added code.
+
+JMC knows what these methods do with the elements, so they are no such reason: `clone` of an array, `System.arraycopy`,
+`toArray(T[])` of a collection, `getChars`, `String.valueOf(char[])`, a string made of a whole `char[]` or `byte[]`, and
+`fill`, `setAll`, `sort`, `copyOf`, `copyOfRange`, `equals`, `hashCode` and `toString` of `java.util.Arrays`. Java does not
+say in which order they use the elements. A check explores one order: from the first to the last, where `arraycopy` writes
+each element before it reads the next, and `sort` reads all before it writes. What another order would show is not found.
+
+Not noticed, so the check says "completed": an array that a library returns and still uses, such as `ByteBuffer.array()`,
+an array that a library gets inside another object, and an array that is passed as `Object`, except to the methods that are known to use it, such as `Array.get`, and to
+Scala's library, which gets generic arrays in this way. (`Option`, tuples and functions only pass it on and do not count.)
+
+`random`, `pct` and `fair-pct` have no events for array elements and do not say so: they do not switch threads there.
+
+## Programs that do not repeat an execution
+
+`trust` runs an execution again to reach a point where it can go on differently, so what a program does may depend only
+on the order of its threads. If the part that is run again does something else than before, the check ends with "it did
+not repeat an execution" and names the first difference. This says nothing about the program's correctness. Usual causes:
+
+- a static field that keeps its value from an earlier execution, for example a cache or a counter;
+- a static initialiser: the execution that uses a class first in the JVM runs it at that point, later ones at their
+  start. The class can be one that the compiler adds, as for a `switch` over an enum;
+- the clock, and random numbers.
+
+The second cause concerns correct programs too: one is refused if it uses a class with a static initialiser for the
+first time after another recorded step, such as a write of a field that threads can share, making a lock, or the use of
+another such class:
+
+```java
+Config.size = 5;            // a write of a static field
+int x = Table.first;        // the first use of Table, which has a static initialiser
+```
+
+There are two remedies:
+
+- Have such classes initialised before the check starts, for example with `Class.forName("com.example.Table")` in a static
+  initialiser of the test class. Every execution then runs their initialisers at its start.
+- Give the agent the option `jmcManagedStatics=on`, for example
+  `-javaagent:jmc-agent.jar=instrumentingPackages=com.example,jmcManagedStatics=on,jmcRuntimeJarPath=jmc.jar`. Every
+  execution then initialises such a class at its first use. The option is new: it works with `trust`, `random` and `pct`,
+  and the Gradle plugin has no setting for it. Much of what it cannot handle ends with "not supported", for example an
+  interface with a field that is not a constant, or under `trust` a class that is first used after a thread was started
+  and then used by a second thread, main included. The static fields of an enum, and of a class that is not instrumented,
+  keep their values from one execution to the next.
+
+Not everything is noticed: a difference in values alone, as long as the program reads, writes and locks the same, and a
+difference after the part that is run again.
+
+A correct program is refused too, with "not supported", if a part that is run again contains an operation that `trust`
+does not record: an access through `null` whose exception the program catches.
+
+## Random numbers
+
+A `JmcRandom` gets its numbers from the strategy under `random`, `pct`, `fair-pct`, `mp-random` and the estimators built
+on `random`. They try some values, not all. A seed given to `JmcRandom` is ignored. The strategies `trust`, `must`, `jmt`
+and `mp-state`, and those built on them, do not give any numbers: the check ends with an error that names the event
+`REACTIVE_EVENT_RANDOM_VALUE`. Under `must`, use `Nondet`: every choice is explored.
+
+**Not noticed:** random numbers of Java itself, such as `java.util.Random`, `Math.random()` and `ThreadLocalRandom`. No
+strategy chooses or records them. A check tries the values that happen to come, and it can say "completed" although
+another value fails.
 
 ## Visualizing the execution graphs
 

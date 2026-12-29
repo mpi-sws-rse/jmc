@@ -229,8 +229,17 @@ public class SymbolicNamesUnderTrustTest {
      */
     @Test
     public void assertionInFinallyDoesNotHideTheRefusal() throws Exception {
+        List<SymbolicNamesUnderTrustProgram> programs =
+                Collections.synchronizedList(new ArrayList<>());
         assertRefusedWithoutViolation(
-                "finally", SymbolicNamesUnderTrustProgram::idDiffersAndMainAssertsInFinally);
+                "finally",
+                (program, name) -> {
+                    programs.add(program);
+                    return program.idDiffersAndMainAssertsInFinally(name);
+                });
+        long failed =
+                programs.stream().filter(p -> p.assertedWithoutAResult.get() != null).count();
+        assertEquals(1, failed, "executions in which the assertion of the finally block failed");
     }
 
     /**
