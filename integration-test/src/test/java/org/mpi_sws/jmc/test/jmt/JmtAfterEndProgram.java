@@ -13,6 +13,12 @@ public class JmtAfterEndProgram {
      */
     static int s2;
 
+    /** Written by {@link #hiddenFailure}; no initializer. */
+    static int s3;
+
+    /** As {@link #s3}, for the other value of the read. */
+    static int s4;
+
     private volatile int v;
 
     private static void waitWithoutEnd() {
@@ -47,6 +53,71 @@ public class JmtAfterEndProgram {
             waitWithoutEnd();
         } finally {
             s = 1;
+        }
+    }
+
+    /**
+     * As {@link #staticWriteInFinally()}, but a second thread reads the static field, waits
+     * without end and writes the field in its {@code finally} block, which it enters only
+     * when it is stopped. The main thread waits for it.
+     */
+    public void staticWriteInFinallyOfAnotherThread() {
+        Thread t = new Thread(() -> v = 1);
+        Thread u =
+                new Thread(
+                        () -> {
+                            if (s != 0) {
+                                throw new AssertionError(
+                                        "read " + s + " from the static field in the thread");
+                            }
+                            try {
+                                waitWithoutEnd();
+                            } finally {
+                                s = 1;
+                            }
+                        });
+        t.start();
+        int a = v;
+        try {
+            t.join();
+            u.start();
+            u.join();
+        } catch (InterruptedException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /**
+     * The second thread fails in every execution in which main has read {@code failsAt}. In the
+     * other executions it waits without end and writes the static field when it is stopped. If
+     * that value is taken for the initial one of the next run, the failure is not found.
+     */
+    public void hiddenFailure(int failsAt) {
+        Thread t = new Thread(() -> v = 1);
+        t.start();
+        int a = v;
+        Thread u =
+                new Thread(
+                        () -> {
+                            if (a == failsAt && (failsAt == 0 ? s3 : s4) == 0) {
+                                throw new AssertionError("fails at " + a);
+                            }
+                            try {
+                                waitWithoutEnd();
+                            } finally {
+                                if (failsAt == 0) {
+                                    s3 = 1;
+                                } else {
+                                    s4 = 1;
+                                }
+                            }
+                        });
+        try {
+            t.join();
+            u.start();
+            u.join();
+        } catch (InterruptedException e) {
+            throw new IllegalStateException(e);
         }
     }
 
