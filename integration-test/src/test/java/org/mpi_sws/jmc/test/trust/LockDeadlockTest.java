@@ -356,7 +356,7 @@ public class LockDeadlockTest {
                 List.of(),
                 results(config, LockDeadlockProgram::alwaysDeadlocks, blocked),
                 "complete executions");
-        assertEquals(2, blocked[0], "blocked executions before the last iteration");
+        assertEquals(3, blocked[0], "blocked executions");
     }
 
     /** The estimates of the number of executions; the mean is close to the real number. */

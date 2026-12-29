@@ -75,6 +75,7 @@ public class DagEstimationStrategy extends RandomSchedulingStrategy implements E
      */
     @Override
     public void updateEvent(JmcRuntimeEvent event) throws HaltTaskException, HaltExecutionException {
+        EstimationStrategy.refuseLocks(event);
         super.updateEvent(event);
         List<Event> events = compileRuntimeEvent(event);
         est.updateEvent(events, getActiveTasks());
@@ -122,5 +123,14 @@ public class DagEstimationStrategy extends RandomSchedulingStrategy implements E
     @Override
     public boolean needsArrayElements() {
         return true;
+    }
+
+    /**
+     * Returns the estimation collector (used in tests to inspect the accumulated estimates).
+     *
+     * @return the collector.
+     */
+    public EstimationCollector getEstimationCollector() {
+        return estimationCollector;
     }
 }

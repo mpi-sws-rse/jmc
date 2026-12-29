@@ -338,6 +338,15 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
     /** Whether the current run cannot satisfy its request any more. */
     private boolean abandoned;
 
+    /** Whether the last iteration of the budget left executions unexplored. */
+    private boolean unexplored;
+
+    /**
+     * Whether the main task has ended the check itself in the current run, with a halt of the
+     * checker. It has no finish event then, and has not failed.
+     */
+    private boolean endedByTheProgram;
+
     /**
      * The first refusal of an event, if there is one. It is what the check ends with: an error
      * the strategy records later in the same run (the task of a refused lock attempt that
@@ -485,6 +494,7 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
         eventsAfterFailureBound =
                 Integer.getInteger(EVENTS_AFTER_FAILURE_PROPERTY, DEFAULT_EVENTS_AFTER_FAILURE);
         abandoned = false;
+        endedByTheProgram = false;
         blocked = false;
         over = false;
         deferred = null;
@@ -697,6 +707,9 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
         }
         running = false;
         result = null;
+        if (endedByTheProgram) {
+            cutByTheProgram();
+        }
         boolean finished = true;
         for (Map.Entry<Long, Status> task : status.entrySet()) {
             // The main task has no finish event if it ended with an assertion failure.
@@ -750,8 +763,18 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
             Message end = endWith(certainFailure);
             throw HaltCheckerException.error(end.error, end.cause);
         }
-        if (wellBehavedOnly || !resultOwed) {
+        if (wellBehavedOnly) {
             warnOfUnsupportedPins();
+            unexplored = trail != null && trail.hasNext();
+            warnOfUnexplored();
+            return;
+        }
+        if (!resultOwed) {
+            // The last iteration gave the explorer nothing, so its answer is not known: the
+            // exploration is not known to be complete.
+            warnOfUnsupportedPins();
+            unexplored = true;
+            warnOfUnexplored();
             return;
         }
         try {
@@ -764,7 +787,9 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
             return;
         }
         // The explorer asks for another run, which is not performed.
+        unexplored = true;
         warnOfUnsupportedPins();
+        warnOfUnexplored();
         if (failedRuns > 0) {
             LOGGER.warn(
                     "The checking ended before the exploration of the strategy jmt was complete;"
@@ -774,6 +799,29 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
                             + " are not executions of the program",
                     failedRuns);
         }
+    }
+
+    private void warnOfUnexplored() {
+        if (unexplored) {
+            LOGGER.warn(
+                    "The checking ended before the exploration of the strategy jmt was complete:"
+                            + " {} executions were reported so far.{}",
+                    exploredExecutions(),
+                    wellBehavedOnly
+                            ? ""
+                            : " The strategy first runs every execution without an unjustified"
+                                    + " read and reports executions afterwards, so the number"
+                                    + " can be 0 after many runs.");
+        }
+    }
+
+    /**
+     * Whether the checking ended, at its last iteration, before the exploration was complete.
+     * Known after {@link #reportLastIteration}.
+     */
+    @Override
+    public synchronized boolean hasUnexplored() {
+        return unexplored;
     }
 
     @Override
@@ -880,8 +928,9 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
         if (request.base == null && request.pins.isEmpty()) {
             return false;
         }
-        if (mainFinished()) {
-            // The failure of another task, offered after the main task has ended: no task can
+        if (mainFinished() || endedByTheProgram) {
+            // The failure of another task, offered after the main task has ended (also by
+            // ending the check itself, which leaves it without a finish event): no task can
             // wait for the others here. The strategy takes the failure over; whether the run
             // is an execution is decided at its end, as for a failure of the main task.
             if (deferred == null) {
@@ -924,6 +973,60 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
     @Override
     public synchronized int exploredExecutions() {
         return wellBehavedOnly ? wellBehavedExecutions : explorer == null ? 0 : explorer.reported();
+    }
+
+    /**
+     * The main task has ended the check itself. The checker calls this before it offers the
+     * failure of another task, which the decision on such an offer relies on: the main task has
+     * no finish event, and the offer must not be taken for a failure of the main task. What the
+     * end means for the run is decided when the iteration is reset ({@link #resetIteration}),
+     * after that offer.
+     *
+     * @return always {@code null}: what the strategy holds is reported by {@link
+     *     #reportLastIteration}, with its cause
+     */
+    @Override
+    public synchronized String endedByTheProgram() {
+        endedByTheProgram = true;
+        return null;
+    }
+
+    /**
+     * The end of a run that the main task has cut short by ending the check itself. The events
+     * so far are no execution, so the run is not judged and not given to the explorer, and that
+     * a started thread was not joined is no error of it. An error of the strategy for this run
+     * and a failure of the program that an earlier run has shown for certain are reported as at
+     * the end of the budget ({@link #reportLastIteration}), unless the checker reports the
+     * failure of a task of this run itself, which it does before.
+     *
+     * <p>A failure of the cut run that the strategy has taken over is kept, for that report, if
+     * the run has no pinned read and no base: each of its reads has read a write that happens
+     * before it or the initial value, so the failure has occurred in every execution that
+     * begins like this run. In every other run a read may have taken a value that no execution
+     * gives it, which only the end of the run and the explorer could tell: the failure is
+     * dropped with a warning. The check then ends as incomplete, unless it ends with an error.
+     *
+     * <p>Not cut: a run that the strategy had ended before because no task could go on. Its
+     * events are an execution, and what the stopped main task throws on its way out is not
+     * code of the execution; the run is judged like every other.
+     */
+    private void cutByTheProgram() {
+        if (over && blocked) {
+            return;
+        }
+        if (deferred != null && !abandoned && failure == null) {
+            if (request.base == null && request.pins.isEmpty() && chosenPins == 0) {
+                if (certainFailure == null) {
+                    certainFailure = deferred;
+                }
+            } else {
+                LOGGER.warn(
+                        "The strategy jmt did not judge a failure of the run in which the"
+                                + " program ended the check: {}",
+                        describe(deferred));
+            }
+        }
+        abandoned = true;
     }
 
     /** The scheduler calls this for the tasks that it stops before main. */

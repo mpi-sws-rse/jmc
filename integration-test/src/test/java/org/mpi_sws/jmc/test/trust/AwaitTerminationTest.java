@@ -26,6 +26,10 @@ public class AwaitTerminationTest {
     private static final String REFUSED =
             "not supported: awaitTermination of a thread pool in a deadlock, under trust";
 
+    /** The estimators do not support {@code jmcManagedStatics=on}. */
+    private static final String FIRST_USE =
+            "is initialized at its first use, not supported by this strategy";
+
     private interface Program {
         void run() throws InterruptedException;
     }
@@ -56,16 +60,25 @@ public class AwaitTerminationTest {
     }
 
     private static void refused(String strategy, Program program) {
+        refused(strategy, REFUSED, program);
+    }
+
+    private static void refused(String strategy, String text, Program program) {
         JmcCheckerException e =
                 assertThrows(JmcCheckerException.class, () -> check(strategy, program));
-        assertTrue(e.toString().contains(REFUSED), e.toString());
+        assertTrue(e.toString().contains(text), e.toString());
     }
 
     @ParameterizedTest
     @ValueSource(strings = {"trust", "trust-estimation", "wg-trust-estimation", "testor"})
     void mainHoldsTheLock(String strategy) {
-        refused(strategy, () -> AwaitTerminationProgram.mainHoldsTheLock(false));
-        refused(strategy, () -> AwaitTerminationProgram.mainHoldsTheLock(true));
+        // With the agent option the estimators end the check before, at the first use of a class.
+        String text =
+                "on".equals(System.getProperty("jmc.managedStatics")) && !strategy.equals("trust")
+                        ? FIRST_USE
+                        : REFUSED;
+        refused(strategy, text, () -> AwaitTerminationProgram.mainHoldsTheLock(false));
+        refused(strategy, text, () -> AwaitTerminationProgram.mainHoldsTheLock(true));
     }
 
     @Test

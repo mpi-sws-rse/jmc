@@ -4,6 +4,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
 import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
 import org.mpi_sws.jmc.checker.JmcModelChecker;
@@ -490,5 +493,68 @@ public class ReplacementRefusalTest {
                                         assertEquals(List.of(1), new ArrayList<>(list));
                                     }));
         }
+    }
+
+    /**
+     * The refused call ends a thread that holds a lock, and another thread waits for that lock without end.
+     * The check still ends, and names the call.
+     */
+    @Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "trust", "must", "mp-random"})
+    public void refusedWithTheLockHeld(String strategy) {
+        refusedWithTheLockHeld(strategy, ReplacementRefusalTest::keepsTheLock);
+    }
+
+    private static void refusedWithTheLockHeld(String strategy, JmcFunctionalTestTarget.Target program) {
+        JmcCheckerException e =
+                assertThrows(
+                        JmcCheckerException.class,
+                        () ->
+                                new JmcModelChecker(
+                                                new JmcCheckerConfiguration.Builder()
+                                                        .numIterations(20)
+                                                        .strategyType(strategy)
+                                                        .seed(1L)
+                                                        .reportPath("build/test-results/refusal-held")
+                                                        .build())
+                                        .check(
+                                                new JmcFunctionalTestTarget(
+                                                        "refusal-held", program)));
+        assertEquals("not supported: java.util.concurrent.locks.Condition.awaitNanos(long)", e.getMessage());
+    }
+
+    /** The same with a thread that the program has made and never starts. */
+    @Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "trust", "must", "mp-random"})
+    public void refusedWithTheLockHeldAndAThreadNeverStarted(String strategy) {
+        refusedWithTheLockHeld(
+                strategy,
+                () -> {
+                    new Thread(() -> {});
+                    keepsTheLock();
+                });
+    }
+
+    private static void keepsTheLock() {
+        ReentrantLock lock = new ReentrantLock();
+        Condition condition = lock.newCondition();
+        inThread(
+                () -> {
+                    lock.lock();
+                    try {
+                        condition.awaitNanos(1);
+                    } catch (InterruptedException e) {
+                        throw new IllegalStateException(e);
+                    }
+                    lock.unlock(); // not in a finally block, so the refusal leaves the lock taken
+                });
+        // The first thread has ended with the lock, so this one waits in every execution.
+        inThread(
+                () -> {
+                    lock.lock();
+                    lock.unlock();
+                });
     }
 }

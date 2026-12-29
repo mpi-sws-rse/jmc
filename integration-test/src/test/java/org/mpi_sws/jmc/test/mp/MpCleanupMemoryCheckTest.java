@@ -203,15 +203,20 @@ public class MpCleanupMemoryCheckTest {
     /** Inherits the constant. */
     private static final class WithDefaults implements Defaults {}
 
-    /** The {@code finally} block is the first code to use a constant of an interface; main uses it through a class. */
-    @RefusedAtFirstUse(value = "Defaults", refusal = RefusedAtFirstUse.INTERFACE_FIELD)
+    /**
+     * The {@code finally} block is the first code to use a constant of an interface; main uses it
+     * through a class. Either use is refused, and the message names the interface.
+     */
     @Test
     @SuppressWarnings("checkstyle:MethodName")
-    public void interfaceConstantFirstUsedByCleanup_passes() throws Exception {
-        JmcModelCheckerReport r = check("cleanup-interface-constant", () -> program(
-                () -> assertEquals(7, Defaults.SIZE),
-                () -> assertEquals(7, WithDefaults.SIZE)));
-        assertEquals(1, r.getTotalIterations());
+    public void interfaceConstantFirstUsedByCleanup_isRefused() {
+        JmcCheckerException e = assertThrows(JmcCheckerException.class,
+                () -> check("cleanup-interface-constant", () -> program(
+                        () -> assertEquals(7, Defaults.SIZE),
+                        () -> assertEquals(7, WithDefaults.SIZE))));
+        assertEquals("not supported: class "
+                + "org.mpi_sws.jmc.test.mp.MpCleanupMemoryCheckTest$Defaults"
+                + " is an interface with a field that is not a constant", e.getMessage());
     }
 
     /** Settings with a value that the constructor sets. */
