@@ -61,10 +61,11 @@ public class JmcVisitor {
      *       JmcScheduledExecutorClassVisitor} → {@code JmcFutureTaskClassVisitor} → {@code
      *       JmcExecutorsClassVisitor} → {@link JmcAtomicVisitor} → {@link JmcReentrantLockVisitor} →
      *       {@code ThreadClassVisitor} → {@code ThreadCallReplacerClassVisitor} → {@link
-     *       JmcNativeMethodVisitor} → {@link JmcCollectionVisitor} → {@link
-     *       JmcThreadLocalRandomVisitor} → {@link JmcThreadSubclassVisitor} → {@link
-     *       JmcUnmodelledVisitor} → {@link JmcThreadNameVisitor} → {@code ReadWriteClassVisitor} → the
-     *       {@link org.objectweb.asm.ClassWriter} that emits the result.
+     *       JmcNativeMethodVisitor} → {@link JmcConcurrentHashMapVisitor} → {@link
+     *       JmcCollectionVisitor} → {@link JmcThreadLocalRandomVisitor} → {@link
+     *       JmcThreadSubclassVisitor} → {@link JmcUnmodelledVisitor} → {@link JmcThreadNameVisitor} →
+     *       {@code ReadWriteClassVisitor} → the {@link org.objectweb.asm.ClassWriter} that emits the
+     *       result.
      * </ol>
      *
      * <p>With {@link InstrumentationLevel#SYNC_POINTS_ONLY}, the read/write visitor is omitted;
