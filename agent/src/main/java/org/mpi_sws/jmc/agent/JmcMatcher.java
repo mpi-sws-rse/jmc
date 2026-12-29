@@ -33,7 +33,9 @@ public class JmcMatcher {
      * {@code BlockContext$DefaultBlockContext$}. If that class were instrumented and initialized at
      * its first use, {@code BlockContext$} could find {@code null}, since it has no call that
      * initializes the classes it uses. None has state that the threads of a check share. The classes
-     * nested in the factory belong to it.
+     * nested in the factory belong to it. {@code ExecutionContextImpl$} reads objects of {@code
+     * scala.math} and {@code scala.runtime} and does not use what it finds, and that of {@code
+     * ExecutionContext$} only for default arguments, which nothing in the library asks it for.
      */
     private static final Set<String> SCALA_AS_IT_IS =
             Set.of(
@@ -73,6 +75,18 @@ public class JmcMatcher {
      */
     static boolean isOfScalaLibrary(String typeName) {
         return typeName.startsWith(SCALA);
+    }
+
+    /**
+     * Whether JMC leaves a class of the Scala library as it is with every setting. It does not matter
+     * if the static fields that such a class reads are not initialized (see {@link #SCALA_AS_IT_IS}).
+     *
+     * @param typeName the name of the class, with dots
+     * @return {@code true} for one of these few classes
+     */
+    public static boolean isLeftAsItIs(String typeName) {
+        return SCALA_AS_IT_IS.contains(typeName)
+                || typeName.startsWith(SCALA_THREAD_FACTORY + "$");
     }
 
     /**
@@ -135,8 +149,7 @@ public class JmcMatcher {
             }
         }
         if (isOfScalaLibrary(typeName)) {
-            if (SCALA_AS_IT_IS.contains(typeName)
-                    || typeName.startsWith(SCALA_THREAD_FACTORY + "$")) {
+            if (isLeftAsItIs(typeName)) {
                 return false;
             }
             return scalaLibrary

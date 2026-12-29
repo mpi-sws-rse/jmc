@@ -600,6 +600,7 @@ With every setting a check ends with "not supported" if the program uses
 With `scalaLibrary = true` a check also ends with "not supported" if the program uses
 
 - `TrieMap`, which uses atomic field updaters and `ThreadLocalRandom`. It cannot be used by leaving it out with `excludedPackages`: it is then refused by name;
+- the deserialization of a Scala function, because the library makes it with a method handle that JMC does not know;
 - `Symbol`, whose cache has a `ReentrantReadWriteLock`. Leave it out with `excludedPackages = listOf("scala.UniquenessCache")`. A check then does not see the accesses to the cache.
 
 If the library is not instrumented, as by default, a check also refuses
@@ -614,6 +615,8 @@ If the library is not instrumented, as by default, a check does not see, and doe
 - locks inside the library, such as the one under which `LazyList` and `Stream` compute an element. If another thread needs such a lock while the computation is suspended by JMC, the check can hang.
 
 If `excludedPackages` leaves out only a part of the library, this holds for that part, and threads and waits in it can stay unseen.
+
+With the agent option `jmcManagedStatics=on`, a part of the library that is not instrumented must not use a static field of a part that is. If such a class is loaded, every check in that JVM ends with "not supported" and "which is outside the instrumented packages". This happens if `scala.collection.mutable.` is instrumented alone, since classes such as `List` use its objects, and it can happen with a part that `excludedPackages` leaves out. It does not happen if the whole library is left out, or only `scala.UniquenessCache`.
 
 A shutdown hook (`scala.sys.addShutdownHook`, `scala.sys.ShutdownHookThread`) is not refused with any setting: its thread runs when the JVM ends, outside every check, as with Java's `Runtime.addShutdownHook`.
 

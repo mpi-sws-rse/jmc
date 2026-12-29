@@ -53,7 +53,8 @@ public class PremainInstrumentor implements ClassFileTransformer {
                     + " instrumentingPackages next to the packages of the program, which is left"
                     + " out if it is not named; this prefix does not cover Promise and Future. Use"
                     + " random or pct then, since by default trust can hang on a correct program,"
-                    + " and executions can be lost. A package of the program inside scala is"
+                    + " and executions can be lost. With jmcManagedStatics=on such a check can be"
+                    + " refused. A package of the program inside scala is"
                     + " instrumented only if instrumentingPackages has a longer prefix for it, such"
                     + " as scala.concurrent.mytest. To instrument the library, excludedPackages"
                     + " must not name it; use the option scalaLibrary=true";

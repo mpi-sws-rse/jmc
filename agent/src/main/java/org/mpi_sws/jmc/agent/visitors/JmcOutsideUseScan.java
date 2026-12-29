@@ -13,6 +13,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Predicate;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.mpi_sws.jmc.agent.JmcMatcher;
 import org.mpi_sws.jmc.runtime.JmcRefusal;
 import org.objectweb.asm.AnnotationVisitor;
 import org.objectweb.asm.ClassReader;
@@ -298,7 +299,8 @@ public final class JmcOutsideUseScan {
 
     /**
      * Whether a class is never scanned: a class of the JDK, which cannot name a class of the
-     * program, or one of JMC itself other than its tests and example programs.
+     * program, one of JMC itself other than its tests and example programs, or one of the few of
+     * the Scala library that JMC never instruments and that do not need the fields they read.
      *
      * @param loader the loader that defines the class
      * @param name the name of the class, with dots
@@ -306,6 +308,9 @@ public final class JmcOutsideUseScan {
      */
     public static boolean isLeftOut(ClassLoader loader, String name) {
         if (loader == null || loader == ClassLoader.getPlatformClassLoader()) {
+            return true;
+        }
+        if (JmcMatcher.isLeftAsItIs(name)) {
             return true;
         }
         return name.startsWith("org.mpi_sws.jmc.")
