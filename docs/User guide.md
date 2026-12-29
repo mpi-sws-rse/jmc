@@ -121,6 +121,13 @@ libraries that are not instrumented have threads of their own, and these can run
 - **Not seen:** a thread that gets there only after the last execution has ended, and one that does nothing that is an
   event. Under `random` and `pct`, for example, accesses to array elements are no events by default.
 
+## A check that ends at its bound on iterations
+
+If the bound (`numIterations`) ends a check under `must` or `jmt` while executions are left to explore, the result is
+"incomplete", with the reason `the bound of 100 iterations ended the exploration`; a JUnit test still passes. If the bound
+is the number of executions that the program needs, the check is complete. `random`, `pct` and `fair-pct` never explore
+every execution and do not say so.
+
 ## A program that ends the check itself
 
 If main throws `HaltCheckerException.ok()` or `HaltCheckerException.timeout()`, the check ends at once and its result is

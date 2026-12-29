@@ -15,18 +15,47 @@ class MustBoundEndsTheCheckTest {
 
     @Test
     void theBoundIsTooSmall() throws Exception {
-        check(1, 1, "the bound of 1 iteration ended the exploration");
-        check(3, 3, "the bound of 3 iterations ended the exploration");
+        check(CHOICES, 1, 1, "the bound of 1 iteration ended the exploration");
+        check(CHOICES, 3, 3, "the bound of 3 iterations ended the exploration");
     }
 
     @Test
     void theBoundIsLargeEnough() throws Exception {
-        check(4, 4, null);
-        check(9, 4, null);
+        check(CHOICES, 4, 4, null);
+        check(CHOICES, 9, 4, null);
     }
 
-    /** The program has four executions. */
-    private static void check(int bound, int iterations, String incomplete) throws Exception {
+    /** The stack still holds the second write placed before the first, which is no execution. */
+    @Test
+    void whatIsLeftIsNoExecution() throws Exception {
+        String old = System.setProperty("jmc.must.memory", "true");
+        try {
+            Runnable twoWrites = SharedMemoryWitnessTest.twoWritesOfOneProcess();
+            check(twoWrites, 1, 1, null);
+            check(twoWrites, 2, 1, null);
+            // Two executions: the writes of two processes in either order.
+            Runnable race = SharedMemoryWitnessTest.PROGRAMS.get("K12");
+            check(race, 1, 1, "the bound of 1 iteration ended the exploration");
+            check(race, 2, 2, null);
+        } finally {
+            if (old == null) {
+                System.clearProperty("jmc.must.memory");
+            } else {
+                System.setProperty("jmc.must.memory", old);
+            }
+        }
+    }
+
+    /** Four executions. */
+    private static final Runnable CHOICES =
+            () ->
+                    MpProcess.runMain(
+                            () -> {
+                                Nondet.chooseBoolean();
+                                Nondet.chooseBoolean();
+                            });
+
+    private static void check(Runnable program, int bound, int iterations, String incomplete) throws Exception {
         String path = "build/test-results/must-bound";
         JmcModelCheckerReport report =
                 new JmcModelChecker(
@@ -37,15 +66,7 @@ class MustBoundEndsTheCheckTest {
                                         .seed(1L)
                                         .reportPath(path)
                                         .build())
-                        .check(
-                                new JmcFunctionalTestTarget(
-                                        "bound",
-                                        () ->
-                                                MpProcess.runMain(
-                                                        () -> {
-                                                            Nondet.chooseBoolean();
-                                                            Nondet.chooseBoolean();
-                                                        })));
+                        .check(new JmcFunctionalTestTarget("bound", program::run));
         assertEquals(incomplete, report.getIncomplete());
         assertEquals(iterations, report.getTotalIterations());
     }
