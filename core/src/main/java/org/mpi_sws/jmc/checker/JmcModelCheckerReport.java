@@ -3,6 +3,7 @@ package org.mpi_sws.jmc.checker;
 import org.mpi_sws.jmc.util.FileUtil;
 
 import java.util.HashMap;
+import java.util.List;
 
 /**
  * Accumulates the outcome of a JMC model-checking run.
@@ -103,6 +104,23 @@ public class JmcModelCheckerReport {
     }
 
     /**
+     * Records that the check found no failure but has not explored every execution, although its
+     * strategy would do so.
+     *
+     * @param reason what the check has not seen
+     */
+    public void setIncomplete(String reason) {
+        setParam("incomplete", reason);
+    }
+
+    /**
+     * @return why the check is incomplete, or {@code null} if it is not
+     */
+    public String getIncomplete() {
+        return getParam("incomplete");
+    }
+
+    /**
      * Records the seed needed to reproduce (replay) the recorded schedule; written by the strategy.
      *
      * @param replaySeed the replay seed
@@ -157,6 +175,23 @@ public class JmcModelCheckerReport {
             return 0;
         }
         return (Integer) o;
+    }
+
+    /**
+     * Records what the run did not cover (see {@link org.mpi_sws.jmc.runtime.CheckLimits}).
+     *
+     * @param limits one sentence for each limit
+     */
+    public void setLimits(List<String> limits) {
+        setParam("limits", List.copyOf(limits));
+    }
+
+    /**
+     * @return the limits under which the result holds; empty if none was noted
+     */
+    public List<String> getLimits() {
+        List<String> limits = getParam("limits");
+        return limits == null ? List.of() : limits;
     }
 
     /**

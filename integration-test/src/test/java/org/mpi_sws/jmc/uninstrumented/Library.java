@@ -1,6 +1,7 @@
 package org.mpi_sws.jmc.uninstrumented;
 
 import java.util.List;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.ReentrantLock;
@@ -105,9 +106,9 @@ public final class Library {
         array[0] = value;
     }
 
-    /** A lock and an atomic of the JDK's own classes. */
+    /** Objects of other classes of the JDK. */
     public static List<Object> plainOthers() {
-        return List.of(new ReentrantLock(), new AtomicInteger());
+        return List.of(new ReentrantLock(), new AtomicInteger(), new ConcurrentHashMap<>());
     }
 
     /** A thread of the JDK's own class. */

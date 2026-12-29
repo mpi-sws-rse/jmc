@@ -4,6 +4,7 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 import org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException;
+import org.mpi_sws.jmc.runtime.CheckLimits;
 import org.mpi_sws.jmc.runtime.HaltCheckerException;
 import org.mpi_sws.jmc.runtime.HaltExecutionException;
 import org.mpi_sws.jmc.runtime.HaltTaskException;
@@ -103,10 +104,10 @@ public class JmcModelChecker {
     }
 
     /**
-     * The failure of the current iteration that a task other than main recorded ({@link
-     * JmcRuntime#taskFailed}), as the halt that ends the checking. Asked once per iteration,
-     * before the iteration is reset and however it ended; the record of the iteration is closed
-     * by it.
+     * The failure of the current iteration that a task recorded ({@link JmcRuntime#taskFailed}):
+     * one other than main, or main if it caught a failure of the strategy. Returned as the halt
+     * that ends the checking. Asked once per iteration, before the iteration is reset and however
+     * it ended; the record of the iteration is closed by it.
      *
      * <p>A failed assertion of the program is offered to a strategy that reports failures
      * itself ({@link ExecutionReportingStrategy#deferFailure}) and left to it if it takes it,
@@ -178,7 +179,7 @@ public class JmcModelChecker {
     }
 
     /**
-     * In a replay: logs the failure that a task other than main recorded, and puts it into the
+     * In a replay: logs the failure that a task recorded (see {@link #failureOfATask}), and puts it into the
      * report.
      *
      * @param report the report of the replay
@@ -249,6 +250,7 @@ public class JmcModelChecker {
             timeoutMarker = startTime + config.getTimeout().toMillis();
         }
         emptySolvers();
+        CheckLimits.begin();
         JmcRuntime.setup(runtimeConfig);
         int numIterations = config.getNumIterations();
         int iteration = 0;
@@ -433,7 +435,17 @@ public class JmcModelChecker {
                                     .exploredExecutions();
                 }
                 report.setTotalIterations(completedIterations);
-                LOGGER.info("Model checking completed covering: {} iterations", completedIterations);
+                String incomplete = JmcRuntime.incomplete();
+                if (incomplete == null) {
+                    LOGGER.info(
+                            "Model checking completed covering: {} iterations", completedIterations);
+                } else {
+                    report.setIncomplete(incomplete);
+                    LOGGER.warn(
+                            "Model checking incomplete: {}. It covered {} iterations",
+                            incomplete,
+                            completedIterations);
+                }
             } else if (e.isTimeout()) {
                 report.setTotalIterations(
                         JmcRuntime.strategy() instanceof ExecutionReportingStrategy
@@ -476,6 +488,10 @@ public class JmcModelChecker {
             LOGGER.info("Model checking explored: {} completed iterations", totalIterations -
                     report.getBlockedIterations());
             LOGGER.info("Model checking explored: {} blocked iterations", report.getBlockedIterations());
+            report.setLimits(CheckLimits.noted());
+            for (String limit : report.getLimits()) {
+                LOGGER.warn("The result holds under this limit: {}", limit);
+            }
         }
         return report;
     }
@@ -536,6 +552,7 @@ public class JmcModelChecker {
     public void replay(JmcTestTarget target) throws JmcCheckerException {
         JmcRuntimeConfiguration runtimeConfig = config.toRuntimeConfiguration();
         emptySolvers();
+        CheckLimits.begin();
         JmcRuntime.setupReplay(runtimeConfig);
         long startTime = System.currentTimeMillis();
 

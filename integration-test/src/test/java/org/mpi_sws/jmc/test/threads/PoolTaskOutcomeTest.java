@@ -26,7 +26,7 @@ import java.util.concurrent.TimeUnit;
 @Timeout(value = 20, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
 class PoolTaskOutcomeTest {
 
-    /** Random, but an event of task 2 fails: a write of the marked value, or its start or end. */
+    /** Random, but an event of a task other than main fails: a write of the marked value, or its start or end. */
     @JmcIgnoreInstrumentation
     private static final class FailsAt extends RandomSchedulingStrategy {
         private final String type;
@@ -40,7 +40,7 @@ class PoolTaskOutcomeTest {
         public void updateEvent(JmcRuntimeEvent event) {
             boolean fails =
                     event.getType().name().equals(type)
-                            && event.getTaskId() == 2
+                            && event.getTaskId() > 1
                             && (!type.equals("WRITE_EVENT")
                                     || Integer.valueOf(4711).equals(event.getParam("newValue")));
             if (!fails || type.equals("FINISH_EVENT")) {

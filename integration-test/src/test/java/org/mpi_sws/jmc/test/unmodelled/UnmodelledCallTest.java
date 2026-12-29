@@ -1,6 +1,8 @@
 package org.mpi_sws.jmc.test.unmodelled;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import org.junit.jupiter.api.Test;
@@ -17,9 +19,24 @@ import java.io.ByteArrayOutputStream;
 import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
 import java.io.Serializable;
+import java.lang.ref.Cleaner;
+import java.lang.ref.PhantomReference;
+import java.lang.ref.Reference;
+import java.lang.ref.ReferenceQueue;
+import java.lang.ref.SoftReference;
+import java.lang.ref.WeakReference;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collection;
+import java.util.Comparator;
+import java.util.List;
+import java.util.function.Function;
+import java.util.Date;
+import java.util.Timer;
+import java.util.TimerTask;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.Callable;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -40,10 +57,13 @@ import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.LockSupport;
 import java.util.concurrent.locks.ReentrantLock;
-import java.util.concurrent.locks.ReentrantReadWriteLock;
+import java.util.concurrent.locks.StampedLock;
 import java.util.function.Consumer;
 import java.util.function.IntFunction;
 import java.util.function.IntPredicate;
+import java.util.stream.IntStream;
+import java.util.stream.Stream;
+import java.util.stream.StreamSupport;
 import java.util.function.Supplier;
 
 /** A check ends with "not supported" and the name when the program reaches an unmodelled call. */
@@ -106,11 +126,11 @@ public class UnmodelledCallTest {
         refused("new java.util.concurrent.Semaphore(int)", () -> new Semaphore(1).acquire());
         refused("new java.util.concurrent.CountDownLatch(int)", () -> new CountDownLatch(1));
         refused(
-                "new java.util.concurrent.ConcurrentHashMap()",
-                () -> new ConcurrentHashMap<Integer, Integer>().put(1, 1));
+                "new java.util.concurrent.ConcurrentLinkedQueue()",
+                () -> new ConcurrentLinkedQueue<Integer>().add(1));
         refused(
-                "new java.util.concurrent.locks.ReentrantReadWriteLock()",
-                () -> new ReentrantReadWriteLock().writeLock().lock());
+                "new java.util.concurrent.locks.StampedLock()",
+                () -> new StampedLock().writeLock());
     }
 
     /** The exception of a worker does not reach main. */
@@ -199,9 +219,9 @@ public class UnmodelledCallTest {
     @Test
     void methodReference() {
         refused(
-                "new java.util.concurrent.ConcurrentHashMap()",
+                "new java.util.concurrent.ConcurrentLinkedQueue()",
                 () -> {
-                    Supplier<Object> s = ConcurrentHashMap::new;
+                    Supplier<Object> s = ConcurrentLinkedQueue::new;
                     s.get();
                 });
     }
@@ -212,12 +232,12 @@ public class UnmodelledCallTest {
         Supplier<Object> made = Semaphore0::make;
         accepted(
                 () -> {
-                    Supplier<Object> s = ConcurrentHashMap::new;
+                    Supplier<Object> s = ConcurrentLinkedQueue::new;
                     assertEquals(false, s == null);
                 });
-        Supplier<Object> outside = ConcurrentHashMap::new;
-        assertEquals(ConcurrentHashMap.class, outside.get().getClass());
-        refused("new java.util.concurrent.ConcurrentHashMap()", () -> outside.get());
+        Supplier<Object> outside = ConcurrentLinkedQueue::new;
+        assertEquals(ConcurrentLinkedQueue.class, outside.get().getClass());
+        refused("new java.util.concurrent.ConcurrentLinkedQueue()", () -> outside.get());
         refused("new java.util.concurrent.Semaphore(int)", () -> made.get());
     }
 
@@ -244,7 +264,7 @@ public class UnmodelledCallTest {
                     Consumer<Semaphore> c = Semaphore::release;
                     c.accept(semaphore);
                 });
-        Lock lock = new ReentrantReadWriteLock().readLock();
+        Lock lock = new StampedLock().asReadLock();
         refused(
                 "java.util.concurrent.locks.Lock.lock()",
                 () -> {
@@ -305,16 +325,16 @@ public class UnmodelledCallTest {
     /** It keeps the method that it names, which reading it back compares. */
     @Test
     void serializableMethodReference() throws Exception {
-        SerializableSupplier made = ConcurrentHashMap::new;
+        SerializableSupplier made = ConcurrentLinkedQueue::new;
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         new ObjectOutputStream(bytes).writeObject(made);
         Object read =
                 new ObjectInputStream(new ByteArrayInputStream(bytes.toByteArray())).readObject();
-        assertEquals(ConcurrentHashMap.class, ((SerializableSupplier) read).get().getClass());
+        assertEquals(ConcurrentLinkedQueue.class, ((SerializableSupplier) read).get().getClass());
         refused(
-                "new java.util.concurrent.ConcurrentHashMap()",
+                "new java.util.concurrent.ConcurrentLinkedQueue()",
                 () -> {
-                    SerializableSupplier s = ConcurrentHashMap::new;
+                    SerializableSupplier s = ConcurrentLinkedQueue::new;
                 });
     }
 
@@ -377,8 +397,8 @@ public class UnmodelledCallTest {
                 "java.util.concurrent.locks.ReentrantLock.tryLock(long, TimeUnit)",
                 () -> new OwnLock().tryLock(1, TimeUnit.SECONDS));
         refused(
-                "java.util.concurrent.locks.ReentrantLock.newCondition()",
-                () -> new OwnLock().newCondition());
+                "java.util.concurrent.locks.ReentrantLock.hasQueuedThreads()",
+                () -> new OwnLock().hasQueuedThreads());
         refused(
                 "java.util.concurrent.locks.ReentrantLock.getQueuedThreads()",
                 () -> new OwnLock().queued());
@@ -479,9 +499,11 @@ public class UnmodelledCallTest {
                 "java.util.concurrent.atomic.AtomicInteger.lazySet(int)",
                 () -> new AtomicInteger(0).lazySet(1));
         refused(
-                "java.util.concurrent.locks.ReentrantLock.newCondition()",
-                () -> new ReentrantLock().newCondition());
-        refused("new java.lang.Thread(Runnable, String)", () -> new Thread(() -> {}, "name"));
+                "java.util.concurrent.locks.ReentrantLock.hasQueuedThreads()",
+                () -> new ReentrantLock().hasQueuedThreads());
+        refused(
+                "new java.lang.Thread(ThreadGroup, Runnable, String)",
+                () -> new Thread(null, () -> {}, "name"));
     }
 
     @Test
@@ -568,7 +590,7 @@ public class UnmodelledCallTest {
         }
     }
 
-    /** {@code wait(0)} has no time limit. Random only: trust does not handle a wait. */
+    /** {@code wait(0)} has no time limit. */
     @Test
     void waitWithoutLimitIsAccepted() throws Exception {
         check(
@@ -594,10 +616,188 @@ public class UnmodelledCallTest {
                 });
     }
 
+    /** What they do depends on the garbage collector. */
+    @Test
+    void referenceQueuesAndCleaners() throws Exception {
+        refused(
+                "java.lang.ref.ReferenceQueue.remove()",
+                () -> new ReferenceQueue<Object>().remove());
+        refused(
+                "java.lang.ref.ReferenceQueue.remove(long)",
+                () -> new ReferenceQueue<Object>().remove(1));
+        refused(
+                "java.lang.ref.ReferenceQueue.remove()",
+                () -> {
+                    Callable<Object> remove = new ReferenceQueue<Object>()::remove;
+                    remove.call();
+                });
+        refused(
+                "java.lang.ref.ReferenceQueue.poll()",
+                () -> new ReferenceQueue<Object>().poll());
+        refused(
+                "java.lang.ref.Cleaner.register(Object, Runnable)",
+                () -> Cleaner.create().register(new Object(), () -> {}));
+        refused("java.lang.ref.ReferenceQueue.poll()", () -> new OwnReferenceQueue().poll());
+        refused("java.lang.ref.ReferenceQueue.remove()", () -> new OwnReferenceQueue().remove());
+        refused(
+                "java.lang.ref.ReferenceQueue.remove(long)",
+                () -> new OwnReferenceQueue().remove(1));
+        accepted(() -> new OwnReferenceQueue());
+        accepted(Cleaner::create);
+    }
+
+    private static class OwnTimer extends Timer {
+        OwnTimer() {
+            super(true);
+        }
+    }
+
+    private static TimerTask task(Runnable body) {
+        return new TimerTask() {
+            @Override
+            public void run() {
+                body.run();
+            }
+        };
+    }
+
+    /** A thread of the JDK runs the task. Here main can read 0 or 1. */
+    @Test
+    void timers() throws Exception {
+        refused(
+                "java.util.Timer.schedule(TimerTask, long)",
+                () -> {
+                    Flag flag = new Flag();
+                    Timer timer = new Timer(true);
+                    timer.schedule(task(() -> flag.set = 1), 0);
+                    int seen = flag.set;
+                    timer.cancel();
+                });
+        refused(
+                "java.util.Timer.scheduleAtFixedRate(TimerTask, long, long)",
+                () -> new Timer(true).scheduleAtFixedRate(task(() -> {}), 60_000, 60_000));
+        refused(
+                "java.util.Timer.schedule(TimerTask, Date)",
+                () -> new OwnTimer().schedule(task(() -> {}), new Date(Long.MAX_VALUE)));
+        accepted(() -> new Timer(true).cancel());
+    }
+
+    /** Threads of the common pool run the functions. */
+    @Test
+    void parallelStreams() throws Exception {
+        List<Integer> numbers = new ArrayList<>(List.of(1, 2, 3));
+        refused(
+                "java.util.stream.IntStream.parallel()",
+                () -> {
+                    Flag flag = new Flag();
+                    IntStream.range(0, 2).parallel().forEach(i -> flag.set++);
+                });
+        refused("java.util.stream.Stream.parallel()", () -> numbers.stream().parallel().count());
+        refused("java.util.List.parallelStream()", () -> numbers.parallelStream().count());
+        refused(
+                "java.util.ArrayList.parallelStream()",
+                () -> new ArrayList<>(numbers).parallelStream().count());
+        refused(
+                "java.util.Collection.parallelStream()",
+                () -> {
+                    Function<Collection<Integer>, Stream<Integer>> f = Collection::parallelStream;
+                    f.apply(numbers).count();
+                });
+        refused(
+                "java.util.stream.StreamSupport.stream(Spliterator, boolean) for a parallel stream",
+                () -> StreamSupport.stream(numbers.spliterator(), true).count());
+        refused(
+                "java.util.Arrays.parallelSetAll(int[], IntUnaryOperator)",
+                () -> Arrays.parallelSetAll(new int[2], i -> i));
+        refused(
+                "java.util.Arrays.parallelPrefix(int[], IntBinaryOperator)",
+                () -> Arrays.parallelPrefix(new int[2], Integer::sum));
+        refused(
+                "java.util.Arrays.parallelSort(Object[], Comparator)",
+                () -> Arrays.parallelSort(new Integer[] {2, 1}, Comparator.naturalOrder()));
+        accepted(
+                () -> {
+                    assertEquals(3, StreamSupport.stream(numbers.spliterator(), false).count());
+                    assertEquals(6, numbers.stream().mapToInt(i -> i).sum());
+                });
+        // outside a check it does what the JDK does
+        assertEquals(6, numbers.parallelStream().mapToInt(i -> i).sum());
+    }
+
+    @Test
+    void cleanersWithAThreadOfTheProgram() {
+        refused(
+                "java.lang.ref.Cleaner.create(ThreadFactory)",
+                () -> Cleaner.create(body -> null));
+    }
+
+    private static class OwnReferenceQueue extends ReferenceQueue<Object> {}
+
+    /** As the entries of a cache. */
+    private static class Entry extends WeakReference<Object> {
+        Entry(Object value) {
+            super(value);
+        }
+    }
+
+    private static class ClearsMore extends SoftReference<Object> {
+        ClearsMore(Object value) {
+            super(value);
+        }
+
+        @Override
+        public void clear() {
+            super.clear();
+        }
+    }
+
+    /** Whether the other thread sees the object depends on the order, and trust knows no event for it. */
+    @Test
+    void clearedReferences() throws Exception {
+        Object kept = new Object();
+        refused(
+                "java.lang.ref.WeakReference.clear()",
+                () -> {
+                    WeakReference<Object> reference = new WeakReference<>(kept);
+                    Thread t = new Thread(reference::get);
+                    t.start();
+                    reference.clear();
+                    t.join();
+                });
+        refused(
+                "java.lang.ref.SoftReference.enqueue()",
+                () -> new SoftReference<>(kept, new ReferenceQueue<>()).enqueue());
+        refused(
+                "java.lang.ref.Reference.clear()",
+                () -> {
+                    Reference<Object> reference = new PhantomReference<>(kept, null);
+                    reference.clear();
+                });
+        refused(
+                "java.lang.ref.Reference.clear()",
+                () -> {
+                    Reference<Object> reference = new WeakReference<>(kept);
+                    Runnable clear = reference::clear;
+                    clear.run();
+                });
+        refused("java.lang.ref.WeakReference.clear()", () -> new Entry(kept).clear());
+        refused("java.lang.ref.WeakReference.enqueue()", () -> new Entry(kept).enqueue());
+        refused("java.lang.ref.SoftReference.clear()", () -> new ClearsMore(kept).clear());
+        accepted(
+                () -> {
+                    assertSame(kept, new WeakReference<>(kept).get());
+                    assertSame(kept, new Entry(kept).get());
+                });
+        // outside a check it does what the JDK does
+        Entry entry = new Entry(kept);
+        entry.clear();
+        assertNull(entry.get());
+    }
+
     @Test
     void locks() {
         refused("java.util.concurrent.locks.LockSupport.park()", () -> LockSupport.park());
-        Lock lock = new ReentrantReadWriteLock().readLock();
+        Lock lock = new StampedLock().asReadLock();
         refused("java.util.concurrent.locks.Lock.lock()", () -> lock.lock());
     }
 

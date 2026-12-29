@@ -89,6 +89,7 @@ public class MpCleanupMemoryCheckTest {
     }
 
     /** A static field. */
+    @RefusedAtFirstUse("Shared")
     @Test
     @SuppressWarnings("checkstyle:MethodName")
     public void staticField_writtenByCleanup_isRefused() {
@@ -139,6 +140,7 @@ public class MpCleanupMemoryCheckTest {
      * The {@code finally} block is the first code to use a class, so the class is initialised there. Main then reads
      * its static field. The value is the one main would get by initialising the class itself: the check passes.
      */
+    @RefusedAtFirstUse("Limits")
     @Test
     @SuppressWarnings("checkstyle:MethodName")
     public void classFirstUsedByCleanup_passes() throws Exception {
@@ -185,6 +187,7 @@ public class MpCleanupMemoryCheckTest {
     }
 
     /** The {@code finally} block sets a static field through a subclass. */
+    @RefusedAtFirstUse("SharedBase")
     @Test
     @SuppressWarnings("checkstyle:MethodName")
     public void inheritedStaticField_writtenByCleanup_isRefused() {
@@ -227,6 +230,7 @@ public class MpCleanupMemoryCheckTest {
     }
 
     /** The object that a static initialiser makes in the {@code finally} block is the one main would get. */
+    @RefusedAtFirstUse("SettingsHolder")
     @Test
     @SuppressWarnings("checkstyle:MethodName")
     public void objectOfInitialiserFirstUsedByCleanup_passes() throws Exception {
@@ -242,6 +246,7 @@ public class MpCleanupMemoryCheckTest {
     }
 
     /** The same for an atomic counter. */
+    @RefusedAtFirstUse("CounterHolder")
     @Test
     @SuppressWarnings("checkstyle:MethodName")
     public void atomicOfInitialiserFirstUsedByCleanup_passes() throws Exception {
@@ -266,6 +271,7 @@ public class MpCleanupMemoryCheckTest {
     }
 
     /** The {@code finally} block uses a class whose initialiser sets a static field of another class: refused. */
+    @RefusedAtFirstUse("Marks")
     @Test
     @SuppressWarnings("checkstyle:MethodName")
     public void otherClassSetByInitialiser_isRefused() {
@@ -278,11 +284,18 @@ public class MpCleanupMemoryCheckTest {
         static int number = Integer.parseInt("none");
     }
 
-    /** The {@code finally} block catches the error of an initialiser and then sets the flag: refused. */
+    /**
+     * The {@code finally} block catches the error of an initialiser and then sets the flag: refused.
+     *
+     * <p>Where the agent initializes classes at their first use in every execution, the first use of the class is
+     * refused under {@code mp-state} before its initialiser runs. That refusal is raised in the {@code finally}
+     * block of a process that is being stopped, where it is only logged; the flag is never set, and the check ends
+     * with main's own failed assertion.
+     */
     @Test
     @SuppressWarnings("checkstyle:MethodName")
     public void writeAfterFailedInitialiser_isRefused() {
-        refused("cleanup-initialiser-throws", "MpCleanupMemoryCheckTest$Flag.done", () -> {
+        Runnable program = () -> {
             Flag flag = new Flag();
             program(() -> {
                 try {
@@ -291,7 +304,14 @@ public class MpCleanupMemoryCheckTest {
                     flag.done = true;
                 }
             }, () -> assertTrue(flag.done, "daemon not done"));
-        });
+        };
+        if (RefusedAtFirstUse.Interceptor.optionIsOn()) {
+            JmcCheckerException e =
+                    assertThrows(JmcCheckerException.class, () -> check("cleanup-initialiser-throws", program));
+            assertTrue(String.valueOf(e.getMessage()).contains("daemon not done"), e.getMessage());
+        } else {
+            refused("cleanup-initialiser-throws", "MpCleanupMemoryCheckTest$Flag.done", program);
+        }
     }
 
     /** A static flag. */
@@ -308,6 +328,7 @@ public class MpCleanupMemoryCheckTest {
      * The {@code finally} block sets a flag and then uses a class whose initialiser copies it. In the program main runs
      * the initialiser, which copies false, and main's assertion fails: main's read of the copy is refused.
      */
+    @RefusedAtFirstUse("Copy")
     @Test
     @SuppressWarnings("checkstyle:MethodName")
     public void initialValueCopiedFromCleanupWrite_isRefused() {
@@ -326,6 +347,7 @@ public class MpCleanupMemoryCheckTest {
      * Pins a documented limit, a false alarm: the {@code finally} block reads back what it wrote to an object of its
      * own, and is then the first to use a class. Main's read of the ordinary initial value is refused.
      */
+    @RefusedAtFirstUse("Plain")
     @Test
     @SuppressWarnings("checkstyle:MethodName")
     public void initialValueAfterReadBack_isRefused() {
@@ -346,6 +368,7 @@ public class MpCleanupMemoryCheckTest {
      * Pins a documented limit, a pass that should fail: in the program main runs the initialiser, and its assertion
      * that another thread did fails. In the check the {@code finally} block has run it, and the check passes.
      */
+    @RefusedAtFirstUse("Created")
     @Test
     @SuppressWarnings("checkstyle:MethodName")
     public void initialiserRecordingItsThread_isNotNoticed() throws Exception {
@@ -370,6 +393,7 @@ public class MpCleanupMemoryCheckTest {
      * initialiser, which copies true, and main's assertion fails. In the check the {@code finally} block has run the
      * initialiser before main set the flag, and the check passes.
      */
+    @RefusedAtFirstUse("Later")
     @Test
     @SuppressWarnings("checkstyle:MethodName")
     public void initialiserCopyingTooEarly_isNotNoticed() throws Exception {

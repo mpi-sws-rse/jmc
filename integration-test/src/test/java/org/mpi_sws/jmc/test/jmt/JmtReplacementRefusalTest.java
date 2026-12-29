@@ -1,0 +1,45 @@
+package org.mpi_sws.jmc.test.jmt;
+
+import static org.mpi_sws.jmc.test.collections.ReplacementRefusalTest.inThread;
+import static org.mpi_sws.jmc.test.collections.ReplacementRefusalTest.refused;
+
+import org.junit.jupiter.api.Test;
+
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentSkipListMap;
+import java.util.concurrent.locks.ReentrantReadWriteLock;
+
+/** What the replacements support under other strategies, but not under {@code jmt}. */
+public class JmtReplacementRefusalTest {
+
+    @Test
+    public void map() {
+        refused(
+                "jmt",
+                "java.util.concurrent.ConcurrentSkipListMap: use under jmt",
+                () -> new ConcurrentSkipListMap<Integer, Integer>());
+    }
+
+    @Test
+    public void hashMap() {
+        String name = "java.util.concurrent.ConcurrentHashMap: use under jmt";
+        refused("jmt", name, () -> new ConcurrentHashMap<Integer, Integer>());
+        refused("jmt", name, () -> ConcurrentHashMap.newKeySet());
+    }
+
+    /** A ninth task makes its slot under the gate, which this strategy would take as an order. */
+    @Test
+    public void lateReaderUnderJmt() {
+        refused(
+                "jmt",
+                "java.util.concurrent.locks.ReentrantReadWriteLock.ReadLock.lock under jmt by a"
+                        + " thread that is not among the first 7 that main makes",
+                () -> {
+                    for (int i = 0; i < 8; i++) {
+                        inThread(() -> {});
+                    }
+                    ReentrantReadWriteLock lock = new ReentrantReadWriteLock();
+                    inThread(() -> lock.readLock().lock());
+                });
+    }
+}

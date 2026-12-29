@@ -114,8 +114,16 @@ public class UnjoinedThreadsProgram {
     }
 
     /** The thread calls a method that trust refuses. */
+    public void threadWaitsOnAThread() {
+        waits(new Thread(() -> {}));
+    }
+
+    /** The thread waits, and nobody notifies it. */
     public void threadWaits() {
-        Object monitor = new Object();
+        waits(new Object());
+    }
+
+    private void waits(Object monitor) {
         start(
                 () -> {
                     synchronized (monitor) {

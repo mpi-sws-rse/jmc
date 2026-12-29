@@ -89,6 +89,35 @@ class StateHaltedAwaitTest {
         report(f);
     }
 
+    /**
+     * p (task 3) is stopped, and q (task 4) awaits it and then r (task 2), which has ended. Where the clean-up code lets
+     * p return, the first await returns to q, which learns only at the second one that it is stopped, too: no error.
+     * Big steps: one state, blocked.
+     */
+    @Test
+    @Timeout(value = 300, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    void secondAwaitAfterStoppedProcess_isNoError() throws Exception {
+        List<String> f = new ArrayList<>();
+        Program p = c -> () -> {
+            MpProcess.Handle hr = spawn("r", () -> { });
+            MpProcess.Handle hp = spawn("p", () -> stopped(c, StateHaltedSupport::receive));
+            spawn("q", () -> {
+                hp.await();
+                hr.await();
+            });
+            receive();
+        };
+        for (Options o : MODES) {
+            StateRun r = compare("two awaits", p, o, null, 0, -1, f);
+            if (o.granularity() == Granularity.BIG_STEP) {
+                derived(r, Search.Status.COMPLETE, 1, 0, 1, 0, 0, 1, f);
+            } else if (r.status() != Search.Status.COMPLETE) {
+                f.add(r.label() + ": expected COMPLETE; " + r.describe());
+            }
+        }
+        report(f);
+    }
+
     /** Awaits {@code w} and then fails. */
     private static void awaitAndFail(MpProcess.Handle w) {
         w.await();

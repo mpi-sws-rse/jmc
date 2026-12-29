@@ -4,8 +4,15 @@ import org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException;
 
 import java.lang.invoke.MethodType;
 import java.util.List;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentSkipListMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
@@ -13,6 +20,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.atomic.AtomicReferenceArray;
 import java.util.concurrent.atomic.AtomicStampedReference;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.concurrent.locks.ReentrantReadWriteLock;
 
 /**
  * Ends a check whose program reaches a call that JMC does not model.
@@ -60,6 +68,8 @@ public final class JmcRefusal {
     /** One check or replay and its first refusal. */
     private static final class Run {
         final AtomicReference<Refusal> refused = new AtomicReference<>();
+        /** The thread of the check; it runs the main task of the program. */
+        final Thread checker = Thread.currentThread();
     }
 
     /** The running check, or null. */
@@ -217,6 +227,36 @@ public final class JmcRefusal {
     }
 
     /**
+     * Refuses a call of the runtime by a thread that runs no task, for example a thread of the JDK or of
+     * a library that calls a function of the program. The runtime would take it for the task whose turn
+     * it is, and the check would miss executions or report failures that do not exist.
+     *
+     * <p>Always recorded, also while the scheduler stops the tasks: the thread is none of them.
+     *
+     * <p>Limits. The check ends with the refusal only if the thread comes here before the last iteration
+     * has ended. It does not end if the program then waits for ever for what the thread should have done,
+     * in a loop or inside a library. If a library shares work between the calling thread and its own, as a
+     * parallel stream does, and the calling thread does all of it, nothing is refused. A thread that an
+     * earlier check has left behind is refused in this one.
+     *
+     * @throws JmcUnsupportedFeatureException if a check is running and the calling thread runs no task
+     */
+    static void refuseUnknownThread() {
+        Run current = run;
+        Thread caller = Thread.currentThread();
+        if (current != null && caller != current.checker && !Generation.isKnownThread()) {
+            String message =
+                    "not supported: code of the program on a thread that JMC does not control ("
+                            + caller.getClass().getName()
+                            + " \""
+                            + caller.getName()
+                            + "\")";
+            current.refused.compareAndSet(null, new Refusal(message, null, null));
+            throw new JmcUnsupportedFeatureException(message);
+        }
+    }
+
+    /**
      * Records that a strategy refuses an event of the program that it cannot handle. The strategy
      * throws the exception; the record ends the check also if the program catches it. Nothing is
      * recorded for a task that was told to stop: what it does after that is no part of an execution.
@@ -236,8 +276,25 @@ public final class JmcRefusal {
     }
 
     /**
+     * As {@link #recorded}, but also for a task that was halted while the execution goes on. For something
+     * whose result the other tasks can see.
+     *
+     * @param refusal the exception that the caller throws
+     * @return {@code refusal}
+     */
+    public static JmcUnsupportedEventException recordedUnlessEnded(JmcUnsupportedEventException refusal) {
+        Run current = run;
+        if (current != null && !JmcRuntime.hasExecutionEnded()) {
+            Generation.exitIfLeftover();
+            current.refused.compareAndSet(null, new Refusal(refusal.getMessage(), refusal.type(), refusal.by()));
+        }
+        return refusal;
+    }
+
+    /**
      * Records a refusal without an exception: the check ends with it after this iteration, whatever
-     * else ends the iteration. For a strategy that finds in a scheduling step that it cannot go on.
+     * else ends the iteration. For a strategy that finds in a scheduling step that it cannot go on. A
+     * thread left over from an earlier iteration is ended while a check runs, and nothing is recorded.
      *
      * @param name the name of what is not supported
      */
@@ -252,8 +309,10 @@ public final class JmcRefusal {
      * @param message the whole message
      */
     public static void recordMessage(String message) {
+        // Read before the test for a thread of an earlier check, as in refuse.
         Run current = run;
         if (current != null) {
+            Generation.exitIfLeftover();
             current.refused.compareAndSet(null, new Refusal(message, null, null));
         }
     }
@@ -272,9 +331,22 @@ public final class JmcRefusal {
     }
 
     /**
-     * Refuses a call to an interface of {@code java.util.concurrent}, unless it runs code of the
-     * program, or of one of JMC's replacements that model the method. A class of the program can
-     * inherit the method from a class of {@code java.util.concurrent}; the call is refused then.
+     * Refuses a call if one of its arguments asks for what JMC does not model.
+     *
+     * @param asked the argument
+     * @param name the name of the call
+     */
+    public static void refuseIf(boolean asked, String name) {
+        if (asked) {
+            refuse(name);
+        }
+    }
+
+    /**
+     * Refuses a call to an interface of {@code java.util.concurrent}, or to a list, map, read-write lock or
+     * thread pool that a library may have made, unless it runs code of the program, or of one of JMC's
+     * replacements that model the method. A class of the program can inherit the method from a class of
+     * {@code java.util.concurrent}; the call is refused then.
      *
      * @param object the object of the call; {@code null} is left to the call
      * @param modelled whether the replacements model the method
@@ -293,6 +365,22 @@ public final class JmcRefusal {
         if ((origin == Origin.JDK || origin == Origin.REPLACEMENT && !modelled)
                 && !isDeclaredByProgram(type, method, descriptor)) {
             refuse(name);
+        }
+    }
+
+    /**
+     * Refuses to wrap a collection that JMC replaces in a synchronized one of the JDK. The wrapper
+     * calls the collection while it holds a monitor that JMC does not see. JMC can switch the thread
+     * in that call, and the next thread that waits for the monitor would stop the check for ever.
+     *
+     * @param object the collection
+     * @param name the name of the call
+     * @throws JmcUnsupportedFeatureException if JMC, or a class of the program that extends one of
+     *     JMC's, implements the collection and a check is running
+     */
+    public static void refuseReplacement(Object object, String name) {
+        if (run != null && object != null && ORIGIN.get(object.getClass()) == Origin.REPLACEMENT) {
+            refuse(name + " of a collection that JMC replaces");
         }
     }
 
@@ -316,6 +404,24 @@ public final class JmcRefusal {
         return object;
     }
 
+    /**
+     * The classes of the JDK that JMC replaces, that can be extended, and whose objects a call can reach
+     * through an interface or a class of {@code java.util.concurrent}. A subclass whose superclass is not
+     * JMC's runs the JDK's code, on threads or locks that JMC does not control.
+     */
+    private static final Set<Class<?>> EXTENSIBLE =
+            Set.of(
+                    ThreadPoolExecutor.class,
+                    ScheduledThreadPoolExecutor.class,
+                    FutureTask.class,
+                    ReentrantLock.class,
+                    ReentrantReadWriteLock.class,
+                    ReentrantReadWriteLock.ReadLock.class,
+                    ReentrantReadWriteLock.WriteLock.class,
+                    ConcurrentSkipListMap.class,
+                    ConcurrentHashMap.class,
+                    CopyOnWriteArrayList.class);
+
     /** The classes of the JDK that JMC replaces and whose objects a library can make. */
     private static final List<Class<?>> REPLACED =
             List.of(
@@ -328,6 +434,10 @@ public final class JmcRefusal {
                     AtomicReferenceArray.class,
                     AtomicStampedReference.class,
                     ExecutorService.class,
+                    CopyOnWriteArrayList.class,
+                    ConcurrentSkipListMap.class,
+                    ReentrantReadWriteLock.class,
+                    ConcurrentHashMap.class,
                     Future.class);
 
     /**
@@ -414,7 +524,7 @@ public final class JmcRefusal {
 
     /** Whether the method that an object of the class runs is written in the program. */
     private static boolean isDeclaredByProgram(Class<?> type, String method, String descriptor) {
-        if (declaredIn(type) != Origin.PROGRAM) {
+        if (declaredIn(type) != Origin.PROGRAM || extendsUncontrolled(type)) {
             return false;
         }
         try {
@@ -427,6 +537,18 @@ public final class JmcRefusal {
             // also if a class named in the declaration of some method does not exist
             return false;
         }
+    }
+
+    /**
+     * Whether a class extends one that JMC replaces, and not the replacement, such as a class of a
+     * library. What it declares itself may still use what it inherits.
+     */
+    private static boolean extendsUncontrolled(Class<?> type) {
+        Class<?> c = type;
+        while (c != null && declaredIn(c) == Origin.PROGRAM) {
+            c = c.getSuperclass();
+        }
+        return EXTENSIBLE.contains(c);
     }
 
     private enum Origin {

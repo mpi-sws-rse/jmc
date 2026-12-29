@@ -61,16 +61,19 @@ public class MpInheritedStaticFieldTest {
         assertTrue(String.valueOf(e.getMessage()).contains("ownership:"), e.getMessage());
     }
 
+    @RefusedAtFirstUse("Base")
     @Test
     void sameClass() {
         mustRefuses(() -> Base.x = 1, () -> Base.x++);
     }
 
+    @RefusedAtFirstUse("Base")
     @Test
     void writeThroughTheSubclass() {
         mustRefuses(() -> Derived.x = 1, () -> Base.x++);
     }
 
+    @RefusedAtFirstUse("Base")
     @Test
     void readThroughTheSubclass() {
         mustRefuses(() -> Base.x = 1, () -> Derived.x++);
@@ -86,6 +89,7 @@ public class MpInheritedStaticFieldTest {
                 + " is an interface with a field that is not a constant", e.getMessage());
     }
 
+    @RefusedAtFirstUse("Derived")
     @Test
     void hiddenFieldIsAnotherField() {
         assertDoesNotThrow(() -> must(() -> Derived.hidden = 1, () -> Base.hidden++));

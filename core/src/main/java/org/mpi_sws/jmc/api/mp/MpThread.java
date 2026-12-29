@@ -2,11 +2,13 @@ package org.mpi_sws.jmc.api.mp;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.mpi_sws.jmc.api.util.concurrent.JmcTaskName;
 import org.mpi_sws.jmc.mp.events.CommunicationModel;
 import org.mpi_sws.jmc.mp.events.MpMessage;
 import org.mpi_sws.jmc.runtime.Generation;
 import org.mpi_sws.jmc.runtime.HaltExecutionException;
 import org.mpi_sws.jmc.runtime.HaltTaskException;
+import org.mpi_sws.jmc.runtime.JmcRefusal;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
 import org.mpi_sws.jmc.runtime.ThreadExit;
@@ -296,6 +298,7 @@ public final class MpThread extends Thread {
         }
         this.taskId = JmcRuntime.addNewTask();
         this.createdBy = JmcRuntime.currentTask();
+        JmcTaskName.made(taskId, createdBy, generation);
         this.startedBy = createdBy;
         // Tell the strategy now, on the creator's thread, so that it can name the task by
         // its creation path before the program uses its Tid (a send to it, a payload naming it).
@@ -344,6 +347,10 @@ public final class MpThread extends Thread {
     /**
      * Starts the process under JMC's control, exactly as {@code JmcThread.start()}: pauses the
      * current task, starts the JVM thread, and waits until the runtime resumes the parent.
+     *
+     * <p>A second call throws, as in Java. One by a task other than the first starter is refused.
+     *
+     * @throws IllegalThreadStateException if the calling task has started this process before
      */
     @Override
     public void start() {
@@ -354,15 +361,21 @@ public final class MpThread extends Thread {
             throw new IllegalStateException("process " + taskId + " belongs to an earlier execution");
         }
         Long current = JmcRuntime.currentTask();
-        if (VIRTUAL == null ? getState() == State.NEW : carrier == null) {
-            // The started process inherits the starter's causal past, which need not be the
-            // creator's. Thread.start() orders this write before run() reads it.
-            startedBy = current;
+        if (VIRTUAL == null ? super.getState() != State.NEW : carrier != null) {
+            // Before the pause, which nothing would take back: the program can catch this and go on.
+            if (!current.equals(startedBy) && !current.equals(taskId)) {
+                // Which start fails depends on the order, and a failed one is no event.
+                JmcRefusal.refuse("start() of a process that another process has started");
+            }
+            throw new IllegalThreadStateException();
         }
+        // The started process inherits the starter's causal past, which need not be the creator's.
+        // Thread.start() orders this write before run() reads it.
+        startedBy = current;
         JmcRuntime.pause(current);
         boolean added;
         synchronized (ALIVE) {
-            // false for a thread already running (a second start): its registration stays
+            // false if the thread is registered already: its registration stays
             added = ALIVE.add(this);
         }
         try {

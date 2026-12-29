@@ -57,6 +57,7 @@ public class RepeatedExecutionTest {
     @CsvSource({
         "nothing, FIFO", "nothing, LIFO", "nothing, RANDOM",
         "pool, FIFO", "pool, LIFO", "pool, RANDOM",
+        "no such element, FIFO", "no such element, LIFO", "no such element, RANDOM",
         "notification, FIFO", "notification, LIFO", "notification, RANDOM",
         "early wait for a pool, FIFO", "early wait for a pool, LIFO", "early wait for a pool, RANDOM"
     })
@@ -122,18 +123,47 @@ public class RepeatedExecutionTest {
     @Order(2)
     @ParameterizedTest
     @CsvSource({
-        "random number, an operation of task 1, FIFO",
-        "random number, an operation of task 1, LIFO",
-        "random number, an operation of task 1, RANDOM",
-        "random number before a join, an operation of task 1, FIFO",
-        "random number before a join, an operation of task 1, LIFO",
-        "random number before a join, an operation of task 1, RANDOM",
         "access through null, two operations of task 1, FIFO",
         "access through null, two operations of task 1, LIFO",
         "access through null, two operations of task 1, RANDOM"
     })
     public void stepsAndOperationsDoNotMatch(String what, String why, SchedulingPolicy policy) {
         ends(what, policy, "not supported: " + why);
+    }
+
+    /** Trust gives no random number: the first execution ends the check already. */
+    @Order(2)
+    @ParameterizedTest
+    @CsvSource({
+        "random number, FIFO",
+        "random number, LIFO",
+        "random number, RANDOM",
+        "random number before a join, FIFO",
+        "random number before a join, LIFO",
+        "random number before a join, RANDOM",
+        "random number of a halted thread, FIFO",
+        "random number of a halted thread, LIFO",
+        "random number of a halted thread, RANDOM"
+    })
+    public void randomNumber(String what, SchedulingPolicy policy) {
+        String message =
+                assertThrows(JmcCheckerException.class, () -> check(what, policy)).getMessage();
+        assertTrue(
+                message.contains("REACTIVE_EVENT_RANDOM_VALUE is not supported by the strategy"),
+                message);
+        // A halted thread can ask before main ends or after it.
+        assertTrue(ends.size() <= (what.contains("halted") ? 1 : 0), "complete executions: " + ends);
+    }
+
+    /** The same program as in {@link #randomNumber}, without the number. */
+    @Order(2)
+    @ParameterizedTest
+    @CsvSource({"halted thread, FIFO", "halted thread, LIFO", "halted thread, RANDOM"})
+    public void haltedThread(String what, SchedulingPolicy policy) throws Exception {
+        JmcModelCheckerReport report = check(what, policy);
+        assertEquals(List.of(2, 2), ends);
+        assertEquals(2, report.getTotalIterations());
+        assertEquals(2, report.getBlockedIterations());
     }
 
     /** The same field of the same class, but of the other object. */
@@ -143,6 +173,15 @@ public class RepeatedExecutionTest {
     public void otherObject(String what) {
         isNotRepeated(
                 what, SchedulingPolicy.FIFO, "Cell.value by task 1; now: the same on another object");
+    }
+
+    /** An element of an array: the other index, or the same index of another array. */
+    @Order(3)
+    @ParameterizedTest
+    @CsvSource({"other element, write of element", "other array, the same on another object"})
+    public void otherElement(String what, String now) {
+        isNotRepeated(
+                what, SchedulingPolicy.FIFO, "before: write of element ", " of an array of int by task 1; now: " + now);
     }
 
     /** The first execution writes where the next one goes on to the join. */

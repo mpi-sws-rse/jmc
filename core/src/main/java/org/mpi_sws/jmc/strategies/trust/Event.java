@@ -647,20 +647,38 @@ public class Event {
         String task = " by task " + (getTaskId() + 1);
         return switch (type) {
             case READ -> "read of " + accessed() + task;
-            case WRITE -> (EventUtils.isLockReleaseWrite(this) ? "release of " : "write of ") + accessed() + task;
+            case WRITE -> (EventUtils.isWait(this)
+                            ? "wait on "
+                            : EventUtils.isLockReleaseWrite(this) ? "release of " : "write of ")
+                    + accessed()
+                    + task;
             case READ_EX, WRITE_EX -> "acquire of " + accessed() + task;
             case ASSUME -> (EventUtils.isBlockedAssume(this) ? "false assumption" : "true assumption") + task;
             case SYMBOLIC -> "symbolic condition" + task;
-            default -> EventUtils.isThreadJoin(this)
+            case NOOP -> describeNoop(task);
+            default -> type + task;
+        };
+    }
+
+    private String describeNoop(String task) {
+        if (EventUtils.isNotification(this)) {
+            return (EventUtils.isNotificationOfOne(this) ? "notify" : "notifyAll") + " on " + accessed() + task;
+        }
+        if (EventUtils.isEndOfWait(this)) {
+            return "end of the wait on " + accessed() + task;
+        }
+        return EventUtils.isThreadJoin(this)
                     ? "join of task " + (EventUtils.getJoinedTask(this) + 1) + task
                     : (EventUtils.isThreadStart(this) ? "start" : "end") + " of task " + (getTaskId() + 1);
-        };
     }
 
     private String accessed() {
         if (owner == Integer.class) {
             // The runtime names a monitor by a number.
             return "a monitor";
+        }
+        if (owner instanceof Class<?> c && c.isArray()) {
+            return "element " + member + " of an array of " + c.getComponentType().getTypeName();
         }
         if (owner instanceof Class<?> c) {
             return c.getName() + "." + member;
