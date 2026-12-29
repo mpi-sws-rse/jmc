@@ -578,7 +578,8 @@ JMC then sees most races inside these collections. It does not see
 
 - races in `mutable.WeakHashMap` and `mutable.StringBuilder`, which work on Java classes;
 - races on a `Promise` or a `Future`, which are not in this package. For example, if two threads test `isCompleted` and then complete the promise, the second can throw, but a check can pass with every strategy;
-- accesses to array elements, for example an update of an `ArraySeq`, unless `readValues=true` is given. This is an option of the agent and cannot be set in the `jmc` block. JMC then sees most accesses to array elements, but not copies through `scala.Array$` and stores through `scala.runtime.ScalaRunTime$`, which the prefix does not cover. Accesses to the elements of your program's own arrays are not seen without the option either.
+- accesses to array elements under `random` and `pct`, for example an update of an `ArraySeq`, unless `readValues=true` is given. This is an option of the agent and cannot be set in the `jmc` block. The same holds for the elements of your program's own arrays. Under `trust` these accesses are seen by default (see [Array elements](#array-elements));
+- copies through `scala.Array$` and stores through `scala.runtime.ScalaRunTime$`, which the prefix does not cover, also with `readValues=true`. A check with `trust` then says that it is incomplete.
 
 Use `random` or `pct` with it: by default, under `trust` a correct program can hang or end without a result, and executions can be lost.
 
@@ -593,7 +594,7 @@ With every setting a check ends with "not supported" if the program uses
 - a Java future made from a Scala future (`asJava` of `scala.jdk.FutureConverters`);
 - `Await.result` or `Await.ready` on a future that is not completed yet. With `scalaLibrary = true`, `Await` on a completed future works, and with a time limit of zero or less it throws `TimeoutException` as usual;
 - `SyncVar.get` or `take` with a time limit above zero, if the variable is empty;
-- `scala.ref.ReferenceQueue.remove`, with or without a time limit; `poll` works;
+- `remove` or `poll` of a `scala.ref.ReferenceQueue`, or `clear` or `enqueue` of a reference of `scala.ref`;
 - `scala.sys.process`: the start of a process, which always makes a thread too, and a wait for a process or its threads that were made before the check. `exitValue()` is refused also if the process has ended. A process made of several, such as a pipe, that still runs when a check starts can end that check with "not supported", because its own threads wait too.
 
 With `scalaLibrary = true` a check also ends with "not supported" if the program uses
@@ -609,7 +610,7 @@ If the library is not instrumented, as by default, a check also refuses
 
 If the library is not instrumented, as by default, a check does not see, and does not report,
 
-- accesses to memory inside the library: races on a mutable collection, an iterator, a `Promise` or a `Future`, and the orders of these accesses;
+- accesses to memory inside the library: races on a mutable collection, an iterator, a `Promise` or a `Future`, and the orders of these accesses. Only if the library gets an array of your program does a check with `trust` say, in most cases, that it is incomplete;
 - locks inside the library, such as the one under which `LazyList` and `Stream` compute an element. If another thread needs such a lock while the computation is suspended by JMC, the check can hang.
 
 If `excludedPackages` leaves out only a part of the library, this holds for that part, and threads and waits in it can stay unseen.
