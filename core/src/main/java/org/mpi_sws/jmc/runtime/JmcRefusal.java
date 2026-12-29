@@ -140,7 +140,10 @@ public final class JmcRefusal {
     }
 
     /**
-     * Refuses a call. Nothing is recorded for a task that was told to stop, as in {@link #recorded}.
+     * Refuses a call. For a task that is past its end ({@link JmcRuntime#isPastItsEnd()}) nothing is recorded,
+     * and what has stopped it is thrown again.
+     * It is recorded after a failed assumption of the task itself: the other tasks go on, and can see that the
+     * task does not do what it does in Java after the call.
      *
      * @param name the name of what is not supported
      * @throws JmcUnsupportedFeatureException if a check is running
@@ -154,7 +157,11 @@ public final class JmcRefusal {
         }
         Generation.exitIfLeftover();
         String message = "not supported: " + name;
-        if (!JmcRuntime.isToldToStop()) {
+        if (JmcRuntime.isPastItsEnd()) {
+            // Java does not come here. An exception for the call would take the place of what stops the task,
+            // and the check would report it.
+            JmcRuntime.rethrowIfCutShort();
+        } else {
             current.refused.compareAndSet(null, new Refusal(message, null, null));
         }
         throw new JmcUnsupportedFeatureException(message);
@@ -308,7 +315,7 @@ public final class JmcRefusal {
         }
         Generation.exitIfLeftover();
         current.leavesWork = true;
-        if (!JmcRuntime.isToldToStop()
+        if (!JmcRuntime.isPastItsEnd()
                 && current.refused.compareAndSet(null, new Refusal(DIVIDED, null, null))) {
             sayNow(DIVIDED);
         }
@@ -370,32 +377,17 @@ public final class JmcRefusal {
     /**
      * Records that a strategy refuses an event of the program that it cannot handle. The strategy
      * throws the exception; the record ends the check also if the program catches it. Nothing is
-     * recorded for a task that was told to stop: what it does after that is no part of an execution.
-     * The next task of its worker counts: in Java a free worker of the pool could run it. Limit: if
-     * the pool has no other worker, that task never runs in Java, and its refusal is reported too.
+     * recorded for a task that is past its end. A task that a failed assumption has halted counts, as in
+     * {@link #refuse}, and so does the next task of its worker: in Java a free worker of the pool could run
+     * it. Limit: if the pool has no other worker, that task never runs in Java, and its refusal is reported
+     * too.
      *
      * @param refusal the exception that the strategy throws
      * @return {@code refusal}
      */
     public static JmcUnsupportedEventException recorded(JmcUnsupportedEventException refusal) {
         Run current = run;
-        if (current != null && !JmcRuntime.isToldToStop()) {
-            Generation.exitIfLeftover();
-            current.refused.compareAndSet(null, new Refusal(refusal.getMessage(), refusal.type(), refusal.by()));
-        }
-        return refusal;
-    }
-
-    /**
-     * As {@link #recorded}, but also for a task that was halted while the execution goes on. For something
-     * whose result the other tasks can see.
-     *
-     * @param refusal the exception that the caller throws
-     * @return {@code refusal}
-     */
-    public static JmcUnsupportedEventException recordedUnlessEnded(JmcUnsupportedEventException refusal) {
-        Run current = run;
-        if (current != null && !JmcRuntime.hasExecutionEnded()) {
+        if (current != null && !JmcRuntime.isPastItsEnd()) {
             Generation.exitIfLeftover();
             current.refused.compareAndSet(null, new Refusal(refusal.getMessage(), refusal.type(), refusal.by()));
         }

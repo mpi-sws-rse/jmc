@@ -44,13 +44,13 @@ public class JmcRandom extends java.util.Random {
                                 .param("bits", bits)
                                 .build());
         if (val == null) {
-            if (JmcRuntime.hasExecutionEnded() || JmcRuntime.isOutside()) {
-                // Outside a check the code runs as plain Java. In the clean-up of an execution no other task
-                // sees the value, and an exception would replace what stops this one. A task that was halted
-                // alone is refused: the others can see what it does with the value.
+            if (JmcRuntime.isPastItsEnd() || JmcRuntime.isOutside()) {
+                // Outside a check the code runs as plain Java. Past its end it is no part of the execution, and an
+                // exception would replace what stops the task. After a failed assumption of its own the task is
+                // refused: the others can see what it does with the value.
                 return super.next(bits);
             }
-            throw JmcRefusal.recordedUnlessEnded(
+            throw JmcRefusal.recorded(
                     new JmcUnsupportedEventException(
                             JmcRuntimeEvent.Type.REACTIVE_EVENT_RANDOM_VALUE, "the strategy (it gave no value)"));
         }

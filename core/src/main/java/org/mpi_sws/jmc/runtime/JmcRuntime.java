@@ -481,6 +481,9 @@ public class JmcRuntime {
      */
     private static final ThreadLocal<Long> TOLD_TO_STOP = new ThreadLocal<>();
 
+    /** Set if the last stop of the calling thread was a failed assumption of its task. */
+    private static final ThreadLocal<Boolean> BY_ASSUMPTION = new ThreadLocal<>();
+
     /** Set if the calling thread, a worker of a pool, has begun another task since it was told to stop. */
     private static final ThreadLocal<Boolean> NEXT_TASK_BEGUN = new ThreadLocal<>();
 
@@ -511,7 +514,34 @@ public class JmcRuntime {
      */
     public static void noteStop() {
         TOLD_TO_STOP.set(Generation.ofCallingThread());
+        BY_ASSUMPTION.remove();
         NEXT_TASK_BEGUN.remove();
+    }
+
+    /**
+     * As {@link #noteStop()}, for a task that ends itself by an assumption that does not hold. Its {@code
+     * finally} blocks run in Java too, while the other tasks go on: see {@link #isPastItsEnd()}.
+     */
+    public static void noteFailedAssumption() {
+        noteStop();
+        BY_ASSUMPTION.set(Boolean.TRUE);
+    }
+
+    /**
+     * Whether the calling task runs clean-up code that Java would not run at this point: JMC has stopped the
+     * task, whose wait never ends for example, or the execution has ended ({@link #hasExecutionEnded()}). What
+     * such code does is no part of an execution. It is one after a failed assumption of the task itself: the
+     * other tasks can see what the code does, and what is missing. If JMC stops the task later on, the
+     * assumption does not matter any more.
+     *
+     * @return {@code false} for a task that was not stopped, or only by its own assumption
+     */
+    public static boolean isPastItsEnd() {
+        return isStoppedByJmc() || hasExecutionEnded();
+    }
+
+    private static boolean isStoppedByJmc() {
+        return isTaskHalted() && BY_ASSUMPTION.get() == null;
     }
 
     /** By what JMC has ended an operation of a thread, and the generation of that. */
@@ -543,7 +573,7 @@ public class JmcRuntime {
     public static void rethrowIfCutShort() {
         CutShort cut = CUT_SHORT.get();
         if (cut == null || cut.generation() != Generation.ofCallingThread()) {
-            if (isToldToStop()) {
+            if (isPastItsEnd()) {
                 Long task = scheduler.currentTask();
                 throw HaltTaskException.blocked(task == null ? 1L : task);
             }
@@ -734,7 +764,12 @@ public class JmcRuntime {
         try {
             long generation = Generation.ofCallingThread();
             Long stopped = TOLD_TO_STOP.get();
-            if (error == null || (stopped != null && stopped == generation)) {
+            boolean stoppedBefore = stopped != null && stopped == generation;
+            // The program's own claim after a failed assumption says nothing, and the worker of a pool has no next
+            // task then. A refusal and a failure of the strategy count: the other tasks go on without what the
+            // task would have done.
+            if (error == null
+                    || stoppedBefore && (BY_ASSUMPTION.get() == null || error instanceof Error)) {
                 return text;
             }
             Scheduler stopping = scheduler;
@@ -874,7 +909,7 @@ public class JmcRuntime {
      * @param reason what to report
      */
     public static void endCheck(String reason) {
-        if (isTaskHalted()
+        if (isStoppedByJmc()
                 || scheduler.isInStopAllMode()
                 || strategy().endedInDeadlock()) {
             return;
@@ -961,7 +996,7 @@ public class JmcRuntime {
      * model the interrupt: a thread that waits for its turn would end by it, and the calls that
      * wait in the program would not throw {@link InterruptedException}. So during a check the
      * interrupt is refused, and the check ends as not supported. Outside a check the caller
-     * goes on to interrupt the thread. A task that was told to stop ({@link #isToldToStop()}:
+     * goes on to interrupt the thread. A task that is past its end ({@link #isPastItsEnd()}:
      * the runtime halted it, all tasks are being stopped, or the execution was ended for its
      * number of events or in a deadlock) is on its way out: its interrupt is neither refused
      * nor made, because the flag would stay with a thread that the next iteration uses again.
@@ -977,7 +1012,7 @@ public class JmcRuntime {
             return true;
         }
         Generation.exitIfLeftover();
-        if (isToldToStop()) {
+        if (isPastItsEnd()) {
             return false;
         }
         JmcRefusal.refuse(name);
