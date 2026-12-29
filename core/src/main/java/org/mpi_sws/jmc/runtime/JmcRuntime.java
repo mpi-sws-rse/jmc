@@ -589,8 +589,11 @@ public class JmcRuntime {
         return isTaskHalted() && BY_ASSUMPTION.get() == null;
     }
 
-    /** By what JMC has ended an operation of a thread, and the generation of that. */
-    private record CutShort(long generation, Throwable reason) {}
+    /**
+     * By what JMC has ended an operation of a thread, the generation of that, and whether it stays the
+     * reason whatever follows.
+     */
+    private record CutShort(long generation, Throwable reason, boolean kept) {}
 
     /**
      * Set if an event, a wait for a turn or an acquire of a lock of the calling thread has ended by a
@@ -599,9 +602,59 @@ public class JmcRuntime {
      */
     private static final ThreadLocal<CutShort> CUT_SHORT = new ThreadLocal<>();
 
-    /** Notes that an operation of the calling thread ends by a throwable that Java does not have there. */
+    /**
+     * Notes that an operation of the calling thread ends by a throwable that Java does not have there. A
+     * stop of the task stays the reason: what ends an operation of its clean-up is only a consequence. Two
+     * things that happen in the clean-up take its place, and the first of them stays, also if the program
+     * catches it: a request to run the execution again, and an exception of the strategy on an event that
+     * is no refusal of an operation. That the check fails with the exception of a strategy does not depend on
+     * this: see {@link #updateEvent}.
+     */
     public static void noteCutShort(Throwable reason) {
-        CUT_SHORT.set(new CutShort(Generation.ofCallingThread(), reason));
+        noteCutShort(reason, false);
+    }
+
+    /**
+     * As {@link #noteCutShort(Throwable)}.
+     *
+     * @param byTheStrategy whether an exception of the strategy would arrive here
+     */
+    private static void noteCutShort(Throwable reason, boolean byTheStrategy) {
+        long generation = Generation.ofCallingThread();
+        CutShort first = CUT_SHORT.get();
+        boolean kept = isReexecution(reason);
+        if (first != null && first.generation() == generation) {
+            if (first.kept()) {
+                return;
+            }
+            if (first.reason().getClass() == HaltTaskException.class) {
+                kept |= byTheStrategy && isError(reason);
+                if (!kept) {
+                    return;
+                }
+            }
+        }
+        CUT_SHORT.set(new CutShort(generation, reason, kept));
+    }
+
+    private static boolean isReexecution(Throwable reason) {
+        return reason.getClass() == HaltExecutionException.class
+                && ((HaltExecutionException) reason).isReexecutionNeeded();
+    }
+
+    /** Whether this is a halt for an exception that neither refuses an operation nor stops anything. */
+    private static boolean isError(Throwable reason) {
+        if (reason.getClass() != HaltExecutionException.class || isReexecution(reason)) {
+            return false;
+        }
+        Throwable cause = ((HaltExecutionException) reason).givenCause();
+        if (cause != null && cause.getClass() == RuntimeException.class && cause.getCause() != null) {
+            cause = cause.getCause();
+        }
+        return !(cause instanceof JmcUnsupportedEventException
+                || cause instanceof JmcUnsupportedFeatureException
+                || cause != null && cause.getClass() == HaltTaskException.class
+                || cause != null && isReexecution(cause));
     }
 
     private static HaltExecutionException stopped(HaltExecutionException reason) {
@@ -656,9 +709,13 @@ public class JmcRuntime {
         if (reason != null
                 && reason.getClass() == HaltExecutionException.class
                 && ((HaltExecutionException) reason).isReexecutionNeeded()) {
-            throw HaltExecutionException.reexecutionNeeded();
+            HaltExecutionException halt = HaltExecutionException.reexecutionNeeded();
+            noteCutShort(halt);
+            throw halt;
         }
-        throw HaltTaskException.blocked(currentTask());
+        HaltTaskException halt = HaltTaskException.blocked(currentTask());
+        noteCutShort(halt);
+        throw halt;
     }
 
     /**
@@ -1310,7 +1367,7 @@ public class JmcRuntime {
             StartedThreads.note(event);
             deliver(event);
         } catch (Throwable t) {
-            noteCutShort(t);
+            noteCutShort(t, true);
             if (t instanceof HaltExecutionException) {
                 // The program can catch it, and then nobody else learns that the strategy has failed.
                 taskFailed(event.getTaskId(), t);

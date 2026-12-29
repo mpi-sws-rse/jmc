@@ -695,7 +695,7 @@ public class JmcModelChecker {
         try {
             HaltTaskException halted = null;
             try {
-                target.invoke();
+                invoke(target);
             } catch (Throwable e) {
                 if (JmcRuntime.strategy().endedInDeadlock()) {
                     LOGGER.debug("Main ended after a deadlock by {}", e.getClass().getName());
@@ -777,6 +777,27 @@ public class JmcModelChecker {
             if (interrupted) {
                 Thread.currentThread().interrupt();
             }
+        }
+    }
+
+    /**
+     * Runs the target. If JMC had stopped main, by an assumption that does not hold for example, what a
+     * {@code finally} block throws after that is not a behaviour of the program, and the reason noted for
+     * the stop is thrown in its place ({@link JmcRuntime#noteCutShort}). Nor is a failure from before the
+     * stop that has not left main a behaviour: if main waits for ever in {@code close()} or a {@code
+     * finally} block, the failure never gets out.
+     */
+    private static void invoke(JmcTestTarget target) {
+        try {
+            target.invoke();
+        } catch (Throwable e) {
+            if (JmcRuntime.isTaskHalted()
+                    && JmcRuntime.boundMessage() == null
+                    && !(e instanceof HaltCheckerException)
+                    && !(e instanceof ThreadExit)) {
+                JmcRuntime.rethrowIfCutShort();
+            }
+            throw e;
         }
     }
 }

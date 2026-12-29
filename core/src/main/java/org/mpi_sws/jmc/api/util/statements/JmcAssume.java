@@ -32,8 +32,10 @@ public class JmcAssume {
         JmcRuntime.updateEventAndYield(event);
 
         if (!condition) {
+            HaltTaskException halt = HaltTaskException.blocked(JmcRuntime.currentTask());
             JmcRuntime.noteFailedAssumption();
-            throw HaltTaskException.blocked(JmcRuntime.currentTask());
+            JmcRuntime.noteCutShort(halt);
+            throw halt;
         }
     }
 }
