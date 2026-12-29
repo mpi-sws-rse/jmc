@@ -532,6 +532,10 @@ public class JmcRuntime {
      * finally} blocks run in Java too, while the other tasks go on: see {@link #isPastItsEnd()}.
      */
     public static void noteFailedAssumption() {
+        if (isStoppedByJmc()) {
+            // An assumption in the clean-up code of a stopped task changes nothing.
+            return;
+        }
         noteStop();
         BY_ASSUMPTION.set(Boolean.TRUE);
     }
