@@ -355,11 +355,10 @@ public class JmcModelChecker {
                     }
                 } finally {
                     RegionProfiler.enter(RegionProfiler.Region.RESET_END);
-                    // First, because the strategy can be offered the failure of a task next.
+                    // First, because the strategy can be offered the failure of a task next. Told after a
+                    // refusal too: the strategy must not say that it has explored every execution.
                     String held =
-                            endedByTheProgram && JmcRefusal.refused() == null
-                                    ? JmcRuntime.strategy().endedByTheProgram()
-                                    : null;
+                            endedByTheProgram ? JmcRuntime.strategy().endedByTheProgram() : null;
                     // After a refusal, what else failed can be its consequence: the refusal
                     // is what the check reports, and the record of a task's failure is left.
                     HaltCheckerException taskFailure =
