@@ -204,6 +204,7 @@ public class MpCleanupMemoryCheckTest {
     private static final class WithDefaults implements Defaults {}
 
     /** The {@code finally} block is the first code to use a constant of an interface; main uses it through a class. */
+    @RefusedAtFirstUse(value = "Defaults", refusal = RefusedAtFirstUse.INTERFACE_FIELD)
     @Test
     @SuppressWarnings("checkstyle:MethodName")
     public void interfaceConstantFirstUsedByCleanup_passes() throws Exception {

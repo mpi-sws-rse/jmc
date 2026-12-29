@@ -78,6 +78,7 @@ public class MpInheritedStaticFieldTest {
         mustRefuses(() -> Base.x = 1, () -> Derived.x++);
     }
 
+    @RefusedAtFirstUse(value = "Tokens", refusal = RefusedAtFirstUse.INTERFACE_FIELD)
     @Test
     void fieldOfAnInterface() {
         mustRefuses(() -> Tokens.TOKEN.hashCode(), () -> Holder.TOKEN.hashCode());

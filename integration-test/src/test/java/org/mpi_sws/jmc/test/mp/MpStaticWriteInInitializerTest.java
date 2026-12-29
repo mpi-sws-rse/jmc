@@ -349,6 +349,7 @@ public class MpStaticWriteInInitializerTest {
      * The initializer of an interface is not run again, so a write that it makes is not repeated and is refused like
      * a write of the program.
      */
+    @RefusedAtFirstUse(value = "Numbered", refusal = RefusedAtFirstUse.INTERFACE_FIELD)
     @Test
     void writeUnderTheInitializerOfAnInterface_isRefused() {
         assertEquals(refusal("CountedByInterface.n"), Checks.check(null, () -> MpProcess.runMain(() -> {
