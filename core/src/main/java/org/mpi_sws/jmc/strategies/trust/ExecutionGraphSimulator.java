@@ -23,10 +23,18 @@ public class ExecutionGraphSimulator {
     /** A parallel, lighter-weight record of the po/rf/co relations for coverage hashing. */
     private CoverageGraph coverageGraph;
 
-    /** Creates a simulator with an empty graph seeded with the init event. */
-    public ExecutionGraphSimulator() {
+    private final boolean initialValues;
+
+    /**
+     * Creates a simulator with an empty graph seeded with the init event.
+     *
+     * @param initialValues whether a location can be read before it is written, as the measurement of
+     *     coverage needs. The estimators do not count such reads right: for them this ends the check
+     */
+    public ExecutionGraphSimulator(boolean initialValues) {
+        this.initialValues = initialValues;
         this.executionGraph = new ExecutionGraph();
-        this.coverageGraph = new CoverageGraph();
+        this.coverageGraph = new CoverageGraph(initialValues);
         this.executionGraph.addEvent(Event.init());
     }
 
@@ -57,7 +65,14 @@ public class ExecutionGraphSimulator {
      * @param event the runtime event.
      */
     public void updateEvent(JmcRuntimeEvent event) {
-        List<Event> trustEvents = EventFactory.fromRuntimeEvent(event);
+        List<Event> trustEvents = EventFactory.ofWaitOrNotification(event);
+        if (trustEvents.isEmpty()) {
+            trustEvents = EventFactory.fromRuntimeEvent(event);
+        } else if (event.getType() == JmcRuntimeEvent.Type.WAIT_EVENT) {
+            // Only a release here: without the acquires of the locks, this graph does not know which
+            // notification ends the wait.
+            trustEvents.get(0).setAttribute(EventUtils.WAIT, false);
+        }
         // Update the execution graph based on the event
         if (event.getType() == JmcRuntimeEvent.Type.FAIR_BLOCKING_LOCK_ACQUIRE_EVENT) {
             return;
@@ -100,7 +115,7 @@ public class ExecutionGraphSimulator {
     /** Resets to a fresh graph seeded with the init event, for the next iteration. */
     public void reset() {
         this.executionGraph = new ExecutionGraph();
-        this.coverageGraph = new CoverageGraph();
+        this.coverageGraph = new CoverageGraph(initialValues);
         this.executionGraph.addEvent(Event.init());
     }
 

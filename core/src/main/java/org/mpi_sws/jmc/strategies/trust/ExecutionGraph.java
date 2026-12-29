@@ -241,12 +241,59 @@ public class ExecutionGraph {
                 unblockedTasks.add(i);
             } else {
                 ExecutionGraphNode lastNode = taskEvents.get(i).get(taskEvents.get(i).size() - 1);
-                if (!EventUtils.isBlockingLabel(lastNode.getEvent())) {
+                if (!EventUtils.isBlockingLabel(lastNode.getEvent()) && !isWaiting(lastNode)) {
                     unblockedTasks.add(i);
                 }
             }
         }
         return unblockedTasks;
+    }
+
+    /**
+     * Returns whether the node is a wait that no notification has ended.
+     *
+     * @param last the last event of a task
+     */
+    private boolean isWaiting(ExecutionGraphNode last) {
+        return EventUtils.isWait(last.getEvent()) && notificationFor(last) == null;
+    }
+
+    /**
+     * Returns the notification that ends a wait: the first one on the monitor after the wait began.
+     * The threads that hold the monitor one after the other are ordered by happens-before, so this
+     * depends only on what happens before the notification. A call of {@code notify} finds one waiting
+     * task at most, or the check ends.
+     *
+     * @param wait the release of the monitor by the wait
+     * @return the notification, or {@code null} if there is none so far
+     */
+    private ExecutionGraphNode notificationFor(ExecutionGraphNode wait) {
+        ExecutionGraphNode first = null;
+        for (ExecutionGraphNode node : allEvents) {
+            if (EventUtils.isNotification(node.getEvent())
+                    && Objects.equals(node.getEvent().getLocation(), wait.getEvent().getLocation())
+                    && wait.happensBefore(node)
+                    && (first == null || node.happensBefore(first))) {
+                first = node;
+            }
+        }
+        return first;
+    }
+
+    /**
+     * The tasks that wait for a notification, with the location of the monitor.
+     *
+     * @return the waiting tasks in ascending order; empty if none waits
+     */
+    public SortedMap<Long, Integer> getWaitingTasks() {
+        SortedMap<Long, Integer> waiting = new TreeMap<>();
+        for (List<ExecutionGraphNode> events : taskEvents) {
+            if (!events.isEmpty() && isWaiting(events.get(events.size() - 1))) {
+                Event wait = events.get(events.size() - 1).getEvent();
+                waiting.put(wait.getTaskId(), wait.getLocation());
+            }
+        }
+        return waiting;
     }
 
     /**
@@ -431,6 +478,13 @@ public class ExecutionGraph {
         // Add the event to the PO order
         lastNodePO.addEdge(node, Relation.ProgramOrder);
         orderAfterStarts(lastNodePO, node);
+        if (EventUtils.isWait(lastNodePO.getEvent())) {
+            ExecutionGraphNode notification = notificationFor(lastNodePO);
+            if (notification == null) {
+                throw HaltCheckerException.error("A task goes on from a wait that nothing has ended.");
+            }
+            notification.addEdge(node, Relation.WakeUp);
+        }
         // Track the event in the TO order
         allEvents.add(node);
 
@@ -2479,7 +2533,8 @@ public class ExecutionGraph {
     }
 
     /**
-     * Returns whether the graph represents a blocked execution: some task ends in a blocking label,
+     * Returns whether the graph represents a blocked execution: some task ends in a blocking label or
+     * in a wait that nothing has ended,
      * or its second-to-last event is a failed (blocked) assume.
      *
      * @return true if any task is blocked.
@@ -2491,7 +2546,7 @@ public class ExecutionGraph {
         for (List<ExecutionGraphNode> taskEventList : taskEvents) {
             if (!taskEventList.isEmpty()) {
                 ExecutionGraphNode lastEvent = taskEventList.get(taskEventList.size() - 1);
-                if (EventUtils.isBlockingLabel(lastEvent.getEvent())) {
+                if (EventUtils.isBlockingLabel(lastEvent.getEvent()) || isWaiting(lastEvent)) {
                     blocked = true;
                     break;
                 }

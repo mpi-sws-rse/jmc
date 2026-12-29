@@ -88,11 +88,14 @@ public class JmcReentrantLock implements Lock {
     }
 
     /**
-     * The name of the lock in its events. The events of a monitor and of the fields of its object
-     * carry the same instance, so a monitor has a name that no field can have.
+     * The name of a monitor in the events of its lock. The events of a monitor and of the fields of
+     * its object carry the same instance, so a monitor has a name that no field can have.
      */
+    public static final String MONITOR = "[monitor]";
+
+    /** The name of the lock in its events. */
     private String name() {
-        return lockObj == null ? "token" : "[monitor]";
+        return lockObj == null ? "token" : MONITOR;
     }
 
     /**

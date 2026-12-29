@@ -225,7 +225,8 @@ public class NamedThreadTest {
     private static final String MAKES_A_THREAD = "named.thread.test.makes.a.thread";
 
     private static class MakesAThread {
-        // Only for its own test: JMC runs this again in every later check of the JVM.
+        // Only for its own test: without managed static initialization JMC runs this again in every later
+        // check of the JVM.
         static final Thread MADE =
                 System.getProperty(MAKES_A_THREAD) == null ? null : new Thread(() -> {});
     }

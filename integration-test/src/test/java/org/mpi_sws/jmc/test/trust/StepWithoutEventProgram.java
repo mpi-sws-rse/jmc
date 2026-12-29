@@ -7,7 +7,8 @@ import java.util.function.IntConsumer;
 
 /**
  * Two threads that add to a number one after the other, and one more call, by main before it starts
- * them or by each of them. The call takes a scheduling step, but orders nothing.
+ * them or by each of them. The call takes a scheduling step. Only a notification has an event in the
+ * graph, and no thread waits for it here.
  */
 final class StepWithoutEventProgram {
 
@@ -75,11 +76,19 @@ final class StepWithoutEventProgram {
     }
 
     /**
-     * Two threads take a monitor. Main notifies before it starts them, for ever if this is not the
-     * first execution.
+     * Two threads take a monitor. Main enters a monitor twice before it starts them, for ever if this
+     * is not the first execution. The second time is no event.
      */
-    static void notifiesForEverLater(boolean first) {
-        notifies(first ? 1 : -1);
+    static void entersForEverLater(boolean first) {
+        Object monitor = new Object();
+        synchronized (monitor) {
+            boolean again;
+            do {
+                synchronized (monitor) {
+                    again = !first;
+                }
+            } while (again);
+        }
         run("none", true, read -> {});
     }
 

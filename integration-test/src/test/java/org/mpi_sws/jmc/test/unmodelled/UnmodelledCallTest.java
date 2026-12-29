@@ -590,7 +590,7 @@ public class UnmodelledCallTest {
         }
     }
 
-    /** {@code wait(0)} has no time limit. Random only: trust does not handle a wait. */
+    /** {@code wait(0)} has no time limit. */
     @Test
     void waitWithoutLimitIsAccepted() throws Exception {
         check(

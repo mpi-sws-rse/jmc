@@ -38,7 +38,7 @@ public class FjDagEstimator implements MetaGraphEstimator {
 
     /** Creates an estimator with an empty simulator graph. */
     public FjDagEstimator() {
-        this.executionGraph = new ExecutionGraphSimulator();
+        this.executionGraph = new ExecutionGraphSimulator(false);
     }
 
     /**

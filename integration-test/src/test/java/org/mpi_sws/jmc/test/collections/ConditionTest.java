@@ -5,6 +5,7 @@ import org.mpi_sws.jmc.annotations.JmcCheckConfiguration;
 import org.mpi_sws.jmc.annotations.JmcExpectAssertionFailure;
 import org.mpi_sws.jmc.annotations.JmcExpectExecutions;
 import org.mpi_sws.jmc.annotations.strategies.JmcTrustStrategy;
+import org.mpi_sws.jmc.api.util.statements.JmcAssume;
 import org.mpi_sws.jmc.uninstrumented.Interrupter;
 
 import java.util.ArrayList;
@@ -354,6 +355,120 @@ public class ConditionTest {
         open[0] = true;
         opened.signalAll();
         lock.unlock();
+        a.join();
+        b.join();
+    }
+
+    /**
+     * A thread is stopped by a false assumption and signals in its finally block: that wakes nobody,
+     * and the waiting thread is woken by the signal that comes after it.
+     */
+    private static void signalOfAStoppedThread(boolean all) throws InterruptedException {
+        Lock lock = new ReentrantLock();
+        Condition changed = lock.newCondition();
+        boolean[] ready = new boolean[1];
+        boolean[] waits = new boolean[1];
+        boolean[] stoppedWhileItWaits = new boolean[1];
+        start(
+                () -> {
+                    lock.lock();
+                    while (!ready[0]) {
+                        waits[0] = true;
+                        changed.await();
+                    }
+                    lock.unlock();
+                    Check.that(!stoppedWhileItWaits[0]);
+                });
+        start(
+                () -> {
+                    lock.lock();
+                    try {
+                        // Before main has signalled: the thread is still in the queue.
+                        stoppedWhileItWaits[0] = waits[0] && !ready[0];
+                        JmcAssume.assume(false);
+                    } finally {
+                        if (all) {
+                            changed.signalAll();
+                        } else {
+                            changed.signal();
+                        }
+                        lock.unlock();
+                    }
+                });
+        lock.lock();
+        ready[0] = true;
+        changed.signal();
+        lock.unlock();
+    }
+
+    @JmcCheck
+    @JmcCheckConfiguration(strategy = "random", numIterations = 500, seed = 1)
+    @JmcExpectAssertionFailure
+    public void signalOfAStoppedThreadRandom() throws InterruptedException {
+        signalOfAStoppedThread(false);
+    }
+
+    @JmcCheck
+    @JmcCheckConfiguration(strategy = "random", numIterations = 500, seed = 1)
+    @JmcExpectAssertionFailure
+    public void signalAllOfAStoppedThreadRandom() throws InterruptedException {
+        signalOfAStoppedThread(true);
+    }
+
+    @JmcCheck
+    @JmcCheckConfiguration(strategy = "pct", numIterations = 500, seed = 1)
+    @JmcExpectAssertionFailure
+    public void signalOfAStoppedThreadPct() throws InterruptedException {
+        signalOfAStoppedThread(false);
+    }
+
+    /** A gate that a thread opens and others wait for; every thread holds the lock at its own steps only. */
+    private static class Gate {
+        private final Lock lock = new ReentrantLock();
+        private final Condition opened = lock.newCondition();
+        private boolean open;
+
+        void pass() throws InterruptedException {
+            lock.lock();
+            while (!open) {
+                opened.await();
+            }
+            lock.unlock();
+        }
+
+        void open() {
+            lock.lock();
+            open = true;
+            opened.signalAll();
+            lock.unlock();
+        }
+    }
+
+    /** The gate is opened before the thread asks, or while it waits. */
+    @JmcCheck
+    @JmcCheckConfiguration(numIterations = 100)
+    @JmcTrustStrategy
+    @JmcExpectExecutions(2)
+    public void oneWaitsUnderTrust() throws InterruptedException {
+        Gate gate = new Gate();
+        Thread waits = start(gate::pass);
+        gate.open();
+        waits.join();
+    }
+
+    /**
+     * The gate is opened first: 2 orders of the threads. Second: 2 choices of the thread that waits, and
+     * 2 orders after it. Last: 2 orders before and 2 after. Together 10.
+     */
+    @JmcCheck
+    @JmcCheckConfiguration(numIterations = 1000)
+    @JmcTrustStrategy
+    @JmcExpectExecutions(10)
+    public void twoWaitUnderTrust() throws InterruptedException {
+        Gate gate = new Gate();
+        Thread a = start(gate::pass);
+        Thread b = start(gate::pass);
+        gate.open();
         a.join();
         b.join();
     }

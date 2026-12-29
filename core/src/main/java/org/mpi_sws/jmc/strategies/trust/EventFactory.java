@@ -1,6 +1,7 @@
 package org.mpi_sws.jmc.strategies.trust;
 
 import org.mpi_sws.jmc.api.symbolic.bool.JmcBooleanFormula;
+import org.mpi_sws.jmc.api.util.concurrent.JmcReentrantLock;
 import org.mpi_sws.jmc.runtime.JmcRefusal;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
 import org.mpi_sws.jmc.runtime.JmcUnsupportedEventException;
@@ -152,6 +153,43 @@ public class EventFactory {
         }
 
         return new ArrayList<>();
+    }
+
+    /**
+     * Creates the events of {@code Object.wait}, {@code notify} and {@code notifyAll}, which only the
+     * exploration knows: {@link #fromRuntimeEvent} has none for them.
+     *
+     * <p>A wait is a release of the monitor. The task takes the monitor again by an ordinary acquire,
+     * and reports the end of the wait after it.
+     *
+     * @param runtimeEvent the runtime event
+     * @return a list with the event; empty for a runtime event of another type
+     */
+    static List<Event> ofWaitOrNotification(JmcRuntimeEvent runtimeEvent) {
+        Event event;
+        switch (runtimeEvent.getType()) {
+            case WAIT_EVENT -> {
+                event = new Event(runtimeEvent.getTaskId() - 1, null, Event.Type.WRITE);
+                event.setAttribute("lock_release", true);
+                event.setAttribute(EventUtils.WAIT, true);
+            }
+            case WAKEUP_EVENT -> {
+                event = new Event(runtimeEvent.getTaskId() - 1, null, Event.Type.NOOP);
+                event.setAttribute("wait_end", true);
+            }
+            case NOTIFY_EVENT, NOTIFY_ALL_EVENT -> {
+                event = new Event(runtimeEvent.getTaskId() - 1, null, Event.Type.NOOP);
+                event.setAttribute(
+                        "notify_all",
+                        runtimeEvent.getType() == JmcRuntimeEvent.Type.NOTIFY_ALL_EVENT);
+            }
+            default -> {
+                return List.of();
+            }
+        }
+        // The same location as in the events of the lock of the monitor.
+        event.setAccess(new Location(runtimeEvent.getParam("object"), JmcReentrantLock.MONITOR));
+        return List.of(event);
     }
 
     /** An event of the task at the location of the runtime event. */

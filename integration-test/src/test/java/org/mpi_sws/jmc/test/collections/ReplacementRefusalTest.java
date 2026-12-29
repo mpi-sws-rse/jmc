@@ -259,12 +259,15 @@ public class ReplacementRefusalTest {
                     name + "awaitUntil(Date)",
                     waiting(1, c -> c.awaitUntil(new Date(0))));
         }
-        String without = " under this strategy; random, pct and jmt support it";
-        refused("trust", name + "await()" + without, waiting(1, Condition::await));
-        refused(
-                "trust",
-                name + "awaitUninterruptibly()" + without,
-                waiting(1, Condition::awaitUninterruptibly));
+        String without = " under this strategy; random, pct, trust and jmt support it";
+        for (String strategy :
+                List.of("must", "mp-random", "trust-estimation", "wg-trust-estimation", "testor")) {
+            refused(strategy, name + "await()" + without, waiting(1, Condition::await));
+            refused(
+                    strategy,
+                    name + "awaitUninterruptibly()" + without,
+                    waiting(1, Condition::awaitUninterruptibly));
+        }
     }
 
     @Test

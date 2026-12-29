@@ -610,6 +610,30 @@ public class Algo {
     }
 
     /**
+     * How many tasks wait for a notification on the monitor of the event, which is a notification.
+     *
+     * @param notification a notification that is not in the graph yet
+     * @return the number of waiting tasks; 0 while an execution is run again, whose notifications have
+     *     been looked at before
+     */
+    int countWaitingFor(Event notification) {
+        if (areWeGuiding()) {
+            return 0;
+        }
+        Integer location = locationStore.numberOf(notification.getAccess());
+        return Collections.frequency(executionGraph.getWaitingTasks().values(), location);
+    }
+
+    /**
+     * The tasks that wait for a notification.
+     *
+     * @return the ids of the waiting tasks, numbered from 0; empty if none waits
+     */
+    public Collection<Long> getWaitingTasks() {
+        return executionGraph.getWaitingTasks().keySet();
+    }
+
+    /**
      * Handles a symbolic (ConDpor) event: evaluates its branch via the solver and delivers the
      * result to the runtime. Documented in full with the ConDpor material.
      *

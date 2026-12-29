@@ -30,6 +30,12 @@ public enum Relation {
     StarterResumes("starterResumes"),
     /** From the last event of a joined task to the join event. */
     ThreadJoin("threadJoin"),
+    /**
+     * From a notification to the event in which a thread that it wakes takes the monitor again. The
+     * thread cannot do that before the notification.
+     */
+    WakeUp("wakeUp"),
+
     /** From a join request to its completion. */
     ThreadJoinCompletion("threadJoinCompletion"),
     /** From-read: {@code FR = rf^-1 ; co}, from a read to the co-successor of its source write. */
