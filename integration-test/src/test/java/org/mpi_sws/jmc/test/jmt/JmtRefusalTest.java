@@ -89,6 +89,28 @@ public class JmtRefusalTest {
         refused("JOIN_REQUEST_EVENT", JmtRefusalProgram::joinInAnotherThreadThatCatches);
     }
 
+    /**
+     * A request for a random value has as many answers as values, and the strategy does not
+     * explore them. A check that went on with one value of Java's would pass or fail by
+     * chance.
+     */
+    @Test
+    public void randomValueIsRefused() {
+        refused("REACTIVE_EVENT_RANDOM_VALUE", JmtRefusalProgram::randomValueInTheMainThread);
+    }
+
+    @Test
+    public void randomValueIsRefusedInAnotherThread() {
+        refused("REACTIVE_EVENT_RANDOM_VALUE", JmtRefusalProgram::randomValueInAnotherThread);
+    }
+
+    @Test
+    public void refusedRandomValueThatTheProgramCatchesEndsTheCheck() {
+        refused(
+                "REACTIVE_EVENT_RANDOM_VALUE",
+                JmtRefusalProgram::randomValueInAnotherThreadThatCatches);
+    }
+
     /** The instrumentation refuses this call, under every strategy. */
     @Test
     public void lockAttemptWithATimeIsRefusedInAnotherThread() {
