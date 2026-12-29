@@ -213,8 +213,9 @@ public class LeftoverCrossingChecks {
     /**
      * Check 1 of a two-check launch: main returns with a worker parked. The worker survives its wake
      * by {@code catch (Throwable)} and {@code finally}, waits (outside instrumented code) for the mark
-     * that {@link #setsTheMarkThenYields()} sets, then attempts an instrumented read, a thread
-     * creation and start, a lock acquire and a release (random).
+     * that {@link #setsTheMarkThenYields()} would set, then attempts an instrumented read, a thread
+     * creation and start, a lock acquire and a release (random). Check 2 is refused before its main runs,
+     * because this thread does not end.
      */
     @JmcCheck
     @JmcCheckConfiguration(numIterations = 1, strategy = "random")
@@ -254,7 +255,8 @@ public class LeftoverCrossingChecks {
     }
 
     /**
-     * Check 2 of a two-check launch: sets the mark, waits (outside instrumented code, bounded) until
+     * Check 2 of a two-check launch; after {@link #callsInAgainAfterTheMark()} it is refused, and its main
+     * does not run. Its main sets the mark, waits (outside instrumented code, bounded) until
      * the leftover thread's four attempts have ended, then makes three yielding accesses (random).
      */
     @JmcCheck

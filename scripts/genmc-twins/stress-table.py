@@ -12,7 +12,8 @@ Planned result of a launch: every check's RESULT line as listed in PLAN (pass, o
 exception message contains the given text). Reach of a launch (from the counters of its RESULT
 lines):
   programs with threads parked at main's end: parkedAtEnd >= 1 in the first check
-  callsInAgainAfterTheMark: parkedAtEnd >= 1 in check 1; check 2 is refused, because the thread goes on
+  callsInAgainAfterTheMark: parkedAtEnd >= 1 in check 1; check 2 is refused, because the thread goes on.
+    The thread waits 30 s for a mark that is never set, so it is expected among the threads alive at the end
   mp-random programs: the planned failure (fixed side) or a "Failed to wait for task" line
   mainReturns*/trustMainReturns* (k = 1, 2, 4 workers): parkedAtEnd = k and leftoverWake = k (every
     parked worker, released by the tear-down, left at the task manager's check under its lock)
@@ -22,7 +23,7 @@ lines):
   programInterruptsParkedTask: parkedAtInterrupt >= 1, and a "Failed to wait for task" line or
     leftoverWake >= 1 (the parked worker left its wait as a leftover); planned is the refusal of the
     interrupt, once in main (refusedInMain = 1), with the worker not interrupted (no workerInterrupted)
-  mainReturnsLingering twice in one JVM: parkedAtEnd >= 1 in check 1, and leftoverWakeInLaterCheck = 0
+  mainReturnsLingering twice in one JVM: parkedAtEnd >= 1 in check 1, leftoverWake >= 1, and leftoverWakeInLaterCheck = 0
     in check 2 (it waits for the worker of check 1, which never reaches the task manager's check while its
     main runs)
   LeftoverQueuedOnLockStress.run (the lock program): queuedAtAdvance >= 1 (a worker was queued on the
@@ -169,7 +170,7 @@ def reach(prog, methods, cs, logs, ok, outcome, fw):
         return c.get("queuedAtAdvance", 0) >= 1
     if methods == "mainReturnsLingering,mainReturnsLingering":
         return (len(cs) >= 2 and cs[0][1].get("parkedAtEnd", 0) >= 1
-                and c.get("leftoverWakeInLaterCheck", 0) == 0)
+                and c.get("leftoverWake", 0) >= 1 and c.get("leftoverWakeInLaterCheck", 0) == 0)
     if methods in K:
         return c.get("parkedAtEnd", 0) == K[methods] and c.get("leftoverWake", 0) == K[methods]
     if methods == "mainAssertFailsWithParkedThreads":
