@@ -16,11 +16,13 @@ import org.mpi_sws.jmc.uninstrumented.CountingLock;
 import org.mpi_sws.jmc.uninstrumented.CountingMap;
 import org.mpi_sws.jmc.uninstrumented.CountingPool;
 import org.mpi_sws.jmc.uninstrumented.CountingReadLock;
+import org.mpi_sws.jmc.uninstrumented.CountingVector;
 import org.mpi_sws.jmc.uninstrumented.CountingWriteLock;
 import org.mpi_sws.jmc.uninstrumented.Worker;
 
 import java.io.Serializable;
 import java.util.List;
+import java.util.Vector;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -71,6 +73,7 @@ public class LibrarySubclassTest {
         final CountingPool pool = new CountingPool();
         final CountingLock lock = new CountingLock();
         final CountingMap map = new CountingMap();
+        final CountingVector vector = new CountingVector();
         final CountingReadLock readLock = new CountingReadLock();
         final CountingWriteLock writeLock = new CountingWriteLock();
         final Worker worker = new Worker(LibrarySubclassTest::fail);
@@ -212,6 +215,22 @@ public class LibrarySubclassTest {
                 LIBRARY + "CountingReadLock.lock()",
                 () -> Made.ONE.readLock.lock());
         refused(strategy, JDK + "locks.Lock.lock()", () -> ((Lock) Made.ONE.writeLock).lock());
+    }
+
+    /** The library's class runs the code of the JDK's vector, which has no events. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "trust"})
+    public void vector(String strategy) {
+        refused(
+                strategy,
+                "java.util.Vector.addElement(Object)",
+                () -> ((Vector<Integer>) Made.ONE.vector).addElement(1));
+        refused(
+                strategy,
+                LIBRARY + "CountingVector.addElement(Integer)",
+                () -> Made.ONE.vector.addElement(1));
+        refused(strategy, LIBRARY + "CountingVector.size()", () -> Made.ONE.vector.size());
+        refused(strategy, "new " + LIBRARY + "CountingVector()", () -> new CountingVector());
     }
 
     /** A class of the program that the agent leaves as it is. */

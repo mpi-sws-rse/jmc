@@ -150,19 +150,21 @@ joined before, the text can differ when an execution is repeated, and the report
 
 ## Collections
 
-JMC replaces three collections of `java.util.concurrent`, so that the strategy sees their accesses:
+JMC replaces three collections of `java.util.concurrent`, and `Vector` and `Stack` of `java.util`, so that the strategy
+sees their accesses:
 
 | Class | Modelled as | Refused |
 |---|---|---|
 | `CopyOnWriteArrayList` | one read event for a call that reads; a critical section for a call that modifies | `subList`, `reversed` |
 | `ConcurrentSkipListMap` | the same for each entry; an iterator or a bulk call reads once for each step | submaps, descending views, `clone` |
 | `ConcurrentHashMap`, `newKeySet` | as above; `compute`, `computeIfAbsent`, `computeIfPresent` and `merge` run their function in the critical section | bulk calls with a parallelism threshold, a modification of the map by such a function |
+| `Vector`, `Stack` | a critical section of the object's monitor for a call that is synchronized in the JDK, also if it only reads; a read event for `hasNext()` of an iterator and `hasMoreElements()` | `subList`, `reversed`, access of a subclass to the protected fields, `stream()` and `spliterator()` under `jmt` |
 
-All three refuse parallel streams (`parallelStream()`, `stream().parallel()`), `trySplit()` of a spliterator and
+All of them refuse parallel streams (`parallelStream()`, `stream().parallel()`), `trySplit()` of a spliterator and
 serialization; the strategy `jmt` does not support the two maps. A refused call ends the check with "not supported" and
 the name of the call. Other classes of `java.util.concurrent` with shared state, such as `ConcurrentLinkedQueue`, are
 refused where they are created. A collection of these classes that a library has made is refused where the program uses
-it through a type of `java.util.concurrent`.
+it through a type of `java.util.concurrent`, or as a `Vector` or `Stack`.
 
 The report names the limits of the calls that the program has used. For both maps `size()` is exact, while the JDK's can
 miss unfinished modifications, and an iterator takes a value and finds the next entry in one step. For
