@@ -1285,15 +1285,23 @@ class TaskFailedTest {
         onlyThisThreadIsStopped();
     }
 
+    /** The answer is recorded as the failure, also if the task fails after it. */
+    private void answerIsFailure(RuntimeException answer) {
+        eventAnsweredWith(answer);
+        JmcRuntime.taskFailed(2L, new AssertionError("afterwards"));
+        JmcRuntime.TaskFailure recorded = JmcRuntime.taskFailure();
+        assertNotNull(recorded, "nothing recorded");
+        assertEquals(2L, recorded.taskId().longValue());
+        assertEquals(HaltExecutionException.class, recorded.error().getClass());
+        assertTrue(recorded.error().getCause() == answer, "another throwable is recorded");
+        nextIteration();
+    }
+
     /** Only a plain exception passes a halt on; a wrapped error halt is an error too. */
     @Test
-    void otherWrappedAnswersDoNotStopTheTask() {
-        eventAnsweredWith(new IllegalStateException(HaltTaskException.blocked(2L)));
-        Throwable first = new AssertionError("first");
-        isFailure(first, first);
-        eventAnsweredWith(new RuntimeException(HaltExecutionException.error("halt")));
-        Throwable second = new AssertionError("second");
-        isFailure(second, second);
+    void otherWrappedAnswersAreFailures() {
+        answerIsFailure(new IllegalStateException(HaltTaskException.blocked(2L)));
+        answerIsFailure(new RuntimeException(HaltExecutionException.error("halt")));
     }
 
     /** A thread that was told to stop in one iteration can fail in the next one. */
@@ -1305,12 +1313,10 @@ class TaskFailedTest {
         isFailure(error, error);
     }
 
-    /** An error of the strategy does not tell the task to stop. */
+    /** An error of the strategy is recorded at the event: the program can catch it. */
     @Test
-    void failureAfterAnErrorOfTheStrategyIsRecorded() {
-        eventAnsweredWith(new IllegalStateException("of the strategy"));
-        Throwable error = new AssertionError("afterwards");
-        isFailure(error, error);
+    void anErrorOfTheStrategyIsAFailure() {
+        answerIsFailure(new IllegalStateException("of the strategy"));
     }
 
     // The record belongs to one iteration of one check.

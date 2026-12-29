@@ -77,6 +77,42 @@ public class JmtAfterEndTest {
     }
 
     /**
+     * The same when the {@code finally} block is in a thread other than the main thread: the
+     * write of a stopped thread also stays in the field. The check must not report the
+     * assertion failure of the next run, which reads the written value.
+     */
+    @Test
+    public void staticWriteAfterTheEndInAnotherThreadIsKnownToTheNextRun() throws Exception {
+        JmcCheckerException thrown =
+                checkFails(
+                        "jmt-blocked",
+                        10000,
+                        JmtAfterEndProgram::staticWriteInFinallyOfAnotherThread);
+        assertFalse(
+                mentions(thrown, "from the static field in the thread"), String.valueOf(thrown));
+        assertTrue(
+                mentions(thrown, "cannot tell the initial value of the static field"),
+                String.valueOf(thrown));
+    }
+
+    /**
+     * The value that a stopped thread leaves in a static field must not hide a failure either:
+     * the program fails in one of its two executions, so the check must not pass, whichever of
+     * them comes first. The one that reads 0 comes first here.
+     */
+    @Test
+    public void staticWriteOfAStoppedThreadHidesNoFailure() throws Exception {
+        JmcCheckerException inTheFirst =
+                checkFails("jmt-blocked", 10000, program -> program.hiddenFailure(0));
+        assertTrue(mentions(inTheFirst, "fails at 0"), String.valueOf(inTheFirst));
+        JmcCheckerException inTheSecond =
+                checkFails("jmt-blocked", 10000, program -> program.hiddenFailure(1));
+        assertTrue(
+                mentions(inTheSecond, "cannot tell the initial value of the static field"),
+                String.valueOf(inTheSecond));
+    }
+
+    /**
      * The second run is stopped at the read of a static field whose initial value the strategy
      * cannot tell. The check must end with that error, not with the assertion failure of the
      * {@code finally} block the stopped thread passes through.

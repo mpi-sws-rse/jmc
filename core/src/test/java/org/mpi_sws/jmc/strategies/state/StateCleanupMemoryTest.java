@@ -7,6 +7,7 @@ import static org.mpi_sws.jmc.strategies.state.StateTestSupport.expectError;
 import static org.mpi_sws.jmc.strategies.state.StateTestSupport.runStateRaw;
 
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.mpi_sws.jmc.api.mp.Channel;
@@ -53,6 +54,24 @@ import java.util.function.Supplier;
  * further decision, so an error there is found on that path, in the first execution, with as many states as decisions.
  */
 class StateCleanupMemoryTest {
+
+    private static String readValuesBefore;
+
+    /** As with the agent option of this name: accesses to array elements are events. */
+    @BeforeAll
+    static void arrayElementsAreEvents() {
+        readValuesBefore = System.getProperty("jmc.agent.readValues");
+        System.setProperty("jmc.agent.readValues", "true");
+    }
+
+    @AfterAll
+    static void restore() {
+        if (readValuesBefore == null) {
+            System.clearProperty("jmc.agent.readValues");
+        } else {
+            System.setProperty("jmc.agent.readValues", readValuesBefore);
+        }
+    }
 
     private static final CommunicationModel P2P = CommunicationModel.P2P;
 

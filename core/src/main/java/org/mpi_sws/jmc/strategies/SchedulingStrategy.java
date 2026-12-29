@@ -43,6 +43,16 @@ public interface SchedulingStrategy {
     void updateEvent(JmcRuntimeEvent event) throws HaltTaskException, HaltExecutionException;
 
     /**
+     * Tells of a write by a task that is being stopped because the execution has ended, for example in
+     * a {@code finally} block. It is no event of the execution and is not given to {@link #updateEvent},
+     * but the value stays in memory: a strategy that takes the value of a static field for its initial
+     * one in the next execution has to know of the write. Must not throw.
+     *
+     * @param event the write
+     */
+    default void writtenAfterTheEnd(JmcRuntimeEvent event) {}
+
+    /**
      * Returns the next scheduling choice to apply.
      *
      * <p>May return {@code null} if no task is runnable yet; the scheduling step retries in that
@@ -134,6 +144,29 @@ public interface SchedulingStrategy {
      * @return {@code true} if the pools report the order; {@code false} by default
      */
     default boolean needsOrderOfPoolTasks() {
+        return false;
+    }
+
+    /**
+     * Whether the strategy needs the accesses to array elements as events. A strategy that claims to
+     * explore every execution needs them: it takes an access that it does not see as one that no other
+     * task can influence. They cost events and time, so the other strategies do without them.
+     *
+     * @return {@code true} if they are reported; {@code false} by default
+     */
+    default boolean needsArrayElements() {
+        return false;
+    }
+
+    /**
+     * Whether the strategy knows an atomic update as one event: a read event with the parameters {@code
+     * updateWrites} and {@code updateValue}. A strategy that orders the accesses to a location and does
+     * not know them would take the update as a read and miss the orders of two updates. It gets a read
+     * and a write under a lock instead.
+     *
+     * @return {@code false} by default
+     */
+    default boolean knowsUpdateEvents() {
         return false;
     }
 

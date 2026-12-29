@@ -55,6 +55,8 @@ public final class JmcRefusal {
     /** One check or replay and its first refusal. */
     private static final class Run {
         final AtomicReference<Refusal> refused = new AtomicReference<>();
+        /** The thread of the check; it runs the main task of the program. */
+        final Thread checker = Thread.currentThread();
     }
 
     /** The running check, or null. */
@@ -126,6 +128,36 @@ public final class JmcRefusal {
     }
 
     /**
+     * Refuses a call of the runtime by a thread that runs no task, for example a thread of the JDK or of
+     * a library that calls a function of the program. The runtime would take it for the task whose turn
+     * it is, and the check would miss executions or report failures that do not exist.
+     *
+     * <p>Always recorded, also while the scheduler stops the tasks: the thread is none of them.
+     *
+     * <p>Limits. The check ends with the refusal only if the thread comes here before the last iteration
+     * has ended. It does not end if the program then waits for ever for what the thread should have done,
+     * in a loop or inside a library. If a library shares work between the calling thread and its own, as a
+     * parallel stream does, and the calling thread does all of it, nothing is refused. A thread that an
+     * earlier check has left behind is refused in this one.
+     *
+     * @throws JmcUnsupportedFeatureException if a check is running and the calling thread runs no task
+     */
+    static void refuseUnknownThread() {
+        Run current = run;
+        Thread caller = Thread.currentThread();
+        if (current != null && caller != current.checker && !Generation.isKnownThread()) {
+            String message =
+                    "not supported: code of the program on a thread that JMC does not control ("
+                            + caller.getClass().getName()
+                            + " \""
+                            + caller.getName()
+                            + "\")";
+            current.refused.compareAndSet(null, new Refusal(message, null, null));
+            throw new JmcUnsupportedFeatureException(message);
+        }
+    }
+
+    /**
      * Records that a strategy refuses an event of the program that it cannot handle. The strategy
      * throws the exception; the record ends the check also if the program catches it. Nothing is
      * recorded for a task that was told to stop: what it does after that is no part of an execution.
@@ -146,7 +178,8 @@ public final class JmcRefusal {
 
     /**
      * Records a refusal without an exception: the check ends with it after this iteration, whatever
-     * else ends the iteration. For a strategy that finds in a scheduling step that it cannot go on.
+     * else ends the iteration. For a strategy that finds in a scheduling step that it cannot go on. A
+     * thread left over from an earlier iteration is ended while a check runs, and nothing is recorded.
      *
      * @param name the name of what is not supported
      */
@@ -161,8 +194,10 @@ public final class JmcRefusal {
      * @param message the whole message
      */
     public static void recordMessage(String message) {
+        // Read before the test for a thread of an earlier check, as in refuse.
         Run current = run;
         if (current != null) {
+            Generation.exitIfLeftover();
             current.refused.compareAndSet(null, new Refusal(message, null, null));
         }
     }
@@ -176,6 +211,18 @@ public final class JmcRefusal {
      */
     public static void refuseIfTimed(long millis, String name) {
         if (millis != 0) {
+            refuse(name);
+        }
+    }
+
+    /**
+     * Refuses a call if one of its arguments asks for what JMC does not model.
+     *
+     * @param asked the argument
+     * @param name the name of the call
+     */
+    public static void refuseIf(boolean asked, String name) {
+        if (asked) {
             refuse(name);
         }
     }
