@@ -31,6 +31,7 @@ import java.util.concurrent.ConcurrentSkipListMap;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.function.Supplier;
+import java.util.stream.Stream;
 
 /**
  * Threads that share only a {@link ConcurrentSkipListMap}. The expected numbers of executions are
@@ -246,6 +247,22 @@ public class ConcurrentSkipListMapTest {
     @JmcExpectAssertionFailure
     public void sharedSpliteratorCanGiveAnEntryTwice() throws InterruptedException {
         Check.that(advanceTwice(one().keySet().spliterator()) == 1);
+    }
+
+    /**
+     * The stream reads the map when it is made, for the first entry and after each entry. If the smaller
+     * key is added before the second read, the stream finds it: 2 places. Else it has 2 places before
+     * and after the last read: 4.
+     */
+    @JmcCheck
+    @JmcCheckConfiguration(numIterations = 1000)
+    @JmcTrustStrategy
+    @JmcExpectExecutions(4)
+    public void streamAndWriterOfASmallerKey() throws InterruptedException {
+        ConcurrentSkipListMap<Integer, String> map = one();
+        List<Integer> seen = new ArrayList<>();
+        run(() -> map.keySet().stream().forEach(seen::add), () -> map.put(0, "b"));
+        Check.that(seen.equals(List.of(1)) || seen.equals(List.of(0, 1)));
     }
 
     /** An iterator is no snapshot: it can miss a first change and see a second one. */
@@ -477,6 +494,88 @@ public class ConcurrentSkipListMapTest {
                                 .reportPath("build/test-results/skip-list")
                                 .build())
                 .check(new JmcFunctionalTestTarget("map", program::run));
+    }
+
+    /** Entries that are added or removed between the creation of a spliterator and its use. */
+    private static List<Function<ConcurrentSkipListMap<Integer, Integer>, Object>> laterUses() {
+        return List.of(
+                m -> {
+                    m.put(5, 50);
+                    Stream<Integer> s = m.keySet().stream();
+                    m.put(1, 10);
+                    return s.toList();
+                },
+                m -> {
+                    m.put(5, 50);
+                    Stream<Integer> s = m.values().stream();
+                    m.put(1, 10);
+                    return s.toList();
+                },
+                m -> {
+                    m.put(5, 50);
+                    Stream<Map.Entry<Integer, Integer>> s = m.entrySet().stream();
+                    m.put(1, 10);
+                    return s.map(Object::toString).toList();
+                },
+                m -> {
+                    m.put(5, 50);
+                    Spliterator<Integer> s = m.keySet().spliterator();
+                    m.remove(5);
+                    m.put(7, 70);
+                    m.put(3, 30);
+                    List<Object> seen = new ArrayList<>();
+                    while (s.tryAdvance(seen::add)) {
+                        m.put(1, 10);
+                    }
+                    return seen;
+                },
+                m -> {
+                    m.put(5, 50);
+                    m.put(7, 70);
+                    Spliterator<Integer> s = m.keySet().spliterator();
+                    List<Object> seen = new ArrayList<>();
+                    s.tryAdvance(seen::add);
+                    m.put(1, 10);
+                    s.forEachRemaining(seen::add);
+                    return seen;
+                },
+                m -> {
+                    Stream<Integer> s = m.keySet().stream();
+                    m.put(1, 10);
+                    return s.toList();
+                },
+                m -> {
+                    m.put(5, 50);
+                    m.remove(5);
+                    Stream<Integer> s = m.keySet().stream();
+                    m.put(1, 10);
+                    return s.toList();
+                });
+    }
+
+    /** A spliterator that has not moved stands before the first entry, not on it. */
+    @Test
+    public void spliteratorsStartBeforeTheFirstEntry() throws Exception {
+        List<Object> expected = new ArrayList<>();
+        for (var use : laterUses()) {
+            expected.add(use.apply(jdkMap()));
+        }
+        same(expected.get(0), List.of(1, 5));
+        check(
+                "random",
+                () -> {
+                    List<Object> found = new ArrayList<>();
+                    for (var use : laterUses()) {
+                        found.add(use.apply(new ConcurrentSkipListMap<>()));
+                    }
+                    same(found, expected);
+                    // With this constructor the JDK's map has its list from the start.
+                    ConcurrentSkipListMap<Integer, Integer> sorted =
+                            new ConcurrentSkipListMap<>(new TreeMap<Integer, Integer>());
+                    Stream<Integer> s = sorted.keySet().stream();
+                    sorted.put(1, 10);
+                    same(s.toList(), List.of(1));
+                });
     }
 
     /** A map that a library has made has no events, so its use ends the check. */

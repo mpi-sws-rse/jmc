@@ -111,6 +111,12 @@ public class JmcConcurrentSkipListMap<K, V> extends ConcurrentSkipListMap<K, V> 
 
     private final transient Cell cell = new Cell();
 
+    /**
+     * The first content, if the JDK's map has no list then; else null. The JDK makes the list with the
+     * first entry and keeps it when the map becomes empty again. A modification stores a new object.
+     */
+    private final transient TreeMap<K, V> withoutList;
+
     /** Held by every call that may modify the map. */
     private final transient JmcReentrantLock lock;
 
@@ -128,7 +134,7 @@ public class JmcConcurrentSkipListMap<K, V> extends ConcurrentSkipListMap<K, V> 
      * @param comparator orders the keys, or null for their natural order
      */
     public JmcConcurrentSkipListMap(Comparator<? super K> comparator) {
-        this(new TreeMap<>(comparator), true);
+        this(new TreeMap<>(comparator), false);
     }
 
     /**
@@ -137,7 +143,7 @@ public class JmcConcurrentSkipListMap<K, V> extends ConcurrentSkipListMap<K, V> 
      * @param m the map
      */
     public JmcConcurrentSkipListMap(Map<? extends K, ? extends V> m) {
-        this(copy(new TreeMap<>(), m), true);
+        this(copy(new TreeMap<>(), m), false);
     }
 
     /**
@@ -149,13 +155,20 @@ public class JmcConcurrentSkipListMap<K, V> extends ConcurrentSkipListMap<K, V> 
         this(copy(new TreeMap<>(m.comparator()), m), true);
     }
 
-    private JmcConcurrentSkipListMap(TreeMap<K, V> content, boolean owned) {
+    /**
+     * Creates a map.
+     *
+     * @param content the entries
+     * @param hasList whether the JDK's map has a list also if there are no entries
+     */
+    private JmcConcurrentSkipListMap(TreeMap<K, V> content, boolean hasList) {
         super(content.comparator());
         refuseUnderJmt();
         if (content.comparator() != null) {
             CheckLimits.note(ORDER_LIMIT);
         }
         content.keySet().forEach(JmcConcurrentSkipListMap::noteOrder);
+        withoutList = hasList || !content.isEmpty() ? null : content;
         lock = new JmcReentrantLock();
         store(content);
     }
@@ -780,12 +793,14 @@ public class JmcConcurrentSkipListMap<K, V> extends ConcurrentSkipListMap<K, V> 
      *
      * <p>As in the JDK, a step reads the next entry, writes the last one and then writes the next one.
      * The JDK has the value of the next entry in a field of its own, which it writes just before the
-     * entry and reads just after it. One field stands for both here, so a thread that shares the
-     * iterator does not get the key of one entry and the value of another.
+     * entry. An iterator of the values reads it before the entry, one of the entries after it, and one
+     * of the keys not at all. One field stands for both here. For what this leaves out see {@link
+     * JmcIteratorMaker}.
      */
     private final class Steps {
         private final JmcIteratorField<Map.Entry<K, V>> next;
         private final JmcIteratorField<K> last;
+        private final JmcIteratorMaker maker = new JmcIteratorMaker();
 
         /**
          * Creates an iterator.
@@ -799,10 +814,12 @@ public class JmcConcurrentSkipListMap<K, V> extends ConcurrentSkipListMap<K, V> 
         }
 
         private boolean hasNext() {
+            maker.noteUse();
             return next.get() != null;
         }
 
         private Map.Entry<K, V> step() {
+            maker.noteUse();
             Map.Entry<K, V> e = next.get();
             if (e == null) {
                 throw new NoSuchElementException();
@@ -813,6 +830,7 @@ public class JmcConcurrentSkipListMap<K, V> extends ConcurrentSkipListMap<K, V> 
         }
 
         private void remove() {
+            maker.noteUse();
             K key = last.get();
             if (key == null) {
                 throw new IllegalStateException();
@@ -852,16 +870,23 @@ public class JmcConcurrentSkipListMap<K, V> extends ConcurrentSkipListMap<K, V> 
         };
     }
 
+    /** The position of a spliterator that has not moved: before the first entry, whatever its key. */
+    private static final Object START = new Object();
+
     /**
      * Goes through the map as the JDK's spliterators do: a step keeps the next key, but the value
      * is read when the entry is handed out, and an entry that has been removed by then is left out. As
-     * in the JDK, each step reads the position and writes it, also at the end.
+     * in the JDK, each step reads the position and writes it, also at the end. A new spliterator stands
+     * before the first entry, so it finds smaller keys that are added later; that of a map that has never
+     * had an entry finds nothing.
      */
     private class Parts<T> implements Spliterator<T> {
         private final Function<Map.Entry<K, V>, T> part;
         private final int characteristics;
-        private final JmcIteratorField<K> next =
-                new JmcIteratorField<>(keyOrNull(load().firstEntry()), true);
+        /** The next key, or {@link #START}, or null at the end. */
+        private final JmcIteratorField<Object> next =
+                new JmcIteratorField<>(load() == withoutList ? null : START, true);
+        private final JmcIteratorMaker maker = new JmcIteratorMaker();
 
         private Parts(Function<Map.Entry<K, V>, T> part, int characteristics) {
             CheckLimits.note(REMOVED_LIMIT);
@@ -870,10 +895,19 @@ public class JmcConcurrentSkipListMap<K, V> extends ConcurrentSkipListMap<K, V> 
         }
 
         /** The entry of the next key, or the one after it if that has been removed. */
+        @SuppressWarnings("unchecked")
         private Map.Entry<K, V> current() {
             CheckLimits.note(ENTRY_LIMIT);
-            K key = next.get();
-            return key == null ? null : snapshot(load().ceilingEntry(key));
+            maker.noteUse();
+            Object position = next.get();
+            if (position == null) {
+                return null;
+            }
+            TreeMap<K, V> content = load();
+            return snapshot(
+                    position == START
+                            ? content.firstEntry()
+                            : content.ceilingEntry((K) position));
         }
 
         @Override

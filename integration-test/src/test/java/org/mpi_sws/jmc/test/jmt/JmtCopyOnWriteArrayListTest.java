@@ -3,12 +3,19 @@ package org.mpi_sws.jmc.test.jmt;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import org.junit.jupiter.api.Test;
 import org.mpi_sws.jmc.annotations.JmcCheck;
 import org.mpi_sws.jmc.annotations.JmcCheckConfiguration;
 import org.mpi_sws.jmc.annotations.JmcExpectExecutions;
+import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
+import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
+import org.mpi_sws.jmc.checker.JmcModelChecker;
 
 import java.util.Iterator;
 import java.util.List;
+import java.util.ListIterator;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
@@ -22,7 +29,7 @@ public class JmtCopyOnWriteArrayListTest {
 
     /** Has an iterator that one thread hands to another in a data race. */
     private static final class Holder {
-        private Iterator<Integer> elements;
+        private ListIterator<Integer> elements;
     }
 
     /** The reader's access has 4 places in the writer's sequence of lock, read and write. */
@@ -68,24 +75,37 @@ public class JmtCopyOnWriteArrayListTest {
     }
 
     /**
-     * A thread that gets the iterator in a data race need not see the position that the constructor has
-     * written. It then reads 0, so there is an element in any case.
+     * A thread that gets the iterator in a data race need not see the position 1 that the constructor
+     * has written. It then reads 0. Here -1 stands for no iterator.
      */
-    @JmcCheck
-    @JmcCheckConfiguration(strategy = "jmt", numIterations = 10000)
-    public void iteratorHandedOverInADataRace() {
-        List<Integer> list = new CopyOnWriteArrayList<>(List.of(1));
+    @Test
+    public void iteratorHandedOverInADataRace() throws Exception {
+        Set<Integer> positions = new TreeSet<>();
+        new JmcModelChecker(
+                        new JmcCheckerConfiguration.Builder()
+                                .strategyType("jmt")
+                                .numIterations(10000)
+                                .reportPath("build/test-results/jmt-copy-on-write")
+                                .build())
+                .check(
+                        new JmcFunctionalTestTarget(
+                                "iterator", () -> positions.add(positionAfterADataRace())));
+        assertEquals(Set.of(-1, 0, 1), positions);
+    }
+
+    private static int positionAfterADataRace() {
+        List<Integer> list = new CopyOnWriteArrayList<>(List.of(1, 2));
         Holder holder = new Holder();
-        boolean[] out = {true};
+        int[] out = {-1};
         JmtLitmus.run(
-                () -> holder.elements = list.iterator(),
+                () -> holder.elements = list.listIterator(1),
                 () -> {
-                    Iterator<Integer> elements = holder.elements;
+                    ListIterator<Integer> elements = holder.elements;
                     if (elements != null) {
-                        out[0] = elements.hasNext();
+                        out[0] = elements.nextIndex();
                     }
                 });
-        assertTrue(out[0]);
+        return out[0];
     }
 
     /**

@@ -165,7 +165,8 @@ refused where they are created. A collection of these classes that a library has
 it through a type of `java.util.concurrent`.
 
 The report names the limits of the calls that the program has used. For both maps `size()` is exact, while the JDK's can
-miss unfinished modifications, and an iterator takes a value and finds the next entry in one step. For
+miss unfinished modifications, and an iterator takes a value and finds the next entry in one step. If several threads
+share an iterator, an enumeration or a spliterator of a map, not every result that Java allows there is explored. For
 `ConcurrentHashMap`:
 
 - the entries come in the order in which their keys were first added, not in the order of the hash codes;

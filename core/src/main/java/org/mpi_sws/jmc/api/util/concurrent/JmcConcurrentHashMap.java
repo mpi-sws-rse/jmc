@@ -724,8 +724,10 @@ public class JmcConcurrentHashMap<K, V> extends AbstractMap<K, V>
      * Goes through the map as the JDK's spliterators do: nothing is looked up when it is created, and
      * the next entry only when it is asked for, so after the action for the previous one.
      *
-     * <p>The JDK's has a next entry and an index of the table. Each step reads both and writes them,
-     * unless it is at the end, so one field stands for both here.
+     * <p>The JDK's has a next entry and an index of the table. A step reads the next entry and writes
+     * it, also at the end, and it reads and writes the index only if the bin of that entry has no more
+     * entries. Here the place in the content takes the part of both: a step reads it, and writes it
+     * unless the end was found before. For what this leaves out see {@link JmcIteratorMaker}.
      */
     private static final class Walk<K, V, T> implements Spliterator<T> {
         private final JmcConcurrentHashMap<K, V> map;
@@ -733,6 +735,7 @@ public class JmcConcurrentHashMap<K, V> extends AbstractMap<K, V>
         private final int characteristics;
         /** Where to look for the next entry, or {@link #END}. */
         private final JmcIteratorIndex place = new JmcIteratorIndex(0, true);
+        private final JmcIteratorMaker maker = new JmcIteratorMaker();
 
         private Walk(JmcConcurrentHashMap<K, V> map, BiFunction<K, V, T> part, int distinct) {
             CheckLimits.note(ORDER_LIMIT);
@@ -744,6 +747,7 @@ public class JmcConcurrentHashMap<K, V> extends AbstractMap<K, V>
         @Override
         public boolean tryAdvance(Consumer<? super T> action) {
             Objects.requireNonNull(action);
+            maker.noteUse();
             int from = place.get();
             if (from == END) {
                 return false;
@@ -794,8 +798,9 @@ public class JmcConcurrentHashMap<K, V> extends AbstractMap<K, V>
      *
      * <p>The fields are those of the JDK's iterator, and {@code next} accesses them in its order: it
      * reads the next entry, writes the last one, reads and writes the index, and writes the next entry.
-     * So a thread that shares the iterator can get an entry again, or miss one. Left out is that the JDK
-     * reads the next entry once more, to go on in the same bin: here each entry has its own place.
+     * So a thread that shares the iterator can get an entry again, or miss one. The JDK reads the next
+     * entry once more, and goes on in its bin; only if that has no more entries, it uses the index. Here
+     * each entry has its own place. For what this leaves out see {@link JmcIteratorMaker}.
      */
     private static final class Steps<K, V, T> implements Iterator<T>, Enumeration<T> {
         private final JmcConcurrentHashMap<K, V> map;
@@ -804,6 +809,7 @@ public class JmcConcurrentHashMap<K, V> extends AbstractMap<K, V>
         private final JmcIteratorIndex index;
         private final JmcIteratorField<Found<K, V>> next;
         private final JmcIteratorField<K> last;
+        private final JmcIteratorMaker maker = new JmcIteratorMaker();
 
         /** Creates an iterator for the program. */
         private Steps(JmcConcurrentHashMap<K, V> map, BiFunction<K, V, T> part) {
@@ -842,11 +848,13 @@ public class JmcConcurrentHashMap<K, V> extends AbstractMap<K, V>
 
         @Override
         public boolean hasNext() {
+            maker.noteUse();
             return next.get() != null;
         }
 
         @Override
         public T next() {
+            maker.noteUse();
             Found<K, V> found = next.get();
             if (found == null) {
                 throw new NoSuchElementException();
@@ -867,6 +875,7 @@ public class JmcConcurrentHashMap<K, V> extends AbstractMap<K, V>
 
         @Override
         public void remove() {
+            maker.noteUse();
             K key = last.get();
             if (key == null) {
                 throw new IllegalStateException();
