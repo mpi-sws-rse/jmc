@@ -39,7 +39,7 @@ public class UnstartedThreadTest {
             new JmcModelChecker(
                             new JmcCheckerConfiguration.Builder()
                                     .strategyType(strategy)
-                                    .numIterations(strategy.equals("trust") ? 0 : 60)
+                                    .numIterations(60)
                                     .seed(1L)
                                     .reportPath("build/test-results/jmc-report")
                                     .build())
