@@ -56,6 +56,33 @@ class JmcOutsideUseRecordTest {
                 + " instrumented code only";
     }
 
+    /**
+     * The refusal for a class outside that the JVM loaded without showing it to the agent.
+     *
+     * @param name the name of the class
+     * @return the message
+     */
+    static String loadedUnseen(String name) {
+        return "not supported: class "
+                + name
+                + ", which is outside the instrumented packages, was loaded without being shown to"
+                + " the agent; it may use a static field that is initialized at its first use in"
+                + " instrumented code only. Have the class loaded before the check starts, for"
+                + " example with Class.forName";
+    }
+
+    /**
+     * The refusal for a class inside that the JVM loaded without showing it to the agent.
+     *
+     * @param name the name of the class
+     * @return the message
+     */
+    static String insideUnseen(String name) {
+        return "not supported: class "
+                + name
+                + " was loaded without being shown to the agent and is not instrumented";
+    }
+
     /** The refusal for a class that could not be instrumented. */
     private static String broken(String name) {
         return "not supported: class " + name + " could not be instrumented";
@@ -220,29 +247,37 @@ class JmcOutsideUseRecordTest {
     }
 
     /**
-     * The loaded classes are listed only if one was loaded since the last time. A load that is
-     * noted while they are listed counts for the next time.
+     * The loaded classes are listed at the first call, and then only if a load was noted or the
+     * JVM has loaded a class since the last time. A load that is noted while they are listed
+     * counts for the next time.
      */
     @Test
     void theLoadedClassesAreListedOnlyAfterALoad() throws Exception {
-        run("compare-asks", "NO_LOAD", "0", "LOAD", "1", "AGAIN", "1", "DURING", "3");
+        run(
+                "compare-asks",
+                "FIRST", "true",
+                "NO_LOAD", "false",
+                "NOTED", "true",
+                "LOADED", "true",
+                "DURING", "true");
     }
 
     /** The class of the same name in another loader was not loaded before the agent. */
     @Test
     void aClassLoadedBeforeTheAgentIsNotCompared() throws Exception {
-        run("compare-seen-before", "BEFORE", null, "AFTER", broken("inside.Owner"));
+        run("compare-seen-before", "BEFORE", null, "AFTER", insideUnseen("inside.Owner"));
     }
 
     /** A class of the JDK and an array class are not shown either, and are not reported. */
     @Test
     void aLoadedClassIsReportedOnlyIfItWasNeverShown() throws Exception {
-        run("compare-shown", "SHOWN", null, "NOT_SHOWN", broken("inside.Owner"));
+        run("compare-shown", "SHOWN", null, "NOT_SHOWN", insideUnseen("inside.Owner"));
     }
 
+    /** A class outside is reported all the same. */
     @Test
     void withoutNamedPackagesALoadedClassInsideIsNotReported() throws Exception {
-        run("compare-no-packages", "INSIDE", null);
+        run("compare-no-packages", "INSIDE", null, "OUTSIDE", loadedUnseen("outside.Sub"));
     }
 
     /**
@@ -251,13 +286,13 @@ class JmcOutsideUseRecordTest {
      */
     @Test
     void aLoadedClassOutsideThatWasNeverShownIsReportedWithoutAScan() throws Exception {
-        run("compare-outside", "COMPARED", unreadable("outside.Reader"), "ASKED", "0");
+        run("compare-outside", "COMPARED", loadedUnseen("outside.Reader"), "ASKED", "0");
     }
 
     /** The agent has scanned a class that it loaded itself, if the loader gave the class file. */
     @Test
     void aLoadedClassOutsideThatWasScannedIsNotReported() throws Exception {
-        run("compare-scanned", "SUB", null, "MID", unreadable("outside.Mid"));
+        run("compare-scanned", "SUB", null, "MID", loadedUnseen("outside.Mid"));
     }
 
     /** The agent loads classes of its own libraries while it transforms a class. */
@@ -266,13 +301,82 @@ class JmcOutsideUseRecordTest {
         run(
                 "compare-library",
                 "LIBRARY", null,
-                "SIMILAR", unreadable("org.apache.logging.log4jx.Unseen"));
+                "SIMILAR", loadedUnseen("org.apache.logging.log4jx.Unseen"));
     }
 
     /** A check asks for the record at the end of each execution, and the agent looks then. */
     @Test
     void theAgentLooksBeforeTheRecordIsRead() throws Exception {
         run("look", "LOOK", broken("c.Broken"));
+    }
+
+    /**
+     * The look throws each time. Both ways to read the records give what they hold all the same:
+     * nothing, a refused call, a use, and a class that could not be instrumented.
+     */
+    @Test
+    void whatTheLookThrowsChangesNoRecord() throws Exception {
+        String use = use("a.Outside", "b.Inside.field");
+        for (String thrown : new String[] {"exception", "linkage-error", "other-error"}) {
+            run(
+                    "look-throws-" + thrown,
+                    "NONE", null,
+                    "NONE_THROWN", null,
+                    "CALL", "not supported: the call",
+                    "CALL_THROWN", "not supported: the call",
+                    "USE", use,
+                    "USE_THROWN", use,
+                    "BROKEN", broken("c.Broken"),
+                    "BROKEN_THROWN", broken("c.Broken"),
+                    "LOOKS", "8");
+        }
+    }
+
+    /** A refused call is recorded; the look still runs, and what it records comes first. */
+    @Test
+    void theAgentLooksAlsoAfterARefusedCall() throws Exception {
+        String unseen = loadedUnseen("a.Outside");
+        run(
+                "look-after-call",
+                "CALL", "not supported: the call",
+                "LOOK", unseen,
+                "LOOK_THROWN", unseen);
+    }
+
+    /** The loaded classes cannot be listed three times; the class is found at the fourth. */
+    @Test
+    void aComparisonWithoutAListIsMadeAgain() throws Exception {
+        run(
+                "compare-fails",
+                "EXCEPTION", null,
+                "LINKAGE_ERROR", null,
+                "OTHER_ERROR", null,
+                "AGAIN", loadedUnseen("outside.Reader"));
+    }
+
+    /**
+     * The comparison fails at the class itself, which is then neither reported nor found to be
+     * in order. The next comparison has to look at this class again.
+     */
+    @Test
+    void aClassAtWhichTheComparisonFailedIsComparedAgain() throws Exception {
+        run("compare-fails-at-class", "FAILED", null, "AGAIN", loadedUnseen("outside.Reader"));
+    }
+
+    /**
+     * A second thread reads the records while the first one lists the loaded classes. The second
+     * reading has to know the class as well.
+     */
+    @Test
+    void aReadingDuringTheComparisonOfAnotherThreadKnowsTheClass() throws Exception {
+        String unseen = loadedUnseen("outside.Reader");
+        run("compare-concurrent", "SECOND", unseen, "LATER", unseen);
+    }
+
+    /** The scan remembers which classes it has compared, but does not keep them loaded. */
+    @Test
+    void aComparedClassCanBeUnloaded() throws Exception {
+        run("compare-unloaded", "COMPARED", null, "UNLOADED", "true");
     }
 
     /** The loader throws an error for every class file; no exception leaves the scan. */

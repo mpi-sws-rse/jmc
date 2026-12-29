@@ -43,6 +43,12 @@ class OutsideUseAgentTest {
     /** The outside class that the agent loads while it transforms another class. */
     static final String LOW = "org.mpi_sws.jmcoutside.Low";
 
+    /** A helper of a loader, on the class path and without a use. */
+    static final String HELPER = "org.mpi_sws.jmcoutside.LoaderHelper";
+
+    /** An outside class without a use, which a scenario makes in memory. */
+    static final String GENERATED = "org.mpi_sws.jmcoutside.Generated";
+
     /** An interface inside the packages, which a scenario writes. */
     static final String FACE = "org.mpi_sws.jmcagentfixtures.hand.Face";
 
@@ -99,6 +105,24 @@ class OutsideUseAgentTest {
         /** Whether the child loaded a class. */
         void loaded(String className, boolean want) {
             assertEquals(want, loaded.contains(" " + className + " source:"), className);
+        }
+
+        /**
+         * The child loaded a class while it transformed {@code Merging}: after the loader was
+         * asked for {@code Low}, and before {@code Merging} was loaded itself.
+         */
+        void loadedDuringTheTransformation(String className) {
+            String[] names = {
+                OutsideUseScenarios.Asked.class.getName(),
+                className,
+                "org.mpi_sws.jmcagentfixtures.hand.Merging"
+            };
+            int last = -1;
+            for (String name : names) {
+                int at = loaded.indexOf(" " + name + " source:");
+                assertTrue(at > last, name + " is not loaded, or too early");
+                last = at;
+            }
         }
     }
 
@@ -347,7 +371,7 @@ class OutsideUseAgentTest {
     void aClassOutsideThatATransformationLoadsWithoutAClassFileIsRefused() throws Exception {
         Run run = run("shown", ON);
         run.loaded(LOW, true);
-        run.fact("FIRST", JmcOutsideUseRecordTest.unreadable(LOW));
+        run.fact("FIRST", JmcOutsideUseRecordTest.loadedUnseen(LOW));
         run.fact("FIRST_STARTED", 1);
     }
 
@@ -371,7 +395,7 @@ class OutsideUseAgentTest {
     void aClassInsideThatALoaderLoadsDuringATransformationIsRefused() throws Exception {
         Run run = run("loader-loads", ON);
         run.loaded(INSIDE + "Names", true);
-        run.fact("FIRST", "not supported: class " + INSIDE + "Names could not be instrumented");
+        run.fact("FIRST", JmcOutsideUseRecordTest.insideUnseen(INSIDE + "Names"));
         run.fact("FIRST_STARTED", 1);
     }
 
@@ -381,14 +405,16 @@ class OutsideUseAgentTest {
         run("loader-loads-loaded", ON).passed("FIRST");
     }
 
-    /** The loader loads the outside class {@code NameReader}, which the agent never sees. */
+    /**
+     * The loader loads the outside class {@code NameReader}, which the JVM does not show to the
+     * agent. It is on the class path, so its class file is read and the use in it is found.
+     */
     @Test
     void aReaderThatALoaderLoadsDuringATransformationIsRefused() throws Exception {
         String reader = OUTSIDE + "NameReader";
         Run run = run("loader-loads-reader", ON);
-        run.loaded(reader, true);
-        run.fact("FIRST", JmcOutsideUseRecordTest.unreadable(reader));
-        run.fact("FIRST_STARTED", 1);
+        run.loadedDuringTheTransformation(reader);
+        run.refused("FIRST", "NameReader", "Names.NAME", 1);
     }
 
     /** The loader asks for an outside class without a use, which was loaded before. */
@@ -400,6 +426,146 @@ class OutsideUseAgentTest {
     }
 
     /**
+     * A loader uses a helper class for the first time while the agent transforms a class: to
+     * give a class file, or to find a class that the agent loads. The helper is on the class
+     * path, so its class file is read, and it has no use.
+     */
+    @Test
+    void aHelperOnTheClassPathThatALoaderLoadsRefusesNothing() throws Exception {
+        for (String scenario :
+                new String[] {"loader-loads-helper", "loader-finds-with-helper"}) {
+            Run run = run(scenario, ON);
+            run.loadedDuringTheTransformation(HELPER);
+            run.passed("FIRST");
+        }
+        Run run = run("plugin", ON);
+        run.loaded(HELPER, true);
+        run.passed("FIRST");
+    }
+
+    /**
+     * The same with a helper that a loader of the program defines. The program is correct and
+     * the helper has no use, but the agent calls no such loader to find that out: the check is
+     * refused. Without the option it passes.
+     */
+    @Test
+    void aHelperOfAnotherLoaderRefusesACorrectProgram() throws Exception {
+        for (String scenario :
+                new String[] {"loader-loads-own-helper", "loader-finds-with-own-helper"}) {
+            Run on = run(scenario, ON);
+            on.loadedDuringTheTransformation(GENERATED);
+            on.fact("FIRST", JmcOutsideUseRecordTest.loadedUnseen(GENERATED));
+            on.fact("FIRST_STARTED", 1);
+
+            run(scenario, OFF).passed("FIRST");
+        }
+    }
+
+    /** The class belongs to the loader of the class path, which has no class file of it. */
+    @Test
+    void aClassWithoutAFileThatIsDefinedDuringATransformationIsRefused() throws Exception {
+        Run on = run("loader-defines-helper", ON);
+        on.loadedDuringTheTransformation(GENERATED);
+        on.fact("FIRST", JmcOutsideUseRecordTest.loadedUnseen(GENERATED));
+        on.fact("FIRST_STARTED", 1);
+
+        run("loader-defines-helper", OFF).passed("FIRST");
+    }
+
+    /** A plain loader for a directory needs only classes of the JDK to give a class file. */
+    @Test
+    void aLoaderWithoutClassesOfItsOwnRefusesNothing() throws Exception {
+        run("url-loader", ON).passed("FIRST");
+    }
+
+    /**
+     * A message is logged during a transformation, and the JVM loads classes of the logging
+     * library for it. The agent logs with this library itself, so they are not reported.
+     */
+    @Test
+    void classesThatLoggingLoadsDuringATransformationRefuseNothing() throws Exception {
+        Run run = run("loader-logs", ON);
+        run.loadedDuringTheTransformation("org.apache.logging.log4j.message.StringMapMessage");
+        run.passed("FIRST");
+    }
+
+    /**
+     * The program defines the class outside of a transformation, so the JVM shows it to the
+     * agent, which needs no class file from the loader.
+     */
+    @Test
+    void aClassThatTheProgramGeneratesRefusesNothing() throws Exception {
+        Run run = run("generated", ON);
+        run.loaded(GENERATED, true);
+        run.fact("FILE", null);
+        run.passed("FIRST");
+    }
+
+    /** The JDK generates the class of a proxy; the agent is shown it only in the first case. */
+    @Test
+    void aProxyRefusesNothing() throws Exception {
+        Run run = run("proxy", ON);
+        run.fact("OWN_LOADER", true);
+        run.passed("FIRST");
+
+        Run during = run("loader-makes-proxy", ON);
+        during.loadedDuringTheTransformation(during.result.get("PROXY"));
+        during.passed("FIRST");
+    }
+
+    /** The class of a lambda is hidden; it is never shown, and a use in it is not looked for. */
+    @Test
+    void aLambdaOfAnOutsideClassRefusesNothing() throws Exception {
+        for (String scenario : new String[] {"lambda", "loader-makes-lambda"}) {
+            Run run = run(scenario, ON);
+            run.fact("HIDDEN", true);
+            run.passed("FIRST");
+        }
+    }
+
+    /**
+     * A JDK before 18 generates a class for a method that is called often by reflection. Later
+     * ones generate a hidden class or none.
+     */
+    @Test
+    void reflectionDuringATransformationRefusesNothing() throws Exception {
+        Run run = run("loader-reflects", ON);
+        if (Runtime.version().feature() < 18) {
+            assertTrue(
+                    run.loaded.contains(" jdk.internal.reflect.GeneratedMethodAccessor"),
+                    "no class was generated");
+        }
+        run.passed("FIRST");
+    }
+
+    /** The loaded classes are compared also after an execution that has failed. */
+    @Test
+    void aClassLoadedUnseenComesBeforeAFailedAssertion() throws Exception {
+        Run on = run("unseen-then-failure", ON);
+        on.fact("FIRST", JmcOutsideUseRecordTest.loadedUnseen(GENERATED));
+        on.fact("FIRST_STARTED", 1);
+
+        Run off = run("unseen-then-failure", OFF);
+        off.fact("FIRST", "Assertion error in iteration 0: the program fails");
+        off.fact("FIRST_STARTED", 1);
+    }
+
+    /** The loaded classes are compared also if a refused call is recorded already. */
+    @Test
+    void aClassLoadedUnseenComesBeforeAnEarlierRefusedCall() throws Exception {
+        String call = "not supported: the call";
+        Run on = run("call-then-unseen", ON);
+        on.fact("CAUGHT", call);
+        on.fact("FIRST", JmcOutsideUseRecordTest.loadedUnseen(GENERATED));
+        on.fact("FIRST_STARTED", 1);
+
+        Run off = run("call-then-unseen", OFF);
+        off.fact("CAUGHT", call);
+        off.fact("FIRST", call);
+        off.fact("FIRST_STARTED", 1);
+    }
+
+    /**
      * During a transformation the agent loads an outside class, and the loading fails at an
      * absent interface. By then the JVM has loaded an interface inside the packages, which stays.
      */
@@ -408,7 +574,7 @@ class OutsideUseAgentTest {
         Run run = run("failed-load", ON);
         run.loaded(FACE, true);
         run.loaded(LOW, false);
-        run.fact("FIRST", "not supported: class " + FACE + " could not be instrumented");
+        run.fact("FIRST", JmcOutsideUseRecordTest.insideUnseen(FACE));
         run.fact("FIRST_STARTED", 1);
     }
 

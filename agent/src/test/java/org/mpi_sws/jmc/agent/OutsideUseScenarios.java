@@ -1,21 +1,35 @@
 package org.mpi_sws.jmc.agent;
 
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.message.StringMapMessage;
 import org.mpi_sws.jmc.agent.JmcOutsideUseScanTest.Source;
 import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
 import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
 import org.mpi_sws.jmc.checker.JmcModelChecker;
 import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
+import org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException;
 import org.mpi_sws.jmc.runtime.JmcClassMetadata;
+import org.mpi_sws.jmc.runtime.JmcRefusal;
 import org.mpi_sws.jmcagentfixtures.outside.Programs;
+import org.mpi_sws.jmcoutside.LambdaMaker;
+import org.mpi_sws.jmcoutside.PluginLoader;
 import org.objectweb.asm.Label;
 import org.objectweb.asm.Opcodes;
 
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
+import java.lang.invoke.MethodHandles;
 import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
+import java.net.URL;
+import java.net.URLClassLoader;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.function.Function;
+import java.util.function.IntSupplier;
 
 /**
  * Checks of programs with classes outside the agent's packages. Run only by {@link
@@ -82,7 +96,7 @@ public final class OutsideUseScenarios {
                     transformation(true);
                     break;
                 case "file-given":
-                    fileGiven();
+                    fileGiven(() -> {});
                     break;
                 case "loader-loads":
                     loaderLoads(OutsideUseAgentTest.NAMES, false);
@@ -96,6 +110,61 @@ public final class OutsideUseScenarios {
                 case "loader-loads-outside-loaded":
                     Class.forName("org.mpi_sws.jmcoutside.CounterCaller");
                     loaderLoads("org.mpi_sws.jmcoutside.CounterCaller", false);
+                    break;
+                case "loader-loads-helper":
+                    loaderLoads(OutsideUseAgentTest.HELPER, false);
+                    break;
+                case "loader-loads-own-helper":
+                    duringATransformation(loadsOwn(), false);
+                    break;
+                case "loader-defines-helper":
+                    duringATransformation(definesInApplication(), false);
+                    break;
+                case "loader-finds-with-helper":
+                    fileGiven(loads(OutsideUseAgentTest.HELPER, parent()));
+                    break;
+                case "loader-finds-with-own-helper":
+                    fileGiven(loadsOwn());
+                    break;
+                case "url-loader":
+                    fromDirectory(urls -> new URLClassLoader(urls, parent()));
+                    break;
+                case "plugin":
+                    fromDirectory(urls -> new PluginLoader(urls, parent()));
+                    break;
+                case "loader-logs":
+                    duringATransformation(() -> Logging.log(), false);
+                    break;
+                case "loader-makes-proxy":
+                    duringATransformation(
+                            () -> fact("PROXY", proxy(parent()).getClass().getName()), false);
+                    break;
+                case "loader-reflects":
+                    duringATransformation(() -> reflectOften(), false);
+                    break;
+                case "loader-makes-lambda":
+                    Class.forName("org.mpi_sws.jmcoutside.LambdaMaker");
+                    duringATransformation(() -> hiddenClass(), false);
+                    break;
+                case "generated":
+                    generated();
+                    break;
+                case "proxy":
+                    proxies();
+                    break;
+                case "lambda":
+                    check(
+                            "FIRST",
+                            () -> {
+                                hiddenClass();
+                                Programs.countsFromEleven();
+                            });
+                    break;
+                case "unseen-then-failure":
+                    unseenAndFailure(false);
+                    break;
+                case "call-then-unseen":
+                    unseenAndFailure(true);
                     break;
                 case "failed-load":
                     failedLoad(false);
@@ -283,7 +352,7 @@ public final class OutsideUseScenarios {
     }
 
     /** Defines classes from bytes and gives their class files, which a child does not. */
-    private static final class GivingLoader extends ClassLoader {
+    private static class GivingLoader extends ClassLoader {
         private final Map<String, byte[]> classes = new HashMap<>();
 
         GivingLoader(ClassLoader parent, HandStatics.Builder defined) {
@@ -317,30 +386,46 @@ public final class OutsideUseScenarios {
     /**
      * The transformation of {@link #transformation}, after {@code Names} is used. The loader of
      * the transformed class has no class file of {@code Low}; the parent, which defines it, does.
+     *
+     * @param first what the parent does when it is asked for the class {@code Low}
      */
-    private static void fileGiven() throws Exception {
+    private static void fileGiven(Runnable first) throws Exception {
         HandStatics.Builder low =
                 new HandStatics.Builder(
                         OutsideUseAgentTest.LOW.replace('.', '/'),
                         Opcodes.V17,
                         OutsideUseAgentTest.NAMES.replace('.', '/'));
         ClassLoader above =
-                new GivingLoader(OutsideUseScenarios.class.getClassLoader(), low);
+                new GivingLoader(parent(), low) {
+                    @Override
+                    protected Class<?> findClass(String name) throws ClassNotFoundException {
+                        if (name.equals(low.binary())) {
+                            Asked.now();
+                            first.run();
+                        }
+                        return super.findClass(name);
+                    }
+                };
         HandStatics.Builder merging = merging();
         checkMerging(merging.binary(), new GivingLoader(above, merging), true);
     }
 
-    /** Loads another class when it is asked for the class file of {@code Low}, and gives it. */
+    /** Its loading marks, in the log of the loaded classes, that a transformation is running. */
+    static final class Asked {
+        static void now() {}
+    }
+
+    /** Runs other code when it is asked for the class file of {@code Low}, and gives it. */
     private static final class LoadingLoader extends ClassLoader {
         private final HandStatics.Builder merging;
         private final byte[] mergingFile;
-        private final String loads;
+        private final Runnable first;
 
-        LoadingLoader(HandStatics.Builder merging, String loads) {
-            super(OutsideUseScenarios.class.getClassLoader());
+        LoadingLoader(HandStatics.Builder merging, Runnable first) {
+            super(parent());
             this.merging = merging;
             this.mergingFile = merging.bytes();
-            this.loads = loads;
+            this.first = first;
         }
 
         @Override
@@ -357,11 +442,8 @@ public final class OutsideUseScenarios {
             if (!name.equals(low + ".class")) {
                 return super.getResourceAsStream(name);
             }
-            try {
-                Class.forName(loads, false, getParent());
-            } catch (ClassNotFoundException e) {
-                throw new IllegalStateException(e);
-            }
+            Asked.now();
+            first.run();
             return new ByteArrayInputStream(
                     new Source(Opcodes.ACC_PUBLIC | Opcodes.ACC_SUPER, low, "java/lang/Object")
                             .bytes());
@@ -376,8 +458,194 @@ public final class OutsideUseScenarios {
      * @param before whether the program uses {@code Names} before that
      */
     private static void loaderLoads(String loads, boolean before) throws Exception {
+        duringATransformation(loads(loads, parent()), before);
+    }
+
+    /**
+     * A loader of the program runs code inside its own search for a class file, which the agent
+     * asks for during a transformation.
+     *
+     * @param code the code
+     * @param before whether the program uses {@code Names} before that
+     */
+    private static void duringATransformation(Runnable code, boolean before) throws Exception {
         HandStatics.Builder merging = merging();
-        checkMerging(merging.binary(), new LoadingLoader(merging, loads), before);
+        checkMerging(merging.binary(), new LoadingLoader(merging, code), before);
+    }
+
+    /** The loader of the classes on the class path. */
+    private static ClassLoader parent() {
+        return OutsideUseScenarios.class.getClassLoader();
+    }
+
+    /** Loads a class with a loader. */
+    private static Runnable loads(String name, ClassLoader loader) {
+        return () -> {
+            try {
+                Class.forName(name, false, loader);
+            } catch (ClassNotFoundException e) {
+                throw new IllegalStateException(e);
+            }
+        };
+    }
+
+    /** An outside class without a use, which is not on the class path. */
+    private static HandStatics.Builder made() {
+        HandStatics.Builder made =
+                new HandStatics.Builder(
+                        OutsideUseAgentTest.GENERATED.replace('.', '/'),
+                        Opcodes.V17,
+                        "java/lang/Object");
+        made.staticMethod(
+                "read",
+                "()Ljava/lang/String;",
+                mv -> {
+                    mv.visitLdcInsn("made");
+                    mv.visitInsn(Opcodes.ARETURN);
+                });
+        return made;
+    }
+
+    /** Loads the class of {@link #made} with a loader of the program that gives its file. */
+    private static Runnable loadsOwn() {
+        HandStatics.Builder made = made();
+        return loads(made.binary(), new GivingLoader(parent(), made));
+    }
+
+    /** Defines the class of {@link #made} in the loader of the class path, without a file. */
+    private static Runnable definesInApplication() {
+        byte[] file = made().bytes();
+        boolean[] defined = new boolean[1];
+        return () -> {
+            if (defined[0]) {
+                return;
+            }
+            defined[0] = true;
+            try {
+                MethodHandles.privateLookupIn(PluginLoader.class, MethodHandles.lookup())
+                        .defineClass(file);
+            } catch (IllegalAccessException e) {
+                throw new IllegalStateException(e);
+            }
+        };
+    }
+
+    /**
+     * Checks a program that loads the class of {@link #merging} from a directory, which also has
+     * the class file of {@code Low}.
+     *
+     * @param maker makes the loader for the directory
+     */
+    private static void fromDirectory(Function<URL[], ClassLoader> maker) throws Exception {
+        HandStatics.Builder merging = merging();
+        String low = OutsideUseAgentTest.LOW.replace('.', '/');
+        Path dir = Files.createTempDirectory("jmc-outside-plugin");
+        write(dir.resolve(merging.name + ".class"), merging.bytes());
+        write(dir.resolve(low + ".class"), HandStatics.emptyClass(low));
+        ClassLoader loader = maker.apply(new URL[] {dir.toUri().toURL()});
+        checkMerging(merging.binary(), loader, false);
+    }
+
+    private static void write(Path file, byte[] bytes) throws Exception {
+        Files.createDirectories(file.getParent());
+        Files.write(file, bytes);
+    }
+
+    /**
+     * Logs a message of a kind that nothing else here logs. This is a class of its own, so that
+     * the JVM loads the class of the message for the call only.
+     */
+    private static final class Logging {
+        static void log() {
+            LogManager.getLogger("org.mpi_sws.jmcoutside.Plugin")
+                    .error(new StringMapMessage().with("asked", "a class file"));
+        }
+    }
+
+    /** Makes and calls a proxy, whose class the JDK generates. */
+    private static Object proxy(ClassLoader loader) {
+        Object proxy =
+                Proxy.newProxyInstance(
+                        loader, new Class<?>[] {Runnable.class}, (self, method, args) -> null);
+        ((Runnable) proxy).run();
+        return proxy;
+    }
+
+    /** Calls a method by reflection so often that a JDK before 18 generates a class for it. */
+    private static void reflectOften() {
+        try {
+            Method method = String.class.getMethod("isBlank");
+            for (int i = 0; i < 40; i++) {
+                method.invoke("text");
+            }
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** Makes and calls a lambda of an outside class and prints whether its class is hidden. */
+    private static void hiddenClass() {
+        IntSupplier seven = LambdaMaker.make(7);
+        if (seven.getAsInt() != 7) {
+            throw new IllegalStateException("wrong value");
+        }
+        fact("HIDDEN", seven.getClass().isHidden());
+    }
+
+    /**
+     * Each execution defines an outside class from bytes made in memory, with a loader of its
+     * own. The fact {@code FILE} is what the loader gives as the class file.
+     */
+    private static void generated() throws Exception {
+        HandStatics.Builder made = made();
+        byte[] file = made.bytes();
+        check(
+                "FIRST",
+                () -> {
+                    ClassLoader loader = new StaticsAsm.BytesLoader(Map.of(made.binary(), file));
+                    callLate(made.binary(), loader, true);
+                    fact("FILE", loader.getResource(made.name + ".class"));
+                    Programs.countsFromEleven();
+                });
+    }
+
+    /** Each execution makes a proxy whose class is defined by a loader of its own. */
+    private static void proxies() throws Exception {
+        check(
+                "FIRST",
+                () -> {
+                    ClassLoader loader = new StaticsAsm.BytesLoader(Map.of());
+                    Object proxy = proxy(loader);
+                    fact("OWN_LOADER", proxy.getClass().getClassLoader() == loader);
+                    Programs.countsFromEleven();
+                });
+    }
+
+    /**
+     * A loader loads an outside class unseen in an execution that ends the check for another
+     * reason: a failed assertion after it, or a refused call before it, whose exception the
+     * program catches.
+     *
+     * @param call whether it is the refused call
+     */
+    private static void unseenAndFailure(boolean call) throws Exception {
+        HandStatics.Builder merging = merging();
+        ClassLoader loader = new LoadingLoader(merging, loadsOwn());
+        check(
+                "FIRST",
+                () -> {
+                    if (call) {
+                        try {
+                            JmcRefusal.refuse("the call");
+                        } catch (JmcUnsupportedFeatureException e) {
+                            fact("CAUGHT", e.getMessage());
+                        }
+                    }
+                    callLate(merging.binary(), loader, false);
+                    if (!call) {
+                        throw new AssertionError("the program fails");
+                    }
+                });
     }
 
     /**

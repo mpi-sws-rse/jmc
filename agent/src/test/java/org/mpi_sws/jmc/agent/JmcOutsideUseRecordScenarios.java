@@ -10,9 +10,11 @@ import org.objectweb.asm.tree.ClassNode;
 
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
+import java.lang.ref.WeakReference;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 
@@ -244,6 +246,43 @@ public final class JmcOutsideUseRecordScenarios {
                         () -> JmcRefusal.classNotInstrumented("c.Broken"));
                 record("LOOK");
                 break;
+            case "look-throws-exception":
+                lookThrows(
+                        () -> {
+                            throw new IllegalStateException("the look");
+                        });
+                break;
+            case "look-throws-linkage-error":
+                lookThrows(
+                        () -> {
+                            throw new NoClassDefFoundError("the look");
+                        });
+                break;
+            case "look-throws-other-error":
+                lookThrows(
+                        () -> {
+                            throw new StackOverflowError("the look");
+                        });
+                break;
+            case "look-after-call":
+                refusedCall();
+                record("CALL");
+                JmcRefusal.beforeTheRecordIsRead(
+                        () -> JmcRefusal.outsideClassLoadedUnseen("a.Outside"));
+                recordBoth("LOOK");
+                break;
+            case "compare-fails":
+                compareFails();
+                break;
+            case "compare-fails-at-class":
+                compareFailsAtClass();
+                break;
+            case "compare-concurrent":
+                compareConcurrent();
+                break;
+            case "compare-unloaded":
+                compareUnloaded();
+                break;
             case "loader-error":
                 loaderError();
                 break;
@@ -264,6 +303,49 @@ public final class JmcOutsideUseRecordScenarios {
     private static void record(String key) {
         System.out.println(key + "=" + JmcRefusal.refused());
         System.out.flush();
+    }
+
+    /**
+     * Prints the refusal of the running check, and under the key with the end {@code _THROWN}
+     * the message of the one that is thrown.
+     */
+    private static void recordBoth(String key) {
+        record(key);
+        String thrown = null;
+        try {
+            JmcRefusal.throwIfRefused();
+        } catch (JmcUnsupportedFeatureException e) {
+            thrown = e.getMessage();
+        }
+        System.out.println(key + "_THROWN=" + thrown);
+    }
+
+    /** Makes a refused call, as a program does that catches the exception. */
+    private static void refusedCall() {
+        try {
+            JmcRefusal.refuse("the call");
+        } catch (JmcUnsupportedFeatureException expected) {
+            return;
+        }
+        throw new IllegalStateException("the call was not refused");
+    }
+
+    /** The fact {@code LOOKS} is the number of times that the look ran. */
+    private static void lookThrows(Runnable look) {
+        int[] looks = new int[1];
+        JmcRefusal.beforeTheRecordIsRead(
+                () -> {
+                    looks[0]++;
+                    look.run();
+                });
+        recordBoth("NONE");
+        refusedCall();
+        recordBoth("CALL");
+        JmcRefusal.outsideClassUsesStatic("a.Outside", "b.Inside.field");
+        recordBoth("USE");
+        JmcRefusal.classNotInstrumented("c.Broken");
+        recordBoth("BROKEN");
+        System.out.println("LOOKS=" + looks[0]);
     }
 
     private static void late() {
@@ -500,30 +582,57 @@ public final class JmcOutsideUseRecordScenarios {
         JmcOutsideUseScan.checkLoaded(() -> loaded);
     }
 
-    /** The facts are the numbers of times that the loaded classes were asked for so far. */
-    private static void compareAsks() {
+    /** Whether a comparison lists the loaded classes; {@code asked} counts the lists. */
+    private static boolean lists(Supplier<Class<?>[]> loaded, int[] asked) {
+        int before = asked[0];
+        JmcOutsideUseScan.checkLoaded(loaded);
+        return asked[0] > before;
+    }
+
+    /**
+     * Compares until no class is loaded in between any more, which the first calls themselves
+     * do. Gives whether each of 100 comparisons has listed the loaded classes.
+     */
+    private static boolean alwaysLists(Supplier<Class<?>[]> loaded, int[] asked) {
+        for (int i = 0; i < 100; i++) {
+            if (!lists(loaded, asked)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** Each fact is whether a comparison has listed the loaded classes. */
+    private static void compareAsks() throws Exception {
         JmcOutsideUseScan.start(INSIDE, true);
         int[] asked = new int[1];
+        boolean[] notes = new boolean[1];
         Supplier<Class<?>[]> none =
                 () -> {
                     asked[0]++;
+                    if (notes[0]) {
+                        JmcOutsideUseScan.noteLoad();
+                    }
                     return new Class<?>[0];
                 };
-        JmcOutsideUseScan.checkLoaded(none);
-        System.out.println("NO_LOAD=" + asked[0]);
+        final boolean first = lists(none, asked);
+        final boolean noLoad = alwaysLists(none, asked);
         JmcOutsideUseScan.noteLoad();
-        JmcOutsideUseScan.checkLoaded(none);
-        System.out.println("LOAD=" + asked[0]);
-        JmcOutsideUseScan.checkLoaded(none);
-        System.out.println("AGAIN=" + asked[0]);
+        final boolean noted = lists(none, asked);
+        alwaysLists(none, asked);
+        program().load(OWNER);
+        final boolean loaded = lists(none, asked);
+        alwaysLists(none, asked);
+        notes[0] = true;
         JmcOutsideUseScan.noteLoad();
-        JmcOutsideUseScan.checkLoaded(
-                () -> {
-                    JmcOutsideUseScan.noteLoad();
-                    return none.get();
-                });
-        JmcOutsideUseScan.checkLoaded(none);
-        System.out.println("DURING=" + asked[0]);
+        lists(none, asked);
+        notes[0] = false;
+        final boolean during = lists(none, asked);
+        System.out.println("FIRST=" + first);
+        System.out.println("NO_LOAD=" + noLoad);
+        System.out.println("NOTED=" + noted);
+        System.out.println("LOADED=" + loaded);
+        System.out.println("DURING=" + during);
     }
 
     private static void compareSeenBefore() throws Exception {
@@ -550,6 +659,117 @@ public final class JmcOutsideUseRecordScenarios {
         JmcOutsideUseScan.start(INSIDE, false);
         compare(program().load(OWNER));
         record("INSIDE");
+        compare(new Program(null).without(SUB, type(SUB, OBJECT)).load(SUB));
+        record("OUTSIDE");
+    }
+
+    /** An outside class without a use, which the scan has not seen. */
+    private static Class<?> unseen() throws Exception {
+        return new Program(null).without(READER, type(READER, OBJECT)).load(READER);
+    }
+
+    /** One load is noted. The loaded classes can be listed at the last reading only. */
+    private static void compareFails() throws Exception {
+        JmcOutsideUseScan.start(INSIDE, true);
+        Class<?> unseen = unseen();
+        JmcOutsideUseScan.noteLoad();
+        JmcOutsideUseScan.checkLoaded(
+                () -> {
+                    throw new IllegalStateException("no list");
+                });
+        record("EXCEPTION");
+        JmcOutsideUseScan.checkLoaded(
+                () -> {
+                    throw new NoClassDefFoundError("no list");
+                });
+        record("LINKAGE_ERROR");
+        JmcOutsideUseScan.checkLoaded(
+                () -> {
+                    throw new OutOfMemoryError("no list");
+                });
+        record("OTHER_ERROR");
+        JmcOutsideUseScan.checkLoaded(() -> new Class<?>[] {unseen});
+        record("AGAIN");
+    }
+
+    /** The question whether the class is inside the packages fails the first time. */
+    private static void compareFailsAtClass() throws Exception {
+        Class<?> unseen = unseen();
+        boolean[] failed = new boolean[1];
+        JmcOutsideUseScan.start(
+                name -> {
+                    if (name.equals(unseen.getName()) && !failed[0]) {
+                        failed[0] = true;
+                        throw new OutOfMemoryError("no answer");
+                    }
+                    return INSIDE.test(name);
+                },
+                true);
+        compare(unseen);
+        if (!failed[0]) {
+            throw new IllegalStateException("the comparison did not ask");
+        }
+        record("FAILED");
+        compare(unseen);
+        record("AGAIN");
+    }
+
+    private static void await(CountDownLatch latch) {
+        try {
+            latch.await();
+        } catch (InterruptedException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /**
+     * The first thread is held while it lists the loaded classes. It goes on when the second
+     * thread has read the records, or after two seconds if that one waits for the first.
+     */
+    private static void compareConcurrent() throws Exception {
+        JmcOutsideUseScan.start(INSIDE, true);
+        Class<?> unseen = unseen();
+        CountDownLatch listing = new CountDownLatch(1);
+        CountDownLatch goOn = new CountDownLatch(1);
+        JmcRefusal.beforeTheRecordIsRead(
+                () ->
+                        JmcOutsideUseScan.checkLoaded(
+                                () -> {
+                                    listing.countDown();
+                                    await(goOn);
+                                    return new Class<?>[] {unseen};
+                                }));
+        JmcOutsideUseScan.noteLoad();
+        Thread first = new Thread(() -> JmcRefusal.refused());
+        first.start();
+        await(listing);
+        Thread second = new Thread(() -> record("SECOND"));
+        second.start();
+        second.join(2000);
+        goOn.countDown();
+        first.join();
+        second.join();
+        record("LATER");
+    }
+
+    /** Compares a class that was shown, and gives its loader. */
+    private static WeakReference<ClassLoader> comparedOnce() throws Exception {
+        Program program = program();
+        JmcOutsideUseScan.shownInside(program, "inside.Owner");
+        compare(program.load(OWNER));
+        return new WeakReference<>(program);
+    }
+
+    /** The fact {@code UNLOADED} is whether the loader of a compared class is collected. */
+    private static void compareUnloaded() throws Exception {
+        JmcOutsideUseScan.start(INSIDE, true);
+        WeakReference<ClassLoader> loader = comparedOnce();
+        record("COMPARED");
+        for (int i = 0; i < 100 && loader.get() != null; i++) {
+            System.gc();
+            Thread.sleep(20);
+        }
+        System.out.println("UNLOADED=" + (loader.get() == null));
     }
 
     /** The fact {@code ASKED} is the number of class files that the loader was asked for. */
