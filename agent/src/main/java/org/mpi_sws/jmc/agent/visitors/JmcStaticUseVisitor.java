@@ -119,6 +119,7 @@ public class JmcStaticUseVisitor extends ClassVisitor {
                         return new MethodVisitor(Opcodes.ASM9) {
                             private final Map<Label, Integer> next = new HashMap<>();
                             private final Set<Label> pending = new HashSet<>();
+                            private final Set<Object> inFrames = new HashSet<>();
                             private int news;
 
                             @Override
@@ -132,9 +133,9 @@ public class JmcStaticUseVisitor extends ClassVisitor {
                                     for (Label label : pending) {
                                         next.put(label, news);
                                     }
-                                    pending.clear();
                                     news++;
                                 }
+                                pending.clear();
                             }
 
                             @Override
@@ -150,7 +151,17 @@ public class JmcStaticUseVisitor extends ClassVisitor {
 
                             private void note(Object[] values, int count) {
                                 for (int i = 0; values != null && i < count; i++) {
-                                    Integer index = next.get(values[i]);
+                                    if (values[i] instanceof Label) {
+                                        inFrames.add(values[i]);
+                                    }
+                                }
+                            }
+
+                            // At the end: a frame can stand before the instruction it names.
+                            @Override
+                            public void visitEnd() {
+                                for (Object label : inFrames) {
+                                    Integer index = next.get(label);
                                     if (index != null) {
                                         found.computeIfAbsent(
                                                         name + descriptor, key -> new HashSet<>())
