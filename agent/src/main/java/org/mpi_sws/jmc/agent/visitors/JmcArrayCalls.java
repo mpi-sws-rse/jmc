@@ -125,6 +125,10 @@ final class JmcArrayCalls {
             String descriptor,
             boolean replaced,
             boolean freshLast) {
+        if (owner.equals(JmcUnmodelledVisitor.FIELD_ACCESS) && name.equals("invokeWithArguments")) {
+            // stands for the call of the handle, which reads the array
+            return !freshLast && descriptor.contains("[");
+        }
         if (owner.startsWith("[") || owner.startsWith("org/mpi_sws/jmc/")) {
             return false;
         }
