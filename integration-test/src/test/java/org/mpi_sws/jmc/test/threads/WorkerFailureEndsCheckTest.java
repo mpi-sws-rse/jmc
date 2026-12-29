@@ -963,25 +963,14 @@ public class WorkerFailureEndsCheckTest {
         reportsRacingWorkers("fair-pct", false);
     }
 
-    /** Main has written the field: pestor takes a read of a field only after a write of it. */
+    /** One of two racing workers fails its assertion and is reported; strategy pestor. */
     @Test
     public void racingWorkersPestor() {
         reportsRacingWorkers("pestor", true);
+        reportsRacingWorkers("pestor", false);
     }
 
-    /**
-     * Pestor fails on a read of a field that no event has written. Each worker begins with such
-     * a read, so none reaches its assertion; the check fails with the error of the strategy.
-     * This holds only while the strategy rejects such reads.
-     */
-    @Test
-    public void readOfAnUnwrittenFieldPestor() {
-        Throwable cause = failureOfWorker("pestor", p -> p.racingWorkersFail(false));
-        assertEquals(HaltExecutionException.class, cause.getClass());
-        assertTrue(cause.getCause() != null, "the error of the strategy is not the cause");
-    }
-
-    /** The strategy takes a read of a field only after a write of it, as pestor does. */
+    /** The strategy takes a read of a field only after a write of it. */
     @Test
     public void racingWorkersAbsDagEstimation() {
         reportsRacingWorkers("abs-dag-estimation", true);
