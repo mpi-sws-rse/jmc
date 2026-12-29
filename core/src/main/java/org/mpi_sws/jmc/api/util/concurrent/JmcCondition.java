@@ -181,6 +181,10 @@ final class JmcCondition implements Condition {
     @Override
     public void signal() {
         checkHeld();
+        if (JmcRuntime.isOutside()) {
+            // Refused code wakes no task of the check, and outside a check nobody waits.
+            return;
+        }
         // The queue stays as it is: the thread that is not woken now waits for the next signal.
         if (!JmcObject.notifiesNobody()) {
             wakeFirst();
@@ -190,7 +194,8 @@ final class JmcCondition implements Condition {
     @Override
     public void signalAll() {
         checkHeld();
-        if (JmcObject.notifiesNobody()) {
+        if (JmcRuntime.isOutside() || JmcObject.notifiesNobody()) {
+            // Outside: as in signal().
             return;
         }
         while (!waiting().isEmpty()) {
@@ -209,7 +214,7 @@ final class JmcCondition implements Condition {
     }
 
     private void checkHeld() {
-        // In refused code one lock stands for all; no thread waits there.
+        // In refused code one lock stands for all.
         if (!lock.isHeldByCaller() && !JmcReentrantLock.holdsUncontrolled()) {
             // A thread that was stopped while it took the lock ends with the reason of the stop.
             JmcRuntime.rethrowIfCutShort();
