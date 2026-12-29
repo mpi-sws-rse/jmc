@@ -658,7 +658,10 @@ class JmcOutsideUseScanTest {
                     "scala.concurrent.impl.ExecutionContextImpl$DefaultThreadFactory",
                     "scala.concurrent.impl.ExecutionContextImpl$DefaultThreadFactory$$anon$1",
                     "scala.concurrent.BlockContext$",
-                    "scala.concurrent.BlockContext$DefaultBlockContext$");
+                    "scala.concurrent.BlockContext$DefaultBlockContext$",
+                    "scala.Symbol",
+                    "scala.Symbol$",
+                    "scala.UniquenessCache");
 
     /** The scope of the agent for a program in {@code com.example}. */
     static Predicate<String> scope(boolean scalaLibrary, String... excluded) {
@@ -699,7 +702,13 @@ class JmcOutsideUseScanTest {
                     "scala.concurrent.BlockContext$Other",
                     "scala.concurrent.impl.ExecutionContextImpl",
                     "scala.concurrent.impl.ExecutionContextImpl$$anon$3",
-                    "scala.concurrent.impl.ExecutionContextImpl$DefaultThreadFactoryOther"
+                    "scala.concurrent.impl.ExecutionContextImpl$DefaultThreadFactoryOther",
+                    "scala.SymbolX",
+                    "scala.Symbol$X",
+                    "scala.UniquenessCacheX",
+                    "scala.UniquenessCache$X",
+                    "scala.runtime.SymbolLiteral",
+                    "com.other.scala.Symbol"
                 }) {
             assertFalse(JmcOutsideUseScan.isLeftOut(new Files(), name), name);
         }

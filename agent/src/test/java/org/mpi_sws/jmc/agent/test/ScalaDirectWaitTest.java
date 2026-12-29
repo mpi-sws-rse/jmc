@@ -163,7 +163,11 @@ class ScalaDirectWaitTest {
         neverRefused(library, NEVER_ENDS);
     }
 
-    /** The future that never ends is not in the package {@code scala.concurrent.impl}. */
+    /**
+     * The future that never ends is not in the package {@code scala.concurrent.impl}. The latch of
+     * these files has no superclass of the JDK, so that its own refusal is seen; for the one of Scala
+     * see {@link #unfinishedFutureIfOnlyTheLatchOfScalaIsNotInstrumented}.
+     */
     @ParameterizedTest
     @ValueSource(
             strings = {
@@ -176,6 +180,102 @@ class ScalaDirectWaitTest {
         // The first setting leaves out the class of the promise too.
         futureRefused(library, LATCH, options.endsWith(".impl.") ? PROMISE : LATCH);
         neverRefusedAsInAProgram(library);
+    }
+
+    /**
+     * The latch of Scala extends a synchroniser of the JDK. The instrumented promise is then refused
+     * where it makes the latch, before the constructor. A completed future does not come to that.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"", ",jmcManagedStatics=on"})
+    void unfinishedFutureIfOnlyTheLatchOfScalaIsNotInstrumented(String more) throws Exception {
+        ScalaClassFiles library =
+                new ScalaClassFiles(
+                        "instrumentingPackages=com.example,scalaLibrary=true,"
+                                + "excludedPackages=scala.concurrent.impl.CompletionLatch"
+                                + more);
+        library.put(ScalaClassFiles.LATCH, ScalaClassFiles.latchWithItsSuperclass());
+        for (String name : new String[] {"ready", "result"}) {
+            Callable<?> call = call(library, ScalaClassFiles.PROMISE, name);
+            assertEquals(
+                    "not supported: new scala.concurrent.impl.CompletionLatch()",
+                    refusal(name, call));
+            // The latch and the method.
+            outsideACheck(name, call, 2);
+        }
+        Callable<?> latch = () -> library.make(ScalaClassFiles.LATCH);
+        names(FUTURE, LATCH, refusal("the latch", latch));
+        outsideACheck("the latch", latch, 1);
+        for (Map.Entry<String, Callable<?>> call : onACompletedFuture(library).entrySet()) {
+            assertNull(ScalaClassFiles.thrownInACheck(call.getValue()), call.getKey());
+        }
+    }
+
+    /** The class of a promise extends one of the JDK, so an instrumented class cannot make one. */
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "scala.concurrent.impl.",
+                "scala.concurrent.impl.,jmcManagedStatics=on",
+                "scala.concurrent.impl.Promise$DefaultPromise"
+            })
+    void promisesIfTheirClassIsNotInstrumented(String excluded) throws Exception {
+        ScalaClassFiles library =
+                new ScalaClassFiles(
+                        "instrumentingPackages=com.example,scalaLibrary=true,excludedPackages="
+                                + excluded);
+        library.put(ScalaClassFiles.PROMISE, ScalaClassFiles.promiseWithItsSuperclass());
+        String made = "not supported: new scala.concurrent.impl.Promise$DefaultPromise";
+        Callable<?> apply = call(library, ScalaClassFiles.PROMISE_OBJECT, "apply");
+        assertEquals(made + "()", refusal("apply", apply));
+        Callable<?> successful = call(library, ScalaClassFiles.PROMISE_OBJECT, "successful");
+        assertEquals(made + "(Try)", refusal("successful", successful));
+        // The promise and the method.
+        outsideACheck("apply", apply, 2);
+        outsideACheck("successful", successful, 2);
+    }
+
+    /** By default a program can make a promise; the README names what a check does not see of it. */
+    @ParameterizedTest
+    @ValueSource(strings = {"", ",jmcManagedStatics=on"})
+    void promisesIfTheLibraryIsNotInstrumented(String more) throws Exception {
+        ScalaClassFiles library = new ScalaClassFiles("instrumentingPackages=com.example" + more);
+        library.put(ScalaClassFiles.PROMISE, ScalaClassFiles.promiseWithItsSuperclass());
+        for (String name : new String[] {"apply", "successful"}) {
+            Callable<?> call = call(library, ScalaClassFiles.PROMISE_OBJECT, name);
+            int before = ScalaClassFiles.count();
+            assertNull(ScalaClassFiles.thrownInACheck(call), name);
+            assertEquals(before + 2, ScalaClassFiles.count(), name);
+        }
+    }
+
+    /** The thread of a shutdown hook is one that JMC does not control if its class is left out. */
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "",
+                ",jmcManagedStatics=on",
+                ",scalaLibrary=false",
+                ",scalaLibrary=true,excludedPackages=scala.sys."
+            })
+    void removalOfAShutdownHookIfItsClassIsNotInstrumented(String more) throws Exception {
+        ScalaClassFiles library = new ScalaClassFiles("instrumentingPackages=com.example" + more);
+        Object caller = library.make(ScalaClassFiles.HOOK_CALLER);
+        refusedBefore("not supported: scala.sys.ShutdownHookThread.remove()", caller, "remove");
+        Object hook = library.make(ScalaClassFiles.HOOK);
+        outsideACheck("remove", () -> use(caller, "remove", hook), 1);
+    }
+
+    /** The call itself is reached, with null for the thread. */
+    @ParameterizedTest
+    @ValueSource(strings = {"", ",jmcManagedStatics=on"})
+    void removalOfAShutdownHookIfTheLibraryIsInstrumented(String more) throws Exception {
+        ScalaClassFiles library =
+                new ScalaClassFiles("instrumentingPackages=com.example,scalaLibrary=true" + more);
+        Object caller = library.make(ScalaClassFiles.HOOK_CALLER);
+        Throwable thrown = ScalaClassFiles.thrownInACheck(() -> use(caller, "remove", null));
+        assertNotNull(thrown);
+        assertEquals(NullPointerException.class, thrown.getClass(), thrown.toString());
     }
 
     @Test

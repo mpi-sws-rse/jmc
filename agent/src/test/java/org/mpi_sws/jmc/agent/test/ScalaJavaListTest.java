@@ -1,13 +1,20 @@
 package org.mpi_sws.jmc.agent.test;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.lang.reflect.Method;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.Callable;
+import java.util.concurrent.locks.ReentrantReadWriteLock;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mpi_sws.jmc.agent.AgentArgs;
+import org.mpi_sws.jmc.agent.PremainInstrumentor;
 import org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException;
 
 /**
@@ -35,7 +42,10 @@ class ScalaJavaListTest {
         return calls.get(0);
     }
 
-    /** The map of all symbols has a lock for reading and writing. */
+    /**
+     * The exception: the map of all symbols has a lock for reading and writing, but JMC leaves a
+     * symbol and this map as they are. So nothing is refused, and the lock is the one of the JDK.
+     */
     @ParameterizedTest
     @ValueSource(
             strings = {
@@ -45,11 +55,33 @@ class ScalaJavaListTest {
             })
     void symbol(String options) throws Exception {
         ScalaClassFiles library = new ScalaClassFiles(options);
-        Callable<?> lock = call(library, ScalaClassFiles.UNIQUENESS_CACHE, "lock");
-        refused(
-                "java.util.concurrent.locks.ReentrantReadWriteLock",
-                () -> library.make(ScalaClassFiles.UNIQUENESS_CACHE));
-        refused("java.util.concurrent.locks.ReentrantReadWriteLock", lock);
+        PremainInstrumentor agent = new PremainInstrumentor(new AgentArgs(options));
+        Map<String, byte[]> files =
+                Map.of(
+                        "scala/Symbol", ScalaClassFiles.plainClass("scala/Symbol"),
+                        "scala/Symbol$", ScalaClassFiles.plainClass("scala/Symbol$"),
+                        ScalaClassFiles.UNIQUENESS_CACHE,
+                                ScalaClassFiles.classFiles().get(ScalaClassFiles.UNIQUENESS_CACHE));
+        for (Map.Entry<String, byte[]> file : files.entrySet()) {
+            assertArrayEquals(
+                    file.getValue(),
+                    agent.transform(library, file.getKey(), null, null, file.getValue()),
+                    file.getKey());
+        }
+
+        int before = ScalaClassFiles.count();
+        assertNull(
+                ScalaClassFiles.thrownInACheck(
+                        () -> library.make(ScalaClassFiles.UNIQUENESS_CACHE)));
+        assertEquals(before + 1, ScalaClassFiles.count(), "the cache was not made");
+
+        Object cache = library.make(ScalaClassFiles.UNIQUENESS_CACHE);
+        Method lock = cache.getClass().getMethod("lock", Object.class);
+        ReentrantReadWriteLock ofTheJdk = new ReentrantReadWriteLock();
+        assertNull(
+                ScalaClassFiles.thrownInACheck(() -> lock.invoke(cache, ofTheJdk.readLock())));
+        assertEquals(before + 3, ScalaClassFiles.count(), "the method has not ended");
+        assertEquals(1, ofTheJdk.getReadLockCount());
     }
 
     /** The latch on which the thread waits is a synchroniser of the JDK. */

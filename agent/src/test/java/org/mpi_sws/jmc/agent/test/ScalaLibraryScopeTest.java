@@ -23,8 +23,8 @@ import org.objectweb.asm.Opcodes;
 class ScalaLibraryScopeTest {
 
     /**
-     * The classes that are never instrumented, so that the global pool works outside a check, and the
-     * default context, which one of them reads.
+     * The classes that are never instrumented: those with which the global pool works outside a check,
+     * the default context, which one of them reads, and a symbol with its cache.
      */
     private static final List<String> AS_THEY_ARE =
             List.of(
@@ -33,7 +33,10 @@ class ScalaLibraryScopeTest {
                     ScalaClassFiles.POOL_THREAD,
                     ScalaClassFiles.POOLS_OBJECT,
                     "scala/concurrent/BlockContext$",
-                    "scala/concurrent/BlockContext$DefaultBlockContext$");
+                    "scala/concurrent/BlockContext$DefaultBlockContext$",
+                    "scala/Symbol",
+                    "scala/Symbol$",
+                    ScalaClassFiles.UNIQUENESS_CACHE);
 
     /** The output for a class that has nothing to refuse. */
     private static byte[] transformed(String options, String name, byte[] file) throws Exception {
@@ -79,13 +82,23 @@ class ScalaLibraryScopeTest {
                 "instrumentingPackages=scala.concurrent.mytest,scalaLibrary=true | scala/Option",
                 "instrumentingPackages=scala,scalaLibrary=true | scala/Option",
                 "instrumentingPackages=scala.,scalaLibrary=true | scala/Option",
+                "instrumentingPackages=com.example,scalaLibrary=true | scala/SymbolX",
+                "instrumentingPackages=com.example,scalaLibrary=true | scala/Symbol$X",
+                "instrumentingPackages=com.example,scalaLibrary=true | scala/UniquenessCacheX",
+                "instrumentingPackages=com.example,scalaLibrary=true | scala/UniquenessCache$X",
+                "instrumentingPackages=com.example,scalaLibrary=true | scala/runtime/SymbolLiteral",
+                "instrumentingPackages=scala.Symbol | scala/SymbolX",
+                "instrumentingPackages=com.example | com/example/scala/Symbol",
             })
     void instrumented(String options, String name) throws Exception {
         byte[] file = ScalaClassFiles.plainClass(name);
         assertFalse(Arrays.equals(file, transformed(options, name, file)));
     }
 
-    /** The global pool has to work outside a check. Only the refusals are added to these classes. */
+    /**
+     * The global pool has to work outside a check, and a symbol has to stay the same object in all
+     * executions. Only the refusals are added to these classes.
+     */
     @ParameterizedTest
     @ValueSource(
             strings = {
@@ -106,7 +119,10 @@ class ScalaLibraryScopeTest {
                 "instrumentingPackages=com.example,jmcManagedStatics=on",
                 "instrumentingPackages=com.example;scala.concurrent.,jmcManagedStatics=on",
                 "instrumentingPackages=com.example,scalaLibrary=true,jmcManagedStatics=on",
-                "instrumentingPackages=com.example,scalaLibrary=true,excludedPackages=scala.concurrent.,jmcManagedStatics=on"
+                "instrumentingPackages=com.example,scalaLibrary=true,excludedPackages=scala.concurrent.,jmcManagedStatics=on",
+                "instrumentingPackages=scala.Symbol",
+                "instrumentingPackages=com.example;scala.Symbol;scala.UniquenessCache,scalaLibrary=true",
+                "instrumentingPackages=com.example;scala.Symbol;scala.UniquenessCache,jmcManagedStatics=on"
             })
     void neverInstrumented(String options) throws Exception {
         for (String name : AS_THEY_ARE) {

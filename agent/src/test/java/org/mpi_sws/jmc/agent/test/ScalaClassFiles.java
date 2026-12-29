@@ -128,6 +128,15 @@ public final class ScalaClassFiles extends ClassLoader {
     /** The map of all symbols is one. */
     static final String UNIQUENESS_CACHE = "scala/UniquenessCache";
 
+    /** The object that makes the promises. */
+    static final String PROMISE_OBJECT = "scala/concurrent/Promise$";
+
+    /** The thread of a shutdown hook. */
+    static final String HOOK = "scala/sys/ShutdownHookThread";
+
+    /** A class of the program whose method {@code remove} calls that of a shutdown hook. */
+    static final String HOOK_CALLER = "com/example/HookCaller";
+
     /** A class of the program that calls the methods of Await. */
     static final String CALLER = "com/example/Caller";
 
@@ -160,6 +169,7 @@ public final class ScalaClassFiles extends ClassLoader {
     private static final String SEQ = "scala/collection/immutable/Seq";
     private static final String BUILDER = "scala/collection/mutable/GrowableBuilder";
     private static final String QUEUED = "java/util/concurrent/locks/AbstractQueuedSynchronizer";
+    private static final String TRY = "scala/util/Try";
     private static final String CAN_AWAIT = "scala/concurrent/CanAwait";
     private static final String NOTHING = "scala/runtime/Nothing$";
     private static final String TASK_SUPPORT = "scala/collection/parallel/TaskSupport";
@@ -311,6 +321,9 @@ public final class ScalaClassFiles extends ClassLoader {
         trieMap(files);
         files.put(UNIQUENESS_CACHE, uniquenessCache());
         files.put(CALLER, caller());
+        hooks(files);
+        files.put(TRY, end(trait(TRY)));
+        files.put(PROMISE_OBJECT, promises());
         return files;
     }
 
@@ -839,6 +852,48 @@ public final class ScalaClassFiles extends ClassLoader {
         ClassWriter w = type(LATCH, QUEUED);
         constructor(w, "()V", QUEUED, "()V");
         return end(w);
+    }
+
+    /** The promise with its superclass of the JDK, which the other file for it leaves out. */
+    static byte[] promiseWithItsSuperclass() {
+        String superclass = "java/util/concurrent/atomic/AtomicReference";
+        ClassWriter w = type(PROMISE, superclass);
+        constructor(w, "()V", superclass, "()V");
+        constructor(w, "(L" + TRY + ";)V", superclass, "()V");
+        return end(w);
+    }
+
+    /** {@code apply} makes an unfinished promise, {@code successful} a completed one. */
+    private static byte[] promises() {
+        ClassWriter w = type(PROMISE_OBJECT, OBJECT);
+        constructor(w, "()V", OBJECT, "()V");
+        MethodVisitor apply = begin(w, "apply", "()L" + OBJECT + ";");
+        make(apply, PROMISE);
+        apply.visitInsn(Opcodes.POP);
+        endWithNull(apply);
+        MethodVisitor successful = begin(w, "successful", "(L" + OBJECT + ";)L" + OBJECT + ";");
+        successful.visitTypeInsn(Opcodes.NEW, PROMISE);
+        successful.visitInsn(Opcodes.DUP);
+        successful.visitInsn(Opcodes.ACONST_NULL);
+        call(successful, Opcodes.INVOKESPECIAL, PROMISE, "<init>", "(L" + TRY + ";)V");
+        successful.visitInsn(Opcodes.POP);
+        endWithNull(successful);
+        return end(w);
+    }
+
+    private static void hooks(Map<String, byte[]> files) {
+        ClassWriter hook = type(HOOK, "java/lang/Thread");
+        constructor(hook, "()V", "java/lang/Thread", "()V");
+        MethodVisitor remove = begin(hook, "remove", "()Z");
+        callReached(remove);
+        remove.visitInsn(Opcodes.ICONST_1);
+        finish(remove, Opcodes.IRETURN);
+        files.put(HOOK, end(hook));
+
+        ClassWriter caller = type(HOOK_CALLER, OBJECT);
+        constructor(caller, "()V", OBJECT, "()V");
+        calling(caller, HOOK, "remove", "()Z");
+        files.put(HOOK_CALLER, end(caller));
     }
 
     /** The variable with the wait of its timed {@code get}, as Scala compiles it. */
