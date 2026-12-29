@@ -123,19 +123,22 @@ public class RandomSchedulingStrategy extends TrackActiveTasksStrategy
     }
 
     /**
-     * Ends the execution. It is counted as a blocked one, and the log names the deadlock. A strategy
-     * for message passing counts its blocked executions itself, and ends one here only after a refusal. If the
-     * program would go on in Java, the whole check ends with "not supported", or with the failure of
-     * a task that came before.
+     * Ends the execution. It is counted as a blocked one (see {@link #countDeadlock()}), and the log
+     * names the deadlock. If the program would go on in Java, the whole check ends with "not
+     * supported", or with the failure of a task that came before.
+     *
+     * <p>A strategy for message passing comes here only when no task is parked on a receive: it
+     * ends those tasks itself, one by one, before no task is left to schedule. What is left then is
+     * a deadlock of locks, notifications and joins, as in a program without message passing.
      */
     @Override
     public boolean endsExecutionAtDeadlock() {
         if (!getActiveTasks().isEmpty()) {
             return false;
         }
-        if (this instanceof MpAwareStrategy) {
+        if (this instanceof MpAwareStrategy && JmcRefusal.refused() != null) {
             // A refused call can end a thread that holds a lock. The check then ends with the refusal.
-            return JmcRefusal.refused() != null;
+            return true;
         }
         String unsupported = waitThatJavaHasNot();
         if (unsupported == null) {
@@ -148,14 +151,25 @@ public class RandomSchedulingStrategy extends TrackActiveTasksStrategy
             }
             return true;
         }
-        deadlocks++;
-        report.setBlockedIterations(deadlocks);
         LOGGER.warn(
                 "Deadlock in iteration {}: every task that has not finished waits for a lock, for a"
                         + " notification or at a join. The execution ends as blocked; {} so far.",
                 iteration,
-                deadlocks);
+                countDeadlock());
         return true;
+    }
+
+    /**
+     * Counts the current execution as blocked because it ended at a deadlock, and writes the count
+     * to the report. A subclass that keeps its own count of blocked executions overrides this, so
+     * that the report has one count.
+     *
+     * @return the number of blocked executions of this check so far
+     */
+    protected int countDeadlock() {
+        deadlocks++;
+        report.setBlockedIterations(deadlocks);
+        return deadlocks;
     }
 
     /**

@@ -169,6 +169,12 @@ public class MpRandomSchedulingStrategy extends RandomSchedulingStrategy
     /** Whether the current iteration has already been counted as blocked. */
     private boolean iterationBlocked;
 
+    /**
+     * Whether the current iteration ended at a deadlock of locks, notifications and joins. The scheduler then
+     * stops every task itself, so the tasks that are still live at the reset are not abandoned ones.
+     */
+    private boolean endedAtDeadlock;
+
     /** Set while a guard is being evaluated; an event arriving meanwhile is a re-entrant guard. */
     private boolean resolving;
 
@@ -231,6 +237,7 @@ public class MpRandomSchedulingStrategy extends RandomSchedulingStrategy
         super.initIteration(iteration, report);
         this.report = report;
         iterationBlocked = false;
+        endedAtDeadlock = false;
         if (iteration == 0) {
             blockedIterations = 0;
         }
@@ -682,7 +689,9 @@ public class MpRandomSchedulingStrategy extends RandomSchedulingStrategy
         parked.clear();
         resolving = false;
         boolean recorded = errorRecordedFor(iteration);
-        if (fault == null && !cutShort && !liveForRule().isEmpty() && !recorded) {
+        boolean atDeadlock = endedAtDeadlock;
+        endedAtDeadlock = false;
+        if (fault == null && !cutShort && !atDeadlock && !liveForRule().isEmpty() && !recorded) {
             // Main ended the iteration by a path this strategy could not intercept (a
             // HaltTaskException from a source other than a receive or assume) while spawned
             // processes were still live: the abandoned-process hang. Refuse it here rather than
@@ -731,6 +740,26 @@ public class MpRandomSchedulingStrategy extends RandomSchedulingStrategy
             // and the sync locks stay stale only for a later check in the same JVM.
             throw f;
         }
+    }
+
+    /**
+     * A deadlock of locks, notifications and joins, with no task parked on a receive: the iteration is counted
+     * as blocked in this strategy's own count, once, like one that a blocked receive ended. It is not an error:
+     * the check goes on with the next iteration, as under the strategy for threads that this one extends. A fault
+     * that is latched is still reported when the iteration is reset. An execution in which a process was created
+     * and never started does not come here: that process is not parked, so the scheduler does not ask.
+     */
+    @Override
+    protected int countDeadlock() {
+        endedAtDeadlock = true;
+        if (!iterationBlocked && fault == null) {
+            iterationBlocked = true;
+            blockedIterations++;
+            if (report != null) {
+                report.setBlockedIterations(blockedIterations);
+            }
+        }
+        return blockedIterations;
     }
 
     @Override
