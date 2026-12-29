@@ -142,10 +142,9 @@ class ArrayElementsByDefaultTest {
     @ParameterizedTest
     @CsvSource({
         "asList, java.util.Arrays.asList", "read, java.io.ByteArrayInputStream",
-        "format, java.lang.String.format", "reflection, java.lang.reflect.Array.get",
+        "format, java.lang.String.format",
         "reference, java.util.Arrays.asList", "choice, java.util.Arrays.asList",
         "assigned, java.util.Arrays.asList", "deep, java.util.Arrays.deepToString",
-        "handle, java.lang.invoke.VarHandle.setVolatile",
         "string reference, java.lang.String", "copy reference, java.lang.System.arraycopy",
         "enum copy, org.mpi_sws.jmc.test.arrays.ArrayMethodPrograms$Register.copy",
         "enum text, org.mpi_sws.jmc.test.arrays.ArrayMethodPrograms$Register.text",
@@ -168,6 +167,22 @@ class ArrayElementsByDefaultTest {
                 "array elements not tracked in " + method,
                 check("trust", "FIFO", program).getIncomplete());
         assertNull(check("random", null, program).getIncomplete());
+    }
+
+    /** These calls are refused, under every strategy. */
+    @ParameterizedTest
+    @CsvSource({
+        "reflection, 'java.lang.reflect.Array.get(Object, int)'",
+        "handle, java.lang.invoke.VarHandle.setVolatile"
+    })
+    void aCallThatReachesAnElementIsRefused(String how, String call) {
+        for (String strategy : new String[] {"trust", "random"}) {
+            JmcCheckerException e =
+                    assertThrows(
+                            JmcCheckerException.class,
+                            () -> check(strategy, null, () -> ArrayMethodPrograms.unknown(how)));
+            assertEquals("not supported: " + call, e.getMessage(), strategy);
+        }
     }
 
     /**

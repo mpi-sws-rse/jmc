@@ -123,18 +123,48 @@ public class RepeatedExecutionTest {
     @Order(2)
     @ParameterizedTest
     @CsvSource({
-        "random number, an operation of task 1, FIFO",
-        "random number, an operation of task 1, LIFO",
-        "random number, an operation of task 1, RANDOM",
-        "random number before a join, an operation of task 1, FIFO",
-        "random number before a join, an operation of task 1, LIFO",
-        "random number before a join, an operation of task 1, RANDOM",
         "access through null, two operations of task 1, FIFO",
         "access through null, two operations of task 1, LIFO",
         "access through null, two operations of task 1, RANDOM"
     })
     public void stepsAndOperationsDoNotMatch(String what, String why, SchedulingPolicy policy) {
         ends(what, policy, "not supported: " + why);
+    }
+
+    /** Trust gives no random number: the first execution ends the check already. */
+    @Order(2)
+    @ParameterizedTest
+    @CsvSource({
+        "random number, FIFO",
+        "random number, LIFO",
+        "random number, RANDOM",
+        "random number before a join, FIFO",
+        "random number before a join, LIFO",
+        "random number before a join, RANDOM"
+    })
+    public void randomNumber(String what, SchedulingPolicy policy) {
+        String message =
+                assertThrows(JmcCheckerException.class, () -> check(what, policy)).getMessage();
+        assertTrue(
+                message.contains("REACTIVE_EVENT_RANDOM_VALUE is not supported by the strategy"),
+                message);
+        assertEquals(List.of(), ends, "no execution is complete");
+    }
+
+    /** What a stopped thread asks for is no part of an execution. */
+    @Order(2)
+    @ParameterizedTest
+    @CsvSource({
+        "stopped thread, FIFO", "stopped thread, LIFO", "stopped thread, RANDOM",
+        "random number of a stopped thread, FIFO",
+        "random number of a stopped thread, LIFO",
+        "random number of a stopped thread, RANDOM"
+    })
+    public void stoppedThread(String what, SchedulingPolicy policy) throws Exception {
+        JmcModelCheckerReport report = check(what, policy);
+        assertEquals(List.of(2, 2), ends);
+        assertEquals(2, report.getTotalIterations());
+        assertEquals(2, report.getBlockedIterations());
     }
 
     /** The same field of the same class, but of the other object. */

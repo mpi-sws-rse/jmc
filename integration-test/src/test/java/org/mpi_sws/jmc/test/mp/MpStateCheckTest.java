@@ -314,11 +314,19 @@ public class MpStateCheckTest {
      * them uses it, in the first iteration only. Main receives 1, 4 and 9 in any order. Its state is the sequence
      * received so far, so no two paths meet: 1 + 3 + 6 + 6 = 16 states, 15 steps, 6 final states: 6 iterations.
      */
-    @JmcCheck
-    @JmcCheckConfiguration(strategy = "mp-state", numIterations = 100)
-    @JmcExpectExecutions(6)
+    @RefusedAtFirstUse("Squares")
+    @Test
     @SuppressWarnings("checkstyle:MethodName")
-    public void staticTable_underMpState_isFilledDuringTheCheck() {
+    public void staticTable_underMpState_isFilledDuringTheCheck() throws Exception {
+        JmcModelChecker checker = new JmcModelChecker(new JmcCheckerConfiguration.Builder()
+                .strategyType("mp-state").numIterations(100).seed(1L).reportPath(REPORT_PATH).build());
+        var report = checker.check(new JmcFunctionalTestTarget("static-table", MpStateCheckTest::squares));
+        assertEquals(6, report.getTotalIterations(), "iterations");
+        assertEquals(0, report.getBlockedIterations(), "blocked iterations");
+    }
+
+    /** Main receives one square from each of three processes and checks their sum and the table. */
+    private static void squares() {
         CommunicationModel m = CommunicationModel.P2P;
         Tid main = MpProcess.self();
         List<MpProcess.Handle> senders = new ArrayList<>();
@@ -427,6 +435,7 @@ public class MpStateCheckTest {
     }
 
     /** A guard that reads a static field that is no constant; the run fails as for an enum constant. */
+    @RefusedAtFirstUse("Wanted")
     @Test
     @SuppressWarnings("checkstyle:MethodName")
     public void guardOnStaticField_underMpState_fails() throws Exception {

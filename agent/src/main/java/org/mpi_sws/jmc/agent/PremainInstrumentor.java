@@ -179,7 +179,21 @@ public class PremainInstrumentor implements ClassFileTransformer {
             }
 
             if (!this.matcher.matches(finalClassName, loader)) {
+                if (this.agentArgs.isManagedStatics()) {
+                    // The class is loaded unchanged; a static field of an instrumented class
+                    // that it uses would not be initialized by that use.
+                    // The question does not keep the loader: the scan can hold it for long.
+                    JmcOutsideUseScan.check(
+                            copiedClassBuffer,
+                            loader,
+                            finalClassName,
+                            name -> matcher.matches(name, null));
+                }
                 return copiedClassBuffer;
+            }
+
+            if (this.agentArgs.isManagedStatics()) {
+                JmcOutsideUseScan.shownInside(loader, finalClassName);
             }
 
             ClassReader tempCr = new ClassReader(copiedClassBuffer);
@@ -367,6 +381,33 @@ public class PremainInstrumentor implements ClassFileTransformer {
                         ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
         fields.addAll(methods);
         return fields;
+    }
+
+    /**
+     * Scans the classes that the JVM loaded before it showed classes to this transformer, under
+     * managed static initialization: a class outside the packages that uses a static field of a
+     * class inside them is reported, and so is a class inside them, which has no instrumentation.
+     * From then on the scan also sees a class that is loaded while another one is transformed.
+     *
+     * @param loaded the classes loaded so far
+     */
+    void checkLoadedBefore(Class<?>[] loaded) {
+        JmcOutsideUseScan.start(
+                name -> matcher.matches(name, null),
+                !agentArgs.getInstrumentingPackages().isEmpty());
+        for (Class<?> c : loaded) {
+            try {
+                // A class of these libraries that is inside the packages is still looked at.
+                if (c.getClassLoader() == null
+                        || (JmcOutsideUseScan.isAgentLibrary(c.getName())
+                                && !matcher.matches(c.getName(), null))) {
+                    continue;
+                }
+                JmcOutsideUseScan.checkLoadedBefore(c);
+            } catch (RuntimeException | LinkageError e) {
+                LOGGER.warn("Class {} could not be scanned: {}", c.getName(), e.toString());
+            }
+        }
     }
 
     /**

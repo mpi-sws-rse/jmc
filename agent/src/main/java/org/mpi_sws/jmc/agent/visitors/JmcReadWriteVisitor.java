@@ -627,7 +627,11 @@ public class JmcReadWriteVisitor {
             super.visitMethodInsn(opcode, owner, name, descriptor, isInterface);
         }
 
-        private void noteUnknown(String owner, String name, boolean kept) {
+        private void noteUnknown(String called, String name, boolean kept) {
+            String owner =
+                    called.equals(JmcUnmodelledVisitor.FIELD_ACCESS)
+                            ? FieldAccessCalls.METHOD_HANDLE
+                            : called;
             mv.visitLdcInsn(
                     owner.replace('/', '.') + (name.equals("<init>") ? "" : "." + name));
             mv.visitMethodInsn(
