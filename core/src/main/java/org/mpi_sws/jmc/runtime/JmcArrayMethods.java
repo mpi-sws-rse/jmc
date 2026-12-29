@@ -238,7 +238,7 @@ public final class JmcArrayMethods {
 
     /** Replaces {@code Collection.toArray(T[])}. */
     public static Object[] toArray(Collection<?> collection, Object[] array) {
-        if (array == null || JmcArrays.isPlain()) {
+        if (array == null || JmcArrays.isPlain() || collection instanceof ReportsArrayWrites) {
             return collection.toArray(array);
         }
         Object[] elements = collection.toArray(Arrays.copyOf(array, 0));

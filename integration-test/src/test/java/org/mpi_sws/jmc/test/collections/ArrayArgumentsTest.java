@@ -11,6 +11,7 @@ import java.util.concurrent.ConcurrentSkipListMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.atomic.AtomicStampedReference;
+import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
@@ -50,8 +51,27 @@ public class ArrayArgumentsTest {
         thread.start();
         boolean missed = array[7] == 0;
         thread.join();
-        Check.that(array[7] != 0);
         Check.that(missed != early);
+    }
+
+    /** A map with the entries 1 and 2; another thread adds 3 when it has seen the first element. */
+    private static Object[] addedMeanwhile(
+            Object[] array, BiFunction<ConcurrentHashMap<Integer, Integer>, Object[], Object[]> copy)
+            throws InterruptedException {
+        ConcurrentHashMap<Integer, Integer> map = new ConcurrentHashMap<>();
+        map.put(1, 1);
+        map.put(2, 2);
+        Thread thread =
+                new Thread(
+                        () -> {
+                            if (array[0] != null) {
+                                map.put(3, 3);
+                            }
+                        });
+        thread.start();
+        Object[] result = copy.apply(map, array);
+        thread.join();
+        return result;
     }
 
     private static void ofSuperclass(boolean early) throws InterruptedException {
@@ -83,6 +103,77 @@ public class ArrayArgumentsTest {
         boolean missed = stamp[0] == 0;
         thread.join();
         Check.that(missed != early);
+    }
+
+    /** So the tests of the bytes can tell a missing write by a zero. */
+    @JmcCheck
+    @JmcCheckConfiguration(numIterations = 1)
+    @JmcTrustStrategy(schedulingPolicy = TrustStrategy.SchedulingPolicy.FIFO)
+    public void lastRandomByteIsNotZero() {
+        byte[] array = new byte[8];
+        ThreadLocalRandom.current().nextBytes(array);
+        Check.that(array[7] != 0);
+    }
+
+    @JmcCheck
+    @JmcCheckConfiguration(numIterations = 1000)
+    @JmcTrustStrategy(schedulingPolicy = TrustStrategy.SchedulingPolicy.FIFO)
+    @JmcExpectAssertionFailure
+    public void addedWhileTheKeysAreCopied() throws InterruptedException {
+        Check.that(addedMeanwhile(new Object[4], (map, a) -> map.keySet().toArray(a))[2] == null);
+    }
+
+    @JmcCheck
+    @JmcCheckConfiguration(numIterations = 1000)
+    @JmcTrustStrategy(schedulingPolicy = TrustStrategy.SchedulingPolicy.FIFO)
+    @JmcExpectAssertionFailure
+    public void addedWhileTheValuesAreCopied() throws InterruptedException {
+        Check.that(addedMeanwhile(new Object[4], (map, a) -> map.values().toArray(a))[2] == null);
+    }
+
+    @JmcCheck
+    @JmcCheckConfiguration(numIterations = 1000)
+    @JmcTrustStrategy(schedulingPolicy = TrustStrategy.SchedulingPolicy.FIFO)
+    @JmcExpectAssertionFailure
+    public void addedWhileTheEntriesAreCopied() throws InterruptedException {
+        Check.that(addedMeanwhile(new Object[4], (map, a) -> map.entrySet().toArray(a))[2] == null);
+    }
+
+    /** The array fits at the start; the result is another one, which has all three keys. */
+    @JmcCheck
+    @JmcCheckConfiguration(numIterations = 1000)
+    @JmcTrustStrategy(schedulingPolicy = TrustStrategy.SchedulingPolicy.FIFO)
+    @JmcExpectAssertionFailure
+    public void arrayBecomesTooSmall() throws InterruptedException {
+        Object[] array = new Object[2];
+        Object[] result = addedMeanwhile(array, (map, a) -> map.keySet().toArray(a));
+        Check.that(
+                result == array || result.length != 3 || !array[1].equals(2) || !result[2].equals(3));
+    }
+
+    /** Without another thread: the array itself with a null behind the elements, or a new one. */
+    @JmcCheck
+    @JmcCheckConfiguration(numIterations = 10)
+    @JmcTrustStrategy(schedulingPolicy = TrustStrategy.SchedulingPolicy.FIFO)
+    public void resultsAsInTheJdk() {
+        ConcurrentHashMap<Integer, Integer> map = new ConcurrentHashMap<>();
+        map.put(1, 1);
+        map.put(2, 2);
+        Integer[] large = {7, 7, 7, 7};
+        Check.that(map.keySet().toArray(large) == large);
+        Check.that(large[0] == 1 && large[1] == 2 && large[2] == null && large[3] == 7);
+        Integer[] exact = {7, 7};
+        Check.that(map.values().toArray(exact) == exact && exact[1] == 2);
+        Integer[] small = {7};
+        Integer[] result = map.keySet().toArray(small);
+        Check.that(result != small && result.length == 2 && result[1] == 2 && small[0] == 7);
+        boolean thrown = false;
+        try {
+            map.keySet().toArray(new String[2]);
+        } catch (ArrayStoreException e) {
+            thrown = true;
+        }
+        Check.that(thrown);
     }
 
     @JmcCheck

@@ -1,6 +1,8 @@
 package org.mpi_sws.jmc.api.util.concurrent;
 
 import org.mpi_sws.jmc.runtime.JmcArrayMethods;
+import org.mpi_sws.jmc.runtime.ReportsArrayWrites;
+import org.mpi_sws.jmc.runtime.JmcArrays;
 import org.mpi_sws.jmc.runtime.CheckLimits;
 import org.mpi_sws.jmc.runtime.JmcRefusal;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
@@ -10,7 +12,9 @@ import org.mpi_sws.jmc.strategies.jmt.JmtStrategy;
 import java.io.IOException;
 import java.io.ObjectOutputStream;
 import java.io.Serializable;
+import java.lang.reflect.Array;
 import java.util.AbstractCollection;
+import java.util.Arrays;
 import java.util.AbstractMap;
 import java.util.AbstractSet;
 import java.util.ArrayList;
@@ -94,7 +98,9 @@ public class JmcConcurrentHashMap<K, V> extends AbstractMap<K, V>
                     + " an iterator takes a value and finds the next entry in one step; behaviour that"
                     + " needs another order, or a change of the map between the two, is not covered."
                     + " A stream that is made before the map has had an entry sees later entries, which"
-                    + " the JDK's does not, and estimateSize() of a spliterator is Long.MAX_VALUE.";
+                    + " the JDK's does not, and estimateSize() of a spliterator is Long.MAX_VALUE."
+                    + " toArray(T[]) of a wrapper of a view, such as Collections.unmodifiableSet, writes"
+                    + " the array after it has gone through the map, the JDK's while it does.";
 
     /** What a check that runs a function inside the map has to be read with. */
     static final String FUNCTION_LIMIT =
@@ -827,6 +833,43 @@ public class JmcConcurrentHashMap<K, V> extends AbstractMap<K, V>
         return list;
     }
 
+    /**
+     * Writes the elements to the array while it goes through the map, as the JDK does: another
+     * thread can see the first ones and then add an entry that the traversal still finds. If the
+     * array becomes too small, it keeps what has been written, and the result is a new array.
+     */
+    @SuppressWarnings("unchecked")
+    private static <T> T[] fill(T[] given, long count, Iterator<?> elements) {
+        T[] array =
+                given.length >= count
+                        ? given
+                        : (T[]) Array.newInstance(given.getClass().getComponentType(), (int) count);
+        int size = 0;
+        while (elements.hasNext()) {
+            Object element = elements.next();
+            if (size == array.length) {
+                array = (T[]) JmcArrayMethods.copyOf(array, 2 * size + 1);
+            }
+            store(array, size++, element, array == given);
+        }
+        if (array == given) {
+            if (size < array.length) {
+                store(array, size, null, true);
+            }
+            return array;
+        }
+        return size == array.length ? array : Arrays.copyOf(array, size);
+    }
+
+    /** An array that no other thread has needs no events. */
+    private static void store(Object[] array, int i, Object element, boolean ofTheProgram) {
+        if (ofTheProgram) {
+            JmcArrays.storeRef(array, i, element);
+        } else {
+            array[i] = element;
+        }
+    }
+
     private static boolean removeEach(Collection<?> from, Collection<?> elements) {
         boolean modified = false;
         for (Object e : elements) {
@@ -860,7 +903,8 @@ public class JmcConcurrentHashMap<K, V> extends AbstractMap<K, V>
      * @param <K> the type of the keys
      * @param <V> the type of the values
      */
-    public static final class KeySetView<K, V> extends AbstractSet<K> implements Serializable {
+    public static final class KeySetView<K, V> extends AbstractSet<K>
+            implements Serializable, ReportsArrayWrites {
         private final transient JmcConcurrentHashMap<K, V> map;
         private final transient V value;
 
@@ -964,9 +1008,8 @@ public class JmcConcurrentHashMap<K, V> extends AbstractMap<K, V>
         }
 
         @Override
-        @SuppressWarnings("unchecked")
         public <T> T[] toArray(T[] a) {
-            return (T[]) JmcArrayMethods.toArray(list(iterator()), a);
+            return fill(a, map.mappingCount(), iterator());
         }
 
         @Override
@@ -985,7 +1028,7 @@ public class JmcConcurrentHashMap<K, V> extends AbstractMap<K, V>
     }
 
     /** The view of the values. */
-    private final class Values extends AbstractCollection<V> {
+    private final class Values extends AbstractCollection<V> implements ReportsArrayWrites {
         @Override
         public Iterator<V> iterator() {
             return new Steps<>(JmcConcurrentHashMap.this, (k, v) -> v);
@@ -1029,9 +1072,8 @@ public class JmcConcurrentHashMap<K, V> extends AbstractMap<K, V>
         }
 
         @Override
-        @SuppressWarnings("unchecked")
         public <T> T[] toArray(T[] a) {
-            return (T[]) JmcArrayMethods.toArray(list(iterator()), a);
+            return fill(a, mappingCount(), iterator());
         }
 
         @Override
@@ -1059,7 +1101,8 @@ public class JmcConcurrentHashMap<K, V> extends AbstractMap<K, V>
     }
 
     /** The view of the entries. */
-    private final class Entries extends AbstractSet<Map.Entry<K, V>> {
+    private final class Entries extends AbstractSet<Map.Entry<K, V>>
+            implements ReportsArrayWrites {
         @Override
         public Iterator<Map.Entry<K, V>> iterator() {
             return new Steps<>(JmcConcurrentHashMap.this, Entry::new);
@@ -1136,9 +1179,8 @@ public class JmcConcurrentHashMap<K, V> extends AbstractMap<K, V>
         }
 
         @Override
-        @SuppressWarnings("unchecked")
         public <T> T[] toArray(T[] a) {
-            return (T[]) JmcArrayMethods.toArray(list(iterator()), a);
+            return fill(a, mappingCount(), iterator());
         }
 
         @Override

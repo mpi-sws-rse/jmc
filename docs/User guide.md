@@ -89,8 +89,11 @@ a pool's thread. The failure of a thread or task that came before is reported in
 
 ## Conditions, and tasks that wait for a worker
 
-- **Conditions**: `ReentrantLock.newCondition()` is refused ("not supported") under every strategy, and with it every
-  wait at a condition, with or without a time limit.
+- **Conditions**: `await()` and `awaitUninterruptibly()` of a condition of a `ReentrantLock` work under `random`, `pct`,
+  `fair-pct` and `jmt`. Under `trust` and the strategies built on it, `must` and `mp-state` they are refused ("not
+  supported"), and a wait with a time limit is refused under every strategy. An interrupt does not end a wait; the report
+  says so. A signal that comes before the wait is lost, as in Java: if a thread then waits without end, `jmt` reports a
+  deadlock, and a check under `random`, `pct` or `fair-pct` does not end.
 - **Pools under `trust`, `trust-estimation`, `wg-trust-estimation` and `testor`**: a task that finds no free worker ends
   the check as incomplete ("a task has to wait for a worker of a thread pool"), because the order in which such tasks
   start is not explored. This holds for pools with two or more workers, and for a scheduled pool also with one. Use a

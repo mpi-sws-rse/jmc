@@ -1,6 +1,7 @@
 package org.mpi_sws.jmc.test.collections;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -85,6 +86,9 @@ public class KeptLockTest {
     @ParameterizedTest
     @ValueSource(strings = {"FIFO", "LIFO", "RANDOM"})
     void sameExecutionsAsANewLock(String policy) throws Exception {
+        assumeFalse(
+                "on".equals(System.getProperty("jmc.managedStatics")),
+                "such a constant is then refused under trust");
         String expected = check(policy, ReentrantReadWriteLock::new);
         assertEquals("[0, 1]", expected.substring(0, 6));
         assertEquals(expected, check(policy, () -> Kept.LOCK));
