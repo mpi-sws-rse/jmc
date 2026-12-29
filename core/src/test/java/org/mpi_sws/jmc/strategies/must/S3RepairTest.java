@@ -2,14 +2,12 @@ package org.mpi_sws.jmc.strategies.must;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mpi_sws.jmc.strategies.must.S3Support.X;
 import static org.mpi_sws.jmc.strategies.must.S3Support.failed;
 import static org.mpi_sws.jmc.strategies.must.S3Support.field;
 import static org.mpi_sws.jmc.strategies.must.S3Support.prog;
-import static org.mpi_sws.jmc.strategies.must.S3Support.released;
 import static org.mpi_sws.jmc.strategies.must.S3Support.run;
 import static org.mpi_sws.jmc.strategies.must.S3Support.unknown;
 
@@ -117,14 +115,7 @@ class S3RepairTest {
                 for (int t = 0; t < THROWN.size(); t++) {
                     Watch w = new Watch();
                     S3Support.Run r = twoConditions(how, w, step, k, THROWN.get(t));
-                    if (how == Program.CATCHES_AND_SAYS_OK) {
-                        assertNull(r.thrown, r.text());
-                        assertNotNull(r.s.unknown(), r.text());
-                        assertFalse(r.s.exhausted(), r.text());
-                        released(r);
-                    } else {
-                        unknown(r);
-                    }
+                    unknown(r);
                     if (t != 1) {
                         assertTrue(r.s.unknown().contains("injected"), r.text());
                     }
@@ -337,10 +328,9 @@ class S3RepairTest {
                 throw HaltCheckerException.ok();
             }
         }), new S3Support.Setup().base(X.gt(0)));
-        assertNull(r.thrown, r.text());
+        failed(r, deleted);
         assertTrue(stackIsEmpty(r), r.text());
         assertFalse(r.s.exhausted(), r.text());
-        released(r);
     }
 
     private static void drift(String name, boolean symbolic, S3Support.Proc first, S3Support.Proc second) {

@@ -362,8 +362,9 @@ class C5SmokeTest {
                 one(s0, s -> a, (s, v) -> after(caught, State.ERR)));
         for (int i = 0; i < programs.size(); i++) {
             Report r = answered(Answer.UNSUPPORTED, unscanned(programs.get(i), 1, at("B", State.of("s", X))).run(),
-                    "the event " + (i == 4 ? "WRITE_EVENT" : i == 5 ? "TASK_CREATED_EVENT"
-                            : "REACTIVE_EVENT_RANDOM_VALUE"));
+                    // JMC refuses the random number itself, with another text; the others are named by the strategy.
+                    i == 4 ? "the event WRITE_EVENT" : i == 5 ? "the event TASK_CREATED_EVENT"
+                            : "REACTIVE_EVENT_RANDOM_VALUE");
             neverPlain(r);
         }
     }

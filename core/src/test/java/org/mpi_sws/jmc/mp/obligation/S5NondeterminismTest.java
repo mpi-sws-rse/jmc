@@ -11,7 +11,9 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.mpi_sws.jmc.api.symbolic.bool.JmcBooleanFormula;
 import org.mpi_sws.jmc.api.util.JmcRandom;
+import org.mpi_sws.jmc.api.util.statements.JmcAssert;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -184,6 +186,47 @@ class S5NondeterminismTest {
             swallows.of(s, null);
             return COIN;
         }, (s, a) -> s), 1);
+    }
+
+    /** A request in {@code next} and {@code operation}, also swallowed: UNSUPPORTED, and the reason names it. */
+    private static void unsupported(String what, Runnable request, String... names) {
+        Runnable swallowed = () -> {
+            try {
+                request.run();
+            } catch (Throwable t) {
+                // goes on
+            }
+        };
+        for (Runnable call : List.of(request, swallowed)) {
+            for (boolean inNext : new boolean[] {true, false}) {
+                String where = what + ", swallowed " + (call == swallowed) + ", in next " + inNext;
+                Report r = checked(run(loop(where, s -> {
+                    if (!inNext) {
+                        call.run();
+                    }
+                    return COIN;
+                }, (s, a) -> {
+                    if (inNext) {
+                        call.run();
+                    }
+                    return s;
+                }), 1));
+                assertEquals(Answer.UNSUPPORTED, r.answer(), where + ": " + r);
+                assertTrue(Stream.of(names).anyMatch(r.toString()::contains), where + ": " + r);
+            }
+        }
+    }
+
+    @Test
+    void nd11_randomNumberIsNamed() {
+        unsupported("ND11", () -> new JmcRandom().nextInt(2), "RANDOM_VALUE");
+    }
+
+    @Test
+    void nd12_assertionOfAFormula() {
+        unsupported("ND12", () -> JmcAssert.check(new JmcBooleanFormula()), "SYMB_ASSERT_EVENT", "symbolic assertion");
+        unsupported("ND12 text", () -> JmcAssert.check(new JmcBooleanFormula(), "s5"), "SYMB_ASSERT_EVENT",
+                "symbolic assertion");
     }
 
     @Test

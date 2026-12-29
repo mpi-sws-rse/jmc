@@ -28,9 +28,9 @@ import java.util.concurrent.TimeUnit;
 
 /**
  * What {@code MpLauncher online} and {@code export} say if main itself throws {@link HaltCheckerException#ok} or
- * {@link HaltCheckerException#timeout}. Since step C3 a refused symbolic condition is not lost here any more: the
- * output says "partial" or "bounded". Limit L7 (S1-API.md) remains for other refusals. For {@code count} see
- * {@link S1NormalEndTest}. Every run is a JVM of its own, as the launcher ends its JVM.
+ * {@link HaltCheckerException#timeout}. A refusal that main catches before is reported. Limit L7 (S1-API.md) remains
+ * for the exception alone. For {@code count} see {@link S1NormalEndTest}. Every run is a JVM of its own, as the
+ * launcher ends its JVM.
  */
 @Timeout(value = 600, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
 class S1LauncherLimitTest {
@@ -164,8 +164,18 @@ class S1LauncherLimitTest {
     /** Work is left, or a symbolic condition was refused. */
     private static final String WORK_LEFT = "; graphs: 0 distinct complete, 0 distinct blocked; stack not exhausted";
     private static final String NO_LOOKUP = "; lookups: 0 (0 found, 0 signature misses, 0 not found)";
-    private static final String REFUSED = "; FAILED: must: a symbolic condition (MP_CONSTRAINT_EVENT) evaluated by main"
-            + " is not supported by must";
+    /** The refusal of a send of main, in an export and an online check. */
+    private static final String SEND = "main performs a send";
+    private static final String CONDITION =
+            "a symbolic condition (MP_CONSTRAINT_EVENT) evaluated by main is not supported";
+
+    /** The output without the text of the line FAILED, which has to say why. */
+    private static String failed(String s, String why) {
+        int i = s.indexOf("; FAILED: ");
+        assertTrue(i > 0 && s.substring(i).contains(why), s);
+        int end = s.indexOf("; header");
+        return s.substring(0, i) + "; FAILED" + (end < 0 ? "" : s.substring(end));
+    }
 
     /** The control: without a refusal and without the exception both outputs are right. */
     @Test
@@ -178,35 +188,45 @@ class S1LauncherLimitTest {
     }
 
     /**
-     * Main catches the refusal of a symbolic condition and throws ok or timeout, and no work is left on the stack. The
-     * online check looked no execution up: it says "partial" and has the status 3, not "conforms". Until step C3 this
-     * was limit L7. The output does not say why.
+     * Main catches the refusal of a symbolic condition and throws ok or timeout, with and without work left on the
+     * stack. The online check looked no execution up: it says "partial", has the status 2 and names the refusal.
      */
     @Test
-    void swallowedCondition_online_isPartial() throws Exception {
-        for (String program : List.of("refusal,ok,one", "refusal,timeout,one")) {
-            assertEquals("exit 3" + WORK_LEFT + NO_LOOKUP + "; verdict: partial", online(program), program);
+    void swallowedCondition_online_isReported() throws Exception {
+        for (String program : List.of("refusal,ok,one", "refusal,timeout,one", "refusal,ok,two")) {
+            assertEquals("exit 2" + WORK_LEFT + NO_LOOKUP + "; verdict: partial; FAILED",
+                    failed(online(program), CONDITION), program);
         }
     }
 
-    /** In the same cases the header of the export says "bounded", not "complete". */
+    /** In the same cases the header of the export says "aborted". */
     @Test
-    void swallowedCondition_export_isBounded() throws Exception {
-        for (String program : List.of("refusal,ok,one", "refusal,timeout,one")) {
-            assertEquals("exit 3" + WORK_LEFT + "; header bounded, summaries 0", export(program), program);
+    void swallowedCondition_export_isReported() throws Exception {
+        for (String program : List.of("refusal,ok,one", "refusal,timeout,one", "refusal,ok,two")) {
+            assertEquals("exit 2" + WORK_LEFT + "; FAILED; header aborted, summaries 0",
+                    failed(export(program), CONDITION), program);
+        }
+    }
+
+    /** So is the refusal of a send of main. */
+    @Test
+    void swallowedSend_isReported() throws Exception {
+        for (String program : List.of("mbox,ok,one", "mbox,timeout,one")) {
+            assertEquals("exit 2" + NOTHING + NO_LOOKUP + "; verdict: partial; FAILED",
+                    failed(online(program), SEND), program);
+            assertEquals("exit 2" + NOTHING + "; FAILED; header aborted, summaries 0",
+                    failed(export(program), SEND), program);
         }
     }
 
     /**
-     * KNOWN LIMIT L7 (S1-API.md), not a wanted result, what remains of it: without a symbolic condition the online
-     * check says "conforms", with status 0, although it looked no execution up: after the refusal of a send of
-     * main (for the refusal of MBOX see {@link S3MailboxLauncherTest}), and after the exception
-     * alone. Also in commit 7ab24645. If this test fails because the refusal is reported, the limit is gone: then turn
-     * the test around.
+     * KNOWN LIMIT L7 (S1-API.md), not a wanted result, what remains of it: after the exception alone, without a
+     * refusal, the online check says "conforms", with status 0, although it looked no execution up. Also in commit
+     * 7ab24645.
      */
     @Test
-    void knownLimitL7_online_withoutACondition_saysConforms() throws Exception {
-        for (String program : List.of("mbox,ok,one", "mbox,timeout,one", "none,ok,one", "none,timeout,one")) {
+    void knownLimitL7_online_withoutARefusal_saysConforms() throws Exception {
+        for (String program : List.of("none,ok,one", "none,timeout,one")) {
             assertEquals("exit 0" + NOTHING + NO_LOOKUP + "; verdict: conforms", online(program), program);
         }
     }
@@ -216,8 +236,8 @@ class S1LauncherLimitTest {
      * "complete" and no summary. Also in commit 7ab24645 with the exception alone.
      */
     @Test
-    void knownLimitL7_export_withoutACondition_saysComplete() throws Exception {
-        for (String program : List.of("mbox,ok,one", "mbox,timeout,one", "none,ok,one", "none,timeout,one")) {
+    void knownLimitL7_export_withoutARefusal_saysComplete() throws Exception {
+        for (String program : List.of("none,ok,one", "none,timeout,one")) {
             assertEquals("exit 0" + NOTHING + "; header complete, summaries 0", export(program), program);
         }
     }
@@ -225,16 +245,16 @@ class S1LauncherLimitTest {
     /** Without the exception of main the launcher reports the refusal, and does not call the stack exhausted. */
     @Test
     void refusalAlone_isReported() throws Exception {
-        assertEquals("exit 2" + WORK_LEFT + NO_LOOKUP + "; verdict: partial" + REFUSED, online("refusal,return,one"));
-        assertEquals("exit 2" + WORK_LEFT + REFUSED + "; header aborted, summaries 0", export("refusal,return,one"));
+        assertEquals("exit 2" + WORK_LEFT + NO_LOOKUP + "; verdict: partial; FAILED",
+                failed(online("refusal,return,one"), CONDITION));
+        assertEquals("exit 2" + WORK_LEFT + "; FAILED; header aborted, summaries 0",
+                failed(export("refusal,return,one"), CONDITION));
     }
 
     /** With work left on the stack the launcher says that the exploration is incomplete, but not why. */
     @Test
     void workLeft_isIncomplete() throws Exception {
-        for (String program : List.of("refusal,ok,two", "none,ok,two")) {
-            assertEquals("exit 3" + WORK_LEFT + NO_LOOKUP + "; verdict: partial", online(program), program);
-            assertEquals("exit 3" + WORK_LEFT + "; header bounded, summaries 0", export(program), program);
-        }
+        assertEquals("exit 3" + WORK_LEFT + NO_LOOKUP + "; verdict: partial", online("none,ok,two"));
+        assertEquals("exit 3" + WORK_LEFT + "; header bounded, summaries 0", export("none,ok,two"));
     }
 }

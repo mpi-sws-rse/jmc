@@ -1,6 +1,7 @@
 package org.mpi_sws.jmc.api.mp;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
@@ -9,6 +10,7 @@ import org.mpi_sws.jmc.api.util.statements.JmcAssert;
 import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
 import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
 import org.mpi_sws.jmc.checker.JmcModelChecker;
+import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 import org.mpi_sws.jmc.mp.events.CommunicationModel;
 import org.mpi_sws.jmc.mp.events.MpMessage;
 import org.mpi_sws.jmc.mp.events.Tid;
@@ -503,7 +505,9 @@ class LifecycleBoundaryTest {
     void marks_checkpointThatIsUsed() throws Exception {
         Declaring s = new Declaring();
         List<String> seen = Collections.synchronizedList(new ArrayList<>());
-        check(s, 1, () -> MpProcess.spawn("p", () -> {
+        // The program catches the failure of the strategy, and the check still fails with it.
+        JmcCheckerException failed = assertThrows(JmcCheckerException.class, () -> check(s, 1,
+                () -> MpProcess.spawn("p", () -> {
             MpProcess.checkpoint(1);
             seen.add("normal " + marks());
             s.fails = true;
@@ -513,7 +517,8 @@ class LifecycleBoundaryTest {
             } catch (RuntimeException e) {
                 seen.add("failed " + marks());
             }
-        }).await());
+        }).await()));
+        assertTrue(failed.getMessage().contains("fault: checkpoint"), failed.getMessage());
         assertEquals(List.of("normal false,false", "failed true,false"), seen);
         assertEquals(2, s.declared.get(), "checkpoints that reached the strategy");
     }

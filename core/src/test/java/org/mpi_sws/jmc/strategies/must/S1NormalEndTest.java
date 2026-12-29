@@ -50,8 +50,7 @@ import java.util.function.Supplier;
 /**
  * A caught refusal of a symbolic condition, and then an exception that the checker takes as the normal end of the
  * checking: {@link HaltCheckerException#ok} or {@link HaltCheckerException#timeout}. The refusal is reported all the
- * same if it is in the record of the checker; {@code must} and {@code mp-random} do not use that record for a condition
- * and lose the refusal if the program itself ends so (see the known limits below).
+ * same: it is in the record of the checker, or in that of the runtime for a failure of the strategy.
  */
 @Timeout(value = 300, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
 class S1NormalEndTest {
@@ -472,18 +471,12 @@ class S1NormalEndTest {
     }
 
     /**
-     * KNOWN LIMIT, not a wanted result: main catches the refusal and then itself throws {@link HaltCheckerException#ok}
-     * or {@link HaltCheckerException#timeout}. The checker takes this as the end of the checking and only logs the
-     * exception of the reset, so {@code check} returns a report without an error, under a strategy that keeps the
-     * refusal itself ({@code must}, {@code mp-random}). The others give it to the record of the checker, which reports
-     * it. This is the life cycle of the checker for any fault of a strategy, not only the symbolic one: under {@code
-     * must} the refusal of MBOX is lost in the same way, also in commit 7ab24645. Since step C3 {@code exhausted()} is
-     * false after the refusal of a symbolic condition, but the report still has no error. No method of the
-     * API throws these two exceptions; the program has to name the class of the runtime. If this test fails because the
-     * refusal is reported, the limit is gone: then turn the test around.
+     * Main catches the refusal and then itself throws {@link HaltCheckerException#ok} or
+     * {@link HaltCheckerException#timeout}. The check fails with the refusal under every strategy; under {@code must}
+     * also with that of MBOX. {@code exhausted()} is false after the refusal of a symbolic condition.
      */
     @Test
-    void knownLimit_normalEndByTheProgram_hidesTheRefusal() {
+    void normalEndByTheProgram_doesNotHideTheRefusal() {
         List<String> wrong = new ArrayList<>();
         for (Supplier<RuntimeException> end : NORMAL_ENDS) {
             for (String s : List.of("random", "pestor", "trust", "jmt-well-behaved", "mp-random", "must")) {
@@ -492,22 +485,22 @@ class S1NormalEndTest {
                     refuse();
                     throw end.get();
                 });
-                boolean lost = List.of("mp-random", "must").contains(s);
-                if (!control.refused() || (lost
-                        ? !r.text().equals("runs 1, total 1, error iteration 0, message null") : !r.refused())) {
+                if (!control.refused() || !r.refused() || r.runs() != 1) {
                     wrong.add(s + ": " + r.text() + "; without the exception: " + control.text());
                 }
             }
             for (boolean symbolic : new boolean[] {true, false}) {
                 Runnable refusal = symbolic ? S1NormalEndTest::refuse : S1NormalEndTest::refuseMbox;
                 for (boolean choice : new boolean[] {false, true}) {
-                    MustStrategy m = check("must", n -> {
+                    Result r = check("must", n -> {
                         if (choice) {
                             Nondet.chooseIndex(2);
                         }
                         refusal.run();
                         throw end.get();
-                    }).must();
+                    });
+                    assertTrue(S1RefusalTest.chain(r.thrown()).contains(symbolic ? REFUSED : "MBOX"), r.text());
+                    MustStrategy m = r.must();
                     // what still tells: no graph, a skipped iteration, the kind of the fault
                     assertEquals(List.of(0, 0, 1, 1, MpFailureKind.RULE), List.of(m.distinctCompleteGraphs(),
                             m.distinctBlockedGraphs(), m.iterations(), m.skippedIterations(), m.failureKind()));
@@ -610,29 +603,19 @@ class S1NormalEndTest {
     }
 
     /**
-     * {@code MpLauncher count} says that the exploration is incomplete, with status 3, if the program swallows the
-     * refusal of a symbolic condition; without the exception it refuses with status 2. Until step C3 the status was 0.
+     * {@code MpLauncher count} has the status 2 of a refusal, also if the program swallows the refusal of a symbolic
+     * condition or of a send of the model MBOX. The positional form has the status 1 for a failed run.
      */
     @Test
-    void launcher_aSwallowedCondition_isIncomplete() throws Exception {
+    void launcher_aSwallowedRefusal_isReported() throws Exception {
         String none = " graphs:     0 distinct complete, 0 distinct blocked; stack not exhausted";
         assertEquals("2" + none, launch("return"));
-        assertEquals("3" + none, launch("ok"));
-        assertEquals("3" + none, launch("process"));
+        assertEquals("2" + none, launch("ok"));
+        assertEquals("2" + none, launch("process"));
+        assertEquals("1" + none, launch(List.of(), "ok"));
+        assertEquals("2 graphs:     0 distinct complete, 0 distinct blocked; stack exhausted", launch("mbox"));
         String split = launch(List.of("count", "--program"), "ok", "--split", "1");
         assertFalse(split.startsWith("0 ") || split.contains("stack exhausted"), split);
-    }
-
-    /**
-     * KNOWN LIMIT, the same one, what remains of it in the launcher: after the refusal of a send of the model MBOX the
-     * status is 0, with no graph and an exhausted stack. The positional form has the status 0 for each run that ended
-     * without a failure, also after a symbolic condition; there only the line of the graphs tells.
-     */
-    @Test
-    void knownLimit_launcher() throws Exception {
-        assertEquals("0 graphs:     0 distinct complete, 0 distinct blocked; stack exhausted", launch("mbox"));
-        assertEquals("0 graphs:     0 distinct complete, 0 distinct blocked; stack not exhausted",
-                launch(List.of(), "ok"));
     }
 
     private static String launch(String end) throws Exception {
