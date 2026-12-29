@@ -88,11 +88,28 @@ class OutsideStaticsTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"constants", "log", "initializer", "switch", "unused", "interface"})
+    @ValueSource(strings = {"constants", "log", "initializer", "switch", "unused"})
     void aSetUpThatLosesNothingPasses(String how) throws Exception {
         for (String strategy : STRATEGIES) {
             OutsideStaticsPrograms.setUp(how);
             check(strategy, () -> OutsideStaticsPrograms.check(how));
+        }
+    }
+
+    /** Nothing of the set-up is lost, but every execution has the same list. */
+    @Test
+    void aFieldOfAnInterfaceIsRefused() {
+        JmcFunctionalTestTarget.Target program = () -> OutsideStaticsPrograms.check("interface");
+        for (String strategy : STRATEGIES) {
+            OutsideStaticsPrograms.setUp("interface");
+            assertEquals(
+                    "not supported: class "
+                            + OutsideStaticsPrograms.Names.class.getName()
+                            + " is an interface with a field that is not a constant",
+                    assertThrows(
+                                    JmcCheckerException.class,
+                                    () -> check(strategy, program))
+                            .getMessage());
         }
     }
 }

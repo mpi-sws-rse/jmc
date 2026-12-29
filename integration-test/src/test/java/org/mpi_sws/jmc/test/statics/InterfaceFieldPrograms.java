@@ -206,7 +206,7 @@ final class InterfaceFieldPrograms {
         return Adds.ONE.grow();
     }
 
-    /** Is used outside a check only. */
+    /** Is used before the first check, and then in one. */
     interface Outside {
         List<String> LIST = new ArrayList<>();
     }
