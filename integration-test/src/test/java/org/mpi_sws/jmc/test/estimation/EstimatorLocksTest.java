@@ -96,7 +96,7 @@ class EstimatorLocksTest {
     @CsvSource({
         "increment, 4", "store buffering, 3", "volatile field, 3", "three writers, 6", "ReentrantLock, 2",
         "synchronized, 2", "AtomicInteger, 2", "ConcurrentHashMap, 2", "one thread, 1", "a lock each, 1",
-        "waits for a lock, 4"
+        "waits for a lock, 3"
     })
     void theEstimatorsOfTrustAreRight(String program, int executions) throws Exception {
         for (SchedulingPolicy policy : new SchedulingPolicy[] {SchedulingPolicy.FIFO, SchedulingPolicy.LIFO}) {
@@ -142,7 +142,7 @@ class EstimatorLocksTest {
         @Override
         public void updateEvent(JmcRuntimeEvent event) {
             super.updateEvent(event);
-            if (!algoInstance.isStackEmpty() && algoInstance.getExplorationStack().size() > 1) {
+            if (algoInstance.getExplorationStack().totalSize() > 1) {
                 replaced++;
             }
         }
@@ -160,7 +160,7 @@ class EstimatorLocksTest {
         @Override
         public void updateEvent(JmcRuntimeEvent event) {
             super.updateEvent(event);
-            if (!algoInstance.isStackEmpty() && algoInstance.getExplorationStack().size() > 1) {
+            if (algoInstance.getExplorationStack().totalSize() > 1) {
                 replaced++;
             }
         }

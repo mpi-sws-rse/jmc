@@ -245,7 +245,8 @@ public class Testor implements MetaTreeEstimator {
 
     /**
      * Counts the current frontier's leaves — nodes still marked as leaves whose graph is a complete,
-     * consistent execution graph (a genuine maximal graph of {@code P}).
+     * consistent execution graph (a genuine maximal graph of {@code P}), and the root, which has no
+     * graph.
      *
      * @return the number of leaves.
      */

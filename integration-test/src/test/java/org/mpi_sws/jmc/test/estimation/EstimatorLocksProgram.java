@@ -91,25 +91,29 @@ final class EstimatorLocksProgram {
                             second.unlock();
                         });
             }
-            // The first thread can read y at once when it gets the lock it has waited for.
+            // Under LIFO both threads ask for the lock while it is held. The second one started writes y, and
+            // the first one can then read y in the step in which it gets the lock.
             case "waits for a lock" -> {
                 Lock lock = new ReentrantLock();
                 together(
                         () -> {
                             lock.lock();
-                            seen(y);
-                            lock.unlock();
-                        },
-                        () -> {
-                            lock.lock();
-                            Thread third =
+                            Thread reader =
+                                    new Thread(
+                                            () -> {
+                                                lock.lock();
+                                                seen(y);
+                                                lock.unlock();
+                                            });
+                            Thread writer =
                                     new Thread(
                                             () -> {
                                                 lock.lock();
                                                 lock.unlock();
                                                 y = 1;
                                             });
-                            third.start();
+                            reader.start();
+                            writer.start();
                             lock.unlock();
                         });
             }
