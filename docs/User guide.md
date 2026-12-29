@@ -133,8 +133,11 @@ Instrumented code can read and write a field without naming it. JMC treats the w
 - `MethodHandle`: `invoke`, `invokeExact` and `invokeWithArguments` are allowed for a direct handle to a method or a
   constructor, except to the methods named above that reach a field. Every other handle is refused, also a bound or
   combined one, because JMC cannot tell what it does.
-- **Not seen:** the calls above made by `Method.invoke`; a handle that a library invokes; and what classes do that are not
+- **Not seen:** the calls above made by `Method.invoke`; a handle that a library invokes; other methods of the JDK that the
+  program calls through a handle, such as `System.arraycopy`, which are modelled when called directly; and what classes do that are not
   instrumented, among them enums and classes with a finalizer.
+- A lazy val of Scala 3 is expected to be refused in instrumented classes, because its code uses `Unsafe` or a `VarHandle`,
+  depending on the version of the compiler. This is not tested.
 - With `instrumentationLevel=sync_points_only` field accesses are no events, those by `Field` neither.
 
 ## Array elements

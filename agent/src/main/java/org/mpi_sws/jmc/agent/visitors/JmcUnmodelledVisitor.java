@@ -234,7 +234,8 @@ public class JmcUnmodelledVisitor extends ClassVisitor {
 
     /**
      * Makes the call first: if it throws, no field was read or written, and there is no event. A write to a
-     * field of an object is then taken back, reported and made again; no other task runs in between.
+     * field of an object is then taken back, reported and made again. No other task runs in between; a thread that JMC does not
+     * schedule can see it.
      */
     private void addFieldAccess(MethodVisitor mv, Call call, String descriptor) {
         if (FieldAccessCalls.readsField(call.owner, call.name)) {

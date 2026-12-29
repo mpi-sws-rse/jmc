@@ -159,7 +159,8 @@ public class FieldAccessTest {
     void valuesAndExceptionsAreThoseOfJava(String strategy) throws JmcCheckerException {
         assertEquals(Set.of(TYPES), results(strategy, FieldAccessPrograms::types));
         assertEquals(
-                Set.of("NullPointerException IllegalArgumentException IllegalArgumentException IllegalArgumentException "),
+                Set.of("NullPointerException IllegalArgumentException NullPointerException IllegalArgumentException"
+                                + " IllegalArgumentException IllegalArgumentException "),
                 results(strategy, FieldAccessPrograms::failures));
     }
 

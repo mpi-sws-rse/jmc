@@ -195,6 +195,7 @@ public final class FieldAccessPrograms {
                     same(4, (int) plus().invokeExact(d, 3));
                     same(4, plus().invokeWithArguments(d, 3));
                     same(2, Array.getLength(Array.newInstance(int.class, 2)));
+                    same(2, (int) MethodHandles.arrayLength(int[].class).invokeExact(new int[2]));
                     MethodHandle make =
                             MethodHandles.lookup()
                                     .findConstructor(Cell.class, MethodType.methodType(void.class, int.class));
@@ -316,6 +317,8 @@ public final class FieldAccessPrograms {
         Step[] steps = {
             () -> field(Cell.class, "n").getInt(null),
             () -> field(Cell.class, "n").getInt("no cell"),
+            () -> field(Cell.class, "n").setInt(null, 1),
+            () -> field(Cell.class, "n").setInt("no cell", 1),
             () -> field(Cell.class, "n").setLong(new Cell(0), 1L),
             () -> field(Cell.class, "n").set(new Cell(0), null)
         };

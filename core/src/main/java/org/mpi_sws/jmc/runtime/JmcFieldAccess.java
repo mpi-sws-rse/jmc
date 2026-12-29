@@ -166,7 +166,8 @@ public final class JmcFieldAccess {
             case "Ljava/lang/reflect/Field;" ->
                     (name.startsWith("get") || name.startsWith("set")) && VALUES.contains(name.substring(3));
             // for example the handles of MethodHandles.arrayElementGetter, which the JDK gives as direct ones
-            default -> owner.startsWith("Ljava/lang/invoke/MethodHandleImpl");
+            default ->
+                    owner.startsWith("Ljava/lang/invoke/MethodHandleImpl") && !name.startsWith("length");
         };
     }
 
