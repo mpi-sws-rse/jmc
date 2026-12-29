@@ -44,8 +44,8 @@ import java.util.concurrent.locks.Condition;
  * <p>A thread that holds the lock more than once gives it up as often, and takes it as often after
  * the wait.
  *
- * <p>Not modelled, and ends the check: a wait with a time limit, and a wait under a strategy that has
- * no waiting. An interrupt does not end a wait; the report of the check names this limit.
+ * <p>Not modelled, and ends the check: a wait with a time limit, and a wait under a strategy other
+ * than random, pct and jmt. An interrupt does not end a wait; the report of the check names this limit.
  */
 final class JmcCondition implements Condition {
 
@@ -140,12 +140,18 @@ final class JmcCondition implements Condition {
     @Override
     public void signal() {
         checkHeld();
-        wakeFirst();
+        // The queue stays as it is: the thread that is not woken now waits for the next signal.
+        if (!JmcObject.notifiesNobody()) {
+            wakeFirst();
+        }
     }
 
     @Override
     public void signalAll() {
         checkHeld();
+        if (JmcObject.notifiesNobody()) {
+            return;
+        }
         while (!waiting.isEmpty()) {
             wakeFirst();
         }
@@ -182,7 +188,7 @@ final class JmcCondition implements Condition {
         throw refused("awaitUntil(Date)");
     }
 
-    /** These strategies drop the events of a wait, and the thread would go on without a signal. */
+    /** Conditions are not tested under these strategies; most of them have no waiting at all. */
     private static void refuseWithoutWaiting(String method) {
         SchedulingStrategy strategy = JmcRuntime.strategy();
         if (strategy == null

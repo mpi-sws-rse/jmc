@@ -190,14 +190,27 @@ public class JmcObject {
     }
 
     /**
-     * Reports the event, and yields. Neither an interrupt meanwhile nor a halt without an error is the
-     * matter of notify. A task that was halted notifies nobody: what it does in a {@code finally}
-     * block, for example after a false assumption, is no part of the execution.
+     * Whether a notification of the calling task wakes nobody. A task that was halted notifies nobody:
+     * what it does in a {@code finally} block, for example after a false assumption, is no part of the
+     * execution. For this class and the replacements; not for programs.
+     *
+     * @return whether the calling task was halted while the execution goes on
      */
-    private static void reportNotification(JmcRuntimeEvent event) {
+    public static boolean notifiesNobody() {
         if (JmcRuntime.isTaskHalted() && !JmcRuntime.hasExecutionEnded()) {
             // It goes on with its cleanup, which can release a lock that another task waits for.
             JmcRuntime.countStep();
+            return true;
+        }
+        return false;
+    }
+
+    /**
+     * Reports the event, and yields. Neither an interrupt meanwhile nor a halt without an error is the
+     * matter of notify.
+     */
+    private static void reportNotification(JmcRuntimeEvent event) {
+        if (notifiesNobody()) {
             return;
         }
         try {
