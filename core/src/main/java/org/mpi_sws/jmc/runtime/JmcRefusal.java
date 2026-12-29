@@ -178,6 +178,15 @@ public final class JmcRefusal {
     }
 
     /**
+     * The check or replay that is running, as an object that stands for it.
+     *
+     * @return the object, or {@code null} outside a check
+     */
+    static Object current() {
+        return run;
+    }
+
+    /**
      * Whether a check or a replay is running.
      *
      * @return {@code true} between {@link #begin} and {@link #end}

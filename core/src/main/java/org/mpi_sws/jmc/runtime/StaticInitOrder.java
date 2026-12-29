@@ -9,6 +9,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Finds static initializers that need each other, and refuses a check that uses their classes
@@ -162,8 +163,26 @@ public final class StaticInitOrder {
      */
     private static final Set<Class<?>> INTERFACES = ConcurrentHashMap.newKeySet();
 
-    /** For a field, as owner and name: the text of its refusal as that of such an interface. */
-    private static final Map<String, String> INTERFACE_FIELDS = new ConcurrentHashMap<>();
+    /**
+     * For a field, as owner and name: the interface of {@link #INTERFACES} that declares it, or
+     * {@code void.class} if none does.
+     */
+    private static final Map<String, Class<?>> INTERFACE_FIELDS = new ConcurrentHashMap<>();
+
+    /** For each interface of {@link #INTERFACES}: the count of executions when it registered. */
+    private static final Map<Class<?>, Long> REGISTERED = new ConcurrentHashMap<>();
+
+    /** The number of times the runtime has begun to run the initializers again. */
+    private static final AtomicLong executions = new AtomicLong();
+
+    /** Set while the calling thread looks a field up in {@link #INTERFACE_FIELDS}. */
+    private static final ThreadLocal<Boolean> LOOKING = new ThreadLocal<>();
+
+    /** The check in which an initializer that the JVM ran has failed, or null. */
+    private static volatile Object failedIn;
+
+    /** The text of the refusal for the rest of the check {@link #failedIn}. */
+    private static volatile String failedText;
 
     /** Whether {@link #INTERFACES} has an element. */
     private static volatile boolean anyInterface;
@@ -207,6 +226,9 @@ public final class StaticInitOrder {
      * would initialize it. From the next time the initializers are run again, the class and
      * every class of which this initializer has read or written a static field are taken as
      * wrong: a check in which a static field of one of them is accessed ends as not supported.
+     * A use of the failed class itself is not seen, since it fails in the JVM first; so the
+     * rest of the check in which the initializer failed is refused as a whole. A later check
+     * that uses the class gets the error of the JVM.
      *
      * @param type the class
      */
@@ -226,7 +248,34 @@ public final class StaticInitOrder {
         }
         FOUND.putIfAbsent(type, refusal);
         anyFound = true;
+        Object check = JmcRefusal.current();
+        if (check != null) {
+            // A use of the class itself fails in the JVM before it is seen here, so the rest of
+            // this check is refused whatever it uses.
+            failedText =
+                    "the static initializer of class "
+                            + type.getName()
+                            + " has ended with an exception; JMC cannot run it again, so the"
+                            + " check cannot go on";
+            failedIn = check;
+        }
         end(type);
+    }
+
+    /**
+     * Called when an initializer that the runtime runs again has ended with a throwable: the
+     * static fields of its class are partly set, so the class is taken as wrong.
+     *
+     * @param type the class
+     */
+    static void failedAgain(Class<?> type) {
+        anyFound = true;
+        markWrong(
+                type,
+                "the static initializer of class "
+                        + type.getName()
+                        + " has ended with an exception when JMC ran it again, so its static"
+                        + " fields can hold values that no execution in Java has");
     }
 
     /**
@@ -236,6 +285,7 @@ public final class StaticInitOrder {
      */
     static void interfaceWithInitializer(Class<?> type) {
         if (INTERFACES.add(type)) {
+            REGISTERED.put(type, executions.get());
             INTERFACE_FIELDS.clear();
             anyInterface = true;
         }
@@ -262,6 +312,15 @@ public final class StaticInitOrder {
 
     /** Called before the runtime runs the initializers again. */
     static void beforeRunningAgain() {
+        executions.incrementAndGet();
+        Object check = failedIn;
+        if (check != null) {
+            if (check == JmcRefusal.current()) {
+                JmcRefusal.record(failedText);
+            } else {
+                failedIn = null;
+            }
+        }
         if (!FOUND.isEmpty() && !WRONG.keySet().containsAll(FOUND.keySet())) {
             for (Map.Entry<Class<?>, String> entry : FOUND.entrySet()) {
                 markWrong(entry.getKey(), entry.getValue());
@@ -307,29 +366,44 @@ public final class StaticInitOrder {
      * @param write whether the field is written
      */
     public static void used(String owner, String name, String descriptor, boolean write) {
-        if (anyInterface) {
-            // Looked up outside the map: the lookup can load a class through a loader of the
-            // program, which can access a static field itself.
+        if (anyInterface && LOOKING.get() == null) {
+            // Looked up outside the map, and not from inside a lookup: it can load a class
+            // through a loader of the program, which can access a static field itself.
             String key = owner + '#' + name;
-            String refusal = INTERFACE_FIELDS.get(key);
-            if (refusal == null) {
-                refusal = ofInterface(owner, name);
-                INTERFACE_FIELDS.put(key, refusal);
+            Class<?> declaring = INTERFACE_FIELDS.get(key);
+            if (declaring == null) {
+                LOOKING.set(Boolean.TRUE);
+                try {
+                    declaring = ofInterface(owner, name);
+                } finally {
+                    LOOKING.remove();
+                }
+                INTERFACE_FIELDS.put(key, declaring);
             }
-            if (!refusal.isEmpty()) {
+            if (declaring != void.class) {
+                String refusal =
+                        "class "
+                                + declaring.getName()
+                                + " is an interface with a field that is not a constant";
                 Class<?> again = AGAIN.get();
                 ArrayDeque<Frame> stack = RUNNING.get();
+                Long registered = REGISTERED.get(declaring);
+                boolean fresh = registered != null && registered == executions.get();
                 if (again != null) {
                     // An initializer that is run again has read the field: its class holds
                     // what the field holds.
                     anyFound = true;
                     markWrong(again, refusal);
-                } else if (!stack.isEmpty()) {
+                } else if (!stack.isEmpty() && fresh) {
                     // So does the class of an initializer that the JVM runs, from the next
-                    // time it is run again.
+                    // time it is run again; now the field is as new as in Java.
                     FOUND.putIfAbsent(stack.peek().type, refusal);
                     anyFound = true;
                 } else {
+                    if (!stack.isEmpty()) {
+                        FOUND.putIfAbsent(stack.peek().type, refusal);
+                        anyFound = true;
+                    }
                     Generation.exitIfLeftover();
                     JmcRefusal.record(refusal);
                 }
@@ -506,8 +580,10 @@ public final class StaticInitOrder {
         return "";
     }
 
-    /** Returns the text of the refusal if an interface with an initializer declares the field. */
-    private static String ofInterface(String owner, String name) {
+    /**
+     * Returns the interface with an initializer that declares the field, or {@code void.class}.
+     */
+    private static Class<?> ofInterface(String owner, String name) {
         String dotted = owner.replace('/', '.');
         for (Class<?> type : INTERFACES) {
             Class<?> named = type.getName().equals(dotted) ? type : null;
@@ -516,14 +592,10 @@ public final class StaticInitOrder {
                             ? declaring(named, name)
                             : declaring(owner, name, type.getClassLoader());
             if (declaring != null) {
-                return INTERFACES.contains(declaring)
-                        ? "class "
-                                + declaring.getName()
-                                + " is an interface with a field that is not a constant"
-                        : "";
+                return INTERFACES.contains(declaring) ? declaring : void.class;
             }
         }
-        return "";
+        return void.class;
     }
 
     /** Returns the class that declares the static field, or null if none is found. */
