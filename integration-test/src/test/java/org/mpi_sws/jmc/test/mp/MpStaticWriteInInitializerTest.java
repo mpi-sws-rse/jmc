@@ -40,6 +40,7 @@ public class MpStaticWriteInInitializerTest {
     }
 
     /** The initializer writes the field of a class that has none; it is repeated, so the value is always there. */
+    @RefusedAtFirstUse("Writer")
     @Test
     void initializerWritingAnotherClass_isAccepted() {
         MpStaticWriteRefusalTest.expect("passed, 2", () -> {
@@ -76,6 +77,7 @@ public class MpStaticWriteInInitializerTest {
     }
 
     /** The initializer runs once in each of the two executions, and each finds the value of its own run. */
+    @RefusedAtFirstUse("WriterCounted")
     @Test
     void initializerWritingAnotherClass_runsOnceInEachExecution() {
         assertEquals("passed, 2", Checks.check(null, () -> MpProcess.runMain(() -> {
@@ -99,6 +101,7 @@ public class MpStaticWriteInInitializerTest {
     }
 
     /** The write of the initializer is accepted; the same field written by the program afterwards is refused. */
+    @RefusedAtFirstUse("WriterLater")
     @Test
     void programWritingTheFieldLater_isRefused() {
         MpStaticWriteRefusalTest.expect(refusal("TargetLater.s"), () -> {
@@ -125,6 +128,7 @@ public class MpStaticWriteInInitializerTest {
      * A limit, a failure that the program does not have. The initializer writes on its first two runs only, and what it
      * writes depends on the value that the execution before left. The first execution finds 1, as every one should.
      */
+    @RefusedAtFirstUse("WriterSometimes")
     @Test
     void initializerWritingOnSomeRuns_isNotNoticed() {
         assertEquals("Assertion error in iteration 1: expected: <1> but was: <2>",
@@ -151,6 +155,7 @@ public class MpStaticWriteInInitializerTest {
      * A limit, a failure that the program does not have. The program reads the field before it uses the class whose
      * initializer writes it. In a later execution that initializer has already run, at the start.
      */
+    @RefusedAtFirstUse("TargetEarly")
     @Test
     void readBeforeTheFirstUseOfTheWriter_isNotNoticed() {
         assertEquals("Assertion error in iteration 1: expected: <0> but was: <5>",
@@ -190,6 +195,7 @@ public class MpStaticWriteInInitializerTest {
      * with the other it requires the written value without using the class, and fails. The search takes value 0 first:
      * if that is the value without the use, the failure is found, else the initializer has run in between.
      */
+    @RefusedAtFirstUse("TargetControl")
     @Test
     void executionThatDoesNotUseTheWriter_isNotNoticed() {
         assertEquals("Assertion error in iteration 0: expected: <5> but was: <0>",
@@ -222,6 +228,7 @@ public class MpStaticWriteInInitializerTest {
     }
 
     /** The initializer of a superclass writes a field of the subclass, whose own initializer has not begun. */
+    @RefusedAtFirstUse("Below")
     @Test
     void superclassInitializerWritingTheSubclass_isAccepted() {
         MpStaticWriteRefusalTest.expect("passed, 2", () -> {
@@ -244,6 +251,7 @@ public class MpStaticWriteInInitializerTest {
     }
 
     /** A check whose program has such an initializer changes nothing for a later check of a program without it. */
+    @RefusedAtFirstUse("Writer2")
     @Test
     void checkAfterOneWithSuchAnInitializer_isNotRefused() {
         assertEquals("passed, 1", Checks.check(null, () -> MpProcess.runMain(() -> assertEquals(1, Writer2.own))));
@@ -288,6 +296,7 @@ public class MpStaticWriteInInitializerTest {
     }
 
     /** A write in a method that an initializer calls is a write of that initializer. */
+    @RefusedAtFirstUse("Filler")
     @Test
     void methodCalledByAnInitializer_isAccepted() {
         MpStaticWriteRefusalTest.expect("passed, 2", () -> {
@@ -314,6 +323,7 @@ public class MpStaticWriteInInitializerTest {
      * inside the initializer that writes it and so finishes first: in every execution its own initializer runs before
      * the write, which stays.
      */
+    @RefusedAtFirstUse("WriterFirst")
     @Test
     void initializerWritingAClassUsedAfterIt_isRepeatedInTheNextExecution() {
         MpStaticWriteRefusalTest.expect("passed, 2", () -> {
@@ -339,6 +349,7 @@ public class MpStaticWriteInInitializerTest {
      * The initializer of an interface is not run again, so a write that it makes is not repeated and is refused like
      * a write of the program.
      */
+    @RefusedAtFirstUse(value = "Numbered", refusal = RefusedAtFirstUse.INTERFACE_FIELD)
     @Test
     void writeUnderTheInitializerOfAnInterface_isRefused() {
         assertEquals(refusal("CountedByInterface.n"), Checks.check(null, () -> MpProcess.runMain(() -> {
@@ -360,6 +371,7 @@ public class MpStaticWriteInInitializerTest {
      * finished its initializer first, so in every execution it is set back before the reading initializer copies it:
      * no execution finds the copy set.
      */
+    @RefusedAtFirstUse("Copy")
     @Test
     void initializerReadingAnotherClass_copiesTheInitialValueInEveryExecution() {
         MpStaticWriteRefusalTest.expect("passed, 2", () -> {
@@ -389,6 +401,7 @@ public class MpStaticWriteInInitializerTest {
      * The innermost initializer decides: the write is made under the initializer of an interface, which is not run
      * again, although the initializer of a registered class that uses the interface is further out on the stack.
      */
+    @RefusedAtFirstUse("UsesTheInterface")
     @Test
     void writeUnderAnInterfaceInitializerBelowAClassInitializer_isRefused() {
         assertEquals(refusal("CountedBelowAClass.n"), Checks.check(null, () -> MpProcess.runMain(() -> {

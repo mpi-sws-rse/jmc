@@ -19,6 +19,7 @@ import org.mpi_sws.jmc.strategies.state.StateStrategy.Granularity;
 import org.mpi_sws.jmc.strategies.state.StateStrategy.Options;
 import org.mpi_sws.jmc.strategies.state.StateStrategy.Store;
 
+import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.BooleanSupplier;
@@ -138,6 +139,7 @@ public class MpStaticWriteRefusalTest {
     }
 
     /** The program has no error. If the write stayed, the second execution would fail. */
+    @RefusedAtFirstUse("FalseError")
     @Test
     void leakThatWouldFail_isRefused() {
         expect(refusal("FalseError.s"), () -> setsOrRequiresUnset(() -> FalseError.s = true, () -> FalseError.s));
@@ -148,6 +150,7 @@ public class MpStaticWriteRefusalTest {
     }
 
     /** The program fails in the second execution. If the write stayed, the check would pass. */
+    @RefusedAtFirstUse("FalsePass")
     @Test
     void leakThatWouldPass_isRefused() {
         expect(refusal("FalsePass.s"), () -> setsOrRequiresSet(() -> FalsePass.s = true, () -> FalsePass.s));
@@ -158,6 +161,7 @@ public class MpStaticWriteRefusalTest {
     }
 
     /** The same two programs with a field that the static initializer assigns get the right verdicts. */
+    @RefusedAtFirstUse("SetAgain")
     @Test
     void fieldThatTheInitializerAssigns_isAccepted() {
         expect(PASSED, () -> setsOrRequiresUnset(() -> SetAgain.s = true, () -> SetAgain.s));
@@ -172,6 +176,7 @@ public class MpStaticWriteRefusalTest {
     }
 
     /** A process writes. */
+    @RefusedAtFirstUse("ByProcess")
     @Test
     void writeByAProcess_isRefused() {
         expect(refusal("ByProcess.s"), () -> MpProcess.spawn("p", () -> ByProcess.s = 1).await());
@@ -182,6 +187,7 @@ public class MpStaticWriteRefusalTest {
     }
 
     /** Main writes before it calls {@code runMain}. */
+    @RefusedAtFirstUse("BeforeRunMain")
     @Test
     void writeBeforeRunMain_isRefused() {
         assertEquals(refusal("BeforeRunMain.s"), Checks.check(null, () -> {
@@ -196,6 +202,7 @@ public class MpStaticWriteRefusalTest {
     }
 
     /** The program catches everything around the write and goes on, in main and in a process. */
+    @RefusedAtFirstUse("Caught")
     @Test
     void writeInsideCatchThrowable_isRefused() {
         expect(refusal("Caught.byMain"), () -> {
@@ -224,6 +231,7 @@ public class MpStaticWriteRefusalTest {
     }
 
     /** Reads of a field that nobody writes are no error. */
+    @RefusedAtFirstUse("NeverWritten")
     @Test
     void readOnly_isAccepted() {
         expect(PASSED, () -> {
@@ -295,6 +303,7 @@ public class MpStaticWriteRefusalTest {
      * The compiler writes static fields for an enum, a switch over an enum, an {@code assert}, and constants that are
      * computed: all in static initializers, of their own classes.
      */
+    @RefusedAtFirstUse
     @Test
     void fieldsOfTheCompiler_areAccepted() {
         expect(PASSED, () -> {
@@ -329,6 +338,7 @@ public class MpStaticWriteRefusalTest {
      * The field is declared in a class whose initializer assigns it, and the write names a subclass that has none:
      * the class that declares the field decides, so the write is accepted like one that names the declaring class.
      */
+    @RefusedAtFirstUse("Parent")
     @Test
     void inheritedFieldWrittenThroughSubclass_isAccepted() {
         // One check only: every execution of it, also the second, must find the initial value again.
@@ -366,6 +376,7 @@ public class MpStaticWriteRefusalTest {
      * initializer of the subclass does not give the field of the superclass its value back, so the write is refused
      * like a write that names the superclass. Accepted, the program below would pass although it fails.
      */
+    @RefusedAtFirstUse("Derived")
     @Test
     void fieldOfAClassWithoutInitializerWrittenThroughRegisteredSubclass_isRefused() {
         expect(refusal("Base.s"), () -> setsOrRequiresSet(Derived::set, Derived::get));
@@ -376,6 +387,7 @@ public class MpStaticWriteRefusalTest {
     }
 
     /** A write by main after {@code runMain} has returned is a write of the program like any other. */
+    @RefusedAtFirstUse("AfterMain")
     @Test
     void writeAfterRunMainReturned_isRefused() {
         for (Options o : Checks.modes()) {
@@ -403,6 +415,7 @@ public class MpStaticWriteRefusalTest {
      * The agent also reports a write in the arguments of a constructor's call of {@code this(...)} or
      * {@code super(...)}, so it is refused like any other write of the program.
      */
+    @RefusedAtFirstUse("Node")
     @Test
     void writeInTheArgumentsOfThisCall_isRefused() {
         assertEquals(refusal("Node.last"),
@@ -456,6 +469,7 @@ public class MpStaticWriteRefusalTest {
      * A documented limit, a pass that should fail. The class has a static initializer, which does not assign the field.
      * With a field that it assigns the check fails, see {@link #fieldThatTheInitializerAssigns_isAccepted}.
      */
+    @RefusedAtFirstUse("Mixed")
     @Test
     void fieldThatTheInitializerDoesNotAssign_isNotNoticed() {
         passesAndShouldFail(() -> Mixed.s = true, () -> Mixed.s);
@@ -471,6 +485,7 @@ public class MpStaticWriteRefusalTest {
     }
 
     /** The same limit, a pass that should fail: the class has a static initializer only because of an assert. */
+    @RefusedAtFirstUse("OnlyAssert")
     @Test
     void fieldBesideAnAssert_isNotNoticed() {
         passesAndShouldFail(() -> OnlyAssert.set(1), () -> OnlyAssert.s);
@@ -513,6 +528,7 @@ public class MpStaticWriteRefusalTest {
      * writes to static fields, and the value it leaves is there in the next execution. With a field that the
      * initializer assigns the check fails as the program does.
      */
+    @RefusedAtFirstUse("ByCleanup")
     @Test
     void writeByCleanupCode_isNotNoticed() {
         for (Options o : Checks.modes()) {
@@ -532,6 +548,7 @@ public class MpStaticWriteRefusalTest {
     }
 
     /** A refused check does not change the outcome of a later one, and is refused again with the same message. */
+    @RefusedAtFirstUse("First")
     @Test
     void checkAfterARefusedOne_isNotRefused() {
         Runnable writes = () -> MpProcess.runMain(() -> First.s = 1);
@@ -548,6 +565,7 @@ public class MpStaticWriteRefusalTest {
      * A limit, a failure that the program does not have. The event of a static write comes after the write, so the
      * refused write has happened, and a later check in the same JVM starts from its value.
      */
+    @RefusedAtFirstUse("Left")
     @Test
     void refusedWrite_isThereForTheNextCheck() {
         assertEquals(refusal("Left.s"), Checks.check(null, () -> MpProcess.runMain(() -> Left.s = 1)));
@@ -563,6 +581,7 @@ public class MpStaticWriteRefusalTest {
      * The initializers run again before each execution of a check, also before its first. So a second check in the same
      * JVM starts from the initial value of a field that its initializer assigns, not from what the first check left.
      */
+    @RefusedAtFirstUse("Counter")
     @Test
     void secondCheckOfAcceptedWrites_startsFromTheInitialValue() {
         Runnable counts = () -> MpProcess.runMain(() -> {
@@ -571,5 +590,69 @@ public class MpStaticWriteRefusalTest {
         });
         assertEquals(PASSED, Checks.check(null, counts));
         assertEquals(PASSED, Checks.check(null, counts));
+    }
+
+    /** Sets the static field {@code name} by reflection; a failure of the lookup ends the program. */
+    private static void setByReflection(Class<?> named, String name, Object value) {
+        try {
+            Field f = named == ReflectedSub.class ? named.getField(name) : named.getDeclaredField(name);
+            if (value instanceof Integer i) {
+                f.setInt(null, i);
+            } else {
+                f.set(null, value);
+            }
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    static class Reflected {
+        static boolean s;
+        static int n;
+    }
+
+    /** A write by {@code Field.set} is a write like any other: the class has no initializer, so it is refused. */
+    @RefusedAtFirstUse("Reflected")
+    @Test
+    void writeByReflection_isRefused() {
+        expect(refusal("Reflected.s"), () -> setByReflection(Reflected.class, "s", true));
+    }
+
+    /** The typed forms are seen too, here {@code setInt} called by a process. */
+    @RefusedAtFirstUse("Reflected")
+    @Test
+    void typedWriteByReflectionOfAProcess_isRefused() {
+        expect(
+                refusal("Reflected.n"),
+                () -> MpProcess.spawn("p", () -> setByReflection(Reflected.class, "n", 1)).await());
+    }
+
+    static class ReflectedSetAgain {
+        static boolean s = false;
+    }
+
+    /** The initializer assigns the field in every execution, so the write by reflection is accepted. */
+    @RefusedAtFirstUse("ReflectedSetAgain")
+    @Test
+    void writeByReflectionToAFieldThatTheInitializerAssigns_isAccepted() {
+        expect(
+                PASSED,
+                () ->
+                        setsOrRequiresUnset(
+                                () -> setByReflection(ReflectedSetAgain.class, "s", true),
+                                () -> ReflectedSetAgain.s));
+    }
+
+    public static class ReflectedBase {
+        public static boolean inherited;
+    }
+
+    public static class ReflectedSub extends ReflectedBase {}
+
+    /** The field is looked up in a subclass; the class that declares it decides. */
+    @RefusedAtFirstUse("ReflectedBase")
+    @Test
+    void writeByReflectionToAnInheritedField_isRefused() {
+        expect(refusal("ReflectedBase.inherited"), () -> setByReflection(ReflectedSub.class, "inherited", true));
     }
 }

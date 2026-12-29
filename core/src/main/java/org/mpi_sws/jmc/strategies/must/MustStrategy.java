@@ -733,7 +733,9 @@ public class MustStrategy extends TrackActiveTasksStrategy
             Graph g = apply(item);
             Optional<MpConsistency.Violation> v = MpConsistency.check(g.toExecutionGraph());
             if (v.isPresent()) {
-                LOGGER.debug("must: dropping inconsistent alternative {}: {}", item, v.get());
+                // Not the item: it has the messages, whose text is made by code of the program.
+                LOGGER.debug("must: dropping inconsistent alternative ({}): {}",
+                        item.getClass().getSimpleName(), v.get());
                 continue;
             }
             graph = g;

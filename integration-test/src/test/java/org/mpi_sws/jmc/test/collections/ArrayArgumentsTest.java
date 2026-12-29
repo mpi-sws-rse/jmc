@@ -4,6 +4,7 @@ import org.mpi_sws.jmc.annotations.JmcCheck;
 import org.mpi_sws.jmc.annotations.JmcCheckConfiguration;
 import org.mpi_sws.jmc.annotations.JmcExpectAssertionFailure;
 import org.mpi_sws.jmc.annotations.strategies.JmcTrustStrategy;
+import org.mpi_sws.jmc.strategies.trust.TrustStrategy;
 
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentSkipListMap;
@@ -86,7 +87,7 @@ public class ArrayArgumentsTest {
 
     @JmcCheck
     @JmcCheckConfiguration(numIterations = 1000)
-    @JmcTrustStrategy
+    @JmcTrustStrategy(schedulingPolicy = TrustStrategy.SchedulingPolicy.FIFO)
     @JmcExpectAssertionFailure
     public void readFirstRandomBytes() throws InterruptedException {
         bytes(true);
@@ -94,7 +95,7 @@ public class ArrayArgumentsTest {
 
     @JmcCheck
     @JmcCheckConfiguration(numIterations = 1000)
-    @JmcTrustStrategy
+    @JmcTrustStrategy(schedulingPolicy = TrustStrategy.SchedulingPolicy.FIFO)
     @JmcExpectAssertionFailure
     public void readLastRandomBytes() throws InterruptedException {
         bytes(false);
@@ -102,7 +103,7 @@ public class ArrayArgumentsTest {
 
     @JmcCheck
     @JmcCheckConfiguration(numIterations = 1000)
-    @JmcTrustStrategy
+    @JmcTrustStrategy(schedulingPolicy = TrustStrategy.SchedulingPolicy.FIFO)
     @JmcExpectAssertionFailure
     public void readFirstCallOfTheSuperclass() throws InterruptedException {
         ofSuperclass(true);
@@ -110,7 +111,7 @@ public class ArrayArgumentsTest {
 
     @JmcCheck
     @JmcCheckConfiguration(numIterations = 1000)
-    @JmcTrustStrategy
+    @JmcTrustStrategy(schedulingPolicy = TrustStrategy.SchedulingPolicy.FIFO)
     @JmcExpectAssertionFailure
     public void readLastCallOfTheSuperclass() throws InterruptedException {
         ofSuperclass(false);
@@ -118,7 +119,7 @@ public class ArrayArgumentsTest {
 
     @JmcCheck
     @JmcCheckConfiguration(numIterations = 1000)
-    @JmcTrustStrategy
+    @JmcTrustStrategy(schedulingPolicy = TrustStrategy.SchedulingPolicy.FIFO)
     @JmcExpectAssertionFailure
     public void readFirstReferenceToAKeySet() throws InterruptedException {
         ofKeys(true);
@@ -126,7 +127,7 @@ public class ArrayArgumentsTest {
 
     @JmcCheck
     @JmcCheckConfiguration(numIterations = 1000)
-    @JmcTrustStrategy
+    @JmcTrustStrategy(schedulingPolicy = TrustStrategy.SchedulingPolicy.FIFO)
     @JmcExpectAssertionFailure
     public void readLastReferenceToAKeySet() throws InterruptedException {
         ofKeys(false);
@@ -134,7 +135,7 @@ public class ArrayArgumentsTest {
 
     @JmcCheck
     @JmcCheckConfiguration(numIterations = 1000)
-    @JmcTrustStrategy
+    @JmcTrustStrategy(schedulingPolicy = TrustStrategy.SchedulingPolicy.FIFO)
     @JmcExpectAssertionFailure
     public void readFirstReferenceToASkipListKeySet() throws InterruptedException {
         ofSkipListKeys(true);
@@ -142,7 +143,7 @@ public class ArrayArgumentsTest {
 
     @JmcCheck
     @JmcCheckConfiguration(numIterations = 1000)
-    @JmcTrustStrategy
+    @JmcTrustStrategy(schedulingPolicy = TrustStrategy.SchedulingPolicy.FIFO)
     @JmcExpectAssertionFailure
     public void readLastReferenceToASkipListKeySet() throws InterruptedException {
         ofSkipListKeys(false);
@@ -150,7 +151,7 @@ public class ArrayArgumentsTest {
 
     @JmcCheck
     @JmcCheckConfiguration(numIterations = 1000)
-    @JmcTrustStrategy
+    @JmcTrustStrategy(schedulingPolicy = TrustStrategy.SchedulingPolicy.FIFO)
     @JmcExpectAssertionFailure
     public void readFirstStamp() throws InterruptedException {
         stamp(true);
@@ -158,7 +159,7 @@ public class ArrayArgumentsTest {
 
     @JmcCheck
     @JmcCheckConfiguration(numIterations = 1000)
-    @JmcTrustStrategy
+    @JmcTrustStrategy(schedulingPolicy = TrustStrategy.SchedulingPolicy.FIFO)
     @JmcExpectAssertionFailure
     public void readLastStamp() throws InterruptedException {
         stamp(false);

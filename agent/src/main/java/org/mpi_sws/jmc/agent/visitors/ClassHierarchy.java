@@ -355,7 +355,10 @@ final class ClassHierarchy {
         }
         if (!instrumented) {
             try {
-                return header(Class.forName(type.replace('/', '.'), false, loader));
+                Class<?> found = Class.forName(type.replace('/', '.'), false, loader);
+                // A class that is loaded here is not shown to the agent.
+                JmcOutsideUseScan.check(found);
+                return header(found);
             } catch (ClassNotFoundException | LinkageError e) {
                 return UNKNOWN;
             }
