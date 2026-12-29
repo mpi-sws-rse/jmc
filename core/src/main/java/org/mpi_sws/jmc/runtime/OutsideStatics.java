@@ -33,8 +33,8 @@ import java.util.regex.Pattern;
  *
  * <p>What an initializer does that runs again itself does not count. Only accesses in instrumented code
  * are seen; if the agent manages static initialization, also those by {@link Field} and in the classes that
- * get no other instrumentation. Not seen: an initializer that puts such an object into a static field of another class, and the
- * identity of an object that cannot change.
+ * get no other instrumentation. Not seen: an initializer that puts such an object into a static field of another class, or that
+ * fails after it has written one, and the identity of an object that cannot change.
  */
 public final class OutsideStatics {
 
@@ -261,20 +261,27 @@ public final class OutsideStatics {
     }
 
     /**
-     * Whether the caller runs in a static initializer that every execution runs again. The class registers
-     * when its initializer ends; until then it is one that the JVM is running.
+     * Whether the caller runs in a static initializer that every execution runs again. The innermost
+     * initializer decides: one that runs again does not run an enum's a second time, for example. The agent
+     * moves the body of an initializer that runs again into a method of the class; that of an enum, an
+     * interface or a class that is not instrumented stays in {@code <clinit>} or runs once.
      */
     private static boolean runsAgain() {
         return WALKER.walk(
                 frames ->
-                        frames.anyMatch(
-                                f ->
-                                        f.getMethodName().equals("<clinit>")
-                                                && (StaticInitOrder.isRunning(f.getDeclaringClass())
-                                                        || JmcRuntimeUtils
-                                                                .isRegisteredWithStaticInitializer(
-                                                                        f.getDeclaringClass()
-                                                                                .getName()))));
+                        frames.filter(f -> isInitializer(f.getMethodName()))
+                                .findFirst()
+                                .map(
+                                        f ->
+                                                !f.getMethodName().equals("<clinit>")
+                                                        && !f.getDeclaringClass().isInterface())
+                                .orElse(false));
+    }
+
+    private static boolean isInitializer(String method) {
+        return method.equals("<clinit>")
+                || method.startsWith("$staticInit")
+                || method.startsWith("$jmc$staticInit");
     }
 
     /** Whether the caller runs in the initializer of the class, which sets the field. */

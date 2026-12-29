@@ -61,7 +61,8 @@ class OutsideStaticsTest {
     @CsvSource({
         "written, Written.limit, written", "written object, WrittenObject.name, written",
         "listeners, Listeners.ALL, read", "reflected final, ReflectedFinal.ALL, read",
-        "reflected, Reflected.all, read", "lock, Lock.LOCK, read", "atomic, Count.COUNT, read",
+        "reflected, Reflected.all, read", "enum initializer, WrittenByEnum.limit, written",
+        "interface initializer, WrittenByInterface.limit, written", "lock, Lock.LOCK, read", "atomic, Count.COUNT, read",
         "array, Cells.CELLS, read", "inherited, Parent.inherited, read",
         "object, Single.INSTANCE, read", "local, User.USER, read", "mark, Mark.NONE, read",
         "empty, Empty.CELLS, read", "days, Days.DAYS, read", "bound, Bound.SIZE, read",

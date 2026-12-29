@@ -167,6 +167,39 @@ public class OutsideStaticsPrograms {
         static void touch() {}
     }
 
+    static class WrittenByEnum {
+        static int limit = 1;
+
+        static int set() {
+            limit = 3;
+            return 3;
+        }
+    }
+
+    enum Writer {
+        ONE;
+
+        static final int SET = WrittenByEnum.set();
+    }
+
+    /** Runs again, but the initializer of the enum that it uses does not. */
+    static class UsesWriter {
+        static int number = Writer.SET;
+    }
+
+    static class WrittenByInterface {
+        static int limit = 1;
+
+        static int set() {
+            limit = 3;
+            return 3;
+        }
+    }
+
+    interface WritingInterface {
+        int SET = WrittenByInterface.set();
+    }
+
     enum Colour {
         RED,
         GREEN
@@ -182,6 +215,8 @@ public class OutsideStaticsPrograms {
             case "written" -> Written.limit = 3;
             case "written object" -> WrittenObject.name = "b";
             case "listeners" -> Listeners.ALL.add("a");
+            case "enum initializer" -> require(UsesWriter.number == 3);
+            case "interface initializer" -> require(WritingInterface.SET == 3);
             case "reflected final" -> ReflectedFinal.ALL.add("a");
             case "reflected" -> Reflected.all.add("a");
             case "lock" -> {
@@ -222,6 +257,8 @@ public class OutsideStaticsPrograms {
             case "written" -> require(Written.limit == 3);
             case "written object" -> require(WrittenObject.name.equals("b"));
             case "listeners" -> require(Listeners.ALL.size() == 1);
+            case "enum initializer" -> require(WrittenByEnum.limit == 3);
+            case "interface initializer" -> require(WrittenByInterface.limit == 3);
             case "reflected final" -> require(sizeByReflection(ReflectedFinal.class, "ALL") == 1);
             case "reflected" -> require(sizeByReflection(Reflected.class, "all") == 1);
             case "lock" -> Lock.LOCK.lock();
