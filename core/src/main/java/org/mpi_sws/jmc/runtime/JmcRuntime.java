@@ -532,6 +532,10 @@ public class JmcRuntime {
      * finally} blocks run in Java too, while the other tasks go on: see {@link #isPastItsEnd()}.
      */
     public static void noteFailedAssumption() {
+        if (isStoppedByJmc()) {
+            // An assumption in the clean-up code of a stopped task changes nothing.
+            return;
+        }
         noteStop();
         BY_ASSUMPTION.set(Boolean.TRUE);
     }
@@ -601,6 +605,15 @@ public class JmcRuntime {
     }
 
     /**
+     * Halts the calling task again, which is halted already ({@link #isTaskHalted()}), also if by its own
+     * assumption. Called where a halted task must not go on as in Java, such as at a wait.
+     */
+    public static void haltAgain() {
+        rethrowIfCutShort();
+        throw HaltTaskException.blocked(currentTask());
+    }
+
+    /**
      * Stops the calling task because it waits for the result of a task that JMC has stopped: the program
      * would never get one.
      *
@@ -614,6 +627,23 @@ public class JmcRuntime {
             throw HaltExecutionException.reexecutionNeeded();
         }
         throw HaltTaskException.blocked(currentTask());
+    }
+
+    /**
+     * Stops the calling task again after code that ran as a part of it and was halted. If that was by an
+     * assumption, it was the assumption of the calling task ({@link #isPastItsEnd()}).
+     *
+     * @param reason what the code has thrown, or {@code null} if it has returned
+     */
+    public static void stopAgain(Throwable reason) {
+        boolean byAssumption = BY_ASSUMPTION.get() != null;
+        try {
+            stopWith(reason);
+        } finally {
+            if (byAssumption) {
+                BY_ASSUMPTION.set(Boolean.TRUE);
+            }
+        }
     }
 
     /**
@@ -1119,19 +1149,6 @@ public class JmcRuntime {
      */
     public static org.mpi_sws.jmc.strategies.SchedulingStrategy strategy() {
         return scheduler == null ? null : scheduler.getStrategy();
-    }
-
-    /**
-     * Yields after an event that the strategy may not order, such as a notification. Under a strategy
-     * that needs an event in each step, the task goes on instead, unless the execution has ended: main
-     * is then stopped at the yield. The event is counted already.
-     */
-    public static void yieldAfterUnorderedEvent() {
-        if (!strategy().needsAnEventInEachStep()
-                || scheduler.isBoundPassed()
-                || strategy().endedInDeadlock()) {
-            JmcRuntime.yield();
-        }
     }
 
     /**

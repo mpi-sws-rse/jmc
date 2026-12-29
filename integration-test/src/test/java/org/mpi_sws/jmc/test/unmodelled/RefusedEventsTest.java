@@ -223,21 +223,16 @@ public class RefusedEventsTest {
                                                 () -> afterAStoppedTask(workers, () -> operate("choice")))));
     }
 
-    /** A stopped task gets no interrupt from a wait that is refused: the loop would never end. */
+    /** A stopped task gets no interrupt from a wait: the loop would never end. */
     @Test
     @Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
-    void aWaitInTheCleanUpOfAStoppedTaskEnds() {
-        JmcCheckerException e =
-                assertThrows(
-                        JmcCheckerException.class,
-                        () ->
-                                stoppedTaskCleansUp(
-                                        "trust",
-                                        () -> {
-                                            Object monitor = new Object();
-                                            return () -> waitForEver(monitor);
-                                        }));
-        assertTrue(e.getMessage().contains("java.lang.Object.wait()"), e.getMessage());
+    void aWaitInTheCleanUpOfAStoppedTaskEnds() throws JmcCheckerException {
+        stoppedTaskCleansUp(
+                "trust",
+                () -> {
+                    Object monitor = new Object();
+                    return () -> waitForEver(monitor);
+                });
     }
 
     private static void waitForEver(Object monitor) {

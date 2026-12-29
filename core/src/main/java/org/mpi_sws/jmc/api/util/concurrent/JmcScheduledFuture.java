@@ -473,7 +473,7 @@ public class JmcScheduledFuture<T> implements RunnableScheduledFuture<T> {
         }
         if (JmcRuntime.isTaskHalted()) {
             stopped = true;
-            JmcRuntime.stopWith(thrown);
+            JmcRuntime.stopAgain(thrown);
         }
     }
 

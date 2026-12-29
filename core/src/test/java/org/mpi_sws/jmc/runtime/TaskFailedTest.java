@@ -3,6 +3,7 @@ package org.mpi_sws.jmc.runtime;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -432,6 +433,18 @@ class TaskFailedTest {
         JmcRuntime.taskFailed(2L, HaltExecutionException.error("of the strategy"));
         JmcRuntime.taskFailed(2L, refusal());
         assertNull(JmcRuntime.taskFailure());
+        nextIteration();
+    }
+
+    /** An assumption in the clean-up code of a task that JMC has stopped does not make that code count. */
+    @Test
+    void anAssumptionAfterAStopChangesNothing() {
+        JmcRuntime.noteStop();
+        JmcRuntime.noteFailedAssumption();
+        assertTrue(JmcRuntime.isPastItsEnd());
+        JmcRuntime.noteNextTask();
+        JmcRuntime.noteFailedAssumption();
+        assertFalse(JmcRuntime.isPastItsEnd());
         nextIteration();
     }
 

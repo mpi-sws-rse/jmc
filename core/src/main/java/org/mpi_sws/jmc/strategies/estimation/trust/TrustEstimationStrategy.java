@@ -169,6 +169,12 @@ public class TrustEstimationStrategy extends TrustStrategy implements Estimation
         saveResults();
     }
 
+    /** No: the number of executions with waiting tasks has not been checked for the estimates. */
+    @Override
+    public boolean supportsWait() {
+        return false;
+    }
+
     /** Samples among the deadlock and the revisits of the tasks that wait for a lock in it. */
     @Override
     protected void endDeadlock() {
