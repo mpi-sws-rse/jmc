@@ -33,6 +33,10 @@ final class StaticChecks {
     /** The seed of a check that names none. */
     static final long SEED = 1;
 
+    /** How the message starts if {@code trust} finds that an execution was not repeated. */
+    private static final String NOT_REPEATED =
+            "This is no result about the program: it did not repeat an execution";
+
     private StaticChecks() {}
 
     /** Skips the test unless the agent of this JVM manages static initialisation. */
@@ -49,12 +53,15 @@ final class StaticChecks {
                 "the agent manages static initialisation in this JVM");
     }
 
-    /** The message of every execution after the initialiser of the class has failed. */
+    /**
+     * The message for a use of a static field that the initialiser of the class has used before
+     * it failed, in every execution after that one.
+     */
     static String initialiserFailed(Class<?> type) {
         return "not supported: the static initializer of class "
                 + type.getName()
-                + " has ended with an exception; JMC cannot repeat what it did before, so no"
-                + " further execution in this JVM is checked";
+                + " has ended with an exception; JMC cannot run it again, so the static fields"
+                + " that it has used can hold values that no execution in Java has";
     }
 
     /** How the message for a use of a field of an interface ends. */
@@ -103,6 +110,19 @@ final class StaticChecks {
         assertTrue(seen.size() >= before.size(), strategy + ": found " + seen);
         assertEquals(before, seen.subList(0, before.size()), strategy + ": before the refusal");
         return thrown.getMessage();
+    }
+
+    /**
+     * Asserts that the first execution finds the value and that the second one, the first that
+     * runs the initialisers again, is refused with the message. Under {@code trust} the check can
+     * end there because the initialisers have come at another place.
+     */
+    static <T> void assertRefusedOnceRunAgain(
+            String strategy, T first, Supplier<T> program, String message) {
+        String found = refusalIn(2, strategy, List.of(first), program);
+        if (!"trust".equals(strategy) || !found.startsWith(NOT_REPEATED)) {
+            assertEquals(message, found, strategy);
+        }
     }
 
     /**

@@ -26,6 +26,8 @@ public class FailedInitialiserManagedTest {
     @ValueSource(strings = {"random", "pct", "trust"})
     void everyExecutionFindsTheWrite(String strategy) throws JmcCheckerException {
         StaticChecks.assertTwoRacyChecksInitial(
-                strategy, 7, FailedInitialiserPrograms::catchesTheErrorThenRaces);
+                strategy,
+                7,
+                FailedInitialiserPrograms.of(strategy)::catchesTheErrorThenRaces);
     }
 }

@@ -206,26 +206,6 @@ final class InterfaceFieldPrograms {
         return Adds.ONE.grow();
     }
 
-    /** Is used by the initialiser of {@link Initialised} only. */
-    interface OfInitialiser {
-        List<String> LIST = new ArrayList<>();
-    }
-
-    /** Its initialiser adds to the list of the interface. */
-    static final class Initialised {
-        static int size = grow();
-
-        private static int grow() {
-            return add(OfInitialiser.LIST);
-        }
-    }
-
-    static int byInitialiser() {
-        int found = Initialised.size;
-        race();
-        return found;
-    }
-
     /** Is used outside a check only. */
     interface Outside {
         List<String> LIST = new ArrayList<>();

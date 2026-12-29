@@ -116,10 +116,8 @@ public class InitialisedByAnEarlierCheckTest {
     }
 
     /**
-     * After an initialiser has failed in an earlier check, every check is refused, also one that
-     * does not use the class. If every execution runs the initialiser again, a check that uses the
-     * class fails with the error of the initialiser and another one passes. The failure is kept
-     * for the life of the JVM, so the other methods of this class need another one.
+     * A class whose initialiser has failed in an earlier check fails every check that uses it: as in
+     * Java at a second use, or with the error of the initialiser if every execution runs it again.
      */
     @Test
     public void failedInitialiser() throws Exception {
@@ -137,29 +135,15 @@ public class InitialisedByAnEarlierCheckTest {
                                 inAThread);
                 assertInitialiserFailed(runsAgain, failure);
             }
-            if (runsAgain) {
-                JmcModelCheckerReport report =
-                        check(random(iterations), "nothing", new ArrayList<>());
-                assertEquals(iterations, report.getTotalIterations());
-            } else {
-                JmcCheckerConfiguration.Builder later = random(iterations);
-                JmcCheckerException refusal =
-                        assertThrows(
-                                JmcCheckerException.class,
-                                () -> check(later, "nothing", new ArrayList<>()));
-                assertEquals("not supported: " + INITIALISER_FAILED, refusal.getMessage());
-            }
+            JmcModelCheckerReport report =
+                    check(random(iterations), "nothing", new ArrayList<>());
+            assertEquals(iterations, report.getTotalIterations());
         }
     }
 
-    private static final String INITIALISER_FAILED =
-            "the static initializer of class"
-                    + " org.mpi_sws.jmc.test.trust.InitialisedByAnEarlierCheckProgram$Failing has"
-                    + " ended with an exception; JMC cannot repeat what it did before, so no"
-                    + " further execution in this JVM is checked";
-
+    /** The error of a second use can name the first error as its cause, so look for both. */
     private static void assertInitialiserFailed(boolean runsAgain, String failure) {
-        assertEquals(!runsAgain, failure.contains(INITIALISER_FAILED), failure);
+        assertEquals(!runsAgain, failure.contains("Could not initialize class"), failure);
         assertTrue(!runsAgain || failure.contains("no number"), failure);
     }
 

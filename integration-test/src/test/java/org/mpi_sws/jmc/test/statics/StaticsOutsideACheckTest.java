@@ -2,9 +2,7 @@ package org.mpi_sws.jmc.test.statics;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.mpi_sws.jmc.test.statics.StaticChecks.initialiserFailed;
 import static org.mpi_sws.jmc.test.statics.StaticChecks.observe;
-import static org.mpi_sws.jmc.test.statics.StaticChecks.refusalIn;
 
 import java.util.List;
 import java.util.concurrent.TimeUnit;
@@ -31,25 +29,19 @@ public class StaticsOutsideACheckTest {
         StaticChecks.assumeNoManagedStatics();
     }
 
-    /** The initialiser throws, before or at its own error; the first check is refused at once. */
-    @Test
-    void failingInitialiser() {
-        assertThrows(LinkageError.class, FailedInitialiserPrograms::doesNotCatchTheError);
-        assertEquals(
-                initialiserFailed(FailedInitialiserPrograms.Bad.class),
-                refusalIn(1, "random", List.of(), FailedInitialiserPrograms::harmless));
-    }
-
     /**
-     * Pins that the same holds for an initialiser that completes in Java, where the read gives 1
-     * and the check passes: it fails here for JMC's own reason, and refuses every later check.
+     * Pins that an initialiser which completes in Java fails here for JMC's own reason. It has used
+     * no static field before that, so a check without the class passes. In a check the class stays
+     * unusable, with an error that Java does not give; that use is not refused.
      */
     @Test
-    void healthyInitialiser() {
-        assertThrows(LinkageError.class, FailedInitialiserPrograms::readsHealthy);
+    void initialiserOfAClass() throws JmcCheckerException {
+        assertThrows(LinkageError.class, FailedInitialiserPrograms::readsUsedOutside);
         assertEquals(
-                initialiserFailed(FailedInitialiserPrograms.Healthy.class),
-                refusalIn(1, "random", List.of(), FailedInitialiserPrograms::harmless));
+                List.of(1, 1, 1), observe("random", 3, FailedInitialiserPrograms::harmless));
+        assertThrows(
+                NoClassDefFoundError.class,
+                () -> observe("random", 3, FailedInitialiserPrograms::readsUsedOutside));
     }
 
     /**

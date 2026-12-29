@@ -1,26 +1,30 @@
 package org.mpi_sws.jmc.test.statics;
 
-import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mpi_sws.jmc.test.statics.StaticChecks.INTERFACE_FIELD;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.mpi_sws.jmc.test.statics.StaticChecks.assertRefusedOnceRunAgain;
+import static org.mpi_sws.jmc.test.statics.StaticChecks.assertTwoRacyChecksInitial;
+import static org.mpi_sws.jmc.test.statics.StaticChecks.fieldOfInterface;
+import static org.mpi_sws.jmc.test.statics.StaticChecks.observe;
 import static org.mpi_sws.jmc.test.statics.StaticChecks.refusalIn;
 
 import java.util.List;
 import java.util.concurrent.TimeUnit;
-import java.util.function.Supplier;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mpi_sws.jmc.annotations.JmcIgnoreInstrumentation;
+import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 
 /**
  * A field of an interface that the static initialiser of a class reads, under an agent that does
- * not manage static initialisation. JMC runs the initialiser again before every execution, also
- * those of later checks: the field is read in each of them.
+ * not manage static initialisation. The object in the field is that of earlier executions, and so
+ * is what the initialiser makes of it when it is run again. From then on a check that uses a
+ * static field of the class is refused; one that does not is not, although the initialiser runs
+ * before each of its executions.
  *
- * <p>So every later check in the JVM is refused, whatever it uses. The class needs a JVM of its
- * own. Its methods can share it: they look only at how a message ends, since the interface that it
- * names can be that of an earlier method.
+ * <p>The methods can share a JVM.
  */
 @JmcIgnoreInstrumentation
 @Timeout(value = 60, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
@@ -31,51 +35,70 @@ public class InterfaceReadByInitialiserTest {
         StaticChecks.assumeNoManagedStatics();
     }
 
-    private static <T> void refused(String strategy, Supplier<T> program) {
-        String message = refusalIn(1, strategy, List.of(), program);
-        assertTrue(message.startsWith("not supported: class "), message);
-        assertTrue(message.endsWith(INTERFACE_FIELD), message);
-    }
-
     /**
-     * Java gives the size 1 in every execution. Run again, the initialiser adds a second element
-     * to the same list and gives 2.
+     * Execution 1 finds the new list: 1. Execution 2 copies the same list again and would find 2;
+     * the use of the copy is refused. Checks that do not use the class pass before and after a
+     * further refused one.
      */
     @ParameterizedTest
     @ValueSource(strings = {"random", "pct", "trust"})
-    void readInAnInitialiser(String strategy) {
-        refused(strategy, InterfaceFieldPrograms::byInitialiser);
+    void copyOfTheField(String strategy) throws JmcCheckerException {
+        InterfaceReadByInitialiserPrograms programs =
+                InterfaceReadByInitialiserPrograms.of(strategy);
+        String message = fieldOfInterface(programs.lists());
+        assertRefusedOnceRunAgain(strategy, 1, programs::addsThroughTheCopy, message);
+        assertTwoRacyChecksInitial(strategy, 1, InterfaceReadByInitialiserPrograms::harmless);
+        assertEquals(message, refusalIn(1, strategy, List.of(), programs::addsThroughTheCopy));
+        assertTwoRacyChecksInitial(strategy, 1, InterfaceReadByInitialiserPrograms::harmless);
+        // The JVM initialises the second class from the first one, whose field is wrong already.
+        assertEquals(
+                message, refusalIn(1, strategy, List.of(), programs::addsThroughTheSecondCopy));
+        // Now its initialiser is run again, and reads the wrong field.
+        assertEquals(
+                message, refusalIn(1, strategy, List.of(), programs::addsThroughTheSecondCopy));
+    }
+
+    /** The initialiser itself adds: 1, and 2 when it is run again. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "trust"})
+    void changeByTheInitialiser(String strategy) throws JmcCheckerException {
+        InterfaceReadByInitialiserPrograms programs =
+                InterfaceReadByInitialiserPrograms.of(strategy);
+        String message = fieldOfInterface(programs.filled());
+        assertRefusedOnceRunAgain(strategy, 1, programs::addedByTheInitialiser, message);
+        assertTwoRacyChecksInitial(strategy, 1, InterfaceReadByInitialiserPrograms::harmless);
+        assertEquals(message, refusalIn(1, strategy, List.of(), programs::addedByTheInitialiser));
     }
 
     /**
-     * Pins that a program which uses neither the class nor the interface is refused as well, more
-     * than its values need: the initialiser is run again before it starts.
+     * Pins a wrong result. The first check adds to the list and is refused. In the second one the
+     * JVM initialises a class that adds to it too: 2, where Java gives 1. The class counts as
+     * wrong from the next execution on only, so this one is not refused.
      */
-    @ParameterizedTest
-    @ValueSource(strings = {"random", "pct", "trust"})
-    void laterCheckOfAnotherProgram(String strategy) {
-        refused(strategy, InterfaceFieldPrograms::byInitialiser);
-        refused(strategy, InterfaceFieldPrograms::harmless);
+    @Test
+    void firstInitialisationFromAUsedListIsNotRefused() throws JmcCheckerException {
+        assertEquals(
+                fieldOfInterface(InterfaceReadByInitialiserPrograms.UsedBefore.class),
+                refusalIn(
+                        1,
+                        "random",
+                        List.of(),
+                        InterfaceReadByInitialiserPrograms::addsDirectly));
+        assertEquals(
+                List.of(2),
+                observe("random", 1, InterfaceReadByInitialiserPrograms::usesInitialisedLater));
     }
 
     /**
-     * The initialiser of an interface runs inside the one of a class and assigns 20 to the field
-     * of the class, which was 10. Run again, only the class assigns it: 10, and Java gives 20. The
-     * initialiser of the class reads a field of the interface.
+     * Pins a wrong result. Java gives 1 in every execution. The initialiser puts the list of the
+     * interface into a list of another class, of which it only reads the field. The program uses
+     * no static field of the class with the initialiser, and the other class does not count, so
+     * nothing is refused and the list keeps its elements.
      */
-    @ParameterizedTest
-    @ValueSource(strings = {"random", "pct", "trust"})
-    void interfaceInsideAssignsOuter(String strategy) {
-        refused(strategy, InitOrderPrograms.of(strategy)::nestedInterface);
-    }
-
-    /**
-     * The initialiser of an interface creates an object of a class, whose initialiser finds the
-     * second field of the interface unassigned. Run again, it would find the object of the JVM.
-     */
-    @ParameterizedTest
-    @ValueSource(strings = {"random", "pct", "trust"})
-    void nestedReadsOuterInterface(String strategy) {
-        refused(strategy, InitOrderPrograms.of(strategy)::outerInterface);
+    @Test
+    void listHandedOnToAnotherClassIsNotSeen() throws JmcCheckerException {
+        assertEquals(
+                List.of(1, 2, 3),
+                observe("random", 3, InterfaceReadByInitialiserPrograms::addsToHandedOn));
     }
 }
