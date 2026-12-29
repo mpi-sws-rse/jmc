@@ -612,12 +612,14 @@ public class MpStaticWriteRefusalTest {
     }
 
     /** A write by {@code Field.set} is a write like any other: the class has no initializer, so it is refused. */
+    @RefusedAtFirstUse("Reflected")
     @Test
     void writeByReflection_isRefused() {
         expect(refusal("Reflected.s"), () -> setByReflection(Reflected.class, "s", true));
     }
 
     /** The typed forms are seen too, here {@code setInt} called by a process. */
+    @RefusedAtFirstUse("Reflected")
     @Test
     void typedWriteByReflectionOfAProcess_isRefused() {
         expect(
@@ -630,6 +632,7 @@ public class MpStaticWriteRefusalTest {
     }
 
     /** The initializer assigns the field in every execution, so the write by reflection is accepted. */
+    @RefusedAtFirstUse("ReflectedSetAgain")
     @Test
     void writeByReflectionToAFieldThatTheInitializerAssigns_isAccepted() {
         expect(
@@ -647,6 +650,7 @@ public class MpStaticWriteRefusalTest {
     public static class ReflectedSub extends ReflectedBase {}
 
     /** The field is looked up in a subclass; the class that declares it decides. */
+    @RefusedAtFirstUse("ReflectedBase")
     @Test
     void writeByReflectionToAnInheritedField_isRefused() {
         expect(refusal("ReflectedBase.inherited"), () -> setByReflection(ReflectedSub.class, "inherited", true));
