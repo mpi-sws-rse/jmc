@@ -238,6 +238,7 @@ public class MpRandomSchedulingStrategy extends RandomSchedulingStrategy
         this.report = report;
         iterationBlocked = false;
         endedAtDeadlock = false;
+        cutShort = false;
         if (iteration == 0) {
             blockedIterations = 0;
         }
