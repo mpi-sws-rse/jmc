@@ -54,9 +54,9 @@ import java.util.stream.StreamSupport;
  * which a subclass can override.
  *
  * <p>A check can hang if a class of the JDK calls the list while it holds a monitor that another
- * thread needs, such as {@code Vector.addAll(list)}, {@code StringBuffer.append(list)} or {@code
- * System.out.println(list)}. For this reason {@code Collections.synchronizedList(list)} is refused in
- * a check; a wrapper made before the check, or around a view of the list, is not noticed.
+ * thread needs, such as {@code StringBuffer.append(list)} or {@code System.out.println(list)}. For
+ * this reason {@code Collections.synchronizedList(list)} is refused in a check; a wrapper made before
+ * the check, or around a view of the list, is not noticed.
  *
  * @param <E> the type of the elements
  */

@@ -137,6 +137,13 @@ final class JmcArrayCalls {
                 && (descriptor.equals("([C)V") || descriptor.equals("([B)V"))) {
             return false;
         }
+        if (replaced
+                && name.equals("copyInto")
+                && descriptor.equals("([Ljava/lang/Object;)V")
+                && (owner.equals("java/util/Vector") || owner.equals("java/util/Stack"))) {
+            // the replacement reports the writes
+            return false;
+        }
         if (owner.equals("kotlin/enums/EnumEntriesKt")) {
             // gets the array of the constants of an enum, which nothing changes
             return false;
