@@ -1,8 +1,12 @@
 package org.mpi_sws.jmc.runtime;
 
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+import org.mpi_sws.jmc.checker.JmcModelChecker;
 import org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException;
 
 import java.lang.invoke.MethodType;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Set;
 import java.util.Stack;
@@ -11,10 +15,14 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentSkipListMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.ForkJoinPool;
+import java.util.concurrent.ForkJoinTask;
+import java.util.concurrent.ForkJoinWorkerThread;
 import java.util.concurrent.Future;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
@@ -36,7 +44,8 @@ import java.util.concurrent.locks.ReentrantReadWriteLock;
  * because the program can catch the exception, or a future can keep it. The checker asks for the
  * record at the end of every iteration.
  *
- * <p>Outside a check nothing is refused. A thread left over from an earlier iteration is ended.
+ * <p>Outside a check no call is refused here; what needs the scheduler is refused there by {@link
+ * JmcRuntime#refuseOutside}. A thread left over from an earlier iteration is ended.
  *
  * <p>A class that the agent could not instrument is loaded as the compiler wrote it, and its code
  * runs without the scheduling strategy as well. The agent reports it with {@link
@@ -58,6 +67,8 @@ import java.util.concurrent.locks.ReentrantReadWriteLock;
  */
 public final class JmcRefusal {
 
+    private static final Logger LOGGER = LogManager.getLogger(JmcRefusal.class);
+
     /**
      * A refusal. It has no exception that the program can reach and change.
      *
@@ -72,6 +83,12 @@ public final class JmcRefusal {
         final AtomicReference<Refusal> refused = new AtomicReference<>();
         /** The thread of the check; it runs the main task of the program. */
         final Thread checker = Thread.currentThread();
+        /** Since when code that JMC does not control goes on as plain Java, or null. */
+        final AtomicReference<Long> plainSince = new AtomicReference<>();
+        /** Whether other threads can still run refused code when main has ended. */
+        volatile boolean leavesWork;
+        /** Stands for every lock in code that goes on as plain Java. */
+        final ReentrantLock plain = new ReentrantLock();
     }
 
     /** The running check, or null. */
@@ -90,9 +107,25 @@ public final class JmcRefusal {
         run = new Run();
     }
 
-    /** Called by the checker when a check or a replay has ended. */
+    /**
+     * Called by the checker when a check or a replay has ended. Waits for refused work in the common pool,
+     * for at most 1 s: the next check would refuse it again.
+     */
     public static void end() {
+        Run last = run;
         run = null;
+        if (last == null || !last.leavesWork || Thread.currentThread() instanceof ForkJoinWorkerThread) {
+            return;
+        }
+        // Not awaitQuiescence, which runs tasks of the pool on this thread.
+        for (int i = 0; i < 1000 && !ForkJoinPool.commonPool().isQuiescent(); i++) {
+            try {
+                Thread.sleep(1);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
     }
 
     /**
@@ -156,7 +189,10 @@ public final class JmcRefusal {
     }
 
     /**
-     * Refuses a call. Nothing is recorded for a task that was told to stop, as in {@link #recorded}.
+     * Refuses a call. For a task that is past its end ({@link JmcRuntime#isPastItsEnd()}) nothing is recorded,
+     * and what has stopped it is thrown again.
+     * It is recorded after a failed assumption of the task itself: the other tasks go on, and can see that the
+     * task does not do what it does in Java after the call.
      *
      * @param name the name of what is not supported
      * @throws JmcUnsupportedFeatureException if a check is running
@@ -170,7 +206,11 @@ public final class JmcRefusal {
         }
         Generation.exitIfLeftover();
         String message = "not supported: " + name;
-        if (!JmcRuntime.isToldToStop()) {
+        if (JmcRuntime.isPastItsEnd()) {
+            // Java does not come here. An exception for the call would take the place of what stops the task,
+            // and the check would report it.
+            JmcRuntime.rethrowIfCutShort();
+        } else {
             current.refused.compareAndSet(null, new Refusal(message, null, null));
         }
         throw new JmcUnsupportedFeatureException(message);
@@ -193,60 +233,226 @@ public final class JmcRefusal {
      * a library that calls a function of the program. The runtime would take it for the task whose turn
      * it is, and the check would miss executions or report failures that do not exist.
      *
+     * <p>The refusal is recorded and logged, but not thrown: the thread goes on as plain Java, as outside a
+     * check, so that the program gets what it waits for and the check can end. An exception would leave it
+     * waiting for ever in some cases: the JDK's {@code Arrays.parallelSort} does not return if the
+     * comparator throws on a thread of the pool. From {@link #MOST_PLAIN_NANOS} after the first such call in the
+     * check on, it is thrown.
+     *
      * <p>Always recorded, also while the scheduler stops the tasks: the thread is none of them.
      *
      * <p>Limits. The check ends with the refusal only if the thread comes here before the last iteration
-     * has ended. It does not end if the program then waits for ever for what the thread should have done,
-     * in a loop or inside a library. If a library shares work between the calling thread and its own, as a
-     * parallel stream does, and the calling thread does all of it, nothing is refused. A thread that an
-     * earlier check has left behind is refused in this one.
+     * has ended. It does not end if the thread waits for ever without an event, or the program for a thread
+     * that got the exception. If a library shares work between the calling thread and its own, and
+     * the calling thread does all of it, nothing is refused here; for parallel streams see {@link
+     * #refuseDividedWork}. A thread that an earlier check has left behind is refused in this one.
      *
-     * @throws JmcUnsupportedFeatureException if a check is running and the calling thread runs no task
+     * @return {@code true} if a check is running and the calling thread runs no task
+     * @throws JmcUnsupportedFeatureException if such a thread goes on for too long
      */
-    static void refuseUnknownThread() {
+    static boolean isUnknownThread() {
         Run current = run;
         Thread caller = Thread.currentThread();
-        if (current != null && caller != current.checker && !Generation.isKnownThread()) {
-            String message =
-                    "not supported: code of the program on a thread that JMC does not control ("
-                            + caller.getClass().getName()
-                            + " \""
-                            + caller.getName()
-                            + "\")";
-            current.refused.compareAndSet(null, new Refusal(message, null, null));
+        if (current == null || caller == current.checker || Generation.isKnownThread()) {
+            return false;
+        }
+        String message =
+                "not supported: code of the program on a thread that JMC does not control ("
+                        + caller.getClass().getName()
+                        + " \""
+                        + caller.getName()
+                        + "\")";
+        if (current.refused.compareAndSet(null, new Refusal(message, null, null))) {
+            sayNow(message);
+        }
+        goOnPlainly(current, message);
+        return true;
+    }
+
+    /** How long code that JMC does not control may go on as plain Java after a refusal: 10 s. */
+    private static final long MOST_PLAIN_NANOS = 10_000_000_000L;
+
+    private static void goOnPlainly(Run current, String message) {
+        current.leavesWork = true;
+        long now = System.nanoTime();
+        Long since = current.plainSince.compareAndExchange(null, now);
+        if (since != null && now - since > MOST_PLAIN_NANOS) {
             throw new JmcUnsupportedFeatureException(message);
         }
     }
 
     /**
+     * Takes the lock of code that goes on as plain Java, for at most the time that such code has.
+     *
+     * @return the lock
+     * @throws JmcUnsupportedFeatureException if the time is up
+     */
+    public static ReentrantLock lockForPlainCode() {
+        ReentrantLock lock = plainLock();
+        long end = System.nanoTime() + MOST_PLAIN_NANOS;
+        boolean interrupted = false;
+        try {
+            while (true) {
+                try {
+                    if (lock.tryLock(end - System.nanoTime(), TimeUnit.NANOSECONDS)) {
+                        return lock;
+                    }
+                    throw new JmcUnsupportedFeatureException(
+                            "not supported: a lock in code that JMC does not control was not free for "
+                                    + TimeUnit.NANOSECONDS.toSeconds(MOST_PLAIN_NANOS)
+                                    + " s");
+                } catch (InterruptedException e) {
+                    // As in Java, an interrupt does not end the wait for a lock.
+                    interrupted = true;
+                }
+            }
+        } finally {
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    /**
+     * As {@link #lockForPlainCode}, without waiting.
+     *
+     * @return the lock, or {@code null} if another thread has it
+     */
+    public static ReentrantLock tryLockForPlainCode() {
+        ReentrantLock lock = plainLock();
+        return lock.tryLock() ? lock : null;
+    }
+
+    private static ReentrantLock plainLock() {
+        Run current = run;
+        // The check can have ended since the caller was refused; then nobody shares the lock.
+        return current == null ? new ReentrantLock() : current.plain;
+    }
+
+    /** Logs a refusal when it happens: the program can still wait for ever, and then the check does not end. */
+    private static void sayNow(String message) {
+        LOGGER.error("{}. The check ends with this refusal once the running execution has ended.", message);
+    }
+
+    private static final StackWalker STACK = StackWalker.getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE);
+
+    /** Read at the first event, not before: the program can set the property until it uses the pool. */
+    private static final class CommonPool {
+        /**
+         * Whether the common pool can be without threads for good, because its parallelism is 0: by its
+         * property, or by default on one processor. {@code getCommonPoolParallelism} says 1 then.
+         */
+        static final boolean MAY_HAVE_NO_THREADS =
+                Integer.getInteger("java.util.concurrent.ForkJoinPool.common.parallelism", 1) <= 0
+                        || Runtime.getRuntime().availableProcessors() == 1;
+    }
+
+    /**
+     * Refuses an event of a task that runs a part of a parallel stream, or of other work divided by {@link
+     * ForkJoinTask}, itself. The thread that starts a parallel stream takes part in the work, and it can
+     * happen to do all of it, so that {@link #isUnknownThread} never sees a thread of the pool. The
+     * order of the parts then looks fixed, and the check would miss the other ones.
+     *
+     * <p>The stack of the calling thread is read only if the common pool has threads, or never has any, or
+     * if the caller is a thread of such a pool itself, which gives the parts to its own pool. Work that was
+     * divided has given a part to the pool before the caller does the first one, and this starts or wakes a
+     * thread of that pool, except if the program sets a thread factory that makes none. Work
+     * that is too small to be divided stays with the caller in Java too; it is refused only if the pool has
+     * threads from other work.
+     *
+     * <p>The task gets an exception where it runs the first part itself, because it comes back to the caller
+     * from there. Later it helps with other parts while it waits, and an exception can get lost there, as
+     * for an {@linkplain #isUnknownThread unknown thread}; so it then goes on as plain Java.
+     *
+     * @param plain whether the task can go on without the event
+     * @return {@code true} if the task goes on without the event
+     * @throws JmcUnsupportedFeatureException if a check is running and the calling task does such work
+     */
+    static boolean refuseDividedWork(boolean plain) {
+        Run current = run;
+        Part part = current == null ? Part.NONE : part();
+        if (part == Part.NONE) {
+            return false;
+        }
+        Generation.exitIfLeftover();
+        current.leavesWork = true;
+        if (!JmcRuntime.isPastItsEnd()
+                && current.refused.compareAndSet(null, new Refusal(DIVIDED, null, null))) {
+            sayNow(DIVIDED);
+        }
+        if (part == Part.HELPS && plain) {
+            goOnPlainly(current, DIVIDED);
+            return true;
+        }
+        if (JmcRuntime.isPastItsEnd()) {
+            // The refusal must not take the place of what stops the task.
+            JmcRuntime.rethrowIfCutShort();
+        }
+        throw new JmcUnsupportedFeatureException(DIVIDED);
+    }
+
+    /**
+     * Whether the calling task helps with divided work after a refusal, and goes on as plain Java. Before a
+     * refusal the stack is not read here.
+     */
+    static boolean helpsAfterARefusal() {
+        Run current = run;
+        if (current == null || current.refused.get() == null || part() != Part.HELPS) {
+            return false;
+        }
+        goOnPlainly(current, DIVIDED);
+        return true;
+    }
+
+    private static final String DIVIDED =
+            "not supported: code of the program in a parallel stream or another ForkJoinTask";
+
+    /** What a task does in divided work. */
+    private enum Part {
+        NONE,
+        /** It runs the part that it has begun with. */
+        BEGINS,
+        /** It waits for the other parts and runs some of them. */
+        HELPS
+    }
+
+    private static Part part() {
+        if (!CommonPool.MAY_HAVE_NO_THREADS
+                && ForkJoinPool.commonPool().getPoolSize() == 0
+                && !(Thread.currentThread() instanceof ForkJoinWorkerThread)) {
+            return Part.NONE;
+        }
+        // Below the checker, the stack is that of the caller of the check, such as a test in parallel mode.
+        return STACK.walk(
+                frames -> {
+                    boolean divided = false;
+                    boolean byPool = false;
+                    for (Iterator<StackWalker.StackFrame> all = frames.iterator(); all.hasNext(); ) {
+                        Class<?> type = all.next().getDeclaringClass();
+                        if (type == JmcModelChecker.class) {
+                            break;
+                        }
+                        divided |= type == ForkJoinTask.class;
+                        byPool |= type == ForkJoinPool.class || type.getEnclosingClass() == ForkJoinPool.class;
+                    }
+                    return !divided ? Part.NONE : byPool ? Part.HELPS : Part.BEGINS;
+                });
+    }
+
+    /**
      * Records that a strategy refuses an event of the program that it cannot handle. The strategy
      * throws the exception; the record ends the check also if the program catches it. Nothing is
-     * recorded for a task that was told to stop: what it does after that is no part of an execution.
-     * The next task of its worker counts: in Java a free worker of the pool could run it. Limit: if
-     * the pool has no other worker, that task never runs in Java, and its refusal is reported too.
+     * recorded for a task that is past its end. A task that a failed assumption has halted counts, as in
+     * {@link #refuse}, and so does the next task of its worker: in Java a free worker of the pool could run
+     * it. Limit: if the pool has no other worker, that task never runs in Java, and its refusal is reported
+     * too.
      *
      * @param refusal the exception that the strategy throws
      * @return {@code refusal}
      */
     public static JmcUnsupportedEventException recorded(JmcUnsupportedEventException refusal) {
         Run current = run;
-        if (current != null && !JmcRuntime.isToldToStop()) {
-            Generation.exitIfLeftover();
-            current.refused.compareAndSet(null, new Refusal(refusal.getMessage(), refusal.type(), refusal.by()));
-        }
-        return refusal;
-    }
-
-    /**
-     * As {@link #recorded}, but also for a task that was halted while the execution goes on. For something
-     * whose result the other tasks can see.
-     *
-     * @param refusal the exception that the caller throws
-     * @return {@code refusal}
-     */
-    public static JmcUnsupportedEventException recordedUnlessEnded(JmcUnsupportedEventException refusal) {
-        Run current = run;
-        if (current != null && !JmcRuntime.hasExecutionEnded()) {
+        if (current != null && !JmcRuntime.isPastItsEnd()) {
             Generation.exitIfLeftover();
             current.refused.compareAndSet(null, new Refusal(refusal.getMessage(), refusal.type(), refusal.by()));
         }

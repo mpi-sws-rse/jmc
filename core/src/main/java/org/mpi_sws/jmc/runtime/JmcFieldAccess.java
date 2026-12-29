@@ -50,7 +50,8 @@ public final class JmcFieldAccess {
     private JmcFieldAccess() {}
 
     /**
-     * Reports the read of a field that is not final, and yields. Outside a check it does nothing.
+     * Reports the read of a field that is not final, and yields. Outside a check it does nothing. Refuses the
+     * read of a static field that code outside a check has used, see {@link OutsideStatics}.
      *
      * @param value what the call returned, boxed if primitive
      * @param field the field
@@ -58,7 +59,14 @@ public final class JmcFieldAccess {
      * @return the value that the read takes, of the class of {@code value} if that is a primitive one
      */
     public static Object afterRead(Object value, Field field, Object object) {
-        if (Modifier.isFinal(field.getModifiers()) || !JmcRefusal.inACheck()) {
+        if (!JmcRefusal.inACheck()) {
+            return value;
+        }
+        if (Modifier.isStatic(field.getModifiers()) && !field.getType().isPrimitive()) {
+            // Also for a final field, as with a field instruction: a set-up can have changed the object.
+            OutsideStatics.read(value, owner(field), field.getName());
+        }
+        if (Modifier.isFinal(field.getModifiers())) {
             return value;
         }
         JmcRuntimeUtils.readEventWithoutYield(

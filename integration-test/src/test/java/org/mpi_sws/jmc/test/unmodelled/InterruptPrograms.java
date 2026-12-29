@@ -415,10 +415,8 @@ public class InterruptPrograms {
     /**
      * The worker is halted by an assumption that does not hold, and interrupts itself in a {@code
      * finally} block; main joins it.
-     *
-     * @param left run by the worker at the end of the {@code finally} block
      */
-    public void haltedWorkerInterruptsItself(Runnable left) {
+    public void haltedWorkerInterruptsItself() {
         Thread t =
                 new Thread(
                         () -> {
@@ -426,7 +424,6 @@ public class InterruptPrograms {
                                 JmcAssume.assume(false);
                             } finally {
                                 Thread.currentThread().interrupt();
-                                left.run();
                             }
                         });
         t.start();
@@ -476,24 +473,31 @@ public class InterruptPrograms {
 
     /**
      * Two tasks run one after the other on the thread of a pool. The first is halted by an
-     * assumption that does not hold, and calls {@code interrupt()} on what {@code
+     * assumption that does not hold, and can call {@code interrupt()} on what {@code
      * Thread.currentThread()} gives it in a {@code finally} block. In a pool that is an object
      * of JMC, not the thread of the pool, so the flag of that thread tells nothing about the call.
      *
      * @param scheduled whether the pool is a scheduled one
+     * @param firstInterrupts whether the first task makes that call
      * @param left run by the first task at the end of the {@code finally} block
      * @param second run by the second task
      * @param interrupts whether the second task then makes the same call
      */
     public void haltedPoolTaskAndAnother(
-            boolean scheduled, Runnable left, Runnable second, boolean interrupts) {
+            boolean scheduled,
+            boolean firstInterrupts,
+            Runnable left,
+            Runnable second,
+            boolean interrupts) {
         ExecutorService pool = pool(scheduled);
         pool.execute(
                 () -> {
                     try {
                         JmcAssume.assume(false);
                     } finally {
-                        Thread.currentThread().interrupt();
+                        if (firstInterrupts) {
+                            Thread.currentThread().interrupt();
+                        }
                         left.run();
                     }
                 });

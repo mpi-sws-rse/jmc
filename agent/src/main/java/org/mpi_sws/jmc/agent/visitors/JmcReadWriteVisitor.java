@@ -442,6 +442,7 @@ public class JmcReadWriteVisitor {
             if (shouldInstrument && isStatic && !isWrite) {
                 // For static field READS (GETSTATIC): execute field access first, then instrument
                 super.visitFieldInsn(opcode, owner, name, descriptor);
+                insertReadOfObject(owner, name, descriptor);
                 insertStaticReadAfterCall(owner, name, descriptor);
                 if (instrumented) {
                     insertYieldAfterRead(descriptor);
@@ -460,6 +461,9 @@ public class JmcReadWriteVisitor {
                     // Field should not be instrumented, just execute the instruction
                     super.visitFieldInsn(opcode, owner, name, descriptor);
                     insertUsedCall(owner, name, descriptor, true);
+                    if (constructorNotInitialized() && !owner.startsWith("java/")) {
+                        insertUseOfStatic("written", owner, name);
+                    }
                 }
             } else if (shouldInstrument) {
                 // For instance fields: instrument first, then execute
@@ -477,6 +481,47 @@ public class JmcReadWriteVisitor {
                 // No instrumentation needed
                 super.visitFieldInsn(opcode, owner, name, descriptor);
             }
+        }
+
+        /**
+         * Passes the object of a static field to the runtime, which looks for uses outside a check. Final
+         * fields too: the static initializer, which assigns them, runs again in every execution.
+         *
+         * @param owner the internal name of the field's owner
+         * @param name the field name
+         * @param descriptor the field descriptor
+         */
+        private void insertReadOfObject(String owner, String name, String descriptor) {
+            if (owner.startsWith("java/") || name.equals("$assertionsDisabled")) {
+                return;
+            }
+            if (descriptor.length() == 1) {
+                if (constructorNotInitialized()) {
+                    // Elsewhere the event of the read does it.
+                    insertUseOfStatic("readPrimitive", owner, name);
+                }
+                return;
+            }
+            mv.visitInsn(Opcodes.DUP);
+            mv.visitLdcInsn(owner);
+            mv.visitLdcInsn(name);
+            mv.visitMethodInsn(
+                    Opcodes.INVOKESTATIC,
+                    "org/mpi_sws/jmc/runtime/OutsideStatics",
+                    "read",
+                    "(Ljava/lang/Object;Ljava/lang/String;Ljava/lang/String;)V",
+                    false);
+        }
+
+        private void insertUseOfStatic(String method, String owner, String name) {
+            mv.visitLdcInsn(owner);
+            mv.visitLdcInsn(name);
+            mv.visitMethodInsn(
+                    Opcodes.INVOKESTATIC,
+                    "org/mpi_sws/jmc/runtime/OutsideStatics",
+                    method,
+                    "(Ljava/lang/String;Ljava/lang/String;)V",
+                    false);
         }
 
         /**
@@ -733,6 +778,9 @@ public class JmcReadWriteVisitor {
                             || name.startsWith("weakCompareAnd");
                 case "java/lang/invoke/MethodHandle":
                     return name.startsWith("invoke");
+                case JmcUnmodelledVisitor.FIELD_ACCESS:
+                    // stands for the call of a method handle that it replaces
+                    return name.equals("invokeWithArguments");
                 default:
                     return false;
             }

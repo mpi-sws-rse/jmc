@@ -283,7 +283,7 @@ public class JmcFuture<T> implements RunnableFuture<T> {
             thread.joinTask(millis, null);
         }
         while (removed && !future.isDone()) {
-            if (JmcRuntime.isToldToStop()) {
+            if (JmcRuntime.isPastItsEnd()) {
                 // Neither the count nor the yield would end the loop.
                 JmcRuntime.rethrowIfCutShort();
             }
@@ -412,8 +412,8 @@ public class JmcFuture<T> implements RunnableFuture<T> {
      * Error} does, also if the program catches the {@link ExecutionException} of {@link #get()}.
      *
      * <p>A task that an assumption or the strategy has halted waits for ever and keeps its worker.
-     * What the worker runs after it cannot happen, and the runtime ignores its failures. Limit: a
-     * halted worker can still get a task that a free worker of the pool would run in Java; a failure
+     * What the worker runs after it cannot happen, and the runtime ignores an {@code Error} of it. Limit: a
+     * halted worker can still get a task that a free worker of the pool would run in Java; an {@code Error}
      * of that task is ignored in this execution too.
      *
      * @param e what the function has thrown
@@ -456,7 +456,7 @@ public class JmcFuture<T> implements RunnableFuture<T> {
         }
         if (JmcRuntime.isTaskHalted()) {
             stopped = true;
-            JmcRuntime.stopWith(thrown);
+            JmcRuntime.stopAgain(thrown);
         }
     }
 

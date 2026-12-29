@@ -108,6 +108,7 @@ final class JmcCondition implements Condition {
 
     @Override
     public void await() throws InterruptedException {
+        JmcRuntime.refuseOutside(NAME + "await()");
         refuseWithoutWaiting("await()");
         CheckLimits.note(INTERRUPT_LIMIT);
         if (Thread.interrupted()) {
@@ -118,6 +119,7 @@ final class JmcCondition implements Condition {
 
     @Override
     public void awaitUninterruptibly() {
+        JmcRuntime.refuseOutside(NAME + "awaitUninterruptibly()");
         refuseWithoutWaiting("awaitUninterruptibly()");
         CheckLimits.note(INTERRUPT_LIMIT);
         try {
@@ -134,7 +136,7 @@ final class JmcCondition implements Condition {
         int holds = lock.holdsOfCaller();
         if (JmcObject.notifiesNobody()) {
             // It would take a signal from another thread. It is halted again, with the lock held.
-            JmcRuntime.rethrowIfCutShort();
+            JmcRuntime.haltAgain();
         }
         JmcReentrantLock mine = new JmcReentrantLock(new Object());
         mine.lock();
@@ -207,7 +209,8 @@ final class JmcCondition implements Condition {
     }
 
     private void checkHeld() {
-        if (!lock.isHeldByCaller()) {
+        // In refused code one lock stands for all; no thread waits there.
+        if (!lock.isHeldByCaller() && !JmcReentrantLock.holdsUncontrolled()) {
             // A thread that was stopped while it took the lock ends with the reason of the stop.
             JmcRuntime.rethrowIfCutShort();
             throw new IllegalMonitorStateException();
@@ -216,16 +219,19 @@ final class JmcCondition implements Condition {
 
     @Override
     public boolean await(long time, TimeUnit unit) {
+        JmcRuntime.refuseOutside(NAME + "await(long, TimeUnit)");
         throw refused("await(long, TimeUnit)");
     }
 
     @Override
     public long awaitNanos(long nanosTimeout) {
+        JmcRuntime.refuseOutside(NAME + "awaitNanos(long)");
         throw refused("awaitNanos(long)");
     }
 
     @Override
     public boolean awaitUntil(Date deadline) {
+        JmcRuntime.refuseOutside(NAME + "awaitUntil(Date)");
         throw refused("awaitUntil(Date)");
     }
 

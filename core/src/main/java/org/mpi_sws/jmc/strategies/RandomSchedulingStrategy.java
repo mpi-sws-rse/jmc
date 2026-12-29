@@ -9,7 +9,6 @@ import org.mpi_sws.jmc.runtime.HaltTaskException;
 import org.mpi_sws.jmc.runtime.JmcRefusal;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
-import org.mpi_sws.jmc.runtime.JmcRefusal;
 import org.mpi_sws.jmc.runtime.JmcUnsupportedEventException;
 import org.mpi_sws.jmc.runtime.scheduling.PrimitiveValue;
 import org.mpi_sws.jmc.runtime.scheduling.SchedulingChoice;
@@ -124,15 +123,19 @@ public class RandomSchedulingStrategy extends TrackActiveTasksStrategy
     }
 
     /**
-     * Ends the execution. It is counted as a blocked one, and the log names the deadlock. Not for
-     * the strategies for message passing, which count their blocked executions themselves. If the
+     * Ends the execution. It is counted as a blocked one, and the log names the deadlock. A strategy
+     * for message passing counts its blocked executions itself, and ends one here only after a refusal. If the
      * program would go on in Java, the whole check ends with "not supported", or with the failure of
      * a task that came before.
      */
     @Override
     public boolean endsExecutionAtDeadlock() {
-        if (this instanceof MpAwareStrategy || !getActiveTasks().isEmpty()) {
+        if (!getActiveTasks().isEmpty()) {
             return false;
+        }
+        if (this instanceof MpAwareStrategy) {
+            // A refused call can end a thread that holds a lock. The check then ends with the refusal.
+            return JmcRefusal.refused() != null;
         }
         String unsupported = waitThatJavaHasNot();
         if (unsupported == null) {

@@ -45,6 +45,11 @@ public class JmcVectorTest {
         }
     }
 
+    /** After many failures of a call, compiled code throws an exception without a message. */
+    private static boolean isWithoutMessage(Object result) {
+        return result.equals("java.lang.ArrayIndexOutOfBoundsException");
+    }
+
     private static Object done(Runnable call) {
         call.run();
         return "done";
@@ -133,10 +138,13 @@ public class JmcVectorTest {
             int i = random.nextInt(8) - 1;
             Integer e = random.nextInt(20) == 0 ? null : (Integer) random.nextInt(5);
             String name = "call " + n + ", op " + op + "(" + i + ", " + e + ")";
-            assertEquals(
-                    result(() -> call(expected, op, i, e)),
-                    result(() -> call(found, op, i, e)),
-                    name);
+            Object jdk = result(() -> call(expected, op, i, e));
+            Object jmc = result(() -> call(found, op, i, e));
+            if (isWithoutMessage(jdk) || isWithoutMessage(jmc)) {
+                assertEquals(jdk.toString().split(":")[0], jmc.toString().split(":")[0], name);
+            } else {
+                assertEquals(jdk, jmc, name);
+            }
             assertEquals(expected.toString(), found.toString(), name);
             assertEquals(expected.capacity(), found.capacity(), name);
         }
