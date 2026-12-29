@@ -217,6 +217,11 @@ public class MpRandomSchedulingStrategy extends RandomSchedulingStrategy
     }
 
     @Override
+    public boolean knowsUpdateEvents() {
+        return true;
+    }
+
+    @Override
     public void initIteration(int iteration, JmcModelCheckerReport report)
             throws HaltExecutionException {
         super.initIteration(iteration, report);

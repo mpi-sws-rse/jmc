@@ -127,6 +127,28 @@ final class RepeatedExecutionProgram {
             }
             switch (what) {
                 case "nothing" -> p.addInTwoThreads(lock);
+                case "other element" -> {
+                    int[] array = new int[2];
+                    array[Executions.next() % 2] = 1;
+                    p.addInTwoThreads(lock);
+                }
+                case "other array" -> {
+                    int[] even = new int[1];
+                    int[] odd = new int[1];
+                    even[0] = 0;
+                    odd[0] = 0;
+                    int[] array = Executions.next() % 2 == 0 ? even : odd;
+                    array[0] = 1;
+                    p.addInTwoThreads(lock);
+                }
+                case "no such element" -> {
+                    int[] array = new int[1];
+                    try {
+                        array[array.length] = 1;
+                    } catch (ArrayIndexOutOfBoundsException e) {
+                        p.addInTwoThreads(lock);
+                    }
+                }
                 case "initialiser FIFO" -> {
                     p.x = InitialisedByFifo.number - 7;
                     p.addInTwoThreads(lock);

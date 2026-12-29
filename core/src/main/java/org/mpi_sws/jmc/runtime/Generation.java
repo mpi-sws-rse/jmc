@@ -275,6 +275,14 @@ public final class Generation {
     }
 
     /**
+     * Whether the calling thread runs a task of an iteration, of the current or an earlier one. The thread
+     * of the check is not among them.
+     */
+    static boolean isKnownThread() {
+        return Thread.currentThread() instanceof GenerationCarrier || CARRIED.get() != null;
+    }
+
+    /**
      * The generation of the work that the calling thread runs: the one it carries, as a {@link
      * GenerationCarrier} or since a {@link #carry} call, else the current one.
      *

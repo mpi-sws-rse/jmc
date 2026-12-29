@@ -9,6 +9,8 @@ import org.mpi_sws.jmc.runtime.scheduling.PrimitiveValue;
 import org.mpi_sws.jmc.runtime.scheduling.ReadValue;
 
 
+import org.mpi_sws.jmc.strategies.SchedulingStrategy;
+
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.net.URL;
@@ -79,7 +81,7 @@ public class JmcRuntimeUtils {
         // If result is not a PrimitiveValue, throw an exception
         if (!(result instanceof PrimitiveValue)) {
             // No answer came back: the strategy does not take this event.
-            throw new JmcUnsupportedEventException(
+            throw JmcRuntime.unanswered(
                     JmcRuntimeEvent.Type.SYMBOLIC_EVENT,
                     "the strategy (it gave no answer: " + result + ")");
         }
@@ -114,12 +116,18 @@ public class JmcRuntimeUtils {
     /**
      * Whether the agent runs with its {@code readValues} option. Then the scheduling strategy
      * may supply the value of a read, and code that reports reads itself has to take the value
-     * from {@link #yieldRead}.
+     * from {@link #yieldRead}, and an atomic update is one event ({@link #updateEventWithoutYield}).
+     * A strategy that does not know this event gets a read and a write under a lock, as without the
+     * option (see {@link SchedulingStrategy#knowsUpdateEvents}).
      *
-     * @return whether the option is enabled
+     * @return whether the option is enabled, and the strategy knows the event of an update
      */
     public static boolean readValuesEnabled() {
-        return Boolean.getBoolean("jmc.agent.readValues");
+        if (!Boolean.getBoolean("jmc.agent.readValues")) {
+            return false;
+        }
+        SchedulingStrategy strategy = JmcRuntime.strategy();
+        return strategy == null || strategy.knowsUpdateEvents();
     }
 
     /**
@@ -309,7 +317,7 @@ public class JmcRuntimeUtils {
         // If result is not a PrimitiveValue, throw an exception
         if (!(result instanceof PrimitiveValue)) {
             // No answer came back: the strategy does not take this event.
-            throw new JmcUnsupportedEventException(
+            throw JmcRuntime.unanswered(
                     JmcRuntimeEvent.Type.UNFAIR_NONBLOCKING_LOCK_ACQUIRE_EVENT,
                     "the strategy (it gave no answer: " + result + ")");
         }
@@ -342,7 +350,7 @@ public class JmcRuntimeUtils {
         // If result is not a PrimitiveValue, throw an exception
         if (!(result instanceof PrimitiveValue)) {
             // No answer came back: the strategy does not take this event.
-            throw new JmcUnsupportedEventException(
+            throw JmcRuntime.unanswered(
                     JmcRuntimeEvent.Type.FAIR_NONBLOCKING_LOCK_ACQUIRE_EVENT,
                     "the strategy (it gave no answer: " + result + ")");
         }
@@ -375,7 +383,7 @@ public class JmcRuntimeUtils {
         // If result is not a PrimitiveValue, throw an exception
         if (!(result instanceof PrimitiveValue)) {
             // No answer came back: the strategy does not take this event.
-            throw new JmcUnsupportedEventException(
+            throw JmcRuntime.unanswered(
                     JmcRuntimeEvent.Type.IS_LOCKED_EVENT,
                     "the strategy (it gave no answer: " + result + ")");
         }
@@ -408,7 +416,7 @@ public class JmcRuntimeUtils {
         // If result is not a PrimitiveValue, throw an exception
         if (!(result instanceof PrimitiveValue)) {
             // No answer came back: the strategy does not take this event.
-            throw new JmcUnsupportedEventException(
+            throw JmcRuntime.unanswered(
                     JmcRuntimeEvent.Type.IS_LOCK_OWNER_EVENT,
                     "the strategy (it gave no answer: " + result + ")");
         }

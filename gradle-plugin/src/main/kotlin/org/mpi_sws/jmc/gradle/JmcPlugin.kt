@@ -160,6 +160,9 @@ class JmcPlugin : Plugin<Project> {
         if (extension.scalaLibraryGiven) {
             args.add("scalaLibrary=${extension.scalaLibrary}")
         }
+        if (!extension.arrayElements) {
+            args.add("arrayElements=false")
+        }
         return args
     }
 }
@@ -240,4 +243,10 @@ open class JmcExtension {
     /** Whether the build script sets [scalaLibrary]; the agent tells `false` from no setting. */
     internal var scalaLibraryGiven: Boolean = false
         private set
+
+    /**
+     * Whether accesses to array elements are events for the strategies that need them, such as trust.
+     * Without them such a check says that it is incomplete if the program uses an array.
+     */
+    var arrayElements: Boolean = true
 }

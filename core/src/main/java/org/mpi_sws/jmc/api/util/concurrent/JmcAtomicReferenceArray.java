@@ -1,5 +1,6 @@
 package org.mpi_sws.jmc.api.util.concurrent;
 
+import org.mpi_sws.jmc.runtime.JmcRefusal;
 import org.mpi_sws.jmc.runtime.JmcRuntimeUtils;
 
 /**
@@ -27,13 +28,7 @@ public class JmcAtomicReferenceArray<V> {
      * @param length the array length
      */
     public JmcAtomicReferenceArray(int length) {
-        if (JmcRuntimeUtils.readValuesEnabled()) {
-            // With this option the strategy supplies the value of every read and needs the
-            // elements as volatile locations. This class only serializes its operations by a
-            // lock, which orders more operations than an atomic array does.
-            throw new UnsupportedOperationException(
-                    "JmcAtomicReferenceArray is not supported with the agent option readValues");
-        }
+        refuse();
         // TODO: No initial write here.
         array = (V[]) new Object[length];
         lock = new JmcReentrantLock();
@@ -49,6 +44,7 @@ public class JmcAtomicReferenceArray<V> {
      * @throws ArrayIndexOutOfBoundsException if {@code index} is out of range
      */
     public V getAndSet(int index, V newValue) {
+        refuse();
         lock.lock();
         try {
             if (index < 0 || index >= array.length) {
@@ -71,6 +67,7 @@ public class JmcAtomicReferenceArray<V> {
      * @throws ArrayIndexOutOfBoundsException if {@code index} is out of range
      */
     public void set(int index, V newValue) {
+        refuse();
         lock.lock();
         try {
             if (index < 0 || index >= array.length) {
@@ -91,6 +88,7 @@ public class JmcAtomicReferenceArray<V> {
      * @throws ArrayIndexOutOfBoundsException if {@code index} is out of range
      */
     public V get(int index) {
+        refuse();
         lock.lock();
         try {
             if (index < 0 || index >= array.length) {
@@ -110,5 +108,22 @@ public class JmcAtomicReferenceArray<V> {
      */
     public int length() {
         return array.length;
+    }
+
+    /**
+     * Refuses the class to a strategy that supplies values. The operations ask too: the object can be
+     * made before the check, or in one with another strategy.
+     */
+    private static void refuse() {
+        if (JmcRuntimeUtils.readValuesEnabled()) {
+            // With this option the strategy supplies the value of every read and needs the
+            // elements as volatile locations. This class only serializes its operations by a
+            // lock, which orders more operations than an atomic array does.
+            // A refusal also counts in a thread whose own exceptions do not fail the check.
+            JmcRefusal.refuse(
+                    "java.util.concurrent.atomic.AtomicReferenceArray with the agent option readValues");
+            throw new UnsupportedOperationException(
+                    "JmcAtomicReferenceArray is not supported with the agent option readValues");
+        }
     }
 }

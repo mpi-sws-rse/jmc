@@ -400,14 +400,12 @@ public class MpStaticWriteRefusalTest {
     }
 
     /**
-     * A documented limit, a failure that the program does not have. The agent reports no field access in the
-     * arguments of a constructor's call of {@code this(...)} or {@code super(...)}, so the write to the counter is
-     * not seen, the counter keeps its value, and the second execution finds 2 where every execution should find 1.
+     * The agent also reports a write in the arguments of a constructor's call of {@code this(...)} or
+     * {@code super(...)}, so it is refused like any other write of the program.
      */
     @Test
-    void writeInTheArgumentsOfThisCall_isNotNoticed() {
-        // One check only: a later check of the JVM would start from the counter that this one left.
-        assertEquals("Assertion error in iteration 1: expected: <1> but was: <2>",
+    void writeInTheArgumentsOfThisCall_isRefused() {
+        assertEquals(refusal("Node.last"),
                 Checks.check(null, () -> MpProcess.runMain(() -> {
                     harmless();
                     assertEquals(1, new Node().id);
