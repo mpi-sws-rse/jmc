@@ -1,5 +1,6 @@
 package org.mpi_sws.jmc.api.util;
 
+import org.mpi_sws.jmc.runtime.JmcArrays;
 import org.mpi_sws.jmc.runtime.JmcRefusal;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
@@ -55,5 +56,20 @@ public class JmcRandom extends java.util.Random {
                             JmcRuntimeEvent.Type.REACTIVE_EVENT_RANDOM_VALUE, "the strategy (it gave no value)"));
         }
         return val.asInteger();
+    }
+
+    /**
+     * Fills the array of the program. As in Java, one number gives four bytes, the lowest first. The writes are
+     * events if the strategy needs array elements.
+     *
+     * @param bytes the array
+     */
+    @Override
+    public void nextBytes(byte[] bytes) {
+        int number = 0;
+        for (int i = 0; i < bytes.length; i++) {
+            number = i % 4 == 0 ? nextInt() : number >> 8;
+            JmcArrays.storeByte(bytes, i, number);
+        }
     }
 }
