@@ -505,7 +505,7 @@ Regular tests still run normally with `./gradlew :iceberg-core:test`.
 | Property               | Type    | Description                                                                                 | Default                          |
 |------------------------|---------|---------------------------------------------------------------------------------------------|----------------------------------|
 | `version`              | String  | JMC version                                                                                 | `"0.3.0"`                        |
-| `instrumentingPackage` | List    | Packages to instrument                                                                      | `[]`                             |
+| `instrumentingPackage` | List    | Packages to instrument; one is required                                                    | `[]`                             |
 | `excludedPackages`     | List    | Packages to skip                                                                            | `[]`                             |
 | `instrumentationLevel` | String  | Instrumentation granularity: `"full"` or `"sync_points_only"` (see below)                   | `"full"`                         |
 | `arrayElements`        | boolean | Whether accesses to array elements are events under `trust` (see below)                     | `true`                           |
