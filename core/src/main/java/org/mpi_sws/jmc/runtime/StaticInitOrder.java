@@ -189,11 +189,12 @@ public final class StaticInitOrder {
     /** Set while the calling thread looks a field up in {@link #INTERFACE_FIELDS}. */
     private static final ThreadLocal<Boolean> LOOKING = new ThreadLocal<>();
 
-    /** The check in which an initializer that the JVM ran has failed, or null. */
-    private static volatile Object failedIn;
-
-    /** The text of the refusal for the rest of the check {@link #failedIn}. */
-    private static volatile String failedText;
+    /**
+     * For a check in which an initializer that the JVM ran has failed: the text of the refusal
+     * for the rest of that check. Entries of checks that have ended are removed when the
+     * initializers are next run again.
+     */
+    private static final Map<Object, String> FAILED_IN = new ConcurrentHashMap<>();
 
     /** Whether {@link #INTERFACES} has an element. */
     private static volatile boolean anyInterface;
@@ -272,8 +273,8 @@ public final class StaticInitOrder {
         if (check != null && JmcRefusal.includes(check, Generation.ofCallingThread())) {
             // A use of the class itself fails in the JVM before it is seen here, so the rest of
             // this check is refused whatever it uses.
-            failedText = start + "; JMC cannot run it again, so the check cannot go on";
-            failedIn = check;
+            FAILED_IN.putIfAbsent(
+                    check, start + "; JMC cannot run it again, so the check cannot go on");
         }
         end(type);
     }
@@ -361,12 +362,12 @@ public final class StaticInitOrder {
     /** Called before the runtime runs the initializers again. */
     static void beforeRunningAgain() {
         executions.incrementAndGet();
-        Object check = failedIn;
-        if (check != null) {
-            if (check == JmcRefusal.current()) {
-                JmcRefusal.record(failedText);
-            } else {
-                failedIn = null;
+        if (!FAILED_IN.isEmpty()) {
+            Object check = JmcRefusal.current();
+            FAILED_IN.keySet().removeIf(other -> other != check);
+            String text = check == null ? null : FAILED_IN.get(check);
+            if (text != null) {
+                JmcRefusal.record(text);
             }
         }
         if (!FOUND.isEmpty() && !WRONG.keySet().containsAll(FOUND.keySet())) {
