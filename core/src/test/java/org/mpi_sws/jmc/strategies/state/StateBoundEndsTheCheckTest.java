@@ -2,6 +2,7 @@ package org.mpi_sws.jmc.strategies.state;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
 import org.mpi_sws.jmc.api.mp.MpProcess;
@@ -64,6 +65,21 @@ class StateBoundEndsTheCheckTest {
             JmcModelCheckerReport report = run(needed, c -> new StateStrategy(one));
             assertEquals(needed, report.getTotalIterations(), granularity.name());
             assertEquals(StateStrategy.ENDED_BY_A_LIMIT, report.getIncomplete(), granularity.name());
+        }
+    }
+
+    /** The heap is nearly full when the second iteration would begin: the report names the heap, not the limits. */
+    @Test
+    @SuppressWarnings("checkstyle:MethodName")
+    void fullHeap_isReportedAsTheHeap() throws Exception {
+        for (Granularity granularity : Granularity.values()) {
+            StateStrategy filled = new StateStrategy(Options.DEFAULT.with(granularity, Store.VALUE));
+            filled.watchHeap(new HeapWatch(() -> 1000, 1000, () -> { }, 90));
+            JmcModelCheckerReport report = run(100, c -> filled);
+            assertEquals(Search.Status.BOUNDED, filled.status(), granularity.name());
+            assertTrue(filled.stoppedByHeap(), granularity.name());
+            assertEquals(StateStrategy.ENDED_BY_THE_HEAP, report.getIncomplete(), granularity.name());
+            assertEquals(1, report.getTotalIterations(), granularity.name());
         }
     }
 
