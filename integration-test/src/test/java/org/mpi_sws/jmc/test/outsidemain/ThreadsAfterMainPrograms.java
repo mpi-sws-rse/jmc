@@ -153,38 +153,42 @@ final class ThreadsAfterMainPrograms {
                                 });
                 never.go = false;
             }
-            case "process writes late" ->
-                    MpProcess.runMain(
-                            () -> {
-                                MpProcess.spawnDaemon(
-                                        () -> {
-                                            try {
-                                                Channel.recv(CommunicationModel.ASYN);
-                                            } finally {
-                                                PlainLocks.sleep(50);
-                                                written = 1;
-                                            }
-                                        });
-                                MpProcess.spawn("other", () -> {}).await();
-                                if (written != 0) {
-                                    throw new AssertionError("a process of an earlier execution has written");
-                                }
-                            });
-            case "process goes on" ->
-                    MpProcess.runMain(
-                            () -> {
-                                CommunicationModel model = CommunicationModel.ASYN;
-                                MpProcess.spawnDaemon(
-                                        () -> {
-                                            while (locks.goesOn()) {
-                                                try {
-                                                    Channel.recv(model);
-                                                } catch (Throwable e) {
-                                                    // goes on
-                                                }
-                                            }
-                                        });
-                            });
+            case "daemon writes late" -> {
+                MpProcess.runMain(
+                        () -> {
+                            MpProcess.spawnDaemon(
+                                    () -> {
+                                        try {
+                                            Channel.recv(CommunicationModel.ASYN);
+                                        } finally {
+                                            PlainLocks.sleep(50);
+                                            written = 1;
+                                        }
+                                    });
+                            MpProcess.spawn("other", () -> {}).await();
+                            if (written != 0) {
+                                throw new AssertionError("a process of an earlier execution has written");
+                            }
+                        });
+                // The end of runMain ends the daemon: main must not look at its writes any more.
+                return;
+            }
+            case "process ends late" -> {
+                MpProcess.spawn(
+                        "waits",
+                        task(
+                                never,
+                                () -> {},
+                                () -> {
+                                    PlainLocks.sleep(50);
+                                    written = 1;
+                                }));
+                never.awaitReady(1);
+            }
+            case "process goes on" -> {
+                MpProcess.spawn("goes on", () -> goesOn(never, locks));
+                never.awaitReady(1);
+            }
             case "own number" -> {
                 new OwnNumber(never).start();
                 never.awaitReady(1);

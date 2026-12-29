@@ -64,15 +64,8 @@ class ThreadsAfterMainTest {
     }
 
     @Test
-    void theNextExecutionDoesNotSeeTheWriteOfAProcess() throws Exception {
-        assertEquals(20, check("mp-random", 20, "process writes late").getTotalIterations());
-    }
-
-    @Test
-    void aProcessThatDoesNotEndIsNamed() {
-        String message =
-                assertThrows(JmcCheckerException.class, () -> check("mp-random", 20, "process goes on")).getMessage();
-        assertTrue(message.endsWith("goes on after it was told 10000 times to end"), message);
+    void theNextExecutionDoesNotSeeTheWriteOfADaemon() throws Exception {
+        assertEquals(20, check("mp-random", 20, "daemon writes late").getTotalIterations());
     }
 
     /** Only the first check waits until the time limit. */
@@ -87,7 +80,7 @@ class ThreadsAfterMainTest {
 
     @ParameterizedTest
     @CsvSource({"writes, 200", "ends late, 10", "gives the lock back late, 10",
-        "lock of a parked thread in a pool, 10", "own number, 10"})
+        "lock of a parked thread in a pool, 10", "own number, 10", "process ends late, 10"})
     void theNextExecutionDoesNotSeeTheirWrites(String how, int iterations) throws Exception {
         for (String strategy : STRATEGIES) {
             assertEquals(iterations, check(strategy, iterations, how).getTotalIterations(), strategy);
@@ -96,6 +89,7 @@ class ThreadsAfterMainTest {
 
     @ParameterizedTest
     @CsvSource({
+        "process goes on, goes on after it was told 10000 times to end",
         "goes on in a pool, goes on after it was told 10000 times to end",
         "goes on in a scheduled pool, goes on after it was told 10000 times to end",
         "lock of main in a pool, waits for a lock that is never given back",
