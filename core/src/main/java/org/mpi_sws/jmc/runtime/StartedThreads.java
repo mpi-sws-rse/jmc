@@ -325,6 +325,16 @@ final class StartedThreads {
         }
     }
 
+    /**
+     * Forgets the calling thread, for tests only: they keep a thread into the next execution to see that it
+     * is ended there.
+     */
+    static void forgetCaller() {
+        synchronized (THREADS) {
+            THREADS.removeIf(t -> t == Thread.currentThread());
+        }
+    }
+
     /** Forgets the threads that have ended. Does not wait. */
     static void dropEnded() {
         synchronized (THREADS) {
