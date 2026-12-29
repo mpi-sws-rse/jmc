@@ -11,7 +11,7 @@ import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
 public class CoverageOfWaitTest {
 
     private final Object monitor = new Object();
-    private final ExecutionGraphSimulator graph = new ExecutionGraphSimulator();
+    private final ExecutionGraphSimulator graph = new ExecutionGraphSimulator(true);
 
     private void report(JmcRuntimeEvent.Type type, long task) {
         graph.updateEvent(
