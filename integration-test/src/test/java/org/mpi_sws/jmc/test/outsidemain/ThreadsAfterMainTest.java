@@ -6,9 +6,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mpi_sws.jmc.annotations.JmcIgnoreInstrumentation;
 import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
 import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
@@ -34,18 +36,36 @@ class ThreadsAfterMainTest {
                 .check(new JmcFunctionalTestTarget("after main", () -> ThreadsAfterMainPrograms.run(how)));
     }
 
-    /** Lets the threads end that a refused check has left, where an interrupt can do that. */
+    /** Lets the threads end that a refused check has left: a later check would be refused for them. */
     @AfterEach
     void interruptTheRest() {
+        PlainLocks.endAll();
         for (Thread thread : Thread.getAllStackTraces().keySet()) {
-            if (thread.getClass().getName().endsWith("JmcThread")) {
+            if (thread.getClass().getName().startsWith("org.mpi_sws.jmc.api.util.concurrent.")) {
                 thread.interrupt();
             }
         }
     }
 
+    /** Under trust the task goes on after main, until it waits for the lock that main has kept. */
+    @Test
+    void aTaskOfAPoolUnderTrust() throws Exception {
+        int executions = check("trust", 20, "task waits for main").getTotalIterations();
+        assertTrue(executions > 1, "one execution only");
+    }
+
+    /** The write falls into the next check. */
     @ParameterizedTest
-    @CsvSource({"writes, 200", "ends late, 10", "gives the lock back late, 10"})
+    @ValueSource(strings = {"random", "pct", "fair-pct"})
+    void theNextCheckDoesNotSeeTheirWrites(String strategy) throws Exception {
+        for (int i = 0; i < 4; i++) {
+            check(strategy, 1, "ends after the check");
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"writes, 200", "ends late, 10", "gives the lock back late, 10",
+        "lock of a parked thread in a pool, 10", "own number, 10"})
     void theNextExecutionDoesNotSeeTheirWrites(String how, int iterations) throws Exception {
         for (String strategy : STRATEGIES) {
             assertEquals(iterations, check(strategy, iterations, how).getTotalIterations(), strategy);
@@ -54,6 +74,9 @@ class ThreadsAfterMainTest {
 
     @ParameterizedTest
     @CsvSource({
+        "goes on in a pool, goes on after it was told 10000 times to end",
+        "goes on in a scheduled pool, goes on after it was told 10000 times to end",
+        "lock of main in a pool, waits for a lock that is never given back",
         "goes on, goes on after it was told 10000 times to end",
         "lock of main, waits for a lock that is never given back",
         "circle, waits for a lock that is never given back",

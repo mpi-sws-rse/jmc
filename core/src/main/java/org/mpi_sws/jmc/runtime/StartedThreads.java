@@ -5,7 +5,6 @@ import java.lang.management.ThreadInfo;
 import java.lang.management.ThreadMXBean;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
@@ -23,7 +22,7 @@ import org.mpi_sws.jmc.api.util.concurrent.JmcThread;
  * no execution of Java writes there, so the check refuses to go on if such a thread does not end
  * ({@link #awaitEndBeforeNext()}).
  *
- * <p>A worker of a pool is not kept here: it runs many tasks and does not end with one.
+ * <p>A worker of a pool runs many tasks and does not end with one: it is kept while it runs a task.
  */
 final class StartedThreads {
 
@@ -73,6 +72,9 @@ final class StartedThreads {
     /** How long to wait before the locks are looked at. */
     private static final long LOCKS_AFTER_NANOS = TimeUnit.MILLISECONDS.toNanos(20);
 
+    /** The threads that had not ended after an earlier check, by identity. Guarded by {@link #THREADS}. */
+    private static final Set<Thread> EARLIER = Collections.newSetFromMap(new IdentityHashMap<>());
+
     private StartedThreads() {}
 
     /** Counts that the calling thread is told to end. It can catch this and go on. */
@@ -82,8 +84,28 @@ final class StartedThreads {
         }
     }
 
+    /** Keeps the calling thread if it is a worker of a pool, which is about to run a task. */
+    static void noteWorker() {
+        Thread t = Thread.currentThread();
+        if (isWorker(t)) {
+            keep(t);
+        }
+    }
+
+    private static boolean isWorker(Thread t) {
+        return t instanceof GenerationCarrier && !(t instanceof JmcThread);
+    }
+
+    /** Whether the thread runs no code of an execution any more. A worker has then ended its task, and lives on. */
+    private static boolean hasEnded(Thread t) {
+        return !t.isAlive()
+                || isWorker(t) && ((GenerationCarrier) t).carriedGeneration() == GenerationCarrier.NONE;
+    }
+
     /**
-     * Waits until every thread kept has ended, before the next execution begins. A thread does not end if it
+     * Waits until every thread kept has ended, before the next execution begins; called when the execution before
+     * is over. The processes of the message-passing API are left out, {@link MpThread} waits for them itself. A
+     * thread does not end if it
      *
      * <ul>
      *   <li>was told to end {@link #MAX_EXITS} times and went on;
@@ -92,33 +114,35 @@ final class StartedThreads {
      *   <li>still runs after {@link #nextWaitMillis}. Only this one depends on time, and the text says so.
      * </ul>
      *
-     * <p>An interrupt of the calling thread does not shorten the wait.
+     * <p>An interrupt of the calling thread does not shorten the wait. A thread that has not ended is kept.
      *
      * @return why the next execution cannot begin, or {@code null} if all threads have ended
      */
     static String awaitEndBeforeNext() {
+        dropEnded();
         List<Thread> left;
         synchronized (THREADS) {
-            THREADS.removeIf(t -> !t.isAlive() || t == Thread.currentThread());
-            if (THREADS.isEmpty()) {
+            if (THREADS.isEmpty() && EARLIER.isEmpty()) {
                 return null;
             }
-            left = new ArrayList<>(THREADS);
+            left = new ArrayList<>(EARLIER);
+            left.addAll(THREADS);
         }
+        left.removeIf(t -> t == Thread.currentThread() || t instanceof MpThread);
         long begin = System.nanoTime();
         long limit = TimeUnit.MILLISECONDS.toNanos(nextWaitMillis);
         long pause = TimeUnit.MICROSECONDS.toNanos(20);
         boolean interrupted = false;
-        Map<Long, Long> stuckBefore = Map.of();
+        Map<Thread, List<Long>> stuckBefore = Map.of();
         try {
             while (true) {
-                left.removeIf(t -> !t.isAlive());
+                left.removeIf(StartedThreads::hasEnded);
                 if (left.isEmpty()) {
                     return null;
                 }
                 for (Thread t : left) {
                     if (GO_ON.contains(t)) {
-                        return "thread " + t.getName() + " goes on after it was told " + MAX_EXITS + " times to end";
+                        return text(t, "goes on after it was told " + MAX_EXITS + " times to end");
                     }
                 }
                 long waited = System.nanoTime() - begin;
@@ -127,23 +151,23 @@ final class StartedThreads {
                     continue;
                 }
                 if (waited >= LOCKS_AFTER_NANOS) {
-                    Map<Long, Long> stuck = stuckOnLocks(left);
+                    Map<Thread, List<Long>> stuck = stuckOnLocks(left);
                     for (Thread t : left) {
-                        Long waits = stuck.get(t.getId());
-                        if (waits != null && waits.equals(stuckBefore.get(t.getId()))) {
-                            return "thread " + t.getName() + " waits for a lock that is never given back";
+                        List<Long> waits = stuck.get(t);
+                        if (waits != null && waits.equals(stuckBefore.get(t))) {
+                            return text(t, "waits for a lock that is never given back");
                         }
                     }
                     stuckBefore = stuck;
                 }
                 if (waited >= limit) {
-                    return "thread "
-                            + left.get(0).getName()
-                            + " still runs after the time limit of "
-                            + nextWaitMillis
-                            + " ms (system property "
-                            + NEXT_WAIT_PROPERTY
-                            + ")";
+                    return text(
+                            left.get(0),
+                            "still runs after the time limit of "
+                                    + nextWaitMillis
+                                    + " ms (system property "
+                                    + NEXT_WAIT_PROPERTY
+                                    + ")");
                 }
                 LockSupport.parkNanos(pause);
                 interrupted |= Thread.interrupted();
@@ -156,41 +180,67 @@ final class StartedThreads {
         }
     }
 
+    private static String text(Thread t, String why) {
+        boolean earlier;
+        synchronized (THREADS) {
+            earlier = EARLIER.contains(t);
+        }
+        return "a thread that main has not joined and that does not end with its execution: thread "
+                + t.getName()
+                + (earlier ? ", of an earlier check in this JVM, " : " ")
+                + why;
+    }
+
     /**
-     * The threads that wait without a time limit for a lock that is never given back, each with the number of
-     * its waits so far: a second look that finds the same number has found the same wait.
+     * The threads that wait without a time limit for a lock that is never given back, each with the threads it
+     * waits for and the number of their waits so far: a second look that finds the same has found the same waits.
      */
-    private static Map<Long, Long> stuckOnLocks(List<Thread> threads) {
+    private static Map<Thread, List<Long>> stuckOnLocks(List<Thread> threads) {
         ThreadMXBean bean = ManagementFactory.getThreadMXBean();
-        Map<Long, Long> stuck = new HashMap<>();
+        Map<Thread, List<Long>> stuck = new IdentityHashMap<>();
         for (Thread t : threads) {
-            ThreadInfo info = bean.getThreadInfo(t.getId());
-            if (info == null) {
+            if (!hasOwnId(t)) {
                 continue;
             }
-            long waits = info.getBlockedCount() + info.getWaitedCount();
+            List<Long> chain = new ArrayList<>();
             Set<Long> seen = new HashSet<>();
-            boolean never = false;
+            ThreadInfo info = bean.getThreadInfo(t.getId());
             while (info != null
                     && (info.getThreadState() == Thread.State.BLOCKED
                             || info.getThreadState() == Thread.State.WAITING)
-                    && info.getLockOwnerId() != -1) {
+                    && info.getLockOwnerId() > 0) {
+                chain.add(info.getThreadId());
+                chain.add(info.getBlockedCount() + info.getWaitedCount());
                 if (!seen.add(info.getThreadId())) {
-                    never = true;
+                    stuck.put(t, chain);
                     break;
                 }
                 long owner = info.getLockOwnerId();
                 info = bean.getThreadInfo(owner);
-                if (info == null || owner == Thread.currentThread().getId()) {
-                    never = true;
+                if (owner == CHECKER_ID.get() || info == null && !MAY_BE_VIRTUAL) {
+                    stuck.put(t, chain);
                     break;
                 }
             }
-            if (never) {
-                stuck.put(t.getId(), waits);
-            }
         }
         return stuck;
+    }
+
+    /** From this version on the JVM has no data of an owner that is a virtual thread, also while it lives. */
+    private static final boolean MAY_BE_VIRTUAL = Runtime.version().feature() >= 19;
+
+    /** The number of the calling thread, or -1 if its class answers another one. */
+    private static final ThreadLocal<Long> CHECKER_ID =
+            ThreadLocal.withInitial(
+                    () -> hasOwnId(Thread.currentThread()) ? Thread.currentThread().getId() : -1L);
+
+    /** Whether {@code getId()} is that of the JDK: a class of the program can override it. */
+    private static boolean hasOwnId(Thread t) {
+        try {
+            return t.getClass().getMethod("getId").getDeclaringClass() == Thread.class;
+        } catch (ReflectiveOperationException | LinkageError e) {
+            return false;
+        }
     }
 
     /**
@@ -235,7 +285,7 @@ final class StartedThreads {
 
     /**
      * Whether the thread was made for one task. Any other thread, such as a worker of a pool of
-     * JMC or of the JDK, can run the body of a task too, but need not end with it.
+     * JMC ({@link #noteWorker}) or of the JDK, can run the body of a task too, but need not end with it.
      */
     private static boolean endsWithItsTask(Thread t) {
         return t instanceof JmcThread
@@ -254,15 +304,18 @@ final class StartedThreads {
     /** Forgets the threads that have ended. Does not wait. */
     static void dropEnded() {
         synchronized (THREADS) {
-            THREADS.removeIf(t -> !t.isAlive());
+            THREADS.removeIf(StartedThreads::hasEnded);
+            EARLIER.removeIf(StartedThreads::hasEnded);
+            GO_ON.removeIf(t -> !t.isAlive());
         }
     }
 
     /**
      * Waits until every thread kept has ended, for at most {@link #waitMillis} in all, and forgets
-     * them. Looks at the threads instead of joining them, because a join needs the monitor of the
-     * thread object, which a program may hold. An interrupt of the calling thread does not shorten
-     * the wait; its interrupt flag is set when the method returns.
+     * them, except that the next check waits for the rest before it begins. Looks at the threads instead
+     * of joining them, because a join needs the monitor of the thread object, which a program may hold. An
+     * interrupt of the calling thread does not shorten the wait; its interrupt flag is set when the method
+     * returns.
      *
      * @return the threads that have not ended
      */
@@ -275,7 +328,7 @@ final class StartedThreads {
         long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(waitMillis);
         boolean interrupted = false;
         while (true) {
-            left.removeIf(t -> !t.isAlive() || t == Thread.currentThread());
+            left.removeIf(t -> hasEnded(t) || t == Thread.currentThread());
             if (left.isEmpty() || System.nanoTime() - deadline >= 0) {
                 break;
             }
@@ -284,6 +337,9 @@ final class StartedThreads {
         }
         if (interrupted) {
             Thread.currentThread().interrupt();
+        }
+        synchronized (THREADS) {
+            EARLIER.addAll(left);
         }
         return left;
     }

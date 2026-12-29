@@ -1,5 +1,8 @@
 package org.mpi_sws.jmc.test.outsidemain;
 
+import java.util.concurrent.Executors;
+import java.util.concurrent.locks.ReentrantLock;
+
 /** Programs whose main ends while other threads wait. */
 final class ThreadsAfterMainPrograms {
 
@@ -77,7 +80,7 @@ final class ThreadsAfterMainPrograms {
                 never.awaitReady(2);
             }
             case "goes on" -> {
-                new Thread(() -> goesOn(never)).start();
+                new Thread(() -> goesOn(never, locks)).start();
                 never.awaitReady(1);
             }
             case "lock of main" -> {
@@ -91,8 +94,68 @@ final class ThreadsAfterMainPrograms {
                 start(never, () -> locks.lock(1), () -> locks.lock(0));
                 never.awaitReady(2);
             }
+            case "goes on in a pool" -> {
+                Executors.newFixedThreadPool(1).submit(() -> goesOn(never, locks));
+                never.awaitReady(1);
+            }
+            case "goes on in a scheduled pool" -> {
+                Executors.newScheduledThreadPool(1).submit(() -> goesOn(never, locks));
+                never.awaitReady(1);
+            }
+            case "lock of main in a pool" -> {
+                locks.lock(0);
+                Executors.newFixedThreadPool(1).submit(task(never, () -> {}, () -> locks.lock(0)));
+                never.awaitReady(1);
+            }
+            case "lock of a parked thread in a pool" -> {
+                start(never, () -> locks.lock(0), () -> locks.unlock(0));
+                never.awaitReady(1);
+                Executors.newFixedThreadPool(1)
+                        .submit(
+                                task(
+                                        never,
+                                        () -> {},
+                                        () -> {
+                                            locks.lock(0);
+                                            written = 1;
+                                            locks.unlock(0);
+                                        }));
+                never.awaitReady(2);
+            }
+            case "ends after the check" -> {
+                // Longer than the end of a check waits. Main looks again when the write of the check before is due.
+                start(
+                        never,
+                        () -> {},
+                        () -> {
+                            PlainLocks.sleep(1500);
+                            written = 1;
+                        });
+                never.awaitReady(1);
+                PlainLocks.sleep(1000);
+            }
+            case "task waits for main" -> {
+                ReentrantLock lock = new ReentrantLock();
+                lock.lock();
+                Executors.newFixedThreadPool(1)
+                        .submit(
+                                () -> {
+                                    never.go = false;
+                                    try {
+                                        lock.lock();
+                                    } finally {
+                                        PlainLocks.sleep(50);
+                                        written = 1;
+                                    }
+                                });
+                never.go = false;
+            }
+            case "own number" -> {
+                new OwnNumber(never).start();
+                never.awaitReady(1);
+            }
             case "computes" -> {
-                start(never, () -> {}, PlainLocks::compute);
+                start(never, () -> {}, locks::compute);
                 never.awaitReady(1);
             }
             case "waits" -> {
@@ -107,20 +170,46 @@ final class ThreadsAfterMainPrograms {
     }
 
     private static void start(Never never, Runnable first, Runnable last) {
-        new Thread(
-                        () -> {
-                            first.run();
-                            try {
-                                never.await();
-                            } finally {
-                                last.run();
-                            }
-                        })
-                .start();
+        new Thread(task(never, first, last)).start();
     }
 
-    private static void goesOn(Never never) {
-        while (true) {
+    private static Runnable task(Never never, Runnable first, Runnable last) {
+        return () -> {
+            first.run();
+            try {
+                never.await();
+            } finally {
+                last.run();
+            }
+        };
+    }
+
+    /** The number is none of the JVM. */
+    private static final class OwnNumber extends Thread {
+        private final Never never;
+
+        OwnNumber(Never never) {
+            this.never = never;
+        }
+
+        @Override
+        public long getId() {
+            return 0;
+        }
+
+        @Override
+        public void run() {
+            try {
+                never.await();
+            } finally {
+                PlainLocks.sleep(100);
+                written = 1;
+            }
+        }
+    }
+
+    private static void goesOn(Never never, PlainLocks locks) {
+        while (locks.goesOn()) {
             try {
                 never.await();
             } catch (Throwable e) {

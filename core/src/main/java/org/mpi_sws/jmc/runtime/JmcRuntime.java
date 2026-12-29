@@ -357,11 +357,9 @@ public class JmcRuntime {
     /**
      * Initializes the runtime for a given iteration and starts the main task.
      *
-     * <p>First waits until the threads of the execution before have ended, and refuses the check if one does
-     * not ({@link StartedThreads#awaitEndBeforeNext()}).
-     *
      * <p>When debug logging is enabled, redirects logs to a per-iteration file. Initializes the
-     * strategy for the iteration, creates the main task (marking it {@link
+     * strategy for the iteration, waits until the threads of the execution before have ended, or refuses the check
+     * if one does not ({@link StartedThreads#awaitEndBeforeNext()}), creates the main task (marking it {@link
      * TaskManager.TaskState#BLOCKED}), binds the scheduler to the task manager, emits the {@link
      * JmcRuntimeEvent.Type#START_EVENT} for the main task, and yields control to the scheduler. Then
      * re-invokes the static initializers of the instrumented classes that the JVM has initialized
@@ -371,14 +369,6 @@ public class JmcRuntime {
      * @param report the model checker report, forwarded to the strategy via the scheduler
      */
     public static void initIteration(int iteration, JmcModelCheckerReport report) {
-        String runs = StartedThreads.awaitEndBeforeNext();
-        if (runs != null) {
-            // What it still writes would be seen by the next execution.
-            JmcRefusal.recordMessage(
-                    "not supported: a thread that main has not joined and that does not end with its execution: "
-                            + runs);
-            JmcRefusal.throwIfRefused();
-        }
         running = true;
         RegionProfiler.iterationBegin();
         RegionProfiler.enter(RegionProfiler.Region.RESET_INIT);
@@ -388,6 +378,13 @@ public class JmcRuntime {
             }
             LOGGER.debug("Initializing iteration");
             scheduler.initIteration(iteration, report);
+            // After the strategy, which can end the check here: then no execution follows.
+            String runs = StartedThreads.awaitEndBeforeNext();
+            if (runs != null) {
+                // What it still writes would be seen by the next execution.
+                JmcRefusal.record(runs);
+                JmcRefusal.throwIfRefused();
+            }
             Long mainThreadId = taskManager.addNextTask();
             RegionProfiler.count(RegionProfiler.Counter.TASKS);
             taskManager.markStatus(mainThreadId, TaskManager.TaskState.BLOCKED);
@@ -1387,6 +1384,7 @@ public class JmcRuntime {
      * @param taskId the task
      */
     public static void threadStarts(Long taskId) {
+        StartedThreads.noteWorker();
         taskManager.starts(taskId);
     }
 

@@ -4,15 +4,37 @@ import java.util.concurrent.locks.LockSupport;
 import java.util.concurrent.locks.ReentrantLock;
 import org.mpi_sws.jmc.annotations.JmcIgnoreInstrumentation;
 
-/** Stands for a library that JMC does not see: its locks are those of the JDK. */
+/**
+ * Stands for a library that JMC does not see: its locks are those of the JDK. What never ends in a program ends after
+ * {@link #endAll()} and an interrupt, so that a later test finds no thread of an earlier one.
+ */
 @JmcIgnoreInstrumentation
 final class PlainLocks {
 
+    private static volatile int round = 0;
+
     private final ReentrantLock[] locks = {new ReentrantLock(), new ReentrantLock()};
     private final Object monitor = new Object();
+    private final int mine = round;
 
+    static void endAll() {
+        round++;
+    }
+
+    boolean goesOn() {
+        return mine == round;
+    }
+
+    /** Waits as {@code lock()} does: an interrupt alone does not end it. */
     void lock(int number) {
-        locks[number].lock();
+        while (goesOn()) {
+            try {
+                locks[number].lockInterruptibly();
+                return;
+            } catch (InterruptedException e) {
+                // waits on
+            }
+        }
     }
 
     void unlock(int number) {
@@ -26,19 +48,19 @@ final class PlainLocks {
         }
     }
 
-    static void compute() {
-        while (!Thread.interrupted()) {
+    void compute() {
+        while (goesOn()) {
             Thread.onSpinWait();
         }
     }
 
     void waitForNobody() {
         synchronized (monitor) {
-            while (true) {
+            while (goesOn()) {
                 try {
                     monitor.wait();
                 } catch (InterruptedException e) {
-                    return;
+                    // waits on
                 }
             }
         }

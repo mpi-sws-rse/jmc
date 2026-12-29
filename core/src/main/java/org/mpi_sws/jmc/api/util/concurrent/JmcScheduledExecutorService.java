@@ -470,6 +470,11 @@ public class JmcScheduledExecutorService  extends ScheduledThreadPoolExecutor {
             worker.interrupt();
         }
         for (JmcScheduledExecutorWorker worker : workers) {
+            if (worker.carriedGeneration() != GenerationCarrier.NONE) {
+                // Its task still runs, and may need what only the rest of the reset gives. The next execution
+                // waits for it.
+                continue;
+            }
             try {
                 worker.join();
             } catch (InterruptedException e) {
@@ -610,9 +615,9 @@ public class JmcScheduledExecutorService  extends ScheduledThreadPoolExecutor {
 
         /**
          * The generation of the task this worker runs now, or {@link GenerationCarrier#NONE} while it
-         * runs none. Written and read only by this worker.
+         * runs none. Written only by this worker.
          */
-        private long carried = NONE;
+        private volatile long carried = NONE;
 
         /**
          * @param id this worker's index

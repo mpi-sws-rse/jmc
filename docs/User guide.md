@@ -107,7 +107,8 @@ that main has not joined and that does not end with its execution". It names the
 - It waits without a time limit for a lock that is never given back, such as the lock of a library that main has kept.
 - It still runs after a time limit, 10 s. The system property `jmc.reset.threadWaitMillis` changes the limit.
 
-A task of a thread pool is not named this way: the end of the execution waits for the workers of its pools.
+The same holds for a task of a thread pool; the thread is then the worker that runs it. It also holds for a second check in
+the same JVM, which waits for the threads that an earlier check has left.
 
 A second `start()` of a thread throws `IllegalThreadStateException`, as in Java. If another thread has made the first one, the
 check refuses it, also when a join fixes the order: which of the two fails is no event.

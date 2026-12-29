@@ -278,7 +278,7 @@ public class JmcExecutorService extends ThreadPoolExecutor {
 
     /**
      * Stops the workers at the end of an iteration, whether or not the program has shut the executor
-     * down: interrupts and joins them. Only for the reset of an iteration, when no task of the program
+     * down: interrupts them, and joins those that run no task any more. Only for the reset of an iteration, when no task of the program
      * runs any more. An executor that the program has not shut down, and keeps for the next iteration,
      * starts new workers when it gets its next task.
      *
@@ -299,6 +299,11 @@ public class JmcExecutorService extends ThreadPoolExecutor {
             worker.interrupt();
         }
         for (JmcExecutorWorker worker : workers) {
+            if (worker.carriedGeneration() != GenerationCarrier.NONE) {
+                // Its task still runs, and may need what only the rest of the reset gives. The next execution
+                // waits for it.
+                continue;
+            }
             try {
                 worker.join();
             } catch (InterruptedException e) {
@@ -773,9 +778,9 @@ public class JmcExecutorService extends ThreadPoolExecutor {
 
         /**
          * The generation of the task this worker runs now, or {@link GenerationCarrier#NONE} while it
-         * runs none. Written and read only by this worker.
+         * runs none. Written only by this worker.
          */
-        private long carried = NONE;
+        private volatile long carried = NONE;
 
         /**
          * @param id this worker's index
