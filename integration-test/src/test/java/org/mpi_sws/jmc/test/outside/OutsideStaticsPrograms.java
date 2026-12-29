@@ -29,6 +29,23 @@ public class OutsideStaticsPrograms {
         static final List<String> ALL = new ArrayList<>();
     }
 
+    static class ReflectedFinal {
+        static final List<String> ALL = new ArrayList<>();
+    }
+
+    static class Reflected {
+        static List<String> all = new ArrayList<>();
+    }
+
+    /** The size of the list in the static field, which is read by reflection. */
+    private static int sizeByReflection(Class<?> owner, String name) {
+        try {
+            return ((List<?>) owner.getDeclaredField(name).get(null)).size();
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
     static class Lock {
         static final ReentrantLock LOCK = new ReentrantLock();
     }
@@ -165,6 +182,8 @@ public class OutsideStaticsPrograms {
             case "written" -> Written.limit = 3;
             case "written object" -> WrittenObject.name = "b";
             case "listeners" -> Listeners.ALL.add("a");
+            case "reflected final" -> ReflectedFinal.ALL.add("a");
+            case "reflected" -> Reflected.all.add("a");
             case "lock" -> {
                 Lock.LOCK.lock();
                 Lock.LOCK.unlock();
@@ -203,6 +222,8 @@ public class OutsideStaticsPrograms {
             case "written" -> require(Written.limit == 3);
             case "written object" -> require(WrittenObject.name.equals("b"));
             case "listeners" -> require(Listeners.ALL.size() == 1);
+            case "reflected final" -> require(sizeByReflection(ReflectedFinal.class, "ALL") == 1);
+            case "reflected" -> require(sizeByReflection(Reflected.class, "all") == 1);
             case "lock" -> Lock.LOCK.lock();
             case "atomic" -> require(Count.COUNT.get() == 1);
             case "array" -> require(Cells.CELLS[0] == 3);

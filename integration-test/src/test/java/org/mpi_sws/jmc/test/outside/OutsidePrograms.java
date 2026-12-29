@@ -148,6 +148,12 @@ public class OutsidePrograms {
         return pool.isShutdown() && pool.awaitTermination(1, TimeUnit.SECONDS);
     }
 
+    /** Waits for a pool that is not shut down: the time runs out. */
+    static boolean poolThatIsNotShutDown(boolean scheduled) throws InterruptedException {
+        ExecutorService pool = newPool(scheduled);
+        return pool.awaitTermination(1, TimeUnit.MILLISECONDS);
+    }
+
     /** What JMC refuses in a check is plain Java too. */
     static int unmodelled() {
         LockSupport.parkNanos(1);

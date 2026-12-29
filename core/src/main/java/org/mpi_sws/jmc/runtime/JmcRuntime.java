@@ -1092,9 +1092,12 @@ public class JmcRuntime {
     /**
      * Yields after an operation that reports no event. Under a strategy that needs an event in each
      * step ({@link org.mpi_sws.jmc.strategies.SchedulingStrategy#needsAnEventInEachStep}), the task
-     * goes on instead, and the operation is only counted.
+     * goes on instead, and the operation is only counted. Outside a check it does nothing.
      */
     public static void yieldWithoutEvent() {
+        if (isOutside()) {
+            return;
+        }
         if (strategy().needsAnEventInEachStep()) {
             countStep();
         } else {

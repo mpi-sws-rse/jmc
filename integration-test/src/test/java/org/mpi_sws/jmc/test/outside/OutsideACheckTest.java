@@ -1,6 +1,7 @@
 package org.mpi_sws.jmc.test.outside;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
@@ -163,6 +164,8 @@ class OutsideACheckTest {
         assertEquals("7 2 true true false true false", OutsidePrograms.oneThread());
         assertEquals(1, OutsidePrograms.unmodelled());
         assertTrue(OutsidePrograms.poolWithoutATask());
+        assertFalse(OutsidePrograms.poolThatIsNotShutDown(false));
+        assertFalse(OutsidePrograms.poolThatIsNotShutDown(true));
         assertThrows(IllegalMonitorStateException.class, OutsidePrograms::unlockWithoutLock);
         assertThrows(IllegalMonitorStateException.class, OutsidePrograms::notifyWithoutMonitor);
     }

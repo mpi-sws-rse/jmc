@@ -323,7 +323,8 @@ public final class OutsideStatics {
                                         .filter(
                                                 c ->
                                                         c != OutsideStatics.class
-                                                                && c != JmcRuntimeUtils.class)
+                                                                && c != JmcRuntimeUtils.class
+                                                                && c != JmcFieldAccess.class)
                                         .findFirst()
                                         .map(Class::getClassLoader)
                                         .orElse(null));
