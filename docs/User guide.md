@@ -310,7 +310,8 @@ Two more uses of static initialisers end a check with "not supported":
   that holds an object other than a `String` or a boxed value. A use of the failed class itself still ends with the
   `NoClassDefFoundError` of the JVM in two cases: in the execution in which another thread made the initialiser
   fail, and in a later check. Not covered: the initialiser of an enum, of an interface or of a class that is not
-  instrumented, and what the initialiser changed through such a class. With the option, the initialiser of a class
+  instrumented, what the initialiser changed through such a class, a thread that JMC ends just after its initialiser
+  has returned, and both refusals under `instrumentationLevel=sync_points_only`. With the option, the initialiser of a class
   runs again at the first use in every execution and its exception is the program's, as in Java.
 
 Not everything is noticed: a difference in values alone, as long as the program reads, writes and locks the same, and a

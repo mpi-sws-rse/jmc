@@ -101,7 +101,7 @@ public final class StaticInitOrder {
         /** The classes of which it has written a static field itself. */
         final Set<Class<?>> written = new HashSet<>();
 
-        /** The classes of which it has read or written a static field itself. */
+        /** The classes of which it has itself written a static field or read an object. */
         final Set<Class<?>> touched = new HashSet<>();
 
         /** Whether it has made a call that can reach a field which is not seen. */
@@ -141,8 +141,8 @@ public final class StaticInitOrder {
     private static final Map<Class<?>, Set<Class<?>>> WRITTEN = new ConcurrentHashMap<>();
 
     /**
-     * For a class, the classes of which its initializer read or wrote a static field when the
-     * JVM ran it. If the initializer ends with a throwable when it is run again, what it did to
+     * For a class, the classes of which its initializer wrote a static field, or read one that
+     * holds an object, when the JVM ran it. If the initializer ends with a throwable when it is run again, what it did to
      * them in the first run may be missing, so these classes are wrong with it.
      */
     private static final Map<Class<?>, Set<Class<?>>> TOUCHED = new ConcurrentHashMap<>();
@@ -297,7 +297,7 @@ public final class StaticInitOrder {
                 || inner instanceof HaltCheckerException
                 || inner instanceof JmcUnsupportedFeatureException
                 || inner instanceof JmcUnsupportedEventException
-                || JmcRuntime.isToldToStop()) {
+                || (JmcRefusal.inACheck() && JmcRuntime.isToldToStop())) {
             return "JMC ending its thread, not with an exception of the program";
         }
         return "an exception (" + thrown.getClass().getName() + ")";
