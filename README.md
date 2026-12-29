@@ -560,7 +560,7 @@ jmc {
 }
 ```
 
-It is off because JMC by default runs static initialisers again at the start of an execution, and the library has many of them. With `scalaLibrary = true`, a correct program can then be refused with every strategy: if initialisers need each other, as many in the library do, the check ends with "not supported" and "JMC cannot run initializers that need each other again". Under `trust`, a correct program can also hang, or end with "This is no result about the program". JMC does not find every such dependence, and it runs the initialisers before the program starts. So a correct program can still fail, for example if an initialiser reads what the program wrote before; check by hand whether a failure is one of your program.
+It is off because JMC by default runs static initialisers again at the start of an execution, and the library has many of them. With `scalaLibrary = true`, a correct program can then be refused with every strategy: if initialisers need each other, as many in the library do, the check ends with "not supported" and "JMC cannot run initializers that need each other again". The message can also say that an initialiser "uses reflection or a handle": for example, an initialiser that runs inside another one builds a `List`, and the library then calls a memory fence through a method handle. Under `trust`, a correct program can also hang, or end with "This is no result about the program". JMC does not find every such dependence, and it runs the initialisers before the program starts. So a correct program can still fail, for example if an initialiser reads what the program wrote before; check by hand whether a failure is one of your program.
 
 With `scalaLibrary = true`, `instrumentingPackage` does not have to name the library, `excludedPackages` can leave out all or parts of it, and JMC always leaves out a few classes so that the global pool works outside a check. The agent logs the setting when a program uses the library.
 
@@ -579,7 +579,7 @@ JMC then sees most races inside these collections. It does not see
 - races in `mutable.WeakHashMap` and `mutable.StringBuilder`, which work on Java classes;
 - races on a `Promise` or a `Future`, which are not in this package. For example, if two threads test `isCompleted` and then complete the promise, the second can throw, but a check can pass with every strategy;
 - accesses to array elements under `random` and `pct`, for example an update of an `ArraySeq`, unless `readValues=true` is given. This is an option of the agent and cannot be set in the `jmc` block. The same holds for the elements of your program's own arrays. Under `trust` these accesses are seen by default (see [Array elements](#array-elements));
-- copies through `scala.Array$` and stores through `scala.runtime.ScalaRunTime$`, which the prefix does not cover, also with `readValues=true`. A check with `trust` then says that it is incomplete.
+- copies through `scala.Array$`, and loads, stores and clones through `scala.runtime.ScalaRunTime$` (in `UnrolledBuffer`, `mutable.ArraySeq`, and the objects `AnyRefMap` and `LongMap`), which the prefix does not cover, also with `readValues=true`. A check with `trust` then says that it is incomplete.
 
 Use `random` or `pct` with it: by default, under `trust` a correct program can hang or end without a result, and executions can be lost.
 
@@ -603,6 +603,8 @@ With `scalaLibrary = true` a check also ends with "not supported" if the program
 - the deserialization of a Scala function, because the library makes it with a method handle that JMC does not know;
 - `Symbol`, whose cache has a `ReentrantReadWriteLock`. Leave it out with `excludedPackages = listOf("scala.UniquenessCache")`. A check then does not see the accesses to the cache.
 
+With `scalaLibrary = true`, JMC assumes that `format` and `formatLocal` of a string get their arguments in a sequence of the library. If you pass a sequence class of your own whose `map` returns the sequence itself and whose `toArray` returns an array that other threads have too, a check does not see a race on that array, and `trust` does not say that it is incomplete.
+
 If the library is not instrumented, as by default, a check also refuses
 
 - every `Await.result` and `Await.ready`, and `ready` and `result` called on a future without `Await`, all of them also on a completed future, and also if `excludedPackages` leaves out only `scala.concurrent.impl`;
@@ -616,7 +618,7 @@ If the library is not instrumented, as by default, a check does not see, and doe
 
 If `excludedPackages` leaves out only a part of the library, this holds for that part, and threads and waits in it can stay unseen.
 
-With the agent option `jmcManagedStatics=on`, a part of the library that is not instrumented must not use a static field of a part that is. If such a class is loaded, every check in that JVM ends with "not supported" and "which is outside the instrumented packages". This happens if `scala.collection.mutable.` is instrumented alone, since classes such as `List` use its objects, and it can happen with a part that `excludedPackages` leaves out. It does not happen if the whole library is left out, or only `scala.UniquenessCache`.
+With the agent option `jmcManagedStatics=on`, a part of the library that is not instrumented must not use a static field of a part that is. If such a class is loaded, every check in that JVM ends with "not supported" and "which is outside the instrumented packages". This happens in every program that uses a Scala collection if `scala.collection.mutable.` is instrumented alone, since `IterableOnceOps`, an interface of all collections, uses its objects. It can also happen with a part that `excludedPackages` leaves out. It does not happen if the whole library is left out, or only `scala.UniquenessCache`, and the few classes that JMC always leaves out are exempt.
 
 A shutdown hook (`scala.sys.addShutdownHook`, `scala.sys.ShutdownHookThread`) is not refused with any setting: its thread runs when the JVM ends, outside every check, as with Java's `Runtime.addShutdownHook`.
 

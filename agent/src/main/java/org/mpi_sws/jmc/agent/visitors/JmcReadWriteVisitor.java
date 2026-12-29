@@ -241,6 +241,10 @@ public class JmcReadWriteVisitor {
          * Whether the method gives {@code String.format} an array that it has just made. The compiler
          * calls {@code toArray} for it, so the instructions do not show that nobody else has the array.
          * So in {@code format} and {@code formatLocal} of Scala's strings; read in Scala 2.13.16.
+         *
+         * <p>This assumes a sequence of the library. A class of the program that extends {@code
+         * immutable.Seq} can return itself from {@code map} and an array that others have from {@code
+         * toArray}. A race on that array is then not seen, and the check has no mark for it.
          */
         private static boolean formatsOwnArray(String className, String method) {
             return className.equals("scala/collection/StringOps$")

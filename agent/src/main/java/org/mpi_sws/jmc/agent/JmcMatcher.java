@@ -35,7 +35,9 @@ public class JmcMatcher {
      * initializes the classes it uses. None has state that the threads of a check share. The classes
      * nested in the factory belong to it. {@code ExecutionContextImpl$} reads objects of {@code
      * scala.math} and {@code scala.runtime} and does not use what it finds, and that of {@code
-     * ExecutionContext$} only for default arguments, which nothing in the library asks it for.
+     * ExecutionContext$} only for default arguments. Nothing in the library asks it for these, but a
+     * class of the program could, and would find {@code null} if that object is not initialized yet.
+     * Read in Scala 2.13.16.
      */
     private static final Set<String> SCALA_AS_IT_IS =
             Set.of(
@@ -78,8 +80,10 @@ public class JmcMatcher {
     }
 
     /**
-     * Whether JMC leaves a class of the Scala library as it is with every setting. It does not matter
-     * if the static fields that such a class reads are not initialized (see {@link #SCALA_AS_IT_IS}).
+     * Whether JMC leaves a class of the Scala library as it is with every setting. As the library
+     * uses these classes, none needs a static field of an instrumented class to be initialized; a
+     * class of the program that calls {@code ExecutionContextImpl$} itself could (see {@link
+     * #SCALA_AS_IT_IS}). Read in Scala 2.13.16.
      *
      * @param typeName the name of the class, with dots
      * @return {@code true} for one of these few classes

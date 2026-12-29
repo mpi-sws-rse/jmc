@@ -300,7 +300,7 @@ public final class JmcOutsideUseScan {
     /**
      * Whether a class is never scanned: a class of the JDK, which cannot name a class of the
      * program, one of JMC itself other than its tests and example programs, or one of the few of
-     * the Scala library that JMC never instruments and that do not need the fields they read.
+     * the Scala library that JMC never instruments (see {@link JmcMatcher#isLeftAsItIs}).
      *
      * @param loader the loader that defines the class
      * @param name the name of the class, with dots
