@@ -349,7 +349,7 @@ public final class Channel {
                         .type(JmcRuntimeEvent.Type.MP_RECV_REQUEST_EVENT)
                         .taskId(JmcRuntime.currentTask())
                         .param("model", model)
-                        .param("guard", guard)
+                        .param("guard", JmcRuntime.asGuard(guard))
                         .param("blocking", blocking)
                         .param("annotation", annotation)
                         .build();

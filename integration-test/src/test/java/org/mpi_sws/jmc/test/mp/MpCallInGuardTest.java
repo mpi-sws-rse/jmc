@@ -23,8 +23,8 @@ import org.mpi_sws.jmc.mp.events.MpMessage;
 import org.mpi_sws.jmc.test.mp.MpTestMessages.Val;
 
 /**
- * A receive guard that calls JMC and catches what the call throws. A strategy evaluates a guard while no task has the
- * turn, so the call has no result; the check must not pass with the value that the guard then returns.
+ * A receive guard that calls JMC and catches what the call throws. A guard has no turn, whenever a
+ * strategy evaluates it, so the call has no result; the check must not pass with the value that the guard then returns.
  */
 public class MpCallInGuardTest {
 

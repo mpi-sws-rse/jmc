@@ -24,6 +24,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
+import java.util.function.Predicate;
 
 /**
  * The Runtime environment complete with a scheduler and configuration options used by the model
@@ -1013,6 +1014,30 @@ public class JmcRuntime {
         }
     }
 
+    /** Set while the calling thread evaluates the guard of a receive. */
+    private static final ThreadLocal<Boolean> IN_GUARD = new ThreadLocal<>();
+
+    /**
+     * The guard of a receive, as the strategies get it. A strategy evaluates a guard when it needs its value, on
+     * the turn of the receiver or of another task or on no turn: no call of JMC in it has a current task.
+     *
+     * @param guard the guard of the program
+     * @return a guard with the same values, in which {@link #currentTask()} throws
+     */
+    public static <T> Predicate<T> asGuard(Predicate<T> guard) {
+        return m -> {
+            Boolean outer = IN_GUARD.get();
+            IN_GUARD.set(Boolean.TRUE);
+            try {
+                return guard.test(m);
+            } finally {
+                if (outer == null) {
+                    IN_GUARD.remove();
+                }
+            }
+        };
+    }
+
     /**
      * Returns the current task id: that of the task whose turn it is. A thread that runs no task is
      * refused, because it would be taken for that task. A call while no task has the turn, as in the guard of
@@ -1023,7 +1048,7 @@ public class JmcRuntime {
     public static Long currentTask() {
         Generation.exitIfLeftover();
         JmcRefusal.refuseUnknownThread();
-        Long currentTask = scheduler.currentTask();
+        Long currentTask = IN_GUARD.get() == null ? scheduler.currentTask() : null;
         if (currentTask == null) {
             LOGGER.error("No current task.");
             HaltExecutionException e = HaltExecutionException.error("No current task.");
