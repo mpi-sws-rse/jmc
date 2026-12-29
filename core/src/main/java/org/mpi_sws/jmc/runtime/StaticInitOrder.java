@@ -176,25 +176,6 @@ public final class StaticInitOrder {
         }
     }
 
-    /**
-     * Whether the JVM is running the initializer of a class in the calling thread. Such a class
-     * is not registered yet; it registers when its initializer ends without a throwable.
-     *
-     * @param type the class
-     * @return {@code true} between {@link #begin} and {@link #end} of the class in this thread
-     */
-    static boolean isRunning(Class<?> type) {
-        if (running.get() == 0) {
-            return false;
-        }
-        for (Frame frame : RUNNING.get()) {
-            if (frame.type == type) {
-                return true;
-            }
-        }
-        return false;
-    }
-
     /** Called before the runtime runs the initializers again. */
     static void beforeRunningAgain() {
         if (!FOUND.isEmpty() && !WRONG.keySet().containsAll(FOUND.keySet())) {

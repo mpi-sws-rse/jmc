@@ -101,8 +101,8 @@ class BlockedDeliveryAtResetTest {
      * runs a registered action of the calling thread inside {@code updateEvent}.
      */
     static final class ActionStrategy implements SchedulingStrategy {
-        /** Generation when the test began; reset records are relative to it. */
-        final long base = Generation.current();
+        /** Generation after the set-up; reset records are relative to it. */
+        volatile long base;
         /** Every record, in order. */
         final List<String> log = Collections.synchronizedList(new ArrayList<>());
         /** Actions by thread name; each runs at most once, inside {@code updateEvent}. */
@@ -196,6 +196,7 @@ class BlockedDeliveryAtResetTest {
         schedulersBefore = schedulerThreads();
         strategy = new ActionStrategy();
         JmcRuntime.setup(new JmcRuntimeConfiguration.Builder().strategy(strategy).build());
+        strategy.base = Generation.current();
     }
 
     /**

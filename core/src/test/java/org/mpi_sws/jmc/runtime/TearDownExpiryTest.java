@@ -88,8 +88,10 @@ class TearDownExpiryTest {
         String atReturn;
         try {
             JmcRuntime.setup(new JmcRuntimeConfiguration.Builder().strategy(strategy).build());
+            strategy.base = Generation.current();
             if (before == Before.RESET_WITHOUT_DELIVERY) {
                 JmcRuntime.resetIteration(0);
+                JmcRuntime.beginExecutionForTest();
             }
             carrier = new Carrier("held-carrier",
                     new JmcRuntimeEvent(JmcRuntimeEvent.Type.READ_EVENT, 1L));

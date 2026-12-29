@@ -135,8 +135,7 @@ public class JmcModelChecker {
             return null;
         }
         String message =
-                "Task "
-                        + failed.taskId()
+                failed.who()
                         + " failed in iteration "
                         + iteration
                         + ": "
@@ -148,7 +147,7 @@ public class JmcModelChecker {
         Throwable error = failed.error();
         try {
             if (error instanceof AssertionError && deferredToStrategy(error)) {
-                LOGGER.debug("Failure of task {} left to the strategy", failed.taskId());
+                LOGGER.debug("{}: failure left to the strategy", failed.who());
                 return null;
             }
         } catch (RuntimeException | Error thrownByTheStrategy) {
@@ -174,7 +173,7 @@ public class JmcModelChecker {
         }
         JmcRuntime.TaskFailure failed = JmcRuntime.taskFailure();
         if (failed != null) {
-            LOGGER.error("Task {} failed: {}", failed.taskId(), failed.text());
+            LOGGER.error("{} failed: {}", failed.who(), failed.text());
         }
     }
 
@@ -194,7 +193,7 @@ public class JmcModelChecker {
         if (failed == null) {
             return false;
         }
-        String message = "Task " + failed.taskId() + " failed: " + failed.text();
+        String message = failed.who() + " failed: " + failed.text();
         report.setErrorMessage(message);
         LOGGER.error(message);
         return true;
@@ -251,14 +250,25 @@ public class JmcModelChecker {
         }
         emptySolvers();
         CheckLimits.begin();
-        JmcRuntime.setup(runtimeConfig);
+        // Before the set-up: from then on the runtime takes a thread that it does not know for a task.
+        JmcRefusal.begin();
+        boolean setUp = false;
+        try {
+            JmcRuntime.setup(runtimeConfig);
+            setUp = true;
+        } catch (JmcUnsupportedFeatureException e) {
+            throw new JmcCheckerException(e.getMessage(), e);
+        } finally {
+            if (!setUp) {
+                JmcRefusal.end();
+            }
+        }
         int numIterations = config.getNumIterations();
         int iteration = 0;
         // Number of iterations for which initIteration returned, i.e. that actually ran. The loop
         // counter alone cannot give this, because a strategy may end the run from initIteration.
         int completedIterations = 0;
         RegionProfiler.begin();
-        JmcRefusal.begin();
         try {
             LOGGER.info("JMC checker started");
             while (true) {
@@ -553,7 +563,18 @@ public class JmcModelChecker {
         JmcRuntimeConfiguration runtimeConfig = config.toRuntimeConfiguration();
         emptySolvers();
         CheckLimits.begin();
-        JmcRuntime.setupReplay(runtimeConfig);
+        JmcRefusal.begin();
+        boolean setUp = false;
+        try {
+            JmcRuntime.setupReplay(runtimeConfig);
+            setUp = true;
+        } catch (JmcUnsupportedFeatureException e) {
+            throw new JmcCheckerException(e.getMessage(), e);
+        } finally {
+            if (!setUp) {
+                JmcRefusal.end();
+            }
+        }
         long startTime = System.currentTimeMillis();
 
         JmcModelCheckerReport dummyReport =
@@ -561,7 +582,6 @@ public class JmcModelChecker {
         // Whether the failure of a task other than main is in the report already: the reset
         // of the iteration forgets the record.
         boolean reported = false;
-        JmcRefusal.begin();
         try {
             JmcRuntime.initIteration(0, dummyReport);
             runWithinTheBound(target);

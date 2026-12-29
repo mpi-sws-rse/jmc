@@ -64,7 +64,8 @@ import java.util.stream.Stream;
  * wrong value), {@code fail} (a semantic failure: the fail marker is written), {@code oom} (an
  * {@link OutOfMemoryError} at the item's end: a retryable fail marker is written), {@code delay} (the item
  * starts {@link #DELAY_MILLIS} late, to order wall-clock events), {@code after-item-0} (the item starts {@link
- * #DELAY_MILLIS} after the result of item 0 was published), {@code hang} (the item never starts: the
+ * #DELAY_MILLIS} after the result of item 0 was published), {@code after-others} (the item starts when the results of all
+ * other items are published; without recursive splitting only), {@code hang} (the item never starts: the
  * worker sleeps until it is killed, so that the run reaches its deadline with the item uncommitted); and
  * {@code fingerprint:-1:-1} (the
  * replay's fingerprint is altered, a startup failure); {@code assertions-policy:-1:-1} (the strategy is built
@@ -749,6 +750,16 @@ public final class SplitWorker implements MustStrategy.SplitControl {
                                 throw new IllegalStateException("worker interrupted in an injected delay", e);
                             }
                         }
+                        if (injected("after-others", address, currentAttempt)) {
+                            try {
+                                while (!othersPublished()) {
+                                    Thread.sleep(POLL_MILLIS);
+                                }
+                            } catch (InterruptedException e) {
+                                Thread.currentThread().interrupt();
+                                throw new IllegalStateException("worker interrupted in an injected wait", e);
+                            }
+                        }
                         if (injected("hang", address, currentAttempt)) {
                             try {
                                 Thread.sleep(Long.MAX_VALUE);
@@ -1023,6 +1034,17 @@ public final class SplitWorker implements MustStrategy.SplitControl {
     /** Whether the fault {@code kind:item:attempt} is injected. */
     private boolean injected(String kind, int item, int attempt) {
         return injected(kind, Integer.toString(item), attempt);
+    }
+
+    /** Whether the results of all items but the current one are published. */
+    private boolean othersPublished() {
+        int n = run.get("n").getAsInt();
+        for (int j = 0; j < n; j++) {
+            if (j != currentItem && !Files.exists(runDir.resolve("item-" + j + ".json"))) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /** Whether the fault {@code kind:address:attempt} is injected (a dot-joined address; {@code j} at depth 1). */

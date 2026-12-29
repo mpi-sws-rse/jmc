@@ -192,23 +192,12 @@ public class InterruptRefusedTest {
         assertSame(failure, thrown.getCause());
     }
 
-    /** The halted worker is not interrupted, and the check passes. */
-    private static void haltedWorker(String strategy) throws Exception {
-        int[] left = new int[1];
-        int[] interrupted = new int[1];
-        int iterations =
-                passes(
-                        strategy,
-                        p ->
-                                p.haltedWorkerInterruptsItself(
-                                        () -> {
-                                            left[0]++;
-                                            if (Thread.currentThread().isInterrupted()) {
-                                                interrupted[0]++;
-                                            }
-                                        }));
-        assertEquals(iterations, left[0], "iterations in which the worker went on");
-        assertEquals(0, interrupted[0], "iterations in which the worker was interrupted");
+    /**
+     * A worker that a failed assumption has halted interrupts itself. The other threads go on and can see what
+     * is missing after the call: it is refused.
+     */
+    private static void haltedWorker(String strategy) {
+        refused(strategy, InterruptPrograms::haltedWorkerInterruptsItself);
     }
 
     /**
@@ -245,8 +234,8 @@ public class InterruptRefusedTest {
     }
 
     /**
-     * The interrupt of the halted task of a pool is not refused, and that of the next task on the
-     * same thread is, in the first iteration.
+     * The interrupt of the task after a halted one, on the same thread of a pool, is refused in the first
+     * iteration.
      */
     private static void nextPoolTask(String strategy, boolean scheduled) {
         int[] left = new int[1];
@@ -255,8 +244,8 @@ public class InterruptRefusedTest {
                 strategy,
                 p ->
                         p.haltedPoolTaskAndAnother(
-                                scheduled, () -> left[0]++, () -> second[0]++, true));
-        assertEquals(1, left[0], "interrupts passed by the halted task");
+                                scheduled, false, () -> left[0]++, () -> second[0]++, true));
+        assertEquals(1, left[0], "ends of the halted task");
         assertEquals(1, second[0], "runs of the second task");
     }
 
@@ -270,16 +259,19 @@ public class InterruptRefusedTest {
                                         "trust",
                                         p ->
                                                 p.haltedPoolTaskAndAnother(
-                                                        true, () -> {}, () -> {}, interrupts)));
+                                                        true, false, () -> {}, () -> {}, interrupts)));
         String start = "The check is incomplete: a task has to wait for a worker of a thread pool";
         assertTrue(thrown.getMessage().startsWith(start), thrown.getMessage());
     }
 
     /**
-     * The interrupt of the halted task of a pool is not refused, the next task runs on the same
-     * thread, and the check passes.
+     * The next task after a halted one runs on the same thread of a pool, and the check passes. An interrupt by
+     * the halted task is refused.
      */
     private static void haltedPoolTask(String strategy, boolean scheduled) throws Exception {
+        refused(
+                strategy,
+                p -> p.haltedPoolTaskAndAnother(scheduled, true, () -> {}, () -> {}, false));
         int[] left = new int[1];
         int[] second = new int[1];
         Thread[] first = new Thread[1];
@@ -290,6 +282,7 @@ public class InterruptRefusedTest {
                         p ->
                                 p.haltedPoolTaskAndAnother(
                                         scheduled,
+                                        false,
                                         () -> {
                                             left[0]++;
                                             first[0] = Thread.currentThread();
@@ -690,19 +683,19 @@ public class InterruptRefusedTest {
 
     /** An assumption halts the worker; strategy random. */
     @Test
-    public void haltedWorkerRandom() throws Exception {
+    public void haltedWorkerRandom() {
         haltedWorker("random");
     }
 
     /** An assumption halts the worker; strategy pct. */
     @Test
-    public void haltedWorkerPct() throws Exception {
+    public void haltedWorkerPct() {
         haltedWorker("pct");
     }
 
     /** An assumption halts the worker; strategy trust. */
     @Test
-    public void haltedWorkerTrust() throws Exception {
+    public void haltedWorkerTrust() {
         haltedWorker("trust");
     }
 

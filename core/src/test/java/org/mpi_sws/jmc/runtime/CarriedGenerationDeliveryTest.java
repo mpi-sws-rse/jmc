@@ -87,6 +87,7 @@ class CarriedGenerationDeliveryTest {
         DeliveryWait.clearExpired();
         strategy = new RecordingStrategy();
         JmcRuntime.setup(new JmcRuntimeConfiguration.Builder().strategy(strategy).build());
+        strategy.base = Generation.current();
     }
 
     /**
@@ -169,6 +170,7 @@ class CarriedGenerationDeliveryTest {
                 start(new Checker("checker", () -> JmcRuntime.resetIteration(iteration)));
         assertTrue(joinBounded(checker), "resetIteration did not return");
         assertEquals("returned", checker.outcome.get(), "resetIteration");
+        JmcRuntime.beginExecutionForTest();
     }
 
     /**
@@ -417,6 +419,7 @@ class CarriedGenerationDeliveryTest {
             DeliveryClassLoadTest.Resetter r0 = new DeliveryClassLoadTest.Resetter();
             r0.start();
             DeliveryClassLoadTest.Child.joinOrStuck(r0);
+            JmcRuntime.beginExecutionForTest();
             DeliveryClassLoadTest.Poster g0 = new DeliveryClassLoadTest.Poster("g0");
             g0.start();
             DeliveryClassLoadTest.Child.joinOrStuck(g0);
@@ -456,6 +459,7 @@ class CarriedGenerationDeliveryTest {
             DeliveryClassLoadTest.Child.joinOrStuck(a);
             DeliveryClassLoadTest.Child.joinOrStuck(c);
             DeliveryClassLoadTest.Child.joinOrStuck(r);
+            JmcRuntime.beginExecutionForTest();
             Class.forName(DeliveryClassLoadTest.MARKERS + "End", true, l);
             CarryingPoster f = new CarryingPoster("f");
             Class.forName(DeliveryClassLoadTest.MARKERS + "Third", true, l);

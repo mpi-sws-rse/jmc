@@ -41,8 +41,8 @@ import java.util.function.Predicate;
  *
  * <p><b>A guard depends only on the message and its captured values, and never calls the
  * runtime</b> (not even {@link MpProcess#self()}; capture the id at the receive site instead).
- * Under the {@code must} strategy a guard may run on the scheduler's own thread, where there is no
- * current task: a runtime call there throws. Must reports a guard that throws there, for whatever
+ * A guard has no current task under any strategy: a runtime call in it throws, and the check fails
+ * also if the guard catches the exception. Must reports a guard that throws there, for whatever
  * reason, as a fault of the receiving process, and the run fails with a diagnostic that contains the
  * guard's exception.
  *
@@ -349,7 +349,7 @@ public final class Channel {
                         .type(JmcRuntimeEvent.Type.MP_RECV_REQUEST_EVENT)
                         .taskId(JmcRuntime.currentTask())
                         .param("model", model)
-                        .param("guard", guard)
+                        .param("guard", JmcRuntime.asGuard(guard))
                         .param("blocking", blocking)
                         .param("annotation", annotation)
                         .build();

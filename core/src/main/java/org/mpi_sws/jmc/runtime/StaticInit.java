@@ -277,6 +277,7 @@ public final class StaticInit {
     public static void ensureDeclaring(Field field) {
         if (field != null && Modifier.isStatic(field.getModifiers())) {
             ensureDeclared(field.getDeclaringClass());
+            OutsideStatics.read(field);
         }
     }
 
@@ -333,6 +334,7 @@ public final class StaticInit {
                             + "."
                             + field.getName());
         }
+        OutsideStatics.written(field);
     }
 
     /** The static initializers that the JVM runs once and that a thread is inside of. */
@@ -347,6 +349,11 @@ public final class StaticInit {
     }
 
     private static final ThreadLocal<RunOnce> RUN_ONCE = ThreadLocal.withInitial(RunOnce::new);
+
+    /** Not between two executions of a check: an event of that time would belong to the next one. */
+    private static boolean inAnExecution() {
+        return JmcRefusal.inACheck() && !JmcRuntime.isOutside();
+    }
 
     /**
      * Called at the beginning of a static initializer that the JVM runs once: that of an
@@ -365,7 +372,8 @@ public final class StaticInit {
         RunOnce state = RUN_ONCE.get();
         if (state.depth == 0) {
             state.type = type;
-            if (JmcRefusal.inACheck() && !under(TRUST)) {
+            // Under trust first: the other question ends a left-over thread, and here that would break the class.
+            if (!under(TRUST) && inAnExecution()) {
                 event(JmcRuntimeEvent.Type.START_STATIC_INIT_EVENT, type);
                 state.announced = true;
             }
@@ -387,7 +395,7 @@ public final class StaticInit {
         state.depth--;
         if (state.depth == 0 && state.announced) {
             state.announced = false;
-            if (JmcRefusal.inACheck()) {
+            if (inAnExecution()) {
                 JmcRuntime.updateEvent(
                         new JmcRuntimeEvent.Builder()
                                 .type(JmcRuntimeEvent.Type.END_STATIC_INIT_EVENT)
@@ -403,7 +411,7 @@ public final class StaticInit {
      */
     static void beforeEvent() {
         RunOnce state = RUN_ONCE.get();
-        if (state.depth > 0 && JmcRefusal.inACheck() && under(TRUST)) {
+        if (state.depth > 0 && inAnExecution() && under(TRUST)) {
             refuse(state.type, "has a static initializer that runs once and reports an event");
         }
     }
@@ -448,6 +456,14 @@ public final class StaticInit {
         } catch (NoSuchFieldException | LinkageError e) {
             return false;
         }
+    }
+
+    /**
+     * Whether every execution stores the default value in the field and runs no initializer body of the
+     * class, which could store another one.
+     */
+    static boolean setsDefaults(Class<?> declaring, String name) {
+        return setsAgain(declaring, name) && STATES.get(declaring).body == null;
     }
 
     /** The class or interface that declares a static field as seen from a class. */
@@ -497,7 +513,8 @@ public final class StaticInit {
         if (!state.managed) {
             return;
         }
-        if (!JmcRefusal.inACheck()) {
+        // Also between two executions: the next one would take the class for initialized.
+        if (JmcRuntime.isOutside()) {
             outsideACheck(type);
             return;
         }
