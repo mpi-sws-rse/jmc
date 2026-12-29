@@ -68,8 +68,9 @@ import java.util.concurrent.atomic.AtomicLong;
  *   <li>Which field a call of reflection or of a handle writes is not known: the class of that
  *       field is not remembered.
  *   <li>A class whose initializer throws does not register and is not run again: what it
- *       wrote before it threw is missing in later executions. The class and the classes whose
- *       static fields it has read or written are remembered ({@link #failed}); what it did
+ *       wrote before it threw is missing in later executions. The class and the classes of
+ *       which it has written a static field, or read one that holds an object, are
+ *       remembered ({@link #failed}); what it did
  *       through an object, a class that the agent leaves out or reflection is not seen. The
  *       initializer of an interface or an enum, and that of a class under an agent that does
  *       not instrument field accesses, is not watched.
@@ -237,12 +238,15 @@ public final class StaticInitOrder {
      * the runtime, while the classes of which it has written a static field get their initial
      * values again, and a use of the class itself fails where in Java a new run of the program
      * would initialize it. From the next time the initializers are run again, the class and
-     * every class of which this initializer has read or written a static field are taken as
-     * wrong: a check in which a static field of one of them is accessed ends as not supported.
-     * A use of the failed class itself is not seen, since it fails in the JVM first; so the
-     * rest of the check in which the initializer failed is refused as a whole, also if a thread
-     * that an earlier execution of that check has left behind ran the initializer. A later
-     * check that uses the class gets the error of the JVM.
+     * every class of which this initializer has written a static field, or read one that holds
+     * an object, are taken as wrong: a check in which a static field of one of them is accessed
+     * ends as not supported. A use of the failed class itself is not seen, since it fails in
+     * the JVM first; so from its next execution on, the check in which the initializer failed
+     * is refused as a whole, also if a thread that an earlier execution of that check has left
+     * behind ran the initializer. Two uses of the class still get the error of the JVM: one in
+     * the execution in which another thread failed the initializer, and one in a later check.
+     * A thread that JMC ends after its initializer has returned and before the class has
+     * registered is not seen here.
      *
      * @param type the class
      * @param thrown the throwable
@@ -267,8 +271,9 @@ public final class StaticInitOrder {
         }
         FOUND.putIfAbsent(type, refusal);
         anyFound = true;
-        // The check is read before the generation: a check that begins in between has a later
-        // generation than this thread, so it is not taken for the check of this thread.
+        // The check is read before the generation: a thread that carries no generation counts
+        // for the current one, and a failure is then taken for the check read here, the older
+        // one if another check begins in between.
         Object check = JmcRefusal.current();
         if (check != null && JmcRefusal.includes(check, Generation.ofCallingThread())) {
             // A use of the class itself fails in the JVM before it is seen here, so the rest of
@@ -281,12 +286,18 @@ public final class StaticInitOrder {
 
     /** Names what ended an initializer: the program's throwable, or JMC ending the thread. */
     private static String how(Throwable thrown) {
-        if (thrown instanceof ThreadExit
-                || thrown instanceof HaltExecutionException
-                || thrown instanceof HaltTaskException
-                || thrown instanceof HaltCheckerException
-                || thrown instanceof JmcUnsupportedFeatureException
-                || thrown instanceof JmcUnsupportedEventException) {
+        // The JVM wraps what leaves an initializer that another initializer has started.
+        Throwable inner = thrown;
+        while (inner instanceof ExceptionInInitializerError && inner.getCause() != null) {
+            inner = inner.getCause();
+        }
+        if (inner instanceof ThreadExit
+                || inner instanceof HaltExecutionException
+                || inner instanceof HaltTaskException
+                || inner instanceof HaltCheckerException
+                || inner instanceof JmcUnsupportedFeatureException
+                || inner instanceof JmcUnsupportedEventException
+                || JmcRuntime.isToldToStop()) {
             return "JMC ending its thread, not with an exception of the program";
         }
         return "an exception (" + thrown.getClass().getName() + ")";
@@ -294,7 +305,9 @@ public final class StaticInitOrder {
 
     /**
      * Called when an initializer that the runtime runs again has ended with a throwable: the
-     * static fields of its class are partly set, so the class is taken as wrong. Not if JMC
+     * static fields of its class are partly set, so the class is taken as wrong, and with it
+     * the classes of which its first run wrote a static field or read one that holds an
+     * object. Not if JMC
      * ended the execution there: the next execution runs the initializer again from its start.
      *
      * @param type the class
@@ -532,7 +545,8 @@ public final class StaticInitOrder {
                 }
             }
             inner.accessed.merge(field, write, Boolean::logicalOr);
-            if (declaring != null) {
+            // A value that is only read cannot be changed through what was read.
+            if (declaring != null && (write || !isValue(descriptor))) {
                 inner.touched.add(declaring);
                 TOUCHED.computeIfAbsent(inner.type, type -> ConcurrentHashMap.newKeySet())
                         .add(declaring);

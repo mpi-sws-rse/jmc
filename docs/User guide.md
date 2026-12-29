@@ -299,13 +299,17 @@ There are two remedies:
   `org.objectweb.asm` that the agent was not shown; and, if no packages are named, a class
   inside the default scope that was loaded without being shown to the agent.
 
-With or without the option, two uses of static initialisers end a check with "not supported":
+Two more uses of static initialisers end a check with "not supported":
 
-- an interface with a field that is not a constant, such as `Duration LIMIT = Duration.ofSeconds(2)`: the JVM sets
-  such a field once and JMC cannot set it again in every execution. Declare the field in a class.
-- a static initialiser that ends with an exception. The JVM never runs it again, so the rest of that check is refused,
-  and so is a later check in the same JVM that reads or writes a static field of a class that the initialiser had
-  used. A later check that uses the failed class itself ends with the `NoClassDefFoundError` of the JVM.
+- with or without the option, the use by instrumented code of a field of an interface that is not a constant, such
+  as `Duration LIMIT = Duration.ofSeconds(2)`: the JVM sets such a field once and JMC cannot set it again in every
+  execution. Declare the field in a class.
+- without the option, a static initialiser that ends with an exception. The JVM never runs it again, so the check is
+  refused from its next execution on, and so is a later check in the same JVM that uses a static field of a class of
+  which the initialiser had written a field or read an object. A use of the failed class itself still ends with the
+  `NoClassDefFoundError` of the JVM in two cases: in the execution in which another thread made the initialiser
+  fail, and in a later check. With the option, the initialiser runs again at the first use in every execution and
+  nothing is refused.
 
 Not everything is noticed: a difference in values alone, as long as the program reads, writes and locks the same, and a
 difference after the part that is run again.
