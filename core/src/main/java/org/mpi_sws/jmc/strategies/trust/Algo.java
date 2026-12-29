@@ -61,6 +61,8 @@ public class Algo {
     private final LocationStore locationStore;
     /** Optional diagnostic renderer of the exploration tree ({@code null} when disabled). */
     private final TreeLogger tLogger;
+    /** Whether the last iteration has ended, so that nothing more goes into the tree log. */
+    private boolean treeLogEnded;
     /** Running count of blocked graphs encountered (diagnostics). */
     private long numOfBlockedGraphs = 0L;
     /**
@@ -716,12 +718,17 @@ public class Algo {
     }
 
     /**
-     * Searches for the next execution as {@link #initIteration} does, and counts nothing. Called after the last
-     * iteration; no other one may follow.
+     * Searches for the next execution as {@link #initIteration} does, and counts the last one if it is blocked. The
+     * search is not in the tree log. Called after the last iteration; no other one may follow.
      *
      * @return whether there is an execution that has not been explored
      */
     boolean hasUnexplored() {
+        if (executionGraph.isBlocked()) {
+            logBlockedGraph();
+        }
+        logLastGraphSize();
+        treeLogEnded = true;
         try {
             prepareNextExecution();
             return true;
@@ -1881,7 +1888,7 @@ public class Algo {
 
     /** Tree-logger hook: records the start of a new branching line (no-op if logging is off). */
     private void logNewBranchs() {
-        if (tLogger == null) {
+        if (tLogger == null || treeLogEnded) {
             return;
         }
         tLogger.appendNewBranchs(executionGraph.size());
@@ -1893,7 +1900,7 @@ public class Algo {
      * @param item the child's exploration item.
      */
     private void logNewChild(ExplorationStack.Item item) {
-        if (tLogger == null) {
+        if (tLogger == null || treeLogEnded) {
             return;
         }
         tLogger.appendNewChild(item);
@@ -1905,7 +1912,7 @@ public class Algo {
      * @param item the child's exploration item.
      */
     private void logLastChild(ExplorationStack.Item item) {
-        if (tLogger == null) {
+        if (tLogger == null || treeLogEnded) {
             return;
         }
         tLogger.appendLastChild(item);
@@ -1913,7 +1920,7 @@ public class Algo {
 
     /** Tree-logger hook: records a "continue current graph" child (no-op if logging is off). */
     private void logConCurrChild() {
-        if (tLogger == null) {
+        if (tLogger == null || treeLogEnded) {
             return;
         }
         tLogger.appendContinueCurrent();
@@ -1921,7 +1928,7 @@ public class Algo {
 
     /** Tree-logger hook: ends the current line of children (no-op if logging is off). */
     private void logEndofChilds() {
-        if (tLogger == null) {
+        if (tLogger == null || treeLogEnded) {
             return;
         }
         tLogger.appendNextLine();
@@ -1934,7 +1941,7 @@ public class Algo {
      * @param nextItem the item whose graph becomes current.
      */
     private void logUpdateGraphId(ExplorationStack.Item nextItem) {
-        if (tLogger == null) {
+        if (tLogger == null || treeLogEnded) {
             return;
         }
         tLogger.updateLoggerGraphId(nextItem, executionGraph.size());
@@ -1945,7 +1952,7 @@ public class Algo {
      * logging is off).
      */
     private void logUpdateGraphIdWithLastGraph() {
-        if (tLogger == null) {
+        if (tLogger == null || treeLogEnded) {
             return;
         }
         tLogger.updateLoggerGraphIdWithLastGraph(executionGraph.size());
@@ -1953,7 +1960,7 @@ public class Algo {
 
     /** Tree-logger hook: records the current graph as inconsistent (no-op if logging is off). */
     private void logInconsistentGraph() {
-        if (tLogger == null) {
+        if (tLogger == null || treeLogEnded) {
             return;
         }
         tLogger.addInconsistentGraph();
@@ -1962,7 +1969,7 @@ public class Algo {
     /** Counts a blocked graph and, if logging is on, records it in the tree logger. */
     private void logBlockedGraph() {
         numOfBlockedGraphs++;
-        if (tLogger == null) {
+        if (tLogger == null || treeLogEnded) {
             return;
         }
         tLogger.addBlockedGraph();
@@ -1970,7 +1977,7 @@ public class Algo {
 
     /** Tree-logger hook: records the size of the finished leaf graph (no-op if logging is off). */
     private void logLastGraphSize() {
-        if (tLogger == null) {
+        if (tLogger == null || treeLogEnded) {
             return;
         }
         tLogger.addLeafSize(executionGraph.size());
