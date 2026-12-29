@@ -876,11 +876,19 @@ public class VectorTest {
         }
     }
 
-    /** The JDK can leave the vector partly sorted if the comparator fails; the report says so. */
+    /**
+     * A stream beside a sort that writes more than one element can see other states than in the JDK, and
+     * the JDK can leave the vector partly sorted if the comparator fails; the report says so.
+     */
     @Test
-    public void limitOfSort() throws Exception {
+    public void limitsOfSort() throws Exception {
         assertEquals(
                 List.of(),
+                check("trust", () -> new Vector<>(List.of(1, 2)).sort(null)).getLimits());
+        assertEquals(
+                List.of(
+                        "While Vector.sort runs, a stream of the same vector can see other"
+                                + " intermediate states than in Java."),
                 check("trust", () -> new Vector<>(List.of(2, 1)).sort(null)).getLimits());
         List<String> limits =
                 check(

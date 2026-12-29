@@ -158,7 +158,7 @@ sees their accesses:
 | `CopyOnWriteArrayList` | one read event for a call that reads; a critical section for a call that modifies | `subList`, `reversed` |
 | `ConcurrentSkipListMap` | the same for each entry; an iterator or a bulk call reads once for each step | submaps, descending views, `clone` |
 | `ConcurrentHashMap`, `newKeySet` | as above; `compute`, `computeIfAbsent`, `computeIfPresent` and `merge` run their function in the critical section | bulk calls with a parallelism threshold, a modification of the map by such a function |
-| `Vector`, `Stack` | a critical section of the object's monitor for a call that is synchronized in the JDK, also if it only reads; a read event for `hasNext()` of an iterator and `hasMoreElements()`, and for each element that a stream reads | `subList`, `reversed`, access of a subclass to the protected fields, `stream()` and `spliterator()` under `jmt` |
+| `Vector`, `Stack` | a critical section of the object's monitor for a call that is synchronized in the JDK, also if it only reads; a bulk call writes element by element; a read event for `hasNext()` of an iterator and `hasMoreElements()`, and for each element that a stream reads; read and write events for the positions of iterators, enumerations and spliterators | `subList`, `reversed`, access of a subclass to the protected fields, `stream()` and `spliterator()` under `jmt` |
 
 All of them refuse parallel streams (`parallelStream()`, `stream().parallel()`), `trySplit()` of a spliterator and
 serialization; the strategy `jmt` does not support the two maps. A refused call ends the check with "not supported" and
@@ -180,8 +180,9 @@ For `Vector` and `Stack`:
 
 - `getClass()` gives the class of the replacement;
 - `addAll(c)` counts its modification before it takes the monitor, as in the JDK;
-- `sort` writes the elements that change from the first to the last. If the comparator throws an exception, the elements
-  stay in their order, while the JDK can leave them partly sorted; the report then says so;
+- `sort` writes the elements that change from the first to the last. While it runs, a stream of the same vector can see
+  other intermediate states than in Java. If the comparator throws an exception, the elements stay in their order, while
+  the JDK can leave them partly sorted. The report names both limits when they apply;
 - `Collections.synchronizedList(vector)` is refused in a check, as for the other collections;
 - a library that is not instrumented and synchronizes on a vector of the program takes another lock than the calls of
   the vector, so JMC does not see that they exclude each other.

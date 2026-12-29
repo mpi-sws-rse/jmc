@@ -1,11 +1,14 @@
 package org.mpi_sws.jmc.test.jmt;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.mpi_sws.jmc.annotations.JmcCheck;
 import org.mpi_sws.jmc.annotations.JmcCheckConfiguration;
 import org.mpi_sws.jmc.annotations.JmcExpectExecutions;
 
+import java.util.Enumeration;
+import java.util.Iterator;
 import java.util.Vector;
 
 /**
@@ -13,6 +16,12 @@ import java.util.Vector;
  * volatile and its calls hold its monitor. The expected numbers of executions are counted by hand.
  */
 public class JmtVectorTest {
+
+    /** Has an enumeration and an iterator that one thread hands to another in a data race. */
+    private static final class Holder {
+        private Enumeration<Integer> elements;
+        private Iterator<Integer> iterator;
+    }
 
     /** The 2 orders of the critical sections. */
     @JmcCheck
@@ -31,5 +40,46 @@ public class JmtVectorTest {
     public void addAndHasMoreElements() {
         Vector<Integer> vector = new Vector<>();
         JmtLitmus.run(() -> vector.add(1), () -> vector.elements().hasMoreElements());
+    }
+
+    /**
+     * A thread that gets the enumeration in a data race need not see the position that the constructor
+     * has written. It then reads 0, so there is an element in any case.
+     */
+    @JmcCheck
+    @JmcCheckConfiguration(strategy = "jmt", numIterations = 10000)
+    public void enumerationHandedOverInADataRace() {
+        Vector<Integer> vector = new Vector<>();
+        vector.add(1);
+        Holder holder = new Holder();
+        boolean[] out = {true};
+        JmtLitmus.run(
+                () -> holder.elements = vector.elements(),
+                () -> {
+                    Enumeration<Integer> elements = holder.elements;
+                    if (elements != null) {
+                        out[0] = elements.hasMoreElements();
+                    }
+                });
+        assertTrue(out[0]);
+    }
+
+    /** As before, with an iterator. */
+    @JmcCheck
+    @JmcCheckConfiguration(strategy = "jmt", numIterations = 10000)
+    public void iteratorHandedOverInADataRace() {
+        Vector<Integer> vector = new Vector<>();
+        vector.add(1);
+        Holder holder = new Holder();
+        boolean[] out = {true};
+        JmtLitmus.run(
+                () -> holder.iterator = vector.iterator(),
+                () -> {
+                    Iterator<Integer> iterator = holder.iterator;
+                    if (iterator != null) {
+                        out[0] = iterator.hasNext();
+                    }
+                });
+        assertTrue(out[0]);
     }
 }

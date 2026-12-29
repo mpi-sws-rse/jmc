@@ -29,6 +29,7 @@ import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import java.util.stream.StreamSupport;
 
@@ -68,6 +69,11 @@ final class JmcVectorContent<E> {
             "Vector.sort: the comparator, or compareTo of an element, has thrown an exception. The JDK"
                     + " can leave the elements partly sorted; here they stay in their order, and what"
                     + " the program does with a partly sorted vector is not covered.";
+
+    /** What a check does not cover in which {@code sort} writes more than one element. */
+    static final String SORT_ORDER_LIMIT =
+            "While Vector.sort runs, a stream of the same vector can see other intermediate states than"
+                    + " in Java.";
 
     /** The vector, whose monitor the calls hold and whose methods a subclass can override. */
     private final Vector<E> vector;
@@ -280,7 +286,43 @@ final class JmcVectorContent<E> {
     }
 
     /**
-     * A field of an iterator, an enumeration or a spliterator. Every access is an event.
+     * A number in an iterator, an enumeration or a spliterator. Every access is an event. The field is
+     * an {@code int}, so a thread that gets the object in a data race, and does not see the write of the
+     * constructor, reads 0 as in Java.
+     */
+    private static final class IntField {
+        private static final String OWNER = JmcVectorContent.OWNER + "$IntField";
+        private static final String NAME = "value";
+        private static final String DESCRIPTOR = "I";
+
+        private int value;
+
+        IntField(int first) {
+            set(first);
+        }
+
+        int get() {
+            if (!isChecked()) {
+                return value;
+            }
+            JmcRuntimeUtils.readEventWithoutYield(this, OWNER, NAME, DESCRIPTOR);
+            Object actual = value;
+            return (Integer) JmcRuntimeUtils.yieldRead(actual);
+        }
+
+        void set(int next) {
+            if (!isChecked()) {
+                value = next;
+                return;
+            }
+            JmcRuntimeUtils.writeEventWithoutYield(this, next, OWNER, NAME, DESCRIPTOR);
+            value = next;
+            JmcRuntime.yield();
+        }
+    }
+
+    /**
+     * As {@link IntField}, for a reference.
      *
      * @param <T> the type of the value
      */
@@ -436,7 +478,7 @@ final class JmcVectorContent<E> {
     /** Not synchronized, as in the JDK. */
     Enumeration<E> elements() {
         return new Enumeration<>() {
-            private final Field<Integer> next = new Field<>(0);
+            private final IntField next = new IntField(0);
 
             @Override
             public boolean hasMoreElements() {
@@ -789,7 +831,8 @@ final class JmcVectorContent<E> {
 
     /**
      * Sorts a copy in a check, and then writes the elements that have changed, from the first to the
-     * last. The JDK does not say in which order it writes them.
+     * last. The JDK writes in another order, and an element can have other values in between, so a
+     * stream can see other states there; the report says so if more than one element is written.
      */
     @SuppressWarnings("unchecked")
     void sort(Comparator<? super E> c) {
@@ -810,10 +853,15 @@ final class JmcVectorContent<E> {
                             }
                             throw e;
                         }
-                        for (int i = 0; i < size; i++) {
-                            if (after[i] != array[i]) {
-                                store(array, i, after[i]);
-                            }
+                        int[] changed =
+                                IntStream.range(0, size)
+                                        .filter(i -> after[i] != array[i])
+                                        .toArray();
+                        if (changed.length > 1) {
+                            CheckLimits.note(SORT_ORDER_LIMIT);
+                        }
+                        for (int i : changed) {
+                            store(array, i, after[i]);
                         }
                     }
                     checkModifications(expected);
@@ -892,13 +940,13 @@ final class JmcVectorContent<E> {
      * do not hold the monitor, as in the JDK.
      */
     private final class Elements implements ListIterator<E> {
-        private final Field<Integer> cursor;
-        private final Field<Integer> last = new Field<>(-1);
-        private final Field<Integer> expected = new Field<>(readModifications());
+        private final IntField cursor;
+        private final IntField last = new IntField(-1);
+        private final IntField expected = new IntField(readModifications());
 
         /** The caller holds the monitor. */
         Elements(int index) {
-            cursor = new Field<>(index);
+            cursor = new IntField(index);
         }
 
         private boolean isUnmodified() {
@@ -1039,9 +1087,9 @@ final class JmcVectorContent<E> {
      */
     private final class Remaining implements Spliterator<E> {
         private final Field<Object[]> array = new Field<>(null);
-        private final Field<Integer> index = new Field<>(0);
-        private final Field<Integer> fence = new Field<>(-1);
-        private final Field<Integer> expected = new Field<>(0);
+        private final IntField index = new IntField(0);
+        private final IntField fence = new IntField(-1);
+        private final IntField expected = new IntField(0);
 
         private int fence() {
             int end = fence.get();
