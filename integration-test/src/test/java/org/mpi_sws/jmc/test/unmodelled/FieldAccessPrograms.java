@@ -370,4 +370,31 @@ public final class FieldAccessPrograms {
     static void inProcess(String name) {
         MpProcess.runMain(() -> MpProcess.spawn("p", () -> go(() -> call(name))).await());
     }
+
+    /** JMC looks for the method run() of a subclass of Thread by a handle. */
+    static class Named extends Thread {
+        int ran;
+
+        @Override
+        public void run() {
+            ran++;
+        }
+    }
+
+    static void startsSubclass() {
+        Named t = new Named();
+        t.start();
+        go(() -> t.join());
+        same(1, t.ran);
+    }
+
+    static void processes() {
+        MpProcess.runMain(
+                () -> {
+                    MpProcess.Handle a = MpProcess.spawn("a", () -> {});
+                    MpProcess.Handle b = MpProcess.spawn("b", () -> {});
+                    a.await();
+                    b.await();
+                });
+    }
 }

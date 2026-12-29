@@ -1,11 +1,13 @@
 package org.mpi_sws.jmc.test.unmodelled;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
+import java.lang.reflect.Method;
 import java.time.Duration;
 import java.util.Set;
 import java.util.TreeSet;
@@ -184,5 +186,37 @@ public class FieldAccessTest {
                                 () -> check("mp-state", () -> FieldAccessPrograms.processWritesStatic(true)))
                         .getMessage();
         assertEquals(direct, reflection);
+    }
+
+    /**
+     * JMC's own classes use such calls too. The agent leaves these classes as they are, and a check whose
+     * threads and processes run them is not refused.
+     */
+    @Test
+    void jmcItself() throws Exception {
+        for (String name :
+                new String[] {
+                    "api.mp.MpThread",
+                    "api.util.concurrent.JmcThread",
+                    "mp.state.ValueKey",
+                    "mp.summary.MpValueEncoder",
+                    "mp.summary.PairingCheck",
+                    "runtime.JmcFieldAccess",
+                    "runtime.JmcRuntimeUtils",
+                    "runtime.StaticInit",
+                    "strategies.jmt.FieldLocation",
+                    "strategies.must.MustStrategy",
+                    "strategies.state.StateStrategy"
+                }) {
+            for (Method m : Class.forName("org.mpi_sws.jmc." + name).getDeclaredMethods()) {
+                assertFalse(m.getName().startsWith("jmc$call$"), name + "." + m.getName());
+            }
+        }
+        for (String strategy : new String[] {"random", "pct", "trust"}) {
+            check(strategy, FieldAccessPrograms::startsSubclass);
+        }
+        for (String strategy : new String[] {"must", "mp-state"}) {
+            check(strategy, FieldAccessPrograms::processes);
+        }
     }
 }
