@@ -288,7 +288,7 @@ public final class RegionProfilerPrograms {
     private static void stopRunning() {
         Long b = JmcRuntime.addNewTask();
         Long c = JmcRuntime.addNewTask();
-        Thread tb = new Thread(() -> {
+        Thread tb = known(() -> {
             JmcRuntime.updateEvent(new JmcRuntimeEvent.Builder().type(JmcRuntimeEvent.Type.START_EVENT)
                     .taskId(b).param("startedBy", 1L).build());
             JmcRuntime.yield(b);
@@ -297,7 +297,7 @@ public final class RegionProfilerPrograms {
                     .taskId(b).build());
             JmcRuntime.join(b);
         });
-        Thread tc = new Thread(() -> {
+        Thread tc = known(() -> {
             sleep(LATE_MS);
             JmcRuntime.updateEvent(new JmcRuntimeEvent.Builder().type(JmcRuntimeEvent.Type.START_EVENT)
                     .taskId(c).param("startedBy", 1L).build());
@@ -383,9 +383,22 @@ public final class RegionProfilerPrograms {
         }
     }
 
+    /** A plain thread that the runtime knows as one of this execution, as it knows a {@code JmcThread}. */
+    private static Thread known(Runnable body) {
+        long generation = Generation.current();
+        return new Thread(() -> {
+            long before = Generation.carry(generation);
+            try {
+                body.run();
+            } finally {
+                Generation.restore(before);
+            }
+        });
+    }
+
     /** A plain thread that, after a delay, runs a task's start, first yield, finish and end. */
     private static Thread child(Long id, long delayMs) {
-        return new Thread(() -> {
+        return known(() -> {
             sleep(delayMs);
             JmcRuntime.updateEvent(new JmcRuntimeEvent.Builder().type(JmcRuntimeEvent.Type.START_EVENT)
                     .taskId(id).param("startedBy", 1L).build());
