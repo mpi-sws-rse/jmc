@@ -52,6 +52,9 @@ public class JmcThread extends Thread implements GenerationCarrier {
      * that is run otherwise ({@link #runWithoutJoin()}) reports its creator.
      */
     private Long startedBy;
+
+    /** The task whose call of {@link #start} has started this thread; unlike {@link #startedBy}, no pool sets it. */
+    private Long starter;
     /**
      * The generation this thread was created in, or {@link GenerationCarrier#NONE} for a wrapper of
      * a thread that is not a JmcThread.
@@ -571,6 +574,10 @@ public class JmcThread extends Thread implements GenerationCarrier {
      * <p>Pauses the current (starting) task, calls {@link Thread#start()} to launch the new JVM
      * thread, and waits — handing control to the runtime so the newly started task is scheduled
      * deterministically rather than racing the parent.
+     *
+     * <p>A second call throws, as in Java. One by a task other than the first starter is refused.
+     *
+     * @throws IllegalThreadStateException if the calling task has started this thread before
      */
     @Override
     public void start() {
@@ -578,11 +585,18 @@ public class JmcThread extends Thread implements GenerationCarrier {
         requireCurrentGeneration();
         refuseOwnRunMethodAtStart();
         Long taskId = JmcRuntime.currentTask();
-        if (getState() == State.NEW) {
-            // The started task inherits the starter's causal past, which need not be the creator's.
-            // Thread.start() orders this write before run() reads it.
-            startedBy = taskId;
+        if (super.getState() != State.NEW) {
+            // Before the pause, which nothing would take back: the program can catch this and go on.
+            if (!taskId.equals(starter) && !taskId.equals(jmcThreadId)) {
+                // Which start fails depends on the order, and a failed one is no event.
+                JmcRefusal.refuse("java.lang.Thread.start() of a thread that another thread has started");
+            }
+            throw new IllegalThreadStateException();
         }
+        starter = taskId;
+        // The started task inherits the starter's causal past, which need not be the creator's.
+        // Thread.start() orders this write before run() reads it.
+        startedBy = taskId;
         JmcRuntime.pause(taskId);
         super.start();
         JmcRuntime.wait(taskId);

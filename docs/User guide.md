@@ -114,6 +114,9 @@ The strategies `random`, `pct` and `fair-pct` end an execution with main. What t
 that, a failure included, is not seen: let main join its threads. Such a thread still runs its `finally` blocks when it is
 ended, possibly while the next execution has begun, which can then read a static field that the block has written.
 
+A second `start()` of a thread throws `IllegalThreadStateException`, as in Java. If another thread has made the first one, the
+check refuses it, also when a join fixes the order: which of the two fails is no event.
+
 ## Threads that JMC does not control
 
 JMC controls main, the threads that instrumented code makes with `new Thread` or with an instrumented subclass of it, and
