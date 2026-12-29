@@ -419,6 +419,12 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
     /** The time of the start of iteration 0; the time limit counts from it. */
     private long startMillis;
 
+    /** Tells when the heap is nearly full of what the search remembers; looked at between iterations. */
+    private HeapWatch heap = HeapWatch.ofJvm();
+
+    /** Whether the search was stopped because the heap was nearly full. Never reset. */
+    private boolean heapFull;
+
     /**
      * The message of the first error found, or {@code null}. Never reset. May be {@link #MAIN_FAILED} until
      * the teardown, and after it if the checker reports no text.
@@ -700,10 +706,12 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
      *
      * @param iteration the number of the iteration; 0 starts the clock of the time limit
      * @param report the checker's report
-     * @throws HaltCheckerException always {@link HaltCheckerException#ok()}, when the search is over or the
-     *     time limit has passed. {@link #status()} says how the search ended, not which budget stopped
-     *     it: it is {@code BOUNDED} after the time limit and after another budget alike, and {@code DRIFT}
-     *     if the budget of eager steps ran out while the recorded path was repeated
+     * @throws HaltCheckerException always {@link HaltCheckerException#ok()}, when the search is over, the
+     *     time limit has passed or the heap is nearly full (a search only, not a replay). {@link
+     *     #status()} says how the search ended, not which budget stopped it: it is {@code BOUNDED} after
+     *     the time limit, a full heap and another budget alike ({@link #stoppedByHeap()} tells the heap
+     *     apart), and {@code DRIFT} if the budget of eager steps ran out while the recorded path was
+     *     repeated
      */
     @Override
     public void initIteration(int iteration, JmcModelCheckerReport report) throws HaltCheckerException {
@@ -714,6 +722,14 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
         }
         // The time limit is looked at only between iterations, so it never interrupts an iteration.
         if (options.maxMillis() > 0 && System.currentTimeMillis() - startMillis > options.maxMillis()) {
+            search.stop();
+        }
+        // So is the heap. The states and graphs that the search keeps are never given back, and a JVM whose
+        // heap is full of them does not fail: it collects garbage without end. The search is ended while
+        // it still can be, as one that a budget stopped. A replay keeps one path only and is never ended
+        // so: it is the confirmation of an error, and may run in a JVM that an earlier search has filled.
+        if (replay == null && search.status() == Search.Status.RUNNING && iteration > 0 && heap.full()) {
+            heapFull = true;
             search.stop();
         }
         // The search is over: no decision is left, or a budget or the time limit ended it. No iteration is
@@ -1816,8 +1832,11 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
                     counts);
             case ERROR -> LOGGER.info("mp-state: search ended at an error after {}; decisions that lead to it: {}",
                     counts, counterexample());
-            case BOUNDED -> LOGGER.warn("mp-state: search NOT complete, a bound of the search or its time limit"
-                    + " was reached: {}", counts);
+            case BOUNDED -> LOGGER.warn(heapFull
+                    ? "mp-state: search NOT complete, the heap is nearly full (" + heap.found() + "); give the JVM"
+                            + " more memory (-Xmx) or bound the search: {}"
+                    : "mp-state: search NOT complete, a bound of the search or its time limit was reached: {}",
+                    counts);
             case DRIFT -> LOGGER.warn("mp-state: search NOT complete, the program behaved differently when an"
                     + " execution was repeated: {}", counts);
             default -> LOGGER.warn("mp-state: search NOT complete, the check ended (iterations or time ran out)"
@@ -2395,9 +2414,10 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
     /**
      * How the search stands: {@code COMPLETE} when every reachable state was visited (for a replay: when the
      * path ended in a terminal configuration), {@code BOUNDED} when a budget left some state out or the time
-     * limit stopped the search, {@code ERROR} when an execution failed (see {@link #errorMessage()} and
-     * {@link #counterexample()}), {@code DRIFT} when the program did not repeat itself (also if the
-     * difference was a failure, or a budget that ran out), {@code RUNNING} while decisions remain.
+     * limit or a nearly full heap stopped the search, {@code ERROR} when an execution failed (see {@link
+     * #errorMessage()} and {@link #counterexample()}), {@code DRIFT} when the program did not repeat itself
+     * (also if the difference was a failure, or a budget that ran out), {@code RUNNING} while decisions
+     * remain.
      *
      * @return the status
      */
@@ -2406,6 +2426,25 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
             return Search.Status.ERROR;
         }
         return search.status();
+    }
+
+    /**
+     * Replaces the watch of the heap, before the run.
+     *
+     * @param watch the watch to ask between iterations
+     */
+    void watchHeap(HeapWatch watch) {
+        heap = Objects.requireNonNull(watch, "watch");
+    }
+
+    /**
+     * Whether the search was stopped because the heap of the JVM was nearly full. The status is then {@code
+     * BOUNDED}. Never true for a replay, nor for a search that an error or a drift ended.
+     *
+     * @return whether the heap ended the search
+     */
+    public boolean stoppedByHeap() {
+        return heapFull;
     }
 
     /**
