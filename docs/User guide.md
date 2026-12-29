@@ -304,12 +304,14 @@ Two more uses of static initialisers end a check with "not supported":
 - with or without the option, the use by instrumented code of a field of an interface that is not a constant, such
   as `Duration LIMIT = Duration.ofSeconds(2)`: the JVM sets such a field once and JMC cannot set it again in every
   execution. Declare the field in a class.
-- without the option, a static initialiser that ends with an exception. The JVM never runs it again, so the check is
-  refused from its next execution on, and so is a later check in the same JVM that uses a static field of a class of
-  which the initialiser had written a field or read an object. A use of the failed class itself still ends with the
+- without the option, the static initialiser of an instrumented class that ends with an exception, or that JMC ends
+  with its thread. The JVM never runs it again, so the check is refused from its next execution on, and so is a later
+  check in the same JVM that uses a static field of a class of which the initialiser had written a field or read one
+  that holds an object other than a `String` or a boxed value. A use of the failed class itself still ends with the
   `NoClassDefFoundError` of the JVM in two cases: in the execution in which another thread made the initialiser
-  fail, and in a later check. With the option, the initialiser runs again at the first use in every execution and
-  nothing is refused.
+  fail, and in a later check. Not covered: the initialiser of an enum, of an interface or of a class that is not
+  instrumented, and what the initialiser changed through such a class. With the option, the initialiser of a class
+  runs again at the first use in every execution and its exception is the program's, as in Java.
 
 Not everything is noticed: a difference in values alone, as long as the program reads, writes and locks the same, and a
 difference after the part that is run again.
