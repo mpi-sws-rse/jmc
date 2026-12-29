@@ -186,7 +186,18 @@ Not everything is noticed: a difference in values alone, as long as the program 
 difference after the part that is run again.
 
 A correct program is refused too, with "not supported", if a part that is run again contains an operation that `trust`
-does not record: a number of `JmcRandom`, or an access through `null` whose exception the program catches.
+does not record: an access through `null` whose exception the program catches.
+
+## Random numbers
+
+A `JmcRandom` gets its numbers from the strategy under `random`, `pct`, `fair-pct`, `mp-random` and the estimators built
+on `random`. They try some values, not all. A seed given to `JmcRandom` is ignored. The strategies `trust`, `must`, `jmt`
+and `mp-state`, and those built on them, do not give any numbers: the check ends with an error that names the event
+`REACTIVE_EVENT_RANDOM_VALUE`. Under `must`, use `Nondet`: every choice is explored.
+
+**Not noticed:** random numbers of Java itself, such as `java.util.Random`, `Math.random()` and `ThreadLocalRandom`. No
+strategy chooses or records them. A check tries the values that happen to come, and it can say "completed" although
+another value fails.
 
 ## Visualizing the execution graphs
 

@@ -186,6 +186,21 @@ final class RepeatedExecutionProgram {
                     p.x = 0;
                     p.addInTwoThreads(lock);
                 }
+                case "random number of a stopped thread", "stopped thread" -> {
+                    Thread thread =
+                            new Thread(
+                                    () -> {
+                                        try {
+                                            JmcAssume.assume(false);
+                                        } finally {
+                                            if (what.startsWith("random")) {
+                                                new JmcRandom().nextInt(2);
+                                            }
+                                        }
+                                    });
+                    thread.start();
+                    p.addInTwoThreads(lock);
+                }
                 case "notification" -> {
                     synchronized (lock) {
                         lock.notifyAll();
