@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.Duration;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Predicate;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -14,6 +15,7 @@ import org.mpi_sws.jmc.api.mp.Channel;
 import org.mpi_sws.jmc.api.mp.MpProcess;
 import org.mpi_sws.jmc.api.mp.Nondet;
 import org.mpi_sws.jmc.api.util.JmcRandom;
+import org.mpi_sws.jmc.api.util.statements.JmcAssume;
 import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
 import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
 import org.mpi_sws.jmc.checker.JmcModelChecker;
@@ -34,6 +36,7 @@ public class MpCallInGuardTest {
             case "lock" -> new ReentrantLock().lock();
             case "nondet" -> Nondet.chooseIndex(2);
             case "self" -> MpProcess.self();
+            case "semaphore" -> new Semaphore(1);
             case "none" -> { }
             default -> throw new IllegalArgumentException(name);
         }
@@ -99,10 +102,42 @@ public class MpCallInGuardTest {
         assertTrue(other.getMessage().startsWith(text), other.getMessage());
     }
 
+    /** The sender is halted by an assumption; must evaluates the guard on its thread, in the step of its end. */
+    private static void messageOfAHaltedProcess(String name) {
+        MpProcess.Handle receiver =
+                MpProcess.spawn("receiver", () -> Channel.recv(CommunicationModel.ASYN, guard(name)));
+        MpProcess.Handle sender =
+                MpProcess.spawn(
+                        "sender",
+                        () -> {
+                            Channel.send(CommunicationModel.ASYN, receiver.tid(), new Val(1));
+                            JmcAssume.assume(false);
+                        });
+        receiver.await();
+        sender.await();
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "must, random, No current task", "must, self, No current task", "must, semaphore, not supported",
+        "mp-random, random, No current task", "mp-random, self, No current task",
+        "mp-random, semaphore, not supported"
+    })
+    void theThreadOfAHaltedProcessDoesNotHideIt(String strategy, String name, String text) {
+        JmcCheckerException e =
+                assertThrows(
+                        JmcCheckerException.class, () -> check(strategy, () -> messageOfAHaltedProcess(name)));
+        assertTrue(e.getMessage().contains(text), e.getMessage());
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"must", "mp-random", "mp-state"})
     void aGuardWithoutACallPasses(String strategy) throws Exception {
         check(strategy, () -> ownMessage("none"));
         check(strategy, () -> messageOfAnother("none"));
+        if (!strategy.equals("mp-state")) {
+            // mp-state refuses assumptions.
+            check(strategy, () -> messageOfAHaltedProcess("none"));
+        }
     }
 }

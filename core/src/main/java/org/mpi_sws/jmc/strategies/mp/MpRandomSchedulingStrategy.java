@@ -15,6 +15,7 @@ import org.mpi_sws.jmc.mp.semantics.Delivery;
 import org.mpi_sws.jmc.mp.semantics.Pending;
 import org.mpi_sws.jmc.runtime.HaltExecutionException;
 import org.mpi_sws.jmc.runtime.HaltTaskException;
+import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
 import org.mpi_sws.jmc.runtime.scheduling.MpDeliveryValue;
 import org.mpi_sws.jmc.runtime.scheduling.MpFaultValue;
@@ -427,10 +428,18 @@ public class MpRandomSchedulingStrategy extends RandomSchedulingStrategy
 
     /** {@link Delivery#deliverable} under the re-entrancy watch described in the class doc. */
     private List<Pending> evaluateGuard(long task, CommunicationModel model, Predicate<MpMessage> guard) {
-        Predicate<MpMessage> evaluated = guard == null || !assertionsAsErr ? guard : m -> {
+        Predicate<MpMessage> evaluated = guard == null ? null : m -> {
             try {
                 return guard.test(m);
             } catch (Throwable t) {
+                if (t.getClass() == HaltExecutionException.class
+                        && JmcRuntime.CALL_IN_GUARD.equals(t.getMessage())) {
+                    latch(t.getMessage(), MpFailureKind.RULE);
+                    throw t;
+                }
+                if (!assertionsAsErr) {
+                    throw t;
+                }
                 // The receiver's guard fault, recorded here: the thread it propagates on (the receiver's or a
                 // sender's) may catch it, and a failed check in the guard raises no event (evaluatingGuard).
                 latch("the receive guard of process " + task + " threw " + describe(t)

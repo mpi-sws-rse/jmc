@@ -387,13 +387,15 @@ public class JmcRuntime {
 
     /**
      * Whether the calling thread was told to stop ({@link #noteStop()}) in the task that it runs, and
-     * not in an earlier one.
+     * not in an earlier one. The guard of a receive is none of that task's code: the thread of any task can
+     * evaluate it.
      *
      * @return whether the current task is halted
      */
     public static boolean isTaskHalted() {
         Long stopped = TOLD_TO_STOP.get();
         return stopped != null
+                && IN_GUARD.get() == null
                 && stopped == Generation.ofCallingThread()
                 && NEXT_TASK_BEGUN.get() == null;
     }
@@ -629,7 +631,8 @@ public class JmcRuntime {
         try {
             long generation = Generation.ofCallingThread();
             Long stopped = TOLD_TO_STOP.get();
-            if (error == null || (stopped != null && stopped == generation)) {
+            if (error == null
+                    || (stopped != null && stopped == generation && IN_GUARD.get() == null)) {
                 return text;
             }
             Scheduler stopping = scheduler;
@@ -802,7 +805,7 @@ public class JmcRuntime {
      */
     public static <T> T yield() {
         JmcRefusal.refuseUnknownThread();
-        Long currentTask = scheduler.currentTask();
+        Long currentTask = IN_GUARD.get() == null ? scheduler.currentTask() : currentTask();
         try {
             LOGGER.debug("Yielding task {}", currentTask);
             scheduler.yield();
@@ -1002,6 +1005,9 @@ public class JmcRuntime {
      */
     public static void countStep() {
         JmcRefusal.refuseUnknownThread();
+        if (IN_GUARD.get() != null) {
+            currentTask();
+        }
         boolean passed;
         Generation.beginDelivery();
         try {
@@ -1013,6 +1019,11 @@ public class JmcRuntime {
             JmcRuntime.yield();
         }
     }
+
+    /** What a call of JMC in the guard of a receive throws. */
+    public static final String CALL_IN_GUARD =
+            "No current task. A receive guard performed an instrumented access or called JMC; a guard may read"
+                    + " only its argument and captured locals or final fields";
 
     /** Set while the calling thread evaluates the guard of a receive. */
     private static final ThreadLocal<Boolean> IN_GUARD = new ThreadLocal<>();
@@ -1050,8 +1061,9 @@ public class JmcRuntime {
         JmcRefusal.refuseUnknownThread();
         Long currentTask = IN_GUARD.get() == null ? scheduler.currentTask() : null;
         if (currentTask == null) {
-            LOGGER.error("No current task.");
-            HaltExecutionException e = HaltExecutionException.error("No current task.");
+            String text = IN_GUARD.get() == null ? "No current task." : CALL_IN_GUARD;
+            LOGGER.error(text);
+            HaltExecutionException e = HaltExecutionException.error(text);
             if (JmcRefusal.inACheck()) {
                 // The program can catch it, in the guard of a receive for example, and go on without the result.
                 taskFailed(null, e);
