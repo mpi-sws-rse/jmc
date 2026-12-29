@@ -415,6 +415,30 @@ class ManagedStaticsAgentTest {
     }
 
     /**
+     * An object whose constructor arguments contain a branch, a second such object, a call that
+     * throws, or a call of a static method of a managed class; also in a loop and in a {@code
+     * try}. An enum, a class with a finalizer, an ignored class and a class instrumented in full
+     * find in each of three executions what Java gives, see {@link NewObjectSources#RESULT}: the
+     * class of the object is initialized before the argument is evaluated and before the
+     * constructor reads its static field. Sources compiled with {@code -g} (facts {@code _0}) and
+     * {@code -g:none} ({@code _1}).
+     *
+     * @throws Exception if the child cannot run
+     */
+    @Test
+    void newWithABranchInTheArgumentsGivesTheJavaResult() throws Exception {
+        ChildJvm.Result r = run("new-objects", Collections.emptyList());
+        String want = String.valueOf(Collections.nCopies(3, NewObjectSources.RESULT));
+        List<String> problems = new ArrayList<>();
+        for (String user : Arrays.asList("OFENUM", "OFFINALIZER", "OFIGNORED", "OFINSTRUMENTED")) {
+            check(problems, r, user + "_0", want);
+            check(problems, r, user + "_1", want);
+        }
+        check(problems, r, "EMPTY", "true");
+        assertEquals(Collections.emptyList(), problems, r.describe());
+    }
+
+    /**
      * Pins a known, accepted divergence: a static final (version 61) written by {@code <clinit>}
      * and by another method. In a plain JVM the other method's write throws {@code
      * IllegalAccessError}; in the managed output the field is de-finalized (it is written by {@code

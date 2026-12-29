@@ -20,8 +20,11 @@ import org.junit.jupiter.api.Test;
 import org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException;
 import org.mpi_sws.jmc.runtime.JmcRefusal;
 import org.objectweb.asm.Opcodes;
+import org.objectweb.asm.tree.AbstractInsnNode;
 import org.objectweb.asm.tree.ClassNode;
 import org.objectweb.asm.tree.FieldNode;
+import org.objectweb.asm.tree.FrameNode;
+import org.objectweb.asm.tree.LabelNode;
 import org.objectweb.asm.tree.MethodNode;
 
 import java.lang.reflect.Field;
@@ -1791,6 +1794,92 @@ class ManagedStaticSplitTest {
             InvocationTargetException e = assertThrows(
                     InvocationTargetException.class, () -> c.getMethod(method).invoke(null));
             assertRefusedOutsideACheck(e.getCause(), other.binary());
+        }
+    }
+
+    /**
+     * Counts the frames that name an object made by {@code new} whose constructor has not run.
+     *
+     * @param cn the class
+     * @return the number
+     */
+    private static int framesWithANewObject(ClassNode cn) {
+        int frames = 0;
+        for (MethodNode m : cn.methods) {
+            for (AbstractInsnNode i : m.instructions) {
+                if (i instanceof FrameNode && ((FrameNode) i).stack != null
+                        && ((FrameNode) i).stack.stream().anyMatch(LabelNode.class::isInstance)) {
+                    frames++;
+                }
+            }
+        }
+        return frames;
+    }
+
+    /**
+     * Asserts that each {@code new} of a class of the program is directly followed by the call
+     * that initializes the class.
+     *
+     * @param cn the class
+     * @return the number of these instructions
+     */
+    private static int newFollowedByTheCall(ClassNode cn) {
+        int found = 0;
+        for (MethodNode m : cn.methods) {
+            List<String> code = StaticsAsm.opcodes(m);
+            for (int i = 0; i < code.size(); i++) {
+                String prefix = "NEW " + NewObjectSources.PKG.replace('.', '/');
+                if (code.get(i).startsWith(prefix)) {
+                    String type = code.get(i).substring("NEW ".length());
+                    assertEquals(Arrays.asList("LDC L" + type + ";",
+                            "INVOKESTATIC " + StaticsAsm.STATIC_INIT
+                                    + ".ensure(Ljava/lang/Class;)V"),
+                            code.subList(i + 1, i + 3), cn.name + "." + m.name);
+                    found++;
+                }
+            }
+        }
+        return found;
+    }
+
+    /**
+     * A branch in the arguments of a constructor puts a frame between {@code new} and the call of
+     * the constructor, which names the object by the position of its {@code new}. A class that
+     * keeps the frames of its class file and one whose frames are computed both have the call
+     * after that instruction, and both verify. Outside a check the call refuses the class {@code
+     * X}, which {@code run()} uses first, while the object is on the stack.
+     *
+     * <p>Seven {@code new} in the source: one in conditional and in inLoop, two in nested and in
+     * inTry, one in numbered. The initializer of the enum makes its constant with one more.
+     *
+     * @throws Exception if compilation or loading fails
+     */
+    @Test
+    void newWithAFrameBeforeItsConstructorVerifies() throws Exception {
+        List<String> users = new ArrayList<>(NewObjectSources.ONLY_CALLS);
+        users.add(NewObjectSources.IN_FULL);
+        for (String dbg : DEBUG) {
+            Map<String, byte[]> out = new HashMap<>();
+            for (Map.Entry<String, byte[]> e : NewObjectSources.classes(dbg).entrySet()) {
+                out.put(e.getKey(), on(e.getKey(), e.getValue()));
+            }
+            for (String user : users) {
+                String name = NewObjectSources.PKG + user;
+                ClassNode in = StaticsAsm.node(NewObjectSources.classes(dbg).get(name));
+                ClassNode cn = StaticsAsm.node(out.get(name));
+                assertTrue(framesWithANewObject(in) > 0, name + " has such a frame");
+                if (user.equals(NewObjectSources.IN_FULL)) {
+                    assertTrue(framesWithANewObject(cn) > 0, name + " still has one");
+                } else {
+                    assertEquals(framesWithANewObject(in), framesWithANewObject(cn), name);
+                }
+                int own = user.equals("OfEnum") ? 1 : 0;
+                assertEquals(7 + own, newFollowedByTheCall(cn), name);
+                Class<?> c = loadSet(name, out);
+                InvocationTargetException e = assertThrows(
+                        InvocationTargetException.class, () -> c.getMethod("run").invoke(null));
+                assertRefusedOutsideACheck(e.getCause(), NewObjectSources.PKG + "X");
+            }
         }
     }
 
