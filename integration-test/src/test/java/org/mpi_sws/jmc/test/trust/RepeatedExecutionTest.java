@@ -188,11 +188,25 @@ public class RepeatedExecutionTest {
     @Order(4)
     @Test
     public void joinInPlaceOfAWrite() {
+        RepeatedExecutionProgram.WrittenOnce.done = false;
         isNotRepeated(
                 "write only once",
                 SchedulingPolicy.FIFO,
                 "before: write of ",
                 "Cell.value by task 1; now: request of a join by task 1");
+    }
+
+    /** The execution that is run again takes a step without an operation where the first one writes or joins. */
+    @Order(4)
+    @ParameterizedTest
+    @ValueSource(strings = {"write", "join"})
+    public void stepWithoutAnOperation(String first) {
+        RepeatedExecutionProgram.Assumptions.count = 0;
+        ends(
+                first + ", then step without an operation",
+                SchedulingPolicy.FIFO,
+                "not supported: task 1 took a step for which trust records no operation, in an execution"
+                        + " that is run again");
     }
 
     /**
@@ -227,6 +241,7 @@ public class RepeatedExecutionTest {
     @Order(5)
     @Test
     public void afterAFailure() {
+        RepeatedExecutionProgram.WrittenOnce.done = false;
         String message =
                 assertThrows(
                                 JmcCheckerException.class,

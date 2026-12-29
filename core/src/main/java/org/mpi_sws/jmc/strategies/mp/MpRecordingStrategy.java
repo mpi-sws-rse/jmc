@@ -382,6 +382,7 @@ public class MpRecordingStrategy extends MpRandomSchedulingStrategy {
     public void resetIteration(int iteration) {
         boolean errorRecorded = report != null && report.getErrorIteration() != null
                 && report.getErrorIteration() == iteration;
+        boolean cutShort = isCutShort();
         RuntimeException fromBase = null;
         try {
             super.resetIteration(iteration);
@@ -390,7 +391,13 @@ public class MpRecordingStrategy extends MpRandomSchedulingStrategy {
         }
         String problem = inconsistency;
         try {
-            if (fromBase == null && !errorRecorded && problem == null) {
+            if (cutShort) {
+                // Not a whole execution: nothing to export, and no request is open too long.
+                if (fromBase == null && !errorRecorded && !lastAsserted().isEmpty()) {
+                    countAssertionIteration();
+                }
+                problem = null;
+            } else if (fromBase == null && !errorRecorded && problem == null) {
                 Set<Long> notAwaited = new TreeSet<>(started);
                 notAwaited.remove(1L);
                 notAwaited.removeAll(awaited);
@@ -416,10 +423,12 @@ public class MpRecordingStrategy extends MpRandomSchedulingStrategy {
                     }
                 }
             }
-            if (fromBase != null || errorRecorded || problem != null) {
+            if (cutShort || fromBase != null || errorRecorded || problem != null) {
                 skippedIterations++;
                 LOGGER.debug("Iteration {} not exported: {}", iteration,
-                        fromBase != null ? fromBase.getMessage() : errorRecorded ? "error recorded" : problem);
+                        fromBase != null
+                                ? fromBase.getMessage()
+                                : errorRecorded ? "error recorded" : cutShort ? "ended by the program" : problem);
             }
         } finally {
             clearIteration();
@@ -517,6 +526,17 @@ public class MpRecordingStrategy extends MpRandomSchedulingStrategy {
             inconsistent("process " + task + " marks an event visible but is not a declared visible role"
                     + " (MpProgram.visibleRoles)");
         }
+    }
+
+    /**
+     * An execution that ended at a deadlock of locks, notifications and joins is not one of the format: it is not
+     * exported, and the run fails with this reason unless the base class reports a fault of its own.
+     */
+    @Override
+    protected int countDeadlock() {
+        inconsistent("the execution ended at a deadlock of locks, notifications or joins, not at a receive; such an"
+                + " execution cannot be exported");
+        return super.countDeadlock();
     }
 
     /** Records the first reason this iteration cannot be exported; later ones are only logged. */

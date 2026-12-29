@@ -151,6 +151,10 @@ import java.util.function.UnaryOperator;
  * after the freeze, and a payload whose {@code Tid}s cannot be normalised, are faults. The online check
  * combines with split mode in full mode only; each segment then reports its own uncovered graphs,
  * lines and first miss ({@link Online}).
+ *
+ * <p>An object is for one check: its stack, counts and results are those of that check. A second one with the same
+ * object is refused at its start; after that, {@link #exhausted()} is false and {@link #failureKind()} can name the
+ * refusal.
  */
 public class MustStrategy extends TrackActiveTasksStrategy
         implements org.mpi_sws.jmc.strategies.mp.AssertionSummariser {
@@ -291,6 +295,10 @@ public class MustStrategy extends TrackActiveTasksStrategy
     private Graph graph = new Graph();
     /** Whether the stack ran empty, i.e. the enumeration is complete. */
     private boolean exhausted;
+    /** The checks started with this object; the second one is refused. */
+    private int checks;
+    /** Whether main has ended the check itself: the enumeration is then not complete. */
+    private boolean endedByTheProgram;
     /** The specification's index, queried at each completed graph; {@code null} for none. */
     private SetIndex spec;
     /** The first summary the specification does not cover, or {@code null}. */
@@ -698,6 +706,9 @@ public class MustStrategy extends TrackActiveTasksStrategy
         super.initIteration(iteration, report);
         this.report = report;
         clearIteration();
+        if (iteration == 0 && ++checks > 1) {
+            throw halt("this strategy object was used for a check before; make a new one for each check");
+        }
         if (stopRequested) {
             // The first uncovered summary was found in the iteration that just ended. If no work
             // was left anyway, the enumeration is complete all the same ("exhausted").
@@ -832,6 +843,15 @@ public class MustStrategy extends TrackActiveTasksStrategy
         String problem = fault;
         try {
             super.resetIteration(iteration);
+            if (problem == null && endedByTheProgram) {
+                // Main has cut this execution short: it is no outcome, and what is still open in it is no fault. An
+                // assertion that has failed in it has failed.
+                skippedIterations++;
+                if (!asserted.isEmpty()) {
+                    assertionIterations++;
+                }
+                return;
+            }
             if (problem == null && !collided && !pendingNotStarted.isEmpty()) {
                 long t = pendingNotStarted.iterator().next();
                 String role = roleOfStable.getOrDefault(t, "");
@@ -1114,9 +1134,15 @@ public class MustStrategy extends TrackActiveTasksStrategy
     }
 
     @Override
+    public String endedByTheProgram() {
+        endedByTheProgram = true;
+        return fault == null ? null : "must: " + fault;
+    }
+
+    @Override
     public void teardown(JmcModelCheckerReport report) {
         super.teardown(report);
-        if (report != null) {
+        if (report != null && checks <= 1) {
             report.setBlockedIterations(blockedIterations);
         }
     }
@@ -3429,17 +3455,43 @@ public class MustStrategy extends TrackActiveTasksStrategy
      * Whether the enumeration is complete: the exploration stack ran empty, or the run stopped (e.g. at
      * the iteration budget) after an iteration with no work left — the stack empty and no iteration
      * in progress. A budget that is reached while work remains is not exhaustion. In split mode
-     * only the first holds: the run is exhausted when the last item has been explored.
+     * only the first holds: the run is exhausted when the last item has been explored. A run that the
+     * program has ended itself is not complete, and the answer is false after a second check that was refused.
      *
      * @return whether the enumeration is complete
      */
     public boolean exhausted() {
+        if (checks > 1) {
+            return false;
+        }
+        if (endedByTheProgram) {
+            return false;
+        }
         if (split != null) {
             // A split run empties the stack at the boundary and hands its entries to items, so an
             // empty stack says nothing there; the flag is set when the last item is done.
             return exhausted;
         }
         return exhausted || (iterations > 0 && !active && stack.isEmpty());
+    }
+
+    /**
+     * {@inheritDoc}
+     *
+     * <p>The stack can hold alternatives that are no executions, such as a write placed before an earlier one of the
+     * same task. Those on top are dropped here, as {@link #initIteration} does, so {@link #exhausted()} is true
+     * afterwards if no other is left.
+     */
+    @Override
+    public boolean hasUnexplored() {
+        if (split == null && !endedByTheProgram) {
+            // Only looked at: apply changes no entry.
+            while (!stack.isEmpty()
+                    && MpConsistency.check(apply(stack.peekFirst()).toExecutionGraph()).isPresent()) {
+                stack.pollFirst();
+            }
+        }
+        return !exhausted();
     }
 
     /**

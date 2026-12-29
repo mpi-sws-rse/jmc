@@ -272,6 +272,11 @@ public class TrustEstimator implements MetaTreeEstimator {
         return expectedValue;
     }
 
+    /** Sets the estimate to 0, for a walk that ends in a graph of no execution. */
+    public void reachedNoExecution() {
+        expectedValue = 0;
+    }
+
     /** Resets the estimate, re-execution flag, and tree-log state for a fresh trial. */
     public void reset() {
         expectedValue = 1;

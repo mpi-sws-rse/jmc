@@ -9,6 +9,7 @@ import java.io.InputStream;
 import java.lang.instrument.Instrumentation;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
+import java.util.List;
 import java.util.jar.JarFile;
 
 /**
@@ -32,6 +33,12 @@ public class InstrumentationAgent {
 
     /** Logger used to trace agent startup and report initialization failures. */
     private static final Logger LOGGER = LogManager.getLogger(InstrumentationAgent.class);
+
+    /** Without a scope the agent would instrument its own classes and those of every library. */
+    static final String MISSING_PACKAGES =
+            "The JMC agent needs the packages of the program that it instruments. Name them in the agent option"
+                    + " instrumentingPackages, for example instrumentingPackages=com.example;com.other, or in the"
+                    + " property instrumentingPackage of the Gradle plugin.";
 
     /**
      * Loads the JMC runtime jar and makes its classes visible to the instrumented application.
@@ -75,9 +82,16 @@ public class InstrumentationAgent {
      *     -javaagent} flag (may be {@code null}); parsed by {@link AgentArgs}
      * @param inst the {@link Instrumentation} instance provided by the JVM, used to load the runtime
      *     jar and to register the class transformer
+     * @throws IllegalArgumentException if no package to instrument is given, or an empty name; the JVM then prints the message and
+     *     ends
      */
     public static void premain(String agentArgs, Instrumentation inst) {
         AgentArgs args = new AgentArgs(agentArgs);
+        List<String> packages = args.getInstrumentingPackages();
+        // An empty name is the start of every name.
+        if (packages.isEmpty() || packages.stream().anyMatch(String::isBlank)) {
+            throw new IllegalArgumentException(MISSING_PACKAGES);
+        }
         LOGGER.debug("Starting JMC agent");
         LOGGER.info("Arguments: {}", agentArgs);
         loadDependencyJars(inst, args.getJmcRuntimeJarPath());

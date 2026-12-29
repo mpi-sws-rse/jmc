@@ -81,19 +81,24 @@ public class TrustEstimationStrategy extends TrustStrategy implements Estimation
     /**
      * Prepares an iteration: sets up TruSt guiding for the chosen revisit; when the walk reaches a
      * leaf (TruSt signals completion with an empty stack), records the trial's estimate and resets
-     * the estimator.
+     * the estimator. A trial whose chosen revisit gives an inconsistent graph counts as 0.
      *
      * @param iteration the iteration index.
      * @param report the model-checker report.
      */
     @Override
     public void initIteration(int iteration, JmcModelCheckerReport report) {
+        boolean revisits = !algoInstance.isStackEmpty();
         try {
             super.initIteration(iteration, report);
         } catch (HaltCheckerException e) {
             if (e.isOkay() && algoInstance.isStackEmpty()) {
                 LOGGER.debug("HaltCheckerException in initIteration: {}, clearing algoInstance", e.getMessage());
                 algoInstance.clear();
+                if (revisits) {
+                    // The graph of the chosen revisit is inconsistent: the walk has reached no execution.
+                    tEst.reachedNoExecution();
+                }
                 recordEstimation();
                 tEst.reset();
             } else {
@@ -134,6 +139,10 @@ public class TrustEstimationStrategy extends TrustStrategy implements Estimation
      */
     @Override
     public void updateEvent(JmcRuntimeEvent event) throws HaltTaskException, HaltExecutionException {
+        if (tEst.isReExecutionNeeded()) {
+            // A task runs on after it gets a lock. Another revisit would take the place of the chosen one.
+            return;
+        }
         super.updateEvent(event);
         if (!tEst.isReExecutionNeeded()) {
             tEst.updateTree(algoInstance);
@@ -201,5 +210,20 @@ public class TrustEstimationStrategy extends TrustStrategy implements Estimation
                 path1.toString(), branchingCollector.toString());
         LOGGER.info("The branching information per each iteration can be found in the file: " +
                 "{}", path1.toString());
+    }
+
+    /** The bound on iterations is the number of trials: an estimate explores a part only. */
+    @Override
+    public boolean hasUnexplored() {
+        return false;
+    }
+
+    /**
+     * Returns the estimates of the trials so far.
+     *
+     * @return the collector.
+     */
+    public EstimationCollector getEstimationCollector() {
+        return estimationCollector;
     }
 }

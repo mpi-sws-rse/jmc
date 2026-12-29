@@ -618,6 +618,11 @@ class SharedMemoryWitnessTest {
      */
     static final Map<String, Runnable> PROGRAMS = programs();
 
+    /** One execution. */
+    static Runnable twoWritesOfOneProcess() {
+        return program(X, new St("x", 1, new St("x", 0, DONE)));
+    }
+
     private static Map<String, Runnable> programs() {
         Map<String, Runnable> m = new java.util.LinkedHashMap<>();
         Code w = new St("x", 1, DONE);
