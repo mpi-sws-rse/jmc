@@ -117,7 +117,8 @@ final class StartedThreads {
      *   <li>waits without a time limit for a lock that is never given back: its owner is the calling thread, a
      *       thread that has ended, or one that waits for such a lock itself, in a circle for example;
      *   <li>still runs after {@link #nextWaitMillis}, or after the limit of {@link MpThread} for a process if that
-     *       is longer. Only this one depends on time, and the text says so. A later check does not wait for it again.
+     *       is longer. Only this one depends on time, and the text says so. A later check does not wait for it again;
+     *       for a process {@link MpThread} waits then.
      * </ul>
      *
      * <p>An interrupt of the calling thread does not shorten the wait. A thread that has not ended is kept.
