@@ -112,8 +112,13 @@ public class JmcConcurrentSkipListMap<K, V> extends ConcurrentSkipListMap<K, V> 
     private final transient Cell cell = new Cell();
 
     /**
-     * The first content, if the JDK's map has no list then; else null. The JDK makes the list with the
-     * first entry and keeps it when the map becomes empty again. A modification stores a new object.
+     * The first content, if it is empty; else null. The JDK's map has no list then, whatever its
+     * constructor. It gets one with the first entry and keeps it when the map becomes empty again. A
+     * modification stores a new object here.
+     *
+     * <p>The JDK's first {@code put} makes the list before it links the entry. So another thread can
+     * make a stream after the first step and find the map empty, and the stream then finds the entry.
+     * Here both happen at once, and a stream of a map that is still empty finds nothing.
      */
     private final transient TreeMap<K, V> withoutList;
 
@@ -134,7 +139,7 @@ public class JmcConcurrentSkipListMap<K, V> extends ConcurrentSkipListMap<K, V> 
      * @param comparator orders the keys, or null for their natural order
      */
     public JmcConcurrentSkipListMap(Comparator<? super K> comparator) {
-        this(new TreeMap<>(comparator), false);
+        this(new TreeMap<>(comparator), true);
     }
 
     /**
@@ -143,7 +148,7 @@ public class JmcConcurrentSkipListMap<K, V> extends ConcurrentSkipListMap<K, V> 
      * @param m the map
      */
     public JmcConcurrentSkipListMap(Map<? extends K, ? extends V> m) {
-        this(copy(new TreeMap<>(), m), false);
+        this(copy(new TreeMap<>(), m), true);
     }
 
     /**
@@ -155,20 +160,14 @@ public class JmcConcurrentSkipListMap<K, V> extends ConcurrentSkipListMap<K, V> 
         this(copy(new TreeMap<>(m.comparator()), m), true);
     }
 
-    /**
-     * Creates a map.
-     *
-     * @param content the entries
-     * @param hasList whether the JDK's map has a list also if there are no entries
-     */
-    private JmcConcurrentSkipListMap(TreeMap<K, V> content, boolean hasList) {
+    private JmcConcurrentSkipListMap(TreeMap<K, V> content, boolean owned) {
         super(content.comparator());
         refuseUnderJmt();
         if (content.comparator() != null) {
             CheckLimits.note(ORDER_LIMIT);
         }
         content.keySet().forEach(JmcConcurrentSkipListMap::noteOrder);
-        withoutList = hasList || !content.isEmpty() ? null : content;
+        withoutList = content.isEmpty() ? content : null;
         lock = new JmcReentrantLock();
         store(content);
     }

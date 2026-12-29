@@ -25,6 +25,7 @@ import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.Objects;
 import java.util.Random;
+import java.util.SortedMap;
 import java.util.Spliterator;
 import java.util.TreeMap;
 import java.util.concurrent.ConcurrentSkipListMap;
@@ -250,19 +251,26 @@ public class ConcurrentSkipListMapTest {
     }
 
     /**
-     * The stream reads the map when it is made, for the first entry and after each entry. If the smaller
-     * key is added before the second read, the stream finds it: 2 places. Else it has 2 places before
-     * and after the last read: 4.
+     * The stream finds a smaller key that is added after it was made and before it runs. The addition
+     * has 5 places around 4 reads of the map: when the stream is made, by containsKey, for the first
+     * entry and after the entry 1.
      */
     @JmcCheck
     @JmcCheckConfiguration(numIterations = 1000)
     @JmcTrustStrategy
-    @JmcExpectExecutions(4)
+    @JmcExpectExecutions(5)
     public void streamAndWriterOfASmallerKey() throws InterruptedException {
         ConcurrentSkipListMap<Integer, String> map = one();
         List<Integer> seen = new ArrayList<>();
-        run(() -> map.keySet().stream().forEach(seen::add), () -> map.put(0, "b"));
-        Check.that(seen.equals(List.of(1)) || seen.equals(List.of(0, 1)));
+        boolean[] added = new boolean[1];
+        run(
+                () -> {
+                    Stream<Integer> stream = map.keySet().stream();
+                    added[0] = map.containsKey(0);
+                    stream.forEach(seen::add);
+                },
+                () -> map.put(0, "b"));
+        Check.that(seen.equals(List.of(0, 1)) || !added[0] && seen.equals(List.of(1)));
     }
 
     /** An iterator is no snapshot: it can miss a first change and see a second one. */
@@ -445,6 +453,19 @@ public class ConcurrentSkipListMapTest {
         }
     }
 
+    /** The JDK's map, made with the constructor for a sorted map. */
+    @SuppressWarnings("unchecked")
+    private static ConcurrentSkipListMap<Integer, Integer> jdkMap(SortedMap<Integer, Integer> m) {
+        try {
+            return (ConcurrentSkipListMap<Integer, Integer>)
+                    Class.forName("java.util.concurrent.ConcurrentSkipListMap")
+                            .getConstructor(SortedMap.class)
+                            .newInstance(m);
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError(e);
+        }
+    }
+
     /** Runs the same calls on a map and returns every result, with the content after the call. */
     private static List<Object> results(ConcurrentSkipListMap<Integer, Integer> map) {
         List<Object> results = new ArrayList<>();
@@ -550,15 +571,35 @@ public class ConcurrentSkipListMapTest {
                     Stream<Integer> s = m.keySet().stream();
                     m.put(1, 10);
                     return s.toList();
+                },
+                m -> {
+                    m.put(5, 50);
+                    m.clear();
+                    Stream<Integer> s = m.keySet().stream();
+                    m.put(1, 10);
+                    return s.toList();
+                },
+                m -> {
+                    m.clear();
+                    m.remove(1);
+                    m.putAll(Map.of());
+                    Stream<Integer> s = m.keySet().stream();
+                    m.putAll(Map.of(1, 10));
+                    return s.toList();
                 });
     }
 
     /** A spliterator that has not moved stands before the first entry, not on it. */
     @Test
     public void spliteratorsStartBeforeTheFirstEntry() throws Exception {
+        List<SortedMap<Integer, Integer>> contents =
+                List.of(new TreeMap<>(), new TreeMap<>(Map.of(4, 40)));
         List<Object> expected = new ArrayList<>();
         for (var use : laterUses()) {
             expected.add(use.apply(jdkMap()));
+            for (SortedMap<Integer, Integer> content : contents) {
+                expected.add(use.apply(jdkMap(content)));
+            }
         }
         same(expected.get(0), List.of(1, 5));
         check(
@@ -567,14 +608,11 @@ public class ConcurrentSkipListMapTest {
                     List<Object> found = new ArrayList<>();
                     for (var use : laterUses()) {
                         found.add(use.apply(new ConcurrentSkipListMap<>()));
+                        for (SortedMap<Integer, Integer> content : contents) {
+                            found.add(use.apply(new ConcurrentSkipListMap<>(content)));
+                        }
                     }
                     same(found, expected);
-                    // With this constructor the JDK's map has its list from the start.
-                    ConcurrentSkipListMap<Integer, Integer> sorted =
-                            new ConcurrentSkipListMap<>(new TreeMap<Integer, Integer>());
-                    Stream<Integer> s = sorted.keySet().stream();
-                    sorted.put(1, 10);
-                    same(s.toList(), List.of(1));
                 });
     }
 

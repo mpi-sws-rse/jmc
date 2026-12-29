@@ -1,6 +1,7 @@
 package org.mpi_sws.jmc.api.util.concurrent;
 
 import org.mpi_sws.jmc.runtime.CheckLimits;
+import org.mpi_sws.jmc.runtime.Generation;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 
 /**
@@ -29,14 +30,18 @@ final class JmcIteratorMaker {
     /** The id of a caller outside a check. */
     private static final long NO_TASK = 0;
 
-    /** For an iterator that was made outside a check, the first task that uses it. */
+    /** For an iterator that was not made in this execution, the first task that uses it there. */
     private long task = JmcRuntime.currentTask();
+
+    /** The generation of the runtime, which moves on after each execution, to which the task belongs. */
+    private long generation = Generation.current();
 
     /** Called before each use of the iterator. This is no event. */
     void noteUse() {
         long user = JmcRuntime.currentTask();
-        if (task == NO_TASK) {
+        if (task == NO_TASK || generation != Generation.current()) {
             task = user;
+            generation = Generation.current();
         } else if (user != task && user != NO_TASK) {
             CheckLimits.note(LIMIT);
         }

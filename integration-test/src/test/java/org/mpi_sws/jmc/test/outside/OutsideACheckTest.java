@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.ExecutorService;
 import java.util.function.Consumer;
 import org.junit.jupiter.api.MethodOrderer;
@@ -157,6 +158,20 @@ class OutsideACheckTest {
             Set<Integer> seen = new HashSet<>();
             check(strategy, () -> seen.add(OutsidePrograms.unfinishedTask(pool)));
             assertTrue(seen.size() > 1, strategy + " " + seen);
+        }
+    }
+
+    /** A check can use a map that was made outside it. For the strategy jmt see the tests there. */
+    @ParameterizedTest
+    @Order(6)
+    @ValueSource(booleans = {false, true})
+    void aMapFromOutside(boolean sorted) throws Exception {
+        unlessStaticsAreManaged();
+        for (int i = 0; i < 2; i++) {
+            ConcurrentMap<Integer, Integer> map = OutsidePrograms.newMap(sorted);
+            assertEquals(2, OutsidePrograms.read(map));
+            check("trust", () -> assertEquals(2, OutsidePrograms.read(map)));
+            assertEquals(2, OutsidePrograms.read(map));
         }
     }
 
