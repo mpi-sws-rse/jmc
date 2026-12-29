@@ -32,7 +32,7 @@ public class JmcAssume {
         JmcRuntime.updateEventAndYield(event);
 
         if (!condition) {
-            JmcRuntime.noteStop();
+            JmcRuntime.noteFailedAssumption();
             throw HaltTaskException.blocked(JmcRuntime.currentTask());
         }
     }

@@ -41,30 +41,48 @@ public class HaltedProcessRefusalTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"must", "mp-random", "mp-state"})
+    @ValueSource(strings = {"must", "mp-random"})
     void aSemaphore(String strategy) {
         JmcCheckerException e = failure(strategy, () -> new Semaphore(1));
         assertTrue(e.getMessage().contains("not supported"), e.getMessage());
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"must", "mp-random", "mp-state"})
+    @ValueSource(strings = {"must", "mp-random"})
     void park(String strategy) {
         JmcCheckerException e = failure(strategy, () -> LockSupport.parkNanos(1));
         assertTrue(e.getMessage().contains("not supported"), e.getMessage());
     }
 
-    private static JmcCheckerException failure(String strategy, Runnable call) {
-        return assertThrows(
-                JmcCheckerException.class,
+    /** A daemon that waits for ever: Java never comes to its {@code finally} block, so nothing is refused there. */
+    @ParameterizedTest
+    @ValueSource(strings = {"must", "mp-random", "mp-state"})
+    void aProcessThatWaitsForEverIsNotRefused(String strategy) throws Exception {
+        check(
+                strategy,
                 () ->
-                        new JmcModelChecker(
-                                        new JmcCheckerConfiguration.Builder()
-                                                .strategyType(strategy)
-                                                .numIterations(50)
-                                                .seed(1L)
-                                                .reportPath("build/test-results/halted-refusal")
-                                                .build())
-                                .check(new JmcFunctionalTestTarget("halted", () -> haltedProcessCalls(call))));
+                        MpProcess.spawnDaemon(
+                                () -> {
+                                    try {
+                                        Channel.recv(CommunicationModel.P2P);
+                                    } finally {
+                                        new Semaphore(1);
+                                    }
+                                }));
+    }
+
+    private static JmcCheckerException failure(String strategy, Runnable call) {
+        return assertThrows(JmcCheckerException.class, () -> check(strategy, () -> haltedProcessCalls(call)));
+    }
+
+    private static void check(String strategy, Runnable program) throws JmcCheckerException {
+        new JmcModelChecker(
+                        new JmcCheckerConfiguration.Builder()
+                                .strategyType(strategy)
+                                .numIterations(50)
+                                .seed(1L)
+                                .reportPath("build/test-results/halted-refusal")
+                                .build())
+                .check(new JmcFunctionalTestTarget("halted", program::run));
     }
 }

@@ -43,9 +43,9 @@ public class JmcRandom extends java.util.Random {
                                 .param("bits", bits)
                                 .build());
         if (val == null) {
-            if (JmcRuntime.hasExecutionEnded()) {
-                // No other task sees the value, and an exception would replace what stops this one. A task
-                // that was halted alone is refused: the others can see what it does with the value.
+            if (JmcRuntime.isPastItsEnd()) {
+                // No part of the execution, and an exception would replace what stops the task. After a failed
+                // assumption of its own the task is refused: the others can see what it does with the value.
                 return super.next(bits);
             }
             throw JmcRefusal.recorded(

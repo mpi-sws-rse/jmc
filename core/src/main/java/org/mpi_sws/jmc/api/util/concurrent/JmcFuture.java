@@ -283,7 +283,7 @@ public class JmcFuture<T> implements RunnableFuture<T> {
             thread.joinTask(millis, null);
         }
         while (removed && !future.isDone()) {
-            if (JmcRuntime.isToldToStop()) {
+            if (JmcRuntime.isPastItsEnd()) {
                 // Neither the count nor the yield would end the loop.
                 JmcRuntime.rethrowIfCutShort();
             }

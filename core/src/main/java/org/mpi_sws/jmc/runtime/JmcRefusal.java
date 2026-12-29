@@ -107,9 +107,9 @@ public final class JmcRefusal {
     }
 
     /**
-     * Refuses a call. Nothing is recorded in the clean-up of an execution that has ended. It is recorded for a
-     * task that was halted alone: the others go on, and can see that the task does not do what it does in Java
-     * after the call.
+     * Refuses a call. Nothing is recorded for a task that is past its end ({@link JmcRuntime#isPastItsEnd()}).
+     * It is recorded after a failed assumption of the task itself: the other tasks go on, and can see that the
+     * task does not do what it does in Java after the call.
      *
      * @param name the name of what is not supported
      * @throws JmcUnsupportedFeatureException if a check is running
@@ -123,7 +123,7 @@ public final class JmcRefusal {
         }
         Generation.exitIfLeftover();
         String message = "not supported: " + name;
-        if (!JmcRuntime.hasExecutionEnded()) {
+        if (!JmcRuntime.isPastItsEnd()) {
             current.refused.compareAndSet(null, new Refusal(message, null, null));
         }
         throw new JmcUnsupportedFeatureException(message);
@@ -162,7 +162,7 @@ public final class JmcRefusal {
     /**
      * Records that a strategy refuses an event of the program that it cannot handle. The strategy
      * throws the exception; the record ends the check also if the program catches it. Nothing is
-     * recorded in the clean-up of an execution that has ended. A task that was halted alone counts, as in
+     * recorded for a task that is past its end. A task that a failed assumption has halted counts, as in
      * {@link #refuse}, and so does the next task of its worker: in Java a free worker of the pool could run
      * it. Limit: if the pool has no other worker, that task never runs in Java, and its refusal is reported
      * too.
@@ -172,7 +172,7 @@ public final class JmcRefusal {
      */
     public static JmcUnsupportedEventException recorded(JmcUnsupportedEventException refusal) {
         Run current = run;
-        if (current != null && !JmcRuntime.hasExecutionEnded()) {
+        if (current != null && !JmcRuntime.isPastItsEnd()) {
             Generation.exitIfLeftover();
             current.refused.compareAndSet(null, new Refusal(refusal.getMessage(), refusal.type(), refusal.by()));
         }
