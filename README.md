@@ -551,7 +551,7 @@ jmc {
 }
 ```
 
-It is off because JMC by default runs static initialisers again, in another order than Java does, and the library has many of them. With `scalaLibrary = true`, a correct program with a `List` in an `object` can then fail under `random` and `pct`, and `trust` can hang. So check by hand whether a failure is one of your program.
+It is off because JMC by default runs static initialisers again at the start of an execution, and the library has many of them. With `scalaLibrary = true`, a correct program can then be refused with every strategy: if initialisers need each other, as many in the library do, the check ends with "not supported" and "JMC cannot run initializers that need each other again". Under `trust`, a correct program can also hang, or end with "This is no result about the program". JMC does not find every such dependence, and it runs the initialisers before the program starts. So a correct program can still fail, for example if an initialiser reads what the program wrote before; check by hand whether a failure is one of your program.
 
 With `scalaLibrary = true`, `instrumentingPackage` does not have to name the library, `excludedPackages` can leave out all or parts of it, and JMC always leaves out a few classes so that the global pool works outside a check. The agent logs the setting when a program uses the library.
 
@@ -571,7 +571,7 @@ JMC then sees most races inside these collections. It does not see
 - races on a `Promise` or a `Future`, which are not in this package. For example, if two threads test `isCompleted` and then complete the promise, the second can throw, but a check can pass with every strategy;
 - accesses to array elements, for example an update of an `ArraySeq`, unless `readValues=true` is given. This is an option of the agent and cannot be set in the `jmc` block. JMC then sees most accesses to array elements, but not copies through `scala.Array$` and stores through `scala.runtime.ScalaRunTime$`, which the prefix does not cover. Accesses to the elements of your program's own arrays are not seen without the option either.
 
-Use `random` or `pct` with it: by default, under `trust` a correct program with, for example, a `TreeMap` can hang, and executions can be lost.
+Use `random` or `pct` with it: by default, under `trust` a correct program can hang or end without a result, and executions can be lost.
 
 If your own package is in `scala`, for example `scala.concurrent.mytest`, and the library is off, `instrumentingPackage` has to name that package. A prefix that is longer than `scala.` is then instrumented, also if it covers classes of the library. The prefixes `scala` and `scala.` alone do not turn the library on: if `scalaLibrary` is not set, the agent stops at the start with an error. The same holds for `scala.*`: prefixes have no wildcards, so it covers no class. If you set `scalaLibrary = false`, all three are accepted, but no class in the package `scala` is instrumented because of them; `scala` still covers other packages, such as `scalax` and `scalatest`.
 
