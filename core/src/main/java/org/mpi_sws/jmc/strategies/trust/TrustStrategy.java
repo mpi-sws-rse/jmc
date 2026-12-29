@@ -889,6 +889,12 @@ public class TrustStrategy extends TrackActiveTasksStrategy
         return algoInstance.getExecutionGraph();
     }
 
+    /** The items that are left can all lead to inconsistent graphs, so the next execution is searched for. */
+    @Override
+    public boolean hasUnexplored() {
+        return algoInstance.hasUnexplored();
+    }
+
     /**
      * Tears down the strategy at the end of a run and, if the tree logger is enabled, writes the
      * exploration-tree report.

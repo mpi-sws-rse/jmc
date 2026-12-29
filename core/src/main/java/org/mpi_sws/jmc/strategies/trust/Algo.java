@@ -690,7 +690,12 @@ public class Algo {
         if (executionGraph.isBlocked()) {
             logBlockedGraph();
         }
+        LOGGER.debug("Initializing the {}th iteration", iteration);
+        prepareNextExecution();
+    }
 
+    /** Sets up the next execution of the exploration stack. Ends the check if there is none. */
+    private void prepareNextExecution() {
         // Check if the exploration stack is empty. If so, we are done with the exploration.
         if (explorationStack.isEmpty()) {
             LOGGER.debug("Exploration stack is empty. We are done with the exploration.");
@@ -707,8 +712,25 @@ public class Algo {
         unrecorded = null;
         replayDifference = null;
 
-        LOGGER.debug("Initializing the {}th iteration", iteration);
         findNextExplorationChoice();
+    }
+
+    /**
+     * Searches for the next execution as {@link #initIteration} does, and counts nothing. Called after the last
+     * iteration; no other one may follow.
+     *
+     * @return whether there is an execution that has not been explored
+     */
+    boolean hasUnexplored() {
+        try {
+            prepareNextExecution();
+            return true;
+        } catch (HaltCheckerException e) {
+            if (!e.isOkay()) {
+                throw e;
+            }
+            return false;
+        }
     }
 
     /**
