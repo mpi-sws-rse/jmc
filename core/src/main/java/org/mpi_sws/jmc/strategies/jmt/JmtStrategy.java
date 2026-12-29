@@ -921,7 +921,7 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
         return wellBehavedOnly ? wellBehavedExecutions : explorer == null ? 0 : explorer.reported();
     }
 
-    /** The scheduler tells of the writes of the tasks that it stops before main, which are no events. */
+    /** The scheduler calls this for the tasks that it stops before main. */
     @Override
     public synchronized void writtenAfterTheEnd(JmcRuntimeEvent event) {
         FieldLocation location = location(event);
