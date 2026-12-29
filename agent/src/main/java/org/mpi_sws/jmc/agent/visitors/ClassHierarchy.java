@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 import java.util.function.Predicate;
 
@@ -62,6 +63,14 @@ final class ClassHierarchy {
     private final Map<String, Header> headers = new HashMap<>();
 
     private final Map<String, Set<String>> methods = new HashMap<>();
+
+    /**
+     * The methods in the class files that the system class loader finds, for all transformations: the many classes
+     * of a library share their supertypes. The file of a class does not change while the JVM runs, whatever is
+     * loaded; one that is missing can still come, so it is not recorded. A loader of the program's own is not
+     * trusted to give the same file again, and has no entries here.
+     */
+    private static final Map<String, Set<String>> METHODS_OF_THE_SYSTEM = new ConcurrentHashMap<>();
 
     /** The class files read so far; empty for a class of which none can be read. */
     private final Map<String, Optional<ClassReader>> readers = new HashMap<>();
@@ -242,8 +251,24 @@ final class ClassHierarchy {
 
     /** The names and descriptors of the methods that others can call or override. */
     private Set<String> readMethods(String type) {
+        if (type.equals(transformed.getClassName())) {
+            return readMethods(transformed);
+        }
+        // For the bootstrap loader the system class loader is asked for the file too.
+        boolean shared = loader == null || loader == ClassLoader.getSystemClassLoader();
+        Set<String> found = shared ? METHODS_OF_THE_SYSTEM.get(type) : null;
+        if (found == null) {
+            ClassReader reader = reader(type);
+            found = readMethods(reader);
+            if (shared && reader != null) {
+                METHODS_OF_THE_SYSTEM.put(type, found);
+            }
+        }
+        return found;
+    }
+
+    private static Set<String> readMethods(ClassReader reader) {
         Set<String> found = new HashSet<>();
-        ClassReader reader = type.equals(transformed.getClassName()) ? transformed : reader(type);
         if (reader != null) {
             reader.accept(
                     new ClassVisitor(Opcodes.ASM9) {
