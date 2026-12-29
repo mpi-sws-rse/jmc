@@ -32,7 +32,7 @@ public class MpCallInGuardTest {
         switch (name) {
             case "random" -> new Random().nextInt(2);
             case "lock" -> new ReentrantLock().lock();
-            case "nondet" -> Nondet.nondet(2);
+            case "nondet" -> Nondet.chooseIndex(2);
             case "self" -> MpProcess.self();
             case "none" -> { }
             default -> throw new IllegalArgumentException(name);
