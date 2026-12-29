@@ -825,6 +825,9 @@ public class JmcRuntimeUtils {
             LOGGER.debug("Static classes registered are : {}", clazz.getName());
             staticInitializedClasses.add(clazz.getName());
             staticInitializedClassesList.add(clazz);
+            if (clazz.isInterface()) {
+                StaticInitOrder.interfaceWithInitializer(clazz);
+            }
 
         }
     }
@@ -943,6 +946,7 @@ public class JmcRuntimeUtils {
      * @param iteration the current iteration number
      */
     public static void invokeStaticInitializedClasses(int iteration) {
+        StaticInitOrder.beforeExecution();
         // reloadStaticInitializedClasses();
         invokeInstrumentedStaticMethod();
     }

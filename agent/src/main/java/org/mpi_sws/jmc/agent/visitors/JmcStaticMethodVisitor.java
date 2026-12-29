@@ -356,7 +356,7 @@ public class JmcStaticMethodVisitor extends ClassVisitor {
         mv.visitInsn(Opcodes.RETURN);
         if (registersAtEnd) {
             mv.visitLabel(thrown);
-            visitOrderCall(mv, "end");
+            visitOrderCall(mv, "failed");
             mv.visitInsn(Opcodes.ATHROW);
         }
         mv.visitMaxs(-1, -1);

@@ -38,9 +38,11 @@ import org.objectweb.asm.Opcodes;
  * class and changes none.
  *
  * <p>A reference counts if the field is static and is declared by a class inside the packages
- * whose initializer the agent moves. It does not count if the declaring class is an interface, an
- * enum, a class with a finalizer or a class marked to be ignored (the JVM initializes these), or
- * if the field is final with a constant value. A class file inside the packages that cannot be
+ * whose initializer the agent moves, or by an interface inside them: the field of an interface
+ * is never set again, and instrumented code that uses it is refused. It does not count if the
+ * declaring class is an enum, a class with a finalizer or a class or interface marked to be
+ * ignored (the JVM initializes these), or if the field is final with a constant value. A class
+ * file inside the packages that cannot be
  * read counts. One outside them does not, since such a class is often absent on purpose; the
  * lookup then uses the class file that the agent was shown for that class by the loader of the
  * reading class or one of its parents, or is kept and finished when it is shown.
@@ -77,6 +79,9 @@ public final class JmcOutsideUseScan {
     private static final class Info {
         boolean readable;
         boolean jvmInitialized;
+        /** An interface that is not marked to be ignored: its fields are never set again. */
+        boolean isInterface;
+        boolean ignored;
         String superName;
         String[] interfaces = new String[0];
         /** Name and descriptor of each static field; the value says whether it counts. */
@@ -623,7 +628,8 @@ public final class JmcOutsideUseScan {
         }
         Boolean counts = info.statics.get(field);
         if (counts != null) {
-            return inside && counts && !info.jvmInitialized ? type : "";
+            boolean keptInterface = info.isInterface && !info.ignored;
+            return inside && counts && (!info.jvmInitialized || keptInterface) ? type : "";
         }
         if (info.instanceFields.contains(field)) {
             return "";
@@ -712,11 +718,13 @@ public final class JmcOutsideUseScan {
                 info.interfaces = interfaces == null ? new String[0] : interfaces;
                 info.jvmInitialized |=
                         (access & (Opcodes.ACC_INTERFACE | Opcodes.ACC_ENUM)) != 0;
+                info.isInterface = (access & Opcodes.ACC_INTERFACE) != 0;
             }
 
             @Override
             public AnnotationVisitor visitAnnotation(String descriptor, boolean visible) {
                 info.jvmInitialized |= IGNORE.equals(descriptor);
+                info.ignored |= IGNORE.equals(descriptor);
                 return null;
             }
 
