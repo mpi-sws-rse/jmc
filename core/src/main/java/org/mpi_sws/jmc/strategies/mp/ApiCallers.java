@@ -30,4 +30,12 @@ public final class ApiCallers {
             s.noteCaller();
         }
     }
+
+    /** A call of JMC found that no task has control. If that is inside a guard, equals or hashCode, the run is told. */
+    public static void noteEvaluation() {
+        TrustedFailures s = run;
+        if (s != null) {
+            s.refuseCallInEvaluation();
+        }
+    }
 }
