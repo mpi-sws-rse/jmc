@@ -109,6 +109,8 @@ public class EndedByTheProgramTest {
                                 strategy,
                                 seed,
                                 () -> {
+                                    // The first draws of small seeds are the same: this one is not looked at.
+                                    Nondet.chooseIndex(2);
                                     MpProcess.Handle p =
                                             MpProcess.spawn(
                                                     "p",

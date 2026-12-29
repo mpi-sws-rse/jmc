@@ -393,7 +393,7 @@ public class MpRecordingStrategy extends MpRandomSchedulingStrategy {
         try {
             if (cutShort) {
                 // Not a whole execution: nothing to export, and no request is open too long.
-                if (!lastAsserted().isEmpty()) {
+                if (fromBase == null && !errorRecorded && !lastAsserted().isEmpty()) {
                     countAssertionIteration();
                 }
                 problem = null;

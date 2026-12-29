@@ -217,9 +217,14 @@ class CaughtRefusalLauncherTest {
         for (String end : List.of("client,alone", "client,return", "client,ok", "client,timeout", "main,alone",
                 "main,return", "main,ok", "main,timeout")) {
             String why = end.startsWith("client") ? MBOX : "main performs a send";
-            assertEquals("exit 2" + NOTHING + "; FAILED", failed(launch("count", end), MBOX), end);
-            assertEquals("exit 2" + NOTHING + "; FAILED; header aborted, summaries 0", failed(export(end), why), end);
-            assertEquals("exit 2" + NOTHING + NO_LOOKUP + "; verdict: partial; FAILED", failed(online(end), why), end);
+            // Main, which gets what the client has thrown, ends the check itself with these two.
+            String nothing =
+                    end.endsWith("ok") || end.endsWith("timeout")
+                            ? NOTHING.replace("stack exhausted", "stack not exhausted")
+                            : NOTHING;
+            assertEquals("exit 2" + nothing + "; FAILED", failed(launch("count", end), MBOX), end);
+            assertEquals("exit 2" + nothing + "; FAILED; header aborted, summaries 0", failed(export(end), why), end);
+            assertEquals("exit 2" + nothing + NO_LOOKUP + "; verdict: partial; FAILED", failed(online(end), why), end);
         }
     }
 
