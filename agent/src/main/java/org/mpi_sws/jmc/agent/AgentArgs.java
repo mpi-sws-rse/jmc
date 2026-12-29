@@ -49,7 +49,7 @@ public class AgentArgs {
     private boolean debug = false;
     /** Directory in which instrumented {@code .class} files are saved when {@link #debug} is on. */
     private String debugSavePath = "build/generated/instrumented";
-    /** Package prefixes defining the instrumentation scope; empty means "instrument everything". */
+    /** Package prefixes defining the instrumentation scope; the agent does not start without one. */
     private List<String> instrumentingPackages = new ArrayList<>();
     /** Package prefixes to exclude from instrumentation; a class matching any prefix is skipped. */
     private List<String> excludedPackages = new ArrayList<>();
