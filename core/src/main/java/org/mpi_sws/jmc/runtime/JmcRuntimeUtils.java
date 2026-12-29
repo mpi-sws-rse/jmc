@@ -891,12 +891,12 @@ public class JmcRuntimeUtils {
      * Called by {@link #invokeStaticInitializedClasses(int)}.
      */
     private static void invokeInstrumentedStaticMethod() {
+        StaticInitOrder.beforeRunningAgain();
         if (staticInitializedClasses.isEmpty()) {
             LOGGER.debug("No static initialized classes to invoke.");
             return;
         }
         List<Class<?>> snapshot = new ArrayList<>(staticInitializedClassesList);
-        StaticInitOrder.beforeRunningAgain();
 
         // Determine which method to call based on iteration
         String methodName = "$staticInitExplicit";
@@ -946,7 +946,6 @@ public class JmcRuntimeUtils {
      * @param iteration the current iteration number
      */
     public static void invokeStaticInitializedClasses(int iteration) {
-        StaticInitOrder.beforeExecution();
         // reloadStaticInitializedClasses();
         invokeInstrumentedStaticMethod();
     }

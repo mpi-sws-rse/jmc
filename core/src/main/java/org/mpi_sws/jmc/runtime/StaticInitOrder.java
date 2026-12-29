@@ -58,14 +58,18 @@ import java.util.concurrent.atomic.AtomicInteger;
  *   <li>An interface is not seen as an initializer of its own, and neither is a class that the
  *       agent leaves out. The initializer of the latter is never run again, and the run for
  *       an interface assigns nothing. A check in which instrumented code accesses a static
- *       field of an instrumented interface with an initializer ends as not supported; an
- *       access by a class that the agent leaves out is not seen.
+ *       field of an instrumented interface with an initializer ends as not supported, and a
+ *       class whose initializer reads one is remembered; an access by a class that the agent
+ *       leaves out, by reflection, or through a class that the loader of the interface does
+ *       not find is not seen.
  *   <li>Which field a call of reflection or of a handle writes is not known: the class of that
  *       field is not remembered.
  *   <li>A class whose initializer throws does not register and is not run again: what it
- *       wrote before it threw is missing in later executions. Every later execution in the
- *       JVM is refused ({@link #failed}); the initializer of an interface, and that of a class
- *       under an agent that does not instrument field accesses, is not watched.
+ *       wrote before it threw is missing in later executions. The class and the classes whose
+ *       static fields it has read or written are remembered ({@link #failed}); what it did
+ *       through an object, a class that the agent leaves out or reflection is not seen. The
+ *       initializer of an interface or an enum, and that of a class under an agent that does
+ *       not instrument field accesses, is not watched.
  *   <li>Two static fields that refer to one object are two fields here: an outer and an inner
  *       initializer that change the object through different fields are not seen to depend.
  *   <li>An object that is changed, but reached through a static field that is only read, does
@@ -92,6 +96,9 @@ public final class StaticInitOrder {
 
         /** The classes of which it has written a static field itself. */
         final Set<Class<?>> written = new HashSet<>();
+
+        /** The classes of which it has read or written a static field itself. */
+        final Set<Class<?>> touched = new HashSet<>();
 
         /** Whether it has made a call that can reach a field which is not seen. */
         boolean unseen;
@@ -161,12 +168,6 @@ public final class StaticInitOrder {
     /** Whether {@link #INTERFACES} has an element. */
     private static volatile boolean anyInterface;
 
-    /**
-     * The text of the refusal once an initializer that the JVM ran has ended with a throwable,
-     * or null. Such an initializer is not run again, so later executions miss what it did.
-     */
-    private static volatile String failed;
-
     private StaticInitOrder() {}
 
     /**
@@ -199,23 +200,33 @@ public final class StaticInitOrder {
     }
 
     /**
-     * Called when the initializer of a class that the JVM runs has ended with a throwable. The
-     * JVM never runs it again and neither does the runtime, while the classes of which it has
-     * written a static field get their initial values again: from the next execution on, the
-     * program is in a state that it never has in Java. Every later execution in this JVM is
-     * refused, also in another check.
+     * Called when the initializer of a class that the JVM runs has ended with a throwable, the
+     * program's or one by which JMC ends a thread. The JVM never runs it again and neither does
+     * the runtime, while the classes of which it has written a static field get their initial
+     * values again, and a use of the class itself fails where in Java a new run of the program
+     * would initialize it. From the next time the initializers are run again, the class and
+     * every class of which this initializer has read or written a static field are taken as
+     * wrong: a check in which a static field of one of them is accessed ends as not supported.
      *
      * @param type the class
      */
     public static void failed(Class<?> type) {
-        end(type);
-        if (failed == null) {
-            failed =
-                    "the static initializer of class "
-                            + type.getName()
-                            + " has ended with an exception; JMC cannot repeat what it did"
-                            + " before, so no further execution in this JVM is checked";
+        String refusal =
+                "the static initializer of class "
+                        + type.getName()
+                        + " has ended with an exception; JMC cannot run it again, so the"
+                        + " static fields that it has used can hold values that no execution"
+                        + " in Java has";
+        for (Frame frame : RUNNING.get()) {
+            if (frame.type == type) {
+                for (Class<?> other : frame.touched) {
+                    FOUND.putIfAbsent(other, refusal);
+                }
+            }
         }
+        FOUND.putIfAbsent(type, refusal);
+        anyFound = true;
+        end(type);
     }
 
     /**
@@ -227,14 +238,6 @@ public final class StaticInitOrder {
         if (INTERFACES.add(type)) {
             INTERFACE_FIELDS.clear();
             anyInterface = true;
-        }
-    }
-
-    /** Called before an execution begins: refuses it if an initializer has failed before. */
-    static void beforeExecution() {
-        String refusal = failed;
-        if (refusal != null) {
-            JmcRefusal.record(refusal);
         }
     }
 
@@ -305,14 +308,31 @@ public final class StaticInitOrder {
      */
     public static void used(String owner, String name, String descriptor, boolean write) {
         if (anyInterface) {
-            String refusal =
-                    INTERFACE_FIELDS.computeIfAbsent(
-                            owner + '#' + name, key -> ofInterface(owner, name));
+            // Looked up outside the map: the lookup can load a class through a loader of the
+            // program, which can access a static field itself.
+            String key = owner + '#' + name;
+            String refusal = INTERFACE_FIELDS.get(key);
+            if (refusal == null) {
+                refusal = ofInterface(owner, name);
+                INTERFACE_FIELDS.put(key, refusal);
+            }
             if (!refusal.isEmpty()) {
-                if (AGAIN.get() == null) {
+                Class<?> again = AGAIN.get();
+                ArrayDeque<Frame> stack = RUNNING.get();
+                if (again != null) {
+                    // An initializer that is run again has read the field: its class holds
+                    // what the field holds.
+                    anyFound = true;
+                    markWrong(again, refusal);
+                } else if (!stack.isEmpty()) {
+                    // So does the class of an initializer that the JVM runs, from the next
+                    // time it is run again.
+                    FOUND.putIfAbsent(stack.peek().type, refusal);
+                    anyFound = true;
+                } else {
                     Generation.exitIfLeftover();
+                    JmcRefusal.record(refusal);
                 }
-                JmcRefusal.record(refusal);
             }
         }
         if (anyFound || running.get() > 0) {
@@ -389,6 +409,9 @@ public final class StaticInitOrder {
                 }
             }
             inner.accessed.merge(field, write, Boolean::logicalOr);
+            if (declaring != null) {
+                inner.touched.add(declaring);
+            }
             if (write && declaring != null) {
                 inner.written.add(declaring);
                 WRITTEN.computeIfAbsent(inner.type, type -> ConcurrentHashMap.newKeySet())
