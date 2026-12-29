@@ -187,7 +187,8 @@ states.
     use `must` for conformance checking.
 - **Running it.** `@JmcCheckConfiguration(strategy = "mp-state", numIterations = N)`. One iteration is one execution
   of the program, and the search ends by itself when no state is left. A test in which no error is found passes
-  whether or not the search was finished; one line of the log says which:
+  whether or not the search was finished. If it was not, the report of the check says "incomplete" with the reason
+  (the bound on iterations, or a limit of `mp-state` itself), and one line of the log says which:
   - `mp-state: search complete, every reachable state was visited`: the result is exhaustive;
   - `mp-state: search NOT complete, the check ended (iterations or time ran out)`: `N` iterations or the timeout
     (which the checker also logs as an error) were used up first; raise them;

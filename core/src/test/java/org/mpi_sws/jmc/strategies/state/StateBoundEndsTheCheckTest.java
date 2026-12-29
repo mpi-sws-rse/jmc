@@ -50,6 +50,23 @@ class StateBoundEndsTheCheckTest {
         }
     }
 
+    /**
+     * The bound on iterations is exactly the number of iterations that the limited search takes: the check ends
+     * without another iteration, and the report still names the limit, and not the bound.
+     */
+    @Test
+    @SuppressWarnings("checkstyle:MethodName")
+    void limitOfTheStrategyAtTheExactBound_isReported() throws Exception {
+        for (Granularity granularity : Granularity.values()) {
+            Options one = new Options(granularity, Store.VALUE, false, 1, Long.MAX_VALUE,
+                    Options.DEFAULT.maxEagerSteps(), Options.DEFAULT.maxMillis());
+            int needed = run(100, c -> new StateStrategy(one)).getTotalIterations();
+            JmcModelCheckerReport report = run(needed, c -> new StateStrategy(one));
+            assertEquals(needed, report.getTotalIterations(), granularity.name());
+            assertEquals(StateStrategy.ENDED_BY_A_LIMIT, report.getIncomplete(), granularity.name());
+        }
+    }
+
     /** The same search without the limit is complete, and the report names no reason. */
     @Test
     @SuppressWarnings("checkstyle:MethodName")

@@ -728,7 +728,8 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
         // begun, and the checker ends the run normally.
         if (search.status() != Search.Status.RUNNING) {
             if (search.status() == Search.Status.BOUNDED && !endedByProgram) {
-                // The report is built when the check ends, before the teardown: the reason is noted here.
+                // The report is built when the check ends, before the teardown. A limit that a search meets
+                // in an iteration is noted when that iteration ends; the time limit, looked at above, is not.
                 JmcRuntime.noteEndedByALimit(ENDED_BY_A_LIMIT);
             }
             throw HaltCheckerException.ok();
@@ -913,6 +914,11 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
                     search.endIteration();
                 }
             }
+        }
+        if (search.status() == Search.Status.BOUNDED && !endedByProgram) {
+            // Noted here as well as where the next iteration would begin: if the bound on iterations falls on
+            // this iteration, the check ends without asking for another one.
+            JmcRuntime.noteEndedByALimit(ENDED_BY_A_LIMIT);
         }
         fault = null;
         if (f != null && !recorded) {

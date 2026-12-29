@@ -126,8 +126,9 @@ libraries that are not instrumented have threads of their own, and these can run
 If the bound (`numIterations`) ends a check under `trust`, `must`, `jmt` or `mp-state` while executions are left to
 explore, the result is "incomplete", with the reason `the bound of 100 iterations ended the exploration`; a JUnit test still passes. If the bound
 is the number of executions that the program needs, the check is complete. `random`, `pct` and `fair-pct` never explore
-every execution and do not say so, nor do the estimators. The other limits of `mp-state`, such as its time limit, are
-named only in the log.
+every execution and do not say so, nor do the estimators. The other limits of `mp-state` (its time limit, the length of a path, the number of states, the steps of a task
+between two waits) also end the check as "incomplete", with the reason `mp-state ended its search at a limit of its own`
+and the list of these limits.
 
 ## A program that ends the check itself
 
