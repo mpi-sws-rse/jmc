@@ -1206,7 +1206,7 @@ abstract class FailedInitialiserPrograms {
         return Healthy.value;
     }
 
-    /** Its initialiser does nothing that throws. For a use outside a check only. */
+    /** Its initialiser completes. Is used before the first check, and then in one. */
     static final class UsedOutside {
         static int value = Integer.parseInt("1");
     }

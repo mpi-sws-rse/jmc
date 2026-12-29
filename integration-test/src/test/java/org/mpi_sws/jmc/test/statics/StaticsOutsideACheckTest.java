@@ -1,8 +1,9 @@
 package org.mpi_sws.jmc.test.statics;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mpi_sws.jmc.test.statics.StaticChecks.fieldOfInterface;
 import static org.mpi_sws.jmc.test.statics.StaticChecks.observe;
+import static org.mpi_sws.jmc.test.statics.StaticChecks.refusalIn;
 
 import java.util.List;
 import java.util.concurrent.TimeUnit;
@@ -14,9 +15,9 @@ import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 
 /**
  * Static initialisers of instrumented classes that run before the first check of the JVM, under an
- * agent that does not manage static initialisation. An initialiser reports its start as an event,
- * and without a check there is no scheduler to take it: every such initialiser fails, also one
- * that completes in Java.
+ * agent that does not manage static initialisation. They run as in plain Java, and the class
+ * registers. A later check sets the fields of a class again in every execution; those of an
+ * interface it cannot set again, so it refuses their use.
  *
  * <p>Each method needs a JVM of its own, in which no check has run.
  */
@@ -30,28 +31,31 @@ public class StaticsOutsideACheckTest {
     }
 
     /**
-     * Pins that an initialiser which completes in Java fails here for JMC's own reason. It has used
-     * no static field before that, so a check without the class passes. In a check the class stays
-     * unusable, with an error that Java does not give; that use is not refused.
+     * Java gives 1, before a check and in every execution. The code before the check has only read
+     * a number, which a check does not lose, so nothing is refused.
      */
     @Test
     void initialiserOfAClass() throws JmcCheckerException {
-        assertThrows(LinkageError.class, FailedInitialiserPrograms::readsUsedOutside);
+        assertEquals(1, FailedInitialiserPrograms.readsUsedOutside());
         assertEquals(
                 List.of(1, 1, 1), observe("random", 3, FailedInitialiserPrograms::harmless));
-        assertThrows(
-                NoClassDefFoundError.class,
-                () -> observe("random", 3, FailedInitialiserPrograms::readsUsedOutside));
+        assertEquals(
+                List.of(1, 1, 1),
+                observe("random", 3, FailedInitialiserPrograms::readsUsedOutside));
     }
 
     /**
-     * An interface registers before its initialiser fails, and its failure is not watched. The use
-     * outside a check is not one of the check: a program without the interface passes.
+     * Before a check the program finds the empty list, as in Java, and nothing is refused. That use
+     * is not one of a check: a program without the interface passes. The first execution that
+     * reads the field itself ends the check.
      */
     @Test
     void interfaceField() throws JmcCheckerException {
-        assertThrows(LinkageError.class, InterfaceFieldPrograms::outside);
+        assertEquals(0, InterfaceFieldPrograms.outside());
         assertEquals(
                 List.of(1, 1, 1), observe("random", 3, InterfaceFieldPrograms::harmless));
+        assertEquals(
+                fieldOfInterface(InterfaceFieldPrograms.Outside.class),
+                refusalIn(1, "random", List.of(), InterfaceFieldPrograms::outside));
     }
 }
