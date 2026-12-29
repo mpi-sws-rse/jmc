@@ -107,7 +107,8 @@ public final class JmcRefusal {
     }
 
     /**
-     * Refuses a call. Nothing is recorded for a task that is past its end ({@link JmcRuntime#isPastItsEnd()}).
+     * Refuses a call. For a task that is past its end ({@link JmcRuntime#isPastItsEnd()}) nothing is recorded,
+     * and what has stopped it is thrown again.
      * It is recorded after a failed assumption of the task itself: the other tasks go on, and can see that the
      * task does not do what it does in Java after the call.
      *
@@ -123,7 +124,11 @@ public final class JmcRefusal {
         }
         Generation.exitIfLeftover();
         String message = "not supported: " + name;
-        if (!JmcRuntime.isPastItsEnd()) {
+        if (JmcRuntime.isPastItsEnd()) {
+            // Java does not come here. An exception for the call would take the place of what stops the task,
+            // and the check would report it.
+            JmcRuntime.rethrowIfCutShort();
+        } else {
             current.refused.compareAndSet(null, new Refusal(message, null, null));
         }
         throw new JmcUnsupportedFeatureException(message);
