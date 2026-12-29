@@ -1,10 +1,15 @@
 package org.mpi_sws.jmc.test.threads;
 
+import org.junit.jupiter.api.Test;
 import org.mpi_sws.jmc.annotations.JmcCheck;
 import org.mpi_sws.jmc.annotations.JmcCheckConfiguration;
 import org.mpi_sws.jmc.annotations.JmcExpectAssertionFailure;
 import org.mpi_sws.jmc.annotations.JmcExpectExecutions;
 import org.mpi_sws.jmc.annotations.strategies.JmcTrustStrategy;
+import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
+import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
+import org.mpi_sws.jmc.checker.JmcModelChecker;
+import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -217,14 +222,35 @@ public class NamedThreadTest {
         return names;
     }
 
+    private static final String MAKES_A_THREAD = "named.thread.test.makes.a.thread";
+
     private static class MakesAThread {
-        static final Thread MADE = new Thread(() -> {});
+        // Only for its own test: JMC runs this again in every later check of the JVM.
+        static final Thread MADE =
+                System.getProperty(MAKES_A_THREAD) == null ? null : new Thread(() -> {});
     }
 
     /** The thread that a static initializer makes is not counted for the task that uses the class first. */
-    @JmcCheck
-    @JmcCheckConfiguration(numIterations = 200, strategy = "random", seed = 1)
-    public void createdInAStaticInitializer() throws InterruptedException {
+    @Test
+    public void createdInAStaticInitializer() throws JmcCheckerException {
+        System.setProperty(MAKES_A_THREAD, "yes");
+        try {
+            new JmcModelChecker(
+                            new JmcCheckerConfiguration.Builder()
+                                    .strategyType("random")
+                                    .numIterations(200)
+                                    .seed(1L)
+                                    .reportPath("build/test-results/jmc-report")
+                                    .build())
+                    .check(
+                            new JmcFunctionalTestTarget(
+                                    "createdInAStaticInitializer", NamedThreadTest::usesTheClass));
+        } finally {
+            System.clearProperty(MAKES_A_THREAD);
+        }
+    }
+
+    private static void usesTheClass() {
         String[] names = new String[2];
         Function<Integer, Runnable> body =
                 i ->
@@ -232,7 +258,11 @@ public class NamedThreadTest {
                             Check.that(MakesAThread.MADE != null);
                             names[i] = new Thread(() -> {}).getName();
                         };
-        inParallel(body.apply(0), body.apply(1));
+        try {
+            inParallel(body.apply(0), body.apply(1));
+        } catch (InterruptedException e) {
+            throw new IllegalStateException(e);
+        }
         Check.that(names[0].equals("Thread-2001") && names[1].equals("Thread-3001"));
     }
 

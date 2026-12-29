@@ -186,7 +186,7 @@ public class ReplacementRefusalTest {
         }
     }
 
-    /** A library ends the waits of others like this. An interrupt does not end a wait here, so the check ends. */
+    /** A library ends the waits of others like this. An interrupt is not modelled here, so the check ends. */
     @Test
     public void interruptOfAWaitingThread() {
         for (String strategy : List.of("random", "pct")) {
