@@ -52,6 +52,9 @@ public class JmcThread extends Thread implements GenerationCarrier {
      * that is run otherwise ({@link #runWithoutJoin()}) reports its creator.
      */
     private Long startedBy;
+
+    /** The task whose call of {@link #start} has started this thread; unlike {@link #startedBy}, no pool sets it. */
+    private Long starter;
     /**
      * The generation this thread was created in, or {@link GenerationCarrier#NONE} for a wrapper of
      * a thread that is not a JmcThread.
@@ -578,10 +581,15 @@ public class JmcThread extends Thread implements GenerationCarrier {
         requireCurrentGeneration();
         refuseOwnRunMethodAtStart();
         Long taskId = JmcRuntime.currentTask();
-        if (getState() != State.NEW) {
+        if (super.getState() != State.NEW) {
             // Before the pause, which nothing would take back: the program can catch this and go on.
+            if (!taskId.equals(starter) && !taskId.equals(jmcThreadId)) {
+                // Which start fails depends on the order, and a failed one is no event.
+                JmcRefusal.refuse("java.lang.Thread.start() of a thread that another thread has started");
+            }
             throw new IllegalThreadStateException();
         }
+        starter = taskId;
         // The started task inherits the starter's causal past, which need not be the creator's.
         // Thread.start() orders this write before run() reads it.
         startedBy = taskId;
