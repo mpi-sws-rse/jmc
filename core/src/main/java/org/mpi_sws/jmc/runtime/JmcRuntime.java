@@ -99,7 +99,11 @@ public class JmcRuntime {
      * @param iterations the bound
      */
     public static void noteEndedByTheBound(int iterations) {
-        noteIncomplete("the bound of " + iterations + " iterations ended the exploration");
+        noteIncomplete(
+                "the bound of "
+                        + iterations
+                        + (iterations == 1 ? " iteration" : " iterations")
+                        + " ended the exploration");
     }
 
     /**
