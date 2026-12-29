@@ -4,6 +4,7 @@ package org.mpi_sws.jmc.strategies.tracker;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.mpi_sws.jmc.runtime.HaltCheckerException;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
 
 import java.util.HashSet;
@@ -51,6 +52,7 @@ public class TrackStaticInit implements Tracker {
      *
      * @param event the event to process
      * @return the runnable task set (the single initializing task, or all active tasks)
+     * @throws HaltCheckerException if a task ends a static initializer that it has not begun
      */
     @Override
     public Set<Long> updateEvent(JmcRuntimeEvent event) {
@@ -73,7 +75,8 @@ public class TrackStaticInit implements Tracker {
             }
         } else if (type == JmcRuntimeEvent.Type.END_STATIC_INIT_EVENT) {
             if (!currentStaticInitTask.containsKey(taskId)) {
-                // TODO throw an error
+                throw HaltCheckerException.error(
+                        "END_STATIC_INIT_EVENT: task " + taskId + " has not begun a static initializer");
             }
 
             int count = currentStaticInitTask.get(taskId);
