@@ -17,7 +17,8 @@ public final class JmcRandomNumbers {
      * @param name the name of the call
      */
     public static void beforeUnseeded(String name) {
-        if (repeats()) {
+        // A thread that JMC does not control is refused as such.
+        if (repeats() && !JmcRuntime.isUncontrolled()) {
             JmcRefusal.refuse(
                     name
                             + ": its random numbers differ in each execution, and the strategy has to repeat"
@@ -33,7 +34,7 @@ public final class JmcRandomNumbers {
     }
 
     private static boolean repeats() {
-        if (!JmcRefusal.inACheck() || JmcRuntime.isOutside()) {
+        if (!JmcRefusal.inACheck() || JmcRuntime.isBetweenExecutions()) {
             return false;
         }
         SchedulingStrategy strategy = JmcRuntime.strategy();

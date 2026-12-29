@@ -58,6 +58,14 @@ public final class RandomNumberPrograms {
             }
             case "RandomGenerator.getDefault" -> RandomGenerator.getDefault().nextInt();
             case "RandomGenerator.of" -> RandomGenerator.of("L64X128MixRandom").nextInt();
+            case "SplittableGenerator.of" ->
+                    RandomGenerator.SplittableGenerator.of("L64X128MixRandom").nextInt();
+            case "thread of a library" ->
+                    LibraryThread.run(
+                            () -> {
+                                Math.random();
+                                UUID.randomUUID();
+                            });
             case "seeds" -> {
                 new Random(5).nextInt();
                 new SplittableRandom(5).nextInt();

@@ -48,6 +48,7 @@ class RandomNumbersTest {
                 "::shuffle | java.util.Collections.shuffle(List)",
                 "RandomGenerator.getDefault | java.util.random.RandomGenerator.getDefault()",
                 "RandomGenerator.of | java.util.random.RandomGenerator.of(String)",
+                "SplittableGenerator.of | java.util.random.RandomGenerator$SplittableGenerator.of(String)",
                 "caught | new java.util.Random()"
             })
     void isRefused(String program, String name) {
@@ -84,6 +85,14 @@ class RandomNumbersTest {
             }
             assertEquals(List.of(), check("random", () -> RandomNumberPrograms.run(program)).getLimits());
         }
+    }
+
+    @Test
+    void aThreadOfALibrary() {
+        Runnable program = () -> RandomNumberPrograms.run("thread of a library");
+        assertDoesNotThrow(() -> check("random", program));
+        String message = assertThrows(JmcCheckerException.class, () -> check("trust", program)).getMessage();
+        assertTrue(message.contains("code of the program on a thread that JMC does not control"), message);
     }
 
     @Test

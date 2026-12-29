@@ -372,7 +372,9 @@ public class JmcUnmodelledVisitor extends ClassVisitor {
 
     /** Refuses the call, or lets the runtime decide or note it. */
     private static void before(MethodVisitor mv, String owner, String name, String descriptor) {
-        if (RandomNumberCalls.isRandomId(owner, name)) {
+        if (isMonitorMethod(name, descriptor)) {
+            refuse(mv, display(owner, name, descriptor));
+        } else if (RandomNumberCalls.isRandomId(owner, name)) {
             mv.visitMethodInsn(Opcodes.INVOKESTATIC, RANDOM_NUMBERS, "beforeRandomId", "()V", false);
         } else if (RandomNumberCalls.isUnseeded(owner, name, descriptor)) {
             mv.visitLdcInsn(display(owner, name, descriptor));

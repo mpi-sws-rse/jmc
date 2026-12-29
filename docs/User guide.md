@@ -310,7 +310,8 @@ that needs other numbers is not covered. In an enum, in a class with a finalizer
 
 Random numbers of Java itself are chosen by no strategy:
 
-- With a fixed seed, as in `new Random(5)`, the numbers are the same in every execution. The check covers these numbers only.
+- With a fixed seed, as in `new Random(5)`, the numbers are the same in every execution, if each execution makes the
+  generator. The check covers these numbers only.
 - Without one, as with `new Random()`, `Math.random()`, `Collections.shuffle(list)`, `new SplittableRandom()` or any
   `SecureRandom`, they differ in each execution. `trust`, `must`, `jmt` and `mp-state`, and those built on them, repeat
   executions and end the check with "not supported" and the name of the call, also if `setSeed` follows. Under the other
@@ -318,7 +319,9 @@ Random numbers of Java itself are chosen by no strategy:
 - `UUID.randomUUID()` is allowed. Under the strategies that repeat executions the report of the check says that the result
   assumes that the values of random UUIDs do not matter.
 
-**Not noticed:** random numbers that a library draws from a generator of its own.
+**Not noticed:** random numbers that a library draws from a generator of its own, such as Kotlin's `Random`; a seed that
+differs in each execution, such as `new Random(System.nanoTime())`; `System.identityHashCode` and the hash code of an object
+whose class does not define one; and a generator that lives on from one execution to the next, for example in an enum.
 
 ## Objects of the JDK that threads share
 
@@ -326,10 +329,12 @@ A call to a JDK object that JMC does not replace is no event, for example `add` 
 `HashMap` or a `Hashtable`, `append` of a `StringBuffer`, `nextInt` of a `Random`, or `System.setProperty`. JMC does not
 know that two such calls of different threads depend on each other:
 
-- `trust` can miss executions. If two threads call `add` on one `Vector`, it explores one order of the two calls and says
-  "completed". It explores both orders if the threads hold a common lock or `synchronized` around the calls.
+- `trust` and the estimators built on it can miss executions. If two threads call `add` on one `Vector`, `trust` explores one
+  order of the two calls and says "completed". It explores both orders if the threads hold a common lock or `synchronized`
+  around the calls.
 - `random`, `pct` and `fair-pct` see the orders that come from their switches between threads at other events. Inside such a
-  call they never switch.
+  call they switch only if it runs code of the program, such as an `equals`. If the object has a monitor of its own, as a
+  `Vector` or a `Hashtable` has, the check can hang then.
 
 So protect such an object with a lock that JMC models, or use a class that it replaces.
 
