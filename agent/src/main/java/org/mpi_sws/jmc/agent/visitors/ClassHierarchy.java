@@ -65,8 +65,8 @@ final class ClassHierarchy {
     private final Map<String, Set<String>> methods = new HashMap<>();
 
     /**
-     * The methods in the class files that the system class loader finds, for all transformations: the many classes
-     * of a library share their supertypes. The file of a class is assumed not to change while the JVM runs,
+     * The methods in the class files that the system class loader finds, for all transformations: the many
+     * classes of a library share their supertypes. The file of a class is assumed not to change while the JVM runs,
      * whatever is loaded; one that is missing can still come, so it is not recorded. A loader of the program's own is not
      * trusted to give the same file again, and has no entries here.
      */

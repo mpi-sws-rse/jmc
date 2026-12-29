@@ -219,7 +219,8 @@ class ClassHierarchyTest {
             for (int i = 0; i < 2; i++) {
                 ClassHierarchy h =
                         new ClassHierarchy(
-                                new ClassReader(emptyClass("only/A", "java/util/BitSet")), loader, n -> false, n -> null);
+                                new ClassReader(emptyClass("only/A", "java/util/BitSet")),
+                                loader, n -> false, n -> null);
                 assertEquals("java/util/BitSet", h.declaring("only/A", "cardinality", "()I"));
                 assertNull(h.declaring("only/Missing", "m", "()V"));
             }
