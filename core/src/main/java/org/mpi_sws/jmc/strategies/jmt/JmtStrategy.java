@@ -926,17 +926,23 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
         return wellBehavedOnly ? wellBehavedExecutions : explorer == null ? 0 : explorer.reported();
     }
 
+    /** The scheduler calls this for the tasks that it stops before main. */
+    @Override
+    public synchronized void writtenAfterTheEnd(JmcRuntimeEvent event) {
+        FieldLocation location = location(event);
+        if (location.isStatic()) {
+            // The event of a write of a static field follows the write.
+            staticsWritten.add(location.toString());
+        }
+    }
+
     @Override
     public synchronized void updateEvent(JmcRuntimeEvent event)
             throws HaltTaskException, HaltExecutionException {
         if (over) {
             // Not an event of the execution; see the field.
             if (event.getType() == JmcRuntimeEvent.Type.WRITE_EVENT) {
-                FieldLocation location = location(event);
-                if (location.isStatic()) {
-                    // The event of a write of a static field follows the write.
-                    staticsWritten.add(location.toString());
-                }
+                writtenAfterTheEnd(event);
             }
             return;
         }

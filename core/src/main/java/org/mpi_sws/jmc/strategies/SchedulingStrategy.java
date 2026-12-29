@@ -43,6 +43,16 @@ public interface SchedulingStrategy {
     void updateEvent(JmcRuntimeEvent event) throws HaltTaskException, HaltExecutionException;
 
     /**
+     * Tells of a write by a task that is being stopped because the execution has ended, for example in
+     * a {@code finally} block. It is no event of the execution and is not given to {@link #updateEvent},
+     * but the value stays in memory: a strategy that takes the value of a static field for its initial
+     * one in the next execution has to know of the write. Must not throw.
+     *
+     * @param event the write
+     */
+    default void writtenAfterTheEnd(JmcRuntimeEvent event) {}
+
+    /**
      * Returns the next scheduling choice to apply.
      *
      * <p>May return {@code null} if no task is runnable yet; the scheduling step retries in that
