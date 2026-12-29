@@ -805,10 +805,13 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
         if (unexplored) {
             LOGGER.warn(
                     "The checking ended before the exploration of the strategy jmt was complete:"
-                            + " {} executions were reported so far. The strategy first runs"
-                            + " every execution without a data race and reports them afterwards,"
-                            + " so the number can be 0 after many runs.",
-                    exploredExecutions());
+                            + " {} executions were reported so far.{}",
+                    exploredExecutions(),
+                    wellBehavedOnly
+                            ? ""
+                            : " The strategy first runs every execution without an unjustified"
+                                    + " read and reports executions afterwards, so the number"
+                                    + " can be 0 after many runs.");
         }
     }
 
