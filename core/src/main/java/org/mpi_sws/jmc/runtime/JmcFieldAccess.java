@@ -7,6 +7,7 @@ import java.lang.invoke.MethodType;
 import java.lang.reflect.Array;
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 
@@ -19,6 +20,32 @@ public final class JmcFieldAccess {
     /** What follows {@code get} and {@code set} in the names of the methods of {@code Field}. */
     private static final Set<String> VALUES =
             Set.of("", "Boolean", "Byte", "Char", "Short", "Int", "Long", "Float", "Double");
+
+    /**
+     * The methods of {@code Unsafe} that touch no memory which two threads can share; the same as in the
+     * agent, which refuses the direct calls of the others.
+     */
+    private static final Set<String> HARMLESS_IN_UNSAFE =
+            Set.of(
+                    "getUnsafe",
+                    "allocateInstance",
+                    "objectFieldOffset",
+                    "staticFieldOffset",
+                    "staticFieldBase",
+                    "arrayBaseOffset",
+                    "arrayIndexScale",
+                    "addressSize",
+                    "pageSize",
+                    "isBigEndian",
+                    "unalignedAccess",
+                    "ensureClassInitialized",
+                    "shouldBeInitialized",
+                    "throwException",
+                    "loadFence",
+                    "storeFence",
+                    "fullFence",
+                    "loadLoadFence",
+                    "storeStoreFence");
 
     private JmcFieldAccess() {}
 
@@ -47,7 +74,58 @@ public final class JmcFieldAccess {
     }
 
     /**
-     * Reports the write of a field, and yields. Outside a check it does nothing. Refuses the write of a final field, which
+     * Whether the event of a write has to come while the field still has its old value, as with a field
+     * instruction: a strategy can take the first value of the field from memory then. The event of a
+     * write to a static field follows the write.
+     *
+     * @param field the field; {@code null} is left to the call that follows
+     * @return whether the agent's code calls {@link #beforeWrite} and not {@link #afterWrite}
+     */
+    public static boolean reportsBefore(Field field) {
+        return field != null
+                && (field.getModifiers() & (Modifier.STATIC | Modifier.FINAL)) == 0
+                && JmcRefusal.inACheck();
+    }
+
+    /**
+     * Reports the write of a field of an object, without a yield.
+     *
+     * @param field the field
+     * @param object the object
+     * @param value the value the call gets, boxed if primitive
+     */
+    public static void beforeWrite(Field field, Object object, Object value) {
+        report(field, object, value);
+    }
+
+    /**
+     * Refuses the use of the handle as {@link #beforeInvoke} does, or makes the call.
+     *
+     * @param handle the handle
+     * @param arguments its arguments
+     * @return what the handle returns
+     * @throws Throwable what the handle throws
+     */
+    public static Object invokeWithArguments(MethodHandle handle, Object[] arguments) throws Throwable {
+        beforeInvoke(handle, "java.lang.invoke.MethodHandle.invokeWithArguments(Object[])");
+        return handle.invokeWithArguments(arguments);
+    }
+
+    /**
+     * Refuses the use of the handle as {@link #beforeInvoke} does, or makes the call.
+     *
+     * @param handle the handle
+     * @param arguments its arguments
+     * @return what the handle returns
+     * @throws Throwable what the handle throws
+     */
+    public static Object invokeWithArguments(MethodHandle handle, List<?> arguments) throws Throwable {
+        beforeInvoke(handle, "java.lang.invoke.MethodHandle.invokeWithArguments(List)");
+        return handle.invokeWithArguments(arguments);
+    }
+
+    /**
+     * Reports the write of a static field, and yields. Outside a check it does nothing. Refuses the write of a final field, which
      * reflection can do after {@code setAccessible}.
      *
      * @param field the field
@@ -64,13 +142,17 @@ public final class JmcFieldAccess {
                     "a write to the final field "
                             + field.getDeclaringClass().getName() + "." + field.getName() + " by reflection");
         }
+        report(field, object, value);
+        JmcRuntime.yield();
+    }
+
+    private static void report(Field field, Object object, Object value) {
         JmcRuntimeUtils.writeEventWithoutYield(
                 Modifier.isStatic(field.getModifiers()) ? null : object,
                 field.getType().isPrimitive() ? converted(value, field.getType()) : value,
                 owner(field),
                 field.getName(),
                 field.getType().descriptorString());
-        JmcRuntime.yield();
     }
 
     /** Whether a method of the JDK can itself read or write a field or an array element, given by its caller. */
@@ -78,13 +160,13 @@ public final class JmcFieldAccess {
         return switch (owner) {
             // a fence touches no field; libraries call it by a handle, to run on older versions of Java too
             case "Ljava/lang/invoke/VarHandle;" -> !name.endsWith("Fence");
-            case "Lsun/misc/Unsafe;", "Ljdk/internal/misc/Unsafe;" ->
-                    !name.endsWith("Fence") && !name.equals("allocateInstance");
+            case "Lsun/misc/Unsafe;", "Ljdk/internal/misc/Unsafe;" -> !HARMLESS_IN_UNSAFE.contains(name);
             case "Ljava/lang/invoke/MethodHandle;" -> name.startsWith("invoke");
             case "Ljava/lang/reflect/Array;" -> !name.equals("newInstance") && !name.equals("getLength");
             case "Ljava/lang/reflect/Field;" ->
                     (name.startsWith("get") || name.startsWith("set")) && VALUES.contains(name.substring(3));
-            default -> false;
+            // for example the handles of MethodHandles.arrayElementGetter, which the JDK gives as direct ones
+            default -> owner.startsWith("Ljava/lang/invoke/MethodHandleImpl");
         };
     }
 

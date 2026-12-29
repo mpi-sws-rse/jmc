@@ -76,7 +76,7 @@ public class JmcUnmodelledVisitor extends ClassVisitor {
     /** The start of the names of added methods; a program must not use it. */
     private static final String ADDED = "jmc$call$";
 
-    private static final String FIELD_ACCESS = "org/mpi_sws/jmc/runtime/JmcFieldAccess";
+    static final String FIELD_ACCESS = "org/mpi_sws/jmc/runtime/JmcFieldAccess";
 
     private static final String LAMBDAS = "java/lang/invoke/LambdaMetafactory";
 
@@ -232,36 +232,66 @@ public class JmcUnmodelledVisitor extends ClassVisitor {
         return FieldAccessCalls.invokesHandle(owner, name) || reportsField(owner, name);
     }
 
-    /** Makes the call first: if it throws, no field was read or written. */
+    /**
+     * Makes the call first: if it throws, no field was read or written, and there is no event. A write to a
+     * field of an object is then taken back, reported and made again; no other task runs in between.
+     */
     private void addFieldAccess(MethodVisitor mv, Call call, String descriptor) {
-        loadArguments(mv, descriptor, 0);
-        mv.visitMethodInsn(call.opcode, call.owner, call.name, call.descriptor, call.itf);
-        boolean read = FieldAccessCalls.readsField(call.owner, call.name);
-        Type value =
-                read
-                        ? Type.getReturnType(call.descriptor)
-                        : Type.getArgumentTypes(call.descriptor)[1];
-        if (read) {
+        if (FieldAccessCalls.readsField(call.owner, call.name)) {
+            Type value = Type.getReturnType(call.descriptor);
+            makeCall(mv, call, descriptor);
             VisitorHelper.addObjectConverter(mv, value);
+            mv.visitVarInsn(Opcodes.ALOAD, 0);
+            mv.visitVarInsn(Opcodes.ALOAD, 1);
+            report(mv, "afterRead", "(Ljava/lang/Object;Ljava/lang/reflect/Field;Ljava/lang/Object;)Ljava/lang/Object;");
+            VisitorHelper.addObjectUnconverter(mv, value);
+            end(mv, descriptor);
+            return;
         }
+        Type value = Type.getArgumentTypes(call.descriptor)[1];
+        int old = 2 + value.getSize();
+        Label after = new Label();
+        mv.visitVarInsn(Opcodes.ALOAD, 0);
+        report(mv, "reportsBefore", "(Ljava/lang/reflect/Field;)Z");
+        mv.visitJumpInsn(Opcodes.IFEQ, after);
         mv.visitVarInsn(Opcodes.ALOAD, 0);
         mv.visitVarInsn(Opcodes.ALOAD, 1);
-        if (!read) {
-            mv.visitVarInsn(value.getOpcode(Opcodes.ILOAD), 2);
-            VisitorHelper.addObjectConverter(mv, value);
-        }
-        mv.visitMethodInsn(
-                Opcodes.INVOKESTATIC,
-                FIELD_ACCESS,
-                read ? "afterRead" : "afterWrite",
-                read
-                        ? "(Ljava/lang/Object;Ljava/lang/reflect/Field;Ljava/lang/Object;)Ljava/lang/Object;"
-                        : "(Ljava/lang/reflect/Field;Ljava/lang/Object;Ljava/lang/Object;)V",
-                false);
-        if (read) {
-            VisitorHelper.addObjectUnconverter(mv, value);
-        }
+        ofField(mv, "get", "(Ljava/lang/Object;)Ljava/lang/Object;");
+        mv.visitVarInsn(Opcodes.ASTORE, old);
+        makeCall(mv, call, descriptor);
+        mv.visitVarInsn(Opcodes.ALOAD, 0);
+        mv.visitVarInsn(Opcodes.ALOAD, 1);
+        mv.visitVarInsn(Opcodes.ALOAD, old);
+        ofField(mv, "set", "(Ljava/lang/Object;Ljava/lang/Object;)V");
+        reportWrite(mv, "beforeWrite", value);
+        makeCall(mv, call, descriptor);
+        VisitorHelper.insertYield(mv);
+        mv.visitInsn(Opcodes.RETURN);
+        mv.visitLabel(after);
+        makeCall(mv, call, descriptor);
+        reportWrite(mv, "afterWrite", value);
         end(mv, descriptor);
+    }
+
+    private static void makeCall(MethodVisitor mv, Call call, String descriptor) {
+        loadArguments(mv, descriptor, 0);
+        mv.visitMethodInsn(call.opcode, call.owner, call.name, call.descriptor, call.itf);
+    }
+
+    private static void ofField(MethodVisitor mv, String name, String descriptor) {
+        mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, FieldAccessCalls.FIELD, name, descriptor, false);
+    }
+
+    private static void reportWrite(MethodVisitor mv, String name, Type value) {
+        mv.visitVarInsn(Opcodes.ALOAD, 0);
+        mv.visitVarInsn(Opcodes.ALOAD, 1);
+        mv.visitVarInsn(value.getOpcode(Opcodes.ILOAD), 2);
+        VisitorHelper.addObjectConverter(mv, value);
+        report(mv, name, "(Ljava/lang/reflect/Field;Ljava/lang/Object;Ljava/lang/Object;)V");
+    }
+
+    private static void report(MethodVisitor mv, String name, String descriptor) {
+        mv.visitMethodInsn(Opcodes.INVOKESTATIC, FIELD_ACCESS, name, descriptor, false);
     }
 
     /** Overrides an inherited method; without a check it does what it did before. */
@@ -368,6 +398,16 @@ public class JmcUnmodelledVisitor extends ClassVisitor {
         @Override
         public void visitMethodInsn(
                 int opcode, String owner, String name, String descriptor, boolean itf) {
+            if (owner.equals(FieldAccessCalls.METHOD_HANDLE) && name.equals("invokeWithArguments")) {
+                // in place, so that the visitor of arrays sees an array that is made for the call
+                super.visitMethodInsn(
+                        Opcodes.INVOKESTATIC,
+                        FIELD_ACCESS,
+                        name,
+                        "(L" + owner + ";" + descriptor.substring(1),
+                        false);
+                return;
+            }
             if (opcode == Opcodes.INVOKEINTERFACE && ModelledClasses.dependsOnObject(owner)
                     || goesThroughMethod(owner, name)) {
                 Call call = new Call(opcode, owner, name, descriptor, itf, "L" + owner + ";");

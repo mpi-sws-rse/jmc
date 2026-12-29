@@ -156,6 +156,11 @@ public final class FieldAccessPrograms {
                 return getter().invokeWithArguments(c);
             case "java.lang.invoke.MethodHandle.invokeExact on a handle that is not a direct one to a method":
                 return (int) getter().bindTo(c).invokeExact();
+            case "java.lang.invoke.MethodHandle.invokeExact on a handle to a method of MethodHandleImpl$ArrayAccessor":
+                return (int) MethodHandles.arrayElementGetter(int[].class).invokeExact(c.a, 0);
+            case "java.lang.invoke.MethodHandle.invoke on a handle to a method of MethodHandleImpl$ArrayAccessor":
+                MethodHandles.arrayElementSetter(Object[].class).invoke(new Object[1], 0, (Object) "x");
+                return null;
             case "java.lang.invoke.MethodHandle.invoke on a handle to a method of Field":
                 return MethodHandles.lookup()
                         .findVirtual(
@@ -178,6 +183,10 @@ public final class FieldAccessPrograms {
                     Cell c = (Cell) unsafe().allocateInstance(Cell.class);
                     same(0, c.fixed);
                     unsafe().fullFence();
+                    MethodHandle size =
+                            MethodHandles.lookup()
+                                    .findVirtual(Unsafe.class, "addressSize", MethodType.methodType(int.class));
+                    same(unsafe().addressSize(), size.invoke(unsafe()));
                     VarHandle.fullFence();
                     same(int.class, varHandle().varType());
                     Cell d = new Cell(5);
@@ -238,6 +247,26 @@ public final class FieldAccessPrograms {
                 };
         run(add, add);
         return c.n;
+    }
+
+    /** The write is the first access to the field, which only the JVM has set to 0. */
+    static int writesFirst(boolean reflection) {
+        Cell c = new Cell(0);
+        Field f = field(Cell.class, "n");
+        int[] found = new int[1];
+        run(
+                reflection ? () -> go(() -> f.setInt(c, 1)) : () -> c.n = 1,
+                () -> {
+                    int n = c.n;
+                    found[0] = n;
+                });
+        return found[0];
+    }
+
+    /** An array that another thread may change is given to a handle. */
+    static void sharedArguments() {
+        Object[] arguments = {new Cell(1), 3};
+        go(() -> plus().invokeWithArguments(arguments));
     }
 
     /** The same with a static field, which begins with 7. */

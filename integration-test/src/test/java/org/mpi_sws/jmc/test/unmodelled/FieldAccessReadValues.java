@@ -23,6 +23,13 @@ public final class FieldAccessReadValues {
                 text.append(direct).append("; ");
             }
         }
+        for (boolean reflection : new boolean[] {false, true}) {
+            Set<Object> found =
+                    FieldAccessTest.results(strategy, () -> FieldAccessPrograms.writesFirst(reflection));
+            if (!found.equals(Set.of(0, 1))) {
+                text.append("write first, reflection ").append(reflection).append(": ").append(found).append("; ");
+            }
+        }
         Set<Object> types = FieldAccessTest.results(strategy, FieldAccessPrograms::types);
         if (!types.equals(Set.of(FieldAccessTest.TYPES))) {
             text.append(types);

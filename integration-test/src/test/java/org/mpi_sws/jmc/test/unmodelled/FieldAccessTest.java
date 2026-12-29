@@ -1,6 +1,7 @@
 package org.mpi_sws.jmc.test.unmodelled;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.lang.invoke.MethodHandle;
@@ -77,6 +78,8 @@ public class FieldAccessTest {
                 "java.lang.invoke.MethodHandle.invoke on a handle to a field",
                 "java.lang.invoke.MethodHandle.invokeWithArguments(Object[]) on a handle to a field",
                 "java.lang.invoke.MethodHandle.invokeExact on a handle that is not a direct one to a method",
+                "java.lang.invoke.MethodHandle.invokeExact on a handle to a method of MethodHandleImpl$ArrayAccessor",
+                "java.lang.invoke.MethodHandle.invoke on a handle to a method of MethodHandleImpl$ArrayAccessor",
                 "java.lang.invoke.MethodHandle.invoke on a handle to a method of Field"
             })
     void refusedCalls(String name) {
@@ -102,7 +105,20 @@ public class FieldAccessTest {
     @ParameterizedTest
     @ValueSource(strings = {"random", "pct", "trust"})
     void harmlessCalls(String strategy) throws JmcCheckerException {
-        check(strategy, FieldAccessPrograms::harmless);
+        assertNull(check(strategy, FieldAccessPrograms::harmless).getIncomplete());
+    }
+
+    @Test
+    void arrayOfArguments() throws JmcCheckerException {
+        assertEquals(
+                "array elements not tracked in java.lang.invoke.MethodHandle.invokeWithArguments",
+                check("trust", FieldAccessPrograms::sharedArguments).getIncomplete());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "trust"})
+    void writeAsFirstAccess(String strategy) throws JmcCheckerException {
+        assertEquals(Set.of(0, 1), results(strategy, () -> FieldAccessPrograms.writesFirst(true)));
     }
 
     /** As with a field instruction, an update is lost in some executions. */
