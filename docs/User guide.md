@@ -154,8 +154,8 @@ JMC replaces three collections of `java.util.concurrent`, so that the strategy s
 
 | Class | Modelled as | Refused |
 |---|---|---|
-| `CopyOnWriteArrayList` | one read event for a call that reads; a critical section for a call that modifies | `subList`, `reversed` |
-| `ConcurrentSkipListMap` | the same for each entry; an iterator or a bulk call reads once for each step | submaps, descending views, `clone` |
+| `CopyOnWriteArrayList` | one read event for a call that reads, and events for the position of an iterator or a spliterator; a critical section for a call that modifies | `subList`, `reversed` |
+| `ConcurrentSkipListMap` | the same for each entry; an iterator or a bulk call reads the map once for each step | submaps, descending views, `clone` |
 | `ConcurrentHashMap`, `newKeySet` | as above; `compute`, `computeIfAbsent`, `computeIfPresent` and `merge` run their function in the critical section | bulk calls with a parallelism threshold, a modification of the map by such a function |
 
 All three refuse parallel streams (`parallelStream()`, `stream().parallel()`), `trySplit()` of a spliterator and
