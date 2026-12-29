@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
@@ -185,6 +186,9 @@ public class FieldAccessTest {
     /** A process of a program with messages: the rule for static fields sees the write by reflection. */
     @Test
     void staticWriteOfAProcess() {
+        assumeFalse(
+                "on".equals(System.getProperty("jmc.managedStatics")),
+                "mp-state then refuses the first use of the class, before the write");
         String direct =
                 assertThrows(
                                 JmcCheckerException.class,

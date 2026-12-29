@@ -114,6 +114,9 @@ The strategies `random`, `pct` and `fair-pct` end an execution with main. What t
 that, a failure included, is not seen: let main join its threads. Such a thread still runs its `finally` blocks when it is
 ended, possibly while the next execution has begun, which can then read a static field that the block has written.
 
+A second `start()` of a thread throws `IllegalThreadStateException`, as in Java. If another thread has made the first one, the
+check refuses it, also when a join fixes the order: which of the two fails is no event.
+
 ## Threads that JMC does not control
 
 JMC controls main, the threads that instrumented code makes with `new Thread` or with an instrumented subclass of it, and
@@ -230,7 +233,8 @@ does not record: an access through `null` whose exception the program catches.
 A `JmcRandom` gets its numbers from the strategy under `random`, `pct`, `fair-pct`, `mp-random` and the estimators built
 on `random`. They try some values, not all. A seed given to `JmcRandom` is ignored. The strategies `trust`, `must`, `jmt`
 and `mp-state`, and those built on them, do not give any numbers: the check ends with an error that names the event
-`REACTIVE_EVENT_RANDOM_VALUE`. Under `must`, use `Nondet`: every choice is explored.
+`REACTIVE_EVENT_RANDOM_VALUE`. This includes a thread that JMC has halted and that asks in a `finally` block, because other
+threads can see the number: after a `JmcAssume`, or under `must` when it waits for ever. Under `must`, use `Nondet`: every choice is explored.
 
 **Not noticed:** random numbers of Java itself, such as `java.util.Random`, `Math.random()` and `ThreadLocalRandom`. No
 strategy chooses or records them. A check tries the values that happen to come, and it can say "completed" although

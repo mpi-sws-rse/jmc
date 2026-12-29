@@ -276,6 +276,10 @@ public final class FieldAccessPrograms {
     /** The same with a static field, which begins with 7. */
     static int addsToStatic(boolean reflection) {
         Field f = field(WithStatic.class, "shared");
+        // Main uses the class first: with jmcManagedStatics=on, trust refuses a first use by one of two threads.
+        if (WithStatic.shared != 7) {
+            throw new AssertionError("not initialised");
+        }
         Runnable add =
                 reflection
                         ? () -> go(() -> f.setInt(null, f.getInt(null) + 1))

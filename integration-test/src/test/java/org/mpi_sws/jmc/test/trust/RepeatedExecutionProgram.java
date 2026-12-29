@@ -186,7 +186,7 @@ final class RepeatedExecutionProgram {
                     p.x = 0;
                     p.addInTwoThreads(lock);
                 }
-                case "random number of a stopped thread", "stopped thread" -> {
+                case "random number of a halted thread", "halted thread" -> {
                     Thread thread =
                             new Thread(
                                     () -> {
