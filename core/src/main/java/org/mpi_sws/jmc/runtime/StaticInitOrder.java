@@ -1,5 +1,7 @@
 package org.mpi_sws.jmc.runtime;
 
+import org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException;
+
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
 import java.util.ArrayDeque;
@@ -248,7 +250,7 @@ public final class StaticInitOrder {
         }
         FOUND.putIfAbsent(type, refusal);
         anyFound = true;
-        Object check = JmcRefusal.current();
+        Object check = Generation.isLeftover() ? null : JmcRefusal.current();
         if (check != null) {
             // A use of the class itself fails in the JVM before it is seen here, so the rest of
             // this check is refused whatever it uses.
@@ -264,11 +266,22 @@ public final class StaticInitOrder {
 
     /**
      * Called when an initializer that the runtime runs again has ended with a throwable: the
-     * static fields of its class are partly set, so the class is taken as wrong.
+     * static fields of its class are partly set, so the class is taken as wrong. Not if JMC
+     * ended the execution there: the next execution runs the initializer again from its start.
      *
      * @param type the class
+     * @param thrown the throwable
      */
-    static void failedAgain(Class<?> type) {
+    static void failedAgain(Class<?> type, Throwable thrown) {
+        if (thrown instanceof ThreadExit
+                || thrown instanceof HaltExecutionException
+                || thrown instanceof HaltTaskException
+                || thrown instanceof HaltCheckerException
+                || thrown instanceof JmcUnsupportedFeatureException
+                || thrown instanceof JmcUnsupportedEventException
+                || JmcRuntime.isToldToStop()) {
+            return;
+        }
         anyFound = true;
         markWrong(
                 type,

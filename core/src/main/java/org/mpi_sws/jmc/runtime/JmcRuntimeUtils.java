@@ -922,7 +922,7 @@ public class JmcRuntimeUtils {
                 }
                 LOGGER.debug("Invoked {} in class: {}", methodName, clazz.getName());
             } catch (InvocationTargetException ite) {
-                StaticInitOrder.failedAgain(clazz);
+                StaticInitOrder.failedAgain(clazz, ite.getCause());
                 ite.getCause().printStackTrace();
                 LOGGER.error("Error invoking {} in {}", methodName, clazz.getName(), ite.getCause());
             } catch (IllegalAccessException e) {
