@@ -98,6 +98,9 @@ public class JmcReentrantReadWriteLock extends ReentrantReadWriteLock {
     /** The slots that are not there from the start. A task looks up only its own. */
     private final transient Map<JmcTaskName, Slot> late = new ConcurrentHashMap<>();
 
+    /** The execution whose tasks have the slots of {@link #late}. */
+    private transient long lateOf = Generation.current();
+
     /** Of the threads that hold the lock or are at one of its operations. */
     private final transient Map<Thread, Hold> holds = new ConcurrentHashMap<>();
 
@@ -133,8 +136,10 @@ public class JmcReentrantReadWriteLock extends ReentrantReadWriteLock {
     private Hold hold() {
         Hold hold = current();
         if (hold == null) {
+            long now = Generation.current();
+            JmcTaskName task = JmcTaskName.ofCaller(); // ends a thread left over from an earlier execution
+            dropSlotsOfEarlierExecutions(now);
             hold = new Hold();
-            JmcTaskName task = JmcTaskName.ofCaller();
             int number = task.numberIfOfMain();
             boolean fixed = number >= 1 && number <= OF_MAIN + 1;
             hold.slot = fixed ? slots.get(number - 1) : late.get(task);
@@ -147,6 +152,21 @@ public class JmcReentrantReadWriteLock extends ReentrantReadWriteLock {
     private Hold current() {
         Hold hold = holds.get(Thread.currentThread());
         return hold == null || hold.generation != Generation.current() ? null : hold;
+    }
+
+    /**
+     * The lock can outlive an execution. A writer locks every slot, so with one of an earlier
+     * execution it would make operations that a repeated execution did not have.
+     *
+     * @param now the execution, asked for before the caller was known not to be left over: if it
+     *     ends in between, the caller does not drop the slots of the next one
+     */
+    private void dropSlotsOfEarlierExecutions(long now) {
+        if (lateOf < now) {
+            slots.subList(OF_MAIN + 1, slots.size()).clear();
+            late.clear();
+            lateOf = now;
+        }
     }
 
     /** Drops the hold of the calling thread if it holds nothing. */

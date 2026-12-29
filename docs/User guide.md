@@ -89,8 +89,12 @@ a pool's thread. The failure of a thread or task that came before is reported in
 
 ## Conditions, and tasks that wait for a worker
 
-- **Conditions**: `ReentrantLock.newCondition()` is refused ("not supported") under every strategy, and with it every
-  wait at a condition, with or without a time limit.
+- **Conditions**: `await()` and `awaitUninterruptibly()` of a condition of a `ReentrantLock` work under `random`, `pct`,
+  `fair-pct` and `jmt`. Under `trust` and the strategies built on it, `must` and `mp-state`, and when graph coverage is
+  measured, they are refused ("not supported"). A wait with a time limit is refused under every strategy. A call of
+  `interrupt()` on a waiting thread is refused, and an interrupt by a library does not end the wait. A signal that comes
+  before the wait is lost, as in Java. If main then waits without end, `jmt` reports a deadlock; `random`, `pct` and
+  `fair-pct` count the execution as blocked, log the deadlock and go on, so the check can pass.
 - **Pools under `trust`, `trust-estimation`, `wg-trust-estimation` and `testor`**: a task that finds no free worker ends
   the check as incomplete ("a task has to wait for a worker of a thread pool"), because the order in which such tasks
   start is not explored. This holds for pools with two or more workers, and for a scheduled pool also with one. Use a
@@ -179,6 +183,8 @@ The agent rewrites the calls in the classes that it instruments. It does not see
 - calls through an interface that does not belong to `java.util.concurrent`: `getName()` of a thread through an
   interface of the program gives the name without a note in the report, and a `ConcurrentHashMap` that a library has made
   and that the program holds as a `java.util.Map` runs the JDK's code.
+
+What a library does with threads of its own is described in the next section.
 
 ## Threads that JMC does not control
 
