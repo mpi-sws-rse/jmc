@@ -151,6 +151,22 @@ public class RepeatedExecutionTest {
         assertEquals(List.of(), ends, "no execution is complete");
     }
 
+    /** What a stopped thread asks for is no part of an execution. */
+    @Order(2)
+    @ParameterizedTest
+    @CsvSource({
+        "stopped thread, FIFO", "stopped thread, LIFO", "stopped thread, RANDOM",
+        "random number of a stopped thread, FIFO",
+        "random number of a stopped thread, LIFO",
+        "random number of a stopped thread, RANDOM"
+    })
+    public void stoppedThread(String what, SchedulingPolicy policy) throws Exception {
+        JmcModelCheckerReport report = check(what, policy);
+        assertEquals(List.of(2, 2), ends);
+        assertEquals(2, report.getTotalIterations());
+        assertEquals(2, report.getBlockedIterations());
+    }
+
     /** The same field of the same class, but of the other object. */
     @Order(3)
     @ParameterizedTest
