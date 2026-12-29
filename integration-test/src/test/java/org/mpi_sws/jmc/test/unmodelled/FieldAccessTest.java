@@ -1,0 +1,164 @@
+package org.mpi_sws.jmc.test.unmodelled;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
+import java.lang.invoke.MethodHandle;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.function.Supplier;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.mpi_sws.jmc.annotations.JmcIgnoreInstrumentation;
+import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
+import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
+import org.mpi_sws.jmc.checker.JmcModelChecker;
+import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
+import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
+
+/**
+ * Reads and writes of fields and array elements without a field or array instruction: those by {@code
+ * java.lang.reflect.Field} are events, the others are refused.
+ */
+@JmcIgnoreInstrumentation
+public class FieldAccessTest {
+
+    static JmcModelCheckerReport check(String strategy, JmcFunctionalTestTarget.Target program)
+            throws JmcCheckerException {
+        return new JmcModelChecker(
+                        new JmcCheckerConfiguration.Builder()
+                                .numIterations(strategy.equals("random") || strategy.equals("pct") ? 200 : 0)
+                                .strategyType(strategy)
+                                .seed(1L)
+                                .reportPath("build/test-results/jmc-report")
+                                .build())
+                .check(new JmcFunctionalTestTarget("fields", program));
+    }
+
+    static void refused(String strategy, String name, JmcFunctionalTestTarget.Target program) {
+        JmcCheckerException e =
+                assertThrows(JmcCheckerException.class, () -> check(strategy, program), strategy);
+        assertEquals("not supported: " + name, e.getMessage(), strategy);
+    }
+
+    static Set<Object> results(String strategy, Supplier<Object> program) throws JmcCheckerException {
+        Set<Object> found = new TreeSet<>();
+        check(strategy, () -> found.add(program.get()));
+        return found;
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "java.lang.invoke.VarHandle.get",
+                "java.lang.invoke.VarHandle.setOpaque",
+                "java.lang.invoke.VarHandle.getAcquire",
+                "java.lang.invoke.VarHandle.getAndAdd",
+                "java.lang.invoke.VarHandle.compareAndSet",
+                "java.lang.invoke.VarHandle.weakCompareAndSetPlain",
+                "java.lang.invoke.VarHandle.compareAndExchange",
+                "java.lang.invoke.VarHandle.toMethodHandle",
+                "sun.misc.Unsafe.getInt(Object, long)",
+                "sun.misc.Unsafe.putIntVolatile(Object, long, int)",
+                "sun.misc.Unsafe.compareAndSwapInt(Object, long, int, int)",
+                "sun.misc.Unsafe.getAndAddInt(Object, long, int)",
+                "java.lang.reflect.Array.getInt(Object, int)",
+                "java.lang.reflect.Array.set(Object, int, Object)",
+                "java.lang.invoke.MethodHandle.invokeExact on a handle to a field",
+                "java.lang.invoke.MethodHandle.invoke on a handle to a field",
+                "java.lang.invoke.MethodHandle.invokeWithArguments(Object[]) on a handle to a field",
+                "java.lang.invoke.MethodHandle.invokeExact on a handle that is not a direct one to a method",
+                "java.lang.invoke.MethodHandle.invoke on a handle to a method of Field"
+            })
+    void refusedCalls(String name) throws Throwable {
+        for (String strategy : new String[] {"random", "pct", "trust"}) {
+            refused(strategy, name, () -> FieldAccessPrograms.go(() -> FieldAccessPrograms.call(name)));
+        }
+        for (String strategy : new String[] {"must", "mp-state"}) {
+            refused(strategy, name, () -> FieldAccessPrograms.inProcess(name));
+        }
+        // outside a check it does what the JDK does
+        FieldAccessPrograms.call(name);
+    }
+
+    /** The handle was made before the check, where nothing is refused. */
+    @Test
+    void handleMadeBeforeTheCheck() {
+        MethodHandle getter = FieldAccessPrograms.getter();
+        refused(
+                "trust",
+                "java.lang.invoke.MethodHandle.invoke on a handle to a field",
+                () -> FieldAccessPrograms.go(() -> getter.invoke(new FieldAccessPrograms.Cell(1))));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "trust"})
+    void harmlessCalls(String strategy) throws JmcCheckerException {
+        check(strategy, FieldAccessPrograms::harmless);
+    }
+
+    /** As with a field instruction, an update is lost in some executions. */
+    @ParameterizedTest
+    @CsvSource({
+        "random, reflection", "random, boxed", "random, mixed", "random, lambda",
+        "pct, reflection", "pct, boxed", "pct, mixed", "pct, lambda",
+        "trust, reflection", "trust, boxed", "trust, mixed", "trust, lambda"
+    })
+    void reflectionIsAnEvent(String strategy, String how) throws JmcCheckerException {
+        assertEquals(Set.of(1, 2), results(strategy, () -> FieldAccessPrograms.adds(how)));
+    }
+
+    @Test
+    void sameExecutionsAsAFieldInstruction() throws JmcCheckerException {
+        int direct = check("trust", () -> FieldAccessPrograms.adds("direct")).getTotalIterations();
+        for (String how : new String[] {"reflection", "boxed", "mixed", "lambda"}) {
+            assertEquals(
+                    direct, check("trust", () -> FieldAccessPrograms.adds(how)).getTotalIterations(), how);
+        }
+        assertEquals(
+                check("trust", () -> FieldAccessPrograms.addsToStatic(false)).getTotalIterations(),
+                check("trust", () -> FieldAccessPrograms.addsToStatic(true)).getTotalIterations());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "trust"})
+    void staticFieldByReflection(String strategy) throws JmcCheckerException {
+        assertEquals(Set.of(8, 9), results(strategy, () -> FieldAccessPrograms.addsToStatic(true)));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "trust"})
+    void valuesAndExceptionsAreThoseOfJava(String strategy) throws JmcCheckerException {
+        assertEquals(Set.of(FieldAccessPrograms.types()), results(strategy, FieldAccessPrograms::types));
+        assertEquals(
+                Set.of(FieldAccessPrograms.failures()), results(strategy, FieldAccessPrograms::failures));
+    }
+
+    @Test
+    void finalFieldAndSerializableReference() {
+        refused(
+                "trust",
+                "a write to the final field " + FieldAccessPrograms.Cell.class.getName() + ".fixed by reflection",
+                FieldAccessPrograms::writesFinal);
+        FieldAccessPrograms.writesFinal();
+        refused("trust", "java.lang.reflect.Field.get(Object)", FieldAccessPrograms::serializable);
+    }
+
+    /** A process of a program with messages: the rule for static fields sees the write by reflection. */
+    @Test
+    void staticWriteOfAProcess() {
+        String direct =
+                assertThrows(
+                                JmcCheckerException.class,
+                                () -> check("mp-state", () -> FieldAccessPrograms.processWritesStatic(false)))
+                        .getMessage();
+        String reflection =
+                assertThrows(
+                                JmcCheckerException.class,
+                                () -> check("mp-state", () -> FieldAccessPrograms.processWritesStatic(true)))
+                        .getMessage();
+        assertEquals(direct, reflection);
+    }
+}
