@@ -21,6 +21,9 @@ import org.objectweb.asm.Opcodes;
  * A symbol literal and the symbol made by its name are one object in every execution. The JVM keeps
  * the object of a literal from the first execution on, where JMC does not reset it. If an execution
  * started with a new cache, the cache would make a second object, and a right program would fail.
+ * Under trust with the default for static initializers it would probably end with "no result" instead:
+ * the initializer of {@code Symbol$} would run at its first use in the first execution, and at the
+ * start in later ones.
  *
  * <p>As in {@link ScalaFirstUseTest} there is no Scala library on the class path. The classes are those
  * of {@code src/test/resources/scala-symbols}, with the names of the library and the same calls of the
