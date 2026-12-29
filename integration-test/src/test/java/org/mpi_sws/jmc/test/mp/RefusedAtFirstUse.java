@@ -8,6 +8,7 @@ import org.junit.jupiter.api.extension.ExtensionContext;
 import org.junit.jupiter.api.extension.InvocationInterceptor;
 import org.junit.jupiter.api.extension.ReflectiveInvocationContext;
 import org.mpi_sws.jmc.annotations.JmcIgnoreInstrumentation;
+import org.opentest4j.TestAbortedException;
 
 import java.lang.annotation.ElementType;
 import java.lang.annotation.Retention;
@@ -16,15 +17,16 @@ import java.lang.annotation.Target;
 import java.lang.reflect.Method;
 
 /**
- * Marks a test of {@code mp-state} whose program uses a class with static state, and says what the test meets in a
- * JVM whose agent initializes classes at their first use in every execution ({@code jmcManagedStatics=on}).
+ * Marks a test of {@code mp-state} or {@code must} whose program uses a class with static state, and says what the
+ * test meets in a JVM whose agent initializes classes at their first use in every execution ({@code
+ * jmcManagedStatics=on}).
  *
- * <p>That way of initializing classes is written for the strategies that pick one schedule at a time and for {@code
- * trust}. Under every other strategy the first use of a class inside a check ends the check with "class C is
- * initialized at its first use, not supported by this strategy", and {@code mp-state} is one of them. So with the
- * option on, a test with this annotation must fail, and its failure must carry that refusal for the class named
- * here; with the option off the test runs as it is written. A test that passes with the option on is reported as a
- * failure, so that the annotation is taken away on the day {@code mp-state} is supported.
+ * <p>That way of initializing classes is written for four strategies: {@code random}, {@code pct}, {@code fair-pct}
+ * and {@code trust}. Under every other strategy the first use of a class inside a check ends the check with "class C
+ * is initialized at its first use, not supported by this strategy", and {@code mp-state} and {@code must} are among
+ * them. So with the option on, a test with this annotation must fail, and its failure must carry that refusal for
+ * the class named here; with the option off the test runs as it is written. A test that passes with the option on is
+ * reported as a failure, so that the annotation is taken away on the day the strategy of the test is supported.
  *
  * <p>The same holds for the other refusal that this way of initializing classes makes, under every strategy: an
  * interface with a field that is not a constant ({@link #INTERFACE_FIELD}). A test whose program uses such an
@@ -89,6 +91,9 @@ public @interface RefusedAtFirstUse {
             Throwable failure = null;
             try {
                 invocation.proceed();
+            } catch (TestAbortedException skipped) {
+                // An assumption of the test does not hold: the test is skipped, with the option on as without it.
+                throw skipped;
             } catch (Throwable t) {
                 failure = t;
             }

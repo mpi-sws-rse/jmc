@@ -320,8 +320,9 @@ public class MpStateCheckTest {
     public void staticTable_underMpState_isFilledDuringTheCheck() throws Exception {
         JmcModelChecker checker = new JmcModelChecker(new JmcCheckerConfiguration.Builder()
                 .strategyType("mp-state").numIterations(100).seed(1L).reportPath(REPORT_PATH).build());
-        assertEquals(6, checker.check(new JmcFunctionalTestTarget("static-table", MpStateCheckTest::squares))
-                .getTotalIterations(), "iterations");
+        var report = checker.check(new JmcFunctionalTestTarget("static-table", MpStateCheckTest::squares));
+        assertEquals(6, report.getTotalIterations(), "iterations");
+        assertEquals(0, report.getBlockedIterations(), "blocked iterations");
     }
 
     /** Main receives one square from each of three processes and checks their sum and the table. */
