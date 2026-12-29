@@ -327,8 +327,13 @@ public class MustStrategy extends TrackActiveTasksStrategy
     private SetIndex.Covers uncoveredAnswer;
     /** Bug-finder mode: stop at the first uncovered summary; otherwise (full mode) continue. */
     private boolean stopAtFirst;
-    /** Set by the first uncovered summary in bug-finder mode: the next {@link #initIteration} stops the run. */
+    /**
+     * Set by the first uncovered summary in bug-finder mode, and by the {@link #iterationListener}: the next {@link
+     * #initIteration} stops the run.
+     */
     private boolean stopRequested;
+    /** Told of each validated iteration; {@code null} for none. */
+    private IterationListener iterationListener;
     /** Uncovered graphs: every summarised graph the specification does not cover. */
     private long uncoveredTotal;
     /** The distinct uncovered summaries. */
@@ -834,14 +839,44 @@ public class MustStrategy extends TrackActiveTasksStrategy
 
     /**
      * Sets what the parameters of the program (the variables of its conditions) satisfy: only the executions of
-     * parameters with this property are explored. If there are none, the program is not run ({@link #emptyTemplate()}).
-     * Needs a solver ({@link #setSolver}); without one the check fails. To be called before the check starts.
+     * parameters with this property are explored. If there are none, the program is not run, and the check ends with an
+     * error that says that nothing was checked ({@link #emptyTemplate()}). Needs a solver ({@link #setSolver}); without
+     * one the check fails. To be called before the check starts.
      *
      * @param base the constraint; {@code null} for none
      */
     public void setBaseConstraint(SymBool base) {
         refuseInCutoffMode("a base constraint");
         baseConstraint = base;
+    }
+
+    /**
+     * Sets the listener that is told of each event and of each explored execution. It changes nothing in the exploration,
+     * except that it can end it. To be called before the check starts.
+     *
+     * @param listener the listener; {@code null} for none
+     */
+    public void setIterationListener(IterationListener listener) {
+        refuseInCutoffMode("a listener of the iterations");
+        iterationListener = listener;
+    }
+
+    /**
+     * Tells the listener of the iteration that has just been validated.
+     *
+     * @param finished its graph
+     * @param blocked whether it counts as blocked
+     * @return what went wrong, or {@code null}
+     */
+    private String tellListener(ExecutionGraph finished, boolean blocked) {
+        try {
+            List<MpLabel.Constraint> path = conditionsOf(graph);
+            stopRequested |= !iterationListener.iterationEnded(new IterationListener.Finished(iterations - 1, finished,
+                    blocked, Collections.unmodifiableList(path), Map.copyOf(roleOfStable)));
+            return null;
+        } catch (RuntimeException | Error e) {
+            return "the listener of the iterations failed: " + describe(e);
+        }
     }
 
     /**
@@ -855,8 +890,8 @@ public class MustStrategy extends TrackActiveTasksStrategy
     }
 
     /**
-     * Whether the base constraint has no solution. The check then ends without an error and without an iteration, and
-     * {@link #exhausted()} is false: probably the constraint is a mistake.
+     * Whether the base constraint has no solution. The check then ends without an iteration and with an error, which is
+     * not one of the program: nothing was checked. {@link #exhausted()} is false. Probably the constraint is a mistake.
      *
      * @return whether it has none
      */
@@ -868,9 +903,9 @@ public class MustStrategy extends TrackActiveTasksStrategy
      * Starts the solver of a check, if it can be used, and tests the base constraint. In a mode that refuses symbolic
      * conditions none is started: {@link #updateEvent} refuses them.
      *
-     * @throws HaltCheckerException (ok) if the base constraint has no solution
+     * @throws HaltExecutionException if there is no verdict, or the base constraint is refused or has no solution
      */
-    private void startSolver() throws HaltCheckerException, HaltExecutionException {
+    private void startSolver() throws HaltExecutionException {
         closeSolver();
         unknown = null;
         emptyTemplate = false;
@@ -900,23 +935,30 @@ public class MustStrategy extends TrackActiveTasksStrategy
             throw noVerdict("the path solver did not decide the base constraint ", baseConstraint, why);
         }
         if (base == PathSolver.Answer.UNSAT) {
+            // An error, not the normal end of a check with 0 iterations, which would look like a success.
             emptyTemplate = true;
-            LOGGER.warn("must: empty template: the base constraint {} has no solution; the program is not run",
-                    baseConstraint);
-            throw HaltCheckerException.ok();
+            symbolicFault = true;
+            throw halt("nothing was checked: the base constraint " + baseConstraint + " has no solution (empty"
+                    + " template), so the program was not run");
         }
     }
 
     /** Gives the solver the base constraint and all conditions of a graph, with their outcomes, in stamp order. */
     private void resetSolver(Graph g) {
+        List<MpLabel.Constraint> conditions = conditionsOf(g);
+        atStep(SolverStep.RESET);
+        solverNumber = solver.reset(baseConstraint == null ? SymBool.of(true) : baseConstraint, conditions);
+    }
+
+    /** The conditions of a graph with their outcomes, in stamp order. */
+    private static List<MpLabel.Constraint> conditionsOf(Graph g) {
         List<MpLabel.Constraint> conditions = new ArrayList<>();
         for (Graph.Node n : g.nodesByStamp()) {
             if (n.label instanceof MpLabel.Constraint c) {
                 conditions.add(c);
             }
         }
-        atStep(SolverStep.RESET);
-        solverNumber = solver.reset(baseConstraint == null ? SymBool.of(true) : baseConstraint, conditions);
+        return conditions;
     }
 
     /** Ends the solver of the check, if there is one. */
@@ -975,10 +1017,10 @@ public class MustStrategy extends TrackActiveTasksStrategy
         this.report = report;
         clearIteration();
         if (stopRequested) {
-            // The first uncovered summary was found in the iteration that just ended. If no work
-            // was left anyway, the enumeration is complete all the same ("exhausted").
+            // The first uncovered summary was found in the iteration that just ended, or the listener ends the
+            // run. If no work was left anyway, the enumeration is complete all the same ("exhausted").
             exhausted = stack.isEmpty();
-            LOGGER.debug("must: stopping after an uncovered summary in iteration {}", uncoveredIteration);
+            LOGGER.debug("must: stopping after iteration {} (an uncovered summary, or the listener)", iterations);
             throw HaltCheckerException.ok();
         }
         if (iteration == 0) {
@@ -1186,6 +1228,9 @@ public class MustStrategy extends TrackActiveTasksStrategy
                         } catch (IllegalArgumentException e) {
                             problem = e.getMessage();
                         }
+                    }
+                    if (problem == null && iterationListener != null) {
+                        problem = tellListener(finished, blockedGraph);
                     }
                 }
             }
@@ -1416,6 +1461,9 @@ public class MustStrategy extends TrackActiveTasksStrategy
     @Override
     public void teardown(JmcModelCheckerReport report) {
         try {
+            if (iterationListener != null) {
+                iterationListener.checkEnded();
+            }
             super.teardown(report);
         } finally {
             closeSolver();
@@ -1433,6 +1481,9 @@ public class MustStrategy extends TrackActiveTasksStrategy
         if (cutoff != null) {
             cutoff.updateEvent(event);
             return;
+        }
+        if (iterationListener != null) {
+            iterationListener.eventRaised(event);
         }
         if (!collided && (event.getType() == JmcRuntimeEvent.Type.MP_CONSTRAINT_EVENT
                 || isLegacySymbolic(event.getType()))) {

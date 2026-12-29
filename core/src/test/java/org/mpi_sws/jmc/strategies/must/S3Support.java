@@ -539,7 +539,10 @@ final class S3Support {
 
     static Run empty(Prog p, SymBool base) {
         Run r = run(p, new Setup().base(base));
-        assertNull(r.thrown, r.text());
+        // A run that checks nothing must not end like a passed check (order of the coordinator, step C5).
+        assertNotNull(r.thrown, "a silent end: " + r.text());
+        assertTrue(chain(r.thrown).contains("nothing was checked"), r.text());
+        assertTrue(chain(r.thrown).contains("base constraint"), r.text());
         assertTrue(r.s.emptyTemplate(), r.text());
         assertNull(r.s.unknown(), r.text());
         assertEquals(0, r.started, "the program was run: " + r.text());

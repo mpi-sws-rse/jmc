@@ -272,11 +272,11 @@ class C3SmokeTest {
         Run empty = new Run();
         empty.must.setBaseConstraint(x().gt(0).and(x().lt(0)));
         empty.check(started::incrementAndGet);
-        assertNull(empty.thrown, () -> S1RefusalTest.chain(empty.thrown));
+        empty.failed("must: nothing was checked: the base constraint");
         assertTrue(empty.must.emptyTemplate());
+        assertNull(empty.must.unknown());
         assertFalse(empty.must.exhausted());
         assertEquals(0, empty.must.iterations());
-        empty.closed();
 
         Run unknown = new Run();
         unknown.must.newSolver = () -> {

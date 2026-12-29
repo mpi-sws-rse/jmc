@@ -8,6 +8,7 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.Set;
+import java.util.function.Predicate;
 
 /**
  * Finds the plain threads of the program in a cutoff run: threads that are neither processes nor of the tool. A cutoff
@@ -53,9 +54,14 @@ final class PlainThreads {
      * @return a live plain thread of the program, or {@code null} if there is none
      */
     synchronized Thread findByIds() {
+        return findByIds(Set.of(), t -> false);
+    }
+
+    /** As {@link #findByIds()}, without the threads of the {@code ids} and those that are {@code excepted}. */
+    synchronized Thread findByIds(Set<Long> ids, Predicate<Thread> excepted) {
         for (long id : bean.getAllThreadIds()) {
-            if (!knownIds.contains(id)) {
-                return find();
+            if (!knownIds.contains(id) && !ids.contains(id)) {
+                return find(excepted);
             }
         }
         return null;
@@ -68,9 +74,14 @@ final class PlainThreads {
      * @return a live plain thread of the program, or {@code null} if there is none
      */
     synchronized Thread find() {
+        return find(t -> false);
+    }
+
+    /** As {@link #find()}, without the threads that are {@code excepted}. */
+    synchronized Thread find(Predicate<Thread> excepted) {
         // Not by the thread groups: their monitors can be held by the program for ever.
         for (Thread t : Thread.getAllStackTraces().keySet()) {
-            if (known.contains(t)) {
+            if (known.contains(t) || excepted.test(t)) {
                 continue;
             }
             if (ofTheJvm(t)) {

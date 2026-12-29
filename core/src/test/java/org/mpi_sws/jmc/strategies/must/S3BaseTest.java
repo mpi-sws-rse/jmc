@@ -1,7 +1,6 @@
 package org.mpi_sws.jmc.strategies.must;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mpi_sws.jmc.strategies.must.S3Support.X;
 import static org.mpi_sws.jmc.strategies.must.S3Support.Y;
 import static org.mpi_sws.jmc.strategies.must.S3Support.count;
@@ -41,15 +40,10 @@ class S3BaseTest {
         }), base(X.gt(0).and(X.lt(4))), 3, 0);
     }
 
-    /**
-     * Present behaviour, TO CHANGE IN C5: the check ends without an error and with 0 iterations, and only {@code
-     * emptyTemplate()} tells that nothing was checked. C5 makes this a loud result.
-     */
+    /** The check ends with an error that says that nothing was checked; the program is not started. */
     @Test
     void e2_e3_e4_unsatisfiable() {
-        S3Support.Run r = empty(prog("E2", POSITIVE), X.gt(0).and(X.lt(0)));
-        assertEquals(0, r.report.getTotalIterations(), r.text());
-        assertNull(r.report.getErrorMessage(), r.text());
+        empty(prog("E2", POSITIVE), X.gt(0).and(X.lt(0)));
         empty(prog("E3", POSITIVE), X.times(2).eq(1));
         empty(prog("E4", POSITIVE), SymBool.of(false));
         empty(prog("E4/choice", c -> c.choose(2)), SymBool.of(false));
