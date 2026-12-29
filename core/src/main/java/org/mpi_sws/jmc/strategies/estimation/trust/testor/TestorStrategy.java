@@ -185,6 +185,12 @@ public class TestorStrategy extends TrustStrategy implements EstimationStrategy 
         saveResults();
     }
 
+    /** No: the number of executions with waiting tasks has not been checked for the estimates. */
+    @Override
+    protected boolean supportsWait() {
+        return false;
+    }
+
     /** Adds the revisits of the tasks that wait for a lock in the deadlock to the frontier. */
     @Override
     protected void endDeadlock() {

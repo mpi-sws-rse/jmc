@@ -82,7 +82,7 @@ has no execution in which the time runs out, and would miss what the program doe
 pool never times out: after a shutdown it waits until all tasks have ended and returns `true`; without a shutdown it
 returns `false` at once. A failure that needs the time to run out after the shutdown, while tasks still run, is not
 found. If the tasks can never end because of a deadlock, the check ends with "not supported": under `trust` and the
-estimators built on it for a deadlock on locks, under `random`, `pct` and `fair-pct` for every deadlock
+estimators built on it if a thread waits for a lock or for a notification, under `random`, `pct` and `fair-pct` for every deadlock
 that they find. The same holds for a deadlock after a call that can end a wait in Java but not in JMC, wherever it was in
 the execution: `Future.cancel`, `shutdownNow`, `invokeAll`, `invokeAny`, a periodic task, or an interrupt of main or of
 a pool's thread. The failure of a thread or task that came before is reported instead. `invokeAll` and `invokeAny` ignore their time limit.
@@ -98,6 +98,14 @@ a pool's thread. The failure of a thread or task that came before is reported in
   with one worker made by `newFixedThreadPool` or `newSingleThreadExecutor` tasks can wait: they run in the order of
   their submission. Under these four strategies, `isTerminated()` of any pool that is shut down ends the check as
   incomplete, unless the same thread has called `awaitTermination()` after the shutdown and before it.
+
+## wait and notify under trust
+
+`trust` explores programs with `wait()`, `notifyAll()` and `notify()`. An execution in which a thread waits for ever is
+counted as blocked and is no failure, also if main has ended or the thread is a daemon thread. A thread that a false
+assumption has stopped sends no more notifications. The check ends with "not
+supported" at a `notify()` while several threads wait on the object, at a wait with a time limit, and at a wait on a
+`Thread` object. The estimators built on `trust` refuse every wait.
 
 ## Threads that main does not join
 

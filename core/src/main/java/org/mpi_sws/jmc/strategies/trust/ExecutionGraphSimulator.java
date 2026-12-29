@@ -57,7 +57,14 @@ public class ExecutionGraphSimulator {
      * @param event the runtime event.
      */
     public void updateEvent(JmcRuntimeEvent event) {
-        List<Event> trustEvents = EventFactory.fromRuntimeEvent(event);
+        List<Event> trustEvents = EventFactory.ofWaitOrNotification(event);
+        if (trustEvents.isEmpty()) {
+            trustEvents = EventFactory.fromRuntimeEvent(event);
+        } else if (event.getType() == JmcRuntimeEvent.Type.WAIT_EVENT) {
+            // Only a release here: without the acquires of the locks, this graph does not know which
+            // notification ends the wait.
+            trustEvents.get(0).setAttribute(EventUtils.WAIT, false);
+        }
         // Update the execution graph based on the event
         if (event.getType() == JmcRuntimeEvent.Type.FAIR_BLOCKING_LOCK_ACQUIRE_EVENT) {
             return;

@@ -136,8 +136,7 @@ public class JmcObject {
     }
 
     /**
-     * Replacement for {@code o.notify()}: reports a {@code NOTIFY_EVENT}, and yields
-     * unless the strategy needs an event in each step.
+     * Replacement for {@code o.notify()}: reports a {@code NOTIFY_EVENT}, and yields.
      *
      * <p>Looks up the monitor's {@link JmcReentrantLock} (throwing if the task does not
      * hold the monitor); {@code TrackWaitNotify} then moves one of the object's waiters
@@ -169,7 +168,7 @@ public class JmcObject {
 
     /**
      * Replacement for {@code o.notifyAll()}: reports a {@code NOTIFY_ALL_EVENT}, and
-     * yields unless the strategy needs an event in each step.
+     * yields.
      *
      * <p>Looks up the monitor's {@link JmcReentrantLock} (throwing if the task does not
      * hold the monitor); {@code TrackWaitNotify} then moves all of the object's waiters
@@ -191,13 +190,19 @@ public class JmcObject {
     }
 
     /**
-     * Reports the event, and yields unless the strategy needs an event in each step. Neither an interrupt
-     * meanwhile nor a halt without an error is the matter of notify.
+     * Reports the event, and yields. Neither an interrupt meanwhile nor a halt without an error is the
+     * matter of notify. A task that was halted notifies nobody: what it does in a {@code finally}
+     * block, for example after a false assumption, is no part of the execution.
      */
     private static void reportNotification(JmcRuntimeEvent event) {
+        if (JmcRuntime.isTaskHalted() && !JmcRuntime.hasExecutionEnded()) {
+            // It goes on with its cleanup, which can release a lock that another task waits for.
+            JmcRuntime.countStep();
+            return;
+        }
         try {
             JmcRuntime.updateEvent(event);
-            JmcRuntime.yieldAfterUnorderedEvent();
+            JmcRuntime.yield();
         } catch (HaltExecutionException e) {
             if (!(e.givenCause() instanceof InterruptedException)
                     && e.getType() != HaltExecutionException.Type.ALL_OK) {
