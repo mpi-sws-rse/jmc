@@ -70,6 +70,8 @@ public final class JmcRefusal {
         final AtomicReference<Refusal> refused = new AtomicReference<>();
         /** The thread of the check; it runs the main task of the program. */
         final Thread checker = Thread.currentThread();
+        /** The generation in which the check began; its executions have this one or a later one. */
+        final long began = Generation.current();
     }
 
     /** The running check, or null. */
@@ -194,6 +196,36 @@ public final class JmcRefusal {
      */
     static Object current() {
         return run;
+    }
+
+    /**
+     * Whether a generation is one of a check.
+     *
+     * @param check the check, from {@link #current}
+     * @param generation the generation
+     * @return whether the check had begun in that generation
+     */
+    static boolean includes(Object check, long generation) {
+        return generation >= ((Run) check).began;
+    }
+
+    /**
+     * Records that a class outside the agent's packages uses a field of an interface inside them
+     * that is not a constant. The JVM initializes such a field once, and the runtime cannot set
+     * it again in every execution, whoever reads it.
+     *
+     * @param className the class outside the packages
+     * @param field the field, as the name of its interface, a dot and its name
+     */
+    public static void outsideClassUsesInterfaceField(String className, String field) {
+        OUTSIDE_USE.compareAndSet(
+                null,
+                "not supported: class "
+                        + className
+                        + ", which is outside the instrumented packages, uses the static field "
+                        + field
+                        + " of an interface, which is not a constant and is not set again in"
+                        + " every execution; declare the field in a class");
     }
 
     /**

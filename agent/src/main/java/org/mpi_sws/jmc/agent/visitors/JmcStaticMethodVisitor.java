@@ -20,7 +20,8 @@ import java.util.Objects;
  *   <li>{@code $staticInitImplicit()} — brackets {@code $staticInitBody} with {@code
  *       JmcRuntimeUtils.startStaticInitEventWithoutYield()} / {@code endStaticInitEventWithoutYield()};
  *   <li>a recreated {@code <clinit>} that calls {@code $staticInitImplicit} between {@code
- *       StaticInitOrder.begin} and {@code StaticInitOrder.end}, then registers the class via
+ *       StaticInitOrder.begin} and {@code StaticInitOrder.end}, or {@code
+ *       StaticInitOrder.failed} when it ends with a throwable, then registers the class via
  *       {@code JmcRuntimeUtils.registerStaticInitializedClass} (so a class is registered after
  *       the classes that the JVM initializes inside its initializer), and registers any static
  *       {@code ExecutorService} fields. For an agent that does not instrument field accesses
@@ -356,7 +357,15 @@ public class JmcStaticMethodVisitor extends ClassVisitor {
         mv.visitInsn(Opcodes.RETURN);
         if (registersAtEnd) {
             mv.visitLabel(thrown);
-            visitOrderCall(mv, "failed");
+            mv.visitInsn(Opcodes.DUP);
+            mv.visitLdcInsn(Type.getObjectType(className));
+            mv.visitInsn(Opcodes.SWAP);
+            mv.visitMethodInsn(
+                    Opcodes.INVOKESTATIC,
+                    "org/mpi_sws/jmc/runtime/StaticInitOrder",
+                    "failed",
+                    "(Ljava/lang/Class;Ljava/lang/Throwable;)V",
+                    false);
             mv.visitInsn(Opcodes.ATHROW);
         }
         mv.visitMaxs(-1, -1);

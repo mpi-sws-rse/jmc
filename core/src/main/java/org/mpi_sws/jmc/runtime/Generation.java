@@ -259,6 +259,22 @@ public final class Generation {
     }
 
     /**
+     * Returns the generation that the work of the calling thread belongs to: the one it carries,
+     * or the current one for a thread that carries none.
+     *
+     * @return the generation of the calling thread
+     */
+    public static long ofCallingThread() {
+        Thread t = Thread.currentThread();
+        if (t instanceof GenerationCarrier) {
+            long g = ((GenerationCarrier) t).carriedGeneration();
+            return g == GenerationCarrier.NONE ? current : g;
+        }
+        Long g = CARRIED.get();
+        return g == null ? current : g;
+    }
+
+    /**
      * Tells whether the calling thread is a leftover thread: a carrier, or a thread carrying a generation ({@link
      * #carry}), whose work belongs to an earlier generation.
      *

@@ -79,7 +79,7 @@ public final class JmcOutsideUseScan {
     private static final class Info {
         boolean readable;
         boolean jvmInitialized;
-        /** An interface that is not marked to be ignored: its fields are never set again. */
+        /** An interface; unless it is marked to be ignored, its fields are never set again. */
         boolean isInterface;
         boolean ignored;
         String superName;
@@ -438,7 +438,17 @@ public final class JmcOutsideUseScan {
             return;
         }
         if (field != null) {
-            JmcRefusal.outsideClassUsesStatic(name, field);
+            record(name, field, loader);
+        }
+    }
+
+    /** Records the use of a field, given as the name of its class, a dot and its name. */
+    private static void record(String reader, String field, ClassLoader loader) {
+        String declaring = field.substring(0, field.lastIndexOf('.')).replace('.', '/');
+        if (info(declaring, loader).isInterface) {
+            JmcRefusal.outsideClassUsesInterfaceField(reader, field);
+        } else {
+            JmcRefusal.outsideClassUsesStatic(reader, field);
         }
     }
 
@@ -510,8 +520,7 @@ public final class JmcOutsideUseScan {
                     lookUp(lookup.owner(), lookup.field(), loader, lookup.inScope(), 0, missing);
             if (declaring != null && !declaring.isEmpty()) {
                 String name = lookup.field().substring(0, lookup.field().indexOf(':'));
-                JmcRefusal.outsideClassUsesStatic(
-                        lookup.reader(), declaring.replace('/', '.') + '.' + name);
+                record(lookup.reader(), declaring.replace('/', '.') + '.' + name, loader);
             } else if (declaring == null) {
                 waitFor(missing, lookup, loader);
             }

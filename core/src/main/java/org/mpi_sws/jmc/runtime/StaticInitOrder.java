@@ -122,8 +122,10 @@ public final class StaticInitOrder {
     private static final ThreadLocal<Class<?>> AGAIN = new ThreadLocal<>();
 
     /**
-     * Classes whose initializers need each other, each with the text of its refusal. Their static
-     * fields are wrong once the initializers are run again.
+     * Classes whose static fields are wrong once the initializers are run again, each with the
+     * text of its refusal: classes whose initializers need each other, classes that an
+     * initializer has used that then ended with a throwable, and classes whose initializer has
+     * read a field of an interface that is not a constant.
      */
     private static final Map<Class<?>, String> FOUND = new ConcurrentHashMap<>();
 
@@ -136,6 +138,13 @@ public final class StaticInitOrder {
      * different when the initializer is run again, so these classes are wrong with it.
      */
     private static final Map<Class<?>, Set<Class<?>>> WRITTEN = new ConcurrentHashMap<>();
+
+    /**
+     * For a class, the classes of which its initializer read or wrote a static field when the
+     * JVM ran it. If the initializer ends with a throwable when it is run again, what it did to
+     * them in the first run may be missing, so these classes are wrong with it.
+     */
+    private static final Map<Class<?>, Set<Class<?>>> TOUCHED = new ConcurrentHashMap<>();
 
     /** For a field, as owner and name: the text of its refusal, or the empty text. */
     private static final Map<String, String> FIELDS = new ConcurrentHashMap<>();
@@ -156,7 +165,7 @@ public final class StaticInitOrder {
     /** The number of initializers that the JVM is running, in all threads. */
     private static final AtomicInteger running = new AtomicInteger();
 
-    /** Whether a dependence has been found in this JVM. */
+    /** Whether {@link #FOUND} or {@link #WRONG} has an entry. */
     private static volatile boolean anyFound;
 
     /**
@@ -202,7 +211,8 @@ public final class StaticInitOrder {
     }
 
     /**
-     * Called when the initializer of a class that the JVM runs has ended, also by a throwable.
+     * Called when the initializer of a class that the JVM runs has ended. After a throwable,
+     * {@link #failed} calls it.
      *
      * @param type the class
      */
@@ -229,16 +239,22 @@ public final class StaticInitOrder {
      * every class of which this initializer has read or written a static field are taken as
      * wrong: a check in which a static field of one of them is accessed ends as not supported.
      * A use of the failed class itself is not seen, since it fails in the JVM first; so the
-     * rest of the check in which the initializer failed is refused as a whole. A later check
-     * that uses the class gets the error of the JVM.
+     * rest of the check in which the initializer failed is refused as a whole, also if a thread
+     * that an earlier execution of that check has left behind ran the initializer. A later
+     * check that uses the class gets the error of the JVM.
      *
      * @param type the class
+     * @param thrown the throwable
      */
-    public static void failed(Class<?> type) {
-        String refusal =
+    public static void failed(Class<?> type, Throwable thrown) {
+        String start =
                 "the static initializer of class "
                         + type.getName()
-                        + " has ended with an exception; JMC cannot run it again, so the"
+                        + " has ended with "
+                        + how(thrown);
+        String refusal =
+                start
+                        + "; JMC cannot run it again, so the"
                         + " static fields that it has used can hold values that no execution"
                         + " in Java has";
         for (Frame frame : RUNNING.get()) {
@@ -250,18 +266,29 @@ public final class StaticInitOrder {
         }
         FOUND.putIfAbsent(type, refusal);
         anyFound = true;
-        Object check = Generation.isLeftover() ? null : JmcRefusal.current();
-        if (check != null) {
+        // The check is read before the generation: a check that begins in between has a later
+        // generation than this thread, so it is not taken for the check of this thread.
+        Object check = JmcRefusal.current();
+        if (check != null && JmcRefusal.includes(check, Generation.ofCallingThread())) {
             // A use of the class itself fails in the JVM before it is seen here, so the rest of
             // this check is refused whatever it uses.
-            failedText =
-                    "the static initializer of class "
-                            + type.getName()
-                            + " has ended with an exception; JMC cannot run it again, so the"
-                            + " check cannot go on";
+            failedText = start + "; JMC cannot run it again, so the check cannot go on";
             failedIn = check;
         }
         end(type);
+    }
+
+    /** Names what ended an initializer: the program's throwable, or JMC ending the thread. */
+    private static String how(Throwable thrown) {
+        if (thrown instanceof ThreadExit
+                || thrown instanceof HaltExecutionException
+                || thrown instanceof HaltTaskException
+                || thrown instanceof HaltCheckerException
+                || thrown instanceof JmcUnsupportedFeatureException
+                || thrown instanceof JmcUnsupportedEventException) {
+            return "JMC ending its thread, not with an exception of the program";
+        }
+        return "an exception (" + thrown.getClass().getName() + ")";
     }
 
     /**
@@ -283,12 +310,20 @@ public final class StaticInitOrder {
             return;
         }
         anyFound = true;
-        markWrong(
-                type,
+        String refusal =
                 "the static initializer of class "
                         + type.getName()
-                        + " has ended with an exception when JMC ran it again, so its static"
-                        + " fields can hold values that no execution in Java has");
+                        + " has ended with an exception ("
+                        + thrown.getClass().getName()
+                        + ") when JMC ran it again, so the static fields that it uses can hold"
+                        + " values that no execution in Java has";
+        markWrong(type, refusal);
+        Set<Class<?>> touched = TOUCHED.get(type);
+        if (touched != null) {
+            for (Class<?> other : touched) {
+                markWrong(other, refusal);
+            }
+        }
     }
 
     /**
@@ -498,6 +533,8 @@ public final class StaticInitOrder {
             inner.accessed.merge(field, write, Boolean::logicalOr);
             if (declaring != null) {
                 inner.touched.add(declaring);
+                TOUCHED.computeIfAbsent(inner.type, type -> ConcurrentHashMap.newKeySet())
+                        .add(declaring);
             }
             if (write && declaring != null) {
                 inner.written.add(declaring);
