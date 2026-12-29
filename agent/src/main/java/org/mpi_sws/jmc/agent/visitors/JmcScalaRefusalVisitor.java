@@ -58,8 +58,10 @@ import java.util.stream.Stream;
  *       not instrumented;
  *   <li>the waits of a future, for a caller that does not use {@code Await}: {@code ready} and {@code
  *       result} of the library's promise, also if it is completed; the constructor of the latch on
- *       which an unfinished one waits, if only the latch is not instrumented; and the calls that park
- *       in {@code Future.never};
+ *       which an unfinished one waits, if only the latch is not instrumented (in Scala 2.13.16 the
+ *       promise that makes it is refused just before, by {@link JmcUnmodelledVisitor}, since the
+ *       latch extends a class of {@code java.util.concurrent}); and the calls that park in {@code
+ *       Future.never};
  *   <li>the methods of {@code SyncVar}, {@code Channel} and {@code SyncChannel} that wait.
  * </ul>
  *
