@@ -7,7 +7,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mpi_sws.jmc.api.mp.MpProcess;
+import org.mpi_sws.jmc.api.mp.Nondet;
 import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
 import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
 import org.mpi_sws.jmc.checker.JmcModelChecker;
@@ -23,18 +26,23 @@ public class EndedByTheProgramTest {
     private static final String NOTE = "the program ended the check with HaltCheckerException";
 
     private static JmcModelCheckerReport check(String strategy, Runnable program) throws JmcCheckerException {
+        return check(strategy, 1L, program);
+    }
+
+    private static JmcModelCheckerReport check(String strategy, long seed, Runnable program)
+            throws JmcCheckerException {
         return new JmcModelChecker(
                         new JmcCheckerConfiguration.Builder()
                                 .strategyType(strategy)
                                 .numIterations(5)
-                                .seed(1L)
+                                .seed(seed)
                                 .reportPath("build/test-results/ended-by-the-program")
                                 .build())
                 .check(new JmcFunctionalTestTarget("end", program::run));
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"random", "pct", "trust", "must", "mp-state"})
+    @ValueSource(strings = {"random", "pct", "trust", "must", "mp-state", "mp-random"})
     void mainSaysThatItIsDone(String strategy) throws Exception {
         for (HaltCheckerException halt :
                 new HaltCheckerException[] {HaltCheckerException.ok(), HaltCheckerException.timeout()}) {
@@ -82,6 +90,52 @@ public class EndedByTheProgramTest {
                                             throw HaltCheckerException.ok();
                                         }));
         assertTrue(e.getMessage().contains("of the thread"), e.getMessage());
+    }
+
+    /**
+     * The same for a process. Main may end the check before the process has run; then nothing has failed yet, and the
+     * check is incomplete. With {@code await} it never does.
+     */
+    @ParameterizedTest
+    @CsvSource({"must, false", "must, true", "mp-random, false", "mp-random, true"})
+    void aFailureOfAProcessIsReported(String strategy, boolean await) throws Exception {
+        int reported = 0;
+        for (long seed = 1; seed <= 10; seed++) {
+            boolean[] failed = new boolean[1];
+            String message = null;
+            try {
+                JmcModelCheckerReport report =
+                        check(
+                                strategy,
+                                seed,
+                                () -> {
+                                    MpProcess.Handle p =
+                                            MpProcess.spawn(
+                                                    "p",
+                                                    () -> {
+                                                        failed[0] = true;
+                                                        throw new AssertionError("of the process");
+                                                    });
+                                    if (await) {
+                                        try {
+                                            p.await();
+                                        } catch (RuntimeException | Error e) {
+                                            // main goes on
+                                        }
+                                    } else {
+                                        Nondet.chooseIndex(2);
+                                    }
+                                    throw HaltCheckerException.ok();
+                                });
+                assertEquals(NOTE, report.getIncomplete());
+            } catch (JmcCheckerException e) {
+                message = String.valueOf(e.getMessage());
+                assertTrue(message.contains("of the process"), message);
+                reported++;
+            }
+            assertEquals(failed[0], message != null, "failed, and reported");
+        }
+        assertTrue(reported > 0, "the process never ran");
     }
 
     /** In a thread the halt is an exception like any other: it ends the thread, and the exploration goes on. */

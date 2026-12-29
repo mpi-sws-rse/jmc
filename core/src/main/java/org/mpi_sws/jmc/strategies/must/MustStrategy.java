@@ -825,8 +825,12 @@ public class MustStrategy extends TrackActiveTasksStrategy
         try {
             super.resetIteration(iteration);
             if (problem == null && endedByTheProgram) {
-                // Main has cut this execution short: it is no outcome, and what is still open in it is no fault.
+                // Main has cut this execution short: it is no outcome, and what is still open in it is no fault. An
+                // assertion that has failed in it has failed.
                 skippedIterations++;
+                if (!asserted.isEmpty()) {
+                    assertionIterations++;
+                }
                 return;
             }
             if (problem == null && !collided && !pendingNotStarted.isEmpty()) {
