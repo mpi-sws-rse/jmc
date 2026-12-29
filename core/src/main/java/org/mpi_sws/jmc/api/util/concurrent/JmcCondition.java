@@ -6,8 +6,8 @@ import org.mpi_sws.jmc.runtime.Generation;
 import org.mpi_sws.jmc.runtime.JmcRefusal;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.strategies.SchedulingStrategy;
+import org.mpi_sws.jmc.strategies.mp.MpAwareStrategy;
 import org.mpi_sws.jmc.strategies.must.MustStrategy;
-import org.mpi_sws.jmc.strategies.state.StateStrategy;
 import org.mpi_sws.jmc.strategies.trust.MeasureGraphCoverageStrategy;
 import org.mpi_sws.jmc.strategies.trust.TrustStrategy;
 
@@ -46,8 +46,8 @@ import java.util.concurrent.locks.Condition;
  * the wait.
  *
  * <p>Not modelled, and ends the check: a wait with a time limit, and a wait under a strategy other
- * than trust (not the estimators built on it), random, the strategies built on random such as pct and
- * fair-pct, and jmt. An interrupt of a waiting thread is not modelled either; the report of the check
+ * than trust (not the estimators built on it), random, pct, fair-pct, the estimators built on random, and
+ * jmt. It ends the check also when graph coverage is measured. An interrupt of a waiting thread is not modelled either; the report of the check
  * names this limit.
  */
 final class JmcCondition implements Condition {
@@ -130,10 +130,8 @@ final class JmcCondition implements Condition {
     }
 
     private void enqueueAndWait() throws InterruptedException {
+        checkHeld();
         int holds = lock.holdsOfCaller();
-        if (holds == 0) {
-            throw new IllegalMonitorStateException();
-        }
         if (JmcObject.notifiesNobody()) {
             // It would take a signal from another thread. It is halted again, with the lock held.
             JmcRuntime.rethrowIfCutShort();
@@ -195,6 +193,8 @@ final class JmcCondition implements Condition {
 
     private void checkHeld() {
         if (!lock.isHeldByCaller()) {
+            // A thread that was stopped while it took the lock ends with the reason of the stop.
+            JmcRuntime.rethrowIfCutShort();
             throw new IllegalMonitorStateException();
         }
     }
@@ -215,8 +215,9 @@ final class JmcCondition implements Condition {
     }
 
     /**
-     * These strategies drop the events of a wait, and the thread would go on without a signal, or refuse
-     * the wait under the name of {@code Object.wait()}.
+     * Most of these strategies drop the events of a wait, and the thread would go on without a signal, or
+     * refuse the wait under the name of {@code Object.wait()}. Those for message passing do not end an
+     * execution in which a thread waits without end. A measurement of the coverage does not count the wait.
      */
     private static void refuseWithoutWaiting(String method) {
         SchedulingStrategy strategy = JmcRuntime.strategy();
@@ -224,7 +225,7 @@ final class JmcCondition implements Condition {
                 || strategy instanceof MeasureGraphCoverageStrategy
                 || strategy instanceof TrustStrategy trust && !trust.supportsWait()
                 || strategy instanceof MustStrategy
-                || strategy instanceof StateStrategy) {
+                || strategy instanceof MpAwareStrategy) {
             throw refused(method + " under this strategy; random, pct, trust and jmt support it");
         }
     }

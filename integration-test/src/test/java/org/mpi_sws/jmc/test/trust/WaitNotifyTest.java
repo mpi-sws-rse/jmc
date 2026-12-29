@@ -467,6 +467,32 @@ public class WaitNotifyTest {
         assertEquals(500, results.size());
     }
 
+    /**
+     * As above under trust, by hand: the halted thread takes the lock in one of 3 places if the other
+     * thread does not wait, and in one of 4 if it does.
+     */
+    @ParameterizedTest
+    @EnumSource(SchedulingPolicy.class)
+    void awaitOfAHaltedThreadTrust(SchedulingPolicy policy) throws Exception {
+        assertEquals(
+                List.of("0", "0", "0", "1", "1", "1", "1"),
+                results(
+                        configuration(policy).build(),
+                        WaitNotifyProgram::awaitsAfterAnAssumption,
+                        new int[1]));
+    }
+
+    /** The signal comes after the wait has begun, or before it and is lost. */
+    @ParameterizedTest
+    @EnumSource(SchedulingPolicy.class)
+    void lostSignalOfACondition(SchedulingPolicy policy) throws Exception {
+        int[] blocked = new int[1];
+        assertEquals(
+                List.of("woken"),
+                results(configuration(policy).build(), WaitNotifyProgram::awaitsAlways, blocked));
+        assertEquals(1, blocked[0]);
+    }
+
     /** The halted thread goes on with its cleanup after the notification: main can see its write. */
     @ParameterizedTest
     @ValueSource(strings = {"trust", "random"})

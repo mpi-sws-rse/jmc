@@ -355,6 +355,25 @@ final class WaitNotifyProgram {
         return "" + waited[0];
     }
 
+    /** A thread waits at a condition of a lock without looking for a reason: a signal can come too early. */
+    static String awaitsAlways() {
+        ReentrantLock lock = new ReentrantLock();
+        Condition changed = lock.newCondition();
+        Thread waiting =
+                new Thread(
+                        () -> {
+                            lock.lock();
+                            awaitOn(changed);
+                            lock.unlock();
+                        });
+        waiting.start();
+        lock.lock();
+        changed.signal();
+        lock.unlock();
+        joinAll(List.of(waiting));
+        return "woken";
+    }
+
     /**
      * As {@link #waitsAfterAnAssumption}, with a condition of a lock.
      *
