@@ -25,6 +25,10 @@ public class RandomBytesTest {
             super(1L, "build/test-results/random-bytes");
         }
 
+        int count() {
+            return writes.get();
+        }
+
         @Override
         public boolean needsArrayElements() {
             return true;
@@ -48,7 +52,7 @@ public class RandomBytesTest {
                                 .reportPath("build/test-results/random-bytes")
                                 .build())
                 .check(new JmcFunctionalTestTarget("bytes", program::run));
-        return strategy.writes.get();
+        return strategy.count();
     }
 
     @Test
