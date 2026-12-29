@@ -200,8 +200,10 @@ public final class JmcOutsideUseScan {
             loadedSinceCompared = false;
             try {
                 for (Class<?> c : loaded.get()) {
-                    if (COMPARED.add(c)) {
+                    if (!COMPARED.contains(c)) {
                         compare(c);
+                        // Only now: a class at which the comparison fails is compared again.
+                        COMPARED.add(c);
                     }
                 }
                 countAtComparison = count;
@@ -248,7 +250,8 @@ public final class JmcOutsideUseScan {
             return;
         }
         // The agent loads classes of its own libraries during a transformation, and the JDK
-        // generates classes for reflection and proxies; none of them names a field.
+        // generates classes for reflection and proxies; none of them names a field of the
+        // program.
         if (isAgentLibrary(name)
                 || name.startsWith("jdk.internal.reflect.")
                 || Proxy.isProxyClass(c)) {
@@ -265,8 +268,8 @@ public final class JmcOutsideUseScan {
                 classFile = null;
             }
             if (classFile != null) {
-                shownInside(loader, name);
                 check(classFile, loader, name, scope);
+                shownInside(loader, name);
                 return;
             }
         }
@@ -352,7 +355,7 @@ public final class JmcOutsideUseScan {
         }
         if (inScope.test(name)) {
             if (reportInside) {
-                JmcRefusal.classNotInstrumented(name);
+                JmcRefusal.insideClassLoadedUnseen(name);
             }
             return;
         }

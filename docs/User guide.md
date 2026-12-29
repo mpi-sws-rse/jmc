@@ -132,9 +132,12 @@ There are two remedies:
   keep their values from one execution to the next. A check also ends with "not supported" once a
   class outside the instrumented packages has been loaded that reads or writes a static field of a
   class inside them: that access would not initialise the class. The message names the class; have
-  it instrumented too. The same happens once a class has been loaded that the agent was not shown,
-  which the JVM does while another class is being loaded: the message says so, and loading the
-  class before the check starts avoids it. Not noticed: an access by reflection from a class
+  it instrumented too. The JVM does not show the agent a class that is loaded while another class
+  is being loaded. Such a class ends the check as well if it is inside the instrumented packages,
+  or if it is outside them and a class loader of the program defines it or it has no class file;
+  the message says so, and loading the class before the check starts avoids it. One on the class
+  path is read then and refused only for such an access; classes that Java generates for
+  reflection, proxies and lambdas are left out. Not noticed: an access by reflection from a class
   outside the packages; an access from a class of the packages `org.apache.logging.log4j` or
   `org.objectweb.asm` that the agent was not shown; and, if no packages are named, a class that
   was loaded without being shown to the agent.

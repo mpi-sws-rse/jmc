@@ -97,7 +97,9 @@ public final class JmcRefusal {
      * @param className the name of the class, with dots
      */
     public static void classNotInstrumented(String className) {
-        NOT_INSTRUMENTED.compareAndSet(null, className);
+        synchronized (NOT_INSTRUMENTED) {
+            NOT_INSTRUMENTED.compareAndSet(null, className);
+        }
     }
 
     /**
@@ -108,8 +110,12 @@ public final class JmcRefusal {
      * @param className the name of the class, with dots
      */
     public static void insideClassLoadedUnseen(String className) {
-        if (NOT_INSTRUMENTED.compareAndSet(null, className)) {
-            notShown = className;
+        synchronized (NOT_INSTRUMENTED) {
+            if (NOT_INSTRUMENTED.get() == null) {
+                // Before the name: a reader that sees the name sees this as well.
+                notShown = className;
+                NOT_INSTRUMENTED.set(className);
+            }
         }
     }
 
