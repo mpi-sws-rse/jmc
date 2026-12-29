@@ -19,6 +19,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException;
 import org.mpi_sws.jmc.runtime.JmcRefusal;
+import org.objectweb.asm.Label;
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.tree.AbstractInsnNode;
 import org.objectweb.asm.tree.ClassNode;
@@ -1817,31 +1818,35 @@ class ManagedStaticSplitTest {
     }
 
     /**
-     * Asserts that the call that initializes the class stands directly beside each {@code new} of
-     * a class of the program, and on the given side only.
+     * Finds the side of each {@code new} of a class of the program on which the call that
+     * initializes the class stands, directly beside it. Fails if there is none or one on both.
      *
      * @param cn the class
-     * @param after whether the call has to follow the instruction and not to precede it
-     * @return the number of these instructions
+     * @return by method with such an instruction: the simple name of the class and {@code
+     *     before} or {@code after}, for each instruction in order
      */
-    private static int newWithTheCall(ClassNode cn, boolean after) {
-        int found = 0;
+    private static Map<String, String> sidesOfTheCalls(ClassNode cn) {
+        String prefix = "NEW " + NewObjectSources.PKG.replace('.', '/');
+        Map<String, String> found = new HashMap<>();
         for (MethodNode m : cn.methods) {
             List<String> code = StaticsAsm.opcodes(m);
+            List<String> sides = new ArrayList<>();
             for (int i = 0; i < code.size(); i++) {
-                String prefix = "NEW " + NewObjectSources.PKG.replace('.', '/');
                 if (code.get(i).startsWith(prefix)) {
                     String type = code.get(i).substring("NEW ".length());
                     List<String> call = Arrays.asList("LDC L" + type + ";",
                             "INVOKESTATIC " + StaticsAsm.STATIC_INIT
                                     + ".ensure(Ljava/lang/Class;)V");
-                    String where = cn.name + "." + m.name + " at " + i;
-                    assertEquals(!after, i >= 2 && code.subList(i - 2, i).equals(call),
-                            where + ": call before");
-                    assertEquals(after, code.subList(i + 1, i + 3).equals(call),
-                            where + ": call after");
-                    found++;
+                    boolean before = i >= 2 && code.subList(i - 2, i).equals(call);
+                    boolean after = code.subList(i + 1, i + 3).equals(call);
+                    assertTrue(before != after, cn.name + "." + m.name + " at " + i
+                            + ": call before " + before + ", after " + after);
+                    sides.add(code.get(i).substring(prefix.length())
+                            + (before ? " before" : " after"));
                 }
+            }
+            if (!sides.isEmpty()) {
+                found.put(m.name, sides.toString());
             }
         }
         return found;
@@ -1850,13 +1855,11 @@ class ManagedStaticSplitTest {
     /**
      * A branch in the arguments of a constructor puts a frame between {@code new} and the call of
      * the constructor, which names the object by the position of its {@code new}. A class that
-     * gets only the calls keeps the frames of its class file, and has the call after that
-     * instruction; a class that is instrumented in full has computed frames, and the call before
-     * it. Both verify. Outside a check the call refuses the class {@code X}, which {@code run()}
-     * uses first; in the former the object is then on the stack.
-     *
-     * <p>Seven {@code new} in the source: one in conditional and in inLoop, two in nested and in
-     * inTry, one in numbered. The initializer of the enum makes its constant with one more.
+     * gets only the calls keeps the frames of its class file: there the call follows a {@code
+     * new} that a frame names, and precedes every other one, as {@link
+     * NewObjectSources#NAMED_BY_A_FRAME} lists them. A class that is instrumented in full has
+     * computed frames, and each call before the instruction. All verify. Outside a check the call
+     * refuses the class {@code X}, which {@code run()} uses first.
      *
      * @throws Exception if compilation or loading fails
      */
@@ -1871,21 +1874,76 @@ class ManagedStaticSplitTest {
             }
             for (String user : users) {
                 String name = NewObjectSources.PKG + user;
+                boolean full = user.equals(NewObjectSources.IN_FULL);
                 ClassNode in = StaticsAsm.node(NewObjectSources.classes(dbg).get(name));
                 ClassNode cn = StaticsAsm.node(out.get(name));
                 assertTrue(framesWithANewObject(in) > 0, name + " has such a frame");
-                if (user.equals(NewObjectSources.IN_FULL)) {
+                if (full) {
                     assertTrue(framesWithANewObject(cn) > 0, name + " still has one");
                 } else {
                     assertEquals(framesWithANewObject(in), framesWithANewObject(cn), name);
                 }
-                int own = user.equals("OfEnum") ? 1 : 0;
-                boolean after = !user.equals(NewObjectSources.IN_FULL);
-                assertEquals(7 + own, newWithTheCall(cn, after), name);
+                Map<String, String> want = new HashMap<>();
+                NewObjectSources.NAMED_BY_A_FRAME.forEach((method, named) -> want.put(method,
+                        named.replace("yes", full ? "before" : "after").replace("no", "before")));
+                if (user.equals("OfEnum")) {
+                    // Its initializer makes the constant.
+                    want.put("<clinit>", "[OfEnum before]");
+                }
+                assertEquals(want, sidesOfTheCalls(cn), dbg + " " + name);
                 Class<?> c = loadSet(name, out);
                 InvocationTargetException e = assertThrows(
                         InvocationTargetException.class, () -> c.getMethod("run").invoke(null));
                 assertRefusedOutsideACheck(e.getCause(), NewObjectSources.PKG + "X");
+            }
+        }
+    }
+
+    /**
+     * A jump between {@code new} and the constructor in an ignored class of several versions. A
+     * class file older than version 50 has no frame, so the call precedes the instruction; later
+     * ones have a frame that names the object, and the call follows. Each verifies and makes the
+     * object: its class has a static field and no initializer, so it can be used outside a check.
+     *
+     * @throws Exception if loading fails
+     */
+    @Test
+    void newWithAJumpBeforeItsConstructorInOldClassFiles() throws Exception {
+        HandStatics.Builder made = HandStatics.nonFinalConstantValue();
+        byte[] madeOut = on(made.binary(), made.bytes());
+        for (int version : new int[] {Opcodes.V1_4, Opcodes.V1_5, Opcodes.V1_6, Opcodes.V17}) {
+            HandStatics.Builder b =
+                    new HandStatics.Builder("JumpBeforeConstructor" + version, version).ignore();
+            b.staticMethod("make", "(Z)Ljava/lang/Object;", mv -> {
+                Label join = new Label();
+                mv.visitTypeInsn(Opcodes.NEW, made.name);
+                mv.visitInsn(Opcodes.DUP);
+                mv.visitVarInsn(Opcodes.ILOAD, 0);
+                mv.visitJumpInsn(Opcodes.IFEQ, join);
+                mv.visitInsn(Opcodes.NOP);
+                mv.visitLabel(join);
+                mv.visitMethodInsn(Opcodes.INVOKESPECIAL, made.name, "<init>", "()V", false);
+                mv.visitInsn(Opcodes.ARETURN);
+            });
+            byte[] in = b.bytes();
+            boolean frames = version >= Opcodes.V1_6;
+            assertEquals(frames ? 1 : 0, framesWithANewObject(StaticsAsm.node(in)), b.binary());
+            byte[] out = on(b.binary(), in);
+            List<String> code =
+                    StaticsAsm.opcodes(StaticsAsm.method(StaticsAsm.node(out), "make", null));
+            int at = code.indexOf("NEW " + made.name);
+            String call = "INVOKESTATIC " + StaticsAsm.STATIC_INIT + ".ensure(Ljava/lang/Class;)V";
+            // The first call is for the class itself, at the beginning of the method.
+            assertEquals(frames ? 1 : 2, Collections.frequency(code.subList(0, at), call),
+                    b.binary() + ": calls before " + code);
+            assertEquals(frames ? 1 : 0,
+                    Collections.frequency(code.subList(at, code.size()), call),
+                    b.binary() + ": calls after " + code);
+            Class<?> c = StaticsAsm.load(b.binary(), out,
+                    Collections.singletonMap(made.binary(), madeOut));
+            Method make = c.getMethod("make", boolean.class);
+            for (boolean jump : new boolean[] {true, false}) {
+                assertEquals(made.binary(), make.invoke(null, jump).getClass().getName());
             }
         }
     }

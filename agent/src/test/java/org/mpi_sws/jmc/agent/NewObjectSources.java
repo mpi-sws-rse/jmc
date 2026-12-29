@@ -8,8 +8,8 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Classes that make an object while a branch is open between the instruction {@code new} and the
- * call of the constructor. The class file has a frame there, which names the new object by the
+ * Classes that make objects, most of them with a branch between the instruction {@code new} and
+ * the call of the constructor. The class file has a frame there, which names the new object by the
  * position of its {@code new}. The same methods are in an enum, a class with a finalizer, a class
  * with the annotation {@code JmcIgnoreInstrumentation}, and a class without any of these.
  */
@@ -39,10 +39,34 @@ final class NewObjectSources {
      *   <li>inTry: 10 + 1; or a NumberFormatException in the argument, and its handler gives
      *       10 + 4;
      *   <li>numbered: {@code Numbered} is initialized at {@code new} and takes number 1, then the
-     *       argument takes 2, so 100 + 2; the second time the argument takes 3, so 100 - 3.
+     *       argument takes 2, so 100 + 2; the second time the argument takes 3, so 100 - 3;
+     *   <li>plain: 10 + 1 and 10 + 2;
+     *   <li>inArm: 10 + 2 and 10 + (100 + 1);
+     *   <li>beforeBranch: 10 + (100 + 1) + 1 and 10 + (100 + 1) + 2;
+     *   <li>amongOthers: the length is 2 + 3 + 1 = 6, so (10 + 6) + (10 + 6) + 1 and
+     *       (10 + 1) + (10 + 6) + 1.
      * </ul>
      */
-    static final String RESULT = "11 12 111 112 35 34 11 14 102 97";
+    static final String RESULT =
+            "11 12 111 112 35 34 11 14 102 97 11 12 12 111 112 113 33 28";
+
+    /**
+     * For each method the classes of the program that it makes objects of, in the order of the
+     * class file, and whether a frame names the object: a branch lies between its {@code new} and
+     * its constructor. A frame in the argument of an inner object names the outer one too, which
+     * is on the stack below it.
+     */
+    static final Map<String, String> NAMED_BY_A_FRAME =
+            Map.of(
+                    "conditional", "[X yes]",
+                    "nested", "[X yes, Y yes]",
+                    "inLoop", "[X yes]",
+                    "inTry", "[X yes, X yes]",
+                    "numbered", "[Numbered yes]",
+                    "plain", "[X no]",
+                    "inArm", "[X yes, Y no]",
+                    "beforeBranch", "[X yes, Y no]",
+                    "amongOthers", "[X yes, X no]");
 
     /** The classes that the methods below make objects of. */
     private static final String USED =
@@ -133,12 +157,47 @@ final class NewObjectSources {
                     return new Numbered(c ? Numbers.next() : -Numbers.next()).get();
                 }
 
+                // The new is a target of a jump and the start of the range of the handler.
+                static int plain(boolean c) {
+                    int n = 2;
+                    if (c) {
+                        n = 1;
+                    }
+                    try {
+                        return new X(n).get();
+                    } catch (NumberFormatException e) {
+                        return 0;
+                    }
+                }
+
+                // The new of Y is a target of a jump, where a frame names the X.
+                static int inArm(boolean c) {
+                    return new X(c ? 2 : new Y(1).get()).get();
+                }
+
+                static int beforeBranch(boolean c) {
+                    return new X(new Y(1).get() + (c ? 1 : 2)).get();
+                }
+
+                // With objects of the platform and arrays before and between those of X.
+                static int amongOthers(boolean c) {
+                    int length = new StringBuilder("ab").length()
+                            + new String[3].length + new int[1][2].length;
+                    int first = new X(c ? length : 1).get();
+                    int one = new StringBuilder("a").length();
+                    return first + new X(length).get() + one;
+                }
+
                 public static String run() {
                     return conditional(true) + " " + conditional(false)
                             + " " + nested(true) + " " + nested(false)
                             + " " + inLoop(true) + " " + inLoop(false)
                             + " " + inTry(true) + " " + inTry(false)
-                            + " " + numbered(true) + " " + numbered(false);
+                            + " " + numbered(true) + " " + numbered(false)
+                            + " " + plain(true) + " " + plain(false)
+                            + " " + inArm(true) + " " + inArm(false)
+                            + " " + beforeBranch(true) + " " + beforeBranch(false)
+                            + " " + amongOthers(true) + " " + amongOthers(false);
                 }
             }
             """;

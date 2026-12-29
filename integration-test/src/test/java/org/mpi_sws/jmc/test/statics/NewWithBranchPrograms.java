@@ -354,16 +354,28 @@ final class NewWithBranchPrograms {
     }
 
     /** Inherits the default method. */
-    static final class InheritsThrowing implements Throwing {}
+    static final class InheritsThrowing implements Throwing {
+        InheritsThrowing(int argument) {}
+    }
 
-    /** The JVM initialises it. It makes the same object as the method below. */
+    /**
+     * The JVM initialises it. Its methods tell whether making an object ends with the error of the
+     * initialiser.
+     */
     enum MakesInheritsThrowing {
         ONE;
 
-        /** Returns whether making the object ends with the error of the initialiser. */
-        static boolean initialiserOfInterfaceFails() {
+        static boolean plainArgument() {
             try {
-                return new InheritsThrowing().one() == 0;
+                return new InheritsThrowing(1).one() == 0;
+            } catch (ExceptionInInitializerError e) {
+                return true;
+            }
+        }
+
+        static boolean branchInArgument(boolean c) {
+            try {
+                return new InheritsThrowing(c ? 1 : 2).one() == 0;
             } catch (ExceptionInInitializerError e) {
                 return true;
             }
@@ -396,6 +408,16 @@ final class NewWithBranchPrograms {
     @JmcIgnoreInstrumentation
     static final class ReadsMemoryForEnum extends SetsMemory {
         static final int SEEN = Memory.get();
+
+        ReadsMemoryForEnum(int argument) {}
+    }
+
+    /** As {@link ReadsMemoryForEnum}, but is made with a branch in the argument only. */
+    @JmcIgnoreInstrumentation
+    static final class ReadsMemoryForBranch extends SetsMemory {
+        static final int SEEN = Memory.get();
+
+        ReadsMemoryForBranch(int argument) {}
     }
 
     /** As {@link ReadsMemoryForEnum}, but is made by an instrumented class only. */
@@ -404,14 +426,21 @@ final class NewWithBranchPrograms {
         static final int SEEN = Memory.get();
     }
 
-    /** The JVM initialises it. */
+    /**
+     * The JVM initialises it. Its methods make an object, and return what the initialiser of its
+     * class has read.
+     */
     enum MakesReadsMemory {
         ONE;
 
-        /** Makes an object, and returns what the initialiser of its class has read. */
-        static int run() {
-            new ReadsMemoryForEnum();
+        static int plainArgument() {
+            new ReadsMemoryForEnum(1);
             return ReadsMemoryForEnum.SEEN;
+        }
+
+        static int branchInArgument(boolean c) {
+            new ReadsMemoryForBranch(c ? 1 : 2);
+            return ReadsMemoryForBranch.SEEN;
         }
     }
 
@@ -424,7 +453,7 @@ final class NewWithBranchPrograms {
     /** Returns whether making the object ends with the error of the initialiser. */
     static boolean initialiserOfInterfaceFails() {
         try {
-            return new InheritsThrowing().one() == 0;
+            return new InheritsThrowing(1).one() == 0;
         } catch (ExceptionInInitializerError e) {
             return true;
         }

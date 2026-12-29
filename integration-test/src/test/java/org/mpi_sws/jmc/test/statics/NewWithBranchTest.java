@@ -28,7 +28,7 @@ import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
  * object has to be initialised at {@code new}: before the arguments are evaluated, and before the
  * constructor reads a static field.
  *
- * <p>The methods can share a JVM. Three of them need an initialiser that the JVM has not run yet;
+ * <p>The methods can share a JVM. Four of them need an initialiser that the JVM has not run yet;
  * each uses classes of its own for that, and can run only once in a JVM. The tests are skipped if
  * the agent of the JVM does not manage static initialisation.
  */
@@ -117,15 +117,25 @@ public class NewWithBranchTest {
                 NewWithBranchPrograms.Throwing.class.getName() + INTERFACE_FIELD);
     }
 
+    /** The same object with a plain argument, made by an enum: the call is before {@code new}. */
+    @Test
+    void newInAnEnumOfAClassWhoseInterfaceFailsIsRefused() {
+        assertRefused(
+                "random",
+                NewWithBranchPrograms.MakesInheritsThrowing::plainArgument,
+                NewWithBranchPrograms.Throwing.class.getName() + INTERFACE_FIELD);
+    }
+
     /**
-     * Pins a wrong result: the same object, made by an enum. The call follows {@code new}, which
+     * Pins a wrong result: made by an enum, with a branch in the argument. The frame at the branch
+     * names the object by the position of {@code new}, so the call follows {@code new}, which
      * ends with an exception, so nothing is refused. Execution 1 catches the
      * ExceptionInInitializerError, as Java does in every execution. For execution 2 the class is
      * unusable in the JVM, and the program ends with a NoClassDefFoundError that it does not have
      * in Java. The checker passes on such an error of main as it is.
      */
     @Test
-    void newInAnEnumOfAClassWhoseInterfaceFailsEndsWithAnError() {
+    void branchInAnEnumOfAClassWhoseInterfaceFailsEndsWithAnError() {
         List<Boolean> seen = new ArrayList<>();
         NoClassDefFoundError thrown =
                 assertThrows(
@@ -137,7 +147,7 @@ public class NewWithBranchTest {
                                         () ->
                                                 seen.add(
                                                         NewWithBranchPrograms.MakesInheritsThrowing
-                                                                .initialiserOfInterfaceFails())));
+                                                                .branchInArgument(true))));
         assertEquals(List.of(true), seen);
         String message = thrown.getMessage();
         assertTrue(
@@ -158,16 +168,29 @@ public class NewWithBranchTest {
                 observe("random", 3, NewWithBranchPrograms::makesReadsMemory));
     }
 
+    /** The same program in an enum, with a plain argument: the call is before {@code new}. */
+    @Test
+    void newInAnEnumInitialisesTheSuperclassFirst() throws JmcCheckerException {
+        NewWithBranchPrograms.Memory.set(0);
+        assertEquals(
+                List.of(5, 5, 5),
+                observe("random", 3, NewWithBranchPrograms.MakesReadsMemory::plainArgument));
+    }
+
     /**
-     * Pins a wrong result: the same program in an enum. The JVM runs the initialiser of the
-     * subclass at {@code new}, where the number is 0; the call that follows runs that of the
-     * superclass. The subclass keeps the 0 in later executions. Java gives 5 in each.
+     * Pins a wrong result: in an enum, with a branch in the argument. The JVM runs the
+     * initialiser of the subclass at {@code new}, where the number is 0; the call that follows
+     * runs that of the superclass. The subclass keeps the 0 in later executions. Java gives 5 in
+     * each.
      */
     @Test
-    void newInAnEnumInitialisesTheSuperclassLast() throws JmcCheckerException {
+    void branchInAnEnumInitialisesTheSuperclassLast() throws JmcCheckerException {
         NewWithBranchPrograms.Memory.set(0);
         assertEquals(
                 List.of(0, 0, 0),
-                observe("random", 3, NewWithBranchPrograms.MakesReadsMemory::run));
+                observe(
+                        "random",
+                        3,
+                        () -> NewWithBranchPrograms.MakesReadsMemory.branchInArgument(true)));
     }
 }
