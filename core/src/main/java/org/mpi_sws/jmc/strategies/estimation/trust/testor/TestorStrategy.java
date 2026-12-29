@@ -207,4 +207,10 @@ public class TestorStrategy extends TrustStrategy implements EstimationStrategy 
                 "testor-estimation-result.txt",
                 "testor-final-result.txt");
     }
+
+    /** The bound on iterations is the number of trials: an estimate explores a part only. */
+    @Override
+    public boolean hasUnexplored() {
+        return false;
+    }
 }
