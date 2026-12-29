@@ -27,7 +27,8 @@ public class JmcRandom extends java.util.Random {
 
     /**
      * This method is overridden to yield control to the JMC runtime. It allows the JMC model
-     * checker to handle reactive events and return a random value. If the strategy gives no value, the
+     * checker to handle reactive events and return a random value. Outside a check the value comes from
+     * Java. If the strategy gives no value, the
      * check ends as not supported: a value from elsewhere would be one of many, and neither recorded nor explored.
      *
      * @param bits the number of bits to generate
@@ -43,9 +44,10 @@ public class JmcRandom extends java.util.Random {
                                 .param("bits", bits)
                                 .build());
         if (val == null) {
-            if (JmcRuntime.hasExecutionEnded()) {
-                // No other task sees the value, and an exception would replace what stops this one. A task
-                // that was halted alone is refused: the others can see what it does with the value.
+            if (JmcRuntime.hasExecutionEnded() || JmcRuntime.isOutside()) {
+                // Outside a check the code runs as plain Java. In the clean-up of an execution no other task
+                // sees the value, and an exception would replace what stops this one. A task that was halted
+                // alone is refused: the others can see what it does with the value.
                 return super.next(bits);
             }
             throw JmcRefusal.recordedUnlessEnded(

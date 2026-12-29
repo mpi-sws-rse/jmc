@@ -47,6 +47,8 @@ public class JmcScheduledExecutorService  extends ScheduledThreadPoolExecutor {
     private final AtomicBoolean isShutdown = new AtomicBoolean(false);
     /** Whether the workers were stopped at the end of an iteration; new ones start with the next task. */
     private boolean workersStopped;
+    /** The execution in which the executor was registered last. */
+    private long registeredIn = GenerationCarrier.NONE;
     /** The tasks submitted in this iteration, for {@link #awaitTermination}. */
     private final List<Runnable> submitted = new ArrayList<>();
     /** The tasks that have waited for the end of the pool in the iteration {@link #awaitedIn}. */
@@ -92,6 +94,7 @@ public class JmcScheduledExecutorService  extends ScheduledThreadPoolExecutor {
      * @throws RejectedExecutionException if the executor has been shut down
      */
     private void offer(Runnable runnable) {
+        JmcRuntime.refuseOutside("a task of a thread pool");
         boolean ordered = JmcExecutorService.needsOrder();
         if (ordered) {
             JmcExecutorService.readShutdown(this);
@@ -100,6 +103,9 @@ public class JmcScheduledExecutorService  extends ScheduledThreadPoolExecutor {
         if (!refused) {
             if (workersStopped) {
                 startWorkers();
+            } else if (registeredIn != Generation.current() && !JmcRuntime.isOutside()) {
+                // The workers are of an earlier execution, under a strategy that does not stop them.
+                register();
             }
             forgetEarlierTasks();
             submitted.add(runnable);
@@ -322,12 +328,23 @@ public class JmcScheduledExecutorService  extends ScheduledThreadPoolExecutor {
         queue = new LinkedBlockingQueue<>();
         workers.clear();
         accepted.clear();
+        if (JmcRuntime.isOutside()) {
+            // The first task starts them, in the execution that ends them.
+            workersStopped = true;
+            return;
+        }
         for (int i = 0; i < capacity; i++) {
             JmcScheduledExecutorWorker worker = new JmcScheduledExecutorWorker(i, queue, counter);
             workers.add(worker);
             worker.start();
         }
         workersStopped = false;
+        register();
+    }
+
+    /** Lets the runtime stop the workers at the end of the execution, if the strategy wants that. */
+    private void register() {
+        registeredIn = Generation.current();
         JmcRuntimeUtils.registerExecutor(this);
     }
 
