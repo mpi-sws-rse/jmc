@@ -4,6 +4,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Consumer;
@@ -79,27 +83,59 @@ class MainCleanUpTest {
         assertSameAsWithoutCleanUp(strategy, report);
     }
 
-    /** The clean-up uses an operation that the strategy does not support, and catches that or not. */
+    /** Uses an operation that the strategy does not support, and catches that or not. */
+    private static void choose(boolean caught) {
+        try {
+            Nondet.chooseBoolean();
+        } catch (RuntimeException e) {
+            if (!caught) {
+                throw e;
+            }
+        }
+    }
+
+    /** After an assumption of main the other tasks go on, and could see what the operation does. */
     @ParameterizedTest
     @CsvSource({"random, true", "random, false", "pct, true", "pct, false"})
-    void aRefusedOperationOfTheCleanUpIsNoFailure(String strategy, boolean caught) throws Exception {
-        JmcModelCheckerReport report =
-                run(
-                        strategy,
-                        () -> {
-                            try {
-                                JmcAssume.assume(false);
-                            } finally {
-                                try {
-                                    Nondet.chooseBoolean();
-                                } catch (RuntimeException e) {
-                                    if (!caught) {
-                                        throw e;
-                                    }
-                                }
-                            }
-                        });
-        assertSameAsWithoutCleanUp(strategy, report);
+    void aRefusedOperationAfterAnAssumptionEndsTheCheck(String strategy, boolean caught) {
+        JmcCheckerException e =
+                assertThrows(
+                        JmcCheckerException.class,
+                        () ->
+                                run(
+                                        strategy,
+                                        () -> {
+                                            try {
+                                                JmcAssume.assume(false);
+                                            } finally {
+                                                choose(caught);
+                                            }
+                                        }));
+        assertTrue(e.getMessage().contains("not supported"), e.getMessage());
+    }
+
+    /** Main waits for the result of a task that an assumption has halted, and never gets it. */
+    private static void waitForAHaltedTask(Runnable cleanUp) {
+        ExecutorService pool = Executors.newFixedThreadPool(1);
+        Future<?> result = pool.submit(() -> JmcAssume.assume(false));
+        pool.shutdown();
+        try {
+            result.get();
+        } catch (InterruptedException | ExecutionException e) {
+            throw new IllegalStateException(e);
+        } finally {
+            cleanUp.run();
+        }
+    }
+
+    /** Java does not run the clean-up of a wait that never ends. */
+    @ParameterizedTest
+    @CsvSource({"random, true", "random, false", "pct, true", "pct, false"})
+    void aRefusedOperationAfterAWaitWithoutEndIsNoFailure(String strategy, boolean caught) throws Exception {
+        JmcModelCheckerReport plain = run(strategy, () -> waitForAHaltedTask(() -> {}));
+        JmcModelCheckerReport report = run(strategy, () -> waitForAHaltedTask(() -> choose(caught)));
+        assertEquals(plain.getTotalIterations(), report.getTotalIterations(), "executions");
+        assertEquals(plain.getBlockedIterations(), report.getBlockedIterations(), "blocked");
     }
 
     /** The clean-up of a failed assertion never ends, so the assertion does not leave main. */

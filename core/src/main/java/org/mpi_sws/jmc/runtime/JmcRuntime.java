@@ -607,8 +607,9 @@ public class JmcRuntime {
      * stop of the task stays the reason: what ends an operation of its clean-up is only a consequence. Two
      * things that happen in the clean-up take its place, and the first of them stays, also if the program
      * catches it: a request to run the execution again, and an exception of the strategy on an event that
-     * is no refusal of an operation. That the check fails with the exception of a strategy does not depend on
-     * this: see {@link #updateEvent}.
+     * is no refusal of an operation. If nothing has stopped the task, or only its own
+     * assumption, the check fails with the exception of a strategy in any case ({@link #updateEvent}). After a
+     * stop by JMC it does so only if the exception is main's and main ends by a throwable.
      */
     public static void noteCutShort(Throwable reason) {
         noteCutShort(reason, false);
@@ -699,6 +700,16 @@ public class JmcRuntime {
     }
 
     /**
+     * If the calling task is halted, also by its own assumption, throws what has halted it. Called with what
+     * the code of the task has thrown in the end: that is then no behaviour of the program.
+     */
+    public static void rethrowIfHalted() {
+        if (isTaskHalted()) {
+            haltAgain();
+        }
+    }
+
+    /**
      * Stops the calling task because it waits for the result of a task that JMC has stopped: the program
      * would never get one.
      *
@@ -706,9 +717,7 @@ public class JmcRuntime {
      */
     public static void stopWith(Throwable reason) {
         noteStop();
-        if (reason != null
-                && reason.getClass() == HaltExecutionException.class
-                && ((HaltExecutionException) reason).isReexecutionNeeded()) {
+        if (reason != null && isReexecution(reason)) {
             HaltExecutionException halt = HaltExecutionException.reexecutionNeeded();
             noteCutShort(halt);
             throw halt;
@@ -725,14 +734,13 @@ public class JmcRuntime {
      * @param reason what the code has thrown, or {@code null} if it has returned
      */
     public static void stopAgain(Throwable reason) {
-        boolean byAssumption = BY_ASSUMPTION.get() != null;
-        try {
+        if (BY_ASSUMPTION.get() == null || reason != null && isReexecution(reason)) {
             stopWith(reason);
-        } finally {
-            if (byAssumption) {
-                BY_ASSUMPTION.set(Boolean.TRUE);
-            }
         }
+        // Not noted as what has cut an operation short: the clean-up goes on as in Java.
+        noteStop();
+        BY_ASSUMPTION.set(Boolean.TRUE);
+        throw HaltTaskException.blocked(currentTask());
     }
 
     /**
@@ -1346,7 +1354,8 @@ public class JmcRuntime {
      * for that iteration.
      *
      * <p>If the strategy fails, the caller gets the failure as a halt of the execution, and the check
-     * fails with it, even if the program catches the halt.
+     * fails with it, even if the program catches the halt. In the clean-up of a task that JMC has stopped, other
+     * than by an assumption of the task, it does so only if the task is main and main ends by a throwable.
      *
      * @param event to be added
      */

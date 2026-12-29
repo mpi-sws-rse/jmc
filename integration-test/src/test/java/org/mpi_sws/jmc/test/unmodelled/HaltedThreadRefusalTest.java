@@ -59,6 +59,56 @@ public class HaltedThreadRefusalTest {
         assertTrue(e.getMessage().contains("not supported"), e.getMessage());
     }
 
+    private static void unlockWithoutTheLock() {
+        try {
+            new ReentrantLock().unlock();
+        } catch (IllegalMonitorStateException notHeld) {
+            // goes on
+        }
+    }
+
+    /** As {@link #goesOnAfterAnUnlockWithoutTheLock}, for main: its own assumption, or one of a removed task. */
+    @ParameterizedTest
+    @CsvSource({"random, false", "random, true", "pct, false", "pct, true", "trust, false", "trust, true"})
+    void mainGoesOnAfterAnUnlockWithoutTheLock(String strategy, boolean inARemovedTask) {
+        JmcCheckerException e =
+                failure(
+                        strategy,
+                        () -> {
+                            AtomicInteger x = new AtomicInteger();
+                            new Thread(
+                                            () -> {
+                                                if (x.get() == 1) {
+                                                    throw new AssertionError("one");
+                                                }
+                                            })
+                                    .start();
+                            Runnable task = () -> JmcAssume.assume(false);
+                            if (inARemovedTask) {
+                                ExecutorService pool = Executors.newFixedThreadPool(1);
+                                ReentrantLock lock = new ReentrantLock();
+                                lock.lock();
+                                pool.execute(
+                                        () -> {
+                                            lock.lock();
+                                            lock.unlock();
+                                        });
+                                pool.execute(task);
+                                List<Runnable> removed = pool.shutdownNow();
+                                lock.unlock();
+                                task = removed.get(removed.size() - 1);
+                            }
+                            try {
+                                task.run();
+                            } finally {
+                                unlockWithoutTheLock();
+                                x.set(1);
+                            }
+                        });
+        String text = e.getMessage() + " " + e.getCause();
+        assertTrue(text.contains("one"), text);
+    }
+
     /** The write after the call is missing in JMC, so main does not see the wrong value. */
     private static void haltedThreadCalls(Runnable call) {
         AtomicInteger x = new AtomicInteger();

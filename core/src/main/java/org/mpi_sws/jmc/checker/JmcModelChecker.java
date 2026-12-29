@@ -795,7 +795,7 @@ public class JmcModelChecker {
                     && JmcRuntime.boundMessage() == null
                     && !(e instanceof HaltCheckerException)
                     && !(e instanceof ThreadExit)) {
-                JmcRuntime.rethrowIfCutShort();
+                JmcRuntime.rethrowIfHalted();
             }
             throw e;
         }
