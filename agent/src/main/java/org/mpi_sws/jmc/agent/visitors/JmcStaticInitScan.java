@@ -202,6 +202,9 @@ public final class JmcStaticInitScan {
                 node.name, isInterface, emittedFinal, originalFinal, assertionStatusClass);
     }
 
+    /** The class that takes the place of {@code Thread} as a superclass. */
+    private static final String JMC_THREAD = "org/mpi_sws/jmc/api/util/concurrent/JmcThread";
+
     /**
      * Refuses a class that declares a method the instrumentation would generate or take for a
      * generated one: a name with the prefix of the generated methods or with the suffix of the
@@ -209,10 +212,11 @@ public final class JmcStaticInitScan {
      * the same name and descriptor.
      *
      * @param classFileBuffer the class file as the agent received it
+     * @param hierarchy the superclasses of the classes of the program
      * @throws JmcUnsupportedFeatureException if the class declares such a method; the message
      *     gives the reserved name and the descriptor
      */
-    public static void rejectReservedNames(byte[] classFileBuffer) {
+    public static void rejectReservedNames(byte[] classFileBuffer, ClassHierarchy hierarchy) {
         ClassNode node = new ClassNode(Opcodes.ASM9);
         new ClassReader(classFileBuffer)
                 .accept(
@@ -223,10 +227,15 @@ public final class JmcStaticInitScan {
             declared.add(JmcClassMetadata.key(method.name, method.desc));
         }
         boolean isInterface = (node.access & Opcodes.ACC_INTERFACE) != 0;
-        // The body of run() of a direct subclass of Thread moves to run1().
+        // The body of run() of a subclass of Thread moves to run1(), also where the class
+        // extends Thread through other classes of the program.
         boolean movesRun =
-                "java/lang/Thread".equals(node.superName)
-                        && declared.contains(JmcClassMetadata.key("run", "()V"));
+                declared.contains(JmcClassMetadata.key("run", "()V"))
+                        && node.superName != null
+                        && ("java/lang/Thread".equals(node.superName)
+                                || (!"java/lang/Object".equals(node.superName)
+                                        && !JMC_THREAD.equals(node.superName)
+                                        && hierarchy.extendsReplaced(node.name, JMC_THREAD)));
         for (MethodNode method : node.methods) {
             String key = JmcClassMetadata.key(method.name, method.desc);
             if ((!isInterface && ADDED_METHODS.contains(key))
