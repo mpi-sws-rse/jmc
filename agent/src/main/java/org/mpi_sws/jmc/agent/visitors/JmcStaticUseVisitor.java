@@ -23,7 +23,10 @@ import java.util.Set;
  * <ul>
  *   <li>making an object: before the {@code new} instruction, so before the arguments of the
  *       constructor are evaluated, and as the first instruction of every constructor, for an
- *       object made by code that this visitor does not see;
+ *       object made by code that this visitor does not see. In a class that gets only the
+ *       calls ({@link #addCalls}) the call follows the {@code new} instruction: there an
+ *       initializer that the JVM runs at that instruction, such as that of an interface of
+ *       the class, runs before the call can refuse the class;
  *   <li>calling a static method: as the first instruction of the method;
  *   <li>reading or writing a static field: before the instruction. The runtime finds the class
  *       that declares the field;
@@ -209,11 +212,15 @@ public class JmcStaticUseVisitor extends ClassVisitor {
 
             @Override
             public void visitTypeInsn(int opcode, String type) {
+                boolean hooked = opcode == Opcodes.NEW && isHooked(type);
+                if (hooked && marksInterfaces) {
+                    ensure(this.mv, type);
+                }
                 super.visitTypeInsn(opcode, type);
-                if (opcode == Opcodes.NEW && isHooked(type)) {
-                    // After the instruction: a frame inside the arguments of the constructor
-                    // names the new object by the position of its NEW, which must stay the
-                    // instruction at that label.
+                if (hooked && !marksInterfaces) {
+                    // This class keeps the frames of the compiler. A frame inside the arguments
+                    // of the constructor names the new object by the position of its NEW, which
+                    // must stay the instruction at that label: the call follows it.
                     ensure(this.mv, type);
                 }
             }
