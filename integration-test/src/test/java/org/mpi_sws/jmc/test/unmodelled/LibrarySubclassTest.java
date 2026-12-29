@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mpi_sws.jmc.annotations.JmcIgnoreInstrumentation;
@@ -63,6 +64,13 @@ public class LibrarySubclassTest {
         public void execute(Runnable task) {
             submitted++;
             super.execute(task);
+        }
+    }
+
+    /** Uses a field of the JDK's vector, which the library's class extends. */
+    private static class OwnCountingVector extends CountingVector {
+        int count() {
+            return elementCount;
         }
     }
 
@@ -231,6 +239,14 @@ public class LibrarySubclassTest {
                 () -> Made.ONE.vector.addElement(1));
         refused(strategy, LIBRARY + "CountingVector.size()", () -> Made.ONE.vector.size());
         refused(strategy, "new " + LIBRARY + "CountingVector()", () -> new CountingVector());
+    }
+
+    /** Outside a check the field works, since the superclass is the JDK's vector and no replacement. */
+    @Test
+    public void fieldOfAVectorOutsideACheck() {
+        OwnCountingVector vector = new OwnCountingVector();
+        vector.addElement(1);
+        assertEquals(1, vector.count());
     }
 
     /** A class of the program that the agent leaves as it is. */

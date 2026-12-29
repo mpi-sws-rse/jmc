@@ -36,12 +36,12 @@ public class JmcVectorTest {
         assertEquals(List.of(), inherited);
     }
 
-    /** The result of a call, or the class of its exception. */
+    /** The result of a call, or its exception with the message. */
     private static Object result(Supplier<Object> call) {
         try {
             return Arrays.asList("returns", call.get());
         } catch (RuntimeException e) {
-            return e.getClass().getName();
+            return e.toString();
         }
     }
 
@@ -87,7 +87,7 @@ public class JmcVectorTest {
             case 33 -> done(() -> v.sort(Comparator.nullsFirst(Comparator.naturalOrder())));
             case 34 -> v.toString() + v.hashCode();
             case 35 -> v.equals(two) + " " + v.equals(new ArrayList<>(v)) + " " + v.equals(v);
-            case 36 -> done(() -> v.setSize(Math.max(i, 0)));
+            case 36 -> done(() -> v.setSize(i));
             case 37 -> done(v::trimToSize);
             case 38 -> done(() -> v.ensureCapacity(2 * i));
             case 39 -> v.stream().filter(x -> x != null).mapToInt(x -> x).sum();
@@ -151,6 +151,26 @@ public class JmcVectorTest {
             compare(new JmcVector<>(List.of(3, 1)), new Vector<>(List.of(3, 1)), seed);
             compare(new JmcStack<>(), new Stack<>(), seed);
         }
+    }
+
+    /** Copies into arrays that are too short, or cannot hold an element. */
+    @Test
+    public void copyingFailsAsInTheJdk() {
+        List<Object> results = new ArrayList<>();
+        for (Vector<Object> vector : List.of(new Vector<Object>(), new JmcVector<Object>())) {
+            vector.addAll(List.of(1, "a", 2));
+            Integer[] copied = new Integer[3];
+            Integer[] filled = new Integer[4];
+            results.add(
+                    Arrays.asList(
+                            result(() -> done(() -> vector.copyInto(new Object[2]))),
+                            result(() -> done(() -> vector.copyInto(copied))),
+                            result(() -> vector.toArray(filled)),
+                            result(() -> vector.toArray(new Integer[0])),
+                            Arrays.asList(copied),
+                            Arrays.asList(filled)));
+        }
+        assertEquals(results.get(0), results.get(1));
     }
 
     @Test

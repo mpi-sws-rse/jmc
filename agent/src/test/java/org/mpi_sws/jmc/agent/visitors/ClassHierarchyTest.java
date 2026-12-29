@@ -20,6 +20,8 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.util.List;
 import java.util.Map;
+import java.util.Stack;
+import java.util.Vector;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
@@ -36,6 +38,12 @@ class ClassHierarchyTest {
     static class MyList extends CopyOnWriteArrayList<String> {}
 
     static class MyReadWriteLock extends ReentrantReadWriteLock {}
+
+    static class MyVector extends Vector<String> {}
+
+    static class HidingStack extends Stack<String> {
+        int elementCount;
+    }
 
     static class FinalizedThread extends Thread {
         @Override
@@ -107,6 +115,23 @@ class ClassHierarchyTest {
         // left as it is by the agent, because of its finalizer
         assertEquals(
                 "java/lang/Thread", h.commonSuperClass(name(FinalizedThread.class), jmcThread));
+    }
+
+    /** Tells a replacement from the JDK's vector, which a class out of scope extends. */
+    @Test
+    void findsTheVectorOfAField() throws IOException {
+        String replacements = "org/mpi_sws/jmc/api/util/concurrent/";
+        ClassHierarchy h = hierarchy(true);
+        assertEquals(
+                replacements + "JmcVector", h.vectorOfField(name(MyVector.class), "elementCount"));
+        assertEquals(
+                replacements + "JmcStack", h.vectorOfField(name(HidingStack.class), "modCount"));
+        assertNull(h.vectorOfField(name(HidingStack.class), "elementCount"));
+        assertNull(h.vectorOfField(name(MyVector.class), "other"));
+        assertNull(h.vectorOfField(name(MyList.class), "modCount"));
+        assertEquals(
+                "java/util/Vector",
+                hierarchy(false).vectorOfField(name(MyVector.class), "elementCount"));
     }
 
     @Test
