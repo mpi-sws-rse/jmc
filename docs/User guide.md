@@ -282,6 +282,8 @@ Scala's library, which gets generic arrays in this way. (`Option`, tuples and fu
 
 `pestor`, `fj-pestor` and `abs-dag-estimation` end the check with "Reading from an empty coKey" at a read of a field or an
 array element that nothing has written before, such as `a[0]++` on a new array. Let the program write the first value itself.
+They refuse a program that takes a lock, because the estimate would be wrong. Monitors, updates of atomic variables and
+changes of concurrent collections take one.
 
 `random`, `pct` and `fair-pct` have no events for array elements and do not say so: they do not switch threads there.
 
