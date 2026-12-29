@@ -45,7 +45,7 @@ import java.util.concurrent.locks.Condition;
  * the wait.
  *
  * <p>Not modelled, and ends the check: a wait with a time limit, and a wait under a strategy other
- * than random, pct and jmt. An interrupt does not end a wait; the report of the check names this limit.
+ * than random, pct, fair-pct and jmt. An interrupt does not end a wait; the report of the check names this limit.
  */
 final class JmcCondition implements Condition {
 

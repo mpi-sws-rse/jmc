@@ -383,7 +383,8 @@ public class ConditionTest {
                 () -> {
                     lock.lock();
                     try {
-                        stoppedWhileItWaits[0] = waits[0];
+                        // Before main has signalled: the thread is still in the queue.
+                        stoppedWhileItWaits[0] = waits[0] && !ready[0];
                         JmcAssume.assume(false);
                     } finally {
                         if (all) {
