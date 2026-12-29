@@ -7,6 +7,7 @@ import org.mpi_sws.jmc.annotations.JmcCheck;
 import org.mpi_sws.jmc.annotations.JmcCheckConfiguration;
 import org.mpi_sws.jmc.annotations.JmcExpectExecutions;
 
+import java.util.Iterator;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 
@@ -18,6 +19,11 @@ import java.util.concurrent.CopyOnWriteArrayList;
  * order of the volatile accesses and the lock acquisitions; an unlock is not part of that order.
  */
 public class JmtCopyOnWriteArrayListTest {
+
+    /** Has an iterator that one thread hands to another in a data race. */
+    private static final class Holder {
+        private Iterator<Integer> elements;
+    }
 
     /** The reader's access has 4 places in the writer's sequence of lock, read and write. */
     @JmcCheck
@@ -45,6 +51,41 @@ public class JmtCopyOnWriteArrayListTest {
         JmtLitmus.run(() -> out[0] = list.addIfAbsent(1), () -> out[1] = list.addIfAbsent(1));
         assertTrue(out[0] != out[1]);
         assertEquals(1, list.size());
+    }
+
+    /**
+     * The position of an iterator is not volatile. hasNext is in a data race with the write in next, and
+     * sees the old position or the new one: 2.
+     */
+    @JmcCheck
+    @JmcCheckConfiguration(strategy = "jmt", numIterations = 10000)
+    @JmcExpectExecutions(2)
+    public void sharedIterator() {
+        Iterator<Integer> elements = new CopyOnWriteArrayList<>(List.of(1)).iterator();
+        int[] out = new int[1];
+        JmtLitmus.run(() -> out[0] = elements.next(), () -> elements.hasNext());
+        assertEquals(1, out[0]);
+    }
+
+    /**
+     * A thread that gets the iterator in a data race need not see the position that the constructor has
+     * written. It then reads 0, so there is an element in any case.
+     */
+    @JmcCheck
+    @JmcCheckConfiguration(strategy = "jmt", numIterations = 10000)
+    public void iteratorHandedOverInADataRace() {
+        List<Integer> list = new CopyOnWriteArrayList<>(List.of(1));
+        Holder holder = new Holder();
+        boolean[] out = {true};
+        JmtLitmus.run(
+                () -> holder.elements = list.iterator(),
+                () -> {
+                    Iterator<Integer> elements = holder.elements;
+                    if (elements != null) {
+                        out[0] = elements.hasNext();
+                    }
+                });
+        assertTrue(out[0]);
     }
 
     /**
