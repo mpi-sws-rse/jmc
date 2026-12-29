@@ -65,13 +65,14 @@ public class KeptLockTest {
         return s.seen;
     }
 
-    private static String check(String policy, Supplier<ReentrantReadWriteLock> lock)
+    private static String check(
+            String strategy, String policy, Supplier<ReentrantReadWriteLock> lock)
             throws JmcCheckerException {
         Set<Integer> seen = new TreeSet<>();
         JmcModelCheckerReport report =
                 new JmcModelChecker(
                                 new JmcCheckerConfiguration.Builder()
-                                        .strategyType("trust")
+                                        .strategyType(strategy)
                                         .schedulingPolicy(TrustStrategy.SchedulingPolicy.valueOf(policy))
                                         .numIterations(2000)
                                         .seed(1L)
@@ -89,10 +90,11 @@ public class KeptLockTest {
         assumeFalse(
                 "on".equals(System.getProperty("jmc.managedStatics")),
                 "such a constant is then refused under trust");
-        String expected = check(policy, ReentrantReadWriteLock::new);
+        // The lock is made here: under trust its creation would be in the first execution only.
+        assertEquals("[0, 1]", check("random", "RANDOM", () -> Kept.LOCK).substring(0, 6));
+        String expected = check("trust", policy, ReentrantReadWriteLock::new);
         assertEquals("[0, 1]", expected.substring(0, 6));
-        assertEquals(expected, check(policy, () -> Kept.LOCK));
-        // the lock now has seen a whole check
-        assertEquals(expected, check(policy, () -> Kept.LOCK));
+        assertEquals(expected, check("trust", policy, () -> Kept.LOCK));
+        assertEquals(expected, check("trust", policy, () -> Kept.LOCK));
     }
 }
