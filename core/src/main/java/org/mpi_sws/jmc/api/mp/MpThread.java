@@ -782,6 +782,7 @@ public final class MpThread extends Thread {
 
         Stale(Long taskId) {
             super("process " + taskId + " outlived its iteration", null, false, false);
+            JmcRuntime.noteToldToEnd();
         }
     }
 

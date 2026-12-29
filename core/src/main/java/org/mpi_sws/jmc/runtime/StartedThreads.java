@@ -174,8 +174,10 @@ final class StartedThreads {
                     boolean process = processes.stream().anyMatch(p -> p == t);
                     long limit = process ? Math.max(nextWaitMillis, MpThread.staleWaitMillis()) : nextWaitMillis;
                     if (waited >= TimeUnit.MILLISECONDS.toNanos(limit)) {
-                        synchronized (THREADS) {
-                            TOO_LATE.add(t);
+                        if (!process) {
+                            synchronized (THREADS) {
+                                TOO_LATE.add(t);
+                            }
                         }
                         return text(
                                 t,

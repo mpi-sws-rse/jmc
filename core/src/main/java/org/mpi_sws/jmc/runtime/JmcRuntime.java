@@ -356,6 +356,14 @@ public class JmcRuntime {
     }
 
     /**
+     * Counts that the calling thread is told to end because its execution is over; it can catch this and go on.
+     * For the errors that do not say it with a {@link LeftoverThreadExit}, which counts itself.
+     */
+    public static void noteToldToEnd() {
+        StartedThreads.noteExit();
+    }
+
+    /**
      * Initializes the runtime for a given iteration and starts the main task.
      *
      * <p>When debug logging is enabled, redirects logs to a per-iteration file. Initializes the
