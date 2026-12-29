@@ -3,6 +3,9 @@ package org.mpi_sws.jmc.test.unmodelled;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -10,6 +13,7 @@ import java.util.concurrent.locks.LockSupport;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.stream.IntStream;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mpi_sws.jmc.annotations.JmcIgnoreInstrumentation;
 import org.mpi_sws.jmc.api.util.statements.JmcAssume;
@@ -23,6 +27,37 @@ import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
  * does not support there ends the check: the thread does not do what it does in Java after it, and the others can see that.
  */
 public class HaltedThreadRefusalTest {
+
+    /** The assumption is in a removed task of a pool, which main runs itself: it is an assumption of main. */
+    @ParameterizedTest
+    @CsvSource({"random, false", "random, true", "trust, false", "trust, true"})
+    void afterARemovedTask(String strategy, boolean scheduled) {
+        JmcCheckerException e =
+                failure(
+                        strategy,
+                        () -> {
+                            ExecutorService pool =
+                                    scheduled
+                                            ? Executors.newScheduledThreadPool(1)
+                                            : Executors.newFixedThreadPool(1);
+                            ReentrantLock lock = new ReentrantLock();
+                            lock.lock();
+                            pool.execute(
+                                    () -> {
+                                        lock.lock();
+                                        lock.unlock();
+                                    });
+                            pool.execute(() -> JmcAssume.assume(false));
+                            List<Runnable> removed = pool.shutdownNow();
+                            lock.unlock();
+                            try {
+                                removed.get(removed.size() - 1).run();
+                            } finally {
+                                new Semaphore(1);
+                            }
+                        });
+        assertTrue(e.getMessage().contains("not supported"), e.getMessage());
+    }
 
     /** The write after the call is missing in JMC, so main does not see the wrong value. */
     private static void haltedThreadCalls(Runnable call) {

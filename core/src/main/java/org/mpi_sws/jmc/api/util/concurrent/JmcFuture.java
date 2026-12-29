@@ -456,7 +456,7 @@ public class JmcFuture<T> implements RunnableFuture<T> {
         }
         if (JmcRuntime.isTaskHalted()) {
             stopped = true;
-            JmcRuntime.stopWith(thrown);
+            JmcRuntime.stopAgain(thrown);
         }
     }
 

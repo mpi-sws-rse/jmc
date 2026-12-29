@@ -617,6 +617,23 @@ public class JmcRuntime {
     }
 
     /**
+     * Stops the calling task again after code that ran as a part of it and was halted. If that was by an
+     * assumption, it was the assumption of the calling task ({@link #isPastItsEnd()}).
+     *
+     * @param reason what the code has thrown, or {@code null} if it has returned
+     */
+    public static void stopAgain(Throwable reason) {
+        boolean byAssumption = BY_ASSUMPTION.get() != null;
+        try {
+            stopWith(reason);
+        } finally {
+            if (byAssumption) {
+                BY_ASSUMPTION.set(Boolean.TRUE);
+            }
+        }
+    }
+
+    /**
      * Whether the task that the calling thread runs is halted ({@link #isTaskHalted()}), or the scheduler
      * is stopping all tasks, or the execution was ended for its number of events or in a deadlock.
      */
