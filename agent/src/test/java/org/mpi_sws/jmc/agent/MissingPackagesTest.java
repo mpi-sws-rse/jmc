@@ -12,7 +12,16 @@ class MissingPackagesTest {
 
     @ParameterizedTest
     @NullSource
-    @ValueSource(strings = {"", "debug", "instrumentingPackages", "instrumentingPackages=", "instrumentingPackages=;"})
+    @ValueSource(
+            strings = {
+                "",
+                "debug",
+                "instrumentingPackages",
+                "instrumentingPackages=",
+                "instrumentingPackages=;",
+                "instrumentingPackages=;com.example",
+                "instrumentingPackages=com.a;;com.b"
+            })
     void theMessageNamesTheOption(String arguments) {
         // The check comes before the first use of the Instrumentation object.
         IllegalArgumentException e =
