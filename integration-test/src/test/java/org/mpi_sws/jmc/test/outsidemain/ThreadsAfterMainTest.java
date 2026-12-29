@@ -1,0 +1,78 @@
+package org.mpi_sws.jmc.test.outsidemain;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.List;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.mpi_sws.jmc.annotations.JmcIgnoreInstrumentation;
+import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
+import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
+import org.mpi_sws.jmc.checker.JmcModelChecker;
+import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
+import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
+
+/** An execution begins when the threads of the execution before have ended, or the check says that it cannot. */
+@JmcIgnoreInstrumentation
+@Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+class ThreadsAfterMainTest {
+
+    private static final List<String> STRATEGIES = List.of("random", "pct", "fair-pct");
+
+    private static JmcModelCheckerReport check(String strategy, int iterations, String how) throws JmcCheckerException {
+        return new JmcModelChecker(
+                        new JmcCheckerConfiguration.Builder()
+                                .strategyType(strategy)
+                                .numIterations(iterations)
+                                .seed(1L)
+                                .reportPath("build/test-results/jmc-report")
+                                .build())
+                .check(new JmcFunctionalTestTarget("after main", () -> ThreadsAfterMainPrograms.run(how)));
+    }
+
+    /** Lets the threads end that a refused check has left, where an interrupt can do that. */
+    @AfterEach
+    void interruptTheRest() {
+        for (Thread thread : Thread.getAllStackTraces().keySet()) {
+            if (thread.getClass().getName().endsWith("JmcThread")) {
+                thread.interrupt();
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"writes, 200", "ends late, 10", "gives the lock back late, 10"})
+    void theNextExecutionDoesNotSeeTheirWrites(String how, int iterations) throws Exception {
+        for (String strategy : STRATEGIES) {
+            assertEquals(iterations, check(strategy, iterations, how).getTotalIterations(), strategy);
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "goes on, goes on after it was told 10000 times to end",
+        "lock of main, waits for a lock that is never given back",
+        "circle, waits for a lock that is never given back",
+        "computes, still runs after the time limit of 10000 ms (system property jmc.reset.threadWaitMillis)",
+        "waits, still runs after the time limit of 10000 ms (system property jmc.reset.threadWaitMillis)"
+    })
+    void aThreadThatDoesNotEndIsNamed(String how, String why) throws Exception {
+        for (String strategy : STRATEGIES) {
+            // No execution follows the only one.
+            check(strategy, 1, how);
+            interruptTheRest();
+            String message = assertThrows(JmcCheckerException.class, () -> check(strategy, 2, how)).getMessage();
+            assertTrue(
+                    message.startsWith(
+                                    "not supported: a thread that main has not joined and that does not end with its"
+                                            + " execution: thread ")
+                            && message.endsWith(why),
+                    strategy + ": " + message);
+            interruptTheRest();
+        }
+    }
+}

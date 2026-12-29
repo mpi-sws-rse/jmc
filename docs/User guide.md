@@ -100,7 +100,14 @@ the execution ends when none can go on.
 
 The strategies `random`, `pct` and `fair-pct` end an execution with main. What the other threads would do after
 that, a failure included, is not seen: let main join its threads. Such a thread still runs its `finally` blocks when it is
-ended, possibly while the next execution has begun, which can then read a static field that the block has written.
+ended, and the next execution begins when it has ended. If it does not end, the check ends with "not supported: a thread
+that main has not joined and that does not end with its execution". It names the thread and one of three reasons:
+
+- The thread catches the error by which JMC ends it, again and again (10,000 times).
+- It waits without a time limit for a lock that is never given back, such as the lock of a library that main has kept.
+- It still runs after a time limit, 10 s. The system property `jmc.reset.threadWaitMillis` changes the limit.
+
+A task of a thread pool is not named this way: the end of the execution waits for the workers of its pools.
 
 A second `start()` of a thread throws `IllegalThreadStateException`, as in Java. If another thread has made the first one, the
 check refuses it, also when a join fixes the order: which of the two fails is no event.
