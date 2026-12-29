@@ -151,6 +151,9 @@ import java.util.function.UnaryOperator;
  * after the freeze, and a payload whose {@code Tid}s cannot be normalised, are faults. The online check
  * combines with split mode in full mode only; each segment then reports its own uncovered graphs,
  * lines and first miss ({@link Online}).
+ *
+ * <p>An object is for one check: its stack, counts and results are those of that check. A second one with the same
+ * object is refused at its start.
  */
 public class MustStrategy extends TrackActiveTasksStrategy
         implements org.mpi_sws.jmc.strategies.mp.AssertionSummariser {
@@ -286,6 +289,8 @@ public class MustStrategy extends TrackActiveTasksStrategy
     private Graph graph = new Graph();
     /** Whether the stack ran empty, i.e. the enumeration is complete. */
     private boolean exhausted;
+    /** The checks started with this object; the second one is refused. */
+    private int checks;
     /** Whether main has ended the check itself: the enumeration is then not complete. */
     private boolean endedByTheProgram;
     /** The specification's index, queried at each completed graph; {@code null} for none. */
@@ -695,6 +700,9 @@ public class MustStrategy extends TrackActiveTasksStrategy
         super.initIteration(iteration, report);
         this.report = report;
         clearIteration();
+        if (iteration == 0 && ++checks > 1) {
+            throw halt("this strategy object was used for a check before; make a new one for each check");
+        }
         if (stopRequested) {
             // The first uncovered summary was found in the iteration that just ended. If no work
             // was left anyway, the enumeration is complete all the same ("exhausted").
@@ -1128,7 +1136,7 @@ public class MustStrategy extends TrackActiveTasksStrategy
     @Override
     public void teardown(JmcModelCheckerReport report) {
         super.teardown(report);
-        if (report != null) {
+        if (report != null && checks <= 1) {
             report.setBlockedIterations(blockedIterations);
         }
     }
