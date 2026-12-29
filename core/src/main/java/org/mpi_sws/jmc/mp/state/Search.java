@@ -55,7 +55,7 @@ import java.util.Set;
  * store, a state first reached at the bound is in the store and is not expanded when reached again by a
  * shorter path (without a store it can be expanded on that later path, if the state bound allows). A
  * budget the caller enforces during an execution (a bound on the steps between two stable configurations,
- * say) is reported with {@link #bound}; a budget on the whole search (wall time) with {@link #stop}. Both
+ * say) is reported with {@link #bound}; a budget on the whole search (wall time, the heap) with {@link #stop}. Both
  * make the search end {@link Status#BOUNDED}, except that a {@link #bound} while the recorded path is being
  * repeated is a drift.
  */
@@ -426,7 +426,7 @@ public final class Search {
     }
 
     /**
-     * Ends the whole search on a budget of the caller's (wall time): the status becomes
+     * Ends the whole search on a budget of the caller's (wall time, the heap): the status becomes
      * {@link Status#BOUNDED} at once, whatever the current iteration is doing. Without effect if the
      * search is no longer {@link Status#RUNNING}. After it no report is accepted: a terminal state
      * returned just before and not yet reported with {@link #terminal} stays counted as a state and
