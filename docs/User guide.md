@@ -132,9 +132,12 @@ There are two remedies:
   keep their values from one execution to the next. A check also ends with "not supported" once a
   class outside the instrumented packages has been loaded that reads or writes a static field of a
   class inside them: that access would not initialise the class. The message names the class; have
-  it instrumented too. An access by reflection from such a class is not noticed, nor is an access
-  from a class of the packages `org.apache.logging.log4j` or `org.objectweb.asm` that is loaded
-  before the agent starts.
+  it instrumented too. The same happens once a class has been loaded that the agent was not shown,
+  which the JVM does while another class is being loaded: the message says so, and loading the
+  class before the check starts avoids it. Not noticed: an access by reflection from a class
+  outside the packages; an access from a class of the packages `org.apache.logging.log4j` or
+  `org.objectweb.asm` that the agent was not shown; and, if no packages are named, a class that
+  was loaded without being shown to the agent.
 
 Not everything is noticed: a difference in values alone, as long as the program reads, writes and locks the same, and a
 difference after the part that is run again.

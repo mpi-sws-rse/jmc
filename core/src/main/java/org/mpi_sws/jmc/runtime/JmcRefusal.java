@@ -68,8 +68,14 @@ public final class JmcRefusal {
     /** The first class of this JVM that the agent could not instrument, or null. */
     private static final AtomicReference<String> NOT_INSTRUMENTED = new AtomicReference<>();
 
-    /** The first use of a managed static field by a class outside the agent's packages, or null. */
+    /**
+     * The message for the first class outside the agent's packages that uses a managed static
+     * field, or that was loaded without being shown to the agent, or null.
+     */
     private static final AtomicReference<String> OUTSIDE_USE = new AtomicReference<>();
+
+    /** A class inside the agent's packages that was loaded without being shown to it, or null. */
+    private static volatile String notShown;
 
     private JmcRefusal() {}
 
@@ -92,6 +98,19 @@ public final class JmcRefusal {
      */
     public static void classNotInstrumented(String className) {
         NOT_INSTRUMENTED.compareAndSet(null, className);
+    }
+
+    /**
+     * Records that a class inside the agent's packages was loaded without being shown to the
+     * agent, so without instrumentation. Called by the agent, on any thread, inside or outside a
+     * check; nothing is thrown.
+     *
+     * @param className the name of the class, with dots
+     */
+    public static void insideClassLoadedUnseen(String className) {
+        if (NOT_INSTRUMENTED.compareAndSet(null, className)) {
+            notShown = className;
+        }
     }
 
     /**
@@ -139,7 +158,8 @@ public final class JmcRefusal {
                         + className
                         + ", which is outside the instrumented packages, was loaded without being"
                         + " shown to the agent; it may use a static field that is initialized at"
-                        + " its first use in instrumented code only");
+                        + " its first use in instrumented code only. Have the class loaded before"
+                        + " the check starts, for example with Class.forName");
     }
 
     /**
@@ -445,21 +465,27 @@ public final class JmcRefusal {
     }
 
     /**
-     * The message for a class that could not be instrumented, else for a class outside the agent's
-     * packages that uses a managed static field, or {@code null} if there is neither.
+     * The message for a class that is not instrumented, else for a class outside the agent's
+     * packages that uses a managed static field or was loaded without being shown to the agent,
+     * or {@code null} if there is neither.
      */
     private static String notInstrumentedMessage() {
         Runnable first = beforeRead;
         if (first != null) {
             try {
                 first.run();
-            } catch (RuntimeException | LinkageError e) {
+            } catch (Throwable e) {
                 // The look is code of the agent; a failure there must not replace the result.
             }
         }
         String className = NOT_INSTRUMENTED.get();
-        return className == null
-                ? OUTSIDE_USE.get()
+        if (className == null) {
+            return OUTSIDE_USE.get();
+        }
+        return className.equals(notShown)
+                ? "not supported: class "
+                        + className
+                        + " was loaded without being shown to the agent and is not instrumented"
                 : "not supported: class " + className + " could not be instrumented";
     }
 

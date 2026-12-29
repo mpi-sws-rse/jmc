@@ -1,7 +1,10 @@
 package org.mpi_sws.jmc.agent.visitors;
 
+import java.io.IOException;
 import java.io.InputStream;
+import java.lang.management.ManagementFactory;
 import java.lang.ref.WeakReference;
+import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -50,10 +53,14 @@ import org.objectweb.asm.Opcodes;
  * the agent was not shown: the agent loads these libraries itself, before it starts and during
  * a transformation. Any other class outside the packages that the JVM loads while another class
  * is transformed, and whose class file is not seen, is reported when the records are next read
- * as loaded without being shown to the agent. A class inside the packages
+ * as loaded without being shown to the agent; this refuses a correct program whose own class
+ * loader loads helper classes of its own inside a search for a class file. Classes that the
+ * JDK generates for reflection and proxies are not reported. A class inside the packages
  * that the JVM loads while another class is transformed, without showing it to the agent, is
  * reported as not instrumented when the records are next read, if the packages were named; if
- * they were not, nothing reports it. A class that was shown, whose definition failed, and that
+ * they were not, nothing reports it, and nothing reports one that is hidden, that the
+ * bootstrap or platform loader defines, or that is a class of JMC itself. A class that was
+ * shown, whose definition failed, and that
  * the same loader then loads unseen counts as shown. A use through a class without a
  * readable class file is not seen either if that class is defined by a loader that is neither
  * the loader of the reading class nor one of its parents, or if it is never shown to the agent.
@@ -125,7 +132,7 @@ public final class JmcOutsideUseScan {
     /** The class files of the classes outside the packages that the agent was shown. */
     private static final Map<LoaderKey, Map<String, Info>> SHOWN = new ConcurrentHashMap<>();
 
-    /** The classes inside the packages that the agent was shown, with dots, by loader. */
+    /** The classes that the agent was shown, inside the packages or not, by loader. */
     private static final Map<LoaderKey, Set<String>> SHOWN_INSIDE = new ConcurrentHashMap<>();
 
     /**
@@ -150,6 +157,12 @@ public final class JmcOutsideUseScan {
     /** Whether the agent was shown a class since the loaded classes were compared last. */
     private static volatile boolean loadedSinceCompared;
 
+    /** Held during a comparison, so that a second reader waits for its records. */
+    private static final Object COMPARING = new Object();
+
+    /** The count of loaded classes at the last complete comparison; read under the lock. */
+    private static long countAtComparison = -2;
+
     private JmcOutsideUseScan() {}
 
     /** Notes that a class is being loaded or has just been loaded. */
@@ -168,54 +181,96 @@ public final class JmcOutsideUseScan {
 
     /**
      * Compares the classes that the JVM has loaded with the classes that the agent was shown,
-     * if a class was loaded since the last comparison. A class inside the packages that was
-     * never shown has no instrumentation and is reported as not instrumented, if the packages
-     * were named; a class outside them whose class file was never seen is reported as loaded
-     * without being shown to the agent. The JVM loads a class without showing it while another
-     * class is transformed.
+     * if a transformation began or ended, or the JVM loaded a class, since the last comparison.
+     * A class inside the packages that was never shown has no instrumentation and is reported,
+     * if the packages were named. A class outside them that was never shown is scanned here if
+     * the application class loader of the JVM defines it, because reading its class file then
+     * runs no code of the program; any other one is reported as loaded without being shown to
+     * the agent. The JVM loads a class without showing it while another class is transformed.
+     * Nothing is thrown; a comparison that fails is made again at the next call.
      *
      * @param loaded gives the classes that the JVM has loaded
      */
     public static void checkLoaded(Supplier<Class<?>[]> loaded) {
-        if (!loadedSinceCompared || scope == null) {
-            return;
-        }
-        loadedSinceCompared = false;
-        Class<?>[] classes;
-        try {
-            classes = loaded.get();
-        } catch (RuntimeException | LinkageError e) {
-            // Not compared: the next reading of the records tries again.
-            loadedSinceCompared = true;
-            LOGGER.warn("The loaded classes could not be listed: {}", e.toString());
-            return;
-        }
-        for (Class<?> c : classes) {
-            if (!COMPARED.add(c)) {
-                continue;
+        synchronized (COMPARING) {
+            long count = loadedCount();
+            if (scope == null || (!loadedSinceCompared && count == countAtComparison)) {
+                return;
             }
+            loadedSinceCompared = false;
             try {
-                // Only the name is asked: a loader of the program is not called here.
-                if (c.getClassLoader() == null
-                        || c.isArray()
-                        || c.isHidden()
-                        || isLeftOut(c.getClassLoader(), c.getName())
-                        || isShownInside(c)) {
-                    continue;
-                }
-                if (!scope.test(c.getName())) {
-                    // Its class file was never seen, so what it uses is not known. The agent
-                    // loads classes of its own libraries during a transformation.
-                    if (!isAgentLibrary(c.getName())) {
-                        JmcRefusal.outsideClassLoadedUnseen(c.getName());
+                for (Class<?> c : loaded.get()) {
+                    if (COMPARED.add(c)) {
+                        compare(c);
                     }
-                } else if (reportsInside) {
-                    JmcRefusal.classNotInstrumented(c.getName());
                 }
-            } catch (RuntimeException | LinkageError e) {
-                LOGGER.debug("Class {} could not be compared: {}", c.getName(), e.toString());
+                countAtComparison = count;
+            } catch (Throwable e) {
+                // Not compared to the end: the next reading of the records tries again.
+                loadedSinceCompared = true;
+                try {
+                    LOGGER.warn("The loaded classes could not be compared: {}", e.toString());
+                } catch (Throwable ignored) {
+                    // Nothing may leave this method.
+                }
             }
         }
+    }
+
+    /**
+     * The number of classes that the JVM has loaded so far, also those the agent was not shown;
+     * -1 if the JVM does not give it. Then only the transformations say that a class was loaded.
+     */
+    private static long loadedCount() {
+        try {
+            return ManagementFactory.getClassLoadingMXBean().getTotalLoadedClassCount();
+        } catch (Throwable e) {
+            return -1;
+        }
+    }
+
+    /** Reports a loaded class that the agent was not shown, unless it is exempt. */
+    private static void compare(Class<?> c) {
+        ClassLoader loader = c.getClassLoader();
+        String name = c.getName();
+        // Only names are asked up to here: a loader of the program is not called.
+        if (loader == null
+                || c.isArray()
+                || c.isHidden()
+                || isLeftOut(loader, name)
+                || isShownInside(c)) {
+            return;
+        }
+        if (scope.test(name)) {
+            if (reportsInside) {
+                JmcRefusal.insideClassLoadedUnseen(name);
+            }
+            return;
+        }
+        // The agent loads classes of its own libraries during a transformation, and the JDK
+        // generates classes for reflection and proxies; none of them names a field.
+        if (isAgentLibrary(name)
+                || name.startsWith("jdk.internal.reflect.")
+                || Proxy.isProxyClass(c)) {
+            return;
+        }
+        if (loader == ClassLoader.getSystemClassLoader()
+                && loader.getClass().getName().startsWith("jdk.internal.loader.")) {
+            byte[] classFile = null;
+            try (InputStream in = loader.getResourceAsStream(name.replace('.', '/') + ".class")) {
+                if (in != null) {
+                    classFile = in.readAllBytes();
+                }
+            } catch (IOException e) {
+                classFile = null;
+            }
+            if (classFile != null) {
+                shownInside(loader, name);
+                check(classFile, loader, name, scope);
+                return;
+            }
+        }
+        JmcRefusal.outsideClassLoadedUnseen(name);
     }
 
     /**
@@ -239,7 +294,7 @@ public final class JmcOutsideUseScan {
      * @param name the name of the class, with dots
      */
     public static void shownInside(ClassLoader loader, String name) {
-        if (loader != null) {
+        if (loader != null && !isLeftOut(loader, name)) {
             SHOWN_INSIDE
                     .computeIfAbsent(new LoaderKey(loader), l -> ConcurrentHashMap.newKeySet())
                     .add(name);
