@@ -67,9 +67,13 @@ public interface SchedulingStrategy {
 
     /**
      * Whether executions are left that the strategy would still explore. Asked when the bound on iterations
-     * ends the check without a failure, after the last {@link #resetIteration} and after {@link
+     * ends the check without a failure, at most once, after the last {@link #resetIteration} and after {@link
      * ExecutionReportingStrategy#reportLastIteration}. If so, the check ends as incomplete, and the report says
      * why. A strategy that never claims to have explored every execution leaves the default.
+     *
+     * <p>No iteration follows, so the strategy may search for the next execution to find the answer, and change
+     * its state by that; {@link #teardown} must still work. It must say no if the bound is exactly the number of
+     * iterations that the exploration needs.
      *
      * @return whether the exploration is not complete
      */
