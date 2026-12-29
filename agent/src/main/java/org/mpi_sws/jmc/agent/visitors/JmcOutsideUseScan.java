@@ -184,9 +184,10 @@ public final class JmcOutsideUseScan {
      * if a transformation began or ended, or the JVM loaded a class, since the last comparison.
      * A class inside the packages that was never shown has no instrumentation and is reported,
      * if the packages were named. A class outside them that was never shown is scanned here if
-     * the application class loader of the JVM defines it, because reading its class file then
-     * runs no code of the program; any other one is reported as loaded without being shown to
-     * the agent. The JVM loads a class without showing it while another class is transformed.
+     * the application class loader of the JVM defines it and no lookup of a class of another
+     * loader has stopped at it, because the scan then runs no code of the program; any other
+     * one is reported as loaded without being shown to the agent. The JVM loads a class
+     * without showing it while another class is transformed.
      * Nothing is thrown; a comparison that fails is made again at the next call.
      *
      * @param loaded gives the classes that the JVM has loaded
@@ -231,6 +232,19 @@ public final class JmcOutsideUseScan {
         }
     }
 
+    /** Whether a lookup that stopped at a class belongs to a reader of another loader. */
+    private static boolean waitsForAnotherLoader(String type, ClassLoader loader) {
+        List<Waiting> waiting = WAITING.get(type);
+        if (waiting != null) {
+            for (Waiting lookup : waiting) {
+                if (lookup.loader().get() != loader) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     /** Reports a loaded class that the agent was not shown, unless it is exempt. */
     private static void compare(Class<?> c) {
         ClassLoader loader = c.getClassLoader();
@@ -240,7 +254,8 @@ public final class JmcOutsideUseScan {
                 || c.isArray()
                 || c.isHidden()
                 || isLeftOut(loader, name)
-                || isShownInside(c)) {
+                || isShownInside(c)
+                || Proxy.isProxyClass(c)) {
             return;
         }
         if (scope.test(name)) {
@@ -252,9 +267,7 @@ public final class JmcOutsideUseScan {
         // The agent loads classes of its own libraries during a transformation, and the JDK
         // generates classes for reflection and proxies; none of them names a field of the
         // program.
-        if (isAgentLibrary(name)
-                || name.startsWith("jdk.internal.reflect.")
-                || Proxy.isProxyClass(c)) {
+        if (isAgentLibrary(name) || name.startsWith("jdk.internal.reflect.")) {
             return;
         }
         if (loader == ClassLoader.getSystemClassLoader()
@@ -264,10 +277,12 @@ public final class JmcOutsideUseScan {
                 if (in != null) {
                     classFile = in.readAllBytes();
                 }
-            } catch (IOException e) {
+            } catch (IOException | RuntimeException e) {
                 classFile = null;
             }
-            if (classFile != null) {
+            // A lookup of a class of another loader that stopped at this class would be
+            // finished by the scan with that loader, which is code of the program.
+            if (classFile != null && !waitsForAnotherLoader(name.replace('.', '/'), loader)) {
                 check(classFile, loader, name, scope);
                 shownInside(loader, name);
                 return;
