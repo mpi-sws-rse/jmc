@@ -195,7 +195,6 @@ public final class FieldAccessPrograms {
                     same(4, (int) plus().invokeExact(d, 3));
                     same(4, plus().invokeWithArguments(d, 3));
                     same(2, Array.getLength(Array.newInstance(int.class, 2)));
-                    same(2, (int) MethodHandles.arrayLength(int[].class).invokeExact(new int[2]));
                     MethodHandle make =
                             MethodHandles.lookup()
                                     .findConstructor(Cell.class, MethodType.methodType(void.class, int.class));
@@ -262,6 +261,10 @@ public final class FieldAccessPrograms {
                     found[0] = n;
                 });
         return found[0];
+    }
+
+    static void length() {
+        go(() -> same(2, (int) MethodHandles.arrayLength(int[].class).invokeExact(new int[2])));
     }
 
     /** An array that another thread may change is given to a handle. */

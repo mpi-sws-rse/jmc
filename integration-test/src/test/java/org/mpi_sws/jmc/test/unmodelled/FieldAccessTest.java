@@ -110,6 +110,15 @@ public class FieldAccessTest {
         assertNull(check(strategy, FieldAccessPrograms::harmless).getIncomplete());
     }
 
+    /** Not refused; trust still says that it does not see what the handle does with the array. */
+    @Test
+    void lengthOfAnArray() throws JmcCheckerException {
+        assertNull(check("random", FieldAccessPrograms::length).getIncomplete());
+        assertEquals(
+                "array elements not tracked in java.lang.invoke.MethodHandle.invokeExact",
+                check("trust", FieldAccessPrograms::length).getIncomplete());
+    }
+
     @Test
     void arrayOfArguments() throws JmcCheckerException {
         assertEquals(
