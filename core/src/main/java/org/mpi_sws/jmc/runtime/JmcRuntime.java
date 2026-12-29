@@ -1012,6 +1012,7 @@ public class JmcRuntime {
         JmcRefusal.refuseUnknownThread();
         Long currentTask = scheduler.currentTask();
         if (currentTask == null) {
+            org.mpi_sws.jmc.strategies.mp.ApiCallers.noteEvaluation();
             LOGGER.error("No current task.");
             throw HaltExecutionException.error("No current task.");
         }
