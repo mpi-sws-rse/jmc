@@ -27,9 +27,14 @@ public class CheckLimitsTest {
 
     private static List<String> limits(JmcFunctionalTestTarget.Target program)
             throws JmcCheckerException {
+        return limits("trust", program);
+    }
+
+    private static List<String> limits(String strategy, JmcFunctionalTestTarget.Target program)
+            throws JmcCheckerException {
         JmcCheckerConfiguration config =
                 new JmcCheckerConfiguration.Builder()
-                        .strategyType("trust")
+                        .strategyType(strategy)
                         .numIterations(10)
                         .reportPath("build/test-results/check-limits")
                         .build();
@@ -172,6 +177,35 @@ public class CheckLimitsTest {
                     Enumeration<Integer> e = new JmcConcurrentHashMap<>(Map.of(1, 1)).keys();
                     return () -> e.nextElement();
                 });
+    }
+
+    /** Each execution has one user of the iterator, but not each time the same task. */
+    @Test
+    public void iteratorFromOutsideACheck() throws JmcCheckerException {
+        List<Map<Integer, Integer>> maps =
+                List.of(
+                        new JmcConcurrentHashMap<>(Map.of(1, 1)),
+                        new JmcConcurrentSkipListMap<>(Map.of(1, 1)));
+        for (Map<Integer, Integer> map : maps) {
+            Iterator<Integer> i = map.keySet().iterator();
+            int[] execution = new int[1];
+            JmcFunctionalTestTarget.Target oneUser =
+                    () -> {
+                        if (execution[0]++ % 2 == 0) {
+                            i.hasNext();
+                        } else {
+                            runInAThread(() -> i.hasNext());
+                        }
+                    };
+            assertFalse(limits("random", oneUser).contains(JmcIteratorMaker.LIMIT));
+            assertEquals(10, execution[0]);
+            JmcFunctionalTestTarget.Target twoUsers =
+                    () -> {
+                        i.hasNext();
+                        runInAThread(() -> i.hasNext());
+                    };
+            assertTrue(limits("random", twoUsers).contains(JmcIteratorMaker.LIMIT));
+        }
     }
 
     private static void sharedOrNot(Supplier<Runnable> maker) throws JmcCheckerException {
