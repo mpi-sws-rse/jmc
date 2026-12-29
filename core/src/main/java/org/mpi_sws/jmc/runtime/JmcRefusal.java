@@ -107,7 +107,9 @@ public final class JmcRefusal {
     }
 
     /**
-     * Refuses a call. Nothing is recorded for a task that was told to stop, as in {@link #recorded}.
+     * Refuses a call. Nothing is recorded in the clean-up of an execution that has ended. It is recorded for a
+     * task that was halted alone: the others go on, and can see that the task does not do what it does in Java
+     * after the call.
      *
      * @param name the name of what is not supported
      * @throws JmcUnsupportedFeatureException if a check is running
@@ -121,7 +123,7 @@ public final class JmcRefusal {
         }
         Generation.exitIfLeftover();
         String message = "not supported: " + name;
-        if (!JmcRuntime.isToldToStop()) {
+        if (!JmcRuntime.hasExecutionEnded()) {
             current.refused.compareAndSet(null, new Refusal(message, null, null));
         }
         throw new JmcUnsupportedFeatureException(message);
