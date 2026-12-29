@@ -3,6 +3,7 @@ package org.mpi_sws.jmc.test.unmodelled;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.LockSupport;
@@ -10,6 +11,7 @@ import java.util.concurrent.locks.ReentrantLock;
 import java.util.stream.IntStream;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mpi_sws.jmc.annotations.JmcIgnoreInstrumentation;
 import org.mpi_sws.jmc.api.util.statements.JmcAssume;
 import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
 import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
@@ -77,6 +79,22 @@ public class HaltedThreadRefusalTest {
                             AtomicInteger sum = new AtomicInteger();
                             haltedThreadCalls(
                                     () -> IntStream.range(0, 100).parallel().forEach(i -> sum.incrementAndGet()));
+                        });
+        assertTrue(e.getMessage().contains("not supported"), e.getMessage());
+    }
+
+    /** The halted thread does all the work of the stream itself: no thread of the pool can see the refusal. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "fair-pct", "trust"})
+    void aParallelStreamInOnePartIsRefused(String strategy) {
+        CommonPoolThread.start();
+        JmcCheckerException e =
+                failure(
+                        strategy,
+                        () -> {
+                            AtomicInteger sum = new AtomicInteger();
+                            haltedThreadCalls(
+                                    () -> IntStream.range(0, 1).parallel().forEach(i -> sum.incrementAndGet()));
                         });
         assertTrue(e.getMessage().contains("not supported"), e.getMessage());
     }
@@ -182,5 +200,13 @@ public class HaltedThreadRefusalTest {
                                 .reportPath("build/test-results/halted-refusal")
                                 .build())
                 .check(new JmcFunctionalTestTarget("halted", program::run));
+    }
+
+    /** Not instrumented: gives the common pool a thread. */
+    @JmcIgnoreInstrumentation
+    static class CommonPoolThread {
+        static void start() {
+            ForkJoinPool.commonPool().submit(() -> {}).join();
+        }
     }
 }

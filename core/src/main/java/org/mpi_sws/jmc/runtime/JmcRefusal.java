@@ -323,6 +323,10 @@ public final class JmcRefusal {
             goOnPlainly(current, DIVIDED);
             return true;
         }
+        if (JmcRuntime.isPastItsEnd()) {
+            // The refusal must not take the place of what stops the task.
+            JmcRuntime.rethrowIfCutShort();
+        }
         throw new JmcUnsupportedFeatureException(DIVIDED);
     }
 

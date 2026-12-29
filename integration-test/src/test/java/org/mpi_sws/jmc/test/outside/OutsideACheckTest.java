@@ -163,6 +163,7 @@ class OutsideACheckTest {
     private static void oneThread() throws InterruptedException {
         assertEquals("7 2 true true false true false", OutsidePrograms.oneThread());
         assertEquals(1, OutsidePrograms.unmodelled());
+        assertTrue(OutsidePrograms.jmcRandom());
         assertTrue(OutsidePrograms.poolWithoutATask());
         assertFalse(OutsidePrograms.poolThatIsNotShutDown(false));
         assertFalse(OutsidePrograms.poolThatIsNotShutDown(true));

@@ -8,6 +8,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.LockSupport;
 import java.util.concurrent.locks.ReentrantLock;
+import org.mpi_sws.jmc.api.util.JmcRandom;
 
 /** Instrumented code that the test calls outside a check. */
 public class OutsidePrograms {
@@ -152,6 +153,18 @@ public class OutsidePrograms {
     static boolean poolThatIsNotShutDown(boolean scheduled) throws InterruptedException {
         ExecutorService pool = newPool(scheduled);
         return pool.awaitTermination(1, TimeUnit.MILLISECONDS);
+    }
+
+    /** Numbers and bytes of JMC's own generator are plain Java too. */
+    static boolean jmcRandom() {
+        byte[] bytes = new byte[64];
+        new JmcRandom().nextBytes(bytes);
+        int set = 0;
+        for (byte b : bytes) {
+            set |= b;
+        }
+        int number = new JmcRandom().nextInt(10);
+        return set != 0 && number >= 0 && number < 10;
     }
 
     /** What JMC refuses in a check is plain Java too. */
