@@ -133,6 +133,26 @@ libraries that are not instrumented have threads of their own, and these can run
 - **Not seen:** a thread that gets there only after the last execution has ended, and one that does nothing that is an
   event. Under `random` and `pct`, for example, accesses to array elements are no events by default.
 
+## Fields reached without a field instruction
+
+Instrumented code can read and write a field without naming it. JMC treats the ways differently:
+
+- `java.lang.reflect.Field`: `get`, `set` and their typed forms are events, as a direct access to the field is. A write to
+  a final field of an object is refused, because reads of final fields are no events. A write to a static final field, for
+  which Java throws an exception, can succeed in instrumented classes and is not refused.
+- `VarHandle`, `Unsafe` and the `get` and `set` methods of `java.lang.reflect.Array` are refused ("not supported"). Calls that
+  touch no shared memory, such as fences, look-ups, offsets and `allocateInstance`, are allowed. This holds under every
+  strategy, also for array elements under `random` and `pct`, where a direct access is no event.
+- `MethodHandle`: `invoke`, `invokeExact` and `invokeWithArguments` are allowed for a direct handle to a method or a
+  constructor, except to the methods named above that reach a field. Every other handle is refused, also a bound or
+  combined one, because JMC cannot tell what it does.
+- **Not seen:** the calls above made by `Method.invoke`; a handle that a library invokes; other methods of the JDK that the
+  program calls through a handle, such as `System.arraycopy`, which are modelled when called directly; and what classes do that are not
+  instrumented, among them enums and classes with a finalizer.
+- A lazy val of Scala 3 is expected to be refused in instrumented classes, because its code uses `Unsafe` or a `VarHandle`,
+  depending on the version of the compiler. This is not tested.
+- With `instrumentationLevel=sync_points_only` field accesses are no events, those by `Field` neither.
+
 ## Array elements
 
 Under `trust` and the estimators, every access to an array element in instrumented code is an event, as an access to a

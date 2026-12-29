@@ -353,7 +353,9 @@ public class JmcVisitor {
         }
 
         // sees what the visitors before it have not replaced
-        innermost = new JmcUnmodelledVisitor(innermost);
+        innermost =
+                new JmcUnmodelledVisitor(
+                        innermost, level != InstrumentationLevel.SYNC_POINTS_ONLY);
 
         JmcLambdaVisitor lambdas = new JmcLambdaVisitor(hierarchy);
         JmcLibraryMethodVisitor library = new JmcLibraryMethodVisitor(hierarchy, refusesStores);
@@ -413,7 +415,9 @@ public class JmcVisitor {
                             hierarchy);
         }
         // sees what the visitors before it have not replaced
-        inner = new JmcUnmodelledVisitor(inner);
+        inner =
+                new JmcUnmodelledVisitor(
+                        inner, level != InstrumentationLevel.SYNC_POINTS_ONLY);
         JmcLambdaVisitor lambdas = new JmcLambdaVisitor(hierarchy);
         JmcLibraryMethodVisitor library = new JmcLibraryMethodVisitor(hierarchy, refusesStores);
         inner =
