@@ -63,12 +63,13 @@ public class CoverageGraph {
     }
 
     /**
-     * Records that the given read observes the current coherence-maximal write to its location.
+     * Records that the given read observes the current coherence-maximal write to its location, or the
+     * initial value if nothing has been written there.
      *
      * @param r the read to record.
      */
     public void addRf(Event r) {
-        Event w = getMaxCo(r);
+        Event w = coKey.containsKey(r.getLocation()) ? getMaxCo(r) : Event.init();
         rf.put(r, w);
     }
 
