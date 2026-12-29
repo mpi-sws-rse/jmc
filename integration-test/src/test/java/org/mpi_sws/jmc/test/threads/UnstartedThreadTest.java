@@ -2,8 +2,10 @@ package org.mpi_sws.jmc.test.threads;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -13,8 +15,8 @@ import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
 import org.mpi_sws.jmc.checker.JmcModelChecker;
 
 /**
- * The program makes a thread and never starts it. An execution in which the other threads wait for each other for ever
- * still ends.
+ * The program makes a thread and never starts it, or a task waits for a worker of a pool that never comes. An
+ * execution in which the other threads wait for each other for ever still ends.
  */
 @Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
 public class UnstartedThreadTest {
@@ -28,9 +30,12 @@ public class UnstartedThreadTest {
 
     @ParameterizedTest
     @CsvSource({
-        "random, none", "random, made", "random, given to a pool", "random, started", "random, initializer",
-        "random, waits", "pct, none", "pct, made", "pct, given to a pool", "pct, started", "pct, initializer",
-        "pct, waits", "trust, none", "trust, made", "trust, initializer"
+        "random, none", "random, made", "random, given to a pool", "random, started",
+        "random, initializer", "random, waits", "random, queued", "random, queued with a delay",
+        "random, queued thread", "random, waits for itself", "pct, none", "pct, made",
+        "pct, given to a pool", "pct, started", "pct, initializer", "pct, waits",
+        "pct, queued", "pct, queued with a delay", "pct, queued thread", "pct, waits for itself",
+        "trust, none", "trust, made", "trust, initializer"
     })
     void theCheckEnds(String strategy, String how) throws Exception {
         // The second check runs the initializer again before its program begins.
@@ -50,7 +55,7 @@ public class UnstartedThreadTest {
                                         run(how);
                                         ends[0]++;
                                     }));
-            assertTrue(ends[0] > 0 || how.equals("waits"), "no execution came to its end");
+            assertTrue(ends[0] > 0 || how.startsWith("waits"), "no execution came to its end");
             if (!strategy.equals("trust")) {
                 assertTrue(ends[0] < 60, "no execution had a deadlock");
             }
@@ -76,6 +81,14 @@ public class UnstartedThreadTest {
                     throw new IllegalStateException(e);
                 }
             }
+            case "queued", "queued thread", "queued with a delay" -> {
+                queued(how);
+                return;
+            }
+            case "waits for itself" -> {
+                ExecutorService pool = Executors.newFixedThreadPool(1);
+                get(pool.submit(() -> get(pool.submit(() -> {}))));
+            }
             case "waits" -> {
                 new Thread(() -> {});
                 Object nobody = new Object();
@@ -95,6 +108,29 @@ public class UnstartedThreadTest {
         t.start();
         lockBoth(b, a);
         join(t);
+    }
+
+    /** The one worker of the pool can wait for main for ever, with another task in its queue. */
+    private void queued(String how) {
+        Object a = new Object();
+        Object b = new Object();
+        ExecutorService pool =
+                how.equals("queued with a delay")
+                        ? Executors.newScheduledThreadPool(1)
+                        : Executors.newFixedThreadPool(1);
+        Future<?> first = pool.submit(() -> lockBoth(a, b));
+        Future<?> second = pool.submit(how.equals("queued thread") ? new Thread(() -> count++) : () -> count++);
+        lockBoth(b, a);
+        get(first);
+        get(second);
+    }
+
+    private static void get(Future<?> future) {
+        try {
+            future.get();
+        } catch (InterruptedException | ExecutionException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     private static void join(Thread thread) {

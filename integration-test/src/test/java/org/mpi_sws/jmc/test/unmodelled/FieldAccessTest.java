@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
 import java.lang.invoke.MethodHandle;
@@ -139,10 +140,13 @@ public class FieldAccessTest {
     void aNoteFromBefore() throws JmcCheckerException {
         FieldAccessPrograms.sharedArguments();
         JmcModelCheckerReport report = check("trust", FieldAccessPrograms::harmless);
-        assertEquals(
-                "array elements not tracked in java.lang.invoke.MethodHandle.invokeWithArguments"
-                        + ", called outside a check or in a static initializer",
-                report.getIncomplete());
+        // Classes that ran before in this JVM can have left notes of their own.
+        String note = report.getIncomplete();
+        assertTrue(
+                note.contains(
+                        "java.lang.invoke.MethodHandle.invokeWithArguments"
+                                + ", called outside a check or in a static initializer"),
+                note);
         assertNull(incomplete(report));
     }
 

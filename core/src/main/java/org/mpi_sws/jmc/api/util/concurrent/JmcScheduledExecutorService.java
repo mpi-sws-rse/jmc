@@ -86,6 +86,12 @@ public class JmcScheduledExecutorService  extends ScheduledThreadPoolExecutor {
 
     }
 
+    private static Long taskIdOf(Runnable task) {
+        return task instanceof JmcFuture<?> future
+                ? future.getTaskId()
+                : ((JmcScheduledFuture<?>) task).getTaskId();
+    }
+
     /**
      * Add a future to the work queue and yield to allow workers to pick it up.
      * Uses the same pattern as JmcExecutorService.offer().
@@ -131,6 +137,7 @@ public class JmcScheduledExecutorService  extends ScheduledThreadPoolExecutor {
         } else {
             //Otherwise all other actual JVM threads are blocked.
             // Hence, we just yield and allow one of them to continue
+            JmcRuntime.taskWaitsForAWorker(taskIdOf(runnable));
             putInQueue(runnable);
             JmcRuntime.yield();
         }
@@ -680,6 +687,7 @@ public class JmcScheduledExecutorService  extends ScheduledThreadPoolExecutor {
                     workCounter.incrementAndGet();
                     carried = generation;
                     try {
+                        JmcRuntime.threadStarts(taskId);
                         if (task instanceof JmcFuture) {
                             ((JmcFuture<?>) task).runByWorker();
                         } else {

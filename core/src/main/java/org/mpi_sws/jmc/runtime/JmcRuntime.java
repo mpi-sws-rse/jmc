@@ -1361,9 +1361,19 @@ public class JmcRuntime {
     }
 
     /**
-     * Notes that a thread of {@link #addNewThread} is started, or given to a pool.
+     * Notes that a task has to wait in the queue of a pool, because no worker is free ({@link #threadStarts}).
      *
-     * @param taskId the task of the thread
+     * @param taskId the task
+     */
+    public static void taskWaitsForAWorker(Long taskId) {
+        taskManager.waitsForAWorker(taskId);
+    }
+
+    /**
+     * Notes that a thread of {@link #addNewThread} is started, or given to a pool, or that a worker has taken a
+     * task of {@link #taskWaitsForAWorker}.
+     *
+     * @param taskId the task
      */
     public static void threadStarts(Long taskId) {
         taskManager.starts(taskId);
