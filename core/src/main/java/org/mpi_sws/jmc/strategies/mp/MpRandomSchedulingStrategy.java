@@ -183,6 +183,9 @@ public class MpRandomSchedulingStrategy extends RandomSchedulingStrategy
      */
     private boolean delivered;
 
+    /** Whether main has ended the check itself in this iteration: what is still open in it is no fault. */
+    private boolean cutShort;
+
     /** Tasks that reported {@code START_EVENT} and not yet {@code FINISH_EVENT}, main excluded. */
     private final Set<Long> live = new TreeSet<>();
 
@@ -679,7 +682,7 @@ public class MpRandomSchedulingStrategy extends RandomSchedulingStrategy
         parked.clear();
         resolving = false;
         boolean recorded = errorRecordedFor(iteration);
-        if (fault == null && !liveForRule().isEmpty() && !recorded) {
+        if (fault == null && !cutShort && !liveForRule().isEmpty() && !recorded) {
             // Main ended the iteration by a path this strategy could not intercept (a
             // HaltTaskException from a source other than a receive or assume) while spawned
             // processes were still live: the abandoned-process hang. Refuse it here rather than
@@ -698,7 +701,7 @@ public class MpRandomSchedulingStrategy extends RandomSchedulingStrategy
                 }
             }
         }
-        if (fault == null && !pendingNotStarted.isEmpty() && !recorded) {
+        if (fault == null && !cutShort && !pendingNotStarted.isEmpty() && !recorded) {
             // A process made by MpProcess.create and never started, with main ending by a path that raises
             // neither FINISH nor a parked main (a core assume(false), a HaltTaskException from elsewhere).
             fault = HaltExecutionException.error(neverStarted());
@@ -719,6 +722,7 @@ public class MpRandomSchedulingStrategy extends RandomSchedulingStrategy
         asserted.clear();
         fault = null;
         delivered = false;
+        cutShort = false;
         if (f != null && !recorded) {
             // Last resort: the checker did not record this iteration's fault — main halted without
             // an event of its own, or main caught the delivered exception and carried on. Throwing
@@ -727,6 +731,17 @@ public class MpRandomSchedulingStrategy extends RandomSchedulingStrategy
             // and the sync locks stay stale only for a later check in the same JVM.
             throw f;
         }
+    }
+
+    @Override
+    public String endedByTheProgram() {
+        cutShort = true;
+        return fault == null ? null : fault.getMessage();
+    }
+
+    /** Whether main has ended the check itself in the iteration under way. */
+    protected final boolean isCutShort() {
+        return cutShort;
     }
 
     @Override

@@ -1173,6 +1173,8 @@ class TaskFailureOutcomeTest {
         Prescribed s = new Prescribed();
         assertNull(mainHaltsTheChecker(s, () -> {}, halt), "the check failed");
         assertEquals(0, s.iteration, "the last iteration");
+        assertEquals(
+                "the program ended the check with HaltCheckerException", s.report.getIncomplete());
     }
 
     /** The halt that says that the checking is done. */

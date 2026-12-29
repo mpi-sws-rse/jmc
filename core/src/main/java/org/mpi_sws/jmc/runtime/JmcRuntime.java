@@ -89,6 +89,27 @@ public class JmcRuntime {
         INCOMPLETE.add(reason);
     }
 
+    /** The reason if main has ended the check itself. */
+    public static final String ENDED_BY_THE_PROGRAM = "the program ended the check with HaltCheckerException";
+
+    /** Notes that main has ended the check itself: the check ends as incomplete, and says so. */
+    public static void noteEndedByTheProgram() {
+        noteIncomplete(ENDED_BY_THE_PROGRAM);
+    }
+
+    /**
+     * Notes that the bound on iterations has ended the check before its strategy had explored every execution.
+     *
+     * @param iterations the bound
+     */
+    public static void noteEndedByTheBound(int iterations) {
+        noteIncomplete(
+                "the bound of "
+                        + iterations
+                        + (iterations == 1 ? " iteration" : " iterations")
+                        + " ended the exploration");
+    }
+
     /**
      * Why the check has not explored every execution, although its strategy would do so.
      *

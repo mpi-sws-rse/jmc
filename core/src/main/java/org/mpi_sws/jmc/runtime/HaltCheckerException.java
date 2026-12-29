@@ -35,7 +35,7 @@ public class HaltCheckerException extends RuntimeException {
 
     /**
      * Constructs a new {@link HaltCheckerException} indicating that the exploration stopped
-     * naturally without any errors.
+     * naturally without any errors. If main of the program under test throws it, the check ends as incomplete.
      */
     public static HaltCheckerException ok() {
         return new HaltCheckerException(true, "OK", false);

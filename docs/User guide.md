@@ -233,6 +233,18 @@ Instrumented code can read and write a field without naming it. JMC treats the w
   depending on the version of the compiler. This is not tested.
 - With `instrumentationLevel=sync_points_only` field accesses are no events, those by `Field` neither.
 
+## A program that ends the check itself
+
+If main throws `HaltCheckerException.ok()` or `HaltCheckerException.timeout()`, the check ends at once and its result is
+"incomplete", with the reason `the program ended the check with HaltCheckerException`: the execution under way is not
+judged, and other executions are missing. A failure found before is still reported. In another thread these exceptions end
+that thread only. Two limits:
+
+- With the strategy `jmt`, a failure, in this execution or an earlier one, is reported only if it is already certain that
+  Java has such an execution. Otherwise it is dropped with a warning in the log.
+- A strategy can stop an execution early. If main throws one of the two exceptions from a `finally` block then, the whole
+  check ends as incomplete too, although the strategy would have gone on with other executions.
+
 ## Array elements
 
 Under `trust` and the estimators, every access to an array element in instrumented code is an event, as an access to a

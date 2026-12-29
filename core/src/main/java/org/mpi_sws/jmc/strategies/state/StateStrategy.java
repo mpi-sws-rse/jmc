@@ -416,6 +416,9 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
     /** The number of iterations that ended in a blocked terminal state. */
     private int blockedIterations;
 
+    /** Main has ended the check itself: the search was stopped there, and the log says so. */
+    private boolean endedByProgram;
+
     /** The time of the start of iteration 0; the time limit counts from it. */
     private long startMillis;
 
@@ -801,6 +804,42 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
      * @throws HaltExecutionException the iteration's error, if the checker has not recorded one for this
      *     iteration
      */
+    /**
+     * Main has ended the check itself, in the middle of an execution or after it: no execution follows, so the
+     * states that were left are never visited. The search is stopped and ends {@code BOUNDED}, never {@code
+     * COMPLETE}, also when the execution under way was the last one it had to make; the log names the reason.
+     * A restart with clocks that was due is given up with it.
+     *
+     * <p>An error that the strategy has recorded in this execution and that main has not been given, such as
+     * the failure of a process while main waited for something else, is returned: the checker hears of no
+     * failure from a process by itself, and what the end of the iteration throws is only logged once main
+     * has ended the check. The search is then left as it is, and the end of the iteration closes it at
+     * that error.
+     *
+     * @return the error recorded in this execution, or {@code null} if there is none
+     */
+    @Override
+    public String endedByTheProgram() {
+        if (fault != null) {
+            return fault.getMessage();
+        }
+        if (replay == null && search.status() == Search.Status.RUNNING) {
+            endedByProgram = true;
+            restart = false;
+            search.stop();
+        }
+        return null;
+    }
+
+    /**
+     * Whether the search was stopped because main ended the check itself, with {@code HaltCheckerException}.
+     *
+     * @return true if it was
+     */
+    public boolean stoppedByTheProgram() {
+        return endedByProgram;
+    }
+
     @Override
     public void resetIteration(int iteration) {
         // Before the runtime wakes the tasks still paused: their late events must be ignored.
@@ -1836,6 +1875,8 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
             case BOUNDED -> LOGGER.warn(heapFull
                     ? "mp-state: search NOT complete, the heap is nearly full (" + heap.found() + "); give the JVM"
                             + " more memory (-Xmx) or bound the search: {}"
+                    : endedByProgram
+                    ? "mp-state: search NOT complete, the program ended the check itself: {}"
                     : "mp-state: search NOT complete, a bound of the search or its time limit was reached: {}",
                     counts);
             case DRIFT -> LOGGER.warn("mp-state: search NOT complete, the program behaved differently when an"

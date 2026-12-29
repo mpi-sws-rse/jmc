@@ -286,6 +286,8 @@ public class MustStrategy extends TrackActiveTasksStrategy
     private Graph graph = new Graph();
     /** Whether the stack ran empty, i.e. the enumeration is complete. */
     private boolean exhausted;
+    /** Whether main has ended the check itself: the enumeration is then not complete. */
+    private boolean endedByTheProgram;
     /** The specification's index, queried at each completed graph; {@code null} for none. */
     private SetIndex spec;
     /** The first summary the specification does not cover, or {@code null}. */
@@ -827,6 +829,15 @@ public class MustStrategy extends TrackActiveTasksStrategy
         String problem = fault;
         try {
             super.resetIteration(iteration);
+            if (problem == null && endedByTheProgram) {
+                // Main has cut this execution short: it is no outcome, and what is still open in it is no fault. An
+                // assertion that has failed in it has failed.
+                skippedIterations++;
+                if (!asserted.isEmpty()) {
+                    assertionIterations++;
+                }
+                return;
+            }
             if (problem == null && !collided && !pendingNotStarted.isEmpty()) {
                 long t = pendingNotStarted.iterator().next();
                 String role = roleOfStable.getOrDefault(t, "");
@@ -1106,6 +1117,12 @@ public class MustStrategy extends TrackActiveTasksStrategy
         iterationBlocked = false;
         active = false;
         fault = null;
+    }
+
+    @Override
+    public String endedByTheProgram() {
+        endedByTheProgram = true;
+        return fault == null ? null : "must: " + fault;
     }
 
     @Override
@@ -3424,17 +3441,26 @@ public class MustStrategy extends TrackActiveTasksStrategy
      * Whether the enumeration is complete: the exploration stack ran empty, or the run stopped (e.g. at
      * the iteration budget) after an iteration with no work left — the stack empty and no iteration
      * in progress. A budget that is reached while work remains is not exhaustion. In split mode
-     * only the first holds: the run is exhausted when the last item has been explored.
+     * only the first holds: the run is exhausted when the last item has been explored. A run that the
+     * program has ended itself is not complete.
      *
      * @return whether the enumeration is complete
      */
     public boolean exhausted() {
+        if (endedByTheProgram) {
+            return false;
+        }
         if (split != null) {
             // A split run empties the stack at the boundary and hands its entries to items, so an
             // empty stack says nothing there; the flag is set when the last item is done.
             return exhausted;
         }
         return exhausted || (iterations > 0 && !active && stack.isEmpty());
+    }
+
+    @Override
+    public boolean hasUnexplored() {
+        return !exhausted();
     }
 
     /**

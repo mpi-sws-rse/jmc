@@ -755,6 +755,9 @@ public final class MpLauncher {
             if (report.getErrorMessage() != null) {
                 System.out.println("error:      " + report.getErrorMessage());
             }
+            if (report.getIncomplete() != null) {
+                System.out.println("incomplete: " + report.getIncomplete());
+            }
         }
         System.out.printf(Locale.ROOT, "elapsed:    %.3f s%n", elapsedSeconds);
         System.out.println("observed:   " + program);
@@ -1359,6 +1362,10 @@ public final class MpLauncher {
             stopReason = "first-miss";
         } else if (m.exhausted()) {
             stopReason = "exhausted";
+        } else if (report != null
+                && report.getIncomplete() != null
+                && report.getIncomplete().contains(JmcRuntime.ENDED_BY_THE_PROGRAM)) {
+            stopReason = "program";
         } else {
             stopReason = "budget";
         }
