@@ -8,7 +8,6 @@ import org.mpi_sws.jmc.strategies.SchedulingStrategy;
 import org.mpi_sws.jmc.strategies.must.MustStrategy;
 import org.mpi_sws.jmc.strategies.state.StateStrategy;
 import org.mpi_sws.jmc.strategies.trust.MeasureGraphCoverageStrategy;
-import org.mpi_sws.jmc.strategies.trust.TrustStrategy;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -38,14 +37,15 @@ import java.util.concurrent.locks.Condition;
  * a wait to end without a signal; the JDK's class does not do this, and neither does this one.
  *
  * <p>A signal that comes before the wait is lost, and the thread can wait without end. The strategy
- * jmt reports this as a deadlock. Under random, pct and fair-pct the execution ends, is counted as
+ * jmt reports this as a deadlock. Under trust, random, pct and fair-pct the execution is counted as
  * blocked, and the check goes on.
  *
  * <p>A thread that holds the lock more than once gives it up as often, and takes it as often after
  * the wait.
  *
  * <p>Not modelled, and ends the check: a wait with a time limit, and a wait under a strategy other
- * than random, pct, fair-pct and jmt. An interrupt does not end a wait; the report of the check names this limit.
+ * than trust, random, pct, fair-pct and jmt. An interrupt does not end a wait; the report of the check
+ * names this limit.
  */
 final class JmcCondition implements Condition {
 
@@ -188,15 +188,17 @@ final class JmcCondition implements Condition {
         throw refused("awaitUntil(Date)");
     }
 
-    /** Conditions are not tested under these strategies; most of them have no waiting at all. */
+    /**
+     * These strategies drop the events of a wait, and the thread would go on without a signal. Trust
+     * refuses the waits that it does not explore itself.
+     */
     private static void refuseWithoutWaiting(String method) {
         SchedulingStrategy strategy = JmcRuntime.strategy();
         if (strategy == null
-                || strategy instanceof TrustStrategy
                 || strategy instanceof MeasureGraphCoverageStrategy
                 || strategy instanceof MustStrategy
                 || strategy instanceof StateStrategy) {
-            throw refused(method + " under this strategy; random, pct and jmt support it");
+            throw refused(method + " under this strategy; random, pct, trust and jmt support it");
         }
     }
 
