@@ -652,12 +652,12 @@ public class JmcRuntime {
         try {
             long generation = Generation.ofCallingThread();
             Long stopped = TOLD_TO_STOP.get();
-            if (error == null || (stopped != null && stopped == generation && BY_ASSUMPTION.get() == null)) {
-                return text;
-            }
-            if (isTaskHalted() && error instanceof Error) {
-                // The program's own claim after a failed assumption says nothing. A refusal and a failure of
-                // the strategy count: the other tasks go on without what the task would have done.
+            boolean stoppedBefore = stopped != null && stopped == generation;
+            // The program's own claim after a failed assumption says nothing, and the worker of a pool has no next
+            // task then. A refusal and a failure of the strategy count: the other tasks go on without what the
+            // task would have done.
+            if (error == null
+                    || stoppedBefore && (BY_ASSUMPTION.get() == null || error instanceof Error)) {
                 return text;
             }
             Scheduler stopping = scheduler;
