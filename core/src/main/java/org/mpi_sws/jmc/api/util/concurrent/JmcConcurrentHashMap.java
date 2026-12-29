@@ -1,4 +1,5 @@
 package org.mpi_sws.jmc.api.util.concurrent;
+
 import org.mpi_sws.jmc.runtime.CheckLimits;
 import org.mpi_sws.jmc.runtime.JmcArrayMethods;
 import org.mpi_sws.jmc.runtime.JmcArrays;
@@ -88,7 +89,8 @@ public class JmcConcurrentHashMap<K, V> extends AbstractMap<K, V>
 
     /** What a check that calls {@link #size} or {@link #isEmpty} does not cover. */
     static final String SIZE_LIMIT =
-            "ConcurrentHashMap.size() and isEmpty() are exact; behaviour that needs a size from which"
+            "ConcurrentHashMap: size(), isEmpty(), mappingCount() and the size that toArray(T[]) of a"
+                    + " view starts from are exact; behaviour that needs a size from which"
                     + " unfinished modifications of other threads are missing is not covered.";
 
     /** What a check that goes through the map does not cover. */
@@ -847,7 +849,11 @@ public class JmcConcurrentHashMap<K, V> extends AbstractMap<K, V>
         while (elements.hasNext()) {
             Object element = elements.next();
             if (size == array.length) {
-                array = (T[]) JmcArrayMethods.copyOf(array, 2 * size + 1);
+                int larger = 2 * size + 1;
+                array =
+                        array == given
+                                ? (T[]) JmcArrayMethods.copyOf(array, larger)
+                                : Arrays.copyOf(array, larger);
             }
             store(array, size++, element, array == given);
         }

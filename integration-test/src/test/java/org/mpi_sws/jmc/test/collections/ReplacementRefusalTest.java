@@ -312,7 +312,7 @@ public class ReplacementRefusalTest {
         }
     }
 
-    /** Such a call is not seen; the collection refuses when the stream splits it, on the calling thread. */
+    /** Such a call is not seen; the collection refuses on the calling thread, before another one starts. */
     @Test
     public void parallelStreamOfALibrary() {
         String view = "parallel stream, or trySplit, of a view";

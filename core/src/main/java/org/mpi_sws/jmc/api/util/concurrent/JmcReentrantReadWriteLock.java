@@ -136,8 +136,9 @@ public class JmcReentrantReadWriteLock extends ReentrantReadWriteLock {
     private Hold hold() {
         Hold hold = current();
         if (hold == null) {
+            long now = Generation.current();
             JmcTaskName task = JmcTaskName.ofCaller(); // ends a thread left over from an earlier execution
-            dropSlotsOfEarlierExecutions();
+            dropSlotsOfEarlierExecutions(now);
             hold = new Hold();
             int number = task.numberIfOfMain();
             boolean fixed = number >= 1 && number <= OF_MAIN + 1;
@@ -156,10 +157,12 @@ public class JmcReentrantReadWriteLock extends ReentrantReadWriteLock {
     /**
      * The lock can outlive an execution. A writer locks every slot, so with one of an earlier
      * execution it would make operations that a repeated execution did not have.
+     *
+     * @param now the execution, asked for before the caller was known not to be left over: if it
+     *     ends in between, the caller does not drop the slots of the next one
      */
-    private void dropSlotsOfEarlierExecutions() {
-        long now = Generation.current();
-        if (lateOf != now) {
+    private void dropSlotsOfEarlierExecutions(long now) {
+        if (lateOf < now) {
             slots.subList(OF_MAIN + 1, slots.size()).clear();
             late.clear();
             lateOf = now;

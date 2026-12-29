@@ -57,13 +57,14 @@ public class JmcVisitor {
      *       returned or, with managed static initialization, the result of {@link #staticUseCalls}.
      *   <li><b>Transformation chain.</b> A single {@link org.objectweb.asm.ClassReader#accept} drives
      *       the bytes through the chained visitors (outermost first): {@link JmcWaitNotifyVisitor} →
-     *       {@link JmcStaticMethodVisitor} → {@link JmcSyncMethodVisitor} → {@code
+     *       {@link JmcStaticMethodVisitor} → {@link JmcSyncMethodVisitor} → the first parts of {@link
+     *       JmcLibraryMethodVisitor} and {@link JmcLambdaVisitor} → {@code
      *       JmcScheduledExecutorClassVisitor} → {@code JmcFutureTaskClassVisitor} → {@code
      *       JmcExecutorsClassVisitor} → {@link JmcAtomicVisitor} → {@link JmcReentrantLockVisitor} →
      *       {@code ThreadClassVisitor} → {@code ThreadCallReplacerClassVisitor} → {@link
      *       JmcNativeMethodVisitor} → {@link JmcConcurrentHashMapVisitor} → {@link
      *       JmcCollectionVisitor} → {@link JmcThreadLocalRandomVisitor} → {@link
-     *       JmcThreadSubclassVisitor} → {@link JmcUnmodelledVisitor} → {@link JmcThreadNameVisitor} →
+     *       JmcThreadSubclassVisitor} → the second parts of the two → {@link JmcUnmodelledVisitor} → {@link JmcThreadNameVisitor} →
      *       {@code ReadWriteClassVisitor} → the {@link org.objectweb.asm.ClassWriter} that emits the
      *       result.
      * </ol>

@@ -1,4 +1,5 @@
 package org.mpi_sws.jmc.api.util.concurrent;
+
 import org.mpi_sws.jmc.runtime.CheckLimits;
 import org.mpi_sws.jmc.runtime.Generation;
 import org.mpi_sws.jmc.runtime.JmcArrays;
