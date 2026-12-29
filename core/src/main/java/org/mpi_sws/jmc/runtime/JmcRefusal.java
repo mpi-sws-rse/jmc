@@ -162,30 +162,15 @@ public final class JmcRefusal {
     /**
      * Records that a strategy refuses an event of the program that it cannot handle. The strategy
      * throws the exception; the record ends the check also if the program catches it. Nothing is
-     * recorded for a task that was told to stop: what it does after that is no part of an execution.
-     * The next task of its worker counts: in Java a free worker of the pool could run it. Limit: if
-     * the pool has no other worker, that task never runs in Java, and its refusal is reported too.
+     * recorded in the clean-up of an execution that has ended. A task that was halted alone counts, as in
+     * {@link #refuse}, and so does the next task of its worker: in Java a free worker of the pool could run
+     * it. Limit: if the pool has no other worker, that task never runs in Java, and its refusal is reported
+     * too.
      *
      * @param refusal the exception that the strategy throws
      * @return {@code refusal}
      */
     public static JmcUnsupportedEventException recorded(JmcUnsupportedEventException refusal) {
-        Run current = run;
-        if (current != null && !JmcRuntime.isToldToStop()) {
-            Generation.exitIfLeftover();
-            current.refused.compareAndSet(null, new Refusal(refusal.getMessage(), refusal.type(), refusal.by()));
-        }
-        return refusal;
-    }
-
-    /**
-     * As {@link #recorded}, but also for a task that was halted while the execution goes on. For something
-     * whose result the other tasks can see.
-     *
-     * @param refusal the exception that the caller throws
-     * @return {@code refusal}
-     */
-    public static JmcUnsupportedEventException recordedUnlessEnded(JmcUnsupportedEventException refusal) {
         Run current = run;
         if (current != null && !JmcRuntime.hasExecutionEnded()) {
             Generation.exitIfLeftover();

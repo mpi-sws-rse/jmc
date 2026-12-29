@@ -48,7 +48,7 @@ public class JmcRandom extends java.util.Random {
                 // that was halted alone is refused: the others can see what it does with the value.
                 return super.next(bits);
             }
-            throw JmcRefusal.recordedUnlessEnded(
+            throw JmcRefusal.recorded(
                     new JmcUnsupportedEventException(
                             JmcRuntimeEvent.Type.REACTIVE_EVENT_RANDOM_VALUE, "the strategy (it gave no value)"));
         }
