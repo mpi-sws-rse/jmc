@@ -71,22 +71,28 @@ public class InterfaceReadByInitialiserTest {
     }
 
     /**
-     * Pins a wrong result. The first check adds to the list and is refused. In the second one the
-     * JVM initialises a class that adds to it too: 2, where Java gives 1. The class counts as
-     * wrong from the next execution on only, so this one is not refused.
+     * The first check adds to the list and is refused. In the second one the JVM initialises a
+     * class that adds to it too and finds 2, where Java gives 1. The interface is one of an
+     * earlier execution, so the read in the initialiser is refused at once.
      */
     @Test
-    void firstInitialisationFromAUsedListIsNotRefused() throws JmcCheckerException {
+    void firstInitialisationFromAUsedList() {
+        String message =
+                fieldOfInterface(InterfaceReadByInitialiserPrograms.UsedBefore.class);
         assertEquals(
-                fieldOfInterface(InterfaceReadByInitialiserPrograms.UsedBefore.class),
+                message,
                 refusalIn(
                         1,
                         "random",
                         List.of(),
                         InterfaceReadByInitialiserPrograms::addsDirectly));
         assertEquals(
-                List.of(2),
-                observe("random", 1, InterfaceReadByInitialiserPrograms::usesInitialisedLater));
+                message,
+                refusalIn(
+                        1,
+                        "random",
+                        List.of(),
+                        InterfaceReadByInitialiserPrograms::usesInitialisedLater));
     }
 
     /**

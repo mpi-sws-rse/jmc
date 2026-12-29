@@ -748,6 +748,63 @@ abstract class FailedInitialiserPrograms {
         return found;
     }
 
+    /** Its initialiser throws. */
+    static final class OptionalPart {
+        static int number = Integer.parseInt("none");
+    }
+
+    /** Its initialiser does without {@link OptionalPart}, whatever the error is. */
+    static final class WithFallback {
+        static int value;
+
+        static {
+            int found;
+            try {
+                found = OptionalPart.number;
+            } catch (LinkageError e) {
+                found = 5;
+            }
+            value = found;
+        }
+    }
+
+    /** Uses the fallback. Java gives 5. */
+    static int fallback() {
+        return WithFallback.value;
+    }
+
+    /** Remembers over all executions that it was called. The agent leaves it as it is. */
+    @JmcIgnoreInstrumentation
+    static final class OncePerJvm {
+        private static boolean called;
+
+        private OncePerJvm() {}
+
+        static void call() {
+            if (called) {
+                throw new IllegalStateException("called before");
+            }
+            called = true;
+        }
+    }
+
+    /** Its initialiser completes in the JVM and throws when it is run again. */
+    static final class CallsOnce {
+        static int value;
+
+        static {
+            OncePerJvm.call();
+            value = 5;
+        }
+    }
+
+    /** Returns the field and adds one to it. Java gives 5. */
+    static int callsOnce() {
+        int found = CallsOnce.value;
+        CallsOnce.value = found + 1;
+        return found;
+    }
+
     /** Hands over a list. The agent leaves it as it is, so its accesses are not seen. */
     @JmcIgnoreInstrumentation
     static final class Slot {

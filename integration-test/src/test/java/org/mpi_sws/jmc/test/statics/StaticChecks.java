@@ -64,6 +64,22 @@ final class StaticChecks {
                 + " that it has used can hold values that no execution in Java has";
     }
 
+    /** The message of the second execution of the check in which the initialiser has failed. */
+    static String checkCannotGoOn(Class<?> type) {
+        return "not supported: the static initializer of class "
+                + type.getName()
+                + " has ended with an exception; JMC cannot run it again, so the check cannot go"
+                + " on";
+    }
+
+    /** The message for a use of a static field of a class whose initialiser failed at a rerun. */
+    static String failedWhenRunAgain(Class<?> type) {
+        return "not supported: the static initializer of class "
+                + type.getName()
+                + " has ended with an exception when JMC ran it again, so its static fields can"
+                + " hold values that no execution in Java has";
+    }
+
     /** How the message for a use of a field of an interface ends. */
     static final String INTERFACE_FIELD = " is an interface with a field that is not a constant";
 

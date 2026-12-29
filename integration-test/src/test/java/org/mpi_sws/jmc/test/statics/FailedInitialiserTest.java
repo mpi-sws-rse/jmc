@@ -5,6 +5,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mpi_sws.jmc.test.statics.StaticChecks.assertRacyCheckInitial;
 import static org.mpi_sws.jmc.test.statics.StaticChecks.assertRefusedOnceRunAgain;
 import static org.mpi_sws.jmc.test.statics.StaticChecks.assertTwoRacyChecksInitial;
+import static org.mpi_sws.jmc.test.statics.StaticChecks.checkCannotGoOn;
+import static org.mpi_sws.jmc.test.statics.StaticChecks.failedWhenRunAgain;
 import static org.mpi_sws.jmc.test.statics.StaticChecks.initialiserFailed;
 import static org.mpi_sws.jmc.test.statics.StaticChecks.observe;
 import static org.mpi_sws.jmc.test.statics.StaticChecks.refusalIn;
@@ -23,8 +25,8 @@ import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
  * Static initialisers that end with a throwable, under an agent that does not manage static
  * initialisation. The JVM runs such an initialiser once and JMC does not run it again, while the
  * classes that it wrote get their initial values again. So the execution in which it fails is the
- * JVM's and counts, and every later one that uses a static field which the initialiser has read
- * or written is refused. A check without such a use is not.
+ * JVM's and counts, and the next one of the same check is refused, whatever it uses. A later
+ * check is refused if it uses a static field which the initialiser has read or written.
  *
  * <p>The methods can share a JVM: each has classes of its own, for each strategy.
  */
@@ -40,16 +42,20 @@ public class FailedInitialiserTest {
     /**
      * Execution 1: the JVM initialises the table (0), the failing class sets it to 7 and throws,
      * the program catches the error and finds 7. Execution 2: the table is set to 0 again and
-     * nothing sets it to 7, so the program finds 0, which Java never gives; that read is refused.
+     * nothing sets it to 7, so the program finds 0, which Java never gives. The check is refused
+     * when this execution starts, so also before trust can miss a repeated step.
      * A later check that reads only the table is refused too; checks of other classes pass.
      */
     @ParameterizedTest
     @ValueSource(strings = {"random", "pct", "trust"})
     void caught(String strategy) throws JmcCheckerException {
         FailedInitialiserPrograms programs = FailedInitialiserPrograms.of(strategy);
-        String message = initialiserFailed(programs.bad());
-        assertRefusedOnceRunAgain(strategy, 7, programs::catchesTheError, message);
-        assertEquals(message, refusalIn(1, strategy, List.of(), programs::readsTable));
+        assertEquals(
+                checkCannotGoOn(programs.bad()),
+                refusalIn(2, strategy, List.of(7), programs::catchesTheError));
+        assertEquals(
+                initialiserFailed(programs.bad()),
+                refusalIn(1, strategy, List.of(), programs::readsTable));
         assertTwoRacyChecksInitial(strategy, 1, FailedInitialiserPrograms::harmless);
         StaticChecks.assertTwoChecksInitial(strategy, 1, FailedInitialiserPrograms::readsHealthy);
     }
@@ -79,9 +85,9 @@ public class FailedInitialiserTest {
     }
 
     /**
-     * The outer initialiser catches the error of the inner one and gives 5. Run again, it catches
-     * the error of a later use and gives 5 too. It has seen no field of the inner class, whose
-     * failed read is no access, so nothing is refused.
+     * The outer initialiser catches the error of the inner one and gives 5. Run again in a later
+     * check, it catches the error of a later use and gives 5 too. It has seen no field of the
+     * inner class, whose failed read is no access, so nothing is refused there.
      */
     @ParameterizedTest
     @ValueSource(strings = {"random", "pct", "trust"})
@@ -129,54 +135,94 @@ public class FailedInitialiserTest {
     }
 
     /**
-     * A class that is initialised after the failure copies the 7. Run again it copies 0 from a
-     * table with a wrong value, which makes the copy wrong: its read is refused.
+     * Pins that a correct program is refused which has the same result in every execution: its
+     * outer initialiser gives 5 at the first and at each later error of the inner class. The
+     * check ends for the failure alone. A later check of the same program passes.
      */
     @Test
-    void copyOfAValueAfterTheFailure() {
-        assertRefusedOnceRunAgain(
-                "random",
-                7,
-                FailedInitialiserPrograms::copiesAfterTheError,
-                initialiserFailed(FailedInitialiserPrograms.FailsBeforeLate.class));
+    void caughtFailureEndsTheCheckOfACorrectProgram() throws JmcCheckerException {
+        assertEquals(
+                checkCannotGoOn(FailedInitialiserPrograms.OptionalPart.class),
+                refusalIn(2, "random", List.of(5), FailedInitialiserPrograms::fallback));
+        assertEquals(
+                List.of(5, 5, 5), observe("random", 3, FailedInitialiserPrograms::fallback));
     }
 
     /**
-     * Pins a wrong result. Each execution is a new run of the program, in which Java gives the
-     * error of the first use. The JVM gives it once and then the error of a later use. That read
-     * ends before JMC is told of it, so nothing is refused.
+     * A class that is initialised after the failure copies the 7. Run again in a later check it
+     * copies 0 from a table with a wrong value, which makes the copy wrong: its read is refused.
      */
     @Test
-    void useOfTheFailedClassItselfIsNotSeen() throws JmcCheckerException {
+    void copyOfAValueAfterTheFailure() throws JmcCheckerException {
         assertEquals(
-                List.of("first", "later", "later"),
+                List.of(7),
+                observe("random", 1, FailedInitialiserPrograms::copiesAfterTheError));
+        assertEquals(
+                initialiserFailed(FailedInitialiserPrograms.FailsBeforeLate.class),
+                refusalIn(
+                        1, "random", List.of(), FailedInitialiserPrograms::copiesAfterTheError));
+    }
+
+    /**
+     * Each execution is a new run of the program, in which Java gives the error of the first use.
+     * The JVM gives it once, and the check ends after that. The second part pins a limit: in a
+     * later check the JVM gives the error of a later use, before JMC is told of the access.
+     */
+    @Test
+    void useOfTheFailedClassItself() throws JmcCheckerException {
+        assertEquals(
+                checkCannotGoOn(FailedInitialiserPrograms.Lone.class),
+                refusalIn(2, "random", List.of("first"), FailedInitialiserPrograms::whichError));
+        assertEquals(
+                List.of("later", "later", "later"),
                 observe("random", 3, FailedInitialiserPrograms::whichError));
     }
 
     /**
-     * Pins a wrong result. Java gives 5 in every execution. Run again, the outer initialiser gets
-     * the error of a later use, does not catch it and ends before it sets its field. That is only
-     * logged, so the field keeps the 6, and then the 7, of the execution before.
+     * Java gives 5 in every execution. Run again in the second check, the outer initialiser gets
+     * the error of a later use, does not catch it and ends before it sets its field, which keeps
+     * the 6 of the first check. The use of the field is refused.
      */
     @Test
-    void initialiserThatFailsWhenRunAgainIsNotSeen() throws JmcCheckerException {
+    void outerInitialiserFailsWhenRunAgain() throws JmcCheckerException {
         assertEquals(
-                List.of(5, 6, 7),
-                observe(
+                List.of(5),
+                observe("random", 1, FailedInitialiserPrograms::outerCatchesTheFirstErrorOnly));
+        assertEquals(
+                failedWhenRunAgain(FailedInitialiserPrograms.OuterOnce.class),
+                refusalIn(
+                        1,
                         "random",
-                        3,
+                        List.of(),
                         FailedInitialiserPrograms::outerCatchesTheFirstErrorOnly));
     }
 
     /**
-     * Pins a wrong result. Java gives 1 in every execution. The failing initialiser gets the list
-     * from a class that the agent leaves out, so the class with the static field does not count.
-     * From execution 2 on the list is new and nothing adds to it.
+     * No initialiser fails in the JVM. Run again in execution 2, the one here throws before it
+     * sets its field, which keeps the 6 of execution 1. A check without the class passes.
      */
     @Test
-    void effectOnAGivenListIsNotSeen() throws JmcCheckerException {
+    void initialiserFailsOnlyWhenRunAgain() throws JmcCheckerException {
+        assertRefusedOnceRunAgain(
+                "random",
+                5,
+                FailedInitialiserPrograms::callsOnce,
+                failedWhenRunAgain(FailedInitialiserPrograms.CallsOnce.class));
+        assertTwoRacyChecksInitial("random", 1, FailedInitialiserPrograms::harmless);
+    }
+
+    /**
+     * Pins a wrong result of a later check. Java gives 1 in every execution. The failing
+     * initialiser gets the list from a class that the agent leaves out, so the class with the
+     * static field does not count. In the later check the list is new and nothing adds to it.
+     */
+    @Test
+    void effectOnAGivenListIsNotSeenInALaterCheck() throws JmcCheckerException {
         assertEquals(
-                List.of(1, 0, 0),
+                checkCannotGoOn(FailedInitialiserPrograms.AddsToGiven.class),
+                refusalIn(2, "random", List.of(1), FailedInitialiserPrograms::addsToGivenList));
+        assertEquals(
+                List.of(0, 0, 0),
                 observe("random", 3, FailedInitialiserPrograms::addsToGivenList));
     }
 }
