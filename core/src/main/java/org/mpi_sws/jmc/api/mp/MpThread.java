@@ -345,6 +345,10 @@ public final class MpThread extends Thread {
     /**
      * Starts the process under JMC's control, exactly as {@code JmcThread.start()}: pauses the
      * current task, starts the JVM thread, and waits until the runtime resumes the parent.
+     *
+     * <p>A second call throws, as in Java. One by a task other than the first starter is refused.
+     *
+     * @throws IllegalThreadStateException if the calling task has started this process before
      */
     @Override
     public void start() {
@@ -369,7 +373,7 @@ public final class MpThread extends Thread {
         JmcRuntime.pause(current);
         boolean added;
         synchronized (ALIVE) {
-            // false for a thread already running (a second start): its registration stays
+            // false if the thread is registered already: its registration stays
             added = ALIVE.add(this);
         }
         try {

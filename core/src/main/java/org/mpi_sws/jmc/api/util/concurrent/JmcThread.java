@@ -574,6 +574,10 @@ public class JmcThread extends Thread implements GenerationCarrier {
      * <p>Pauses the current (starting) task, calls {@link Thread#start()} to launch the new JVM
      * thread, and waits — handing control to the runtime so the newly started task is scheduled
      * deterministically rather than racing the parent.
+     *
+     * <p>A second call throws, as in Java. One by a task other than the first starter is refused.
+     *
+     * @throws IllegalThreadStateException if the calling task has started this thread before
      */
     @Override
     public void start() {

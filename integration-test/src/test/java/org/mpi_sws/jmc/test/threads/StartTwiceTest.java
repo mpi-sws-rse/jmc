@@ -101,6 +101,46 @@ class StartTwiceTest {
         check(strategy, StartTwiceTest::startsItself);
     }
 
+    static void processOfAnother() {
+        MpThread p = new MpThread(() -> {}, "p");
+        MpThread a =
+                new MpThread(
+                        () -> {
+                            try {
+                                p.start();
+                            } catch (IllegalThreadStateException e) {
+                                // main was first
+                            }
+                        },
+                        "a");
+        a.start();
+        try {
+            p.start();
+        } catch (IllegalThreadStateException e) {
+            // the other was first
+        }
+        try {
+            a.join1();
+            p.join1();
+        } catch (InterruptedException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"must", "mp-state"})
+    void startsOfTwoProcessesAreRefused(String strategy) {
+        String message =
+                assertThrows(
+                                JmcCheckerException.class,
+                                () -> check(strategy, StartTwiceTest::processOfAnother))
+                        .getMessage();
+        assertTrue(
+                message.contains(
+                        "not supported: start() of a process that another process has started"),
+                message);
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"must", "mp-state"})
     void correctProcesses(String strategy) throws Exception {
