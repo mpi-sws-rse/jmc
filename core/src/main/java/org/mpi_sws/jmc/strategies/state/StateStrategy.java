@@ -792,15 +792,24 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
      * Main has ended the check itself, in the middle of an execution or after it: no execution follows, so the
      * states that were left are never visited. The search is stopped and ends {@code BOUNDED}, never {@code
      * COMPLETE}, also when the execution under way was the last one it had to make; the log names the reason.
-     * An error that the strategy has recorded in this execution is left to the end of the iteration, which
-     * reports it, and the search then ends at that error.
+     * A restart with clocks that was due is given up with it.
      *
-     * @return always {@code null}: the strategy reports its errors itself when the iteration is ended
+     * <p>An error that the strategy has recorded in this execution and that main has not been given, such as
+     * the failure of a process while main waited for something else, is returned: the checker hears of no
+     * failure from a process by itself, and what the end of the iteration throws is only logged once main
+     * has ended the check. The search is then left as it is, and the end of the iteration closes it at
+     * that error.
+     *
+     * @return the error recorded in this execution, or {@code null} if there is none
      */
     @Override
     public String endedByTheProgram() {
-        if (fault == null && replay == null && search.status() == Search.Status.RUNNING) {
+        if (fault != null) {
+            return fault.getMessage();
+        }
+        if (replay == null && search.status() == Search.Status.RUNNING) {
             endedByProgram = true;
+            restart = false;
             search.stop();
         }
         return null;
