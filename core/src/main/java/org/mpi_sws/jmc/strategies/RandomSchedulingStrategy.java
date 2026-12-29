@@ -131,8 +131,12 @@ public class RandomSchedulingStrategy extends TrackActiveTasksStrategy
      */
     @Override
     public boolean endsExecutionAtDeadlock() {
-        if (this instanceof MpAwareStrategy || !getActiveTasks().isEmpty()) {
+        if (!getActiveTasks().isEmpty()) {
             return false;
+        }
+        if (this instanceof MpAwareStrategy) {
+            // A refused call can end a thread that holds a lock. The check then ends with the refusal.
+            return JmcRefusal.refused() != null;
         }
         String unsupported = waitThatJavaHasNot();
         if (unsupported == null) {
