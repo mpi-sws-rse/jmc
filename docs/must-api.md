@@ -310,6 +310,8 @@ visible message may name main, a visible role or a payload-nameable role, never 
 - A `finally` block of a process may run after the process was stopped; it must not block, loop, use this
   API or, if the check models shared memory, use that. Under `mp-state` and `mp-random` a call of this API from
   such code has no effect and stops the process again, what the code throws is no failure, and a process it starts
-  does not run; the verdict and the count of blocked executions are those of the program without that code. A
-  process is stopped in this way only when no process can run any more, or when main has returned and it is a
-  daemon. What such code writes to shared memory is not covered.
+  does not run; the verdict is that of the program without that code. A process is stopped in this way only when no
+  process can run any more, when main has returned and it is a daemon, or when the search has finished with this
+  execution. What such code writes to shared memory is not covered, nor what a process other than main does after it
+  has awaited a stopped process that went on. All this is about a process that waits or has called
+  `MpProcess.assume(false)`; after `JmcAssume.assume(false)` the clean-up still has its effect in this version.
