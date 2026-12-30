@@ -22,11 +22,15 @@ import java.util.function.Predicate;
  * execution, and the agent does not set its fields again. What one execution writes to a field
  * of a constant, or to an object that the constant holds, the next execution reads. The state of
  * a constant that can change is an instance field of an enum inside the instrumented packages
- * that is not final, or a final one whose type is not a primitive type, {@code String}, a class
- * that wraps a primitive type, or an enum. The class of a constant with a body counts as an enum.
+ * that is not final, or a final one that holds an object that can change. A final field of a
+ * primitive type, of {@code String}, of a class that wraps a primitive type, of an enum or of
+ * one of some classes of the JDK whose objects cannot change is never such state; for a final
+ * field of another type the runtime looks at the object ({@code JmcRefusal.enumStateRead}).
+ * The class of a constant with a body counts as an enum.
  *
- * <p>The call stands before the instruction that reads or writes the field, in the enum itself
- * and in every class that goes through the agent's transformation. It is left out in the
+ * <p>The call stands before the instruction that reads or writes a field that is not final and
+ * after the instruction that reads a final one, with the object that was read, in the enum
+ * itself and in every class that goes through the agent's transformation. It is left out in the
  * constructors and the static initializer of an enum: they run once, when the JVM makes the
  * constants. For the code that they call, the static initializer of an enum with such a field
  * tells the runtime when it begins and ends, and the runtime leaves out an access made in
@@ -51,7 +55,21 @@ final class JmcEnumState {
                     "Ljava/lang/Integer;",
                     "Ljava/lang/Long;",
                     "Ljava/lang/Float;",
-                    "Ljava/lang/Double;");
+                    "Ljava/lang/Double;",
+                    "Ljava/lang/Class;",
+                    "Ljava/math/BigInteger;",
+                    "Ljava/math/BigDecimal;",
+                    "Ljava/time/Duration;",
+                    "Ljava/time/Instant;",
+                    "Ljava/time/LocalDate;",
+                    "Ljava/time/LocalTime;",
+                    "Ljava/time/LocalDateTime;",
+                    "Ljava/time/Period;",
+                    "Ljava/time/ZoneOffset;",
+                    "Ljava/util/regex/Pattern;",
+                    "Ljava/util/UUID;",
+                    "Ljava/util/Locale;",
+                    "Ljava/net/URI;");
 
     /** What the class needs of a class file. */
     private static final class Info {
@@ -137,16 +155,30 @@ final class JmcEnumState {
                             int opcode, String owner, String field, String fieldDescriptor) {
                         if (opcode == Opcodes.GETFIELD || opcode == Opcodes.PUTFIELD) {
                             String[] found = changeable(owner, field);
+                            if (found != null && found[1] == null && opcode == Opcodes.GETFIELD) {
+                                // The object decides: the call follows the read and gets it.
+                                added = true;
+                                super.visitFieldInsn(opcode, owner, field, fieldDescriptor);
+                                super.visitInsn(Opcodes.DUP);
+                                super.visitLdcInsn(found[0].replace('/', '.'));
+                                super.visitLdcInsn(field);
+                                super.visitMethodInsn(
+                                        Opcodes.INVOKESTATIC,
+                                        RUNTIME,
+                                        "enumStateRead",
+                                        "(Ljava/lang/Object;Ljava/lang/String;Ljava/lang/String;)V",
+                                        false);
+                                return;
+                            }
                             if (found != null) {
                                 added = true;
                                 super.visitLdcInsn(found[0].replace('/', '.'));
                                 super.visitLdcInsn(field);
-                                super.visitLdcInsn(found[1]);
                                 super.visitMethodInsn(
                                         Opcodes.INVOKESTATIC,
                                         RUNTIME,
                                         "enumStateUsed",
-                                        "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V",
+                                        "(Ljava/lang/String;Ljava/lang/String;)V",
                                         false);
                             }
                         }
@@ -206,8 +238,9 @@ final class JmcEnumState {
     /**
      * Looks a field up from the class that an instruction names.
      *
-     * @return the enum that declares the field and why the field can change, or {@code null} if
-     *     no enum inside the instrumented packages declares it or it cannot change
+     * @return the enum that declares the field and, for a field that is not final, a text, or
+     *     {@code null} if no enum inside the instrumented packages declares it or it cannot
+     *     change
      */
     private String[] changeable(String owner, String field) {
         String type = owner;
@@ -224,12 +257,7 @@ final class JmcEnumState {
                 if (descriptor.isEmpty()) {
                     return new String[] {type, "it is not final"};
                 }
-                if (isValue(descriptor)) {
-                    return null;
-                }
-                return new String[] {
-                    type, "its type " + typeName(descriptor) + " can be changed"
-                };
+                return isValue(descriptor) ? null : new String[] {type, null};
             }
             type = info.superName;
         }
@@ -244,10 +272,6 @@ final class JmcEnumState {
             return false;
         }
         return info(descriptor.substring(1, descriptor.length() - 1)).isEnum;
-    }
-
-    private static String typeName(String descriptor) {
-        return org.objectweb.asm.Type.getType(descriptor).getClassName();
     }
 
     private Info info(String type) {

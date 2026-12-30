@@ -574,9 +574,70 @@ public final class JmcRefusal {
      *
      * @param type the name of the enum that declares the field
      * @param field the name of the field
-     * @param why why the field can change
      */
-    public static void enumStateUsed(String type, String field, String why) {
+    public static void enumStateUsed(String type, String field) {
+        enumState(type, field, "it is not final");
+    }
+
+    /**
+     * Called after the read of a final field of an enum constant, inside the instrumented
+     * packages, with the object that was read: the check ends as not supported if the object
+     * can change. These cannot: no object, a {@code String}, an object of a class that wraps a
+     * primitive type, an enum constant, a {@code Class}, a lambda without captured variables,
+     * and an unmodifiable collection or map of the JDK that holds only such objects.
+     *
+     * @param value the object that was read
+     * @param type the name of the enum that declares the field
+     * @param field the name of the field
+     */
+    public static void enumStateRead(Object value, String type, String field) {
+        Run current = run;
+        if (current != null && current.refused.get() == null && !isValue(value, 0)) {
+            enumState(
+                    type,
+                    field,
+                    "it holds an object of class "
+                            + value.getClass().getName()
+                            + ", which can change");
+        }
+    }
+
+    private static boolean isValue(Object value, int depth) {
+        if (value == null
+                || value instanceof String
+                || value instanceof Number && value.getClass().getName().startsWith("java.lang.")
+                || value instanceof Boolean
+                || value instanceof Character
+                || value instanceof Enum
+                || value instanceof Class) {
+            return true;
+        }
+        Class<?> c = value.getClass();
+        if (c.isHidden() && c.isSynthetic() && c.getDeclaredFields().length == 0) {
+            return true;
+        }
+        if (depth < 4 && c.getName().startsWith("java.util.ImmutableCollections$")) {
+            Iterable<?> parts =
+                    value instanceof java.util.Map
+                            ? ((java.util.Map<?, ?>) value).entrySet()
+                            : (Iterable<?>) value;
+            for (Object part : parts) {
+                if (part instanceof java.util.Map.Entry) {
+                    java.util.Map.Entry<?, ?> entry = (java.util.Map.Entry<?, ?>) part;
+                    if (!isValue(entry.getKey(), depth + 1)
+                            || !isValue(entry.getValue(), depth + 1)) {
+                        return false;
+                    }
+                } else if (!isValue(part, depth + 1)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        return false;
+    }
+
+    private static void enumState(String type, String field, String why) {
         Run current = run;
         if (current != null
                 && current.refused.get() == null
