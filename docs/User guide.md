@@ -510,8 +510,8 @@ Two more uses of static initialisers end a check with "not supported":
   as `Duration LIMIT = Duration.ofSeconds(2)`: the JVM sets such a field once and JMC cannot set it again in every
   execution. Declare the field in a class.
 - without the option, the static initialiser of an instrumented class that ends with an exception, or that JMC ends
-  with its thread. JMC does so if the thread was already in the initialiser when its execution ended, or if the initialiser began later
-  and does what JMC cannot let it do without an execution, such as starting a thread.
+  with its thread. JMC does so if the thread was already in the initialiser when its execution ended, or if the
+  initialiser began later and does what JMC cannot let it do without an execution, such as starting a thread.
   The JVM never runs it again, so the check is refused from its next execution on, and so is a later
   check in the same JVM that uses a static field of a class of which the initialiser had written a field or read one
   that holds an object other than a `String` or a boxed value. A use of the failed class itself still ends with the
