@@ -354,7 +354,8 @@ public class JmcUnmodelledVisitor extends ClassVisitor {
         end(mv, method.descriptor());
     }
 
-    private static void loadArguments(MethodVisitor mv, String descriptor, int first) {
+    /** Loads the arguments of a method, of which the first is in the local variable {@code first}. */
+    static void loadArguments(MethodVisitor mv, String descriptor, int first) {
         int local = first;
         for (Type type : Type.getArgumentTypes(descriptor)) {
             mv.visitVarInsn(type.getOpcode(Opcodes.ILOAD), local);
@@ -362,13 +363,15 @@ public class JmcUnmodelledVisitor extends ClassVisitor {
         }
     }
 
-    private static void end(MethodVisitor mv, String descriptor) {
+    /** Returns the result on the stack and ends the method. */
+    static void end(MethodVisitor mv, String descriptor) {
         mv.visitInsn(Type.getReturnType(descriptor).getOpcode(Opcodes.IRETURN));
         mv.visitMaxs(0, 0);
         mv.visitEnd();
     }
 
-    private static void refuse(MethodVisitor mv, String name) {
+    /** Adds the call that refuses {@code name} if a check is running. */
+    static void refuse(MethodVisitor mv, String name) {
         mv.visitLdcInsn(name);
         mv.visitMethodInsn(
                 Opcodes.INVOKESTATIC, REFUSAL, "refuse", "(Ljava/lang/String;)V", false);
@@ -438,8 +441,7 @@ public class JmcUnmodelledVisitor extends ClassVisitor {
 
     private boolean isRefused(
             int opcode, String owner, String name, String descriptor, boolean special) {
-        return (opcode == Opcodes.INVOKEVIRTUAL || opcode == Opcodes.INVOKESPECIAL)
-                        && isMonitorMethod(name, descriptor)
+        return opcode != Opcodes.INVOKESTATIC && isMonitorMethod(name, descriptor)
                 || FieldAccessCalls.isRefused(owner, name)
                 || !ModelledClasses.isModelled(owner, name, descriptor, special)
                 || opcode != Opcodes.INVOKESTATIC

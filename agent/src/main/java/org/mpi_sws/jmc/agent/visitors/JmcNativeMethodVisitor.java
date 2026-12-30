@@ -13,7 +13,9 @@ import org.objectweb.asm.Opcodes;
  * {@code jmcHashCode}/{@code jmcEquals} delegate to {@code super.hashCode()}/{@code super.equals(...)}.
  * The class's own {@code hashCode}/{@code equals}/{@code toString} are left in place. A class's
  * overridden {@code protected void finalize()} is instead <em>renamed</em> to {@code jmcFinalize()}
- * (in {@link #visitMethod}) so the JVM's finalizer machinery cannot invoke it.
+ * (in {@link #visitMethod}) so the JVM's finalizer machinery cannot invoke it. All these methods are
+ * marked synthetic, so that a test engine does not take them for tests; {@code Class.getMethod} finds
+ * them as before.
  */
 public class JmcNativeMethodVisitor extends ClassVisitor {
 
@@ -127,7 +129,8 @@ public class JmcNativeMethodVisitor extends ClassVisitor {
         if (FINALIZE_NAME.equals(name) && FINALIZE_DESCRIPTOR.equals(descriptor)) {
             hasFinalize = true;
             String jmcFinalizeName = JMC_PREFIX + Character.toUpperCase(FINALIZE_NAME.charAt(0)) + FINALIZE_NAME.substring(1);
-            return super.visitMethod(access, jmcFinalizeName, descriptor, signature, exceptions);
+            return super.visitMethod(
+                    access | Opcodes.ACC_SYNTHETIC, jmcFinalizeName, descriptor, signature, exceptions);
         }
 
         return super.visitMethod(access, name, descriptor, signature, exceptions);
@@ -156,8 +159,8 @@ public class JmcNativeMethodVisitor extends ClassVisitor {
      * JmcObject.toString(Object)}. For {@code hashCode} and {@code equals} the body loads {@code this}
      * (and, for {@code equals}, the argument) and calls {@code super.<methodName>(...)} via {@code
      * INVOKESPECIAL}. In all cases the result is returned with {@code returnOpcode}. For example,
-     * {@code createJmcMethod("hashCode", "()I", IRETURN)} generates {@code public int jmcHashCode() {
-     * return super.hashCode(); }}.
+     * {@code createJmcMethod("hashCode", "()I", IRETURN)} generates the synthetic method {@code public
+     * int jmcHashCode() { return super.hashCode(); }}.
      *
      * @param methodName the base {@code Object} method name to delegate to (e.g. {@code "hashCode"})
      * @param descriptor the method descriptor, reused for the generated method
@@ -169,7 +172,7 @@ public class JmcNativeMethodVisitor extends ClassVisitor {
         String jmcMethodName = JMC_PREFIX + Character.toUpperCase(methodName.charAt(0)) + methodName.substring(1);
 
         MethodVisitor mv = super.visitMethod(
-                Opcodes.ACC_PUBLIC,
+                Opcodes.ACC_PUBLIC | Opcodes.ACC_SYNTHETIC,
                 jmcMethodName,
                 descriptor,
                 null,

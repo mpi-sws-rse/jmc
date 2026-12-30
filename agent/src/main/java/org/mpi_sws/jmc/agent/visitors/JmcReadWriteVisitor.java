@@ -231,9 +231,24 @@ public class JmcReadWriteVisitor {
                     new ReadWriteMethodVisitor(
                             mv, access, descriptor, "<init>".equals(name), className, finalFields,
                             readValues, emittedFinalStatics != null,
-                            !withoutArrays.contains(name + descriptor), hierarchy);
+                            !withoutArrays.contains(name + descriptor), hierarchy,
+                            formatsOwnArray(className, name));
             method.syntheticFields = onlySyntheticBeforeSuper ? syntheticFields : null;
             return method;
+        }
+
+        /**
+         * Whether the method gives {@code String.format} an array that it has just made. The compiler
+         * calls {@code toArray} for it, so the instructions do not show that nobody else has the array.
+         * So in {@code format} and {@code formatLocal} of Scala's strings; read in Scala 2.13.16.
+         *
+         * <p>This assumes a sequence of the library. A class of the program that extends {@code
+         * immutable.Seq} can return itself from {@code map} and an array that others have from {@code
+         * toArray}. A race on that array is then not seen, and the check has no mark for it.
+         */
+        private static boolean formatsOwnArray(String className, String method) {
+            return className.equals("scala/collection/StringOps$")
+                    && (method.equals("format$extension") || method.equals("formatLocal$extension"));
         }
     }
 
@@ -279,8 +294,12 @@ public class JmcReadWriteVisitor {
         public ReadWriteMethodVisitor(
                 MethodVisitor mv, int access, String descriptor, boolean constructor,
                 String className, Set<String> finalFields) {
-            this(mv, access, descriptor, constructor, className, finalFields, false, false, true, null);
+            this(mv, access, descriptor, constructor, className, finalFields, false, false, true, null,
+                    false);
         }
+
+        /** Whether only this method has the array that it gives to {@code String.format}. */
+        private final boolean formatsOwnArray;
 
         /** Whether a field read takes its value from the scheduling strategy. */
         private final boolean readValues;
@@ -301,12 +320,16 @@ public class JmcReadWriteVisitor {
          *     static initialization
          * @param arrays Whether the array instructions are replaced
          * @param hierarchy Knows which classes are of a library, or {@code null}
+         * @param formatsOwnArray Whether only this method has the array that it gives to {@code
+         *     String.format}
          */
         public ReadWriteMethodVisitor(
                 MethodVisitor mv, int access, String descriptor, boolean constructor,
                 String className, Set<String> finalFields, boolean readValues,
-                boolean managedStatics, boolean arrays, ClassHierarchy hierarchy) {
+                boolean managedStatics, boolean arrays, ClassHierarchy hierarchy,
+                boolean formatsOwnArray) {
             super(Opcodes.ASM9, mv, access, descriptor);
+            this.formatsOwnArray = formatsOwnArray;
             this.readValues = readValues;
             this.arrays = arrays;
             this.hierarchy = hierarchy;
@@ -629,7 +652,12 @@ public class JmcReadWriteVisitor {
                 fresh = JmcArrayCalls.makesArray(hierarchy, opcode, owner, name, descriptor);
                 return;
             }
-            if (JmcArrayCalls.isUnknown(hierarchy, owner, name, descriptor, arrays, fresh)) {
+            boolean freshLast =
+                    fresh
+                            || formatsOwnArray
+                                    && owner.equals("java/lang/String")
+                                    && name.equals("format");
+            if (JmcArrayCalls.isUnknown(hierarchy, owner, name, descriptor, arrays, freshLast)) {
                 noteUnknown(owner, name, JmcArrayCalls.keepsArray(owner, name));
             } else {
                 JmcArrayCalls.noteObjects(mv, hierarchy, owner, name, descriptor, fresh);

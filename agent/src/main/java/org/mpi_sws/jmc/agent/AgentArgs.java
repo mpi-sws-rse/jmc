@@ -10,8 +10,9 @@ import java.util.List;
  * -javaagent:agent.jar=debug=true,instrumentingPackages=com.example}. It is a comma-separated list
  * of tokens; each token is either a {@code key=value} pair or the bare flag {@code debug}. List-valued
  * options ({@code instrumentingPackages}, {@code excludedPackages}) use a semicolon-separated value.
- * Unrecognized keys are ignored. The option {@code jmcManagedStatics} takes {@code on} or {@code
- * off}; any other value, an empty value and the bare key are errors.
+ * Unrecognized keys are ignored. The option {@code scalaLibrary} takes only {@code true} or {@code
+ * false}, and the option {@code jmcManagedStatics} {@code on} or {@code off}; any other value, an
+ * empty value and the bare key are errors.
  *
  * <p>An {@code AgentArgs} instance is built once in {@link InstrumentationAgent#premain} and consumed
  * by {@link PremainInstrumentor} (via {@link JmcMatcher}) to decide which classes to instrument and
@@ -32,6 +33,8 @@ public class AgentArgs {
     private static final String INSTRUMENTATION_LEVEL_FLAG = "instrumentationLevel";
     /** Argument key for letting the scheduling strategy supply the values of field reads. */
     private static final String READ_VALUES_FLAG = "readValues";
+    /** Argument key for instrumenting the Scala library. */
+    private static final String SCALA_LIBRARY_FLAG = "scalaLibrary";
     /** Argument key for switching the events of array elements off. */
     private static final String ARRAY_ELEMENTS_FLAG = "arrayElements";
 
@@ -49,7 +52,10 @@ public class AgentArgs {
     private boolean debug = false;
     /** Directory in which instrumented {@code .class} files are saved when {@link #debug} is on. */
     private String debugSavePath = "build/generated/instrumented";
-    /** Package prefixes defining the instrumentation scope; the agent does not start without one. */
+    /**
+     * Package prefixes to instrument; the agent does not start without one, and those of the program
+     * have to be named.
+     */
     private List<String> instrumentingPackages = new ArrayList<>();
     /** Package prefixes to exclude from instrumentation; a class matching any prefix is skipped. */
     private List<String> excludedPackages = new ArrayList<>();
@@ -64,6 +70,28 @@ public class AgentArgs {
      */
     private boolean readValues = false;
     /**
+     * Whether the classes of the Scala library are instrumented, except a few that JMC leaves out
+     * so that the global pool works outside a check and a symbol stays the same object; defaults to
+     * {@code false}. With {@code jmcManagedStatics=on} the pool works there only if {@code
+     * scala.concurrent.} is excluded or an execution has initialised {@code ExecutionContext$}.
+     *
+     * <p>By default JMC runs static initialisers again at the start of an execution, and the library
+     * has many: then with {@code true} a correct program can be refused, because initialisers need
+     * each other, and the strategy {@code trust} can hang. A check is also refused if its program
+     * and code outside a check, such as a set-up, use the same static field of the library with an
+     * object that can change; both do if both call {@code println}.
+     *
+     * <p>With {@code false}, a class in the package {@code scala} is instrumented only if {@link
+     * #instrumentingPackages} has a prefix of its name that is longer than {@code scala.}, such as
+     * {@code scala.concurrent.mytest} for a program with that package. The prefixes {@code scala} and
+     * {@code scala.} do not turn the library on, and are an error if the option is absent. So is
+     * {@code scala.*}, since prefixes have no wildcards and it covers nothing. With {@code false}
+     * given, {@code scala} still covers other packages, such as {@code scalax} and {@code
+     * scalatest}.
+     */
+    private boolean scalaLibrary = false;
+
+    /**
      * Whether accesses to array elements are events for a strategy that needs them; defaults to
      * {@code true}. If it is off, a check with such a strategy says that it is incomplete.
      */
@@ -75,19 +103,28 @@ public class AgentArgs {
      * <p>When {@code agentArgs} is non-{@code null} it is split on commas into tokens; each token is
      * then split on {@code =}. A two-part token sets the matching option ({@code debug},
      * {@code debugSavePath}, {@code instrumentingPackages}, {@code excludedPackages},
-     * {@code jmcRuntimeJarPath}, {@code instrumentationLevel}, {@code readValues}, {@code arrayElements}), with the list options further split on {@code ;}. A single-part
-     * token equal to {@code debug} enables debug mode. Any option not present keeps its default.
+     * {@code jmcRuntimeJarPath}, {@code instrumentationLevel}, {@code readValues}, {@code scalaLibrary},
+     * {@code arrayElements}), with the list options further split on {@code ;}. A single-part token
+     * equal to {@code debug} enables debug mode. Any option not present keeps its default.
      *
      * @param agentArgs the raw agent argument string (may be {@code null}, in which case all defaults
      *     are kept)
-     * @throws IllegalArgumentException if {@code jmcManagedStatics} is given with a value other
-     *     than {@code on} or {@code off}, with an empty value or without a value; a misspelt value
-     *     must not silently select the other mode
+     * @throws IllegalArgumentException if {@code scalaLibrary} is neither {@code true} nor {@code
+     *     false}, or if it is absent and {@code instrumentingPackages} has the prefix {@code
+     *     scala}, {@code scala.} or {@code scala.*}; or if {@code jmcManagedStatics} is given with a
+     *     value other than {@code on} or {@code off}, with an empty value or without a value; a
+     *     misspelt value must not silently select the other mode
      */
     public AgentArgs(String agentArgs) {
         if (agentArgs != null) {
+            boolean scalaLibraryGiven = false;
             String[] args = agentArgs.split(",");
             for (String arg : args) {
+                if (arg.equals(SCALA_LIBRARY_FLAG) || arg.startsWith(SCALA_LIBRARY_FLAG + "=")) {
+                    scalaLibrary = parseScalaLibrary(arg);
+                    scalaLibraryGiven = true;
+                    continue;
+                }
                 // Handled before the generic split: an empty, missing or malformed value of this
                 // option must stop the agent, not fall through as an unknown token.
                 if (arg.equals(MANAGED_STATICS_FLAG)
@@ -131,7 +168,43 @@ public class AgentArgs {
                     }
                 }
             }
+            if (!scalaLibraryGiven) {
+                refuseScalaPrefix(instrumentingPackages);
+            }
         }
+    }
+
+    /** A program whose own package is in {@code scala} must not be left out without a word. */
+    private static void refuseScalaPrefix(List<String> prefixes) {
+        for (String prefix : prefixes) {
+            if (prefix.equals("scala") || prefix.equals("scala.") || prefix.equals("scala.*")) {
+                throw new IllegalArgumentException(
+                        "The prefix "
+                                + prefix
+                                + " in the agent option "
+                                + INSTRUMENTING_PKG_FLAG
+                                + " does not instrument the package scala, since the Scala library"
+                                + " is off by default. Use a longer prefix for a package of the"
+                                + " program, such as scala.concurrent.mytest, or instrument the"
+                                + " library with the option "
+                                + SCALA_LIBRARY_FLAG
+                                + "=true");
+            }
+        }
+    }
+
+    /** The value of the option; a mistyped one must not silently change what is instrumented. */
+    private static boolean parseScalaLibrary(String arg) {
+        return switch (arg) {
+            case SCALA_LIBRARY_FLAG + "=true" -> true;
+            case SCALA_LIBRARY_FLAG + "=false" -> false;
+            default ->
+                    throw new IllegalArgumentException(
+                            "The agent option "
+                                    + SCALA_LIBRARY_FLAG
+                                    + " must be true or false, found: "
+                                    + arg);
+        };
     }
 
     /**
@@ -207,6 +280,22 @@ public class AgentArgs {
     }
 
     /**
+     * Checks whether the classes of the Scala library are instrumented, except a few that JMC
+     * leaves out so that the global pool works outside a check (not always with {@code
+     * jmcManagedStatics=on}) and a symbol stays the same object.
+     * By default they are not. Then a prefix in {@code instrumentingPackages} that is longer than
+     * {@code scala.} still has the classes instrumented whose names begin with it, for a program
+     * whose own package is in {@code scala}. The prefixes {@code scala}, {@code scala.} and {@code
+     * scala.*} do not turn the library on; they are accepted only if the option is given, and
+     * {@code scala} then still covers other packages, such as {@code scalax} and {@code scalatest}.
+     *
+     * @return true if the {@code scalaLibrary} option is true, false otherwise
+     */
+    public boolean isScalaLibrary() {
+        return scalaLibrary;
+    }
+
+    /**
      * Checks whether accesses to array elements are events for a strategy that needs them.
      *
      * @return false if the {@code arrayElements} option is switched off, true otherwise
@@ -239,6 +328,8 @@ public class AgentArgs {
                 + instrumentationLevel
                 + ", readValues="
                 + readValues
+                + ", scalaLibrary="
+                + scalaLibrary
                 + ", arrayElements="
                 + arrayElements
                 + ", managedStatics="

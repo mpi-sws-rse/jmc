@@ -507,9 +507,10 @@ Regular tests still run normally with `./gradlew :iceberg-core:test`.
 | Property               | Type    | Description                                                                                 | Default                          |
 |------------------------|---------|---------------------------------------------------------------------------------------------|----------------------------------|
 | `version`              | String  | JMC version                                                                                 | `"0.3.0"`                        |
-| `instrumentingPackage` | List    | Packages to instrument; one is required                                                     | `[]`                             |
+| `instrumentingPackage` | List    | Packages to instrument; one is required, and those of your program have to be named         | `[]`                             |
 | `excludedPackages`     | List    | Packages to skip                                                                            | `[]`                             |
 | `instrumentationLevel` | String  | Instrumentation granularity: `"full"` or `"sync_points_only"` (see below)                   | `"full"`                         |
+| `scalaLibrary`         | boolean | Instrument the Scala library (`scala.*`) too (see below)                                    | `false`                          |
 | `arrayElements`        | boolean | Whether accesses to array elements are events under `trust` (see below)                     | `true`                           |
 | `target`               | String  | Subproject path (e.g. `":iceberg-core"`). Empty = current project.                          | `""`                             |
 | `testTask`             | String  | Task name (e.g. `"jmcTest"`). Creates the task if it doesn't exist. Empty = all Test tasks. | `""`                             |
@@ -549,6 +550,94 @@ When using the agent directly (without the plugin):
 ```
 -javaagent:jmc-agent.jar=instrumentingPackages=com.example,instrumentationLevel=sync_points_only,jmcRuntimeJarPath=jmc.jar
 ```
+
+### Scala Library
+
+By default the classes of the Scala library (`scala.*`) are not instrumented. To instrument them together with the program, set `scalaLibrary = true` in the `jmc` block, or pass the agent option `scalaLibrary=true`:
+
+```kotlin
+jmc {
+    instrumentingPackage = listOf("com.example")
+    scalaLibrary = true
+}
+```
+
+It is off because JMC by default runs static initialisers again at the start of an execution, and the library has many of them. With `scalaLibrary = true`, a correct program can then be refused with every strategy: if initialisers need each other, as many in the library do, the check ends with "not supported" and "JMC cannot run initializers that need each other again". The message can also say that an initialiser "uses reflection or a handle": for example, an initialiser that runs inside another one builds a `List`, and the library then calls a memory fence through a method handle. Under `trust`, a correct program can also hang, or end with "This is no result about the program". JMC does not find every such dependence, and it runs the initialisers before the program starts. So a correct program can still fail, for example if an initialiser reads what the program wrote before; check by hand whether a failure is one of your program.
+
+With `scalaLibrary = true`, `instrumentingPackage` does not have to name the library, `excludedPackages` can leave out all or parts of it, and JMC always leaves out a few classes so that the global pool works outside a check (not always with `jmcManagedStatics=on`, see the next paragraph) and a symbol stays the same object. The agent logs the setting when a program uses the library.
+
+With the agent option `jmcManagedStatics=on`, a class of the library that has a static initialiser and is instrumented cannot be used outside a check before an execution has initialised it. So if the whole library is instrumented, the first use of `ExecutionContext.global` outside a check then throws "not supported: class scala.concurrent.ExecutionContext$ has a static initializer and is used outside a check". If `excludedPackages` names `scala.concurrent.`, the pool works there, but every check in that JVM can then end with "not supported" (see the end of this section on `jmcManagedStatics=on`).
+
+With `scalaLibrary = true`, the rule for [static fields that code outside a check has used](docs/User%20guide.md#instrumented-code-outside-a-check) also holds for the fields of the library. For example, if a set-up (`@BeforeEach`) or an assertion after an earlier check calls `println`, and the program in the check calls it too, the check ends with "not supported: the static field scala.Console$.outVar, which instrumented code outside a check has read". The same holds for `ArraySeq.empty` and the object `scala.util.Random`. Use them only outside the checks or only in the program, print with `System.out.println` in one of the two places, or leave the option off.
+
+To instrument only the mutable collections, leave the library off and name `scala.collection.mutable.` in `instrumentingPackage`, next to the packages of your program:
+
+```kotlin
+jmc {
+    instrumentingPackage = listOf("com.example", "scala.collection.mutable.")
+}
+```
+
+Only the named packages are instrumented. With `scala.collection.mutable.` alone your program is left out, and a check of it can pass although it has a bug.
+
+JMC then sees most races inside these collections. It does not see
+
+- races in `mutable.WeakHashMap` and `mutable.StringBuilder`, which work on Java classes;
+- races on a `Promise` or a `Future`, which are not in this package. For example, if two threads test `isCompleted` and then complete the promise, the second can throw, but a check can pass with every strategy;
+- accesses to array elements under `random` and `pct`, for example an update of an `ArraySeq`, unless `readValues=true` is given. This is an option of the agent and cannot be set in the `jmc` block. The same holds for the elements of your program's own arrays. Under `trust` these accesses are seen by default (see [Array elements](#array-elements));
+- copies through `scala.Array$`, and loads, stores and clones through `scala.runtime.ScalaRunTime$` (in `UnrolledBuffer`, `mutable.ArraySeq`, and the objects `AnyRefMap` and `LongMap`), which the prefix does not cover, also with `readValues=true`. A check with `trust` then says that it is incomplete.
+
+Use `random` or `pct` with it: by default, under `trust` a correct program can hang or end without a result, and executions can be lost.
+
+If your own package is in `scala`, for example `scala.concurrent.mytest`, and the library is off, `instrumentingPackage` has to name that package. A prefix that is longer than `scala.` is then instrumented, also if it covers classes of the library. The prefixes `scala` and `scala.` alone do not turn the library on: if `scalaLibrary` is not set, the agent stops at the start with an error. The same holds for `scala.*`: prefixes have no wildcards, so it covers no class. If you set `scalaLibrary = false`, all three are accepted, but no class in the package `scala` is instrumented because of them; `scala` still covers other packages, such as `scalax` and `scalatest`.
+
+The packages of your program always have to be named in `instrumentingPackage`. A prefix shorter than `scala`, such as `sc`, does not cover the package `scala`. A program whose own package is in `scala` is then left out, and a check of it can pass although it has a bug. Only the line in the agent's log says so.
+
+With every setting a check ends with "not supported" if the program uses
+
+- `ExecutionContext.global`, or an `ExecutionContext` made from a `null` executor, which has the same pool;
+- a parallel collection (`.par`), its task supports, or their default pools (`ForkJoinTasks.defaultForkJoinPool`, `FutureThreadPoolTasks.defaultThreadPool`);
+- a Java future made from a Scala future (`asJava` of `scala.jdk.FutureConverters`);
+- a parallel Java stream made from a Scala collection (`asJavaParStream` of `scala.jdk.StreamConverters`). If the library is instrumented, the call that makes the stream is refused by name. If it is not, as by default, the check is refused when a function that the stream runs first does something that JMC sees, such as an access to a field; if no function does, nothing is refused;
+- `Await.result` or `Await.ready` on a future that is not completed yet. With `scalaLibrary = true`, `Await` on a completed future works, and with a time limit of zero or less it throws `TimeoutException` as usual;
+- `SyncVar.get` or `take` with a time limit above zero, if the variable is empty;
+- `remove` or `poll` of a `scala.ref.ReferenceQueue`, or `clear` or `enqueue` of a reference of `scala.ref`;
+- `scala.sys.process`: the start of a process, which always makes a thread too, and a wait for a process or its threads that were made before the check. `exitValue()` is refused also if the process has ended. A process made of several, such as a pipe, that still runs when a check starts can end that check with "not supported", because its own threads wait too.
+
+With `scalaLibrary = true` a check also ends with "not supported" if the program uses
+
+- `TrieMap`, which uses atomic field updaters. It cannot be used by leaving it out with `excludedPackages`: it is then refused by name;
+- the deserialization of a Scala function, because the library makes it with a method handle that JMC does not know;
+- under `trust`, `write` of a `scala.concurrent.Channel` while several threads wait in its `read`, because `trust` refuses `notify()` when several threads wait.
+
+With every setting, JMC leaves `Symbol`, its cache (`scala.UniquenessCache`) and the code for symbol literals as they are, so that two symbols with the same name are the same object in every execution. A check does not see the order in which threads use this cache.
+
+With `scalaLibrary = true`, JMC assumes that `format` and `formatLocal` of a string get their arguments in a sequence of the library. If you pass a sequence class of your own whose `map` returns the sequence itself and whose `toArray` returns an array that other threads have too, a check does not see a race on that array, and `trust` does not say that it is incomplete.
+
+If the library is not instrumented, as by default, a check also refuses
+
+- every `Await.result` and `Await.ready`, and `ready` and `result` called on a future without `Await`, all of them also on a completed future, and also if `excludedPackages` leaves out only `scala.concurrent.impl`;
+- `TrieMap`, also if `excludedPackages` leaves out only one of the classes `INodeBase`, `INode` and `MainNode` of its package: making one, and for a map or an iterator made before the check, every operation that reads or changes the content;
+- the methods that wait: `SyncVar.get`, `take` and `put`, `Channel.read`, `SyncChannel.read` and `write`.
+
+If the library is not instrumented, as by default, a check does not see, and does not report,
+
+- accesses to memory inside the library: races on a mutable collection, an iterator, a `Promise` or a `Future`, and the orders of these accesses. Only if the library gets an array of your program does a check with `trust` say, in most cases, that it is incomplete;
+- locks inside the library, such as the one under which `LazyList` and `Stream` compute an element. If another thread needs such a lock while the computation is suspended by JMC, the check can hang.
+
+If `excludedPackages` leaves out only a part of the library, this holds for that part, and threads and waits in it can stay unseen. Where an instrumented class makes an object of a class that is left out and extends `Thread` or a class of `java.util.concurrent` with shared state, or calls its methods, a check ends with "not supported". For example, if `scala.concurrent.impl` is left out, every `Promise` that the program makes is refused, and so are `Future.successful` and `Future.failed`.
+
+With the agent option `jmcManagedStatics=on`, a part of the library that is not instrumented must not use a static field of a part that is. If such a class is loaded, every check in that JVM ends with "not supported" and "which is outside the instrumented packages". This happens in every program that uses a Scala collection if `scala.collection.mutable.` is instrumented alone, since `IterableOnceOps`, an interface of all collections, uses its objects. It can also happen with a part that `excludedPackages` leaves out. It does not happen if the whole library is left out, and the few classes that JMC always leaves out are exempt.
+
+A shutdown hook (`scala.sys.addShutdownHook`, `scala.sys.ShutdownHookThread`) is not refused with any setting: its thread runs when the JVM ends, outside every check, as with Java's `Runtime.addShutdownHook`. But if the library is not instrumented, as by default, a check refuses the calls of the program on the `ShutdownHookThread` itself, such as `remove()`.
+
+An instrumented library adds events to each execution, and the strategy `random` then finds a race less often if the threads start far apart. For a program that uses much of the library, use `pct`. By default, `trust` can end without a result if a class of the library is first used after a thread was started.
+
+The refusals are written for Scala 2.13; Scala 2.11 and 2.12 build these classes differently, and some refusals can be missing there. Scala 3 has not been looked at.
+
+#### Example: a race in Apache Spark
+
+The module `spark-test` checks the class `BlockInfoManager` of Apache Spark 4.3.0. JMC finds that a task can get a lock on a block that another task has just removed. The same tests pass with a repaired copy of the class. Start them with `./gradlew --continue :spark-test:testLockRace`, which downloads Spark's jars. `build` and `test` do not download them.
 
 ## Documentation
 

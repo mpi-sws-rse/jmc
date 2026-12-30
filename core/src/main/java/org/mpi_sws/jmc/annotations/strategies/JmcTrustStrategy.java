@@ -16,6 +16,10 @@ import java.lang.annotation.Target;
  * it (method first, then class) and installs an explicit strategy constructor building a {@code
  * TrustStrategy} from these elements — taking precedence over the {@code strategy} string. Applicable
  * to methods and types; retained at runtime.
+ *
+ * <p>For an inherited test method, the class is the one that is run as the test. If that class does not
+ * have this annotation, the one of the class that declares the method is used, unless the configuration
+ * names a {@link JmcCheckConfiguration#strategy()} other than the default {@code "random"}.
  */
 @Target({ElementType.METHOD, ElementType.TYPE})
 @Retention(RetentionPolicy.RUNTIME)
