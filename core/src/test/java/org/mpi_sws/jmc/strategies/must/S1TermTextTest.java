@@ -22,6 +22,7 @@ import org.mpi_sws.jmc.mp.events.MpLabel;
 import org.mpi_sws.jmc.mp.events.MpMessage;
 import org.mpi_sws.jmc.mp.events.Tid;
 import org.mpi_sws.jmc.mp.symbolic.SymInt;
+import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
 
 import java.math.BigInteger;
 import java.time.Duration;
@@ -54,6 +55,32 @@ class S1TermTextTest {
     private static List<SymInt> longOnes(String name) {
         return List.of(huge(name), SymInt.variable(name).plus(
                 SymInt.of(BigInteger.ONE.shiftLeft(40_000_000).subtract(BigInteger.ONE))));
+    }
+
+    /** The text of an event holds the short text of a term or a condition, and calls no method of the program. */
+    @Test
+    void textOfAnEvent_isShort() {
+        for (SymInt term : longOnes("x")) {
+            for (Object value : List.of(term, term.lt(0), term.lt(term).not())) {
+                String text = assertTimeoutPreemptively(LIMIT, () -> event(value).toString());
+                assertTrue(text.contains("params=" + value + "}"), text.substring(0, Math.min(text.length(), 400)));
+                assertTrue(text.length() < 400, "the length: " + text.length());
+            }
+        }
+        AtomicInteger calls = new AtomicInteger();
+        Object ofTheProgram = new Object() {
+            @Override
+            public String toString() {
+                return "call " + calls.incrementAndGet();
+            }
+        };
+        assertTrue(event(ofTheProgram).toString().contains("params=" + ofTheProgram.getClass().getName() + "@"));
+        assertEquals(0, calls.get(), "a method of the program was called");
+    }
+
+    private static JmcRuntimeEvent event(Object value) {
+        return new JmcRuntimeEvent.Builder().type(JmcRuntimeEvent.Type.MP_CONSTRAINT_EVENT).taskId(2L)
+                .param("formula", value).build();
     }
 
     /** The refusal of a send, whose event is written to the error log. */

@@ -3,6 +3,9 @@ package org.mpi_sws.jmc.runtime;
 import java.util.HashMap;
 import java.util.Map;
 
+import org.mpi_sws.jmc.mp.symbolic.SymBool;
+import org.mpi_sws.jmc.mp.symbolic.SymInt;
+
 /**
  * Represents an event that occurs during the execution of an instrumented program.
  *
@@ -148,8 +151,8 @@ public class JmcRuntimeEvent {
     /**
      * Renders the parameter map into a human-readable string for {@link #toString()}.
      *
-     * <p>Strings, numbers and the like are written as such, a constant of an enum as its name,
-     * every other object as its class and its identity.
+     * <p>Strings, numbers and the like are written as such, a constant of an enum as its name, a
+     * symbolic value of JMC as its short text, every other object as its class and its identity.
      *
      * @param params the parameter map to render (may be {@code null})
      * @return a comma-separated string of the parameter values, or an empty string if {@code null}
@@ -181,6 +184,10 @@ public class JmcRuntimeEvent {
         if (o instanceof Enum<?> constant) {
             // Not its toString(), which a program can define.
             return constant.name();
+        }
+        if (o instanceof SymBool || o instanceof SymInt) {
+            // Final classes of JMC. Their short text is bounded and calls no method of the program.
+            return o.toString();
         }
         return o.getClass().getName() + "@" + Integer.toHexString(System.identityHashCode(o));
     }
