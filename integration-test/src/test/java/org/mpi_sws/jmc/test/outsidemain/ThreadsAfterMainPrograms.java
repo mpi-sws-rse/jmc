@@ -191,8 +191,12 @@ final class ThreadsAfterMainPrograms {
                                         } finally {
                                             PlainLocks.cleanUpBegins();
                                             PlainLocks.sleep(1500);
-                                            written = 1;
-                                            PlainLocks.cleanUpEnds();
+                                            try {
+                                                written = 1;
+                                            } finally {
+                                                // JMC ends a process that is left over at the write, once it is done.
+                                                PlainLocks.cleanUpEnds();
+                                            }
                                         }
                                     });
                             other.await();
