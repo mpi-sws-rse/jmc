@@ -18,6 +18,7 @@ import org.mpi_sws.jmc.api.util.statements.JmcAssert;
 import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
 import org.mpi_sws.jmc.checker.JmcModelChecker;
 import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
+import org.mpi_sws.jmc.checker.OneCheck;
 import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 import org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException;
 import org.mpi_sws.jmc.mp.events.Annotation;
@@ -80,12 +81,15 @@ import java.util.function.BiFunction;
  *
  * <p><b>One run per JVM.</b> The runtime is static and cannot be shown to be clean afterwards, so a second call is
  * refused. Precondition: no other JMC check ran, runs, or will run in this JVM. A check that reached the set-up of the
- * runtime is detected, an earlier failure of one is not; if it reaches the set-up only while this run begins, the run
- * is UNKNOWN(REFUSED). After the run the process should end by {@link #reportAndHalt}.
+ * runtime is detected, an earlier failure of one is not. No other check can begin until the last look is over. If one
+ * runs already, {@code run} throws the {@link IllegalStateException} if that check has passed its set-up, or ends while
+ * the run waits for it; the run is UNKNOWN(REFUSED) only if the check does not end in time. After the run the process
+ * should end by {@link #reportAndHalt}.
  *
  * <p><b>Bound</b> (item R8 of DESIGN-A 10.4). After a phase stops making progress, {@code run} returns within the rest
  * of its limit, plus one poll, plus two times {@code drainMillis}, if the JVM schedules the caller. The time before the
- * check thread starts (initialisation of JMC's classes) is not included. Without {@code
+ * check thread starts is not included: the initialisation of JMC's classes, and the wait for the end of another check,
+ * at most 10 s ({@code jmc.reset.threadWaitMillis}). Without {@code
  * totalMillis} nothing is promised about the length of a run that makes progress. The caller interrupts nobody.
  * If SAFE would be the verdict, the last look for plain threads takes about 1 s more at most, with one exception: it
  * takes the monitors of thread groups and asks each thread for its state and its stack. A program that holds such a
@@ -369,31 +373,58 @@ public final class CutoffRun {
         Objects.requireNonNull(options, "options");
         Objects.requireNonNull(factory, "factory");
         if (!USED.compareAndSet(false, true)) {
+            noteAttempt();
             throw new IllegalStateException("one cutoff run per JVM");
         }
-        if (JmcRuntime.strategy() != null) {
-            throw new IllegalStateException("a JMC check ran in this JVM before");
-        }
+        refuseAfterACheck();
         refuseDebugLogging();
         initialiseClasses();
         RunControl control = new RunControl(options, hasAgent(), bound);
-        FutureTask<JmcModelCheckerReport> check = new FutureTask<>(() ->
-                new JmcModelChecker(configuration(options, factory, control)).check(new InitMain(init, control)));
-        Thread thread = new Thread(check, "jmc-cutoff-check");
-        // With it, the threads it makes: a thread of the program that never ends does not keep the JVM alive.
-        thread.setDaemon(true);
-        long start = System.nanoTime();
-        control.watchPlainThreads(thread);
-        ApiCallers.watch(control);
-        control.phase(RunControl.PhaseKind.SETUP);
         Result supervised;
-        // This thread waits with a time limit, so the checker would take it for a thread of the program. Closed before
-        // it returns to the caller, whose code can be the user's.
-        try (JmcRefusal.Supervision open = JmcRefusal.supervise()) {
-            thread.start();
-            supervised = supervise(control, options, check, thread, start);
+        // Up to the last look: another check that begins would delete what JMC has noted for this one.
+        try (OneCheck.Hold hold = OneCheck.hold()) {
+            refuseAfterACheck();
+            FutureTask<JmcModelCheckerReport> check = new FutureTask<>(() -> new JmcModelChecker(
+                    configuration(options, factory, control)).check(new InitMain(init, control), hold));
+            Thread thread = new Thread(check, "jmc-cutoff-check");
+            // With it, the threads it makes: a thread of the program that never ends does not keep the JVM alive.
+            thread.setDaemon(true);
+            long start = System.nanoTime();
+            control.watchPlainThreads(thread);
+            ApiCallers.watch(control);
+            control.phase(RunControl.PhaseKind.SETUP);
+            // This thread waits with a time limit, so the checker would take it for a thread of the program. Closed
+            // before it returns to the caller, whose code can be the user's.
+            try (JmcRefusal.Supervision open = JmcRefusal.supervise()) {
+                thread.start();
+                supervised = supervise(control, options, check, thread, start);
+            }
+        } catch (JmcCheckerException e) {
+            // Only of the hold: another check runs. Nothing of this run has begun.
+            Certificate none = control.certificate(false, false);
+            supervised = new Result(decide(none, e), none, 0, 0, 0, 0, 0, null);
         }
         return result.apply(control, supervised);
+    }
+
+    /**
+     * As {@link OneCheck} does for a check: the caller can be a thread of the program that runs. It is a limit of the
+     * check that runs, up to the last look at its notes. A note made while no program runs is lost: the next check
+     * deletes it.
+     */
+    private static void noteAttempt() {
+        CheckLimits.note("the thread \"" + Thread.currentThread().getName() + "\" tried to begin a cutoff run during"
+                + " this check; if the program of this check has started that thread, what the thread does in the"
+                + " program is not covered");
+    }
+
+    private static void refuseAfterACheck() {
+        if (JmcRuntime.strategy() != null) {
+            if (JmcRefusal.inACheck()) {
+                noteAttempt();
+            }
+            throw new IllegalStateException("a JMC check ran in this JVM before");
+        }
     }
 
     /**
@@ -505,6 +536,7 @@ public final class CutoffRun {
             initialise(Class.forName(MpThread.class.getPackageName() + ".ApiCall"));
             initialise(Class.forName(Mutex.class.getPackageName() + ".SyncCall"));
             initialise(Class.forName(Mutex.class.getPackageName() + ".SyncReply"));
+            initialise(Class.forName(JmcRuntime.class.getPackageName() + ".SharedArrays"));
             for (Class<?> c : List.of(Channel.class, Nondet.class, MpProcess.class, MpThread.class, Monitors.class,
                     MpHarnessAccess.class, Visibility.class, JmcAssert.class, Annotation.class,
                     CommunicationModel.class, MpMessage.class, Tid.class, JmcRuntime.class, JmcRuntimeEvent.class,
@@ -545,12 +577,6 @@ public final class CutoffRun {
         return new JmcCheckerConfiguration.Builder()
                 .strategyConstructor(c -> {
                     control.engine(Objects.requireNonNull(factory.create(control), "engine"));
-                    if (JmcRuntime.strategy() != null) {
-                        // Asked before too, but the checker can have waited since then for the end of another check.
-                        String text = "not supported: a cutoff run after another JMC check in this JVM";
-                        control.latch(Verdict.unknown(Verdict.Reason.REFUSED, text));
-                        throw new JmcUnsupportedFeatureException(text);
-                    }
                     return control;
                 })
                 .numIterations(0)
@@ -626,7 +652,7 @@ public final class CutoffRun {
             beforeTheLook.run();
             String left = JmcRefusal.plainThreadLeft();
             // The notes of the check are in its report. The limits that JMC keeps are read too, for what is noted after
-            // the report, as by the look itself; they are not enough, because another check that begins deletes them.
+            // the report, as by the look itself.
             List<String> limits = report.getLimits().isEmpty() ? CheckLimits.noted() : report.getLimits();
             String incomplete = report.getIncomplete();
             String assumption = report.getAssumption();

@@ -89,7 +89,10 @@ class S5TwoChecksTest {
     private static void check(String what, int round, String got, String alone) {
         boolean same = got.startsWith(alone);
         boolean loud = !got.startsWith("PROVED") && !got.startsWith("FAILED")
-                && got.contains("this JVM already runs a check");
+                && (got.contains("this JVM already runs a check")
+                        // The other one was refused while this one ran.
+                        || got.startsWith("UNSUPPORTED a proof would hold only under a limit: the thread \"Thread-")
+                                && got.contains("\" tried to run obligations during this check"));
         if (!same && !loud) {
             System.out.println("S5 RATE RR4 " + what + ", round " + round + ": " + got + " instead of " + alone);
         }

@@ -6,12 +6,14 @@ import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
 import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
 import org.mpi_sws.jmc.checker.JmcModelChecker;
 import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
+import org.mpi_sws.jmc.checker.OneCheck;
 import org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException;
 import org.mpi_sws.jmc.mp.events.CommunicationModel;
 import org.mpi_sws.jmc.mp.events.MpLabel;
 import org.mpi_sws.jmc.mp.events.Tid;
 import org.mpi_sws.jmc.mp.symbolic.SymBool;
 import org.mpi_sws.jmc.mp.symbolic.SymInt;
+import org.mpi_sws.jmc.runtime.CheckLimits;
 import org.mpi_sws.jmc.runtime.JmcRefusal;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
@@ -45,6 +47,9 @@ import java.util.stream.Stream;
  * each execution (DESIGN-P1, 10.4 and 10.5).
  */
 final class Exploration implements IterationListener {
+
+    /** For tests only: runs when the check has ended and its report is made, just before the look for threads. */
+    static volatile Runnable beforeTheLook = () -> { };
 
     /** More matchings than this for one end are not tried: 7!. */
     static final int MATCHINGS = 5040;
@@ -435,8 +440,9 @@ final class Exploration implements IterationListener {
                 : slots.stream().anyMatch(Slot::hadLinkageError) ? "a class could not be used" : null;
     }
 
-    /** Runs the check. {@code onStrategy} gets the strategy before. */
-    Result run(int iterationLimit, Duration timeLimit, String reportPath, Consumer<MustStrategy> onStrategy) {
+    /** Runs the check under {@code hold}. {@code onStrategy} gets the strategy before. */
+    Result run(int iterationLimit, Duration timeLimit, String reportPath, Consumer<MustStrategy> onStrategy,
+               OneCheck.Hold hold) {
         MustStrategy must = MustStrategy.create(0L, reportPath, "z3");
         must.setBaseConstraint(start.constraint());
         must.setIterationListener(this);
@@ -446,7 +452,7 @@ final class Exploration implements IterationListener {
         try {
             report = new JmcModelChecker(new JmcCheckerConfiguration.Builder().strategyConstructor(c -> must)
                     .numIterations(iterationLimit).timeout(timeLimit).reportPath(reportPath).wipeReportPath(false)
-                    .build()).check(new JmcFunctionalTestTarget(start.name() + " " + budget, this::main));
+                    .build()).check(new JmcFunctionalTestTarget(start.name() + " " + budget, this::main), hold);
         } catch (Exception | Error e) {
             thrown = e;
         }
@@ -459,6 +465,7 @@ final class Exploration implements IterationListener {
             return new Result(start.name(), budget, Answer.UNSUPPORTED, "another check runs in this JVM at the same"
                     + " time; JMC runs one at a time", null, true, Collections.unmodifiableSortedMap(lengths));
         }
+        beforeTheLook.run();
         // A thread that lives on can still call JMC. The checker records no refusal any more, so it is done here.
         JmcRefusal.begin();
         try {
@@ -469,8 +476,11 @@ final class Exploration implements IterationListener {
         } finally {
             JmcRefusal.end();
         }
+        // What is noted after the report too, as by the look or for a thread that wants to begin another check now. The
+        // hold keeps that check out, which would delete the notes.
+        List<String> limits = report == null || report.getLimits().isEmpty() ? CheckLimits.noted() : report.getLimits();
         Stopped end = noEvidence() != null ? new Stopped(Answer.UNSUPPORTED, noEvidence())
-                : stopped != null ? stopped : withoutProof(must, report, thrown, iterationLimit);
+                : stopped != null ? stopped : withoutProof(must, report, thrown, iterationLimit, limits);
         return new Result(start.name(), budget, end == null ? Answer.PROVED_UNDER_THE_ASSUMPTIONS : end.answer(),
                 end == null ? null : start.readable(end.getMessage()), end == null ? null : end.counterexample(), true,
                 Collections.unmodifiableSortedMap(lengths));
@@ -480,7 +490,8 @@ final class Exploration implements IterationListener {
      * What is missing for a proof although no check of an execution failed; {@code null} if nothing is. That the
      * checker reported no error is not enough.
      */
-    private Stopped withoutProof(MustStrategy must, JmcModelCheckerReport report, Throwable thrown, int limit) {
+    private Stopped withoutProof(MustStrategy must, JmcModelCheckerReport report, Throwable thrown, int limit,
+                                 List<String> limits) {
         if (must.unknown() != null) {
             return new Stopped(Answer.UNKNOWN, must.unknown());
         }
@@ -512,10 +523,10 @@ final class Exploration implements IterationListener {
                     + report.getTotalIterations() + " by the checker), without outcome=" + must.skippedIterations()
                     + ", checked=" + checked);
         }
-        if (!report.getLimits().isEmpty()) {
+        if (!limits.isEmpty()) {
             // For example a thread that the user vouches for and that can still run at the end.
             return new Stopped(Answer.UNSUPPORTED, "a proof would hold only under a limit: "
-                    + report.getLimits().get(0));
+                    + limits.get(0));
         }
         if (report.getIncomplete() != null) {
             return new Stopped(Answer.UNSUPPORTED, "a proof would hold only for an incomplete check: "
