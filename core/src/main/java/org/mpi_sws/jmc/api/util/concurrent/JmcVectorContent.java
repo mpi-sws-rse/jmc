@@ -117,6 +117,9 @@ final class JmcVectorContent<E> {
         this.vector = vector;
         this.capacityIncrement = capacityIncrement;
         this.elementData = array;
+        JmcRuntimeUtils.created(vector);
+        JmcRuntimeUtils.created(this);
+        JmcRuntimeUtils.created(array);
         // The first events of the fields, so that no read comes before a write.
         writeCount(count);
         writeModifications(0);
@@ -294,6 +297,7 @@ final class JmcVectorContent<E> {
         private int value;
 
         IntField(int first) {
+            JmcRuntimeUtils.created(this);
             set(first);
         }
 
@@ -330,6 +334,7 @@ final class JmcVectorContent<E> {
         private T value;
 
         Field(T first) {
+            JmcRuntimeUtils.created(this);
             set(first);
         }
 
@@ -369,6 +374,7 @@ final class JmcVectorContent<E> {
                 old + Math.max(minCapacity - old, capacityIncrement > 0 ? capacityIncrement : old);
         // negative after an overflow
         elementData = Arrays.copyOf(elementData, length < 0 ? minCapacity : length);
+        JmcRuntimeUtils.created(elementData);
     }
 
     static RuntimeException unsupported(String method) {
@@ -440,6 +446,7 @@ final class JmcVectorContent<E> {
                     modified();
                     if (elementCount < elementData.length) {
                         elementData = Arrays.copyOf(elementData, elementCount);
+                        JmcRuntimeUtils.created(elementData);
                     }
                 });
     }
@@ -475,6 +482,10 @@ final class JmcVectorContent<E> {
     Enumeration<E> elements() {
         return new Enumeration<>() {
             private final IntField next = new IntField(0);
+
+            {
+                JmcRuntimeUtils.created(this);
+            }
 
             @Override
             public boolean hasMoreElements() {
@@ -944,6 +955,7 @@ final class JmcVectorContent<E> {
         /** The caller holds the monitor. */
         Elements(int index) {
             cursor = new IntField(index);
+            JmcRuntimeUtils.created(this);
         }
 
         private boolean isUnmodified() {
@@ -1087,6 +1099,10 @@ final class JmcVectorContent<E> {
         private final IntField index = new IntField(0);
         private final IntField fence = new IntField(-1);
         private final IntField expected = new IntField(0);
+
+        private Remaining() {
+            JmcRuntimeUtils.created(this);
+        }
 
         private int fence() {
             int end = fence.get();

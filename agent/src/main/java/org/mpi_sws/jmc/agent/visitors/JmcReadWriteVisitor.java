@@ -664,6 +664,13 @@ public class JmcReadWriteVisitor {
         @Override
         public void visitMethodInsn(
                 int opcode, String owner, String name, String descriptor, boolean isInterface) {
+            if (owner.equals("org/mpi_sws/jmc/runtime/JmcRuntimeUtils") && name.startsWith("created")) {
+                // JmcCreationVisitor has put it behind the instruction that makes an array, with a copy of the array.
+                fresh = freshBelow;
+                freshBelow = false;
+                super.visitMethodInsn(opcode, owner, name, descriptor, isInterface);
+                return;
+            }
             if (opcode == Opcodes.INVOKESPECIAL) {
                 // We do not instrument method calls in this visit method
                 if (Objects.equals(name, "<init>")) {
@@ -784,6 +791,9 @@ public class JmcReadWriteVisitor {
          */
         private boolean fresh;
 
+        /** Whether the last instruction has copied the reference to such an array. */
+        private boolean freshBelow;
+
         /** Whether the last instruction has left a copy of the value below an array and its index. */
         private boolean copied;
 
@@ -895,6 +905,7 @@ public class JmcReadWriteVisitor {
          */
         @Override
         public void visitInsn(int opcode) {
+            freshBelow = fresh && opcode == Opcodes.DUP;
             // The value of an assignment, as in f(a[0] = b), is copied just before the store.
             fresh = opcode >= Opcodes.IASTORE && opcode <= Opcodes.SASTORE && !copied;
             copied = opcode == Opcodes.DUP_X2 || opcode == Opcodes.DUP2_X2;

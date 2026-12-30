@@ -28,6 +28,7 @@ public class JmcAtomicLong {
      * @param initialValue the initial value
      */
     public JmcAtomicLong(long initialValue) {
+        JmcRuntimeUtils.created(this);
         JmcRuntimeUtils.writeEventWithoutYield(
                 this,
                 initialValue,

@@ -413,7 +413,7 @@ public class JmcVisitor {
                         new JmcStaticMethodVisitor(
                                 new JmcSyncMethodVisitor(replacing, syncScanData),
                                 level != InstrumentationLevel.SYNC_POINTS_ONLY));
-        accept(cr, cv);
+        accept(cr, readValues ? new JmcCreationVisitor(cv, hierarchy) : cv);
         return cw.toByteArray();
     }
 
@@ -477,7 +477,8 @@ public class JmcVisitor {
         // Inside the visitor of synchronized methods: the call then stands before the monitor of
         // a static synchronized method is taken, as the JVM initializes the class before it.
         inner = new JmcStaticUseVisitor(inner);
-        return new JmcWaitNotifyVisitor(new JmcSyncMethodVisitor(inner, syncScanData));
+        ClassVisitor outer = new JmcWaitNotifyVisitor(new JmcSyncMethodVisitor(inner, syncScanData));
+        return readValues ? new JmcCreationVisitor(outer, hierarchy) : outer;
     }
 
     /**

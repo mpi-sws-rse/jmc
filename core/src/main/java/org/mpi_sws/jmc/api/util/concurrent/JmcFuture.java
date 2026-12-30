@@ -64,6 +64,7 @@ public class JmcFuture<T> implements RunnableFuture<T> {
      */
     public JmcFuture(Callable<T> function, Long taskId) {
         this.future = new CompletableFuture<>();
+        JmcRuntimeUtils.created(this.future);
         JmcRuntimeUtils.writeEventWithoutYield(
                this.future ,
                 false, "java/util/concurrent/CompletableFuture", "result", "Z");
@@ -90,6 +91,7 @@ public class JmcFuture<T> implements RunnableFuture<T> {
      */
     public JmcFuture(Runnable runnable, Long taskId) {
         this.future = new CompletableFuture<>();
+        JmcRuntimeUtils.created(this.future);
         JmcRuntimeUtils.writeEventWithoutYield(
                 this.future ,
                 false, "java/util/concurrent/CompletableFuture", "result", "Z");
@@ -117,6 +119,7 @@ public class JmcFuture<T> implements RunnableFuture<T> {
      */
     public JmcFuture(Runnable runnable, T result, Long taskId) {
         this.future = new CompletableFuture<>();
+        JmcRuntimeUtils.created(this.future);
         JmcRuntimeUtils.writeEventWithoutYield(
                 this.future ,
                 false, "java/util/concurrent/CompletableFuture", "result", "Z");
@@ -148,6 +151,7 @@ public class JmcFuture<T> implements RunnableFuture<T> {
         thread.requireCurrentGeneration();
         thread.refuseOwnRunMethod();
         this.future = new CompletableFuture<>();
+        JmcRuntimeUtils.created(this.future);
         JmcRuntimeUtils.writeEventWithoutYield(
                 this.future ,
                 false, "java/util/concurrent/CompletableFuture", "result", "Z");
@@ -193,7 +197,7 @@ public class JmcFuture<T> implements RunnableFuture<T> {
      */
     final void reportStart(Long previous) {
         if (previous != null) {
-            beginOrRemove = new JmcReentrantLock(new Object());
+            beginOrRemove = JmcReentrantLock.onNewObject();
         }
         thread.reportStart(previous);
     }

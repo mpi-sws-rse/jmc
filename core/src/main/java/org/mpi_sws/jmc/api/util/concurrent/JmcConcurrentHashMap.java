@@ -145,6 +145,10 @@ public class JmcConcurrentHashMap<K, V> extends AbstractMap<K, V>
     private static final class Cell {
         /** The list is never modified after it has been stored here. */
         private volatile List<?> content;
+
+        Cell() {
+            JmcRuntimeUtils.created(this);
+        }
     }
 
     private final transient Cell cell = new Cell();
