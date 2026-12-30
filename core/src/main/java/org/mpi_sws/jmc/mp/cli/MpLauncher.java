@@ -17,6 +17,7 @@ import org.mpi_sws.jmc.mp.summary.SetIndex;
 import org.mpi_sws.jmc.mp.summary.SpecificationFile;
 import org.mpi_sws.jmc.mp.summary.Summary;
 import org.mpi_sws.jmc.mp.summary.SummaryExporter;
+import org.mpi_sws.jmc.runtime.CheckLimits;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.strategies.SchedulingStrategyFactory;
 import org.mpi_sws.jmc.strategies.mp.GraphReplayStrategy;
@@ -758,6 +759,7 @@ public final class MpLauncher {
             if (report.getIncomplete() != null) {
                 System.out.println("incomplete: " + report.getIncomplete());
             }
+            printLimits(report.getLimits());
         }
         System.out.printf(Locale.ROOT, "elapsed:    %.3f s%n", elapsedSeconds);
         System.out.println("observed:   " + program);
@@ -1546,6 +1548,8 @@ public final class MpLauncher {
         System.out.println("ran:        " + result.ran() + " iterations");
         System.out.println("blocked:    " + result.blockedIterations() + " (counted by the strategy)");
         System.out.println("completed:  " + (result.ran() - result.blockedIterations()));
+        // Of the root, whose check ran in this JVM.
+        printLimits(CheckLimits.noted());
         System.out.println("items:      " + result.itemIterations() + (result.workersLost() == 0 ? ""
                 : "; " + result.workersLost() + " worker(s) lost, the run continued without them"));
         System.out.printf(Locale.ROOT, "elapsed:    %.3f s%n", elapsedSeconds);
@@ -2535,5 +2539,12 @@ public final class MpLauncher {
                         + " [--no-pairing-check] [--witness <file or dir/>]] [--graphs <store> [--graphs-limit N]]"
                         + " [--split W [--k K]] [--worker <run dir> <id>]");
         return 2;
+    }
+
+    /** What the result does not cover, one line each; no line if there is nothing. */
+    private static void printLimits(List<String> limits) {
+        for (String limit : limits) {
+            System.out.println("limit:      " + limit);
+        }
     }
 }

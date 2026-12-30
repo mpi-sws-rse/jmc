@@ -91,6 +91,10 @@ class SplitVouchedThreadTest {
         }
     }
 
+    private static final String LIMIT =
+            "limit:      a thread that JMC does not control could still run at the end of the check (java.lang.Thread"
+                    + " \"library\"";
+
     private static J8Launch.Out launch(String vouched, String... options) throws Exception {
         return J8Launch.launch(List.of("-Djmc.threads.vouched=" + vouched), Program.class.getName(), false, options);
     }
@@ -99,11 +103,19 @@ class SplitVouchedThreadTest {
     void inOneJvmTheResultNamesTheThread() throws Exception {
         J8Launch.Out out = launch("library");
         assertEquals(0, out.exit(), out.text());
-        assertTrue(out.text().contains("could still run at the end of the check (java.lang.Thread \"library\""), out.text());
+        assertTrue(out.text().contains(LIMIT), out.text());
 
         out = launch("other");
         assertEquals(1, out.exit(), out.text());
         assertTrue(out.text().contains("still runs at the end of the check"), out.text());
+    }
+
+    /** The root comes to the end of the search before there is anything to split. */
+    @Test
+    void aRunThatIsNotSplitNamesTheThread() throws Exception {
+        J8Launch.Out out = launch("library", "--split", "2", "--k", "1000");
+        assertEquals(0, out.exit(), out.text());
+        assertTrue(out.text().contains(LIMIT), out.text());
     }
 
     @Test
