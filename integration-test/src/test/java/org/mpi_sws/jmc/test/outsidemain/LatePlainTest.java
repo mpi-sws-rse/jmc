@@ -30,6 +30,17 @@ class LatePlainTest {
 
     private static final String[] STRATEGIES = {"random", "trust"};
 
+    /** The names that hold outside the test. JUnit makes an object for each test. */
+    private final String vouched = System.getProperty("jmc.threads.vouched");
+
+    private void restoreVouched() {
+        if (vouched == null) {
+            System.clearProperty("jmc.threads.vouched");
+        } else {
+            System.setProperty("jmc.threads.vouched", vouched);
+        }
+    }
+
     /** Not a condition on the test: it would then never start, and a run of it alone would find no test. */
     private static void assumeVirtualThreads() {
         assumeTrue(Runtime.version().feature() >= 21, "virtual threads need Java 21");
@@ -150,7 +161,7 @@ class LatePlainTest {
             // Not used, so no limit.
             assertEquals(List.of(), reportOf("random", LatePlainPrograms::runWithout).getLimits());
         } finally {
-            System.clearProperty("jmc.threads.vouched");
+            restoreVouched();
         }
     }
 
@@ -168,7 +179,7 @@ class LatePlainTest {
         try {
             passes("wake each other", true);
         } finally {
-            System.clearProperty("jmc.threads.vouched");
+            restoreVouched();
         }
     }
 
@@ -180,7 +191,7 @@ class LatePlainTest {
         try {
             refused("virtual computes", true, "still runs at the end of the check (virtual thread ");
         } finally {
-            System.clearProperty("jmc.threads.vouched");
+            restoreVouched();
         }
     }
 
@@ -191,7 +202,7 @@ class LatePlainTest {
         try {
             refused("calls late", true, "still runs at the end of the check (java.lang.Thread \"library\"");
         } finally {
-            System.clearProperty("jmc.threads.vouched");
+            restoreVouched();
         }
     }
 
