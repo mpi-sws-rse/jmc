@@ -4,10 +4,13 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.nio.file.Path;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.ReentrantLock;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mpi_sws.jmc.api.util.statements.JmcAssume;
@@ -16,6 +19,11 @@ import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
 import org.mpi_sws.jmc.checker.JmcModelChecker;
 import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
 import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
+import org.mpi_sws.jmc.strategies.RandomSchedulingStrategy;
+import org.mpi_sws.jmc.strategies.SchedulingStrategy;
+import org.mpi_sws.jmc.strategies.trust.MeasureGraphCoverageStrategy;
+import org.mpi_sws.jmc.strategies.trust.MeasureGraphCoverageStrategyConfig;
+import org.mpi_sws.jmc.strategies.trust.TrustStrategy;
 
 /** A task whose assumption fails stops there for good, and its clean-up counts for nothing. */
 @Timeout(value = 60, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
@@ -118,6 +126,44 @@ class FailedAssumptionTest {
                                             }
                                         }));
         assertTrue(e.getMessage().contains("awaitTermination"), e.getMessage());
+    }
+
+    /** The strategy that measures the coverage asks the measured one how an execution ends that nobody can continue. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "trust"})
+    void aLockOfTheStoppedTaskUnderTheCoverageStrategy(String strategy, @TempDir Path reports) throws Exception {
+        MeasureGraphCoverageStrategyConfig measure =
+                MeasureGraphCoverageStrategyConfig.builder()
+                        .debug(false)
+                        .recordPath(reports.toString())
+                        .recordPerIteration()
+                        .build();
+        SchedulingStrategy measured =
+                strategy.equals("trust")
+                        ? new TrustStrategy(
+                                1L, TrustStrategy.SchedulingPolicy.FIFO, false, reports.toString())
+                        : new RandomSchedulingStrategy(1L, reports.toString());
+        JmcModelCheckerReport report =
+                new JmcModelChecker(
+                                new JmcCheckerConfiguration.Builder()
+                                        .strategyConstructor(c -> new MeasureGraphCoverageStrategy(measured, measure))
+                                        .numIterations(ITERATIONS)
+                                        .build())
+                        .check(
+                                new JmcFunctionalTestTarget(
+                                        "assumption",
+                                        () -> {
+                                            ReentrantLock lock = new ReentrantLock();
+                                            join(
+                                                    start(
+                                                            () -> {
+                                                                lock.lock();
+                                                                JmcAssume.assume(false);
+                                                            }));
+                                            seen(true);
+                                        }));
+        assertTrue(report.getTotalIterations() > 0);
+        assertEquals(report.getTotalIterations(), report.getBlockedIterations());
     }
 
     /** No task waits, so nothing that shutdownNow() interrupts in Java could go on. */
