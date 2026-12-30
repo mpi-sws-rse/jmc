@@ -6,6 +6,7 @@ import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.Label;
 import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
+import org.objectweb.asm.Type;
 import org.objectweb.asm.tree.AbstractInsnNode;
 import org.objectweb.asm.tree.ClassNode;
 import org.objectweb.asm.tree.FieldInsnNode;
@@ -38,6 +39,8 @@ final class JmcSwitchTable {
     private static final String PREFIX = "$SwitchMap$";
 
     private static final String RUNTIME = "org/mpi_sws/jmc/runtime/JmcRuntimeUtils";
+
+    private static final String ORDER = "org/mpi_sws/jmc/runtime/StaticInitOrder";
 
     private JmcSwitchTable() {}
 
@@ -90,8 +93,8 @@ final class JmcSwitchTable {
     }
 
     /**
-     * Lets the static initializer of such a class tell the runtime when it begins and ends, also
-     * with a throwable, and changes nothing else. A strategy that follows these two calls gives
+     * Lets the static initializer of such a class tell the runtime when it begins and ends, and
+     * when it ends with a throwable, and changes nothing else. A strategy that follows these two calls gives
      * no other thread the turn between them, which matters if the initializer is the first use
      * of an enum whose own initializer makes events.
      *
@@ -113,14 +116,15 @@ final class JmcSwitchTable {
                             String[] exceptions) {
                         MethodVisitor next =
                                 super.visitMethod(access, name, descriptor, signature, exceptions);
-                        return name.equals("<clinit>") ? bracketed(next, writesFrames) : next;
+                        Type type = Type.getObjectType(reader.getClassName());
+                        return name.equals("<clinit>") ? bracketed(next, type, writesFrames) : next;
                     }
                 };
         reader.accept(visitor, 0);
         return writer.toByteArray();
     }
 
-    private static MethodVisitor bracketed(MethodVisitor next, boolean writesFrames) {
+    private static MethodVisitor bracketed(MethodVisitor next, Type type, boolean frames) {
         return new MethodVisitor(Opcodes.ASM9, next) {
             private final Label start = new Label();
 
@@ -128,9 +132,16 @@ final class JmcSwitchTable {
                 super.visitMethodInsn(Opcodes.INVOKESTATIC, RUNTIME, method, "()V", false);
             }
 
+            private void order(String method) {
+                super.visitLdcInsn(type);
+                super.visitMethodInsn(
+                        Opcodes.INVOKESTATIC, ORDER, method, "(Ljava/lang/Class;)V", false);
+            }
+
             @Override
             public void visitCode() {
                 super.visitCode();
+                order("begin");
                 call("startStaticInitEventWithoutYield");
                 super.visitLabel(start);
             }
@@ -139,6 +150,7 @@ final class JmcSwitchTable {
             public void visitInsn(int opcode) {
                 if (opcode == Opcodes.RETURN) {
                     call("endStaticInitEventWithoutYield");
+                    order("end");
                 }
                 super.visitInsn(opcode);
             }
@@ -149,7 +161,7 @@ final class JmcSwitchTable {
                 super.visitLabel(handler);
                 // After the handlers of the method, which keep their precedence.
                 super.visitTryCatchBlock(start, handler, handler, null);
-                if (writesFrames) {
+                if (frames) {
                     super.visitFrame(
                             Opcodes.F_FULL,
                             0,
@@ -158,6 +170,16 @@ final class JmcSwitchTable {
                             new Object[] {"java/lang/Throwable"});
                 }
                 call("endStaticInitEventWithoutYield");
+                // The runtime refuses to go on with a check in which an initializer has failed.
+                super.visitInsn(Opcodes.DUP);
+                super.visitLdcInsn(type);
+                super.visitInsn(Opcodes.SWAP);
+                super.visitMethodInsn(
+                        Opcodes.INVOKESTATIC,
+                        ORDER,
+                        "failed",
+                        "(Ljava/lang/Class;Ljava/lang/Throwable;)V",
+                        false);
                 super.visitInsn(Opcodes.ATHROW);
                 super.visitMaxs(maxStack, maxLocals);
             }

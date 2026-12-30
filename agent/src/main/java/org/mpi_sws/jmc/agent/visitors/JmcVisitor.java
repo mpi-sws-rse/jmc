@@ -238,7 +238,7 @@ public class JmcVisitor {
 
         // The table that the compiler adds for a switch on an enum gets no events. With
         // managed static initialization it stays as it is; else its initializer tells when
-        // it begins and ends, as that of every class does.
+        // it begins, ends and fails.
         if (JmcSwitchTable.is(classFileBuffer)) {
             ONLY_CALLS.set(true);
             return managedStatics ? classFileBuffer : JmcSwitchTable.bracketed(classFileBuffer);
