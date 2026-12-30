@@ -140,6 +140,15 @@ import java.util.function.UnaryOperator;
  * in which a run was abandoned: what each task waited for, and the number of runs. A check
  * that ends with an error prints them only if the error is one that the exploration reports.
  *
+ * <p>A limit that the report does not show: an object is named, in a run, by the task that
+ * accesses it first and by the number of objects that this task has accessed first before it,
+ * and a monitor by the number of monitors requested before it. A run that is to extend an
+ * execution has to give the same names to the objects and monitors of the reads and writes that
+ * it keeps. If a read that takes another value changes which objects its task accesses first,
+ * or in which order, the names differ, the run is dropped without a note, and an execution can
+ * be missing from a check that ends as completed. A program in which every shared object is
+ * accessed by the main task before the threads start does not have this limit for objects.
+ *
  * <p>A run has to end. One case is bounded: after an assertion failure of the main task that the
  * strategy has taken over, the other tasks go on, and if they raise more events than the bound
  * of {@link #EVENTS_AFTER_FAILURE_PROPERTY} without finishing, the check ends with an error that
