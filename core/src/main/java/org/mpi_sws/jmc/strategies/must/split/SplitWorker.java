@@ -899,7 +899,6 @@ public final class SplitWorker implements MustStrategy.SplitControl {
                     + " hits, " + worker.levelsSkipped + " levels and " + worker.iterationsSkipped
                     + " prefix iterations not replayed, " + worker.evictions + " evictions");
         }
-        worker.writeLimits();
         if (failure == null) {
             return 0;
         }
@@ -931,7 +930,8 @@ public final class SplitWorker implements MustStrategy.SplitControl {
     }
 
     /**
-     * Writes the limits noted in this JVM so far, for the result of the run. The file names the JVM, because a
+     * Writes the limits noted in this JVM so far, for the result of the run; called before each result of an item,
+     * so that a result that counts has its limits. The file names the JVM, because a
      * restarted worker has the id of the dead one, whose committed results count.
      */
     private void writeLimits() {

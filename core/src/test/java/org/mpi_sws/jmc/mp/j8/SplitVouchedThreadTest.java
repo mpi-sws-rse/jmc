@@ -96,12 +96,14 @@ class SplitVouchedThreadTest {
         }
     }
 
-    /** Notes a limit in the worker JVMs only, in every execution. */
+    /** Notes a limit in the worker JVMs only, in every execution until there is a result of item 0. */
     public static final class Noting extends Orders {
 
         @Override
         public void run() {
-            if (System.getProperty("sun.java.command").contains("--worker")) {
+            String command = System.getProperty("sun.java.command");
+            if (command.contains("--worker")
+                    && !Files.exists(Path.of(command.split("--worker ")[1].split(" ")[0], "item-0.json"))) {
                 CheckLimits.note("noted by a worker");
             }
             super.run();
@@ -148,8 +150,8 @@ class SplitVouchedThreadTest {
         assertTrue(logs.toString().contains("still runs at the end of the check"), out.text() + logs);
     }
 
-    private static long limits(Class<?> program) throws Exception {
-        J8Launch.Out out = J8Launch.launch(List.of(), program.getName(), false, "--split", "2", "--k", "2");
+    private static long limits(Class<?> program, String workers, String... jvm) throws Exception {
+        J8Launch.Out out = J8Launch.launch(List.of(jvm), program.getName(), false, "--split", workers, "--k", "2");
         assertEquals(0, out.exit(), out.text());
         long lines = out.text().lines().filter(l -> l.startsWith("limit:")).count();
         assertEquals(lines, out.text().lines().filter(l -> l.equals("limit:      noted by a worker")).count(), out.text());
@@ -159,7 +161,13 @@ class SplitVouchedThreadTest {
     /** The result names a limit that only workers have noted, once; and says nothing of limits if there is none. */
     @Test
     void aLimitOfAWorkerIsInTheResult() throws Exception {
-        assertEquals(1, limits(Noting.class));
-        assertEquals(0, limits(Orders.class));
+        assertEquals(1, limits(Noting.class, "2"));
+        assertEquals(0, limits(Orders.class, "2"));
+    }
+
+    /** The only worker dies after its first result; the one that takes its place notes nothing. */
+    @Test
+    void aLimitOfAWorkerThatDiedIsInTheResult() throws Exception {
+        assertEquals(1, limits(Noting.class, "1", "-Djmc.split.fault=die-after:0:0"));
     }
 }
