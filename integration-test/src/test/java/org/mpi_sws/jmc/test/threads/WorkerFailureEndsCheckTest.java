@@ -15,7 +15,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
 import org.mpi_sws.jmc.annotations.JmcIgnoreInstrumentation;
@@ -1089,27 +1088,18 @@ public class WorkerFailureEndsCheckTest {
 
     /** The estimator picks at random; 50 estimates without a stop are practically excluded. */
     @Test
-    @Disabled(
-            "A choice of a thread started by a task that is being stopped waits for the turn"
-                    + " of that task, which waits for the thread: the check does not end.")
     public void stoppedWorkersStartAThreadTrustEstimation() throws Exception {
         assertTrue(stoppedWorkersPass("trust-estimation") > 0, "no worker was stopped");
     }
 
     /** The same under wg-trust-estimation. */
     @Test
-    @Disabled(
-            "A choice of a thread started by a task that is being stopped waits for the turn"
-                    + " of that task, which waits for the thread: the check does not end.")
     public void stoppedWorkersStartAThreadWgTrustEstimation() throws Exception {
         assertTrue(stoppedWorkersPass("wg-trust-estimation") > 0, "no worker was stopped");
     }
 
     /** The same under testor. */
     @Test
-    @Disabled(
-            "A choice of a thread started by a task that is being stopped waits for the turn"
-                    + " of that task, which waits for the thread: the check does not end.")
     public void stoppedWorkersStartAThreadTestor() throws Exception {
         assertTrue(stoppedWorkersPass("testor") > 0, "no worker was stopped");
     }

@@ -603,6 +603,18 @@ public class JmcRuntime {
     /** Set if the calling thread, a worker of a pool, has begun another task since it was told to stop. */
     private static final ThreadLocal<Boolean> NEXT_TASK_BEGUN = new ThreadLocal<>();
 
+    /**
+     * The generation in which the calling thread began a task while the scheduler stopped all tasks, or {@code null}. A
+     * stopped task has started it in its clean-up code, or it waited in a pool for the worker of a stopped task. It is
+     * no part of the execution, and runs until its first scheduling point.
+     */
+    private static final ThreadLocal<Long> BEGUN_WHILE_STOPPING = new ThreadLocal<>();
+
+    private static boolean wasBegunWhileStopping() {
+        Long begun = BEGUN_WHILE_STOPPING.get();
+        return begun != null && begun == Generation.ofCallingThread();
+    }
+
     /** Called by the worker of a pool before it runs a task. */
     public static void noteNextTask() {
         NEXT_TASK_BEGUN.set(Boolean.TRUE);
@@ -1206,7 +1218,11 @@ public class JmcRuntime {
         Long currentTask = IN_GUARD.get() == null ? scheduler.currentTask() : currentTask();
         try {
             LOGGER.debug("Yielding task {}", currentTask);
-            scheduler.yield();
+            if (scheduler.yield() == null && wasBegunWhileStopping()) {
+                // No turn comes for this task, and a stopped task that has started it waits for its end.
+                noteStop();
+                throw HaltTaskException.blocked(currentTask);
+            }
         } catch (TaskAlreadyPaused e) {
             LOGGER.error("Yielding an already paused task.");
             throw HaltExecutionException.error("Yielding an already paused task.");
@@ -1227,7 +1243,12 @@ public class JmcRuntime {
         RegionProfiler.threadStart();
         try {
             LOGGER.debug("Yielding task explicitly {}", taskId);
-            scheduler.yield(taskId);
+            if (scheduler.yield(taskId) == null) {
+                BEGUN_WHILE_STOPPING.set(Generation.ofCallingThread());
+            } else {
+                // The worker of a pool may have begun its last task in that time.
+                BEGUN_WHILE_STOPPING.remove();
+            }
         } catch (TaskAlreadyPaused e) {
             LOGGER.error("Yielding an already paused task.");
             throw HaltExecutionException.error("Yielding an already paused task.");
