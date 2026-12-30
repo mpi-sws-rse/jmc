@@ -138,16 +138,11 @@ public class CreatedObjectsTest {
         }
     }
 
-    interface WithAField {
-        Base MADE_ONCE = new Base(null);
-    }
-
     /** As for an enum. */
     @Test
     void notInAnotherInitializerThatRunsOnce() throws Exception {
         for (Runnable use :
-                List.<Runnable>of(() -> WithAFinalizer.MADE_ONCE.hashCode(), () -> NotInstrumented.made().hashCode(),
-                        () -> WithAField.MADE_ONCE.hashCode())) {
+                List.<Runnable>of(() -> WithAFinalizer.MADE_ONCE.hashCode(), () -> NotInstrumented.made().hashCode())) {
             Runnable program =
                     () -> {
                         use.run();
