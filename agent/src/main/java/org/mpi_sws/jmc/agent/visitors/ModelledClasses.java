@@ -17,8 +17,8 @@ import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Which classes and methods of {@code java.util.concurrent} a checked program may use. This is the
- * one place that lists them; everything that is not listed is refused (see {@link
+ * Which classes and methods of {@code java.util.concurrent} a checked program may use, and which
+ * methods of {@code java.util.Vector} and {@code java.util.Stack}. This is the one place that lists them; everything that is not listed is refused (see {@link
  * JmcUnmodelledVisitor}). So are the calls that depend on the garbage collector: taking a reference from
  * a {@code ReferenceQueue}, and giving a {@code Cleaner} an action; and {@code clear} and {@code enqueue} of
  * a reference, which are no events; and giving a {@code java.util.Timer} a task, which a thread of the JDK
@@ -35,6 +35,10 @@ final class ModelledClasses {
 
     /** The package of JMC's replacements. */
     private static final String REPLACEMENTS = "org/mpi_sws/jmc/api/util/concurrent/";
+
+    private static final String VECTOR = "java/util/Vector";
+
+    private static final String STACK = "java/util/Stack";
 
     /**
      * Without shared state of their own, or interfaces whose instances are JMC's replacements or
@@ -78,7 +82,9 @@ final class ModelledClasses {
                     CONCURRENT + "locks/ReentrantReadWriteLock$ReadLock",
                             REPLACEMENTS + "JmcReentrantReadWriteLock$ReadLock",
                     CONCURRENT + "locks/ReentrantReadWriteLock$WriteLock",
-                            REPLACEMENTS + "JmcReentrantReadWriteLock$WriteLock");
+                            REPLACEMENTS + "JmcReentrantReadWriteLock$WriteLock",
+                    VECTOR, REPLACEMENTS + "JmcVector",
+                    STACK, REPLACEMENTS + "JmcStack");
 
     /**
      * The replacements whose objects the program uses through an interface. If there are several for
@@ -121,7 +127,9 @@ final class ModelledClasses {
                     REPLACEMENTS + "JmcReentrantLock", "java/util/concurrent/locks/ReentrantLock",
                     REPLACEMENTS + "JmcReentrantReadWriteLock",
                             "java/util/concurrent/locks/ReentrantReadWriteLock",
-                    REPLACEMENTS + "JmcThread", "java/lang/Thread");
+                    REPLACEMENTS + "JmcThread", "java/lang/Thread",
+                    REPLACEMENTS + "JmcVector", VECTOR,
+                    REPLACEMENTS + "JmcStack", STACK);
 
     /** The classes whose {@code clear} and {@code enqueue} change what {@code get} returns. */
     private static final Set<String> REFERENCES =
@@ -197,12 +205,28 @@ final class ModelledClasses {
         if (implementation != null) {
             return isDeclared(implementation, method);
         }
-        if (!owner.startsWith(CONCURRENT) || ALLOWED.contains(owner)) {
+        if (!isRefusedByDefault(owner) || ALLOWED.contains(owner)) {
             return true;
         }
         String subclass = SUBCLASSED.get(owner);
         // a constructor or superclass call that still names the JDK's class runs the JDK's code
         return subclass != null && !special && isDeclared(subclass, method);
+    }
+
+    /** Whether the methods of a class of the JDK are refused, except those that are listed. */
+    private static boolean isRefusedByDefault(String type) {
+        return type.startsWith(CONCURRENT) || type.equals(VECTOR) || type.equals(STACK);
+    }
+
+    /**
+     * Whether a class is {@code java.util.Vector}, {@code java.util.Stack} or a replacement of one. The
+     * elements of a replacement are not in the protected fields that a subclass inherits.
+     */
+    static boolean isVector(String type) {
+        return switch (type) {
+            case VECTOR, STACK, REPLACEMENTS + "JmcVector", REPLACEMENTS + "JmcStack" -> true;
+            default -> false;
+        };
     }
 
     /**
@@ -247,7 +271,7 @@ final class ModelledClasses {
     /** Whether a class of the JDK has threads, or shared state that JMC would have to see. */
     static boolean isUncontrolled(String type) {
         return type.equals("java/lang/Thread")
-                || type.startsWith(CONCURRENT) && !ALLOWED.contains(type);
+                || isRefusedByDefault(type) && !ALLOWED.contains(type);
     }
 
     /**
@@ -329,7 +353,7 @@ final class ModelledClasses {
 
     /**
      * Whether a replacement has a method that JMC models: its own, or an inherited one that is not
-     * the code of a class of {@code java.util.concurrent}.
+     * the code of a class of the JDK that is replaced or refused.
      */
     private static boolean isDeclared(String type, String method) {
         String t = type;
@@ -340,7 +364,7 @@ final class ModelledClasses {
             }
             Declared c = known.get();
             if (c.methods().contains(method)) {
-                return !t.startsWith(CONCURRENT) || ALLOWED.contains(t);
+                return !isRefusedByDefault(t) || ALLOWED.contains(t);
             }
             if (method.startsWith("<init>")) {
                 return false;
