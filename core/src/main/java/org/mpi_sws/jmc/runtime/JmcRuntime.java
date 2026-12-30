@@ -1641,11 +1641,14 @@ public class JmcRuntime {
     }
 
     /**
-     * Tells the strategy of an object that the calling task has created, if it is one of the check. Not in the static
-     * initializer of an enum: it runs once for the JVM, so only one execution would have the object.
+     * Tells the strategy of an object that the calling task has created, if it is one of the check. Not while the JVM
+     * runs a static initializer in the calling thread: for an enum, a class with a finalizer and a class that is not
+     * instrumented it does so once, and only one execution would have the object. The initializer of any other class
+     * runs again in every execution, but only the first time by the JVM: a strategy that is told of such objects has to
+     * look at the event of its start.
      */
     static void created(Object object) {
-        if (taskOfCaller() == null || JmcRefusal.isInAnEnumInitializer()) {
+        if (taskOfCaller() == null || isBelowAStaticInitializer()) {
             return;
         }
         try {
@@ -1663,6 +1666,17 @@ public class JmcRuntime {
             Generation.endDelivery();
         }
     }
+
+    private static boolean isBelowAStaticInitializer() {
+        // The frames above the call of the checker are no part of the program.
+        return StackWalker.getInstance()
+                .walk(
+                        frames ->
+                                frames.takeWhile(f -> !f.getClassName().equals(CHECKER))
+                                        .anyMatch(f -> f.getMethodName().equals("<clinit>")));
+    }
+
+    private static final String CHECKER = "org.mpi_sws.jmc.checker.JmcModelChecker";
 
     /** Called by a replacement that tells the calling task without an event that other tasks have ended. */
     public static void noteOrdered() {
