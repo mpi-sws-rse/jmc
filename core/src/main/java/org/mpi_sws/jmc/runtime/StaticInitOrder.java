@@ -226,8 +226,8 @@ public final class StaticInitOrder {
     private static final Set<Class<?>> LOST = ConcurrentHashMap.newKeySet();
 
     /**
-     * Whether a use has to be looked at: {@link #BEGUN_LATE}, {@link #WAITING}, {@link #FIRST_USES} or {@link #LOST} has
-     * an element. Written under the monitor of {@link #WAITING}.
+     * Whether a use has to be looked at: {@link #BEGUN_LATE}, {@link #WAITING}, {@link #FIRST_USES} or {@link #LOST}
+     * has an element. Written under the monitor of {@link #WAITING}.
      */
     private static volatile boolean anyWaiting;
 
@@ -554,11 +554,12 @@ public final class StaticInitOrder {
      */
     public static void firstUse(String owner, String name) {
         if (anyWaiting) {
-            // The class that declares the field is the one that the JVM initializes. The classes that wait are few.
+            // The JVM initializes the class that declares the field, after its superclasses. Few classes wait.
             for (Set<Class<?>> types : List.of(BEGUN_LATE, WAITING, LOST)) {
                 for (Class<?> type : types) {
-                    if (declaring(owner, name, type.getClassLoader()) == type) {
-                        useOf(type);
+                    Class<?> declaring = declaring(owner, name, type.getClassLoader());
+                    if (declaring != null && type.isAssignableFrom(declaring)) {
+                        useOf(declaring);
                         return;
                     }
                 }
@@ -566,7 +567,7 @@ public final class StaticInitOrder {
         }
     }
 
-    /** Runs the initializers of a class and its superclasses that wait, if the calling thread uses it in an execution. */
+    /** Runs the initializers that wait, of a class and its superclasses, if the thread uses it in an execution. */
     private static void useOf(Class<?> type) {
         Class<?> again = AGAIN.get();
         if (again == null && (Generation.beginsLate() || JmcRuntime.isOutside())) {

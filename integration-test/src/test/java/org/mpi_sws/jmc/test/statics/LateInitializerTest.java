@@ -404,7 +404,8 @@ class LateInitializerTest {
     @JmcIgnoreInstrumentation
     static final class Switch {
         static volatile boolean chain;
-        static volatile boolean fail;
+        static volatile boolean failsLater;
+        static volatile boolean failsAtItsFirstUse;
         static volatile boolean usesFailing;
     }
 
@@ -445,6 +446,35 @@ class LateInitializerTest {
         }
     }
 
+    static class Parent {
+        static Box box = make(0);
+
+        int seen() {
+            return box.value;
+        }
+    }
+
+    static class Child extends Parent {
+        static Parent one;
+
+        static {
+            one = new Parent();
+        }
+    }
+
+    /** The program names only the subclass; its field is read, and then a method that it inherits is called. */
+    @Test
+    void aUseOfASubclassIsAUse() throws Exception {
+        assumeFalse(isManaged());
+        check("random", () -> waitForEver(() -> Parent.box.value = 7));
+        for (int i = 0; i < 2; i++) {
+            assertNull(check("random", () -> {
+                expect(Child.one.seen());
+                expect(new Child().seen());
+            }).getErrorMessage());
+        }
+    }
+
     static class Third { static Box box = make(0); }
 
     static class Second { static Box box = new Box(Third.box.value); }
@@ -477,7 +507,7 @@ class LateInitializerTest {
         static Box box = make(0);
 
         static {
-            if (Switch.fail) {
+            if (Switch.failsLater) {
                 throw new IllegalStateException("later");
             }
         }
@@ -493,7 +523,7 @@ class LateInitializerTest {
         assumeFalse(isManaged());
         assertNull(check("random", () -> expect(UsesTheFailing.box.value)).getErrorMessage());
         check("random", () -> waitForEver(() -> FailsLater.box.value = 7));
-        Switch.fail = true;
+        Switch.failsLater = true;
         Switch.usesFailing = true;
         JmcCheckerException e = assertThrows(JmcCheckerException.class,
                 () -> check("random", () -> expect(FailsLater.box.value)));
@@ -504,7 +534,7 @@ class LateInitializerTest {
         static Box box = make(0);
 
         static {
-            if (Switch.fail) {
+            if (Switch.failsAtItsFirstUse) {
                 throw new IllegalStateException("at its first use");
             }
         }
@@ -514,16 +544,15 @@ class LateInitializerTest {
     void everyUseAfterAFailureFails() throws Exception {
         assumeFalse(isManaged());
         check("random", () -> waitForEver(() -> FailsAtItsFirstUse.box.value = 7));
-        Switch.fail = true;
-        JmcCheckerException e = assertThrows(JmcCheckerException.class, () -> check("random", () -> {
+        Switch.failsAtItsFirstUse = true;
+        NoClassDefFoundError e = assertThrows(NoClassDefFoundError.class, () -> check("random", () -> {
             try {
                 FailsAtItsFirstUse.box.value++;
             } catch (ExceptionInInitializerError first) {
                 FailsAtItsFirstUse.box.value++;
             }
         }));
-        assertTrue(e.toString().contains("NoClassDefFoundError") || e.getCause() instanceof NoClassDefFoundError
-                || e.getMessage().contains("Could not initialize class"), e.toString() + e.getCause());
+        assertTrue(e.getMessage().contains("FailsAtItsFirstUse"), e.getMessage());
     }
 
     static class Counter { static int n = 0; }
