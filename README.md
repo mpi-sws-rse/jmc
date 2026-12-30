@@ -391,7 +391,7 @@ public void testCounter() {
 
 ### Replay
 
-When JMC finds a bug, it saves the failing schedule in the report directory (`build/test-results/jmc-report/` by default) as `replay_trace.json`. Only `trust` replays this schedule. Under `random`, `pct`, `fair-pct` and `mp-random` a replay runs the first iteration of the configured seed, which need not be the failing one. To replay a schedule, add `@JmcReplay` to the test, keeping its configuration:
+When JMC finds a bug, it saves the failing schedule in the report directory (`build/test-results/jmc-report/` by default) as `replay_trace.json`. Only `trust` replays this schedule. Under `random`, `pct`, `fair-pct` and `mp-random` a replay runs the whole check again, so the configuration must name the seed of the failed check, which JMC logs as `Using seed`. The replay fails if any task fails. To replay a schedule, add `@JmcReplay` to the test, keeping its configuration:
 
 ```java
 @JmcCheck

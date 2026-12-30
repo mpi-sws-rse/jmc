@@ -32,4 +32,13 @@ public interface ReplayableSchedulingStrategy extends SchedulingStrategy {
      * @throws JmcCheckerException if the recorded trace cannot be loaded or replayed
      */
     void replayRecordedTrace() throws JmcCheckerException;
+
+    /**
+     * Whether the iteration after {@link #replayRecordedTrace()} follows the recorded trace.
+     *
+     * @return false if the strategy records a trace but does not read it
+     */
+    default boolean followsRecordedTrace() {
+        return true;
+    }
 }

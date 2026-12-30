@@ -7,6 +7,7 @@ import org.junit.platform.engine.support.descriptor.MethodSource;
 import org.mpi_sws.jmc.annotations.*;
 import org.mpi_sws.jmc.annotations.strategies.JmcTrustStrategy;
 import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
+import org.mpi_sws.jmc.checker.JmcModelChecker;
 import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
 import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 import org.mpi_sws.jmc.integrations.junit5.engine.JmcTestExecutor;
@@ -140,6 +141,13 @@ public class JmcMethodTestDescriptor extends AbstractTestDescriptor
                 .pctFairBound(annotation.pctFairBound());
     }
 
+    /** Whether the configuration names a seed; without one each run has another. */
+    private boolean namesSeed() {
+        JmcCheckConfiguration ofMethod = testMethod.getAnnotation(JmcCheckConfiguration.class);
+        JmcCheckConfiguration config = ofMethod != null ? ofMethod : parentConfigAnnotation;
+        return config != null && config.seed() != 0L;
+    }
+
     /**
      * The class whose strategy annotations hold if the method has none of its own.
      *
@@ -266,6 +274,11 @@ public class JmcMethodTestDescriptor extends AbstractTestDescriptor
         try {
             JmcCheckerConfiguration config = configBuilder.build();
             if (isReplayTest) {
+                if (!namesSeed() && !new JmcModelChecker(config).followsStoredSchedule()) {
+                    throw new JmcCheckerException(
+                            "@JmcReplay under this strategy runs the check again and needs its seed: set seed in"
+                                    + " @JmcCheckConfiguration to the one the failed check has logged as \"Using seed\"");
+                }
                 JmcTestExecutor.executeReplayWithInstanceSource(testMethod, instanceSource, config);
             } else {
                 JmcModelCheckerReport report =
