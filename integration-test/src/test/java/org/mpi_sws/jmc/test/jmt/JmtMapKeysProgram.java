@@ -1,9 +1,12 @@
 package org.mpi_sws.jmc.test.jmt;
 
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Supplier;
 
 /** The keys of a {@code ConcurrentHashMap} that the strategy {@code jmt} tells apart. */
 public final class JmtMapKeysProgram {
@@ -47,11 +50,6 @@ public final class JmtMapKeysProgram {
         public int hashCode() {
             return number;
         }
-    }
-
-    /** A map that no later execution makes again. */
-    private interface Kept {
-        ConcurrentHashMap<String, String> MAP = new ConcurrentHashMap<>();
     }
 
     private static void check(boolean condition, String text) {
@@ -156,9 +154,61 @@ public final class JmtMapKeysProgram {
         while (map.get(new Key(1)) == null) {}
     }
 
-    /** Uses a map that the first check of the JVM has made. */
-    public static void keptMap() {
-        Kept.MAP.put("a", "b");
+    /**
+     * Uses a map that no later execution makes again.
+     *
+     * @param kept a list outside the instrumented code; the first execution puts the map into it
+     */
+    static void keptMap(List<Map<String, String>> kept) {
+        if (kept.isEmpty()) {
+            kept.add(new ConcurrentHashMap<>());
+        }
+        ((ConcurrentHashMap<String, String>) kept.get(0)).put("a", "b");
+    }
+
+    /** The size of a new map with one entry. */
+    static int sizeOfANewMap() {
+        return new ConcurrentHashMap<>(Map.of("a", "b")).size();
+    }
+
+    private static final class Flag {
+        volatile int value;
+    }
+
+    /**
+     * A lookup races with a put, and a volatile field is accessed before the put and after the lookup.
+     *
+     * @param value makes the value that is put
+     * @param write whether the thread with the lookup writes the field, or reads it
+     * @param outcomes gets whether the lookup found the value, and the field that was read or its end
+     */
+    static void lookupAndFlag(Supplier<Object> value, boolean write, Set<String> outcomes)
+            throws InterruptedException {
+        ConcurrentHashMap<String, Object> map = new ConcurrentHashMap<>();
+        Flag flag = new Flag();
+        boolean[] found = new boolean[1];
+        int[] read = new int[1];
+        Thread a =
+                new Thread(
+                        () -> {
+                            found[0] = map.get("a") != null;
+                            if (write) {
+                                flag.value = 1;
+                            } else {
+                                read[0] = flag.value;
+                            }
+                        });
+        Thread b =
+                new Thread(
+                        () -> {
+                            flag.value = 2;
+                            map.put("a", value.get());
+                        });
+        a.start();
+        b.start();
+        a.join();
+        b.join();
+        outcomes.add(found[0] + " " + (write ? flag.value : read[0]));
     }
 
     /** Two threads put the same key. */

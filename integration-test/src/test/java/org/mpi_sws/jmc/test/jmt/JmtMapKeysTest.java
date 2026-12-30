@@ -17,7 +17,9 @@ import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.function.Supplier;
 
 /** {@link JmtMapKeysProgram} under {@code jmt}. Run with the task {@code testReadValues}. */
 @JmcIgnoreInstrumentation
@@ -86,32 +88,45 @@ public class JmtMapKeysTest {
         refused("main has not put into the map", "jmt", JmtMapKeysProgram::newKeyInAThread);
     }
 
+    /**
+     * A lookup is a volatile read, so it never waits for an object that another thread has still to
+     * write: values that are objects give the outcomes that numbers give, and no execution is missing.
+     */
+    @Test
+    public void lookupOfAnObjectThatIsPutMeanwhile() throws Exception {
+        for (Supplier<Object> value : List.<Supplier<Object>>of(() -> 1, () -> "b", Object::new)) {
+            Set<String> read = new TreeSet<>();
+            executions(() -> JmtMapKeysProgram.lookupAndFlag(value, false, read));
+            assertNull(lastReport.getIncomplete());
+            // Not "true 0": the write of the field happens before the put, and that before the lookup.
+            assertEquals(Set.of("false 0", "false 2", "true 2"), read);
+            Set<String> written = new TreeSet<>();
+            executions(() -> JmtMapKeysProgram.lookupAndFlag(value, true, written));
+            assertNull(lastReport.getIncomplete());
+            assertEquals(Set.of("false 1", "false 2", "true 1"), written);
+        }
+    }
+
     /** The map has one location for all keys, which this strategy must not use. */
     @Test
     public void mapOfAnEarlierCheck() throws Exception {
-        executions("random", JmtMapKeysProgram::keptMap);
-        refused("the current execution has not made", "jmt", JmtMapKeysProgram::keptMap);
+        List<Map<String, String>> kept = new ArrayList<>();
+        executions("random", () -> JmtMapKeysProgram.keptMap(kept));
+        refused("the current execution has not made", "jmt", () -> JmtMapKeysProgram.keptMap(kept));
     }
 
     /** The strategy has the content of such a map, and forgets it at the end of the execution. */
     @Test
     public void mapAfterTheCheckThatMadeIt() throws Exception {
-        List<ConcurrentHashMap<String, String>> kept = new ArrayList<>();
-        executions(
-                () -> {
-                    ConcurrentHashMap<String, String> map = new ConcurrentHashMap<>();
-                    map.put("a", "1");
-                    kept.add(map);
-                });
+        List<Map<String, String>> kept = new ArrayList<>();
+        assertEquals(1, executions(() -> JmtMapKeysProgram.keptMap(kept)));
         RuntimeException thrown =
-                assertThrows(RuntimeException.class, () -> kept.get(0).get("a"));
+                assertThrows(RuntimeException.class, () -> JmtMapKeysProgram.keptMap(kept));
         assertTrue(
                 String.valueOf(thrown.getMessage()).contains("a check under jmt has made"),
                 thrown.toString());
-        // A map that is made after the check is an ordinary one.
-        ConcurrentHashMap<String, String> map = new ConcurrentHashMap<>(Map.of("b", "2"));
-        assertEquals("2", map.get("b"));
-        assertEquals(1, map.size());
+        refused("a check under jmt has made", "random", () -> JmtMapKeysProgram.keptMap(kept));
+        assertEquals(1, JmtMapKeysProgram.sizeOfANewMap(), "a map made outside is an ordinary one");
     }
 
     /**
