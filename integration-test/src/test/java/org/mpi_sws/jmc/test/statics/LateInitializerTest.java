@@ -359,6 +359,32 @@ class LateInitializerTest {
         assertEquals(1 + next.getTotalIterations(), Runs.of(use), "once in every execution that uses the class");
     }
 
+    static class Plain {
+        static int value;
+    }
+
+    static class Writer {
+        static int n = 0;
+
+        static {
+            Plain.value = 7;
+        }
+    }
+
+    /** In Java the program reads 0, since nobody uses the other class; JMC cannot set the field back. */
+    @Test
+    void aFieldThatALateInitializerHasWrittenIsRefused() throws Exception {
+        assumeFalse(isManaged());
+        JmcCheckerException e = assertThrows(JmcCheckerException.class, () -> check("random", () -> {
+            if (Plain.value != 0) {
+                throw new AssertionError("found " + Plain.value);
+            }
+            waitForEver(() -> Writer.n++);
+        }));
+        assertTrue(e.getMessage().contains("not supported: the static initializer of class"), e.getMessage());
+        assertTrue(e.getMessage().contains("has written a static field of class"), e.getMessage());
+    }
+
     /** The class with the initializer that uses the other one registers after it. */
     @Test
     void anInitializerCanBeTheFirstUse() throws Exception {

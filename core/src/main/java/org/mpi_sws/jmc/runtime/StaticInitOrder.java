@@ -296,6 +296,28 @@ public final class StaticInitOrder {
                 ended = stack.pop();
                 running.decrementAndGet();
             } while (ended.type != type);
+            if (ended.late) {
+                refuseWhatItHasWritten(ended);
+            }
+        }
+    }
+
+    /**
+     * In Java the code that used this class does not run, so no execution can find what the initializer has written
+     * into another class. Nothing sets that field back.
+     */
+    private static void refuseWhatItHasWritten(Frame late) {
+        for (Class<?> other : late.written) {
+            if (other != late.type) {
+                anyFound = true;
+                markWrong(
+                        other,
+                        "the static initializer of class "
+                                + late.type.getName()
+                                + ", which only clean-up code of a stopped thread has used, has written a static field"
+                                + " of class "
+                                + other.getName());
+            }
         }
     }
 
