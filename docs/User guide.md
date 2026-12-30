@@ -495,6 +495,11 @@ Config.size = 5;            // a write of a static field
 int x = Table.first;        // the first use of Table, which has a static initialiser
 ```
 
+Such a first use can also make the check hang, without a message: `trust` can give the turn to another thread while one
+thread is inside the static initialiser of a class. If that other thread uses the same class, it waits in the JVM for
+the initialiser, where JMC does not see it, and the check never ends. With the option `jmcManagedStatics=on`, described
+below, the check ends with "not supported" instead.
+
 There are two remedies:
 
 - Have such classes initialised before the check starts, for example with `Class.forName("com.example.Table")` in a static
@@ -638,6 +643,25 @@ instrumented, or by reflection (both are seen with `jmcManagedStatics=on`, refle
 `Field.set`); every such set-up with `instrumentationLevel=sync_points_only`; what the set-up changes in a logger, such as
 its level or the messages that a logger of your own keeps; an object or a value that the initializer of one class puts
 into a static field of another; and the identity of an object that cannot change, if a program compares it or locks it.
+
+Wrong values without a message. Without `jmcManagedStatics`, three kinds of program get, from the second execution of
+a check on, values that Java never gives:
+
+- The static initialiser of an enum writes a static field of another class, as in
+  `enum Mode { A; static { Outer.x = 20; } }`. The initialiser of the enum runs once in the JVM, that of `Outer` in
+  every execution, so later executions lack the write of the enum. Under `random`, `pct` and `trust`.
+- A class that the agent leaves out has a static initialiser that sets a static field, uses an instrumented class
+  whose initialiser reads that field, and sets the field again. Only the initialiser of the instrumented class runs
+  again, and it reads the last value of the field, not the one the field had at that point. Under `random`, `pct` and
+  `trust`.
+- Two static fields refer to one object, and the initialisers of two classes change it, each through another field,
+  for example by adding to one list. When JMC runs them again the changes can come in another order. `random` and
+  `pct` then report the other order; `trust` gives no value and ends with "This is no result about the program".
+
+With `jmcManagedStatics=on` the third kind gets Java's values, and the first two end as not supported: "class ... is
+used by a static initializer that runs once, not in every execution". This refusal is raised inside an initialiser
+that the JVM runs once, so the JVM takes that enum or class as failed: a later check in the same JVM that uses it ends
+with the `NoClassDefFoundError` of the JVM, which names the refusal as its cause, and not with "not supported".
 
 ## Visualizing the execution graphs
 
