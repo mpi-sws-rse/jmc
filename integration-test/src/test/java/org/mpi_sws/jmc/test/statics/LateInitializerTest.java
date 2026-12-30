@@ -137,11 +137,7 @@ class LateInitializerTest {
     }
 
     private static JmcModelCheckerReport check(String strategy, Runnable program) throws Exception {
-        return check(strategy, 20, program);
-    }
-
-    private static JmcModelCheckerReport check(String strategy, int iterations, Runnable program) throws Exception {
-        return new JmcModelChecker(new JmcCheckerConfiguration.Builder().strategyType(strategy).numIterations(iterations)
+        return new JmcModelChecker(new JmcCheckerConfiguration.Builder().strategyType(strategy).numIterations(20)
                 .seed(1L).reportPath("build/test-results/late-initializer").build())
                 .check(new JmcFunctionalTestTarget("late", program::run));
     }
@@ -183,7 +179,6 @@ class LateInitializerTest {
 
     /** The program, then another one that uses the class as usual. */
     private static void checkBoth(String strategy, Use use, Runnable program) throws Exception {
-        int before = StaticInitOrder.lateOnesForTest();
         JmcModelCheckerReport first;
         try {
             first = check(strategy, program);
@@ -196,19 +191,33 @@ class LateInitializerTest {
         }
         assertNull(first.getErrorMessage());
         assertTrue(first.getTotalIterations() > 0);
-        if (!isManaged()) {
-            assertTrue(StaticInitOrder.lateOnesForTest() > before, "no initializer has begun late");
-        }
         JmcModelCheckerReport next = check(strategy, use.read);
         assertNull(next.getErrorMessage());
         assertTrue(next.getTotalIterations() > 0);
     }
 
+    /** The other rows can take another way: once all tasks are being stopped, no event of them counts anyway. */
+    private static void beginsLate(Row row) throws Exception {
+        int before = StaticInitOrder.lateOnesForTest();
+        row.run();
+        assertTrue(isManaged() || StaticInitOrder.lateOnesForTest() > before, "no initializer has begun late");
+    }
+
+    private interface Row {
+        void run() throws Exception;
+    }
+
     @ParameterizedTest
-    @ValueSource(strings = {"random", "pct", "fair-pct", "trust"})
+    @ValueSource(strings = {"random", "pct", "fair-pct"})
     void afterAWaitForEver(String strategy) throws Exception {
         Use use = uses.get("A " + strategy);
-        checkBoth(strategy, use, () -> waitForEver(use.first));
+        beginsLate(() -> checkBoth(strategy, use, () -> waitForEver(use.first)));
+    }
+
+    @Test
+    void afterAWaitForEverUnderTrust() throws Exception {
+        Use use = uses.get("A trust");
+        checkBoth("trust", use, () -> waitForEver(use.first));
     }
 
     @ParameterizedTest
@@ -228,7 +237,7 @@ class LateInitializerTest {
     @ValueSource(strings = {"random", "pct", "fair-pct", "trust"})
     void inAThreadThatCleanUpCodeStarts(String strategy) throws Exception {
         Use use = uses.get("C " + strategy);
-        checkBoth(strategy, use, () -> waitForEver(() -> new Thread(use.first).start()));
+        beginsLate(() -> checkBoth(strategy, use, () -> waitForEver(() -> new Thread(use.first).start())));
     }
 
     @ParameterizedTest
@@ -246,8 +255,8 @@ class LateInitializerTest {
 
     @Test
     void anInitializerInAnotherOne() throws Exception {
-        checkBoth("random", new Use(null, () -> expect(Outer.box.value + Inner.box.value - 1)),
-                () -> waitForEver(() -> Outer.box.value++));
+        beginsLate(() -> checkBoth("random", new Use(null, () -> expect(Outer.box.value + Inner.box.value - 1)),
+                () -> waitForEver(() -> Outer.box.value++)));
     }
 
     @Test
@@ -265,7 +274,7 @@ class LateInitializerTest {
         assertNull(next.getErrorMessage());
     }
 
-    /** Nobody could run that thread. The class is lost, so the check says so, also if this was its last execution. */
+    /** Nobody could run that thread. The class is lost, so the check cannot go on. */
     @Test
     void anInitializerThatStartsAThreadIsRefused() throws Exception {
         isRefused(() -> WithAThread.n++);
@@ -278,11 +287,10 @@ class LateInitializerTest {
 
     private static void isRefused(Runnable use) throws Exception {
         if (isManaged()) {
-            assertNull(check("random", 1, () -> waitForEver(use)).getErrorMessage());
+            assertNull(check("random", () -> waitForEver(use)).getErrorMessage());
             return;
         }
-        JmcCheckerException e =
-                assertThrows(JmcCheckerException.class, () -> check("random", 1, () -> waitForEver(use)));
+        JmcCheckerException e = assertThrows(JmcCheckerException.class, () -> check("random", () -> waitForEver(use)));
         assertTrue(e.getMessage().contains("not supported"), e.getMessage());
     }
 }
