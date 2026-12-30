@@ -136,14 +136,14 @@ public class FinalizerClassTest {
         }
 
         static boolean isDone() {
-            return CLOSED.get() >= 50;
+            return CLOSED.get() == 100;
         }
 
         static void closed() {
             CLOSED.incrementAndGet();
         }
 
-        /** Waits until 50 objects are closed, at most 10 seconds. */
+        /** Waits until the 100 objects are closed, at most 10 seconds. */
         static void collect() {
             for (int i = 0; !isDone() && i < 100; i++) {
                 System.gc();

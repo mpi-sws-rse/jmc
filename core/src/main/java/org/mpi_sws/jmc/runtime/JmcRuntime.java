@@ -96,7 +96,7 @@ public class JmcRuntime {
     /**
      * Notes that code of a class with a finalizer runs. The agent puts the call there, since it leaves such a
      * class as it is: an access to a field or a lock in it is no event. This is a limit of the result; a check
-     * that would otherwise claim every order of the accesses to shared memory is also incomplete.
+     * whose strategy needs the accesses to array elements, such as {@code trust}, is also incomplete.
      *
      * <p>The thread of the JVM that runs the finalizers notes nothing: it can have an object of an earlier check.
      *
@@ -112,7 +112,10 @@ public class JmcRuntime {
         String limit = "the code of the class " + type + " is not tracked, because it has a finalizer";
         CheckLimits.note(limit);
         JmcArrays.noteIfNeeded(limit);
-        WITH_FINALIZER.add(type);
+        if (CheckLimits.noted().contains(limit)) {
+            // Not if the execution of this thread has ended meanwhile: the next one has to note it.
+            WITH_FINALIZER.add(type);
+        }
     }
 
     /** The reason if main has ended the check itself. */

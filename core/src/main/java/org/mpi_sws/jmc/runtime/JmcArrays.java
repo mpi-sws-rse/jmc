@@ -61,7 +61,7 @@ public final class JmcArrays {
         needed = false;
     }
 
-    /** Notes that the check is incomplete if its strategy claims every order of the accesses to shared memory. */
+    /** Notes that the check is incomplete if its strategy needs the accesses to array elements. */
     static void noteIfNeeded(String reason) {
         if (needed) {
             JmcRuntime.noteIncomplete(reason);
