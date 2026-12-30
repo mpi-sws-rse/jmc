@@ -10,6 +10,7 @@ import org.mpi_sws.jmc.agent.AgentArgs;
 import org.mpi_sws.jmc.agent.InstrumentationLevel;
 import org.mpi_sws.jmc.agent.test.test_programs.FieldReads;
 import org.mpi_sws.jmc.agent.visitors.JmcVisitor;
+import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassVisitor;
 import org.objectweb.asm.MethodVisitor;
@@ -116,5 +117,48 @@ class ReadValuesTest {
         assertArrayEquals(
                 JmcVisitor.transform(input, InstrumentationLevel.SYNC_POINTS_ONLY, false, true),
                 JmcVisitor.transform(input, InstrumentationLevel.SYNC_POINTS_ONLY, true, true));
+    }
+
+    /** Its constructor gives the object to other code. */
+    public static class HandsOut {
+        static Object somewhere;
+
+        public HandsOut() {
+            somewhere = this;
+        }
+    }
+
+    /**
+     * Two constructors write the final field {@code a}: one after {@code super()}, where the write is an event, the
+     * other before it, as Java 25 allows and other languages do, where it is none. Only the second is told.
+     */
+    @Test
+    void aWriteBeforeSuperIsNoEvent_soTheConstructorIsTold() throws IOException {
+        String parent = HandsOut.class.getName().replace('.', '/');
+        ClassWriter writer = new ClassWriter(ClassWriter.COMPUTE_MAXS);
+        writer.visit(Opcodes.V17, Opcodes.ACC_PUBLIC, "test/TwoConstructors", null, parent, null);
+        writer.visitField(Opcodes.ACC_FINAL, "a", "I", null, null).visitEnd();
+        for (boolean before : new boolean[] {false, true}) {
+            MethodVisitor init =
+                    writer.visitMethod(Opcodes.ACC_PUBLIC, "<init>", before ? "(I)V" : "()V", null, null);
+            init.visitCode();
+            for (boolean write : new boolean[] {before, !before}) {
+                init.visitVarInsn(Opcodes.ALOAD, 0);
+                if (write) {
+                    init.visitInsn(Opcodes.ICONST_1);
+                    init.visitFieldInsn(Opcodes.PUTFIELD, "test/TwoConstructors", "a", "I");
+                } else {
+                    init.visitMethodInsn(Opcodes.INVOKESPECIAL, parent, "<init>", "()V", false);
+                }
+            }
+            init.visitInsn(Opcodes.RETURN);
+            init.visitMaxs(0, 0);
+            init.visitEnd();
+        }
+        writer.visitEnd();
+        byte[] enabled = JmcVisitor.transform(writer.toByteArray(), InstrumentationLevel.FULL, true);
+        assertEquals(1, calls(enabled, UTILS, "handsOutBeforeItsEnd").get("<init>"));
+        byte[] disabled = JmcVisitor.transform(writer.toByteArray(), InstrumentationLevel.FULL, false);
+        assertTrue(calls(disabled, UTILS, "handsOutBeforeItsEnd").isEmpty());
     }
 }
