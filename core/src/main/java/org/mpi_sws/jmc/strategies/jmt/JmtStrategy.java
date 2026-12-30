@@ -6,6 +6,7 @@ import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
 import org.mpi_sws.jmc.runtime.HaltCheckerException;
 import org.mpi_sws.jmc.runtime.HaltExecutionException;
 import org.mpi_sws.jmc.runtime.HaltTaskException;
+import org.mpi_sws.jmc.runtime.JmcRefusal;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
 import org.mpi_sws.jmc.runtime.JmcUnsupportedEventException;
@@ -111,7 +112,9 @@ import java.util.function.UnaryOperator;
  * passing and parking among them, and also the join of a thread that is not started. The
  * check then ends with an error, in whichever thread the event occurred. Where the strategy
  * makes the report, the error names the event, unless an earlier run has shown a failure of
- * the program, which is reported instead. The checker makes the report itself, with the
+ * the program, which is reported instead. A symbolic condition of message passing ({@code
+ * MP_CONSTRAINT_EVENT}) is an exception: its refusal is also in the checker's own record, which
+ * comes first, so it is reported in place of such a failure. The checker makes the report itself, with the
  * exception it sees, if the exception of the refusal leaves the main thread, and at the end
  * of the iteration if the exception leaves another thread or the program catches it: an
  * earlier failure of the program that the strategy holds is then not the one reported.
@@ -1204,6 +1207,10 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
                 // refused: the task goes on to its end, and what the error means is not
                 // decided here.
                 break;
+            case MP_CONSTRAINT_EVENT:
+                // Also recorded for the check, which then ends after this iteration: the error of the strategy alone
+                // is reported at the start of the next one, and not at all in a replay.
+                throw JmcRefusal.recorded(refusal(event.getType(), "the strategy jmt"));
             default:
                 throw refusal(event.getType(), "the strategy jmt");
         }

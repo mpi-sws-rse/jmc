@@ -1052,6 +1052,7 @@ public class JmcRuntime {
      */
     public static JmcUnsupportedEventException unanswered(JmcRuntimeEvent.Type type, String by) {
         JmcUnsupportedEventException e = new JmcUnsupportedEventException(type, by);
+        JmcRefusal.tellTheRun(e.getMessage());
         taskFailed(currentTask(), e);
         return e;
     }
@@ -1429,6 +1430,7 @@ public class JmcRuntime {
         }
         Long currentTask = IN_GUARD.get() == null ? scheduler.currentTask() : null;
         if (currentTask == null) {
+            org.mpi_sws.jmc.strategies.mp.ApiCallers.noteEvaluation();
             String text = IN_GUARD.get() == null ? "No current task." : CALL_IN_GUARD;
             LOGGER.error(text);
             HaltExecutionException e = HaltExecutionException.error(text);
@@ -1459,6 +1461,10 @@ public class JmcRuntime {
      */
     public static void updateEvent(JmcRuntimeEvent event) throws HaltTaskException {
         if (isOutside()) {
+            // The strategy does not get the event, so a cutoff run is told here. It knows already of a thread that
+            // isOutside() has refused; this is for the time after the check, and for an evaluation at a reset.
+            org.mpi_sws.jmc.strategies.mp.ApiCallers.noteEvaluation();
+            org.mpi_sws.jmc.strategies.mp.ApiCallers.note();
             if (!PLAIN_OUTSIDE.contains(event.getType())) {
                 refuseOutside("the operation of a " + event.getType());
             }

@@ -8,6 +8,7 @@ import org.mpi_sws.jmc.api.util.concurrent.JmcThread;
 import org.mpi_sws.jmc.runtime.scheduling.PrimitiveValue;
 import org.mpi_sws.jmc.runtime.scheduling.ReadValue;
 import org.mpi_sws.jmc.strategies.mp.MpAwareStrategy;
+import org.mpi_sws.jmc.strategies.mp.TrustedFailures;
 import org.mpi_sws.jmc.strategies.must.MustStrategy;
 import org.mpi_sws.jmc.strategies.trust.MeasureGraphCoverageStrategy;
 
@@ -625,6 +626,10 @@ public class JmcRuntimeUtils {
         SchedulingStrategy strategy = JmcRuntime.strategy();
         if (strategy instanceof MeasureGraphCoverageStrategy coverage) {
             strategy = coverage.measured();
+        }
+        if (strategy instanceof TrustedFailures) {
+            // It judges the failures of processes that share no memory.
+            return false;
         }
         if (strategy instanceof MustStrategy must) {
             return must.exploresFields();

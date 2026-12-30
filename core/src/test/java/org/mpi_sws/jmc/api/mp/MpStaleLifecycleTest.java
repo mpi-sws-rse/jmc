@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
 import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
 import org.mpi_sws.jmc.checker.JmcModelChecker;
@@ -23,7 +24,6 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -45,6 +45,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * every such call must end the thread (with {@link MpThread.Stale}) before touching the runtime or
  * the package's shared state. Every wait is bounded, so a hang fails the test.
  */
+@Timeout(value = 300, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
 class MpStaleLifecycleTest {
 
     private static final String REPORT_PATH = "build/test-results/ci1-r3";
@@ -88,11 +89,13 @@ class MpStaleLifecycleTest {
                 .check(new JmcFunctionalTestTarget(name, body::run)));
     }
 
-    static Outcome await(Future<JmcModelCheckerReport> f, long seconds) {
+    /**
+     * Waits without a limit, which is that of the class: a thread that waits for a check with a limit goes on, and the
+     * check refuses because of it.
+     */
+    static Outcome await(Future<JmcModelCheckerReport> f) {
         try {
-            return new Outcome(f.get(seconds, TimeUnit.SECONDS), null);
-        } catch (TimeoutException e) {
-            return new Outcome(null, "TIMEOUT after " + seconds + " s (hang)");
+            return new Outcome(f.get(), null);
         } catch (ExecutionException e) {
             return new Outcome(null, chain(e.getCause()));
         } catch (InterruptedException e) {
@@ -193,7 +196,7 @@ class MpStaleLifecycleTest {
     }
 
     static void holdingRunFails(Hold h, boolean hold) {
-        Outcome o = await(start("ci1-r3-holding", 1, 7L, holding(h, hold)), 60);
+        Outcome o = await(start("ci1-r3-holding", 1, 7L, holding(h, hold)));
         assertTrue(o.failure() != null && o.failure().contains(FAILURE),
                 "the holding run must fail with the deliberate failure: " + o);
     }
@@ -231,6 +234,28 @@ class MpStaleLifecycleTest {
         }
     }
 
+    /**
+     * Waits until a check is in the wait for threads of earlier runs: that of a creation, or that of the start of an
+     * execution. Says whether it is still there 500 ms later: neither returns or gives up before 30 s.
+     */
+    private static boolean nextRunWaits(boolean creation) throws InterruptedException {
+        String method = creation ? "awaitOlderThreads" : "awaitEndBeforeNext";
+        long begin = System.nanoTime();
+        while (!checkIsIn(method)) {
+            if (System.nanoTime() - begin > TimeUnit.SECONDS.toNanos(20)) {
+                return false;
+            }
+            Thread.sleep(5);
+        }
+        Thread.sleep(500);
+        return checkIsIn(method);
+    }
+
+    private static boolean checkIsIn(String method) {
+        return Thread.getAllStackTraces().entrySet().stream().anyMatch(e -> e.getKey().getName().equals("ci1-r3-check")
+                && java.util.Arrays.stream(e.getValue()).anyMatch(f -> f.getMethodName().equals(method)));
+    }
+
     private static void m1a(Hold h) throws Exception {
         holdingRunFails(h, true);
         assertTrue(h.thread.isAlive(), "the held holder is alive");
@@ -251,19 +276,20 @@ class MpStaleLifecycleTest {
             responder.await();
         });
         List<String> seen = new ArrayList<>();
-        boolean earlyPoint = point.await(3, TimeUnit.SECONDS);
-        seen.add("point reached while the holder was held: " + earlyPoint);
+        // Not after a fixed time: a run that is slow to begin has not reached the point either.
+        seen.add("the next run waits: " + nextRunWaits(h.unknownToTheNextRun));
+        seen.add("point reached while the holder was held: " + (point.getCount() == 0));
         seen.add("main began while the holder was held: " + (began.getCount() == 0));
         h.letGo.countDown();
         h.thread.join(10_000L);
         seen.add("holder alive after it was let go: " + h.thread.isAlive());
         seen.add("point reached after it was let go: " + point.await(10, TimeUnit.SECONDS));
         go.countDown();
-        Outcome o = await(run2, 30);
+        Outcome o = await(run2);
         seen.add("next run: " + (o.failure() != null ? o.failure()
                 : "total " + o.report().getTotalIterations() + " blocked " + o.report().getBlockedIterations()));
         System.out.println("CI1-R3 m1a " + seen);
-        assertEquals(List.of("point reached while the holder was held: false",
+        assertEquals(List.of("the next run waits: true", "point reached while the holder was held: false",
                 "main began while the holder was held: " + h.unknownToTheNextRun,
                 "holder alive after it was let go: false", "point reached after it was let go: true",
                 "next run: total 1 blocked 0"), seen);
@@ -282,7 +308,7 @@ class MpStaleLifecycleTest {
             h.unknownToTheNextRun = true;
             holdingRunFails(h, false);
             assertTrue(h.inFinally.await(10, TimeUnit.SECONDS), "the stale holder is in its finally");
-            Outcome o = await(start("ci1-r3-next", 1, 11L, MpStaleLifecycleTest::pingPong), 60);
+            Outcome o = await(start("ci1-r3-next", 1, 11L, MpStaleLifecycleTest::pingPong));
             System.out.println("CI1-R3 m1b " + o);
             assertTrue(o.failure() != null && o.failure().contains("process thread(s) [2] of an earlier iteration"),
                     "the next run must fail naming the stale thread: " + o);
@@ -299,7 +325,7 @@ class MpStaleLifecycleTest {
         try {
             holdingRunFails(h, false);
             assertTrue(h.inFinally.await(10, TimeUnit.SECONDS), "the stale holder is in its finally");
-            Outcome o = await(start("ci1-r3-next", 1, 11L, () -> ran.set(true)), 60);
+            Outcome o = await(start("ci1-r3-next", 1, 11L, () -> ran.set(true)));
             assertTrue(
                     o.failure() != null
                             && o.failure().contains(", of an earlier check in this JVM, still runs after the time limit"),
@@ -336,7 +362,7 @@ class MpStaleLifecycleTest {
         seen.add("action returned: " + h.actionReturned);
         seen.add("action threw: " + (h.actionThrew == null ? null : h.actionThrew.getClass().getSimpleName()));
         go.countDown();
-        Outcome o = await(run2, 30);
+        Outcome o = await(run2);
         seen.add("next run: " + (o.failure() != null ? o.failure()
                 : "total " + o.report().getTotalIterations() + " blocked " + o.report().getBlockedIterations()));
         System.out.println("CI1-R3 m2 " + seen);
@@ -402,7 +428,7 @@ class MpStaleLifecycleTest {
         Outcome o = await(start("ci1-r3-runmain", 1, 7L, () -> {
             MpProcess.Handle p = MpProcess.spawn("p", () -> MpProcess.runMain(() -> {}));
             p.await();
-        }), 60);
+        }));
         System.out.println("CI1-R3 runMain " + o);
         assertTrue(o.failure() != null && o.failure().contains("MpProcess.runMain is for the program's main task"),
                 "a process calling runMain must fail the run: " + o);
@@ -432,7 +458,7 @@ class MpStaleLifecycleTest {
             seen.add("main-spawned " + (MpThread.current() == null));
             p.await();
             seen.add("main-after " + (MpThread.current() == null));
-        }), 60);
+        }));
         System.out.println("mapping: current " + o + " " + seen);
         assertTrue(o.failure() == null, "the run must pass: " + o);
         // the body's entry and main's second one may come in either order
@@ -470,7 +496,7 @@ class MpStaleLifecycleTest {
                     seen.add("p" + i + " running " + running + " " + running.getState());
                 }
             }
-        }), 120);
+        }));
         System.out.println("mapping: await-ended " + o + " " + seen);
         assertTrue(o.failure() == null, "the run must pass: " + o);
         assertEquals(List.of(), seen);
@@ -554,7 +580,7 @@ class MpStaleLifecycleTest {
                 t.start();
                 j.await();
                 returned.set(null);
-            }), 300);
+            }));
             System.out.println("mapping: shared-join " + o + " virtual " + MpThread.virtualThreads() + " exposed "
                     + exposed.get() + " bad " + bad.size() + " " + bad.stream().limit(3).toList());
             assertTrue(o.failure() == null, "the run must pass: " + o);
@@ -587,7 +613,7 @@ class MpStaleLifecycleTest {
             });
             p.await();
             seen.add("main end " + (MpThread.current() == null));
-        }), 180);
+        }));
         System.out.println("mapping: nested-spawn " + o + " virtual " + MpThread.virtualThreads() + " " + seen.size());
         assertTrue(o.failure() == null, "the run must pass: " + o);
         List<String> one = List.of("main true", "p start true", "c body true", "p after await true", "main end true");
@@ -662,7 +688,7 @@ class MpStaleLifecycleTest {
         Outcome first = await(start("mapping-nested-1", 1, 7L, () -> {
             MpProcess.Handle p = MpProcess.spawn("p", () -> older.set(MpThread.current()));
             p.await();
-        }), 60);
+        }));
         assertTrue(first.failure() == null && older.get() != null, "the first run must pass and record p: " + first);
         List<String> seen = java.util.Collections.synchronizedList(new ArrayList<>());
         Outcome o = await(start("mapping-nested-2", 1, 7L, () -> {
@@ -678,7 +704,7 @@ class MpStaleLifecycleTest {
                 }
             });
             q.await();
-        }), 60);
+        }));
         System.out.println("mapping: nested " + o + " " + seen);
         assertTrue(o.failure() == null, "the run must pass: " + o);
         assertEquals(List.of("current true", "runMain refused true"), seen);
@@ -690,8 +716,8 @@ class MpStaleLifecycleTest {
      * Codex round-02 M1: a failed {@code start()} (a finished process started again) must not leave an
      * {@code ALIVE} entry. The first run's main starts {@code p}, awaits it, then starts it again: the
      * JVM refuses ({@code IllegalThreadStateException}) and the run fails with it. Derived: the next
-     * run's process creation neither waits nor fails, so a ping-pong completes (1 iteration, 0 blocked)
-     * well inside 15 s; with the leak it would wait 30 s and fail naming the process.
+     * run's process creation does not fail, so a ping-pong completes (1 iteration, 0 blocked); with the
+     * leak it would wait 30 s and fail naming the process.
      */
     @Test
     void r4_failedStart_leavesNoAliveEntry() {
@@ -704,12 +730,12 @@ class MpStaleLifecycleTest {
                 throw new IllegalStateException(e);
             }
             p.start();
-        }), 60);
+        }));
         System.out.println("CI1-R4 restart " + first);
         assertTrue(first.failure() != null && first.failure().contains("IllegalThreadStateException"),
                 "starting a finished process again must fail the run: " + first);
         long t0 = System.currentTimeMillis();
-        Outcome next = await(start("ci1-r4-next", 1, 11L, MpStaleLifecycleTest::pingPong), 15);
+        Outcome next = await(start("ci1-r4-next", 1, 11L, MpStaleLifecycleTest::pingPong));
         long ms = System.currentTimeMillis() - t0;
         System.out.println("CI1-R4 next after restart " + next + " in " + ms + " ms");
         assertTrue(next.failure() == null && next.report().getTotalIterations() == 1
