@@ -146,6 +146,15 @@ public final class JmcRefusal {
     }
 
     /**
+     * The one place where a refusal enters the record of a check. The first one stays.
+     *
+     * @return whether it is the first
+     */
+    private static boolean enter(Run check, Refusal refusal) {
+        return check.refused.compareAndSet(null, refusal);
+    }
+
+    /**
      * Records that a class is loaded without instrumentation. Called by the agent, on any thread,
      * inside or outside a check; nothing is thrown, because the JVM ignores what a class
      * transformer throws.
@@ -304,7 +313,7 @@ public final class JmcRefusal {
             // and the check would report it.
             JmcRuntime.rethrowIfCutShort();
         } else {
-            current.refused.compareAndSet(null, new Refusal(message, null, null));
+            enter(current, new Refusal(message, null, null));
         }
         throw new JmcUnsupportedFeatureException(message);
     }
@@ -400,7 +409,7 @@ public final class JmcRefusal {
                         + " \""
                         + caller.getName()
                         + "\")";
-        if (current.refused.compareAndSet(null, new Refusal(message, null, null))) {
+        if (enter(current, new Refusal(message, null, null))) {
             sayNow(message);
         }
         goOnPlainly(current, message);
@@ -526,7 +535,7 @@ public final class JmcRefusal {
         Generation.exitIfLeftover();
         current.leavesWork = true;
         if (!JmcRuntime.isPastItsEnd()
-                && current.refused.compareAndSet(null, new Refusal(DIVIDED, null, null))) {
+                && enter(current, new Refusal(DIVIDED, null, null))) {
             sayNow(DIVIDED);
         }
         if (part == Part.HELPS && plain) {
@@ -603,7 +612,7 @@ public final class JmcRefusal {
         Run current = run;
         if (current != null && !JmcRuntime.isPastItsEnd()) {
             Generation.exitIfLeftover();
-            current.refused.compareAndSet(null, new Refusal(refusal.getMessage(), refusal.type(), refusal.by()));
+            enter(current, new Refusal(refusal.getMessage(), refusal.type(), refusal.by()));
         }
         return refusal;
     }
@@ -630,7 +639,7 @@ public final class JmcRefusal {
         Run current = run;
         if (current != null) {
             Generation.exitIfLeftover();
-            current.refused.compareAndSet(null, new Refusal(message, null, null));
+            enter(current, new Refusal(message, null, null));
         }
     }
 
