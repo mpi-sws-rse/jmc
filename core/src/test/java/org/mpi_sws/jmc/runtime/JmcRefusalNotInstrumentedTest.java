@@ -4,13 +4,15 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import java.util.concurrent.atomic.AtomicReference;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException;
 
 /**
  * The record of a class that could not be instrumented, and what it makes of the refusal of a
- * running check. The record belongs to the JVM and is never cleared, so one method makes all the
- * steps in order.
+ * running check. JMC never clears the record, so one method makes all the steps in order, and the
+ * test clears it at the end: every later check in this JVM would be refused.
  */
 class JmcRefusalNotInstrumentedTest {
 
@@ -37,6 +39,15 @@ class JmcRefusalNotInstrumentedTest {
     private static void notRefused() {
         assertNull(JmcRefusal.refused());
         JmcRefusal.throwIfRefused();
+    }
+
+    /** Later tests in this JVM run checks of their own. */
+    @AfterEach
+    void clearTheRecord() throws ReflectiveOperationException {
+        var record = JmcRefusal.class.getDeclaredField("NOT_INSTRUMENTED");
+        record.setAccessible(true);
+        ((AtomicReference<?>) record.get(null)).set(null);
+        assertNull(JmcRefusal.notInstrumented());
     }
 
     /** Before the first record, during a check, between two checks and in the second one. */
