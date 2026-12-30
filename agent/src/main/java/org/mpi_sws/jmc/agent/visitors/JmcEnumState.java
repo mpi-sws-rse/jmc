@@ -46,6 +46,9 @@ import java.util.function.Predicate;
  * between by the same thread. The calls change neither the operand stack nor the local
  * variables of the code around them, so the stack map frames of the class stay valid.
  *
+ * <p>The methods of an enum also tell the runtime when they use a field of another class inside the instrumented
+ * packages that is not final: other threads can use it too, and such an access is no event.
+ *
  * <p>An access by {@code java.lang.reflect.Field} in transformed code is seen by the calls
  * that the agent puts around it, see {@link JmcRefusal#enumFieldRead}.
  *
@@ -216,6 +219,15 @@ final class JmcEnumState {
                                         ofClass ? "enumStaticUsed" : "enumStateUsed",
                                         "(Ljava/lang/String;Ljava/lang/String;)V",
                                         false);
+                            } else if (inEnum && isVariableOfAnotherClass(owner, field, ofClass)) {
+                                added = true;
+                                super.visitLdcInsn(className.replace('/', '.'));
+                                super.visitMethodInsn(
+                                        Opcodes.INVOKESTATIC,
+                                        "org/mpi_sws/jmc/runtime/JmcRuntime",
+                                        "noteEnumUsesFields",
+                                        "(Ljava/lang/String;)V",
+                                        false);
                             }
                         }
                         super.visitFieldInsn(opcode, owner, field, fieldDescriptor);
@@ -304,6 +316,22 @@ final class JmcEnumState {
             type = info.superName;
         }
         return null;
+    }
+
+    /** Whether a class inside the instrumented packages that is no enum declares the field, and it is not final. */
+    private boolean isVariableOfAnotherClass(String owner, String field, boolean ofClass) {
+        String type = owner;
+        for (int depth = 0;
+                type != null && depth < 64 && !type.startsWith("[") && inScope.test(type.replace('/', '.'));
+                depth++) {
+            Info info = info(type);
+            String kept = (ofClass ? info.statics : info.fields).get(field);
+            if (kept != null) {
+                return kept.isEmpty() && !isEnum(type);
+            }
+            type = info.superName;
+        }
+        return false;
     }
 
     private boolean isValue(String descriptor) {

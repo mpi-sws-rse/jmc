@@ -218,6 +218,10 @@ If a method of a class with a finalizer (`protected void finalize()`) runs in a 
 the class ... is not tracked, because it has a finalizer". A race or a lock in such a class is not seen. It is a limit under
 every strategy, and under `trust` the result is also "incomplete". Remove the finalizer for the test.
 
+The same holds for an enum with a method that reads or writes a field of another class directly, as in
+`INC { void apply(Cell c) { c.x++; } }`: "the code of the enum ... reads or writes fields of other classes, which JMC does
+not see". Let the enum call a method of the class instead, such as `c.increment()`; its accesses are seen.
+
 What a library does with threads of its own is described under "Threads that JMC does not control".
 
 ## What a result assumes

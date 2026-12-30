@@ -93,8 +93,8 @@ public class JmcRuntime {
         INCOMPLETE.add(reason);
     }
 
-    /** The classes with a finalizer that the running check, or the last one, has used. */
-    private static final Set<String> WITH_FINALIZER = new ConcurrentSkipListSet<>();
+    /** The classes that the running check, or the last one, has named as not tracked. */
+    private static final Set<String> NOT_TRACKED = new ConcurrentSkipListSet<>();
 
     /**
      * Notes that code of a class with a finalizer runs. The agent puts the call there, since it leaves such a
@@ -106,18 +106,34 @@ public class JmcRuntime {
      * @param type the name of the class
      */
     public static void noteClassWithFinalizer(String type) {
-        if (WITH_FINALIZER.contains(type)
+        noteNotTracked(type, "the code of the class " + type + " is not tracked, because it has a finalizer");
+    }
+
+    /**
+     * Notes that the code of an enum uses a field of an object that is no constant of an enum. The agent puts the call
+     * there, since it leaves an enum as it is: the access is no event. The consequences are those of {@link
+     * #noteClassWithFinalizer}.
+     *
+     * @param type the name of the enum
+     */
+    public static void noteEnumUsesFields(String type) {
+        noteNotTracked(
+                type,
+                "the code of the enum " + type + " reads or writes fields of other classes, which JMC does not see");
+    }
+
+    private static void noteNotTracked(String type, String limit) {
+        if (NOT_TRACKED.contains(type)
                 || !JmcRefusal.inACheck()
                 || Generation.isLeftover()
                 || Thread.currentThread().getClass().getName().equals("java.lang.ref.Finalizer$FinalizerThread")) {
             return;
         }
-        String limit = "the code of the class " + type + " is not tracked, because it has a finalizer";
         CheckLimits.note(limit);
         JmcArrays.noteIfNeeded(limit);
         if (CheckLimits.noted().contains(limit)) {
             // Not if the execution of this thread has ended meanwhile: the next one has to note it.
-            WITH_FINALIZER.add(type);
+            NOT_TRACKED.add(type);
         }
     }
 
@@ -274,7 +290,7 @@ public class JmcRuntime {
         forgetTaskFailures();
         JmcRuntime.config = config;
         INCOMPLETE.clear();
-        WITH_FINALIZER.clear();
+        NOT_TRACKED.clear();
         JmcArrays.begin(config.getStrategy());
         scheduler =
                 new Scheduler(
@@ -304,7 +320,7 @@ public class JmcRuntime {
         forgetTaskFailures();
         JmcRuntime.config = config;
         INCOMPLETE.clear();
-        WITH_FINALIZER.clear();
+        NOT_TRACKED.clear();
         JmcArrays.begin(config.getStrategy());
         SchedulingStrategy strategy = config.getStrategy();
         if (!(strategy instanceof ReplayableSchedulingStrategy)) {
