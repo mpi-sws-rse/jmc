@@ -289,7 +289,9 @@ final class Exploration implements IterationListener {
         return refusal != null && notInstrumented != null ? "the agent could not instrument the class "
                         + notInstrumented + ". From then on JMC refuses every check in this JVM, whatever the program;"
                         + " the class need not have to do with the code of a process"
-                : refusal != null ? "JMC refused a call of the program: " + refusal
+                // Without a census main has not begun, and the check itself can be what was refused.
+                : refusal != null ? (census == null ? "JMC refused the check before the program began: "
+                        : "JMC refused a call of the program: ") + refusal
                 : foreignEvent.get() != null ? foreignEvent.get()
                 : notExamined.get() != 0 ? "an event was raised that could not be examined; the code of a process may"
                         + " raise only those of its operations and conditions"
@@ -514,6 +516,10 @@ final class Exploration implements IterationListener {
             // For example a thread that the user vouches for and that can still run at the end.
             return new Stopped(Answer.UNSUPPORTED, "a proof would hold only under a limit: "
                     + report.getLimits().get(0));
+        }
+        if (report.getIncomplete() != null) {
+            return new Stopped(Answer.UNSUPPORTED, "a proof would hold only for an incomplete check: "
+                    + report.getIncomplete());
         }
         return null;
     }

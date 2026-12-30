@@ -9,8 +9,14 @@ import org.junit.platform.launcher.core.LauncherDiscoveryRequestBuilder;
 import org.junit.platform.launcher.core.LauncherFactory;
 import org.mpi_sws.jmc.api.mp.MpProcess;
 import org.mpi_sws.jmc.api.mp.Nondet;
+import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
+import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
+import org.mpi_sws.jmc.checker.JmcModelChecker;
 import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
+import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
+import org.mpi_sws.jmc.runtime.CheckLimits;
 import org.mpi_sws.jmc.runtime.JmcRefusal;
+import org.mpi_sws.jmc.runtime.JmcRuntime;
 
 import java.util.Timer;
 import java.util.TimerTask;
@@ -138,6 +144,69 @@ class LastLookTest {
         assertEquals("UNSAFE", run("failsWithVouched"));
     }
 
+    /** The look itself notes the limit, for a thread that begins after the check: the report cannot have it. */
+    @Test
+    void limitThatTheLookNotes_isNeverSafe() throws Exception {
+        String line = run("laterVouched");
+        assertTrue(line.startsWith("UNKNOWN REFUSED SAFE would hold only under a limit: a thread that JMC does not"
+                + " control could still run at the end of the check (java.util.TimerThread \"left timer\""), line);
+    }
+
+    private static final String INCOMPLETE = "REFUSED SAFE would hold only for an incomplete check: something not seen";
+    private static final String LIMIT = "REFUSED SAFE would hold only under a limit: something not covered";
+
+    /** A check that JMC notes as incomplete, without a limit: the run is not SAFE. A failure stays one. */
+    @Test
+    void incompleteThatIsNoted_isNeverSafe() throws Exception {
+        assertEquals("UNKNOWN " + INCOMPLETE, run("notes/incomplete"));
+        assertEquals("UNSAFE", run("failsWithNotes/incomplete"));
+    }
+
+    /** The check of the declarations: with a note the outcome is not NONE_FOUND. An inconsistency stays one. */
+    @Test
+    void noteInADeclarationCheck_isNeverNoneFound() throws Exception {
+        assertEquals("NONE_FOUND", run("declares/none/same"));
+        assertEquals("INCOMPLETE " + LIMIT, run("declares/limit/same"));
+        assertEquals("INCOMPLETE " + INCOMPLETE, run("declares/incomplete/same"));
+        assertEquals("INCONSISTENT", run("declares/limit/differs"));
+        assertEquals("INCONSISTENT", run("declares/incomplete/differs"));
+    }
+
+    @Test
+    void limit_isNamedFirst() throws Exception {
+        assertEquals("UNKNOWN " + LIMIT, run("notes/incomplete+limit"));
+    }
+
+    /**
+     * Another check runs between the end of the run's check and the look for plain threads. When it begins, JMC forgets
+     * the notes of the run's check; its report still has them.
+     */
+    @Test
+    void noteThatAnotherCheckDeletes_isNeverSafe() throws Exception {
+        assertEquals("SAFE, notes after the other check: [] null", run("otherCheck,notes/none"));
+        assertEquals("UNKNOWN " + LIMIT + ", notes after the other check: [] null", run("otherCheck,notes/limit"));
+        assertEquals("UNKNOWN " + INCOMPLETE + ", notes after the other check: [] null",
+                run("otherCheck,notes/incomplete"));
+    }
+
+    /** Another check reaches the set-up after the run has asked for one, and before the set-up of the run. */
+    @Test
+    void checkWhileTheRunBegins_isRefused() throws Exception {
+        assertEquals("UNKNOWN REFUSED not supported: a cutoff run after another JMC check in this JVM",
+                run("checkBefore"));
+    }
+
+    /**
+     * The engine of {@code must} does not ask for the accesses to array elements. The checker asks the {@link
+     * RunControl} around it, which does not pass the question on. On the day that this is true for the engine, {@code
+     * RunControl} must pass it on: else JMC makes no note of accesses that it has not seen, and a cutoff run could be
+     * SAFE.
+     */
+    @Test
+    void engine_needsNoArrayElements() throws Exception {
+        assertEquals("SAFE, array elements needed: false", run("arrays"));
+    }
+
     /** A verdict that was latched before stays. */
     @Test
     void failureBefore_staysUnsafe() throws Exception {
@@ -195,13 +264,8 @@ class LastLookTest {
                 System.setProperty("jmc.threads.vouched", "left timer");
             }
             switch (c[0]) {
-                case "timer", "failsWithTimer", "vouched", "failsWithVouched" -> {
-                    TimerTask nothing = new TimerTask() {
-                        @Override
-                        public void run() { }
-                    };
-                    new Timer("left timer", true).schedule(nothing, TimeUnit.HOURS.toMillis(1));
-                }
+                case "timer", "failsWithTimer", "vouched", "failsWithVouched" -> leaveATimer();
+                case "laterVouched" -> CutoffRun.beforeTheLook = Child::leaveATimer;
                 case "sleeps" -> plain("sleeps", () -> {
                     over.await();
                     return null;
@@ -215,8 +279,26 @@ class LastLookTest {
                 }, Long.parseLong(c[1]));
                 default -> { }
             }
+            if (c[0].equals("declares")) {
+                DeclarationCheck d = CutoffRun.checkDeclarations(() -> {
+                    note(c[1]);
+                    MpProcess.create("p").start(() -> {
+                        int answer = Nondet.chooseIndex(2);
+                        MpProcess.checkpoint("the same state");
+                        Nondet.chooseIndex(c[2].equals("same") ? 2 : 2 + answer);
+                    });
+                }, options, 4);
+                return d.outcome() + (d.stop() == null ? "" : " " + d.stop().reason() + " " + d.stop().detail());
+            }
+            if (c[0].startsWith("otherCheck")) {
+                CutoffRun.beforeTheLook = Child::anotherCheck;
+            }
+            MustStrategy[] engine = new MustStrategy[1];
             Verdict v = CutoffRun.run(() -> {
                 checkThread = Thread.currentThread();
+                if (c[0].endsWith("otes")) {
+                    note(c[1]);
+                }
                 MpProcess.create("p").start(() -> {
                     Nondet.chooseIndex(2);
                     if (!c[0].equals("short")) {
@@ -226,15 +308,78 @@ class LastLookTest {
                         throw new AssertionError();
                     }
                 });
-            }, options, control -> new MustStrategy(control) {
-                @Override
-                public void teardown(JmcModelCheckerReport report) {
-                    over.countDown();
-                    super.teardown(report);
+            }, options, control -> {
+                if (c[0].equals("checkBefore")) {
+                    setUpAnotherCheck();
                 }
+                MustStrategy must = new MustStrategy(control) {
+                    @Override
+                    public void teardown(JmcModelCheckerReport report) {
+                        over.countDown();
+                        super.teardown(report);
+                    }
+                };
+                engine[0] = must;
+                return must;
             }).verdict();
             return v.kind() + (v.reason() == null ? "" : " " + v.reason() + " " + v.detail())
-                    + (c[0].equals("afterTheRun") ? ", then " + lookFromAnotherThread() : "");
+                    + (c[0].equals("afterTheRun") ? ", then " + lookFromAnotherThread() : "")
+                    + (c[0].startsWith("otherCheck") ? ", notes after the other check: " + notes : "")
+                    + (c[0].equals("arrays") ? ", array elements needed: " + engine[0].needsArrayElements() : "");
+        }
+
+        private static void leaveATimer() {
+            TimerTask nothing = new TimerTask() {
+                @Override
+                public void run() { }
+            };
+            new Timer("left timer", true).schedule(nothing, TimeUnit.HOURS.toMillis(1));
+        }
+
+        private static volatile String notes;
+
+        /** A whole check that uses nothing of {@code api.mp}, on a thread that ends before the look. */
+        private static void anotherCheck() {
+            FutureTask<Integer> check = new FutureTask<>(() -> new JmcModelChecker(other())
+                    .check(new JmcFunctionalTestTarget("other", () -> { })).getTotalIterations());
+            Thread t = new Thread(check, "other-check");
+            t.start();
+            try {
+                t.join();
+                assertEquals(1, check.get());
+            } catch (InterruptedException | ExecutionException e) {
+                throw new IllegalStateException(e);
+            }
+            notes = CheckLimits.noted() + " " + JmcRuntime.incomplete();
+        }
+
+        /** The begin and the end of a check without an execution; not by the checker, which this thread is in. */
+        private static void setUpAnotherCheck() {
+            try {
+                JmcRuntime.setup(other().toRuntimeConfiguration());
+                JmcRuntime.tearDown(new JmcModelCheckerReport(OTHER));
+            } catch (JmcCheckerException e) {
+                throw new IllegalStateException(e);
+            }
+        }
+
+        private static final String OTHER = "build/test-results/cutoff-last-look-other";
+
+        private static JmcCheckerConfiguration other() throws JmcCheckerException {
+            return new JmcCheckerConfiguration.Builder().strategyType("random").numIterations(1).seed(1L)
+                    .reportPath(OTHER).build();
+        }
+
+        /** Makes the notes that {@code names} lists, as JMC makes them while the check runs. */
+        private static void note(String names) {
+            for (String name : names.split("\\+")) {
+                switch (name) {
+                    case "limit" -> CheckLimits.note("something not covered");
+                    case "incomplete" -> JmcRuntime.noteEndedByALimit("something not seen");
+                    case "none" -> { }
+                    default -> throw new IllegalArgumentException(name);
+                }
+            }
         }
 
         /** What JMC says while this thread waits with a time limit. */
