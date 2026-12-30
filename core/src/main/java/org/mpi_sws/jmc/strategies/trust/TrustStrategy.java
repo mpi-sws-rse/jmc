@@ -961,8 +961,10 @@ public class TrustStrategy extends TrackActiveTasksStrategy
         }
         if (debug) {
             algoInstance.logStackState();
-            // A task that waits for a lock or a notification at the end has no last event.
+            // A task that waits for a lock or a notification at the end, or has stopped at an assumption, has no
+            // last event.
             if (checkConsistency
+                    && !assumptionFailed
                     && algoInstance.getLockWaiters().isEmpty()
                     && algoInstance.getWaitingTasks().isEmpty()
                     && !algoInstance.getExecutionGraph().checkExtensiveConsistency()) {
