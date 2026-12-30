@@ -40,7 +40,9 @@ public class LibraryPoolTest {
         static final ScheduledThreadPoolExecutor scheduled = new ScheduledThreadPoolExecutor(1);
     }
 
-    /** The same pool in a field of the constant, which every execution would find as it was left. */
+    /**
+     * The same pool in a field of the constant, which every execution would find as it was left.
+     */
     private enum PoolOfConstant {
         ONE;
 

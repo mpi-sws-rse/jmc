@@ -379,6 +379,59 @@ final class StaticsAsm {
         return text + (frame ? ", frame" : ", no frame");
     }
 
+    /** How the calls around the initializer of an enum begin. */
+    private static final String ENUM_INITIALIZER =
+            "INVOKESTATIC org/mpi_sws/jmc/runtime/JmcRefusal.enumInitializer";
+
+    /**
+     * Removes from an enum the calls that tell the runtime when its static initializer runs, after
+     * checking where they are: one first, one directly before every {@code RETURN}, and one in a
+     * handler at the end, which catches everything, is the last one, covers all code between the
+     * first call and itself, and throws on.
+     *
+     * @param cn the class, which is changed; it has the calls
+     */
+    static void removeEnumInitializerCalls(ClassNode cn) {
+        MethodNode m = method(cn, "<clinit>", "()V");
+        List<AbstractInsnNode> code = real(m);
+        List<String> ops = opcodes(m);
+        String begins = ENUM_INITIALIZER + "Begins()V";
+        String ends = ENUM_INITIALIZER + "Ends()V";
+        int handler = code.size() - 2;
+        require(ops.get(0).equals(begins), cn, "the first call is not first: " + ops);
+        require(ops.lastIndexOf(begins) == 0, cn, "a second first call: " + ops);
+        require(ops.get(handler).equals(ends) && ops.get(handler + 1).equals("ATHROW"), cn,
+                "the handler is not at the end: " + ops);
+        TryCatchBlockNode last = m.tryCatchBlocks.get(m.tryCatchBlocks.size() - 1);
+        require(last.type == null && last.end == last.handler, cn, "the last handler");
+        require(nextReal(last.start) == code.get(1), cn, "the start of the range: " + ops);
+        require(nextReal(last.handler) == code.get(handler), cn, "the handler: " + ops);
+
+        List<AbstractInsnNode> added = new ArrayList<>(code.subList(handler, handler + 2));
+        added.add(code.get(0));
+        for (AbstractInsnNode i = last.handler; i != code.get(handler); i = i.getNext()) {
+            if (i instanceof FrameNode) {
+                added.add(i);
+            }
+        }
+        for (int k = 1; k < handler; k++) {
+            boolean isEnd = ops.get(k).equals(ends);
+            require(isEnd == ops.get(k + 1).equals("RETURN"), cn, "calls at the end: " + ops);
+            if (isEnd) {
+                added.add(code.get(k));
+            }
+        }
+        for (AbstractInsnNode a : added) {
+            m.instructions.remove(a);
+        }
+        m.tryCatchBlocks.remove(last);
+        for (LabelNode label : new LabelNode[] {last.start, last.handler}) {
+            if (!isUsed(m, label)) {
+                m.instructions.remove(label);
+            }
+        }
+    }
+
     /**
      * Fails if a condition on a class does not hold.
      *

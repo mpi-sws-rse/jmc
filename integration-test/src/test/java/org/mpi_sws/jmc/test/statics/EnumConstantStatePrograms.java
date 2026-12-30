@@ -2,11 +2,14 @@ package org.mpi_sws.jmc.test.statics;
 
 import java.lang.reflect.Field;
 import java.math.BigDecimal;
+import java.util.AbstractMap;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.IntBinaryOperator;
 import java.util.function.IntUnaryOperator;
@@ -264,6 +267,45 @@ final class EnumConstantStatePrograms {
     /** Java gives 5. */
     static int readsListOfValues() {
         return WithCollections.ONE.values.size();
+    }
+
+    /** Has entries of maps, an iterator and a factory of threads. */
+    enum WithParts {
+        ONE;
+
+        final List<Map.Entry<String, Integer>> entries =
+                List.of(new AbstractMap.SimpleEntry<>("a", 0));
+        final List<Map.Entry<String, Integer>> fixedEntries = List.of(Map.entry("a", 0));
+        final Map<String, Integer> map = Map.of("a", 1);
+        final Iterator<String> iterator = List.of("a", "b").iterator();
+        final ThreadFactory factory = Thread::new;
+    }
+
+    /** Java gives 1. */
+    static int changesEntryOfList() {
+        Map.Entry<String, Integer> entry = WithParts.ONE.entries.get(0);
+        entry.setValue(entry.getValue() + 1);
+        return entry.getValue();
+    }
+
+    /** Java gives 0. */
+    static int readsFixedEntry() {
+        return WithParts.ONE.fixedEntries.get(0).getValue();
+    }
+
+    /** Java gives 1. */
+    static int readsNumberInMap() {
+        return WithParts.ONE.map.get("a");
+    }
+
+    /** Java gives "a". */
+    static String movesIterator() {
+        return WithParts.ONE.iterator.next();
+    }
+
+    /** Java gives true. */
+    static boolean readsFactory() {
+        return WithParts.ONE.factory != null;
     }
 
     /** Has fields whose type does not tell what they hold. */
@@ -618,6 +660,44 @@ final class EnumConstantStatePrograms {
     /** Uses the constant without its field. Java gives "ONE". */
     static String usesNameOfBodySetByConstructor() {
         return BodySetByConstructor.ONE.name();
+    }
+
+    /** Java gives 0. */
+    static int setsFieldOfBody() {
+        BodySetByConstructor.ONE.set();
+        return 0;
+    }
+
+    /** Is read by the constructor of {@link ReadsAnother}. */
+    enum ReadByConstructor {
+        ONE;
+
+        int n = 3;
+    }
+
+    /** Has no field; its constructor calls a method that reads one of another enum. */
+    enum ReadsAnother {
+        ONE;
+
+        ReadsAnother() {
+            check();
+        }
+
+        private void check() {
+            if (ReadByConstructor.ONE.n != 3) {
+                throw new IllegalStateException("not the initial value");
+            }
+        }
+    }
+
+    /** Uses the constant only. Java gives "ONE". */
+    static String usesNameOfReader() {
+        return ReadsAnother.ONE.name();
+    }
+
+    /** Java gives 3. */
+    static int readsReadByConstructor() {
+        return ReadByConstructor.ONE.n;
     }
 
     /** Runs code on a thread of the JDK and waits for it. The agent leaves it as it is. */

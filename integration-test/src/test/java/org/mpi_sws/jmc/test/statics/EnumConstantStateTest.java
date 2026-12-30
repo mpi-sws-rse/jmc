@@ -219,6 +219,61 @@ public class EnumConstantStateTest {
         assertTwoChecksInitial(strategy, 5, EnumConstantStatePrograms::readsListOfValues);
     }
 
+    /** Unrefused, the second execution would give 2. The entry can be changed, the list not. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "trust"})
+    void listOfAnEntryThatChanges(String strategy) {
+        refused(
+                strategy,
+                EnumConstantStatePrograms.WithParts.class.getName(),
+                "entries",
+                holds("java.util.ImmutableCollections$List12"),
+                EnumConstantStatePrograms::changesEntryOfList);
+    }
+
+    /** Pins that a correct program is refused: only the entries of a map are looked into. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "trust"})
+    void listOfAnEntryThatCannotChange(String strategy) {
+        refused(
+                strategy,
+                EnumConstantStatePrograms.WithParts.class.getName(),
+                "fixedEntries",
+                holds("java.util.ImmutableCollections$List12"),
+                EnumConstantStatePrograms::readsFixedEntry);
+    }
+
+    /** A map that cannot be changed, of a text and a number: as in Java. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "trust"})
+    void mapOfANumber(String strategy) throws JmcCheckerException {
+        assertTwoChecksInitial(strategy, 1, EnumConstantStatePrograms::readsNumberInMap);
+    }
+
+    /** Unrefused, the second execution would give "b": the iterator has a position. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "trust"})
+    void iteratorOfAFixedList(String strategy) {
+        refused(
+                strategy,
+                EnumConstantStatePrograms.WithParts.class.getName(),
+                "iterator",
+                holds("java.util.ImmutableCollections$ListItr"),
+                EnumConstantStatePrograms::movesIterator);
+    }
+
+    /** Pins that a correct program is refused: the type decides, also for a reference. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "trust"})
+    void factoryOfThreads(String strategy) {
+        refused(
+                strategy,
+                EnumConstantStatePrograms.WithParts.class.getName(),
+                "factory",
+                ofType("java.util.concurrent.ThreadFactory"),
+                EnumConstantStatePrograms::readsFactory);
+    }
+
     /** Declared as Object, the field holds a text: as in Java. */
     @ParameterizedTest
     @ValueSource(strings = {"random", "pct", "trust"})
@@ -551,19 +606,36 @@ public class EnumConstantStateTest {
     }
 
     /**
-     * Pins a limit: a correct program is refused, once in a JVM. The enum declares no field, so
-     * its initialiser is not told apart, and what the constructor does to the field of the
-     * constant's own class counts as a use. In a later check the constant exists.
+     * The enum declares no field; the class of its constant does, and a method that the constructor
+     * calls sets it. That is part of the initialiser of the enum, so the check passes. A later
+     * check that calls the method itself is refused.
      */
     @Test
     void constructorSetsAFieldOfTheConstantsClass() throws JmcCheckerException {
+        nameIsUsable(EnumConstantStatePrograms::usesNameOfBodySetByConstructor);
         refused(
                 "random",
                 EnumConstantStatePrograms.BodySetByConstructor.class.getName() + "$1",
                 "n",
                 NOT_FINAL,
-                EnumConstantStatePrograms::usesNameOfBodySetByConstructor);
-        nameIsUsable(EnumConstantStatePrograms::usesNameOfBodySetByConstructor);
+                EnumConstantStatePrograms::setsFieldOfBody);
+    }
+
+    /**
+     * An enum without a field reads one of another enum in a method that its constructor calls. The
+     * JVM does that once, so the check passes. A later check that reads the field is refused.
+     */
+    @Test
+    void constructorUsesTheStateOfAnotherEnum() throws JmcCheckerException {
+        nameIsUsable(EnumConstantStatePrograms::usesNameOfReader);
+        List<Integer> seen = new ArrayList<>();
+        refused(
+                "random",
+                EnumConstantStatePrograms.ReadByConstructor.class.getName(),
+                "n",
+                NOT_FINAL,
+                () -> seen.add(EnumConstantStatePrograms.readsReadByConstructor()));
+        assertEquals(List.of(3), seen);
     }
 
     /**

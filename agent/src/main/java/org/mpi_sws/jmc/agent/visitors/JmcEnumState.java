@@ -304,15 +304,14 @@ final class JmcEnumState {
      * the class of a constant as an enum, so its superclasses are looked at as well.
      */
     private boolean isEnum(String type) {
-        String current = type;
-        for (int depth = 0; current != null && depth < 64; depth++) {
-            Info info = info(current);
-            if (info.isEnum) {
-                return true;
-            }
-            current = info.superName;
+        Info info = info(type);
+        if (info.isEnum) {
+            return true;
         }
-        return false;
+        // The class of a constant extends its enum directly. Only a superclass inside the
+        // instrumented packages is read, so that most classes cost no further class file.
+        String above = info.superName;
+        return above != null && inScope.test(above.replace('/', '.')) && info(above).isEnum;
     }
 
     /**

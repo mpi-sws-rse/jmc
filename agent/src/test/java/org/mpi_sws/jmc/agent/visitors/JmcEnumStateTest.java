@@ -445,8 +445,9 @@ class JmcEnumStateTest {
     /** Final fields of the known types and of an enum, also one outside the scope. */
     @Test
     void finalValuesGetNoCall() throws Exception {
-        byte[] file = classFile(Values.class);
-        assertSame(file, addCalls(file));
+        byte[] changed = addCalls(classFile(Values.class));
+        assertEquals(0, calls(changed));
+        assertBracketed(changed, 0);
     }
 
     /** The object decides at run time, so every such read has a call, which gets the object. */
@@ -509,6 +510,37 @@ class JmcEnumStateTest {
                         "get get " + of + ".n: " + BEFORE,
                         "get get " + of + ".n: " + BEFORE),
                 reported(addCalls(classFile(internal(Body.class) + "$1"))));
+    }
+
+    /** Not every compiler marks the class of a constant as an enum; its superclass is one. */
+    @Test
+    void constantWithABodyThatIsNotMarked() throws Exception {
+        byte[] marked = classFile(internal(Body.class) + "$1");
+        ClassNode node = node(marked);
+        assertTrue((node.access & Opcodes.ACC_ENUM) != 0);
+        node.access &= ~Opcodes.ACC_ENUM;
+        ClassWriter writer = new ClassWriter(0);
+        node.accept(writer);
+        List<String> expected = reported(addCalls(marked));
+        assertEquals(3, expected.size());
+        assertEquals(expected, reported(addCalls(writer.toByteArray())));
+    }
+
+    /** The same for an access in another class, which names the class of the constant. */
+    @Test
+    void useOfAConstantThatIsNotMarked() {
+        Files loader =
+                new Files()
+                        .with(
+                                "made/Constant",
+                                made("made/Constant", "java/lang/Enum", Opcodes.ACC_ENUM, false))
+                        .with(
+                                "made/Constant$1",
+                                made("made/Constant$1", "made/Constant", 0, true));
+        byte[] file = reader(Opcodes.V17, "made/Constant$1");
+        assertEquals(
+                List.of("read get made.Constant$1.n: " + BEFORE),
+                reported(JmcEnumState.addCalls(file, loader, SCOPE)));
     }
 
     @Test
@@ -688,10 +720,21 @@ class JmcEnumStateTest {
         int n;
     }
 
-    /** The enum itself declares nothing that can change, so its initialiser gets no call. */
+    /**
+     * The enum itself declares nothing that can change. Its initialiser gets the calls all the
+     * same: what it runs can use the class of the constant, or another enum.
+     */
     @Test
     void initializerOfAnEnumWithoutSuchAField() throws Exception {
-        byte[] file = classFile(FieldInBodyOnly.class);
+        byte[] changed = addCalls(classFile(FieldInBodyOnly.class));
+        assertEquals(0, calls(changed));
+        assertBracketed(changed, 0);
+    }
+
+    /** Such an enum without an initialiser needs no call. */
+    @Test
+    void enumWithoutAnInitializer() {
+        byte[] file = made("made/Constant", "java/lang/Enum", Opcodes.ACC_ENUM, true);
         assertSame(file, addCalls(file));
     }
 

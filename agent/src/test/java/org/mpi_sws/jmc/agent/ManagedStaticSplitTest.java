@@ -1687,7 +1687,8 @@ class ManagedStaticSplitTest {
      * Asserts that a class comes back unchanged with the option off, and that with the option on
      * the only difference is the given calls and, if the class has a static initializer, those
      * that tell the runtime when it runs: without them the whole class is the input, with the
-     * same members, flags, code, frames, annotations and debug information.
+     * same members, flags, code, frames, annotations and debug information. The initializer of an
+     * enum has, with either option, also the calls that tell when an enum is initialized.
      *
      * @param binaryName the binary name of the class
      * @param in the class file
@@ -1695,7 +1696,18 @@ class ManagedStaticSplitTest {
      * @return the output with the option on
      */
     private static byte[] assertOnlyCallsAdded(String binaryName, byte[] in, String... calls) {
-        assertArrayEquals(in, off(binaryName, in), binaryName + " unchanged with the option off");
+        ClassNode input = StaticsAsm.node(in);
+        boolean enumInitializer = (input.access & Opcodes.ACC_ENUM) != 0
+                && StaticsAsm.method(input, "<clinit>", null) != null;
+        byte[] off = off(binaryName, in);
+        if (enumInitializer) {
+            ClassNode offNode = StaticsAsm.node(off);
+            StaticsAsm.removeEnumInitializerCalls(offNode);
+            assertEquals(StaticsAsm.text(StaticsAsm.node(in)), StaticsAsm.text(offNode),
+                    binaryName + " with the option off, without the calls");
+        } else {
+            assertArrayEquals(in, off, binaryName + " unchanged with the option off");
+        }
         byte[] out = on(binaryName, in);
         ClassNode cn = StaticsAsm.node(out);
         List<String> want = new ArrayList<>(Arrays.asList(calls));
@@ -1707,6 +1719,9 @@ class ManagedStaticSplitTest {
                     + (version < 50 ? ", no frame" : ", frame");
         }
         assertEquals(runOnce, StaticsAsm.removeRunOnce(cn), binaryName + " initializer");
+        if (enumInitializer) {
+            StaticsAsm.removeEnumInitializerCalls(cn);
+        }
         assertEquals(want, StaticsAsm.removeUseCalls(cn), binaryName + " calls");
         assertEquals(StaticsAsm.text(StaticsAsm.node(in)), StaticsAsm.text(cn),
                 binaryName + " without the calls");
