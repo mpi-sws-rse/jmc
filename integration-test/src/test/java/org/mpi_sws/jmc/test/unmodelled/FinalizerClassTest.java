@@ -103,12 +103,12 @@ public class FinalizerClassTest {
     @ParameterizedTest
     @ValueSource(strings = {"random", "trust"})
     void theFinalizerOfAnOldObjectIsNoReason(String strategy) throws JmcCheckerException {
-        Collector.CLOSED.set(0);
+        Collector.begin();
         for (int i = 0; i < 100; i++) {
             new Closing();
         }
         JmcModelCheckerReport report = check(strategy, () -> twice(Collector::collect));
-        assertTrue(Collector.CLOSED.get() >= 50, "too few finalizers have run");
+        assertTrue(Collector.isDone(), "too few finalizers have run");
         assertEquals(List.of(), report.getLimits());
         assertEquals(null, report.getIncomplete());
     }
@@ -131,13 +131,21 @@ public class FinalizerClassTest {
     static final class Collector {
         private static final AtomicInteger CLOSED = new AtomicInteger();
 
+        static void begin() {
+            CLOSED.set(0);
+        }
+
+        static boolean isDone() {
+            return CLOSED.get() >= 50;
+        }
+
         static void closed() {
             CLOSED.incrementAndGet();
         }
 
         /** Waits until 50 objects are closed, at most 10 seconds. */
         static void collect() {
-            for (int i = 0; CLOSED.get() < 50 && i < 100; i++) {
+            for (int i = 0; !isDone() && i < 100; i++) {
                 System.gc();
                 LockSupport.parkNanos(100_000_000);
             }
