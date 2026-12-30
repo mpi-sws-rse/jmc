@@ -90,6 +90,8 @@ final class JmcEnumState {
         String superName;
         /** The instance fields, each with its descriptor if it is final, else the empty text. */
         final Map<String, String> fields = new HashMap<>();
+        /** The static fields but the constants and those a compiler added, in the same form. */
+        final Map<String, String> statics = new HashMap<>();
     }
 
     private final ClassLoader loader;

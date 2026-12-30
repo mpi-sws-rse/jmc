@@ -594,24 +594,31 @@ public final class JmcRefusal {
      * @param field the name of the field
      */
     public static void enumStateRead(Object value, String type, String field) {
-        Run current = run;
-        if (current != null
-                && current.refused.get() == null
-                && ENUM_INITIALIZERS.get()[0] == 0
-                && !isValue(value, 0)) {
-            // The class of a lambda has a number and an address after its name that differ
-            // from one JVM to the next.
-            String name = value.getClass().getTypeName();
-            int lambda = name.indexOf("$$Lambda");
-            int cut = lambda >= 0 ? lambda : name.indexOf('/');
-            enumState(
-                    type,
-                    field,
-                    "it holds "
-                            + (lambda >= 0 ? "a lambda of class " : "an object of class ")
-                            + (cut < 0 ? name : name.substring(0, cut))
-                            + ", which can change");
+        String why = whyState(value);
+        if (why != null) {
+            enumState(type, field, why);
         }
+    }
+
+    /** Why an object in a final field is state, or {@code null} if it is none or nothing counts. */
+    private static String whyState(Object value) {
+        Run current = run;
+        if (current == null
+                || current.refused.get() != null
+                || ENUM_INITIALIZERS.get()[0] != 0
+                || isValue(value, 0)) {
+            return null;
+        }
+        // The class of a lambda has a number and an address after its name that differ
+        // from one JVM to the next.
+        String name = value.getClass().getTypeName();
+        int lambda = name.indexOf("$$Lambda");
+        int cut = lambda >= 0 ? lambda : name.indexOf('/');
+        return "it holds "
+                + (lambda >= 0 ? "a lambda of class " : "an object of class ")
+                + (cut < 0 ? name : name.substring(0, cut))
+                + ", which can change";
+    }
     }
 
     /**
@@ -687,6 +694,10 @@ public final class JmcRefusal {
     }
 
     private static void enumState(String type, String field, String why) {
+        enumState(type, field, why, false);
+    }
+
+    private static void enumState(String type, String field, String why, boolean ofClass) {
         Run current = run;
         if (current != null
                 && current.refused.get() == null
@@ -695,12 +706,53 @@ public final class JmcRefusal {
             record(
                     "enum "
                             + type
-                            + " has the field "
+                            + (ofClass ? " has the static field " : " has the field ")
                             + field
                             + " that can change ("
                             + why
-                            + "): an enum constant is not created again in every execution, so"
-                            + " a change in one execution is seen by the next");
+                            + (ofClass
+                                    ? "): a static field of an enum is not set again"
+                                    : "): an enum constant is not created again")
+                            + " in every execution, so a change in one execution is seen by the"
+                            + " next");
+        }
+    }
+
+    /**
+     * Called before an access to a static field of an enum that is not final, inside the
+     * instrumented packages: the check ends as not supported.
+     *
+     * @param type the name of the enum that declares the field
+     * @param field the name of the field
+     */
+    public static void enumStaticUsed(String type, String field) {
+        enumState(type, field, "it is not final", true);
+    }
+
+    /**
+     * Called before an access to a final static field of an enum whose type is one of the JDK's
+     * for threads, locks, atomic values, executors or concurrent collections.
+     *
+     * @param type the name of the enum that declares the field
+     * @param field the name of the field
+     * @param fieldType the name of the type of the field
+     */
+    public static void enumStaticOfType(String type, String field, String fieldType) {
+        enumState(type, field, "its type " + fieldType + " can be changed", true);
+    }
+
+    /**
+     * Called after the read of a final static field of an enum, with the object that was read:
+     * the check ends as not supported if the object can change, as for a field of a constant.
+     *
+     * @param value the object that was read
+     * @param type the name of the enum that declares the field
+     * @param field the name of the field
+     */
+    public static void enumStaticRead(Object value, String type, String field) {
+        String why = whyState(value);
+        if (why != null) {
+            enumState(type, field, why, true);
         }
     }
 
