@@ -89,7 +89,7 @@ public class AgentArgs {
         if (agentArgs != null) {
             String[] args = agentArgs.split(",");
             for (String untrimmed : args) {
-                String arg = untrimmed.trim();
+                String arg = untrimmed.trim().replaceFirst("\\s*=\\s*", "=");
                 // Handled before the generic split: an empty, missing or malformed value of this
                 // option must stop the agent, not fall through as an unknown token.
                 if (arg.equals(MANAGED_STATICS_FLAG)
@@ -117,8 +117,7 @@ public class AgentArgs {
                     } else if (parts[0].equals(INSTRUMENTING_PKG_FLAG)) {
                         instrumentingPackages = names(parts[1]);
                     } else if (parts[0].equals(EXCLUDED_PKG_FLAG)) {
-                        // An empty name is the start of every name: it would exclude all classes.
-                        excludedPackages = names(parts[1]).stream().filter(n -> !n.isEmpty()).toList();
+                        excludedPackages = names(parts[1]);
                     } else if (parts[0].equals(JMC_RUNTIME_JAR_PATH_FLAG)) {
                         jmcRuntimeJarPath = parts[1];
                     } else if (parts[0].equals(INSTRUMENTATION_LEVEL_FLAG)) {
