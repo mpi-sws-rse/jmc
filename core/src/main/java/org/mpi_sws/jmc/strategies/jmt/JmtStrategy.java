@@ -133,10 +133,21 @@ import java.util.function.UnaryOperator;
  * returns. A pinned read of a field of reference type can only take the object written in
  * the current run: its task waits until the write has been executed. If the write cannot be
  * executed while the task waits, the run is abandoned and counted ({@link #unsupportedPins}).
+ * A check in which a read had to wait may miss executions also if no run is abandoned, and
+ * its report says that it is incomplete ({@link #WAITING_READS}), unless it ends with an error.
  * When the exploration is complete, or the number of iterations or the time ends the check
  * before that, the check warns with the number of such runs, and with one line for every state
  * in which a run was abandoned: what each task waited for, and the number of runs. A check
  * that ends with an error prints them only if the error is one that the exploration reports.
+ *
+ * <p>A limit that the report does not show: an object is named, in a run, by the task that
+ * accesses it first and by the number of objects that this task has accessed first before it,
+ * and a monitor by the number of monitors requested before it. A run that is to extend an
+ * execution has to give the same names to the objects and monitors of the reads and writes that
+ * it keeps. If a read that takes another value changes which objects its task accesses first,
+ * or in which order, the names differ, the run is dropped without a note, and an execution can
+ * be missing from a check that ends as completed. A program in which every shared object is
+ * accessed by the main task before the threads start does not have this limit for objects.
  *
  * <p>A run has to end. One case is bounded: after an assertion failure of the main task that the
  * strategy has taken over, the other tasks go on, and if they raise more events than the bound
@@ -402,6 +413,18 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
 
     /** The number of other runs that ended with a failure; some may be of the same execution. */
     private int failedRuns;
+
+    /**
+     * What the report of a check says if a read that was to take a write of an object had to
+     * wait until the run had executed that write. The check then may not have explored every
+     * execution, and ends as incomplete unless it ends with an error: the wait puts every
+     * action before the write in front of every action after the read, and an execution with
+     * accesses of a volatile field or with locks in the other order is never run; a run in
+     * which the write cannot be executed at all is abandoned.
+     */
+    public static final String WAITING_READS =
+            "the strategy jmt made a read wait for an object that the run had not yet written,"
+                    + " so executions may be missing";
 
     /** The number of runs abandoned because a pin needed an object of another run. */
     private int unsupportedPins;
@@ -1501,7 +1524,11 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
         }
         pendingRead.put(task, new PendingRead(location, option.pin));
         status.put(task, Status.AT_PINNED_READ);
-        completePinnedRead(task);
+        if (!completePinnedRead(task)) {
+            // The wait excludes orders of the other tasks' actions, and can end in a run that
+            // is abandoned. The log is not the verdict: the report of the check has to say it.
+            JmcRuntime.noteEndedByALimit(WAITING_READS);
+        }
     }
 
     /** A pinned read whose task waits for the object to read. */

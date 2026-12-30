@@ -161,7 +161,10 @@ sees their accesses:
 | `Vector`, `Stack` | a critical section of the object's monitor for a call that is synchronized in the JDK, also if it only reads; a bulk call writes element by element; a read event for `hasNext()` of an iterator and `hasMoreElements()`, and for each element that a stream reads; read and write events for the positions of iterators, enumerations and spliterators | `subList`, `reversed`, access of a subclass to the protected fields, `stream()` and `spliterator()` under `jmt` |
 
 All of them refuse parallel streams (`parallelStream()`, `stream().parallel()`), `trySplit()` of a spliterator and
-serialization; the strategy `jmt` does not support the two maps. A refused call ends the check with "not supported" and
+serialization. The strategy `jmt` does not support `ConcurrentSkipListMap`, and of `ConcurrentHashMap` only `new` without a
+map to copy, `get`, `put`, `putIfAbsent`, `containsKey` and `getOrDefault`, on a map that the execution itself has made. Its
+keys have to be strings, boxed values, enum constants or classes there; any other key (a record, a `UUID`, a list) only
+if main has put it into the map before it made the first thread. A refused call ends the check with "not supported" and
 the name of the call. Other classes of `java.util.concurrent` with shared state, such as `ConcurrentLinkedQueue`, are
 refused where they are created. A collection of these classes that a library has made is refused where the program uses
 it through a type of `java.util.concurrent`, or as a `Vector` or `Stack`.
@@ -199,7 +202,23 @@ The agent rewrites the calls in the classes that it instruments. It does not see
   interface of the program gives the name without a note in the report, and a `ConcurrentHashMap` that a library has made
   and that the program holds as a `java.util.Map` runs the JDK's code.
 
-What a library does with threads of its own is described in the next section.
+What a library does with threads of its own is described under "Threads that JMC does not control".
+
+## What a result assumes
+
+Two uses of the JDK make the result itself weaker, so the result states them. If the program uses one of them and the
+check finds no failure, the log says "completed, assuming ..." with the assumption, and
+`JmcModelCheckerReport.getAssumption()` returns it; a JUnit test still passes:
+
+- numbers from `ThreadLocalRandom`: each thread or pool task gets one fixed sequence;
+- under `jmt`, lookups and `putIfAbsent` of a `ConcurrentHashMap` after the program has made a thread: each call is one
+  action in the order Java gives the volatile accesses and the locks.
+
+A check that is incomplete, or that ends at its time limit, states the assumption too. A failure is reported without it.
+Assumptions and limits of executions in other JVMs are not stated, when `must` splits a check over several of them.
+
+A result without an assumption can still have limits, for example on the `size()` of a map under `trust`. The limits
+that JMC notes are in `JmcModelCheckerReport.getLimits()`, and the log warns of each.
 
 ## Threads that JMC does not control
 
@@ -251,12 +270,18 @@ Instrumented code can read and write a field without naming it. JMC treats the w
 
 If the bound (`numIterations`) ends a check under `trust`, `must`, `jmt` or `mp-state` while executions are left to
 explore, the result is "incomplete", with the reason `the bound of 100 iterations ended the exploration`; a JUnit test still passes. If the bound
-is the number of executions that the program needs, the check is complete. `random`, `pct` and `fair-pct` never explore
+is the number of executions that the program needs, the check is complete. For `jmt` and `jmt-blocked` the bound counts
+runs, not executions; for `jmt-well-behaved` the two numbers are the same. `random`, `pct` and `fair-pct` never explore
 every execution and do not say so, nor do the estimators. If one of the other limits of `mp-state` was reached (its time limit, the length of a path, the number of states, the
 steps of the processes between two decisions), the check is "incomplete" as well, with the reason
 `mp-state reached a limit of its own` and the list of these limits. If the heap was nearly full, the search is stopped
 and the reason is `mp-state ended its search because the heap was nearly full; give the JVM more memory (-Xmx) or bound
 the search`.
+
+A check under `jmt` or `jmt-blocked` is "incomplete" as well if a read that was to take a value written by another thread
+had to wait until that thread had written the object to the field, with the reason `the strategy jmt made a read wait for an object
+that the run had not yet written, so executions may be missing`: the strategy does not run the executions in which the
+waiting thread goes on before the writing thread has reached the write.
 
 ## A program that ends the check itself
 
@@ -334,7 +359,8 @@ There are two remedies:
   and the Gradle plugin has no setting for it. Much of what it cannot handle ends with "not supported", for example an
   interface with a field that is not a constant, or under `trust` a class that is first used after a thread was started
   and then used by a second thread, main included. The static fields of an enum, and of a class that is not instrumented,
-  keep their values from one execution to the next. A check also ends with "not supported" once a
+  keep their values from one execution to the next; a check that uses one of an enum that can change ends with "not
+  supported" (see the paragraph on enums). A check also ends with "not supported" once a
   class outside the instrumented packages has been loaded that reads or writes a static field of a
   class inside them: that access would not initialise the class. The message names the class; have
   it instrumented too. The JVM does not show the agent a class that is loaded while another class
@@ -362,6 +388,32 @@ Two more uses of static initialisers end a check with "not supported":
   instrumented, what the initialiser changed through such a class, a thread that JMC ends just after its initialiser
   has returned, and both refusals under `instrumentationLevel=sync_points_only`. With the option, the initialiser of a class
   runs again at the first use in every execution and its exception is the program's, as in Java.
+
+An enum constant is one object for the whole JVM: it is not created again in every execution, and its fields are not
+set again. A check ends with "not supported" when instrumented code, or the enum itself, reads or writes a field of a
+constant that can change: a field that is not final, or a final one that holds an object that can change. An object
+of these kinds cannot: a `String`, an `Integer` or the like, an enum constant, a `Class`, an object of exactly the
+class `BigDecimal`, `Duration` or another such class of the JDK, a lambda that uses no variable from around it,
+and a list, set or map made by `List.of`, `Set.of` or `Map.of` that holds only such objects. An array, a collection
+that can be changed and an object of a class of the program that has fields are taken as state, also if the program
+only reads them. A final field declared with a type of `java.util.concurrent` (other than `Callable` and `TimeUnit`), `Thread`,
+`ThreadLocal`, `Vector` or `Stack` is refused by that type, whatever it holds. The message names the enum and the field. Keep such state in
+an object that the program makes in every execution. What the static initialiser of an enum does to constants in its own
+thread, also through the methods it calls, is not refused. It happens once in the JVM, where Java does it once in
+every run of the program: a value that the initialiser computes from something an execution can change, such as a
+static field of another class, stays as the first execution computed it, and nothing tells you; only with
+`jmcManagedStatics`, and only if the value comes from a static field of an instrumented class that JMC initialises,
+the check ends as not supported. What another thread does in that time is refused. An object of a class of the
+program without fields, such as the companion object of a Kotlin enum, and a logger are no state; a logger of your
+own that keeps what it is given is taken as none all the same. An object of an anonymous class that is made in the
+initialiser of a field of a constant can have a field for its constant and is then state. Not noticed: an access by reflection, through a `VarHandle` or a field updater, one in a class marked
+`@JmcIgnoreInstrumentation`, a field of an enum outside the instrumented packages, and state that a constant keeps
+elsewhere, for example in a static field of another class that JMC does not set again; there the next execution reads
+what the last one wrote. A static field of an enum is judged like a field of a constant, with or without
+`jmcManagedStatics`, since the static
+initialiser of an enum runs once: one that is not final, or a final one that holds an object that can change, such as a
+map from names to constants or an array of the constants, ends the check as not supported when it is used. Keep such
+a table in a class beside the enum.
 
 Not everything is noticed: a difference in values alone, as long as the program reads, writes and locks the same, and a
 difference after the part that is run again.

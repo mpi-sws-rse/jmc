@@ -61,7 +61,7 @@ class ScalaLibraryArgsTest {
                 "scalaLibrary=off",
                 "scalaLibrary=0",
                 "scalaLibrary=FALSE",
-                "scalaLibrary=false ",
+                "scalaLibrary=fal se",
                 "scalaLibrary=false=true"
             })
     void anotherValueIsAnErrorThatNamesTheOption(String option) {

@@ -1687,19 +1687,38 @@ class ManagedStaticSplitTest {
      * Asserts that a class comes back unchanged with the option off, and that with the option on
      * the only difference is the given calls and, if the class has a static initializer, those
      * that tell the runtime when it runs: without them the whole class is the input, with the
-     * same members, flags, code, frames, annotations and debug information.
+     * same members, flags, code, frames, annotations and debug information. The initializer of an
+     * enum has, with either option, also the calls that tell when an enum is initialized, and an
+     * access to a static field of an enum that is not final has a call as well.
      *
      * @param binaryName the binary name of the class
      * @param in the class file
-     * @param calls the expected calls, as {@link StaticsAsm#removeUseCalls} gives them
+     * @param calls the expected calls, as {@link StaticsAsm#removeUseCalls} gives them, and those
+     *     with either option, as {@link StaticsAsm#removeEnumStaticCalls} gives them
      * @return the output with the option on
      */
     private static byte[] assertOnlyCallsAdded(String binaryName, byte[] in, String... calls) {
-        assertArrayEquals(in, off(binaryName, in), binaryName + " unchanged with the option off");
-        byte[] out = on(binaryName, in);
-        ClassNode cn = StaticsAsm.node(out);
+        ClassNode input = StaticsAsm.node(in);
+        boolean enumInitializer = (input.access & Opcodes.ACC_ENUM) != 0
+                && StaticsAsm.method(input, "<clinit>", null) != null;
         List<String> want = new ArrayList<>(Arrays.asList(calls));
         Collections.sort(want);
+        List<String> ofEnumFields = new ArrayList<>(want);
+        ofEnumFields.removeIf(call -> !call.contains(" enumStaticUsed "));
+        want.removeAll(ofEnumFields);
+        byte[] off = off(binaryName, in);
+        if (enumInitializer) {
+            ClassNode offNode = StaticsAsm.node(off);
+            StaticsAsm.removeEnumInitializerCalls(offNode);
+            assertEquals(ofEnumFields, StaticsAsm.removeEnumStaticCalls(offNode),
+                    binaryName + " calls with the option off");
+            assertEquals(StaticsAsm.text(StaticsAsm.node(in)), StaticsAsm.text(offNode),
+                    binaryName + " with the option off, without the calls");
+        } else {
+            assertArrayEquals(in, off, binaryName + " unchanged with the option off");
+        }
+        byte[] out = on(binaryName, in);
+        ClassNode cn = StaticsAsm.node(out);
         String runOnce = null;
         if (StaticsAsm.method(cn, "<clinit>", null) != null) {
             int version = cn.version & 0xFFFF;
@@ -1707,6 +1726,11 @@ class ManagedStaticSplitTest {
                     + (version < 50 ? ", no frame" : ", frame");
         }
         assertEquals(runOnce, StaticsAsm.removeRunOnce(cn), binaryName + " initializer");
+        if (enumInitializer) {
+            StaticsAsm.removeEnumInitializerCalls(cn);
+        }
+        assertEquals(ofEnumFields, StaticsAsm.removeEnumStaticCalls(cn),
+                binaryName + " calls for its fields");
         assertEquals(want, StaticsAsm.removeUseCalls(cn), binaryName + " calls");
         assertEquals(StaticsAsm.text(StaticsAsm.node(in)), StaticsAsm.text(cn),
                 binaryName + " without the calls");
@@ -1745,7 +1769,8 @@ class ManagedStaticSplitTest {
     /**
      * A class that gets only the calls has no generated method, so a static method of an enum is
      * not exempt for its name: one that ends with {@code $unsynchronized} and one that starts with
-     * {@code $jmc$} begin with the call that initializes the enum.
+     * {@code $jmc$} begin with the call that initializes the enum. Each reads a static field of the
+     * enum that is not final, so the call for such a field follows.
      *
      * @throws Exception if loading fails
      */
@@ -1754,7 +1779,9 @@ class ManagedStaticSplitTest {
         HandStatics.Builder b = HandStatics.enumWithGeneratedNames();
         String own = "()I ensure " + b.binary();
         byte[] out = assertOnlyCallsAdded(
-                b.binary(), b.bytes(), "get$unsynchronized" + own, "$jmc$x" + own);
+                b.binary(), b.bytes(), "get$unsynchronized" + own, "$jmc$x" + own,
+                "get$unsynchronized()I enumStaticUsed " + b.binary() + " x",
+                "$jmc$x()I enumStaticUsed " + b.binary() + " x");
         Class<?> c = StaticsAsm.load(b.binary(), out, Collections.emptyMap());
         for (String name : Arrays.asList("get$unsynchronized", "$jmc$x")) {
             MethodNode m = StaticsAsm.method(StaticsAsm.node(out), name, "()I");

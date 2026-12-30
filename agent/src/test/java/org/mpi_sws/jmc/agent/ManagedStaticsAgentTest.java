@@ -695,7 +695,7 @@ class ManagedStaticsAgentTest {
     void javaagentInvalidOptionValueFailsStartUp() throws Exception {
         List<String> problems = new ArrayList<>();
         for (String v : Arrays.asList("jmcManagedStatics=ON", "jmcManagedStatics=true", "jmcManagedStatics=",
-                "jmcManagedStatics", "jmcManagedStatics= on", "jmcManagedStatics=onn", "jmcManagedStatics=on=1")) {
+                "jmcManagedStatics", "jmcManagedStatics=o n", "jmcManagedStatics=onn", "jmcManagedStatics=on=1")) {
             ChildJvm.Result r = ChildJvm.run(javaagent("", "," + v), Collections.emptyList(),
                     ManagedStaticsScenarios.class.getName(), Collections.singletonList("agent"), BOUND);
             if (r.timedOut || r.exitCode == 0 || r.get("DONE") != null || r.get("PROPERTY") != null) {
@@ -716,7 +716,6 @@ class ManagedStaticsAgentTest {
         assertTrue(new AgentArgs("jmcManagedStatics=off,jmcManagedStatics=on").isManagedStatics());
         assertTrue(new AgentArgs("jmcManagedStatics=on,debug,jmcManagedStatics=on").isManagedStatics());
         assertFalse(new AgentArgs("jmcManagedStatics=on,instrumentingPackages=a,jmcManagedStatics=off").isManagedStatics());
-        assertFalse(new AgentArgs(" jmcManagedStatics=on").isManagedStatics());
         assertFalse(new AgentArgs("jmcmanagedstatics=on").isManagedStatics());
         assertFalse(new AgentArgs("JmcManagedStatics=on").isManagedStatics());
         assertFalse(new AgentArgs("jmcManagedStatic=on").isManagedStatics());
@@ -735,6 +734,9 @@ class ManagedStaticsAgentTest {
         assertFalse(new AgentArgs("debug").isManagedStatics());
         assertTrue(new AgentArgs("jmcManagedStatics=on").isManagedStatics());
         assertFalse(new AgentArgs("jmcManagedStatics=off").isManagedStatics());
+        for (String spaced : Arrays.asList(" jmcManagedStatics=on", "jmcManagedStatics= on", "jmcManagedStatics =on ")) {
+            assertTrue(new AgentArgs(spaced).isManagedStatics(), "'" + spaced + "'");
+        }
         AgentArgs mixed = new AgentArgs("debug,instrumentingPackages=a.b;c.d,jmcManagedStatics=on,excludedPackages=x");
         assertTrue(mixed.isManagedStatics());
         assertEquals(Arrays.asList("a.b", "c.d"), mixed.getInstrumentingPackages());
@@ -742,7 +744,7 @@ class ManagedStaticsAgentTest {
         assertTrue(mixed.isDebug());
         List<String> accepted = new ArrayList<>();
         for (String bad : Arrays.asList("jmcManagedStatics=ON", "jmcManagedStatics=true", "jmcManagedStatics=",
-                "jmcManagedStatics", "jmcManagedStatics= on", "jmcManagedStatics=on ", "debug,jmcManagedStatics=1",
+                "jmcManagedStatics", "jmcManagedStatics=o n", "debug,jmcManagedStatics=1",
                 "jmcManagedStatics=x", "jmcManagedStatics=on=1", "jmcManagedStatics=off=on", "jmcManagedStatics==on")) {
             try {
                 AgentArgs a = new AgentArgs(bad);

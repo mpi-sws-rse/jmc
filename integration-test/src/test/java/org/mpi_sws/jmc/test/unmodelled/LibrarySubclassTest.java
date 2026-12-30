@@ -74,22 +74,28 @@ public class LibrarySubclassTest {
         }
     }
 
-    /** Made outside a check, so that the calls are what is refused. The agent leaves enums as they are. */
-    private enum Made {
-        ONE;
+    /**
+     * Made outside a check, so that the calls are what is refused. The agent leaves this class as
+     * it is and does not run its initializer again. The objects are not in an enum: a use of such
+     * a field of an enum is refused.
+     */
+    @JmcIgnoreInstrumentation
+    private static final class Made {
+        static final CountingPool pool = new CountingPool();
+        static final CountingLock lock = new CountingLock();
+        static final CountingMap map = new CountingMap();
+        static final CountingVector vector = new CountingVector();
+        static final CountingReadLock readLock = new CountingReadLock();
+        static final CountingWriteLock writeLock = new CountingWriteLock();
+        static final Worker worker = new Worker(LibrarySubclassTest::fail);
 
-        final CountingPool pool = new CountingPool();
-        final CountingLock lock = new CountingLock();
-        final CountingMap map = new CountingMap();
-        final CountingVector vector = new CountingVector();
-        final CountingReadLock readLock = new CountingReadLock();
-        final CountingWriteLock writeLock = new CountingWriteLock();
-        final Worker worker = new Worker(LibrarySubclassTest::fail);
+        /** The call initializes the class. */
+        static void make() {}
     }
 
     @BeforeAll
     static void makeOutsideACheck() {
-        Made.valueOf("ONE");
+        Made.make();
     }
 
     private static JmcModelCheckerReport check(String strategy, Runnable program)
@@ -128,19 +134,19 @@ public class LibrarySubclassTest {
         refused(
                 strategy,
                 LIBRARY + "CountingPool.execute(Runnable)",
-                () -> Made.ONE.pool.execute(LibrarySubclassTest::fail));
+                () -> Made.pool.execute(LibrarySubclassTest::fail));
         refused(
                 strategy,
                 LIBRARY + "CountingPool.executeTwice(Runnable)",
-                () -> Made.ONE.pool.executeTwice(LibrarySubclassTest::fail));
+                () -> Made.pool.executeTwice(LibrarySubclassTest::fail));
         refused(
                 strategy,
                 LIBRARY + "CountingPool.execute(Runnable)",
                 () -> {
-                    Consumer<Runnable> execute = Made.ONE.pool::execute;
+                    Consumer<Runnable> execute = Made.pool::execute;
                     List.<Runnable>of(LibrarySubclassTest::fail).forEach(execute);
                 });
-        refused(strategy, LIBRARY + "CountingLock.lock()", () -> Made.ONE.lock.lock());
+        refused(strategy, LIBRARY + "CountingLock.lock()", () -> Made.lock.lock());
     }
 
     @ParameterizedTest
@@ -149,16 +155,16 @@ public class LibrarySubclassTest {
         refused(
                 strategy,
                 JDK + "ThreadPoolExecutor.execute(Runnable)",
-                () -> ((ThreadPoolExecutor) Made.ONE.pool).execute(LibrarySubclassTest::fail));
+                () -> ((ThreadPoolExecutor) Made.pool).execute(LibrarySubclassTest::fail));
         refused(
                 strategy,
                 JDK + "ExecutorService.execute(Runnable)",
-                () -> ((ExecutorService) Made.ONE.pool).execute(LibrarySubclassTest::fail));
+                () -> ((ExecutorService) Made.pool).execute(LibrarySubclassTest::fail));
         refused(
                 strategy,
                 JDK + "ConcurrentMap.put(Object, Object)",
                 () -> {
-                    ConcurrentMap<Integer, Integer> map = Made.ONE.map;
+                    ConcurrentMap<Integer, Integer> map = Made.map;
                     map.put(1, 1);
                 });
     }
@@ -194,7 +200,7 @@ public class LibrarySubclassTest {
                 LIBRARY + "CountingPool.execute(Runnable)",
                 () -> {
                     Consumer<Runnable> execute =
-                            (Consumer<Runnable> & Serializable) Made.ONE.pool::execute;
+                            (Consumer<Runnable> & Serializable) Made.pool::execute;
                     execute.accept(LibrarySubclassTest::fail);
                 });
         refused(
@@ -217,12 +223,12 @@ public class LibrarySubclassTest {
     @ParameterizedTest
     @ValueSource(strings = {"random", "pct", "trust"})
     public void readLock(String strategy) {
-        refused(strategy, JDK + "locks.Lock.lock()", () -> ((Lock) Made.ONE.readLock).lock());
+        refused(strategy, JDK + "locks.Lock.lock()", () -> ((Lock) Made.readLock).lock());
         refused(
                 strategy,
                 LIBRARY + "CountingReadLock.lock()",
-                () -> Made.ONE.readLock.lock());
-        refused(strategy, JDK + "locks.Lock.lock()", () -> ((Lock) Made.ONE.writeLock).lock());
+                () -> Made.readLock.lock());
+        refused(strategy, JDK + "locks.Lock.lock()", () -> ((Lock) Made.writeLock).lock());
     }
 
     /** The library's class runs the code of the JDK's vector, which has no events. */
@@ -232,12 +238,12 @@ public class LibrarySubclassTest {
         refused(
                 strategy,
                 "java.util.Vector.addElement(Object)",
-                () -> ((Vector<Integer>) Made.ONE.vector).addElement(1));
+                () -> ((Vector<Integer>) Made.vector).addElement(1));
         refused(
                 strategy,
                 LIBRARY + "CountingVector.addElement(Integer)",
-                () -> Made.ONE.vector.addElement(1));
-        refused(strategy, LIBRARY + "CountingVector.size()", () -> Made.ONE.vector.size());
+                () -> Made.vector.addElement(1));
+        refused(strategy, LIBRARY + "CountingVector.size()", () -> Made.vector.size());
         refused(strategy, "new " + LIBRARY + "CountingVector()", () -> new CountingVector());
     }
 
@@ -261,9 +267,9 @@ public class LibrarySubclassTest {
     @ParameterizedTest
     @ValueSource(strings = {"random", "pct", "trust"})
     public void thread(String strategy) {
-        refused(strategy, LIBRARY + "Worker.start()", () -> Made.ONE.worker.start());
-        refused(strategy, LIBRARY + "Worker.join()", () -> join(Made.ONE.worker));
-        refused(strategy, "java.lang.Thread.interrupt()", () -> Made.ONE.worker.interrupt());
+        refused(strategy, LIBRARY + "Worker.start()", () -> Made.worker.start());
+        refused(strategy, LIBRARY + "Worker.join()", () -> join(Made.worker));
+        refused(strategy, "java.lang.Thread.interrupt()", () -> Made.worker.interrupt());
         refused(
                 strategy,
                 "new " + getClass().getName() + "$LeftOutThread()",
@@ -312,7 +318,7 @@ public class LibrarySubclassTest {
     @ParameterizedTest
     @ValueSource(strings = {"random", "pct", "trust"})
     public void classOfTheObject(String strategy) throws Exception {
-        check(strategy, () -> assertEquals(CountingPool.class, Made.ONE.pool.getClass()));
+        check(strategy, () -> assertEquals(CountingPool.class, Made.pool.getClass()));
     }
 
     @ParameterizedTest

@@ -12,6 +12,7 @@ import static org.mpi_sws.jmc.strategies.state.StateHaltedSupport.failsOn;
 import static org.mpi_sws.jmc.strategies.state.StateHaltedSupport.mode;
 import static org.mpi_sws.jmc.strategies.state.StateHaltedSupport.parked;
 import static org.mpi_sws.jmc.strategies.state.StateHaltedSupport.receive;
+import static org.mpi_sws.jmc.strategies.state.StateHaltedSupport.run;
 import static org.mpi_sws.jmc.strategies.state.StateHaltedSupport.runs;
 import static org.mpi_sws.jmc.strategies.state.StateHaltedSupport.spawn;
 import static org.mpi_sws.jmc.strategies.state.StateHaltedSupport.stopped;
@@ -69,11 +70,29 @@ import java.util.concurrent.atomic.AtomicReference;
  * <p>Tasks are numbered by creation: main is 1, the first process created is 2, and so on. With big steps the tasks run
  * lowest number first until all wait. With every step a decision, main alone can run at first (one decision); its
  * first step ends when the first process it creates has started.
- *
- * <p>Not covered: main itself, stopped at a request, with clean-up code that throws. The checker gets that exception
- * from main directly, and the strategy cannot keep it back.
  */
 class StateHaltedFailureTest {
+
+    /** Main itself is stopped at a receive, and its clean-up code throws. */
+    @Test
+    @Timeout(value = 300, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    void failureOfStoppedMain_isNoError() throws Exception {
+        List<String> f = new ArrayList<>();
+        Program p = c -> () -> stopped(c, StateHaltedSupport::receive);
+        for (Options o : MODES) {
+            StateRun plain = run("stopped main", p, Cleanup.NONE, o, null, f);
+            if (plain.status() != Search.Status.COMPLETE || plain.thrown() != null) {
+                f.add(plain.label() + ": expected COMPLETE; " + plain.describe());
+            }
+            for (Cleanup c : List.of(Cleanup.FINALLY_ERROR, Cleanup.FINALLY_EXCEPTION, Cleanup.HANDLER_EXCEPTION)) {
+                StateRun r = run("stopped main", p, c, o, null, f);
+                if (StateHaltedSupport.THROWN.get() == 0 || !StateHaltedSupport.alike(plain, r)) {
+                    f.add(r.label() + ": differs from the plain form: " + r.describe() + " vs " + plain.describe());
+                }
+            }
+        }
+        report(f);
+    }
 
     /** q (task 2) and r (task 3) each read one message of main; p (task 4) and main wait for ever. */
     private static Program diamond() {

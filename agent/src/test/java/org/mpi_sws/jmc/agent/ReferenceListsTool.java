@@ -20,8 +20,8 @@ import java.util.stream.Stream;
 /**
  * Not a test: two tools that regenerate the pinned reference lists from a reference agent, written
  * as JUnit methods so that they run with the test class path. Each is off unless its own variable is
- * set, so setting {@code JMC_STATICINIT_REF_AGENT_JAR} for {@link OffModeReferenceIdentity} runs
- * neither:
+ * set, so setting {@code JMC_STATICINIT_REF_AGENT_JAR} for {@link OffModeReferenceIdentityTest}
+ * runs neither:
  *
  * <ul>
  *   <li>{@link #pinnedListFromReferenceAgent} needs {@code JMC_STATICINIT_PINNED_LIST_TOOL} (any

@@ -12,6 +12,7 @@ import java.util.Vector;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentSkipListMap;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
+import java.util.function.Consumer;
 
 /** What the replacements support under other strategies, but not under {@code jmt}. */
 public class JmtReplacementRefusalTest {
@@ -24,11 +25,55 @@ public class JmtReplacementRefusalTest {
                 () -> new ConcurrentSkipListMap<Integer, Integer>());
     }
 
+    private static void refusedCall(Consumer<ConcurrentHashMap<Integer, Integer>> call) {
+        refused(
+                "jmt",
+                "java.util.concurrent.ConcurrentHashMap: under jmt a call other than get, put,"
+                        + " putIfAbsent, containsKey and getOrDefault",
+                () -> {
+                    ConcurrentHashMap<Integer, Integer> map = new ConcurrentHashMap<>();
+                    map.put(1, 1);
+                    call.accept(map);
+                });
+    }
+
     @Test
     public void hashMap() {
-        String name = "java.util.concurrent.ConcurrentHashMap: use under jmt";
-        refused("jmt", name, () -> new ConcurrentHashMap<Integer, Integer>());
-        refused("jmt", name, () -> ConcurrentHashMap.newKeySet());
+        refusedCall(m -> m.containsValue(1));
+        refusedCall(m -> m.contains(1));
+        refusedCall(m -> m.size());
+        refusedCall(m -> m.mappingCount());
+        refusedCall(m -> m.isEmpty());
+        refusedCall(m -> m.putAll(Map.of(2, 2)));
+        refusedCall(m -> m.remove(1));
+        refusedCall(m -> m.remove(1, 1));
+        refusedCall(m -> m.replace(1, 2));
+        refusedCall(m -> m.replace(1, 1, 2));
+        refusedCall(m -> m.clear());
+        refusedCall(m -> m.compute(1, (k, v) -> 2));
+        refusedCall(m -> m.computeIfAbsent(1, k -> 2));
+        refusedCall(m -> m.computeIfPresent(1, (k, v) -> 2));
+        refusedCall(m -> m.merge(1, 1, Integer::sum));
+        refusedCall(m -> m.forEach((k, v) -> {}));
+        refusedCall(m -> m.replaceAll((k, v) -> 2));
+        refusedCall(m -> m.equals(Map.of(1, 1)));
+        refusedCall(m -> m.hashCode());
+        refusedCall(m -> m.toString());
+        refusedCall(m -> m.keys().hasMoreElements());
+        refusedCall(m -> m.elements().hasMoreElements());
+        refusedCall(m -> m.keySet().iterator().hasNext());
+        refusedCall(m -> m.values().iterator().hasNext());
+        refusedCall(m -> m.entrySet().iterator().hasNext());
+        refusedCall(m -> m.keySet().stream().count());
+        refusedCall(m -> ConcurrentHashMap.<Integer>newKeySet().add(1));
+    }
+
+    @Test
+    public void copyOfAMap() {
+        refused(
+                "jmt",
+                "java.util.concurrent.ConcurrentHashMap: copy of a map under jmt",
+                () -> new ConcurrentHashMap<>(Map.of(1, 1)));
     }
 
     /** A stream reads the elements without the monitor. */
@@ -52,7 +97,8 @@ public class JmtReplacementRefusalTest {
             assertEquals(2, sorted.get(1));
             refused(
                     "jmt",
-                    "java.util.concurrent.ConcurrentHashMap: use under jmt",
+                    "java.util.concurrent.ConcurrentHashMap: under jmt a map that the current"
+                            + " execution has not made",
                     () -> hashed.get(1));
             refused(
                     "jmt",
