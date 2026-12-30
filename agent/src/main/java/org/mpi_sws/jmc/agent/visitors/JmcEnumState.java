@@ -45,6 +45,11 @@ final class JmcEnumState {
 
     private static final String RUNTIME = "org/mpi_sws/jmc/runtime/JmcRefusal";
 
+    /**
+     * Final classes whose objects cannot change: a final field declared with one holds no
+     * state. A class that a program can extend is not among them; the runtime looks at the
+     * object instead.
+     */
     private static final Set<String> VALUES =
             Set.of(
                     "Ljava/lang/String;",
@@ -57,8 +62,6 @@ final class JmcEnumState {
                     "Ljava/lang/Float;",
                     "Ljava/lang/Double;",
                     "Ljava/lang/Class;",
-                    "Ljava/math/BigInteger;",
-                    "Ljava/math/BigDecimal;",
                     "Ljava/time/Duration;",
                     "Ljava/time/Instant;",
                     "Ljava/time/LocalDate;",

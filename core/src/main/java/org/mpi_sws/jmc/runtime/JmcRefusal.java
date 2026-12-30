@@ -583,8 +583,10 @@ public final class JmcRefusal {
      * Called after the read of a final field of an enum constant, inside the instrumented
      * packages, with the object that was read: the check ends as not supported if the object
      * can change. These cannot: no object, a {@code String}, an object of a class that wraps a
-     * primitive type, an enum constant, a {@code Class}, a lambda without captured variables,
-     * and an unmodifiable collection or map of the JDK that holds only such objects.
+     * primitive type, an enum constant, a {@code Class}, an object of exactly one of some
+     * classes of the JDK such as {@code BigDecimal} and {@code Duration}, a lambda without
+     * captured variables, and an unmodifiable collection or map of the JDK that holds only
+     * such objects.
      *
      * @param value the object that was read
      * @param type the name of the enum that declares the field
@@ -602,6 +604,23 @@ public final class JmcRefusal {
         }
     }
 
+    /** Classes of the JDK whose objects cannot change; an object of a subclass can. */
+    private static final java.util.Set<String> IMMUTABLE =
+            java.util.Set.of(
+                    "java.math.BigInteger",
+                    "java.math.BigDecimal",
+                    "java.time.Duration",
+                    "java.time.Instant",
+                    "java.time.LocalDate",
+                    "java.time.LocalTime",
+                    "java.time.LocalDateTime",
+                    "java.time.Period",
+                    "java.time.ZoneOffset",
+                    "java.util.regex.Pattern",
+                    "java.util.UUID",
+                    "java.util.Locale",
+                    "java.net.URI");
+
     private static boolean isValue(Object value, int depth) {
         if (value == null
                 || value instanceof String
@@ -613,6 +632,9 @@ public final class JmcRefusal {
             return true;
         }
         Class<?> c = value.getClass();
+        if (IMMUTABLE.contains(c.getName()) && c.getClassLoader() == null) {
+            return true;
+        }
         if (c.isHidden() && c.isSynthetic() && c.getDeclaredFields().length == 0) {
             return true;
         }
