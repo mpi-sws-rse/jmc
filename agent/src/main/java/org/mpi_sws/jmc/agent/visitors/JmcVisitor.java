@@ -414,6 +414,9 @@ public class JmcVisitor {
                         new JmcStaticMethodVisitor(
                                 new JmcSyncMethodVisitor(replacing, syncScanData),
                                 level != InstrumentationLevel.SYNC_POINTS_ONLY));
+        if (level != InstrumentationLevel.SYNC_POINTS_ONLY) {
+            cv = new JmcLateUseVisitor(cv, cr);
+        }
         accept(cr, tellsCreations(readValues, level) ? new JmcCreationVisitor(cv, hierarchy) : cv);
         return cw.toByteArray();
     }

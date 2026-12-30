@@ -977,17 +977,33 @@ public class JmcRuntimeUtils {
      * finished, so it comes after the classes that the JVM initialized inside its initializer;
      * {@link StaticInitOrder} says when that order is wrong. An interface, and a class of an
      * agent that does not instrument field accesses, register before their initializers run.
+     * A class that code after the end of a task or an execution was the first to use registers at its first use in an
+     * execution ({@link StaticInitOrder#firstUse(Class)}).
      * No class registers when the agent manages static initialization.
      *
      * @param clazz the instrumented class to register
      */
     public static void registerStaticInitializedClass(Class<?> clazz) {
+        if (StaticInitOrder.waitsForItsFirstUse(clazz)) {
+            return;
+        }
+        register(clazz, null);
+    }
+
+    /**
+     * Registers a class.
+     *
+     * @param clazz the class
+     * @param before the registered class whose initializer has to run after that of the class, or {@code null}
+     */
+    static void register(Class<?> clazz, Class<?> before) {
         // Also by a thread that is left over: it ends at its next call, and not here, inside the initializer.
         // Outside a check, threads can initialize classes at the same time.
         synchronized (staticInitializedClassesList) {
             if (staticInitializedClasses.add(clazz.getName())) {
                 LOGGER.debug("Static classes registered are : {}", clazz.getName());
-                staticInitializedClassesList.add(clazz);
+                int at = before == null ? -1 : staticInitializedClassesList.indexOf(before);
+                staticInitializedClassesList.add(at < 0 ? staticInitializedClassesList.size() : at, clazz);
                 if (clazz.isInterface()) {
                     StaticInitOrder.interfaceWithInitializer(clazz);
                 }

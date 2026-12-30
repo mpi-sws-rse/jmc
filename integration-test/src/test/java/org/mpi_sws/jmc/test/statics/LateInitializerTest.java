@@ -1,5 +1,9 @@
 package org.mpi_sws.jmc.test.statics;
 
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
+import org.mpi_sws.jmc.annotations.JmcIgnoreInstrumentation;
+import org.junit.jupiter.params.provider.CsvSource;
+import java.util.concurrent.ConcurrentHashMap;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -170,16 +174,8 @@ class LateInitializerTest {
 
     /** The program, then another one that uses the class as usual. */
     private static void checkBoth(String strategy, Use use, Runnable program) throws Exception {
-        JmcModelCheckerReport first;
-        try {
-            first = check(strategy, program);
-        } catch (JmcCheckerException e) {
-            // Trust compares: the first execution did not have the events of the initializer, the next ones have them at
-            // their start. It says so, and the class is not lost: the same program passes from now on.
-            assertEquals("trust", strategy, e.getMessage());
-            assertTrue(e.getMessage().contains("did not repeat an execution"), e.getMessage());
-            first = check(strategy, program);
-        }
+        // The later executions do not run the initializer again: no execution uses the class.
+        JmcModelCheckerReport first = check(strategy, program);
         assertNull(first.getErrorMessage());
         assertTrue(first.getTotalIterations() > 0);
         JmcModelCheckerReport next = check(strategy, use.read);
@@ -257,6 +253,125 @@ class LateInitializerTest {
             WithAPool.pool.shutdown();
         });
         assertNull(next.getErrorMessage());
+    }
+
+    /** Counts the runs of the initializers; no part of a program. */
+    @JmcIgnoreInstrumentation
+    static final class Runs {
+        static final Map<String, Integer> OF = new ConcurrentHashMap<>();
+
+        static void add(String type) {
+            OF.merge(type, 1, Integer::sum);
+        }
+
+        static int of(String type) {
+            return OF.getOrDefault(type, 0);
+        }
+    }
+
+    static class ByField {
+        static Box box = make(0);
+
+        static {
+            Runs.add("field");
+        }
+    }
+
+    static class ByMethod {
+        private static Box box = make(0);
+
+        static {
+            Runs.add("method");
+        }
+
+        static Box box() {
+            return box;
+        }
+    }
+
+    static class ByConstructor {
+        private static Box box = make(0);
+
+        static {
+            Runs.add("constructor");
+        }
+
+        final Box mine;
+
+        ByConstructor() {
+            mine = box;
+        }
+    }
+
+    static class UnderTrust {
+        static Box box = make(0);
+
+        static {
+            Runs.add("trust");
+        }
+    }
+
+    static class OfTheLateOne {
+        static Box box = make(0);
+
+        static {
+            Runs.add("of the late one");
+        }
+    }
+
+    static class UsesALateOne {
+        static Box box = new Box(OfTheLateOne.box.value);
+    }
+
+    private static Box boxOf(String use) {
+        return switch (use) {
+            case "field" -> ByField.box;
+            case "method" -> ByMethod.box();
+            case "constructor" -> new ByConstructor().mine;
+            case "trust" -> UnderTrust.box;
+            default -> OfTheLateOne.box;
+        };
+    }
+
+    /** Clean-up code changes what the initializer has made; only the program's own use runs the initializer again. */
+    @ParameterizedTest
+    @CsvSource({"random, field", "random, method", "random, constructor", "trust, trust"})
+    void theFirstUseInAnExecutionRunsTheInitializer(String strategy, String use) throws Exception {
+        assumeFalse(isManaged());
+        check(strategy, () -> waitForEver(() -> boxOf(use).value = 7));
+        assertEquals(1, Runs.of(use), "runs after the clean-up");
+        JmcModelCheckerReport next = check(strategy, () -> {
+            Box seen = boxOf(use);
+            expect(seen.value);
+            seen.value = 5;
+            Box race = new Box(0);
+            Thread t = new Thread(() -> race.value++);
+            t.start();
+            race.value++;
+            try {
+                t.join();
+            } catch (InterruptedException e) {
+                throw new IllegalStateException(e);
+            }
+        });
+        assertNull(next.getErrorMessage());
+        assertTrue(next.getTotalIterations() > 1);
+        assertEquals(1 + next.getTotalIterations(), Runs.of(use), "once in every execution that uses the class");
+    }
+
+    /** The class with the initializer that uses the other one registers after it. */
+    @Test
+    void anInitializerCanBeTheFirstUse() throws Exception {
+        assumeFalse(isManaged());
+        String use = "of the late one";
+        check("random", () -> waitForEver(() -> boxOf(use).value = 7));
+        for (int i = 0; i < 2; i++) {
+            assertNull(check("random", () -> {
+                expect(UsesALateOne.box.value);
+                expect(OfTheLateOne.box.value);
+                OfTheLateOne.box.value = 5;
+            }).getErrorMessage());
+        }
     }
 
     /** Nobody could run that thread. The class is lost, so the check cannot go on. */

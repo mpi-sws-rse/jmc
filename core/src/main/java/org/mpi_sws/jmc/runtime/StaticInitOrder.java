@@ -3,10 +3,13 @@ package org.mpi_sws.jmc.runtime;
 import org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException;
 
 import java.lang.reflect.Field;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.ArrayDeque;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -206,6 +209,22 @@ public final class StaticInitOrder {
     /** The entries of {@link #FAILED_IN} for initializers that have begun late. */
     private static final Map<Object, String> LATE_FAILURES = new ConcurrentHashMap<>();
 
+    /** The classes whose initializer has begun late and has not registered its class yet. */
+    private static final Set<Class<?>> BEGUN_LATE = ConcurrentHashMap.newKeySet();
+
+    /**
+     * The classes that no execution has used yet, although the JVM has initialized them, late (see {@link
+     * Generation#beginsLate}). Java would initialize them at their first use in an execution, and until then not at
+     * all, so they do not register: their initializers are not run at the start of an execution.
+     */
+    private static final Set<Class<?>> WAITING = ConcurrentHashMap.newKeySet();
+
+    /** Whether {@link #WAITING} or {@link #FIRST_USES} has an element. */
+    private static volatile boolean anyWaiting;
+
+    /** The classes of {@link #WAITING} whose initializer a thread runs for the first use, with that thread. */
+    private static final Map<Class<?>, Thread> FIRST_USES = new ConcurrentHashMap<>();
+
     /** Whether {@link #INTERFACES} has an element. */
     private static volatile boolean anyInterface;
 
@@ -221,6 +240,7 @@ public final class StaticInitOrder {
         frame.late = Generation.beginsLate();
         if (frame.late) {
             lateOnes.incrementAndGet();
+            BEGUN_LATE.add(type);
         }
         // In this order: after an error of the JVM in between, the number is too large, which only costs time.
         running.incrementAndGet();
@@ -307,6 +327,7 @@ public final class StaticInitOrder {
     }
 
     private static void noteFailure(Class<?> type, Throwable thrown) {
+        BEGUN_LATE.remove(type);
         String start =
                 "the static initializer of class "
                         + type.getName()
@@ -455,6 +476,143 @@ public final class StaticInitOrder {
                     markWrong(other, refusal);
                 }
             }
+        }
+    }
+
+    /**
+     * Whether a class whose initializer the JVM has just run has to wait for its first use in an execution. Asked once,
+     * when the class would register.
+     *
+     * @param type the class
+     * @return whether its initializer has begun late
+     */
+    static boolean waitsForItsFirstUse(Class<?> type) {
+        if (!BEGUN_LATE.remove(type)) {
+            return false;
+        }
+        WAITING.add(type);
+        anyWaiting = true;
+        return true;
+    }
+
+    /**
+     * Called at the entry of a static method and of a constructor of a class with a static initializer.
+     *
+     * @param type the class
+     */
+    public static void firstUse(Class<?> type) {
+        if (anyWaiting) {
+            useOf(type);
+        }
+    }
+
+    /**
+     * Called before an access to a static field of another class.
+     *
+     * @param owner the internal name of the class that the access names
+     * @param name the name of the field
+     */
+    public static void firstUse(String owner, String name) {
+        if (anyWaiting) {
+            // The class that declares the field is the one that the JVM initializes. The classes that wait are few.
+            for (Set<Class<?>> types : List.of(WAITING, FIRST_USES.keySet())) {
+                for (Class<?> type : types) {
+                    if (declaring(owner, name, type.getClassLoader()) == type) {
+                        useOf(type);
+                        return;
+                    }
+                }
+            }
+        }
+    }
+
+    /** Runs the initializer of a class that waits, if the calling thread uses it in an execution. */
+    private static void useOf(Class<?> type) {
+        Thread other = FIRST_USES.get(type);
+        if (other == null && !WAITING.contains(type)) {
+            return;
+        }
+        Class<?> again = AGAIN.get();
+        if (again == null && (isInALateOne() || JmcRuntime.isOutside() || JmcRuntime.isPastItsEnd())) {
+            return;
+        }
+        if (other != null) {
+            if (other != Thread.currentThread()) {
+                JmcRefusal.record("class " + type.getName() + " is used by a task while another task initializes it");
+            }
+            return;
+        }
+        for (Class<?> parent = type.getSuperclass(); parent != null; parent = parent.getSuperclass()) {
+            if (WAITING.contains(parent)) {
+                useOf(parent);
+                break;
+            }
+        }
+        if (FIRST_USES.putIfAbsent(type, Thread.currentThread()) != null) {
+            return;
+        }
+        boolean stays = false;
+        try {
+            if (again != null) {
+                // The initializer of a registered class uses it, at the start of an execution.
+                AGAIN.set(type);
+                try {
+                    run(type, "$staticInitExplicit");
+                } finally {
+                    AGAIN.set(again);
+                }
+                JmcRuntimeUtils.register(type, again);
+            } else {
+                begin(type);
+                run(type, "$staticInitImplicit");
+                end(type);
+                JmcRuntimeUtils.register(type, null);
+            }
+        } catch (Throwable thrown) {
+            if (again == null) {
+                if (isAStop(thrown)) {
+                    // JMC has ended the task. The class can be used in the next execution, unlike in the JVM.
+                    stays = true;
+                    end(type);
+                } else {
+                    failed(type, thrown);
+                }
+            }
+            throw thrown;
+        } finally {
+            if (!stays) {
+                WAITING.remove(type);
+            }
+            FIRST_USES.remove(type);
+            anyWaiting = !WAITING.isEmpty() || !FIRST_USES.isEmpty();
+        }
+    }
+
+    private static boolean isAStop(Throwable thrown) {
+        return thrown instanceof ThreadExit
+                || thrown instanceof HaltExecutionException
+                || thrown instanceof HaltTaskException
+                || thrown instanceof HaltCheckerException
+                || JmcRuntime.isToldToStop();
+    }
+
+    /** Calls a method that the agent has generated; what the initializer throws comes out as from the JVM. */
+    private static void run(Class<?> type, String method) {
+        try {
+            Method body = type.getDeclaredMethod(method);
+            body.setAccessible(true);
+            body.invoke(null);
+        } catch (InvocationTargetException e) {
+            Throwable thrown = e.getCause();
+            if (thrown instanceof Error error) {
+                throw error;
+            }
+            if (thrown instanceof RuntimeException stop && isAStop(thrown)) {
+                throw stop;
+            }
+            throw new ExceptionInInitializerError(thrown);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
         }
     }
 
