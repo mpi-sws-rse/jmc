@@ -150,6 +150,13 @@ class LatePlainTest {
         }
     }
 
+    /** The JDK's timer for virtual threads still waits for the time that is of no use any more. */
+    @Test
+    @EnabledForJreRange(min = JRE.JAVA_21)
+    void aVirtualThreadThatHasEndedPasses() throws Exception {
+        passes("virtual has waited with a time limit", true);
+    }
+
     /** The one waits in one look and runs in the next. */
     @Test
     void aThreadThatTheUserVouchesForCanWaitNowAndThen() throws Exception {

@@ -1521,7 +1521,7 @@ public final class MpLauncher {
                 }
                 partialNanos = System.nanoTime() - exportStart;
             }
-            printLimits(CheckLimits.noted());
+            printLimits(result);
             if (result.timedOut()) {
                 // With or without an export: the distinct counts reached so far, marked partial.
                 printPartialCount(result, runDir);
@@ -1549,11 +1549,7 @@ public final class MpLauncher {
         System.out.println("ran:        " + result.ran() + " iterations");
         System.out.println("blocked:    " + result.blockedIterations() + " (counted by the strategy)");
         System.out.println("completed:  " + (result.ran() - result.blockedIterations()));
-        // Of the root, whose check ran in this JVM.
-        printLimits(CheckLimits.noted());
-        if (result.split()) {
-            System.out.println("limit:      the limits of the workers' executions are only in their logs");
-        }
+        printLimits(result);
         System.out.println("items:      " + result.itemIterations() + (result.workersLost() == 0 ? ""
                 : "; " + result.workersLost() + " worker(s) lost, the run continued without them"));
         System.out.printf(Locale.ROOT, "elapsed:    %.3f s%n", elapsedSeconds);
@@ -2544,6 +2540,14 @@ public final class MpLauncher {
                         + " [--no-pairing-check] [--witness <file or dir/>]] [--graphs <store> [--graphs-limit N]]"
                         + " [--split W [--k K]] [--worker <run dir> <id>]");
         return 2;
+    }
+
+    /** The limits of a run with {@code --split}: those of the root, whose check ran in this JVM. */
+    private static void printLimits(SplitCoordinator.Result result) {
+        printLimits(CheckLimits.noted());
+        if (result.split()) {
+            System.out.println("limit:      the limits of the workers' executions are only in their logs");
+        }
     }
 
     /** What the result does not cover, one line each; no line if there is nothing. */

@@ -352,6 +352,10 @@ final class PlainThreads {
         }
         if (group.getParent() == null
                 || group.getParent().getParent() == null && group.getName().equals("InnocuousThreadGroup")) {
+            if (t.getName().startsWith("VirtualThread-unparker")) {
+                // It only wakes virtual threads, which a dump shows, and can wait for the time of one that has ended.
+                return Look.LEFT_OUT;
+            }
             Look look = lookAtOneOfTheJvm(t.getStackTrace());
             if (look != null) {
                 return look;

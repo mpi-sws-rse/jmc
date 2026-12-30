@@ -235,6 +235,22 @@ final class LateLibrary {
                     PlainLocks.sleep(200);
                 }
                 case "virtual sleeps" -> virtual(() -> PlainLocks.sleep(3000));
+                case "virtual has waited with a time limit" -> {
+                    LinkedBlockingQueue<Integer> queue = new LinkedBlockingQueue<>();
+                    CountDownLatch ended = new CountDownLatch(1);
+                    virtual(
+                            () -> {
+                                try {
+                                    queue.poll(30, TimeUnit.SECONDS);
+                                } catch (InterruptedException e) {
+                                    // ends
+                                }
+                                ended.countDown();
+                            });
+                    PlainLocks.sleep(200);
+                    queue.add(1);
+                    ended.await();
+                }
                 case "virtual computes" -> {
                     boolean[] ends = new boolean[1];
                     virtual(
