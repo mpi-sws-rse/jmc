@@ -1,6 +1,7 @@
 package org.mpi_sws.jmc.test.statics;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -8,6 +9,7 @@ import static org.mpi_sws.jmc.test.statics.StaticChecks.assertAllInitial;
 import static org.mpi_sws.jmc.test.statics.StaticChecks.assertRacyCheckInitial;
 import static org.mpi_sws.jmc.test.statics.StaticChecks.assertRefused;
 import static org.mpi_sws.jmc.test.statics.StaticChecks.assertTwoRacyChecksInitial;
+import static org.mpi_sws.jmc.test.statics.StaticChecks.check;
 import static org.mpi_sws.jmc.test.statics.StaticChecks.explored;
 import static org.mpi_sws.jmc.test.statics.StaticChecks.observe;
 import static org.mpi_sws.jmc.test.statics.StaticChecks.refusalIn;
@@ -31,6 +33,7 @@ import org.mpi_sws.jmc.annotations.JmcIgnoreInstrumentation;
 import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
 import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
 import org.mpi_sws.jmc.checker.JmcModelChecker;
+import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
 import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 import org.mpi_sws.jmc.runtime.HaltExecutionException;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
@@ -222,6 +225,25 @@ public class SwitchTableTest {
     @ValueSource(strings = {"random", "pct", "trust"})
     void switchInAMethodOfTheEnum(String strategy) throws Exception {
         assertAlways(12, strategy, SwitchTableInEnum.InThreads.class);
+    }
+
+    /**
+     * A check says when the code of an enum uses variables of other classes. The table is a static
+     * field of another class, but no variable of the program, so there is nothing to say.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "trust"})
+    void switchInAMethodOfTheEnumIsNoLimit(String strategy) throws Exception {
+        Supplier<Integer> program = program(SwitchTableInEnum.InThreads.class);
+        Set<Integer> results = new TreeSet<>();
+        JmcModelCheckerReport report =
+                check(strategy, ITERATIONS, () -> results.add(program.get()));
+        assertEquals(Set.of(12), results);
+        String name = SwitchTableInEnum.class.getName();
+        List<String> limits = report.getLimits();
+        assertTrue(limits.stream().noneMatch(limit -> limit.contains(name)), limits.toString());
+        String incomplete = String.valueOf(report.getIncomplete());
+        assertFalse(incomplete.contains(name), incomplete);
     }
 
     /** The table is filled while the JVM initialises the enum, which happens once. */
