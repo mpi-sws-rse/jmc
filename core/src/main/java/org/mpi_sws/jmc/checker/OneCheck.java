@@ -5,6 +5,7 @@ import java.util.concurrent.TimeUnit;
 import org.mpi_sws.jmc.api.mp.MpThread;
 import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 import org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException;
+import org.mpi_sws.jmc.runtime.CheckLimits;
 import org.mpi_sws.jmc.runtime.GenerationCarrier;
 import org.mpi_sws.jmc.runtime.JmcRefusal;
 
@@ -15,6 +16,9 @@ import org.mpi_sws.jmc.runtime.JmcRefusal;
  * <p>An earlier check can still run although its caller has given it up, for example after a time limit of
  * JUnit that runs the test on a thread of its own. The next check waits a while for it to end, and is refused
  * if it does not.
+ *
+ * <p>The check that runs does not count the waiting thread as one that could still run code of its program. If that
+ * program has started the thread, this is wrong; the two cases look alike, so the attempt is a limit of the result.
  */
 public final class OneCheck {
 
@@ -74,6 +78,7 @@ public final class OneCheck {
         synchronized Runnable begin() throws JmcCheckerException {
             if (busy) {
                 refuseInside();
+                noteAttempt();
                 throw refusal();
             }
             if (closed) {
@@ -111,8 +116,14 @@ public final class OneCheck {
      */
     public static Hold hold() throws JmcCheckerException {
         refuseInside();
-        if (!FREE.tryAcquire() && (Thread.currentThread() == owner || !becomesFree())) {
-            throw refusal();
+        if (!FREE.tryAcquire()) {
+            if (Thread.currentThread() == owner) {
+                throw refusal();
+            }
+            noteAttempt();
+            if (!becomesFree()) {
+                throw refusal();
+            }
         }
         owner = Thread.currentThread();
         refused = false;
@@ -131,6 +142,15 @@ public final class OneCheck {
         }
     }
 
+    /** Notes for the check that runs that another thread wants to begin one, whether it then waits or is refused. */
+    private static void noteAttempt() {
+        CheckLimits.note(
+                "the thread \""
+                        + Thread.currentThread().getName()
+                        + "\" tried to begin another check during this one; if the program of this check has started"
+                        + " that thread, what the thread does in the program is not covered");
+    }
+
     private static JmcCheckerException refusal() {
         refused = true;
         Thread running = owner;
@@ -143,7 +163,7 @@ public final class OneCheck {
     }
 
     private static boolean becomesFree() {
-        try {
+        try (JmcRefusal.Supervision waits = JmcRefusal.supervise()) {
             return FREE.tryAcquire(refused ? Math.min(AGAIN_MILLIS, WAIT_MILLIS) : WAIT_MILLIS, TimeUnit.MILLISECONDS);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();

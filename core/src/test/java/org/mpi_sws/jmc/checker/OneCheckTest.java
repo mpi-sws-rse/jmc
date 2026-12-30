@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Path;
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
@@ -228,6 +229,100 @@ class OneCheckTest {
         assertEquals(text, first.get().getMessage());
         assertEquals(text, second.get().getMessage());
         assertEquals(3, checker().check(inner).getTotalIterations());
+    }
+
+    private static final String ATTEMPT = "\" tried to begin another check during this one";
+
+    /** Two checks at once: the second waits, and the first does not take it for a thread of its program. */
+    @Test
+    void aSecondCheckWaitsForTheFirst() throws Exception {
+        AtomicReference<Object> second = new AtomicReference<>();
+        AtomicReference<Thread> waits = new AtomicReference<>();
+        JmcModelCheckerReport first =
+                checker()
+                        .check(
+                                new JmcFunctionalTestTarget(
+                                        "first",
+                                        () -> {
+                                            if (waits.get() == null) {
+                                                waits.set(startAnotherCheck(second));
+                                                awaitWaiting(waits.get());
+                                            }
+                                        }));
+        waits.get().join();
+        assertEquals(3, first.getTotalIterations());
+        assertEquals(1, first.getLimits().size(), first.getLimits().toString());
+        assertTrue(first.getLimits().get(0).startsWith("the thread \"second" + ATTEMPT), first.getLimits().get(0));
+        assertEquals(List.of(), ((JmcModelCheckerReport) second.get()).getLimits());
+    }
+
+    /** The refused thread has ended before the check has: only the limit tells of it. */
+    @Test
+    void aRefusedAttemptIsALimit() throws Exception {
+        AtomicReference<Object> second = new AtomicReference<>();
+        JmcFunctionalTestTarget other = new JmcFunctionalTestTarget("other", () -> {});
+        OneCheck.Hold hold = OneCheck.hold();
+        try {
+            JmcModelCheckerReport first =
+                    checker()
+                            .check(
+                                    new JmcFunctionalTestTarget(
+                                            "first",
+                                            () -> {
+                                                if (second.get() == null) {
+                                                    Thread thread =
+                                                            new Thread(
+                                                                    () ->
+                                                                            second.set(
+                                                                                    refusalOf(
+                                                                                            () ->
+                                                                                                    checker()
+                                                                                                            .check(
+                                                                                                                    other,
+                                                                                                                    hold))),
+                                                                    "second");
+                                                    thread.start();
+                                                    joinPlainly(thread);
+                                                }
+                                            }),
+                                    hold);
+            assertRefused((JmcCheckerException) second.get(), Thread.currentThread().getName());
+            assertEquals(3, first.getTotalIterations());
+            assertEquals(1, first.getLimits().size(), first.getLimits().toString());
+            assertTrue(first.getLimits().get(0).startsWith("the thread \"second" + ATTEMPT), first.getLimits().get(0));
+            assertEquals(List.of(), checker().check(other, hold).getLimits());
+        } finally {
+            hold.close();
+        }
+    }
+
+    private Thread startAnotherCheck(AtomicReference<Object> result) {
+        Thread thread =
+                new Thread(
+                        () -> {
+                            try {
+                                result.set(checker().check(new JmcFunctionalTestTarget("second", () -> {})));
+                            } catch (Throwable e) {
+                                result.set(e);
+                            }
+                        },
+                        "second");
+        thread.start();
+        return thread;
+    }
+
+    private static void joinPlainly(Thread thread) {
+        try {
+            thread.join();
+        } catch (InterruptedException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static void awaitWaiting(Thread thread) {
+        while (thread.getState() != Thread.State.TIMED_WAITING) {
+            Thread.onSpinWait();
+        }
     }
 
     private interface Check {
