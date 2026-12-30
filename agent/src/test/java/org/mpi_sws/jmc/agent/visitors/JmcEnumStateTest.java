@@ -862,6 +862,13 @@ class JmcEnumStateTest {
                         staticReader("made/Other"),
                         new Files().with("made/Other", madeStatic("made/Other", 0, Opcodes.ACC_FINAL))),
                 "static and final");
+        assertEquals(
+                0,
+                usesOfOthers(
+                        true,
+                        staticReader("made/Other"),
+                        new Files().with("made/Other", made("made/Other", "java/lang/Object", 0, false))),
+                "a constant of an interface of the class");
     }
 
     /** The agent makes events in the class of a constant that is not marked as an enum. */

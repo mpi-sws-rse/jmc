@@ -42,10 +42,6 @@ class EnumCodeTest {
         static int x;
     }
 
-    interface Holder {
-        Integer HELD = Integer.valueOf(3000);
-    }
-
     enum ByFields {
         ONE;
 
@@ -112,7 +108,7 @@ class EnumCodeTest {
         }
 
         void add(Cell c) {
-            if (c.same + own + TWO.own + values().length + COUNT + ByFields.ONE.ordinal() + Holder.HELD != 5009) {
+            if (c.same + own + TWO.own + values().length + COUNT + ByFields.ONE.ordinal() != 2009) {
                 throw new AssertionError("wrong sum");
             }
             System.out.flush();

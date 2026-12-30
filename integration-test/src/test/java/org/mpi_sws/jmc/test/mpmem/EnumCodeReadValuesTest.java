@@ -53,7 +53,9 @@ class EnumCodeReadValuesTest {
     @ValueSource(strings = {"jmt", "trust", "must", "random"})
     void theResultNamesTheEnum(String strategy) throws Exception {
         String limit =
-                "the code of the enum " + Op.class.getName() + " reads or writes fields of other classes, which JMC does not see";
+                "the code of the enum "
+                        + Op.class.getName()
+                        + " reads or writes fields of other classes, which JMC does not see";
         JmcModelCheckerReport report = check(strategy, () -> assertEquals(0, Op.ONE.read(new Cell())));
         assertEquals(List.of(limit), List.copyOf(report.getLimits()));
         assertEquals(strategy.equals("random") ? null : limit, report.getIncomplete());
