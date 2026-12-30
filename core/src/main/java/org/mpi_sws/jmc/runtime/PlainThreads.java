@@ -130,7 +130,7 @@ final class PlainThreads {
             Look look = lookAt(t);
             if (look == Look.GOES_ON) {
                 goesOn[0] =
-                        t.getThreadGroup() != null && t.getThreadGroup().getName().equals("CarrierThreads")
+                        t.getClass().getName().equals("jdk.internal.misc.CarrierThread")
                                 ? "virtual thread on \"" + t.getName() + "\""
                                 : t.getClass().getName() + " \"" + t.getName() + "\"";
                 return look;
@@ -330,7 +330,10 @@ final class PlainThreads {
         }
 
         private static Look lookAt(Matcher first, String stack, long self) {
-            if (Long.parseLong(first.group(1)) == self || stack.contains("org.mpi_sws.jmc.api.mp.MpThread.run(")) {
+            // The JVM polls sockets with a virtual thread of its own from Java 22 on, or so.
+            if (Long.parseLong(first.group(1)) == self
+                    || stack.contains("org.mpi_sws.jmc.api.mp.MpThread.run(")
+                    || stack.contains("java.base/sun.nio.ch.Poller.subPollerLoop(")) {
                 return Look.LEFT_OUT;
             }
             String state = first.group(4);

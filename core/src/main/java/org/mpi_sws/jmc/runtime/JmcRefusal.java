@@ -405,20 +405,31 @@ public final class JmcRefusal {
     }
 
     /**
-     * Takes the lock of code that goes on as plain Java, for at most the time that such code has.
+     * Takes the lock of code that goes on as plain Java, for at most the time that such code has. The wait ends with
+     * the check: a thread that the check has stopped may hold the lock for ever.
      *
      * @return the lock
-     * @throws JmcUnsupportedFeatureException if the time is up
+     * @throws JmcUnsupportedFeatureException if the time is up or the check is over
      */
     public static ReentrantLock lockForPlainCode() {
-        ReentrantLock lock = plainLock();
+        Run asked = run;
+        // The check can have ended since the caller was refused; then nobody shares the lock.
+        ReentrantLock lock = asked == null ? new ReentrantLock() : asked.plain;
         long end = System.nanoTime() + MOST_PLAIN_NANOS;
         boolean interrupted = false;
         try {
             while (true) {
                 try {
-                    if (lock.tryLock(end - System.nanoTime(), TimeUnit.NANOSECONDS)) {
+                    if (lock.tryLock(10, TimeUnit.MILLISECONDS)) {
                         return lock;
+                    }
+                    if (run != asked) {
+                        throw new JmcUnsupportedFeatureException(
+                                "not supported: a lock in code that JMC does not control was not free before the check"
+                                        + " ended");
+                    }
+                    if (System.nanoTime() - end < 0) {
+                        continue;
                     }
                     throw new JmcUnsupportedFeatureException(
                             "not supported: a lock in code that JMC does not control was not free for "

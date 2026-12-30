@@ -48,6 +48,11 @@ class PlainThreadsDumpTest {
     void otherThreadsDoNot() {
         assertEquals(Look.LEFT_OUT, look(""));
         assertEquals(Look.LEFT_OUT, look("#30 \"p\" RUNNABLE 2025-10-01T10:00:00Z\n" + SLEEPS));
+        assertEquals(
+                Look.LEFT_OUT,
+                look("#40 \"SubPoller-0\" virtual WAITING 2025-10-01T10:00:00Z\n"
+                        + PARKED
+                        + "    at java.base/sun.nio.ch.Poller.subPollerLoop(Poller.java:248)\n"));
         assertEquals(Look.LEFT_OUT, look("#99 \"the thread that looks\" virtual\n" + SLEEPS));
     }
 
