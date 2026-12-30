@@ -65,6 +65,8 @@ final class LateLibrary {
                             new Thread(
                                     () -> {
                                         awaitWithLimit(execution);
+                                        // Main still has to end; the check then looks for up to a second.
+                                        PlainLocks.sleep(100);
                                         called = System.nanoTime();
                                         callback.run();
                                     },

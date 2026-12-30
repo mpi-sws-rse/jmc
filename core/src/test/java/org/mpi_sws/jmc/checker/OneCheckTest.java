@@ -296,6 +296,29 @@ class OneCheckTest {
         }
     }
 
+    /** The thread waits while two checks run, one after the other: it is a limit of both. */
+    @Test
+    void aThreadThatWaitsIsALimitOfEachCheckMeanwhile() throws Exception {
+        AtomicReference<Object> second = new AtomicReference<>();
+        JmcFunctionalTestTarget target = new JmcFunctionalTestTarget("held", () -> {});
+        OneCheck.Hold hold = OneCheck.hold();
+        Thread waits;
+        try {
+            waits = startAnotherCheck(second);
+            awaitWaiting(waits);
+            for (int i = 0; i < 2; i++) {
+                List<String> limits = checker().check(target, hold).getLimits();
+                assertEquals(1, limits.size(), limits.toString());
+                assertTrue(limits.get(0).startsWith("the thread \"second" + ATTEMPT), limits.get(0));
+            }
+        } finally {
+            hold.close();
+        }
+        waits.join();
+        assertEquals(List.of(), ((JmcModelCheckerReport) second.get()).getLimits());
+        assertEquals(List.of(), checker().check(target).getLimits());
+    }
+
     private Thread startAnotherCheck(AtomicReference<Object> result) {
         Thread thread =
                 new Thread(

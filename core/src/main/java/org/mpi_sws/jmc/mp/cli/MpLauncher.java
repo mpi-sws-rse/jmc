@@ -1885,6 +1885,7 @@ public final class MpLauncher {
         // replayed process must fail the same check at the same point, and its awaiter goes on.
         replay.setAssertionsAsErr(GraphReplayStrategy.hasError(threads));
         String failure = null;
+        List<String> limits = List.of();
         try {
             JmcCheckerConfiguration config = new JmcCheckerConfiguration.Builder()
                     .strategyType("mp-random")
@@ -1895,8 +1896,8 @@ public final class MpLauncher {
                     .wipeReportPath(true)
                     .strategyConstructor(c -> replay)
                     .build();
-            new JmcModelChecker(config).check(new JmcFunctionalTestTarget(programClass.getName(),
-                    () -> MpProcess.runMain(program)));
+            limits = new JmcModelChecker(config).check(new JmcFunctionalTestTarget(programClass.getName(),
+                    () -> MpProcess.runMain(program))).getLimits();
         } catch (JmcCheckerException e) {
             failure = e.getMessage() != null ? e.getMessage() : e.toString();
         } catch (RuntimeException | Error e) {
@@ -1916,7 +1917,7 @@ public final class MpLauncher {
             status = namedCommand != null && JmcRuntime.boundMessage() != null ? EXIT_INCOMPLETE : 1;
         } else {
             System.out.println("replay: reproduced (" + replay.events() + " events, " + threads.size() + " threads)");
-            printLimits(CheckLimits.noted());
+            printLimits(limits);
             status = 0;
         }
         for (String w : new java.util.LinkedHashSet<>(warnings)) {

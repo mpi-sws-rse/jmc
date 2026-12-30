@@ -1,5 +1,7 @@
 package org.mpi_sws.jmc.checker;
 
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import org.mpi_sws.jmc.api.mp.MpThread;
@@ -18,7 +20,7 @@ import org.mpi_sws.jmc.runtime.JmcRefusal;
  * if it does not.
  *
  * <p>The check that runs does not count the waiting thread as one that could still run code of its program. If that
- * program has started the thread, this is wrong; the two cases look alike, so the attempt is a limit of the result.
+ * program has started the thread, this is wrong; the two cases look alike, so the attempt is a limit of the result, for each check that runs while the thread waits.
  */
 public final class OneCheck {
 
@@ -33,6 +35,9 @@ public final class OneCheck {
 
     /** The thread that runs the check, or that has taken the hold if none runs; or null. */
     private static volatile Thread owner;
+
+    /** The threads that wait for their turn. */
+    private static final Set<Thread> WAITING = ConcurrentHashMap.newKeySet();
 
     /** Whether a check was refused since the last one that could begin. */
     private static volatile boolean refused;
@@ -78,7 +83,7 @@ public final class OneCheck {
         synchronized Runnable begin() throws JmcCheckerException {
             if (busy) {
                 refuseInside();
-                noteAttempt();
+                noteAttempt(Thread.currentThread());
                 throw refusal();
             }
             if (closed) {
@@ -120,7 +125,6 @@ public final class OneCheck {
             if (Thread.currentThread() == owner) {
                 throw refusal();
             }
-            noteAttempt();
             if (!becomesFree()) {
                 throw refusal();
             }
@@ -143,12 +147,21 @@ public final class OneCheck {
     }
 
     /** Notes for the check that runs that another thread wants to begin one, whether it then waits or is refused. */
-    private static void noteAttempt() {
+    private static void noteAttempt(Thread thread) {
         CheckLimits.note(
                 "the thread \""
-                        + Thread.currentThread().getName()
+                        + thread.getName()
                         + "\" tried to begin another check during this one; if the program of this check has started"
                         + " that thread, what the thread does in the program is not covered");
+    }
+
+    /**
+     * Begins the limits of a check. A thread that waits already is one of them: its own note can be gone, because
+     * several checks can run while it waits.
+     */
+    static void beginLimits() {
+        CheckLimits.begin();
+        WAITING.forEach(OneCheck::noteAttempt);
     }
 
     private static JmcCheckerException refusal() {
@@ -163,11 +176,17 @@ public final class OneCheck {
     }
 
     private static boolean becomesFree() {
+        Thread caller = Thread.currentThread();
+        // In this order: a check that begins now finds the thread, or the note comes after its begin.
+        WAITING.add(caller);
+        noteAttempt(caller);
         try (JmcRefusal.Supervision waits = JmcRefusal.supervise()) {
             return FREE.tryAcquire(refused ? Math.min(AGAIN_MILLIS, WAIT_MILLIS) : WAIT_MILLIS, TimeUnit.MILLISECONDS);
         } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
+            caller.interrupt();
             return false;
+        } finally {
+            WAITING.remove(caller);
         }
     }
 }

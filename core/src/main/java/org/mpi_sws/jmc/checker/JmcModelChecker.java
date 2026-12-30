@@ -20,6 +20,8 @@ import org.mpi_sws.jmc.strategies.ExecutionReportingStrategy;
 import org.mpi_sws.jmc.strategies.SchedulingStrategy;
 import org.mpi_sws.jmc.util.ExceptionUtil;
 
+import java.util.List;
+
 /**
  * Manages a JMC model-checking run from start to finish.
  *
@@ -276,7 +278,7 @@ public class JmcModelChecker {
         }
         emptySolvers();
         CheckAssumptions.begin();
-        CheckLimits.begin();
+        OneCheck.beginLimits();
         // Before the set-up: from then on the runtime takes a thread that it does not know for a task.
         JmcRefusal.begin();
         boolean setUp = false;
@@ -571,11 +573,15 @@ public class JmcModelChecker {
                     report.getBlockedIterations());
             LOGGER.info("Model checking explored: {} blocked iterations", report.getBlockedIterations());
             report.setLimits(CheckLimits.noted());
-            for (String limit : report.getLimits()) {
-                LOGGER.warn("The result holds under this limit: {}", limit);
-            }
+            logLimits(report.getLimits());
         }
         return report;
+    }
+
+    private static void logLimits(List<String> limits) {
+        for (String limit : limits) {
+            LOGGER.warn("The result holds under this limit: {}", limit);
+        }
     }
 
     private static void logResetFailure(int iteration, Throwable resetFailure) {
@@ -678,7 +684,7 @@ public class JmcModelChecker {
     private void replayAlone(JmcTestTarget target) throws JmcCheckerException {
         JmcRuntimeConfiguration runtimeConfig = config.toRuntimeConfiguration();
         emptySolvers();
-        CheckLimits.begin();
+        OneCheck.beginLimits();
         JmcRefusal.begin();
         boolean setUp = false;
         try {
@@ -772,6 +778,7 @@ public class JmcModelChecker {
                 throw new JmcCheckerException(
                         refused, new JmcUnsupportedFeatureException(refused));
             }
+            logLimits(CheckLimits.noted());
         }
     }
 
