@@ -20,6 +20,8 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Stack;
+import java.util.Vector;
 import java.util.concurrent.Callable;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -142,6 +144,20 @@ class JmcEnumStateTest {
             return thread == null && local == null && task == null
                     ? counter.get() + counters[0].get() + threads.length
                     : 0;
+        }
+    }
+
+    /** Has a vector, a stack in a static field, and an array of vectors. */
+    enum Vectors {
+        ONE;
+
+        static final Stack<Integer> STACK = new Stack<>();
+
+        final Vector<Integer> vector = new Vector<>(List.of(4, 5));
+        final Vector<?>[] vectors = {new Vector<>(List.of(6))};
+
+        int sizes() {
+            return 100 * vector.size() + 10 * vectors[0].size() + STACK.size();
         }
     }
 
@@ -576,6 +592,23 @@ class JmcEnumStateTest {
         Class<?> type = Class.forName(Concurrent.class.getName(), true, loader);
         assertSame(loader, type.getClassLoader());
         assertEquals(5, call(type, type.getEnumConstants()[0], "get"));
+    }
+
+    /** The call comes before the read, also for an array. Sizes 2, 1 and 0 give 210. */
+    @Test
+    void finalFieldsOfVectorTypes() throws Exception {
+        String of = Vectors.class.getName();
+        byte[] changed = addCalls(classFile(Vectors.class));
+        assertEquals(
+                sorted(
+                        "sizes get " + of + ".vector: java.util.Vector",
+                        "sizes get " + of + ".vectors: java.util.Vector[]",
+                        "sizes get static " + of + ".STACK: java.util.Stack"),
+                reported(changed));
+        Files loader = new Files().with(internal(Vectors.class), changed);
+        Class<?> type = Class.forName(Vectors.class.getName(), true, loader);
+        assertSame(loader, type.getClassLoader());
+        assertEquals(210, call(type, type.getEnumConstants()[0], "sizes"));
     }
 
     /** The JVM verifies the class in every mode. One cell, 97 for "a" and 1 are 99. */

@@ -782,6 +782,34 @@ public class EnumConstantStateTest {
     }
 
     /**
+     * The declared type decides, before the read. JMC's vector is a subclass of the JDK's, so the
+     * read names the type of the field and works. The vector is the JDK's own, since the enum makes
+     * it; the call on it is refused as well, but only the first refusal is reported.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "trust"})
+    void vectorOfAConstantUsedInAnotherClass(String strategy) {
+        refused(
+                strategy,
+                EnumConstantStatePrograms.WithVector.class.getName(),
+                "v",
+                ofType("java.util.Vector"),
+                EnumConstantStatePrograms::addsToVector);
+    }
+
+    /** As {@link #vectorOfAConstantUsedInAnotherClass}, for a stack in a static field. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "trust"})
+    void staticStackUsedInAnotherClass(String strategy) {
+        refusedStatic(
+                strategy,
+                EnumConstantStatePrograms.WithStaticStack.class.getName(),
+                "S",
+                ofType("java.util.Stack"),
+                EnumConstantStatePrograms::pushesOnStaticStack);
+    }
+
+    /**
      * The class of the constant has the access; the message names the enum, which declares the
      * field.
      */

@@ -9,6 +9,8 @@ import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.Stack;
+import java.util.Vector;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.IntBinaryOperator;
@@ -1191,6 +1193,32 @@ final class EnumConstantStatePrograms {
         int start = Configured.START;
         Config.x = 5;
         return found + " " + start;
+    }
+
+    /** The object of a constant is a vector. */
+    enum WithVector {
+        ONE;
+
+        final Vector<Integer> v = new Vector<>();
+    }
+
+    /** Java gives 1. */
+    static int addsToVector() {
+        WithVector.ONE.v.addElement(5);
+        return WithVector.ONE.v.size();
+    }
+
+    /** The object of a static field is a stack. */
+    enum WithStaticStack {
+        ONE;
+
+        static final Stack<Integer> S = new Stack<>();
+    }
+
+    /** Java gives 1. */
+    static int pushesOnStaticStack() {
+        WithStaticStack.S.push(5);
+        return WithStaticStack.S.size();
     }
 
     /** Is changed by a class that the agent leaves out. */
