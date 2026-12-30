@@ -9,6 +9,9 @@ import java.util.Set;
  * <p>Not seen: a generator that a library makes; the one of Scala's library in a variable of the type of its class;
  * a static method called through a subclass; a seed that differs in each execution, such as the time; and the hash
  * code of an object.
+ *
+ * <p>If Scala's library is instrumented, its object {@code scala.util.Random} cannot be made in a check, because it
+ * makes a generator without a seed; so {@code javaRandomToRandom} is refused there also for a generator with one.
  */
 final class RandomNumberCalls {
 

@@ -9,6 +9,9 @@ public final class JmcRandomNumbers {
     static final String IDS =
             "The program uses UUID.randomUUID(); the result assumes that the values of random UUIDs do not matter.";
 
+    /** The same as a clause of the line that gives the result. */
+    static final String IDS_ASSUMPTION = "the values of random UUIDs do not matter";
+
     private JmcRandomNumbers() {}
 
     /**
@@ -30,6 +33,7 @@ public final class JmcRandomNumbers {
     public static void beforeRandomId() {
         if (repeats()) {
             CheckLimits.note(IDS);
+            CheckAssumptions.note(IDS_ASSUMPTION);
         }
     }
 

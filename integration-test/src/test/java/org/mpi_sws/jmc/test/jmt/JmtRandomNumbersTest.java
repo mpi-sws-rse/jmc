@@ -82,12 +82,15 @@ public class JmtRandomNumbersTest {
     @Test
     public void aRandomIdIsAllowedAndTheReportNamesTheAssumption() throws Exception {
         for (String strategy : STRATEGIES) {
+            JmcModelCheckerReport report = check(strategy, "randomUUID");
             assertEquals(
                     List.of(
                             "The program uses UUID.randomUUID(); the result assumes that the"
                                     + " values of random UUIDs do not matter."),
-                    check(strategy, "randomUUID").getLimits(),
+                    report.getLimits(),
                     strategy);
+            assertEquals(
+                    "the values of random UUIDs do not matter", report.getAssumption(), strategy);
         }
     }
 }

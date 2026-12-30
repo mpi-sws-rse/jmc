@@ -2,6 +2,7 @@ package org.mpi_sws.jmc.test.unmodelled;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -70,20 +71,26 @@ class RandomNumbersTest {
     @ParameterizedTest
     @ValueSource(strings = {"trust", "must", "mp-state", "random"})
     void aFixedSeedIsAllowed(String strategy) throws JmcCheckerException {
-        assertEquals(List.of(), check(strategy, () -> RandomNumberPrograms.run("seeds")).getLimits());
+        JmcModelCheckerReport report = check(strategy, () -> RandomNumberPrograms.run("seeds"));
+        assertEquals(List.of(), report.getLimits());
+        assertNull(report.getAssumption());
     }
 
     @Test
     void aRandomIdIsAllowedAndTheReportNamesTheAssumption() throws JmcCheckerException {
         for (String program : List.of("randomUUID", "::randomUUID")) {
             for (String strategy : List.of("trust", "must", "mp-state")) {
+                JmcModelCheckerReport report = check(strategy, () -> RandomNumberPrograms.run(program));
                 assertEquals(
                         List.of(
                                 "The program uses UUID.randomUUID(); the result assumes that the values of"
                                         + " random UUIDs do not matter."),
-                        check(strategy, () -> RandomNumberPrograms.run(program)).getLimits());
+                        report.getLimits());
+                assertEquals("the values of random UUIDs do not matter", report.getAssumption());
             }
-            assertEquals(List.of(), check("random", () -> RandomNumberPrograms.run(program)).getLimits());
+            JmcModelCheckerReport report = check("random", () -> RandomNumberPrograms.run(program));
+            assertEquals(List.of(), report.getLimits());
+            assertNull(report.getAssumption());
         }
     }
 
