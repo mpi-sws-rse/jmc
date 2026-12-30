@@ -600,6 +600,59 @@ public final class JmcRefusal {
         }
     }
 
+    /**
+     * To be called after a field was read by reflection, with the value that was read: the
+     * check ends as not supported if the field is state of an enum that can change. The field
+     * counts if an enum, or the class of an enum constant, that the bootstrap loader did not
+     * load declares it, and it is neither a constant nor added by a compiler. One that is not
+     * final is such state; a final one if the value is an object that can change.
+     *
+     * @param field the field that was read
+     * @param value the value that was read, a primitive one in its wrapper
+     */
+    public static void enumFieldRead(java.lang.reflect.Field field, Object value) {
+        if (!isOfEnum(field)) {
+            return;
+        }
+        boolean ofClass = java.lang.reflect.Modifier.isStatic(field.getModifiers());
+        String type = field.getDeclaringClass().getName();
+        if (!java.lang.reflect.Modifier.isFinal(field.getModifiers())) {
+            enumState(type, field.getName(), "it is not final", ofClass);
+            return;
+        }
+        String why = whyState(value);
+        if (why != null) {
+            enumState(type, field.getName(), why, ofClass);
+        }
+    }
+
+    /**
+     * To be called before a field is written by reflection: the check ends as not supported if
+     * an enum, or the class of an enum constant, that the bootstrap loader did not load
+     * declares the field, and it is neither a constant nor added by a compiler.
+     *
+     * @param field the field that is written
+     */
+    public static void enumFieldWritten(java.lang.reflect.Field field) {
+        if (isOfEnum(field)) {
+            boolean isFinal = java.lang.reflect.Modifier.isFinal(field.getModifiers());
+            enumState(
+                    field.getDeclaringClass().getName(),
+                    field.getName(),
+                    isFinal ? "it is written by reflection" : "it is not final",
+                    java.lang.reflect.Modifier.isStatic(field.getModifiers()));
+        }
+    }
+
+    private static boolean isOfEnum(java.lang.reflect.Field field) {
+        Class<?> declaring = field.getDeclaringClass();
+        return Enum.class.isAssignableFrom(declaring)
+                && declaring != Enum.class
+                && declaring.getClassLoader() != null
+                && !field.isEnumConstant()
+                && !field.isSynthetic();
+    }
+
     /** Why an object in a final field is state, or {@code null} if it is none or nothing counts. */
     private static String whyState(Object value) {
         Run current = run;
