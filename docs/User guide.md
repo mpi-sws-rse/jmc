@@ -89,12 +89,13 @@ a pool's thread. The failure of a thread or task that came before is reported in
 
 ## Conditions, and tasks that wait for a worker
 
-- **Conditions**: `await()` and `awaitUninterruptibly()` of a condition of a `ReentrantLock` work under `random`, `pct`,
-  `fair-pct` and `jmt`. Under `trust` and the strategies built on it, `must` and `mp-state`, and when graph coverage is
-  measured, they are refused ("not supported"). A wait with a time limit is refused under every strategy. A call of
+- **Conditions**: `await()` and `awaitUninterruptibly()` of a condition of a `ReentrantLock` work under `trust`,
+  `random`, `pct`, `fair-pct` and `jmt`. Under the estimators built on `trust`, `must`, `mp-state` and `mp-random`, and when graph
+  coverage is measured, they are refused ("not supported"). A wait with a time limit is refused under every strategy. A call of
   `interrupt()` on a waiting thread is refused, and an interrupt by a library is not modelled. A signal that comes
   before the wait is lost, as in Java. If main then waits without end, `jmt` reports a deadlock; `random`, `pct` and
-  `fair-pct` count the execution as blocked, log the deadlock and go on, so the check can pass.
+  `fair-pct` count the execution as blocked, log the deadlock and go on, so the check can pass. `trust` counts an
+  execution in which any thread waits without end as blocked, and goes on too.
 - **Pools under `trust`, `trust-estimation`, `wg-trust-estimation` and `testor`**: a task that finds no free worker ends
   the check as incomplete ("a task has to wait for a worker of a thread pool"), because the order in which such tasks
   start is not explored. This holds for pools with two or more workers, and for a scheduled pool also with one. Use a
@@ -107,7 +108,7 @@ a pool's thread. The failure of a thread or task that came before is reported in
 
 `trust` explores programs with `wait()`, `notifyAll()` and `notify()`. An execution in which a thread waits for ever is
 counted as blocked and is no failure, also if main has ended or the thread is a daemon thread. A thread that a false
-assumption has stopped sends no more notifications. The check ends with "not
+assumption has stopped sends no more notifications and does not wait. The check ends with "not
 supported" at a `notify()` while several threads wait on the object, at a wait with a time limit, and at a wait on a
 `Thread` object. The estimators built on `trust` refuse every wait.
 

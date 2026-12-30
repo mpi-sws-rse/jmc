@@ -171,7 +171,7 @@ public class TrustEstimationStrategy extends TrustStrategy implements Estimation
 
     /** No: the number of executions with waiting tasks has not been checked for the estimates. */
     @Override
-    protected boolean supportsWait() {
+    public boolean supportsWait() {
         return false;
     }
 
