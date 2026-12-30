@@ -27,6 +27,7 @@ import org.mpi_sws.jmc.mp.events.MpMessage;
 import org.mpi_sws.jmc.mp.events.Tid;
 import org.mpi_sws.jmc.mp.symbolic.SymBool;
 import org.mpi_sws.jmc.mp.symbolic.SymInt;
+import org.mpi_sws.jmc.runtime.CheckAssumptions;
 import org.mpi_sws.jmc.runtime.CheckLimits;
 import org.mpi_sws.jmc.runtime.Generation;
 import org.mpi_sws.jmc.runtime.HaltCheckerException;
@@ -103,13 +104,13 @@ import java.util.function.BiFunction;
  * nor does one that begins before it and comes to its mark only after it. If JMC refuses the thread during the check,
  * the reason is REFUSED.
  *
- * <p><b>Limits that JMC notes</b> ({@link CheckLimits}), and what makes a check incomplete for JMC ({@link
- * JmcRuntime#incomplete()}): SAFE is not given if there is one of them, and neither is NONE_FOUND of {@link
- * #checkDeclarations(Runnable, Options, int)}. A thread for which the user vouches ({@code jmc.threads.vouched}) and
- * that can still run at the end is such a limit, and a replaced class of the JDK that does not show every behaviour.
- * The run is then UNKNOWN(REFUSED), and the check of the declarations INCOMPLETE(REFUSED), with the text of the first
- * limit, or without a limit that of the incomplete check; with an agent too, in place of ISOLATION_RUN. UNSAFE and
- * INCONSISTENT stay.
+ * <p><b>Limits that JMC notes</b> ({@link CheckLimits}), what makes a check incomplete for JMC ({@link
+ * JmcRuntime#incomplete()}), and what its result assumes ({@link CheckAssumptions}): SAFE is not given if there is one
+ * of them, and neither is NONE_FOUND of {@link #checkDeclarations(Runnable, Options, int)}. A thread for which the user
+ * vouches ({@code jmc.threads.vouched}) and that can still run at the end is such a limit, and a replaced class of the
+ * JDK that does not show every behaviour. The run is then UNKNOWN(REFUSED), and the check of the declarations
+ * INCOMPLETE(REFUSED), with the text of the first limit; without a limit with that of the incomplete check, and else
+ * with the assumption; with an agent too, in place of ISOLATION_RUN. UNSAFE and INCONSISTENT stay.
  *
  * <p><b>The agent, and assumption (B)</b> of {@link #ASSUMPTIONS}. Without the JMC agent, calls to unmodelled {@code
  * java.util.concurrent} classes run uncontrolled, and a SAFE verdict does not cover them. With the agent ({@code
@@ -624,10 +625,11 @@ public final class CutoffRun {
             // has come to its mark, which lastVerdict() reads.
             beforeTheLook.run();
             String left = JmcRefusal.plainThreadLeft();
-            // The notes of the check are in its report. What JMC keeps is read too, for what the look itself notes; it
-            // is not enough, because another check that begins in the meantime deletes it.
+            // The notes of the check are in its report. The limits that JMC keeps are read too, for what is noted after
+            // the report, as by the look itself; they are not enough, because another check that begins deletes them.
             List<String> limits = report.getLimits().isEmpty() ? CheckLimits.noted() : report.getLimits();
-            String incomplete = report.getIncomplete() != null ? report.getIncomplete() : JmcRuntime.incomplete();
+            String incomplete = report.getIncomplete();
+            String assumption = report.getAssumption();
             if (left != null) {
                 control.latch(Verdict.unknown(Verdict.Reason.REFUSED, left));
             } else if (!limits.isEmpty()) {
@@ -637,6 +639,9 @@ public final class CutoffRun {
             } else if (incomplete != null) {
                 control.latch(Verdict.unknown(Verdict.Reason.REFUSED,
                         "SAFE would hold only for an incomplete check: " + incomplete));
+            } else if (assumption != null) {
+                control.latch(Verdict.unknown(Verdict.Reason.REFUSED,
+                        "SAFE would hold only under an assumption: " + assumption));
             }
         }
         control.latch(decided);

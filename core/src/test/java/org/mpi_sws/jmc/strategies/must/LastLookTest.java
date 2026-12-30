@@ -14,6 +14,7 @@ import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
 import org.mpi_sws.jmc.checker.JmcModelChecker;
 import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
 import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
+import org.mpi_sws.jmc.runtime.CheckAssumptions;
 import org.mpi_sws.jmc.runtime.CheckLimits;
 import org.mpi_sws.jmc.runtime.JmcRefusal;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
@@ -153,6 +154,7 @@ class LastLookTest {
     }
 
     private static final String INCOMPLETE = "REFUSED SAFE would hold only for an incomplete check: something not seen";
+    private static final String ASSUMPTION = "REFUSED SAFE would hold only under an assumption: something holds";
     private static final String LIMIT = "REFUSED SAFE would hold only under a limit: something not covered";
 
     /** A check that JMC notes as incomplete, without a limit: the run is not SAFE. A failure stays one. */
@@ -162,19 +164,29 @@ class LastLookTest {
         assertEquals("UNSAFE", run("failsWithNotes/incomplete"));
     }
 
+    /** An assumption that JMC notes, without a limit: the run is not SAFE. A failure stays one. */
+    @Test
+    void assumptionThatIsNoted_isNeverSafe() throws Exception {
+        assertEquals("UNKNOWN " + ASSUMPTION, run("notes/assumption"));
+        assertEquals("UNSAFE", run("failsWithNotes/assumption"));
+    }
+
     /** The check of the declarations: with a note the outcome is not NONE_FOUND. An inconsistency stays one. */
     @Test
     void noteInADeclarationCheck_isNeverNoneFound() throws Exception {
         assertEquals("NONE_FOUND", run("declares/none/same"));
         assertEquals("INCOMPLETE " + LIMIT, run("declares/limit/same"));
         assertEquals("INCOMPLETE " + INCOMPLETE, run("declares/incomplete/same"));
+        assertEquals("INCOMPLETE " + ASSUMPTION, run("declares/assumption/same"));
         assertEquals("INCONSISTENT", run("declares/limit/differs"));
         assertEquals("INCONSISTENT", run("declares/incomplete/differs"));
+        assertEquals("INCONSISTENT", run("declares/assumption/differs"));
     }
 
     @Test
     void limit_isNamedFirst() throws Exception {
-        assertEquals("UNKNOWN " + LIMIT, run("notes/incomplete+limit"));
+        assertEquals("UNKNOWN " + LIMIT, run("notes/assumption+incomplete+limit"));
+        assertEquals("UNKNOWN " + INCOMPLETE, run("notes/assumption+incomplete"));
     }
 
     /**
@@ -183,10 +195,12 @@ class LastLookTest {
      */
     @Test
     void noteThatAnotherCheckDeletes_isNeverSafe() throws Exception {
-        assertEquals("SAFE, notes after the other check: [] null", run("otherCheck,notes/none"));
-        assertEquals("UNKNOWN " + LIMIT + ", notes after the other check: [] null", run("otherCheck,notes/limit"));
-        assertEquals("UNKNOWN " + INCOMPLETE + ", notes after the other check: [] null",
+        assertEquals("SAFE, notes after the other check: [] null null", run("otherCheck,notes/none"));
+        assertEquals("UNKNOWN " + LIMIT + ", notes after the other check: [] null null", run("otherCheck,notes/limit"));
+        assertEquals("UNKNOWN " + INCOMPLETE + ", notes after the other check: [] null null",
                 run("otherCheck,notes/incomplete"));
+        assertEquals("UNKNOWN " + ASSUMPTION + ", notes after the other check: [] null null",
+                run("otherCheck,notes/assumption"));
     }
 
     /** Another check reaches the set-up after the run has asked for one, and before the set-up of the run. */
@@ -350,7 +364,7 @@ class LastLookTest {
             } catch (InterruptedException | ExecutionException e) {
                 throw new IllegalStateException(e);
             }
-            notes = CheckLimits.noted() + " " + JmcRuntime.incomplete();
+            notes = CheckLimits.noted() + " " + JmcRuntime.incomplete() + " " + CheckAssumptions.noted();
         }
 
         /** The begin and the end of a check without an execution; not by the checker, which this thread is in. */
@@ -376,6 +390,7 @@ class LastLookTest {
                 switch (name) {
                     case "limit" -> CheckLimits.note("something not covered");
                     case "incomplete" -> JmcRuntime.noteEndedByALimit("something not seen");
+                    case "assumption" -> CheckAssumptions.note("something holds");
                     case "none" -> { }
                     default -> throw new IllegalArgumentException(name);
                 }

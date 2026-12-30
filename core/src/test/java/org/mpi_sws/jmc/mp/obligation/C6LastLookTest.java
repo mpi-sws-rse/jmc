@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.mpi_sws.jmc.api.util.concurrent.JmcReentrantLock;
+import org.mpi_sws.jmc.runtime.CheckAssumptions;
 import org.mpi_sws.jmc.runtime.CheckLimits;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 
@@ -71,9 +72,19 @@ class C6LastLookTest {
         assertEquals(RESULT + "FAILED solver alive true", run("notes/incomplete/fails"));
     }
 
+    /** An assumption that JMC notes, without a limit: nothing is proved. A failure stays one. */
+    @Test
+    void assumptionThatIsNoted_isUnsupported() throws Exception {
+        unsupported("notes/assumption", "a proof would hold only under an assumption: something holds");
+        assertEquals(RESULT + "FAILED solver alive true", run("notes/assumption/fails"));
+    }
+
     @Test
     void limit_isNamedFirst() throws Exception {
-        unsupported("notes/incomplete+limit", "a proof would hold only under a limit: something not covered");
+        unsupported("notes/assumption+incomplete+limit",
+                "a proof would hold only under a limit: something not covered");
+        unsupported("notes/assumption+incomplete",
+                "a proof would hold only for an incomplete check: something not seen");
     }
 
     /** JMC refuses the check, not a call of the program: this thread holds a lock of JMC from before. */
@@ -132,6 +143,7 @@ class C6LastLookTest {
                     switch (name) {
                         case "limit" -> CheckLimits.note("something not covered");
                         case "incomplete" -> JmcRuntime.noteEndedByALimit("something not seen");
+                        case "assumption" -> CheckAssumptions.note("something holds");
                         default -> throw new IllegalArgumentException(name);
                     }
                 }

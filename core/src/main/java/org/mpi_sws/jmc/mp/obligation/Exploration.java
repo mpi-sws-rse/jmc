@@ -521,6 +521,10 @@ final class Exploration implements IterationListener {
             return new Stopped(Answer.UNSUPPORTED, "a proof would hold only for an incomplete check: "
                     + report.getIncomplete());
         }
+        if (report.getAssumption() != null) {
+            return new Stopped(Answer.UNSUPPORTED, "a proof would hold only under an assumption: "
+                    + report.getAssumption());
+        }
         return null;
     }
 }
