@@ -98,7 +98,8 @@ class LatePlainTest {
         "virtual waits for a process, true"})
     @EnabledForJreRange(min = JRE.JAVA_21)
     void aVirtualThreadThatCanStillCallIsRefused(String how, boolean before) throws Exception {
-        refused(how, before, "still runs at the end of the check (virtual thread ");
+        // From Java 25 on, or so, a thread of the carriers' pool waits for the time of a sleeping one.
+        refused(how, before, "still runs at the end of the check (" + (how.endsWith("sleeps") ? "" : "virtual thread "));
     }
 
     /** The dump of the threads is then not clear. */

@@ -220,8 +220,20 @@ libraries that are not instrumented have threads of their own, and these can run
   something else in the JVM has used the common pool before.
 - **Not always seen:** a library that gives work to threads of its own only sometimes. If the calling thread happens to do
   all the work, the check can say "completed" although it has not explored the other orders.
-- **Not seen:** a thread that gets there only after the last execution has ended, and one that does nothing that is an
-  event. Under `random` and `pct`, for example, accesses to array elements are no events by default.
+- A check that would pass looks once more for threads that JMC does not control. If one can still go on, whoever started
+  it and also if it is older than the check, the check ends with "not supported: a thread that JMC does not control still
+  runs at the end of the check" and names the thread. JMC waits up to 1 second for such threads to end. A thread that
+  waits without a time limit and an idle worker of a pool are no reason, because only another thread can make them go
+  on; the wait for the end of a process, and that of a virtual thread for a socket, are one. Threads of the JVM and of
+  the test engine (JUnit, Gradle, Maven, IntelliJ) are left out.
+  To avoid the refusal, end the thread in the program or before the check: cancel the timer, close the client or the
+  server, shut the pool down, or join the thread. This also concerns the threads that a library keeps, such as the
+  selector of an HTTP client or the housekeeping of a connection pool. If a thread of yours waits for a check on another
+  thread, let it wait without a time limit.
+- **Not seen:** a thread that was woken at the end of the check and that the operating system does not run for 20 ms;
+  what the program has given to a thread of the JVM, such as a finalizer or the action for the end of a process; code of
+  the program in JUnit's `assertTimeoutPreemptively`; and a thread that does nothing that is an event. Under `random` and
+  `pct`, for example, accesses to array elements are no events by default.
 
 ## Fields reached without a field instruction
 
