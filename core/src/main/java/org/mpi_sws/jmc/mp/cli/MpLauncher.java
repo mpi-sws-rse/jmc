@@ -897,6 +897,10 @@ public final class MpLauncher {
                 // The check completed; only the launcher's output could not be written.
                 return EXIT_REFUSED;
             }
+            if ("reports".equals(verdict)) {
+                // The miss is real, whatever ended the check after it; a split run says the same.
+                return EXIT_VIOLATION;
+            }
             MpFailureKind kind = mustStrategy != null ? mustStrategy.failureKind()
                     : recorder != null ? recorder.failureKind() : sampler != null ? sampler.failureKind() : null;
             return status(MpOutcome.ofFailure(kind, watched.seen(), thrown));
