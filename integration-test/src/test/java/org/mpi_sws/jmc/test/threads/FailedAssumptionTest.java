@@ -1,0 +1,192 @@
+package org.mpi_sws.jmc.test.threads;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.mpi_sws.jmc.api.util.statements.JmcAssume;
+import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
+import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
+import org.mpi_sws.jmc.checker.JmcModelChecker;
+import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
+import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
+
+/** A task whose assumption fails stops there for good, and its clean-up counts for nothing. */
+@Timeout(value = 60, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+class FailedAssumptionTest {
+
+    private static final int ITERATIONS = 20;
+
+    static class Shared {
+        int x;
+        volatile boolean set;
+    }
+
+    private static JmcModelCheckerReport check(String strategy, Runnable program) throws JmcCheckerException {
+        return new JmcModelChecker(
+                        new JmcCheckerConfiguration.Builder()
+                                .strategyType(strategy)
+                                .numIterations(ITERATIONS)
+                                .seed(1L)
+                                .maxEvents(2000L)
+                                .reportPath("build/test-results/failed-assumption")
+                                .build())
+                .check(new JmcFunctionalTestTarget("assumption", program::run));
+    }
+
+    private static void allBlocked(String strategy, Runnable program) throws JmcCheckerException {
+        JmcModelCheckerReport report = check(strategy, program);
+        assertEquals(ITERATIONS, report.getTotalIterations());
+        assertEquals(ITERATIONS, report.getBlockedIterations());
+    }
+
+    private static Thread start(Runnable body) {
+        Thread thread = new Thread(body);
+        thread.start();
+        return thread;
+    }
+
+    private static void join(Thread thread) {
+        try {
+            thread.join();
+        } catch (InterruptedException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static void seen(boolean wrong) {
+        if (wrong) {
+            throw new AssertionError("seen");
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "fair-pct"})
+    void aWriteOfTheCleanUpIsNotSeen(String strategy) throws Exception {
+        allBlocked(
+                strategy,
+                () -> {
+                    Shared s = new Shared();
+                    start(
+                            () -> {
+                                try {
+                                    JmcAssume.assume(false);
+                                } finally {
+                                    s.x = 1;
+                                }
+                            });
+                    // Long enough for the thread to come to its assumption in every schedule that lets it start.
+                    Thread other = start(() -> seen(s.x == 1));
+                    join(other);
+                    JmcAssume.assume(false);
+                });
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "fair-pct"})
+    void aFailureBeforeTheAssumptionIsFound(String strategy) {
+        JmcCheckerException e =
+                assertThrows(
+                        JmcCheckerException.class,
+                        () ->
+                                check(
+                                        strategy,
+                                        () -> {
+                                            Shared s = new Shared();
+                                            start(
+                                                    () -> {
+                                                        s.x = 1;
+                                                        JmcAssume.assume(false);
+                                                    });
+                                            seen(s.x == 1);
+                                        }));
+        assertTrue(e.getMessage().contains("seen"), e.getMessage());
+    }
+
+    /** The clean-up of the thread that is stopped first waits for the one that is stopped after it. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "fair-pct"})
+    void aJoinInTheCleanUpDoesNotHang(String strategy) throws Exception {
+        allBlocked(
+                strategy,
+                () -> {
+                    Thread first = start(() -> JmcAssume.assume(false));
+                    Thread second =
+                            start(
+                                    () -> {
+                                        try {
+                                            JmcAssume.assume(false);
+                                        } finally {
+                                            join(first);
+                                        }
+                                    });
+                    join(second);
+                });
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "fair-pct"})
+    void aLoopThatCatchesTheStopEnds(String strategy) throws Exception {
+        allBlocked(
+                strategy,
+                () -> {
+                    Shared s = new Shared();
+                    join(
+                            start(
+                                    () -> {
+                                        while (true) {
+                                            try {
+                                                s.x++;
+                                                JmcAssume.assume(false);
+                                            } catch (RuntimeException e) {
+                                                // tries again
+                                            }
+                                        }
+                                    }));
+                });
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "fair-pct"})
+    void aLoopOfMainThatCatchesTheStopEnds(String strategy) throws Exception {
+        allBlocked(
+                strategy,
+                () -> {
+                    Shared s = new Shared();
+                    while (true) {
+                        try {
+                            s.x++;
+                            JmcAssume.assume(false);
+                        } catch (RuntimeException e) {
+                            // tries again
+                        }
+                    }
+                });
+    }
+
+    /** The second task has no worker in Java. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "fair-pct"})
+    void aTaskBehindTheStoppedOneDoesNotHang(String strategy) throws Exception {
+        check(
+                strategy,
+                () -> {
+                    Shared s = new Shared();
+                    ExecutorService pool = Executors.newFixedThreadPool(1);
+                    pool.execute(() -> JmcAssume.assume(false));
+                    pool.execute(
+                            () -> {
+                                while (!s.set) {
+                                    // nobody sets it
+                                }
+                            });
+                    pool.shutdown();
+                });
+    }
+}
