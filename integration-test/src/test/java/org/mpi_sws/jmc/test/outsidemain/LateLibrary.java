@@ -2,6 +2,9 @@ package org.mpi_sws.jmc.test.outsidemain;
 
 import java.net.InetAddress;
 import java.net.ServerSocket;
+import java.nio.file.ClosedWatchServiceException;
+import java.nio.file.FileSystems;
+import java.nio.file.WatchService;
 import java.time.Duration;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
@@ -152,6 +155,25 @@ final class LateLibrary {
                     t.start();
                     open = () -> {
                         end(process);
+                        t.join();
+                    };
+                    PlainLocks.sleep(200);
+                }
+                case "waits for a file" -> {
+                    WatchService files = FileSystems.getDefault().newWatchService();
+                    Thread t =
+                            new Thread(
+                                    () -> {
+                                        try {
+                                            files.take();
+                                        } catch (InterruptedException | ClosedWatchServiceException e) {
+                                            // ends
+                                        }
+                                    },
+                                    "library");
+                    t.start();
+                    open = () -> {
+                        files.close();
                         t.join();
                     };
                     PlainLocks.sleep(200);

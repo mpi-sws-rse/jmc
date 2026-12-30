@@ -97,6 +97,8 @@ class LatePlainTest {
         "hands its work over, true",
         "wake each other, false",
         "wake each other, true",
+        "waits for a file, false",
+        "waits for a file, true",
         "a process lives, false",
         "a process lives, true",
         "waits for the action of a process that is no child, true",

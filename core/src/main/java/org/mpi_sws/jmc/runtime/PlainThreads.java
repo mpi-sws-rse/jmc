@@ -37,8 +37,9 @@ import org.mpi_sws.jmc.api.mp.MpThread;
  * <p>Left out are the threads of the JVM while they run no code of others, those of the test engine and of JMC ({@link
  * #leaveOut}), and those that the user vouches for ({@link #VOUCHED}). A thread at rest does not count either: one that
  * waits without a time limit, and a worker of a pool that waits for its next task. Only another thread can make it go on,
- * and that one counts; a worker whose time ends without a task runs no code of the program. Three waits are no rest, because no thread that counts ends them: the one for the end of a process,
- * the one for a {@code ReferenceQueue}, and that of a virtual thread for a socket.
+ * and that one counts; a worker whose time ends without a task runs no code of the program. Three waits are no rest,
+ * because no thread that counts ends them: the one for the end of a process, the one for a {@code ReferenceQueue}, and
+ * that of a virtual thread for a socket.
  *
  * <p>All threads have to be at rest at one time, not one after the other: threads that wake each other in turn could be
  * met waiting each time. So there are several looks, and between the first and the last one each thread has to stay in one
@@ -351,11 +352,10 @@ final class PlainThreads {
         }
         if (group.getParent() == null
                 || group.getParent().getParent() == null && group.getName().equals("InnocuousThreadGroup")) {
-            // Of the JVM. It can run code of others: a finalizer, or an action for an object or for the end of a process.
-            return Arrays.stream(t.getStackTrace())
-                            .anyMatch(f -> !isOfTheJdk(f) || f.getClassName().startsWith("java.lang.ProcessHandleImpl"))
-                    ? Look.GOES_ON
-                    : Look.LEFT_OUT;
+            Look look = lookAtOneOfTheJvm(t.getStackTrace());
+            if (look != null) {
+                return look;
+            }
         }
         if (t.getClass().getName().equals(CARRIER)) {
             // There is no dump while a virtual thread runs: the one of Java 25.0.1 can crash the JVM then.
@@ -386,6 +386,41 @@ final class PlainThreads {
         }
         return Look.GOES_ON;
     }
+
+    /**
+     * Looks at a thread in a group of the JVM. It can run code of others: a finalizer, or an action for an object, for
+     * the end of a process, for a channel or for a file.
+     *
+     * @return {@code null} if it is a timer, for which the ordinary rules hold: the first user of one can be an action on
+     *     such a thread, and the timer then gets the group of that
+     */
+    static Look lookAtOneOfTheJvm(StackTraceElement[] stack) {
+        boolean timer = false;
+        boolean channels = false;
+        boolean poller = false;
+        for (StackTraceElement frame : stack) {
+            String type = frame.getClassName();
+            if (!isOfTheJdk(frame)
+                    || type.startsWith("java.lang.ProcessHandleImpl")
+                    || type.startsWith("sun.nio.fs.")) {
+                return Look.GOES_ON;
+            }
+            timer |= TIMERS.stream().anyMatch(type::startsWith);
+            channels |= type.startsWith("sun.nio.ch.");
+            // It wakes virtual threads, which a dump shows.
+            poller |= type.equals("sun.nio.ch.Poller");
+        }
+        if (channels && !poller) {
+            return Look.GOES_ON;
+        }
+        return timer ? null : Look.LEFT_OUT;
+    }
+
+    private static final List<String> TIMERS =
+            List.of(
+                    "java.util.TimerThread",
+                    "java.util.concurrent.DelayScheduler",
+                    "java.util.concurrent.ScheduledThreadPoolExecutor$DelayedWorkQueue");
 
     /**
      * Whether the thread belongs to a test engine: the code that it was started with does. A thread of a library that
@@ -492,10 +527,20 @@ final class PlainThreads {
                 number = all.get(t.getId());
             }
             if (number == null) {
-                return ", of which the state in the kernel cannot be found out";
+                return UNKNOWN;
             }
-            return isAsleep(number) ? null : "";
+            try {
+                // The state is the first letter after the name, which is in parentheses and can have some itself.
+                String stat = Files.readString(TASKS.resolve(number + "/stat"), StandardCharsets.ISO_8859_1);
+                // Any other state than S counts as awake, for example D of a woken thread that waits for the disk.
+                return stat.charAt(stat.lastIndexOf(')') + 2) == 'S' ? null : "";
+            } catch (IOException | IndexOutOfBoundsException e) {
+                // Ended, as the next look at the threads tells, or the numbers are not those of this directory.
+                return UNKNOWN;
+            }
         }
+
+        private static final String UNKNOWN = ", of which the state in the kernel cannot be found out";
 
         static Map<Long, Long> numbers(String dump) {
             Map<Long, Long> numbers = new HashMap<>();
@@ -505,18 +550,6 @@ final class PlainThreads {
                 numbers.put(Long.parseLong(thread.group(1)), Long.decode(number));
             }
             return numbers;
-        }
-
-        /** Any other state than S counts as awake, for example D of a woken thread that waits for the disk. */
-        private static boolean isAsleep(long number) {
-            try {
-                // The state is the first letter after the name, which is in parentheses and can have some itself.
-                String stat = Files.readString(TASKS.resolve(number + "/stat"), StandardCharsets.ISO_8859_1);
-                return stat.charAt(stat.lastIndexOf(')') + 2) == 'S';
-            } catch (IOException | IndexOutOfBoundsException e) {
-                // Ended: the next look at the threads tells.
-                return false;
-            }
         }
 
         /** A dump as of {@code jcmd Thread.print}; empty if there is none now. */

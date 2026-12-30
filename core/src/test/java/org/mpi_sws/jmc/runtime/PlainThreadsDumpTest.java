@@ -38,6 +38,35 @@ class PlainThreadsDumpTest {
                                 + "\"VM Thread\" os_prio=0 cpu=2ms tid=0x04 nid=0x16a runnable\n"));
     }
 
+    private static PlainThreads.Look ofTheJvm(String... classes) {
+        StackTraceElement[] stack = new StackTraceElement[classes.length];
+        for (int i = 0; i < classes.length; i++) {
+            boolean jdk = classes[i].startsWith("java.") || classes[i].startsWith("sun.");
+            stack[i] = new StackTraceElement(null, jdk ? "java.base" : null, null, classes[i], "m", null, -1);
+        }
+        return PlainThreads.lookAtOneOfTheJvm(stack);
+    }
+
+    /** From Java 25 on, or so, the JDK starts its threads for channels and files in a group of the JVM. */
+    @Test
+    void threadsOfTheJvm() {
+        PlainThreads.Look goesOn = PlainThreads.Look.GOES_ON;
+        PlainThreads.Look leftOut = PlainThreads.Look.LEFT_OUT;
+        assertEquals(leftOut, ofTheJvm());
+        assertEquals(leftOut, ofTheJvm("java.lang.Object", "java.lang.ref.ReferenceQueue", "java.lang.ref.Finalizer"));
+        assertEquals(leftOut, ofTheJvm("sun.nio.ch.EPoll", "sun.nio.ch.EPollPoller", "sun.nio.ch.Poller", "java.lang.Thread"));
+        assertEquals(goesOn, ofTheJvm("sun.nio.ch.EPoll", "sun.nio.ch.EPollPort$EventHandlerTask", "java.lang.Thread"));
+        assertEquals(goesOn, ofTheJvm("sun.nio.fs.LinuxNativeDispatcher", "sun.nio.fs.LinuxWatchService$Poller"));
+        assertEquals(goesOn, ofTheJvm("java.lang.Thread", "java.lang.ProcessHandleImpl$1", "java.lang.Thread"));
+        assertEquals(goesOn, ofTheJvm("java.lang.Thread", "library.Resource", "java.lang.ref.Finalizer"));
+        assertEquals(
+                null,
+                ofTheJvm(
+                        "java.util.concurrent.locks.LockSupport",
+                        "java.util.concurrent.ScheduledThreadPoolExecutor$DelayedWorkQueue",
+                        "java.util.concurrent.ThreadPoolExecutor"));
+    }
+
     /** The first line ends with {@code end}. */
     private static void assertCountsAs(boolean expected, String end, String stack) {
         assertEquals(expected, goOn("#22 \"v\" virtual" + end + "\n" + stack + "\n"));

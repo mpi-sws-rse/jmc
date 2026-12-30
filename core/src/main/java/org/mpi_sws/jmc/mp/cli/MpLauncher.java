@@ -667,6 +667,8 @@ public final class MpLauncher {
                 return usage("--tau, --depth and --cache need --split");
             }
             if (workerDir != null) {
+                // The limits of a worker do not reach the result, so no thread may be left out there.
+                System.clearProperty("jmc.threads.vouched");
                 // The worker summarises when run.json says so (an export or an online check), with the
                 // program's roles; it loads the specification named in run.json, never one of its own.
                 MpProgram wp = program instanceof MpProgram m ? m : null;
@@ -1475,8 +1477,6 @@ public final class MpLauncher {
                         List<String> cmd = new ArrayList<>();
                         cmd.add(java);
                         cmd.addAll(jvmOptions);
-                        // The limits of a worker do not reach the result, so no thread may be left out there.
-                        cmd.add("-Djmc.threads.vouched=");
                         cmd.add("-cp");
                         cmd.add(classPath);
                         cmd.add(MpLauncher.class.getName());
@@ -1521,6 +1521,7 @@ public final class MpLauncher {
                 }
                 partialNanos = System.nanoTime() - exportStart;
             }
+            printLimits(CheckLimits.noted());
             if (result.timedOut()) {
                 // With or without an export: the distinct counts reached so far, marked partial.
                 printPartialCount(result, runDir);
@@ -1550,6 +1551,9 @@ public final class MpLauncher {
         System.out.println("completed:  " + (result.ran() - result.blockedIterations()));
         // Of the root, whose check ran in this JVM.
         printLimits(CheckLimits.noted());
+        if (result.split()) {
+            System.out.println("limit:      the limits of the workers' executions are only in their logs");
+        }
         System.out.println("items:      " + result.itemIterations() + (result.workersLost() == 0 ? ""
                 : "; " + result.workersLost() + " worker(s) lost, the run continued without them"));
         System.out.printf(Locale.ROOT, "elapsed:    %.3f s%n", elapsedSeconds);
@@ -1909,6 +1913,7 @@ public final class MpLauncher {
             status = namedCommand != null && JmcRuntime.boundMessage() != null ? EXIT_INCOMPLETE : 1;
         } else {
             System.out.println("replay: reproduced (" + replay.events() + " events, " + threads.size() + " threads)");
+            printLimits(CheckLimits.noted());
             status = 0;
         }
         for (String w : new java.util.LinkedHashSet<>(warnings)) {
