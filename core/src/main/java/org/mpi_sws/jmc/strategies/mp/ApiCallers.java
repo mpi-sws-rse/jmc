@@ -31,6 +31,23 @@ public final class ApiCallers {
         }
     }
 
+    /**
+     * JMC refuses an operation of the program in the running check, whichever thread calls. To be called before the
+     * program can go on, and before another thread can see that something was refused. Reads one field without a
+     * cutoff run, never throws, and does not ask the runtime for the current task.
+     *
+     * <p>The field is read once: the refusal goes to the run that watched at that moment, also if its check ends
+     * meanwhile. For one that comes after the result of that run see {@code RunControl.noteRefusal}.
+     *
+     * @param refusal the text of the refusal
+     */
+    public static void noteRefusal(String refusal) {
+        TrustedFailures s = run;
+        if (s != null) {
+            s.noteRefusal(refusal);
+        }
+    }
+
     /** A call of JMC found that no task has control. If that is inside a guard, equals or hashCode, the run is told. */
     public static void noteEvaluation() {
         TrustedFailures s = run;

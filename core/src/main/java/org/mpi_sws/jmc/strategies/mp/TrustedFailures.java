@@ -81,6 +81,15 @@ public interface TrustedFailures extends CheckpointAware {
     default void noteCaller() {}
 
     /**
+     * The runtime refuses an operation of the program and does not give it to the strategy. The program can go on: it
+     * gets an exception, which it can catch, or none. The run cannot end with a conclusive verdict, unless one was
+     * reached before. Returns normally in every case. Does nothing by default.
+     *
+     * @param refusal the text of the refusal
+     */
+    default void noteRefusal(String refusal) {}
+
+    /**
      * Records a fault: the run cannot end with a conclusive verdict, unless one was reached before.
      *
      * @param fault the fault

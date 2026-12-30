@@ -522,6 +522,25 @@ final class RunControl implements SchedulingStrategy, TrustedFailures {
         }
     }
 
+    /**
+     * Latches REFUSED with the text of the runtime. The checker looks at its record only after the iteration, when a
+     * failure of a process is latched, and the failure can come from the refusal: the program got an exception that it
+     * does not get in Java, or went on without its event.
+     *
+     * <p>Takes no lock, since the caller can be any thread, also one in a scheduling step.
+     *
+     * <p>A refusal that comes here after the verdict was latched, or after the result was made, changes nothing. For
+     * UNSAFE the failure came first (R7). For SAFE every process had ended, so the refused thread is a plain one, and
+     * what it does then is in no execution.
+     */
+    @Override
+    public void noteRefusal(String refusal) {
+        // One volatile read after the first verdict: JMC calls this for every event of a thread that it refuses.
+        if (!latched()) {
+            latch(Verdict.Reason.REFUSED, refusal);
+        }
+    }
+
     @Override
     public long iteration() {
         return iteration;
