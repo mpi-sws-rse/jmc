@@ -241,6 +241,17 @@ class C8CheckTest {
         group("impure");
     }
 
+    /**
+     * Time-dependent, the only test of this class that is: a run ends soon after its limit (DESIGN-A.md 4.2), for
+     * the limit of an iteration, in the program and in a value, and for that of the whole run. The other tests demand
+     * the reason TIME and the end of the JVM, not a duration.
+     */
+    @Test
+    void timeLimitsAreKept() throws Exception {
+        C8Jvm.expectInTime(List.of("impure/endless-in-a-guide@ASYN@DECLARED@2", "bomb/consistent/LOOP/1",
+                "jvm/total-limit"));
+    }
+
     /** 10.3, the list of Astra: with an agent nothing is concluded, and the other reasons stay their own. */
     @Test
     void javaAgent() throws Exception {

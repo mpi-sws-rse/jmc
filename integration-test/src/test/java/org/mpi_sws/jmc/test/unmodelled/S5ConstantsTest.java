@@ -13,6 +13,7 @@ import org.mpi_sws.jmc.mp.obligation.StateMachineProgram;
 import org.mpi_sws.jmc.mp.obligation.Template;
 import org.mpi_sws.jmc.mp.obligation.Value;
 import org.mpi_sws.jmc.mp.symbolic.SymInt;
+import org.mpi_sws.jmc.test.mp.RefusedAtFirstUse;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -224,11 +225,13 @@ class S5ConstantsTest {
     }
 
     @Test
+    @RefusedAtFirstUse("Fields")
     void cf2_finalNumber() {
         limit("final int", "NUMBER", new Number());
     }
 
     @Test
+    @RefusedAtFirstUse("Fields")
     void cf2_finalText() {
         limit("final String", "TEXT", new Text());
     }
@@ -240,6 +243,7 @@ class S5ConstantsTest {
 
     /** The table of the switch is in a class that the compiler makes, so the advice has to be another one. */
     @Test
+    @RefusedAtFirstUse
     void cf2_enumSwitch() {
         IntSupplier source = new EnumSwitch();
         refused("switch", "", source);
@@ -250,6 +254,7 @@ class S5ConstantsTest {
     }
 
     @Test
+    @RefusedAtFirstUse("Fields")
     void cf3_variable() {
         limit("static int", "variable", new Variable());
         refused("write", "variable", new Write());
