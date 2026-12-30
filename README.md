@@ -631,7 +631,7 @@ The refusals are written for Scala 2.13; Scala 2.11 and 2.12 build these classes
 
 #### Example: a race in Apache Spark
 
-The module `spark-test` checks the class `BlockInfoManager` of Apache Spark 4.3.0. JMC finds that a task can get a lock on a block that another task has just removed. The same tests pass with a repaired copy of the class. Start them with `./gradlew --continue :spark-test:testLockRace`, which downloads Spark's jars; no other task does.
+The module `spark-test` checks the class `BlockInfoManager` of Apache Spark 4.3.0. JMC finds that a task can get a lock on a block that another task has just removed. The same tests pass with a repaired copy of the class. Start them with `./gradlew --continue :spark-test:testLockRace`, which downloads Spark's jars. `build` and `test` do not download them.
 
 ## Documentation
 

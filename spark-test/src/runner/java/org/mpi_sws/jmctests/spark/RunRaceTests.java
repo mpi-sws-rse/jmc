@@ -22,6 +22,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.junit.platform.engine.TestExecutionResult;
@@ -50,6 +51,7 @@ public final class RunRaceTests {
 
     private static final Set<String> STRATEGIES = Set.of("random", "pct", "trust");
     private static final String CLASS = "org.apache.spark.storage.BlockInfoManager";
+    private static final Pattern ANONYMOUS = Pattern.compile("\\$\\d");
     private static final long SECONDS_PER_TEST = 300;
     private static final String FAILED = TestExecutionResult.Status.FAILED.name();
     private static final String PASSED = TestExecutionResult.Status.SUCCESSFUL.name();
@@ -147,13 +149,13 @@ public final class RunRaceTests {
         return failures;
     }
 
-    /** The test methods that JUnit finds in the classes whose names end in Test, with JUnit's ids. */
+    /** The test methods that JUnit finds in all classes, whatever their names, with JUnit's ids. */
     private static Map<String, String> find(Path tests) throws IOException {
         List<String> classes;
         try (Stream<Path> files = Files.walk(tests)) {
             classes =
                     files.map(file -> tests.relativize(file).toString())
-                            .filter(file -> file.endsWith("Test.class"))
+                            .filter(file -> file.endsWith(".class") && !ANONYMOUS.matcher(file).find())
                             .map(file -> file.substring(0, file.length() - ".class".length()))
                             .map(file -> file.replace('/', '.').replace('\\', '.'))
                             .sorted()

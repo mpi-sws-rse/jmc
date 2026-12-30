@@ -115,8 +115,8 @@ fun registerVariant(name: String, variant: String, first: FileCollection, origin
                 file("src/spark/resources/expected-failures.txt").path,
                 layout.buildDirectory.dir("lock-race/$variant").get().asFile.path,
                 spark.output.classesDirs.asPath,
-                // Spark's locks are made by Guava's Striped. The published jars can have a copy of it in the
-                // package org.sparkproject.guava.
+                // Spark's locks are made by Guava's Striped. The published class uses the copy that Spark's jars
+                // have in the package org.sparkproject.guava, the repaired one Guava itself.
                 "-javaagent:$agentJar=instrumentingPackages=org.mpi_sws.jmc.test;org.apache.spark.storage;" +
                     "com.google.common.util.concurrent;org.sparkproject.guava.util.concurrent," +
                     "jmcRuntimeJarPath=$jmcRuntimeJar"

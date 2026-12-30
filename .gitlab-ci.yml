@@ -136,6 +136,7 @@ spark-test:
   # A race in Spark's BlockInfoManager (module spark-test). Some tests have to fail with the class that Spark has
   # published, with the texts in expected-failures.txt; all have to pass with the repaired class. The job fails if a
   # result is another one, or if a test that JUnit finds did not run. Only this job downloads Spark's jars.
+  # At most 4 test JVMs run at once, half as many as there are processors, each with a heap of up to 2 GB.
   stage: test
   timeout: 1h
   script:
