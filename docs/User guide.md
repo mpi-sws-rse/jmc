@@ -125,10 +125,9 @@ the execution ends when none can go on.
   other threads have ended. Let the program end such threads, or join them.
 - Threads or pool tasks that wait for each other at a join or `get()` after the end of main are not reported: the
   execution counts as completed. While main itself waits, such a deadlock without a lock hangs the check.
-- When an execution ends, JMC stops the threads that still wait, the one created last first. A check can hang then,
-  without a result, if the clean-up code (`finally`, `catch`) of such a thread waits, by `join()` or `Future.get()`, for
-  a thread or a pool's task that was created before it and has not ended. This holds for `jmt` too. Let clean-up code
-  wait for no thread or task that can wait for ever.
+- When an execution ends, JMC stops the threads that still wait, the one created last first. If the clean-up code
+  (`finally`, `catch`) of such a thread waits, by `join()` or `Future.get()`, for a thread or a pool's task that has not
+  ended, JMC stops it again there.
 
 The strategies `random`, `pct` and `fair-pct` end an execution with main. What the other threads would do after
 that, a failure included, is not seen: let main join its threads. Such a thread still runs its `finally` blocks when it is

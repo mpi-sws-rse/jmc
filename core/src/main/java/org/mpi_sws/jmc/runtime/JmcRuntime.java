@@ -1362,6 +1362,11 @@ public class JmcRuntime {
         }
     }
 
+    /** Whether a task has ended. */
+    public static boolean hasEnded(Long taskId) {
+        return taskManager.isTaskOfStatus(taskId, TaskManager.TaskState.TERMINATED);
+    }
+
     /**
      * Updates the TaskManager to terminate the task with the given ID and yields control to the
      * scheduler to schedule other tasks.

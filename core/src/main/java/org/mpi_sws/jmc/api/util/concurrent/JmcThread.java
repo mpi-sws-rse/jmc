@@ -870,6 +870,10 @@ public class JmcThread extends Thread implements GenerationCarrier {
         } catch (HaltTaskException e) {
             LOGGER.error("Failed to join task : {}", e.getMessage());
         }
+        if (JmcRuntime.isPastItsEnd() && !JmcRuntime.hasEnded(jmcThreadId)) {
+            // Clean-up code of a stopped task: the other task is stopped only after this one.
+            JmcRuntime.haltAgain();
+        }
         super.join(millis);
         JmcRuntimeEvent completedEvent =
                 new JmcRuntimeEvent.Builder()
