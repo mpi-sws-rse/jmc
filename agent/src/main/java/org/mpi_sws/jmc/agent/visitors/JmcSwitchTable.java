@@ -22,17 +22,18 @@ import org.objectweb.asm.tree.TryCatchBlockNode;
  * holds one array of numbers for each enum that the surrounding class switches on, and fills the
  * arrays in its static initializer from the constants of those enums.
  *
- * <p>Such a class gets no events. Its initializer runs once for the JVM, at the first such
- * {@code switch}, and what it stores depends on the enums only, so every execution finds the same
- * arrays. With events inside, the initializer could give the turn to a second thread that comes
+ * <p>Such a class gets no events for its accesses. Its initializer runs once for the JVM, at
+ * the first such {@code switch}, and what it stores depends on the enums only, so every
+ * execution finds the same arrays. With events inside, the initializer could give the turn to a second thread that comes
  * to its first {@code switch} and then waits in the JVM for the initialization to end, which the
  * first thread cannot end without the turn.
  *
  * <p>Limits. Only the form of {@code javac} is recognized; a class that another compiler adds for
  * the same purpose is instrumented like any class. The initializer calls {@code values()} of each
  * enum, which can be the first use of that enum: then the initializer of the enum runs inside,
- * and if that one makes events, a strategy that does not follow the calls of {@link #bracketed}
- * can still give the turn to a thread that then waits as described.
+ * and if that one makes events, a strategy that does not follow the calls that tell the
+ * beginning and the end of an initializer can still give the turn to a thread that then waits
+ * as described.
  */
 final class JmcSwitchTable {
 
@@ -99,7 +100,7 @@ final class JmcSwitchTable {
      * the first use of an enum whose own initializer makes events.
      *
      * @param classFile a class for which {@link #is} holds
-     * @return the class with the two calls
+     * @return the class with these calls
      */
     static byte[] bracketed(byte[] classFile) {
         ClassReader reader = new ClassReader(classFile);
