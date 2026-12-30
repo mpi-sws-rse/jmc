@@ -8,6 +8,7 @@ import static org.mpi_sws.jmc.test.statics.StaticChecks.assertAllInitial;
 import static org.mpi_sws.jmc.test.statics.StaticChecks.assertRefused;
 import static org.mpi_sws.jmc.test.statics.StaticChecks.assertTwoChecksInitial;
 import static org.mpi_sws.jmc.test.statics.StaticChecks.assertTwoRacyChecksInitial;
+import static org.mpi_sws.jmc.test.statics.StaticChecks.blocked;
 import static org.mpi_sws.jmc.test.statics.StaticChecks.explored;
 import static org.mpi_sws.jmc.test.statics.StaticChecks.longestExecution;
 import static org.mpi_sws.jmc.test.statics.StaticChecks.observe;
@@ -372,15 +373,18 @@ public class FirstUseTest {
         assertTwoChecksInitial("trust", 5, FirstUsePrograms.JoinsThread::run);
     }
 
-    /** An assumption stops a thread in an initialiser; the later use by main is refused. */
+    /** An assumption stops a thread in an initialiser for good. These strategies let no other task run then. */
     @ParameterizedTest
-    @ValueSource(strings = {"random", "pct", "trust"})
-    void useAfterAStoppedInitialiserIsRefused(String strategy) {
+    @ValueSource(strings = {"random", "pct"})
+    void aFailedAssumptionInAnInitialiserIsRefused(String strategy) {
         assertRefused(
-                strategy,
-                FirstUsePrograms::usesStoppedClass,
-                FirstUsePrograms.Stopped.class.getName(),
-                "is used after its initializer was stopped");
+                strategy, FirstUsePrograms::usesStoppedClass, "a failed assumption in a static initialiser");
+    }
+
+    /** Main waits for that thread for ever and never comes to its own use of the class. */
+    @Test
+    void aFailedAssumptionInAnInitialiserBlocksUnderTrust() throws JmcCheckerException {
+        assertEquals("1 of 1", blocked("trust", 5, FirstUsePrograms::usesStoppedClass));
     }
 
     /**

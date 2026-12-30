@@ -569,7 +569,7 @@ final class FirstUsePrograms {
         static void use() {}
     }
 
-    /** A thread is stopped in the initialiser of {@link Stopped}. Main joins it, uses the class. */
+    /** A thread is stopped in the initialiser of {@link Stopped}. Main joins it, which never ends. */
     static void usesStoppedClass() {
         Thread thread = new Thread(() -> Stopped.use());
         thread.start();

@@ -77,6 +77,11 @@ public abstract class TrackActiveTasksStrategy implements SchedulingStrategy {
     protected void waitForEver(Long threadId) {
         synchronized (tasksLock) {
             waitingForEver.add(threadId);
+            for (Tracker tracker : trackers) {
+                if (tracker instanceof TrackStaticInit initializers) {
+                    initializers.waitsForEver(threadId);
+                }
+            }
             activeTasks.remove(threadId);
         }
     }

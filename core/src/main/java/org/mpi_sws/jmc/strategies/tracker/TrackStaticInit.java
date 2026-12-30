@@ -37,6 +37,9 @@ public class TrackStaticInit implements Tracker {
      */
     private final Set<Long> activeTasks;
 
+    /** Whether one of these tasks waits for ever there, because an assumption has failed. */
+    private volatile boolean stopped;
+
     /** Constructs a new static-init tracker with empty state. */
     public TrackStaticInit() {
         this.activeTasks = ConcurrentHashMap.newKeySet();
@@ -108,15 +111,24 @@ public class TrackStaticInit implements Tracker {
         return new HashSet<>(activeTasks);
     }
 
+    /** Called when an assumption of the task has failed: the task waits there for ever. */
+    void waitsForEver(Long taskId) {
+        stopped |= currentStaticInitTask.containsKey(taskId);
+    }
+
     /**
      * {@inheritDoc}
      *
-     * <p>While a class is initialised this tracker keeps every other task waiting.
+     * <p>While a class is initialised this tracker keeps every other task waiting. In Java those that do not use the
+     * class would go on.
      */
     @Override
     public String waitThatJavaHasNot() {
-        return currentStaticInitTask.isEmpty()
-                ? null
+        if (currentStaticInitTask.isEmpty()) {
+            return null;
+        }
+        return stopped
+                ? "a failed assumption in a static initialiser"
                 : "a static initialiser that waits for another thread";
     }
 
@@ -126,5 +138,6 @@ public class TrackStaticInit implements Tracker {
         activeTasks.clear();
         //waitingForStaticInit.clear();
         currentStaticInitTask.clear();
+        stopped = false;
     }
 }
