@@ -36,7 +36,8 @@ import org.junit.platform.launcher.core.LauncherFactory;
 
 /**
  * Runs the tests of Spark's BlockInfoManager and compares each result with the expected one. It ends with
- * the exit code 0 only if every test that JUnit finds has run with every strategy, and
+ * the exit code 0 only if every test that JUnit finds has run once with each of its strategies, which are
+ * random, pct and trust unless the list names others, and
  *
  * <ul>
  *   <li>with the published class, the tests of the list have failed, each with one of its texts, and the
@@ -55,6 +56,9 @@ public final class RunRaceTests {
     private static final long SECONDS_PER_TEST = 300;
     private static final String FAILED = TestExecutionResult.Status.FAILED.name();
     private static final String PASSED = TestExecutionResult.Status.SUCCESSFUL.name();
+
+    /** A line of the list: the texts of which a failure has to contain one, and the strategies of the test. */
+    private record Expected(List<String> texts, Set<String> strategies) {}
 
     /** The end of one case: its status and, if there is one, the exception as text. */
     private record Case(String strategy, String status, String trace) {}
@@ -99,7 +103,7 @@ public final class RunRaceTests {
         if (!published && !variant.equals("repaired")) {
             throw new IllegalArgumentException("unknown variant: " + variant);
         }
-        Map<String, List<String>> failures = readList(list);
+        Map<String, Expected> failures = readList(list);
         Map<String, String> found = find(tests);
         List<String> problems = new ArrayList<>();
         for (String method : failures.keySet()) {
@@ -112,11 +116,21 @@ public final class RunRaceTests {
         Map<String, Future<List<String>>> runs = new LinkedHashMap<>();
         found.forEach(
                 (method, id) -> {
-                    List<String> texts = published ? failures.get(method) : null;
+                    Expected line = failures.get(method);
+                    List<String> texts = published && line != null ? line.texts() : null;
+                    Set<String> strategies = line != null ? line.strategies() : STRATEGIES;
                     runs.put(
                             method,
                             pool.submit(
-                                    () -> check(method, id, texts, origin, out.resolve(method), options)));
+                                    () ->
+                                            check(
+                                                    method,
+                                                    id,
+                                                    texts,
+                                                    strategies,
+                                                    origin,
+                                                    out.resolve(method),
+                                                    options)));
                 });
         pool.shutdown();
         for (Map.Entry<String, Future<List<String>>> run : runs.entrySet()) {
@@ -127,19 +141,28 @@ public final class RunRaceTests {
         return problems;
     }
 
-    /** The expected failures: a method, a tab, and texts separated by " | ". */
-    private static Map<String, List<String>> readList(Path list) throws IOException {
-        Map<String, List<String>> failures = new TreeMap<>();
+    /**
+     * The expected failures: a method, a tab, and texts separated by " | ". A second tab and strategies
+     * separated by commas can follow, if the test does not run with all of them.
+     */
+    private static Map<String, Expected> readList(Path list) throws IOException {
+        Map<String, Expected> failures = new TreeMap<>();
         for (String line : Files.readAllLines(list)) {
             if (line.isBlank() || line.startsWith("#")) {
                 continue;
             }
             String[] parts = line.split("\t", -1);
-            List<String> texts =
-                    parts.length == 2 ? Arrays.asList(parts[1].split(" \\| ", -1)) : List.of();
-            if (texts.isEmpty()
-                    || texts.stream().anyMatch(String::isBlank)
-                    || failures.put(parts[0], texts) != null) {
+            if (parts.length != 2 && parts.length != 3) {
+                throw new IllegalStateException("a wrong line in " + list + ": " + line);
+            }
+            List<String> texts = Arrays.asList(parts[1].split(" \\| ", -1));
+            List<String> names =
+                    parts.length == 3 ? Arrays.asList(parts[2].split(",", -1)) : List.copyOf(STRATEGIES);
+            Set<String> strategies = new TreeSet<>(names);
+            if (texts.stream().anyMatch(String::isBlank)
+                    || !STRATEGIES.containsAll(strategies)
+                    || strategies.size() != names.size()
+                    || failures.put(parts[0], new Expected(texts, strategies)) != null) {
                 throw new IllegalStateException("a wrong line in " + list + ": " + line);
             }
         }
@@ -189,10 +212,17 @@ public final class RunRaceTests {
      * Runs one test method in a new JVM.
      *
      * @param texts the texts of which each failure has to contain one, or null if the test has to pass
+     * @param strategies the strategies with each of which the test has to run once
      * @return what is not as expected
      */
     private static List<String> check(
-            String method, String id, List<String> texts, Path origin, Path directory, List<String> options)
+            String method,
+            String id,
+            List<String> texts,
+            Set<String> strategies,
+            Path origin,
+            Path directory,
+            List<String> options)
             throws IOException, InterruptedException {
         Files.createDirectories(directory);
         Path results = directory.resolve("results.tsv");
@@ -247,9 +277,9 @@ public final class RunRaceTests {
                 problems.add(method + " " + result.strategy() + ": " + wrong + ", see " + log);
             }
         }
-        if (!ran.keySet().equals(STRATEGIES) || Collections.max(ran.values()) > 1) {
+        if (!ran.keySet().equals(strategies) || Collections.max(ran.values()) > 1) {
             problems.add(
-                    method + ": ran with " + ran + ", not once with each of " + new TreeSet<>(STRATEGIES));
+                    method + ": ran with " + ran + ", not once with each of " + new TreeSet<>(strategies));
         }
         return problems;
     }
