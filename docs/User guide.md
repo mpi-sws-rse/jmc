@@ -235,6 +235,7 @@ libraries that are not instrumented have threads of their own, and these can run
   If a thread of yours waits for a check on another
   thread, let it wait without a time limit.
 - **Not seen:** a thread that was woken at the end of the check and that the operating system does not run for 20 ms;
+  threads that wake each other in turn, if JMC finds all of them waiting each time it looks;
   what the program has given to a thread of the JVM, such as a finalizer or the action for the end of a process,
   and a thread that waits for that action; code of
   the program in JUnit's `assertTimeoutPreemptively`; and a thread that does nothing that is an event. Under `random` and
