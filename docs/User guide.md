@@ -409,7 +409,9 @@ If a check with such a strategy finds no failure but has not seen all accesses, 
 such as `array elements not tracked in java.nio.ByteBuffer.wrap`: executions can be missing. The log says so, and
 `JmcModelCheckerReport.getIncomplete()` returns the reason; a JUnit test still passes. The reasons are:
 
-- The events are switched off, or `instrumentationLevel` is `sync_points_only`.
+- The events are switched off, or `instrumentationLevel` is `sync_points_only`. The strategies `jmt`, `jmt-blocked`
+  and `jmt-well-behaved` do not run at that level: the check ends with "not supported", since they need the events of
+  fields.
 - A library got an array of the program (as an array; for `Object` see below): what it does with the elements is not
   seen. An array made for the call alone, as for `String.format("%s", x)`, does not count. If the call came in a static
   initializer or before the check, all later checks of the JVM say so. Copy the elements in a loop instead, or let the
@@ -510,6 +512,16 @@ Two more uses of static initialisers end a check with "not supported":
   instrumented, what the initialiser changed through such a class, a thread that JMC ends just after its initialiser
   has returned, and both refusals under `instrumentationLevel=sync_points_only`. With the option, the initialiser of a class
   runs again at the first use in every execution and its exception is the program's, as in Java.
+
+Under `jmt`, `jmt-blocked` and `jmt-well-behaved`, a check ends with "not supported" ("cannot tell the initial value of
+the field ...") when an execution reads or writes a field or an element of an object that is not created again in every
+execution, such as one that the test creates before the check, after an earlier execution has written any field or
+element of it: create the object inside the test method, so that every execution has its own. A counter that the test
+keeps over all executions on purpose belongs, with the code that changes it, in a class with
+`@JmcIgnoreInstrumentation`.
+Not noticed: a change or a read that JMC is not told of, such as one of a collection of the Java library (`ArrayList`,
+`HashMap`), an element set in a `Vector` or `Stack` or a read of one (`get`, `size`), or an access in code that is
+not instrumented; the execution then goes on from the changed object.
 
 An enum constant is one object for the whole JVM: it is not created again in every execution, and its fields are not
 set again. A check ends with "not supported" when instrumented code, or the enum itself, reads or writes a field of a
