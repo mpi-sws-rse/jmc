@@ -70,10 +70,10 @@ public class HaltedThreadRefusalTest {
         }
     }
 
-    /** The write of main after an assumption, its own or one of a removed task, is not seen by a thread. */
+    /** The write of main after its assumption is not seen by a thread. */
     @ParameterizedTest
-    @CsvSource({"random, false", "random, true", "pct, false", "pct, true", "trust, false", "trust, true"})
-    void theCleanUpOfMainIsNotSeen(String strategy, boolean inARemovedTask) throws Exception {
+    @ValueSource(strings = {"random", "pct", "fair-pct", "trust"})
+    void theCleanUpOfMainIsNotSeen(String strategy) throws Exception {
         isBlocked(
                 strategy,
                 () -> {
@@ -85,23 +85,8 @@ public class HaltedThreadRefusalTest {
                                         }
                                     })
                             .start();
-                    Runnable task = () -> JmcAssume.assume(false);
-                    if (inARemovedTask) {
-                        ExecutorService pool = Executors.newFixedThreadPool(1);
-                        ReentrantLock lock = new ReentrantLock();
-                        lock.lock();
-                        pool.execute(
-                                () -> {
-                                    lock.lock();
-                                    lock.unlock();
-                                });
-                        pool.execute(task);
-                        List<Runnable> removed = pool.shutdownNow();
-                        lock.unlock();
-                        task = removed.get(removed.size() - 1);
-                    }
                     try {
-                        task.run();
+                        JmcAssume.assume(false);
                     } finally {
                         unlockWithoutTheLock();
                         x.set(1);

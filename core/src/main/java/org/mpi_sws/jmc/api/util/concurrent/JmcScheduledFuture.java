@@ -247,7 +247,10 @@ public class JmcScheduledFuture<T> implements RunnableScheduledFuture<T> {
      * @throws InterruptedException if interrupted
      */
     private void awaitResult(long millis) throws InterruptedException {
-        if (!calledByProgram) {
+        // The result of a cancelled task is there, and the task may never end. A strategy that needs the order would
+        // not see that this depends on the cancellation, so there the caller waits for the task.
+        boolean isThere = cancelled && !JmcExecutorService.needsOrder();
+        if (!calledByProgram && !isThere) {
             thread.joinTask(millis, null);
             waitedBy.add(JmcRuntime.currentTask());
         }
