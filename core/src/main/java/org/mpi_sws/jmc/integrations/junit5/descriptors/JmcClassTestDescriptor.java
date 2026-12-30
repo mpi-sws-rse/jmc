@@ -10,6 +10,7 @@ import org.mpi_sws.jmc.annotations.JmcCheck;
 import org.mpi_sws.jmc.annotations.JmcCheckConfiguration;
 import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.Arrays;
@@ -139,7 +140,8 @@ public class JmcClassTestDescriptor extends AbstractTestDescriptor {
      * Scala, where the result type of a method can be left out. Inherited methods are named too, because
      * they would be tests if they returned nothing. Static methods and overrides of the methods of
      * {@link Object}, such as {@code toString}, are not named: they would be no tests in any case, or
-     * are not meant as tests.
+     * are not meant as tests. The same holds for getters of a field (see {@link #isGetter}) and tests of
+     * another engine.
      */
     private void warnOfMethodsWithResult() {
         if (!testClass.isAnnotationPresent(JmcCheckConfiguration.class)) {
@@ -150,7 +152,9 @@ public class JmcClassTestDescriptor extends AbstractTestDescriptor {
                                 testClass,
                                 method ->
                                         !JmcDescriptorUtil.isTestMethod(testClass, method)
-                                                && returnsValueWithoutParameters(method),
+                                                && returnsValueWithoutParameters(method)
+                                                && !isGetter(method)
+                                                && !JmcDescriptorUtil.isTestOfAnotherEngine(method),
                                 TOP_DOWN)
                         .stream()
                         .map(Method::getName)
@@ -180,10 +184,62 @@ public class JmcClassTestDescriptor extends AbstractTestDescriptor {
     }
 
     /**
-     * Adds a test of this class. A test that is there already is not added again.
+     * Whether a method without parameters reads a field {@code x} of its class that has the type of its
+     * result: {@code x()}, as Scala makes for a {@code val} or a {@code var}, or {@code getX()} or {@code
+     * isX()}, as in Java and Kotlin. The field of a lazy value of Scala can be called {@code x$...} and
+     * have another type. A method {@code f$default$1()}, which Scala makes for the default value of a
+     * parameter, counts too.
+     */
+    private static boolean isGetter(Method method) {
+        String name = method.getName();
+        if (name.matches(".*\\$default\\$\\d+")) {
+            return true;
+        }
+        Field[] fields;
+        try {
+            fields = method.getDeclaringClass().getDeclaredFields();
+        } catch (NoClassDefFoundError e) {
+            // The class of a field is missing. That must not end the discovery.
+            return false;
+        }
+        String property = propertyOf(name);
+        for (Field field : fields) {
+            String fieldName = field.getName();
+            if (fieldName.startsWith(name + "$")) {
+                return true;
+            }
+            if (field.getType() == method.getReturnType()
+                    && (fieldName.equals(name)
+                            || fieldName.equals(property)
+                            || fieldName.equals(startingInLowerCase(property)))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** {@code X} for a method {@code getX} or {@code isX}, otherwise the name of the method. */
+    private static String propertyOf(String method) {
+        for (String prefix : List.of("get", "is")) {
+            if (method.startsWith(prefix)
+                    && method.length() > prefix.length()
+                    && !Character.isLowerCase(method.charAt(prefix.length()))) {
+                return method.substring(prefix.length());
+            }
+        }
+        return method;
+    }
+
+    private static String startingInLowerCase(String name) {
+        return Character.toLowerCase(name.charAt(0)) + name.substring(1);
+    }
+
+    /**
+     * Adds a test of this class. A test that is there already is not added again. For another test with
+     * the same unique id it adds a {@link JmcSameIdDescriptor}, which fails; the test would be lost
+     * otherwise. An exception here would end the discovery of all engines.
      *
      * @param child the descriptor to add
-     * @throws IllegalStateException if another test has the same unique id; it would be lost otherwise
      */
     @Override
     public void addChild(TestDescriptor child) {
@@ -191,10 +247,12 @@ public class JmcClassTestDescriptor extends AbstractTestDescriptor {
             if (known.equals(child)) {
                 if (known instanceof JmcMethodTestDescriptor knownTest
                         && child instanceof JmcMethodTestDescriptor test
-                        && knownTest.getTestMethod().equals(test.getTestMethod())) {
-                    return;
+                        && !knownTest.getTestMethod().equals(test.getTestMethod())) {
+                    super.addChild(
+                            new JmcSameIdDescriptor(
+                                    knownTest.getTestMethod(), test.getTestMethod(), this));
                 }
-                throw new IllegalStateException("Two tests have the id " + child.getUniqueId());
+                return;
             }
         }
         super.addChild(child);

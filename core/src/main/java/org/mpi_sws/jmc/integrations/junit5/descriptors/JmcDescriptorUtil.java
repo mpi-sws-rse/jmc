@@ -1,5 +1,7 @@
 package org.mpi_sws.jmc.integrations.junit5.descriptors;
 
+import org.junit.platform.commons.annotation.Testable;
+import org.junit.platform.commons.support.AnnotationSupport;
 import org.junit.platform.commons.util.ReflectionUtils;
 import org.mpi_sws.jmc.annotations.JmcCheck;
 import org.mpi_sws.jmc.annotations.JmcCheckConfiguration;
@@ -88,6 +90,19 @@ public class JmcDescriptorUtil {
      */
     public static boolean hasTestAnnotation(Method method) {
         return isMarked(method) || hasOtherTestAnnotation(method);
+    }
+
+    /**
+     * Whether a method without a JMC annotation has an annotation of another engine for tests: one that
+     * is marked as {@link Testable}, as those of JUnit Jupiter are, or {@code @Test} of JUnit 4.
+     *
+     * @param method a method for which {@link #hasTestAnnotation} does not hold
+     * @return {@code true} if the method is meant for another engine
+     */
+    public static boolean isTestOfAnotherEngine(Method method) {
+        return AnnotationSupport.isAnnotated(method, Testable.class)
+                || Arrays.stream(method.getAnnotations())
+                        .anyMatch(a -> a.annotationType().getName().equals("org.junit.Test"));
     }
 
     /** Whether the method carries one of the two annotations that make a test in every class. */
@@ -180,7 +195,9 @@ public class JmcDescriptorUtil {
      * Whether a test of the class has the same name and parameters as another method that is nearer to
      * the class, be it a test or not. The plain name stands for the nearest one; the others need their
      * declaring class to be told apart. A method of a superclass is nearer than one of an interface,
-     * and a method of an interface that is no test hides nothing.
+     * and a method of an interface that is no test hides nothing. A private method of a superclass
+     * that is no test does not hide a method of an interface, because a call of the latter is not
+     * replaced by it.
      *
      * @param testClass the class that is searched for tests
      * @param method    a test method of the class
@@ -194,8 +211,10 @@ public class JmcDescriptorUtil {
                 .filter(other -> haveSameSignature(other, method))
                 .filter(
                         other ->
-                                !other.getDeclaringClass().isInterface()
-                                        || isTestMethod(testClass, other))
+                                isTestMethod(testClass, other)
+                                        || !other.getDeclaringClass().isInterface()
+                                                && (!method.getDeclaringClass().isInterface()
+                                                        || !Modifier.isPrivate(other.getModifiers())))
                 .sorted(Comparator.comparing(other -> !other.getDeclaringClass().isInterface()))
                 .reduce((first, second) -> second)
                 .filter(nearest -> !nearest.equals(method))

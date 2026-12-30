@@ -6,8 +6,9 @@ package org.mpi_sws.jmc.integrations.junit5.descriptors;
  * <p>A descriptor that implements this interface is a <em>runnable leaf</em>: the engine's tree walk
  * ({@code JmcTestEngine.executeDescriptor}) uses an {@code instanceof} check against this interface to
  * decide whether a descriptor should be run (versus recursed into as a container), then calls {@link
- * #execute()}. The implementations are {@link JmcMethodTestDescriptor}, which runs a test method, and
- * {@link JmcNoTestsDescriptor}, which fails for a class without test methods.
+ * #execute()}. The implementations are {@link JmcMethodTestDescriptor}, which runs a test method, {@link
+ * JmcNoTestsDescriptor}, which fails for a class without test methods, and {@link
+ * JmcSameIdDescriptor}, which fails for a method that has the unique id of another test.
  */
 public interface JmcExecutableTestDescriptor {
     /**
