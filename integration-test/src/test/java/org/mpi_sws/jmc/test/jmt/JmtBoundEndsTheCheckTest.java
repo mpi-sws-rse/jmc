@@ -63,9 +63,11 @@ public class JmtBoundEndsTheCheckTest {
     }
 
     /**
-     * The variants that perform more runs than executions: there is a smallest bound that
+     * The variants whose bound counts runs and not executions: there is a smallest bound that
      * leaves nothing. Every smaller bound ends the exploration and says so, and the bound
-     * itself and the next one give the complete result. The number of runs is not fixed here.
+     * itself and the next one give the complete result. The number of runs is not fixed here;
+     * for this program, which has only accesses of volatile fields, it is the number of
+     * executions.
      */
     @Test
     public void theSmallestBoundThatLeavesNothingIsExact() throws Exception {

@@ -132,8 +132,9 @@ import java.util.function.UnaryOperator;
  * earlier run keeps those values. Every started thread has to be joined before the test method
  * returns. A pinned read of a field of reference type can only take the object written in
  * the current run: its task waits until the write has been executed. If the write cannot be
- * executed while the task waits, the run is abandoned and counted ({@link #unsupportedPins}),
- * and a check that finds no failure ends as incomplete ({@link #ABANDONED_RUNS}).
+ * executed while the task waits, the run is abandoned and counted ({@link #unsupportedPins}).
+ * A check in which a read had to wait may miss executions also if no run is abandoned, and
+ * its report says that it is incomplete ({@link #WAITING_READS}), unless it ends with an error.
  * When the exploration is complete, or the number of iterations or the time ends the check
  * before that, the check warns with the number of such runs, and with one line for every state
  * in which a run was abandoned: what each task waited for, and the number of runs. A check
@@ -405,11 +406,15 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
     private int failedRuns;
 
     /**
-     * What the report of a check says if a run was abandoned because a pin needed an object of
-     * another run: the check has not explored every execution, and ends as incomplete.
+     * What the report of a check says if a read that was to take a write of an object had to
+     * wait until the run had executed that write. The check then may not have explored every
+     * execution, and ends as incomplete unless it ends with an error: the wait puts every
+     * action before the write in front of every action after the read, and an execution with
+     * accesses of a volatile field or with locks in the other order is never run; a run in
+     * which the write cannot be executed at all is abandoned.
      */
-    public static final String ABANDONED_RUNS =
-            "the strategy jmt abandoned runs in which a read needed an object of another run,"
+    public static final String WAITING_READS =
+            "the strategy jmt made a read wait for an object that the run had not yet written,"
                     + " so executions may be missing";
 
     /** The number of runs abandoned because a pin needed an object of another run. */
@@ -1510,7 +1515,11 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
         }
         pendingRead.put(task, new PendingRead(location, option.pin));
         status.put(task, Status.AT_PINNED_READ);
-        completePinnedRead(task);
+        if (!completePinnedRead(task)) {
+            // The wait excludes orders of the other tasks' actions, and can end in a run that
+            // is abandoned. The log is not the verdict: the report of the check has to say it.
+            JmcRuntime.noteEndedByALimit(WAITING_READS);
+        }
     }
 
     /** A pinned read whose task waits for the object to read. */
@@ -1703,8 +1712,6 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
                 // A pinned read waits for an object that no task can write any more.
                 unsupportedPins++;
                 unsupportedPinRuns.merge(waitingTasks(), 1, Integer::sum);
-                // The log is not the verdict: the report of the check has to say it too.
-                JmcRuntime.noteEndedByALimit(ABANDONED_RUNS);
                 abandoned = true;
                 return endRun();
             }

@@ -197,8 +197,9 @@ public class JmtAbandonedRunTest {
     }
 
     /**
-     * A check that abandons runs and finds no failure has not explored every execution: its
-     * report says so, and does not call the check completed.
+     * A check that abandons runs and finds no failure may not have explored every execution:
+     * its report says so, and does not call the check completed. The reason is the one of every
+     * check in which a read had to wait for an object, as a run is abandoned only after that.
      */
     @Test
     public void aCheckThatAbandonsRunsIsReportedAsIncomplete() throws Exception {
@@ -207,8 +208,8 @@ public class JmtAbandonedRunTest {
                         "jmt", () -> new JmtAbandonedRunProgram().twoThreadsCreateLazily());
         assertNull(report.getErrorMessage());
         assertEquals(
-                "the strategy jmt abandoned runs in which a read needed an object of another"
-                        + " run, so executions may be missing",
+                "the strategy jmt made a read wait for an object that the run had not yet"
+                        + " written, so executions may be missing",
                 report.getIncomplete());
     }
 
