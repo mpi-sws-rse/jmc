@@ -92,6 +92,34 @@ public class JmcRuntime {
         INCOMPLETE.add(reason);
     }
 
+    /** The classes with a finalizer that the running check, or the last one, has used. */
+    private static final Set<String> WITH_FINALIZER = new ConcurrentSkipListSet<>();
+
+    /**
+     * Notes that code of a class with a finalizer runs. The agent puts the call there, since it leaves such a
+     * class as it is: an access to a field or a lock in it is no event. This is a limit of the result; a check
+     * whose strategy needs the accesses to array elements, such as {@code trust}, is also incomplete.
+     *
+     * <p>The thread of the JVM that runs the finalizers notes nothing: it can have an object of an earlier check.
+     *
+     * @param type the name of the class
+     */
+    public static void noteClassWithFinalizer(String type) {
+        if (WITH_FINALIZER.contains(type)
+                || !JmcRefusal.inACheck()
+                || Generation.isLeftover()
+                || Thread.currentThread().getClass().getName().equals("java.lang.ref.Finalizer$FinalizerThread")) {
+            return;
+        }
+        String limit = "the code of the class " + type + " is not tracked, because it has a finalizer";
+        CheckLimits.note(limit);
+        JmcArrays.noteIfNeeded(limit);
+        if (CheckLimits.noted().contains(limit)) {
+            // Not if the execution of this thread has ended meanwhile: the next one has to note it.
+            WITH_FINALIZER.add(type);
+        }
+    }
+
     /** The reason if main has ended the check itself. */
     public static final String ENDED_BY_THE_PROGRAM = "the program ended the check with HaltCheckerException";
 
@@ -245,6 +273,7 @@ public class JmcRuntime {
         forgetTaskFailures();
         JmcRuntime.config = config;
         INCOMPLETE.clear();
+        WITH_FINALIZER.clear();
         JmcArrays.begin(config.getStrategy());
         scheduler =
                 new Scheduler(
@@ -274,6 +303,7 @@ public class JmcRuntime {
         forgetTaskFailures();
         JmcRuntime.config = config;
         INCOMPLETE.clear();
+        WITH_FINALIZER.clear();
         JmcArrays.begin(config.getStrategy());
         SchedulingStrategy strategy = config.getStrategy();
         if (!(strategy instanceof ReplayableSchedulingStrategy)) {

@@ -208,6 +208,10 @@ The agent rewrites the calls in the classes that it instruments. It does not see
   interface of the program gives the name without a note in the report, and a `ConcurrentHashMap` that a library has made
   and that the program holds as a `java.util.Map` runs the JDK's code.
 
+If a method of a class with a finalizer (`protected void finalize()`) runs in a check, the result says so: "the code of
+the class ... is not tracked, because it has a finalizer". A race or a lock in such a class is not seen. It is a limit under
+every strategy, and under `trust` the result is also "incomplete". Remove the finalizer for the test.
+
 What a library does with threads of its own is described in the next section.
 
 ## Threads that JMC does not control
