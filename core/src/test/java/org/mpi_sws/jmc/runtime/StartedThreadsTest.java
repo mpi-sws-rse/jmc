@@ -190,8 +190,12 @@ class StartedThreadsTest {
                             }
                         });
         releaser.start();
-        List<Thread> left = StartedThreads.awaitEnd();
-        returned.set(true);
+        List<Thread> left;
+        try {
+            left = StartedThreads.awaitEnd();
+        } finally {
+            returned.set(true);
+        }
         assertTrue(Thread.interrupted(), "the flag is set again");
         assertEquals(List.of(), left);
         assertTrue(!t.isAlive());
