@@ -28,8 +28,8 @@ public class HaltedProcessMemoryTest {
     /** What two processes and main share. */
     static final class Shared {
         int field = 0;
-        final int[] array = new int[2];
-        final AtomicInteger atomic = new AtomicInteger();
+        int[] array = new int[2];
+        AtomicInteger atomic = new AtomicInteger();
     }
 
     /** All values that process b, and main after b, read while process a writes in its {@code finally} block. */
@@ -42,7 +42,7 @@ public class HaltedProcessMemoryTest {
         Runnable program =
                 () -> {
                     Shared shared = new Shared();
-                    MpProcess.spawn(
+                    MpProcess.Handle a = MpProcess.spawn(
                             "a",
                             () -> {
                                 try {
@@ -54,6 +54,8 @@ public class HaltedProcessMemoryTest {
                     MpProcess.Handle b = MpProcess.spawn("b", () -> seen.add(read.applyAsInt(shared)));
                     b.await();
                     seen.add(read.applyAsInt(shared));
+                    // Waits for ever if a does.
+                    a.await();
                 };
         new JmcModelChecker(
                         new JmcCheckerConfiguration.Builder()
