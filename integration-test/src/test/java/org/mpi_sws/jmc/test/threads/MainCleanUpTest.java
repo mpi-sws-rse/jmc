@@ -83,6 +83,42 @@ class MainCleanUpTest {
         assertSameAsWithoutCleanUp(strategy, report);
     }
 
+    /** It says nothing about the program, but JMC itself may not have come to its end. */
+    @ParameterizedTest
+    @CsvSource({"random, true", "random, false", "pct, true", "pct, false", "trust, true", "trust, false"})
+    void anErrorOfTheVirtualMachineInTheCleanUpFailsTheCheck(String strategy, boolean wrapped) {
+        Error error = new StackOverflowError("in the clean-up");
+        JmcCheckerException e =
+                assertThrows(
+                        JmcCheckerException.class,
+                        () ->
+                                run(
+                                        strategy,
+                                        () -> {
+                                            try {
+                                                JmcAssume.assume(false);
+                                            } finally {
+                                                throwIt(wrapped ? new RuntimeException(error) : error);
+                                            }
+                                        }));
+        assertTrue(isInTheCauses(error, e), "the error is not in the causes: " + e);
+    }
+
+    private static boolean isInTheCauses(Throwable sought, Throwable thrown) {
+        Throwable t = thrown;
+        while (t != null && t != sought) {
+            t = t.getCause();
+        }
+        return t != null;
+    }
+
+    private static void throwIt(Throwable t) {
+        if (t instanceof Error error) {
+            throw error;
+        }
+        throw (RuntimeException) t;
+    }
+
     /** Uses an operation that the strategy does not support, and catches that or not. */
     private static void choose(boolean caught) {
         try {
