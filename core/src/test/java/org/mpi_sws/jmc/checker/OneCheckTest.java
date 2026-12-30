@@ -160,19 +160,75 @@ class OneCheckTest {
         }
     }
 
-    /** A tool keeps the checks out while it runs executions itself. */
+    /** A tool runs its own checks under a hold, one on another thread; others are refused meanwhile. */
     @Test
-    void aHoldKeepsChecksOut() throws Exception {
+    void aHoldLetsOnlyItsOwnChecksIn() throws Exception {
         JmcFunctionalTestTarget target = new JmcFunctionalTestTarget("held", () -> {});
         OneCheck.Hold hold = OneCheck.hold();
         try {
+            assertEquals(3, checker().check(target, hold).getTotalIterations());
             assertRefused(
                     assertThrows(JmcCheckerException.class, () -> checker().check(target)),
                     Thread.currentThread().getName());
+            AtomicReference<Object> other = new AtomicReference<>();
+            Thread thread =
+                    new Thread(
+                            () -> {
+                                try {
+                                    other.set(checker().check(target, hold).getTotalIterations());
+                                } catch (Throwable e) {
+                                    other.set(e);
+                                }
+                            });
+            thread.start();
+            thread.join();
+            assertEquals(3, other.get());
         } finally {
             hold.close();
         }
         hold.close();
+        assertThrows(IllegalStateException.class, () -> checker().check(target, hold));
         assertEquals(3, checker().check(target).getTotalIterations());
+    }
+
+    /** The program of a check under a hold uses the hold, or closes it: neither lets a second check in. */
+    @Test
+    void theProgramHasTheHold() throws Exception {
+        JmcFunctionalTestTarget inner = new JmcFunctionalTestTarget("inner", () -> {});
+        String text = "not supported: a check inside the program of another check";
+        AtomicReference<JmcCheckerException> first = new AtomicReference<>();
+        AtomicReference<JmcCheckerException> second = new AtomicReference<>();
+        OneCheck.Hold hold = OneCheck.hold();
+        JmcCheckerException outer =
+                assertThrows(
+                        JmcCheckerException.class,
+                        () ->
+                                checker()
+                                        .check(
+                                                new JmcFunctionalTestTarget(
+                                                        "outer",
+                                                        () -> {
+                                                            first.set(refusalOf(() -> checker().check(inner, hold)));
+                                                            hold.close();
+                                                            second.set(refusalOf(() -> checker().check(inner)));
+                                                        }),
+                                                hold));
+        assertEquals(text, outer.getMessage());
+        assertEquals(text, first.get().getMessage());
+        assertEquals(text, second.get().getMessage());
+        assertEquals(3, checker().check(inner).getTotalIterations());
+    }
+
+    private interface Check {
+        void run() throws JmcCheckerException;
+    }
+
+    private static JmcCheckerException refusalOf(Check check) {
+        try {
+            check.run();
+            return null;
+        } catch (JmcCheckerException e) {
+            return e;
+        }
     }
 }
