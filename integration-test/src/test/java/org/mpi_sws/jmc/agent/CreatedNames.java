@@ -17,6 +17,8 @@ import java.util.TreeSet;
 /** Notes each object that the strategy is told of once, under the class it has. Not in a package that is instrumented. */
 public final class CreatedNames extends RandomSchedulingStrategy {
     public final List<String> names = new ArrayList<>();
+    /** The names from before the program. */
+    public final List<String> before = new ArrayList<>();
     public final List<Long> threads = new ArrayList<>();
     public final List<Object> monitors = new ArrayList<>();
     /** The classes of the objects that an event names before the strategy was told of them. */
@@ -40,6 +42,7 @@ public final class CreatedNames extends RandomSchedulingStrategy {
      * of other tests included, which JMC runs again at the start of an execution.
      */
     public void begin() {
+        before.addAll(names);
         names.clear();
         threads.clear();
         monitors.clear();

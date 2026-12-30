@@ -222,7 +222,9 @@ public interface SchedulingStrategy {
      * one made while the JVM runs a static initializer, also by the code that this calls. Most classes run theirs again
      * in every later execution, and the objects do come then: see the event {@code START_STATIC_INIT_EVENT};
      * and an inner array of {@code Array.newInstance}. An object comes too late if the constructor of a superclass that is
-     * not instrumented calls a method that the object's class overrides.
+     * not instrumented calls a method that the object's class overrides. With {@code
+     * instrumentationLevel=sync_points_only} no object that the program's own code makes comes here, but the events of
+     * its locks remain and name them.
      *
      * @param taskId the task
      * @param object the object or array

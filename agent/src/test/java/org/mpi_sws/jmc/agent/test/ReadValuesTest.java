@@ -113,5 +113,8 @@ class ReadValuesTest {
         assertArrayEquals(
                 JmcVisitor.transform(input, InstrumentationLevel.SYNC_POINTS_ONLY),
                 JmcVisitor.transform(input, InstrumentationLevel.SYNC_POINTS_ONLY, true));
+        assertArrayEquals(
+                JmcVisitor.transform(input, InstrumentationLevel.SYNC_POINTS_ONLY, false, true),
+                JmcVisitor.transform(input, InstrumentationLevel.SYNC_POINTS_ONLY, true, true));
     }
 }

@@ -1,6 +1,7 @@
 package org.mpi_sws.jmc.test.mpmem;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -123,8 +124,16 @@ public class CreatedObjectsTest {
                     new Base(null);
                     kind.name();
                 };
-        assertEquals(List.of("1 Base"), run(program).names);
-        assertEquals(List.of("1 Base"), run(program).names);
+        onlyOneBaseInEveryRun(program);
+    }
+
+    private void onlyOneBaseInEveryRun(Runnable program) throws Exception {
+        for (int i = 0; i < 2; i++) {
+            CreatedNames names = run(program);
+            assertEquals(List.of("1 Base"), names.names);
+            // JMC does not run the initializer again before the program either
+            assertFalse(names.before.contains("1 Base"), names.before.toString());
+        }
     }
 
     @SuppressWarnings("removal")
@@ -154,8 +163,7 @@ public class CreatedObjectsTest {
                         use.run();
                         new Base(null);
                     };
-            assertEquals(List.of("1 Base"), run(program).names);
-            assertEquals(List.of("1 Base"), run(program).names);
+            onlyOneBaseInEveryRun(program);
         }
     }
 
