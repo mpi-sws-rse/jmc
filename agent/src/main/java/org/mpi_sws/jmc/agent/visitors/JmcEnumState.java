@@ -27,7 +27,7 @@ import java.util.function.Predicate;
  * one of some classes of the JDK whose objects cannot change is never such state; for a final
  * field of another type the runtime looks at the object ({@code JmcRefusal.enumStateRead}),
  * except for the JDK's types for threads, locks, atomic values, executors and concurrent
- * collections, whose objects are always state.
+ * collections and its vector and stack, whose objects are always state.
  * The class of a constant with a body counts as an enum: a class inside the instrumented
  * packages whose superclass is an enum.
  *
@@ -270,7 +270,7 @@ final class JmcEnumState {
      * Looks a field up from the class that an instruction names.
      *
      * @return the enum that declares the field and, for a field that is not final, the empty
-     *     text, for a final field of a concurrency type of the JDK the name of the type, else no
+     *     text, for a final field of a type of {@link #isOfConcurrency} the name of the type, else no
      *     text; or {@code null} if no enum inside the instrumented packages declares the field
      *     or it cannot change
      */
