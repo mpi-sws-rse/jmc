@@ -347,6 +347,57 @@ public class FailedInitialiserTest {
     }
 
     /**
+     * The thread that execution 1 leaves behind ends while the check waits for it before execution
+     * 2. In its clean-up it is the first to use a class; JMC ends it at the first event of the
+     * initialiser, and the class is unusable in the JVM.
+     */
+    @Test
+    void initialiserDuringTheWaitForTheThread() {
+        FailedInitialiserPrograms.LeftBehind behind =
+                new FailedInitialiserPrograms.LeftBehind(
+                        FailedInitialiserPrograms.UsedDuringTheWait::use);
+        assertEquals(
+                checkCannotGoOnAfterAStop(FailedInitialiserPrograms.UsedDuringTheWait.class),
+                refusalIn(
+                        1,
+                        "random",
+                        List.of(0),
+                        () -> {
+                            if (behind.isNew()) {
+                                behind.finishLater();
+                            }
+                            return FailedInitialiserPrograms.leavesAThreadBehind(behind);
+                        }));
+        assertThrows(NoClassDefFoundError.class, FailedInitialiserPrograms.UsedDuringTheWait::use);
+    }
+
+    /**
+     * As the test before, but the thread is one of an earlier check, and the next one waits for it.
+     * That check does not use the class, and nothing is refused.
+     */
+    @Test
+    void initialiserDuringTheWaitForAThreadOfAnEarlierCheck() throws JmcCheckerException {
+        FailedInitialiserPrograms.LeftBehind behind =
+                new FailedInitialiserPrograms.LeftBehind(
+                        FailedInitialiserPrograms.UsedDuringTheWaitOfACheck::use);
+        assertEquals(
+                List.of(0),
+                observe(
+                        "random",
+                        1,
+                        () -> FailedInitialiserPrograms.leavesAThreadBehind(behind)));
+        behind.finishLater();
+        assertEquals(
+                List.of(1, 1, 1),
+                observe(
+                        "random",
+                        3,
+                        () -> FailedInitialiserPrograms.leavesAThreadBehind(behind)));
+        assertThrows(
+                NoClassDefFoundError.class, FailedInitialiserPrograms.UsedDuringTheWaitOfACheck::use);
+    }
+
+    /**
      * As the first of these tests, but execution 2 would use the class too. It would fail with an
      * error that the program does not have in Java, so it must not start.
      */
@@ -377,7 +428,8 @@ public class FailedInitialiserTest {
         assertTrue(
                 refusal.startsWith(
                         "not supported: a thread that main has not joined and that does not end with"
-                                + " its execution: thread "),
+                                + " its execution: thread ")
+                        && refusal.contains(" still runs after the time limit of "),
                 refusal);
     }
 
