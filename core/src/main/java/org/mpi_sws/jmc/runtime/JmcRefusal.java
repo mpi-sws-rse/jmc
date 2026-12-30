@@ -594,14 +594,33 @@ public final class JmcRefusal {
      */
     public static void enumStateRead(Object value, String type, String field) {
         Run current = run;
-        if (current != null && current.refused.get() == null && !isValue(value, 0)) {
+        if (current != null
+                && current.refused.get() == null
+                && ENUM_INITIALIZERS.get()[0] == 0
+                && !isValue(value, 0)) {
+            // A hidden class has an address after its name that differs from JVM to JVM.
+            String name = value.getClass().getTypeName();
+            int slash = name.indexOf('/');
             enumState(
                     type,
                     field,
                     "it holds an object of class "
-                            + value.getClass().getName()
+                            + (slash < 0 ? name : name.substring(0, slash))
                             + ", which can change");
         }
+    }
+
+    /**
+     * Called before an access to a final field of an enum constant whose type is one of the
+     * JDK's for threads, locks, atomic values, executors or concurrent collections, inside the
+     * instrumented packages: the check ends as not supported.
+     *
+     * @param type the name of the enum that declares the field
+     * @param field the name of the field
+     * @param fieldType the name of the type of the field
+     */
+    public static void enumStateOfType(String type, String field, String fieldType) {
+        enumState(type, field, "its type " + fieldType + " can be changed");
     }
 
     /** Classes of the JDK whose objects cannot change; an object of a subclass can. */

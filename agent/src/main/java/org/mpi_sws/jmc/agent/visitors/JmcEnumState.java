@@ -25,11 +25,14 @@ import java.util.function.Predicate;
  * that is not final, or a final one that holds an object that can change. A final field of a
  * primitive type, of {@code String}, of a class that wraps a primitive type, of an enum or of
  * one of some classes of the JDK whose objects cannot change is never such state; for a final
- * field of another type the runtime looks at the object ({@code JmcRefusal.enumStateRead}).
+ * field of another type the runtime looks at the object ({@code JmcRefusal.enumStateRead}),
+ * except for the JDK's types for threads, locks, atomic values, executors and concurrent
+ * collections, whose objects are always state.
  * The class of a constant with a body counts as an enum.
  *
- * <p>The call stands before the instruction that reads or writes a field that is not final and
- * after the instruction that reads a final one, with the object that was read, in the enum
+ * <p>The call stands before the instruction that reads or writes a field that is not final or
+ * is of such a type of the JDK, and after the instruction that reads another final one, with
+ * the object that was read, in the enum
  * itself and in every class that goes through the agent's transformation. It is left out in the
  * constructors and the static initializer of an enum: they run once, when the JVM makes the
  * constants. For the code that they call, the static initializer of an enum with such a field
@@ -159,6 +162,21 @@ final class JmcEnumState {
                             int opcode, String owner, String field, String fieldDescriptor) {
                         if (opcode == Opcodes.GETFIELD || opcode == Opcodes.PUTFIELD) {
                             String[] found = changeable(owner, field);
+                            if (found != null && found[1] != null && !found[1].isEmpty()) {
+                                // The read itself can fail: the refusal stands before it.
+                                added = true;
+                                super.visitLdcInsn(found[0].replace('/', '.'));
+                                super.visitLdcInsn(field);
+                                super.visitLdcInsn(found[1]);
+                                super.visitMethodInsn(
+                                        Opcodes.INVOKESTATIC,
+                                        RUNTIME,
+                                        "enumStateOfType",
+                                        "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V",
+                                        false);
+                                super.visitFieldInsn(opcode, owner, field, fieldDescriptor);
+                                return;
+                            }
                             if (found != null && found[1] == null && opcode == Opcodes.GETFIELD) {
                                 // The object decides: the call follows the read and gets it.
                                 added = true;
@@ -242,9 +260,10 @@ final class JmcEnumState {
     /**
      * Looks a field up from the class that an instruction names.
      *
-     * @return the enum that declares the field and, for a field that is not final, a text, or
-     *     {@code null} if no enum inside the instrumented packages declares it or it cannot
-     *     change
+     * @return the enum that declares the field and, for a field that is not final, the empty
+     *     text, for a final field of a concurrency type of the JDK the name of the type, else no
+     *     text; or {@code null} if no enum inside the instrumented packages declares the field
+     *     or it cannot change
      */
     private String[] changeable(String owner, String field) {
         String type = owner;
@@ -259,9 +278,12 @@ final class JmcEnumState {
                     return null;
                 }
                 if (descriptor.isEmpty()) {
-                    return new String[] {type, "it is not final"};
+                    return new String[] {type, ""};
                 }
-                return isValue(descriptor) ? null : new String[] {type, null};
+                if (isValue(descriptor)) {
+                    return null;
+                }
+                return new String[] {type, isOfConcurrency(descriptor) ? typeName(descriptor) : null};
             }
             type = info.superName;
         }
@@ -276,6 +298,22 @@ final class JmcEnumState {
             return false;
         }
         return info(descriptor.substring(1, descriptor.length() - 1)).isEnum;
+    }
+
+    /**
+     * Whether a type is one of the JDK's for threads, locks, atomic values, executors and
+     * concurrent collections. Their objects are state, and the agent can give instrumented
+     * code another type for them than the enum declares, so that a read of the field fails.
+     */
+    private static boolean isOfConcurrency(String descriptor) {
+        return descriptor.startsWith("Ljava/util/concurrent/")
+                        && !descriptor.equals("Ljava/util/concurrent/Callable;")
+                || descriptor.equals("Ljava/lang/Thread;")
+                || descriptor.equals("Ljava/lang/ThreadLocal;");
+    }
+
+    private static String typeName(String descriptor) {
+        return org.objectweb.asm.Type.getType(descriptor).getClassName();
     }
 
     private Info info(String type) {
