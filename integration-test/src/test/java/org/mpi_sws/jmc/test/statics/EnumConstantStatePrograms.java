@@ -281,6 +281,132 @@ final class EnumConstantStatePrograms {
         return SetByConstructorsMethod.ONE.name();
     }
 
+    /** Java gives 5. */
+    static int readsConstructed() {
+        return SetByConstructorsMethod.ONE.n;
+    }
+
+    /** Runs a lambda in its constructor, which sets 5, and one in its static initialiser. */
+    enum SetByLambdas {
+        ONE;
+
+        private int n;
+
+        static {
+            Runnable add = () -> ONE.n++;
+            add.run();
+        }
+
+        SetByLambdas() {
+            Runnable set = () -> n = 5;
+            set.run();
+        }
+    }
+
+    /** Uses the constant without its field. Java gives "ONE". */
+    static String usesNameOfSetByLambdas() {
+        return SetByLambdas.ONE.name();
+    }
+
+    /** Java gives 6. */
+    static int readsSetByLambdas() {
+        return SetByLambdas.ONE.n;
+    }
+
+    /** Its constructor calls a method that sets the field; then its initialiser throws. */
+    enum FailsAfterSetting {
+        ONE;
+
+        private int n;
+
+        static {
+            Integer.parseInt("none");
+        }
+
+        FailsAfterSetting() {
+            set();
+        }
+
+        private void set() {
+            n = 5;
+        }
+    }
+
+    /** Is used after the failure of {@link FailsAfterSetting}. */
+    enum AfterFailure {
+        ONE;
+
+        int n;
+    }
+
+    /** Catches the error of the first enum and changes the second one. Java gives 1. */
+    static int writesAfterAFailure() {
+        try {
+            throw new AssertionError("usable: " + FailsAfterSetting.ONE.name());
+        } catch (LinkageError e) {
+            return ++AfterFailure.ONE.n;
+        }
+    }
+
+    /** Has no field; the class of its constant has one, which the constructor has set. */
+    enum BodySetByConstructor {
+        ONE {
+            int n;
+
+            @Override
+            void set() {
+                n = 5;
+            }
+        };
+
+        BodySetByConstructor() {
+            set();
+        }
+
+        abstract void set();
+    }
+
+    /** Uses the constant without its field. Java gives "ONE". */
+    static String usesNameOfBodySetByConstructor() {
+        return BodySetByConstructor.ONE.name();
+    }
+
+    /** Runs code on a thread of the JDK and waits for it. The agent leaves it as it is. */
+    @JmcIgnoreInstrumentation
+    static final class OtherThread {
+        private OtherThread() {}
+
+        static void run(Runnable code) {
+            Thread thread = new Thread(code);
+            thread.start();
+            try {
+                thread.join();
+            } catch (InterruptedException e) {
+                throw new IllegalStateException(e);
+            }
+        }
+    }
+
+    /** Its constructor has another thread set the field, and waits for that. */
+    enum SetByOtherThread {
+        ONE;
+
+        private int n;
+
+        SetByOtherThread() {
+            OtherThread.run(this::set);
+        }
+
+        void set() {
+            n = 5;
+        }
+    }
+
+    /** Uses the constant without its field. Java gives "ONE". */
+    static String usesNameOfSetByOtherThread() {
+        return SetByOtherThread.ONE.name();
+    }
+
     /** Keeps its state in a static map. */
     enum WithStaticMap {
         ONE;

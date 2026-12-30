@@ -226,22 +226,87 @@ public class EnumConstantStateTest {
                 EnumConstantStatePrograms::callsThroughInterface);
     }
 
+    /** Asserts that three executions pass which use only the name of the constant. */
+    private static void nameIsUsable(Supplier<String> program) throws JmcCheckerException {
+        assertEquals(List.of("ONE", "ONE", "ONE"), observe("random", 3, program));
+    }
+
     /**
-     * Pins that a correct program is refused, and only once in a JVM. Its first use of the enum has
-     * the JVM make the constant inside the check. The constructor calls a method that writes the
-     * field; a write in the constructor itself is left out. In a later check the constant exists.
+     * The JVM makes the constant inside the first check, once, and the method that the constructor
+     * calls sets the field to 5 then. That is no use by an execution, so the check passes. A later
+     * check that reads the field itself finds 5, as in Java, and is refused by the declaration.
      */
     @Test
     void methodCalledByTheConstructor() throws JmcCheckerException {
+        nameIsUsable(EnumConstantStatePrograms::usesNameOfConstructed);
+        List<Integer> seen = new ArrayList<>();
         refused(
                 "random",
                 EnumConstantStatePrograms.SetByConstructorsMethod.class.getName(),
                 "n",
                 NOT_FINAL,
-                EnumConstantStatePrograms::usesNameOfConstructed);
-        assertEquals(
-                List.of("ONE", "ONE", "ONE"),
-                observe("random", 3, EnumConstantStatePrograms::usesNameOfConstructed));
+                () -> seen.add(EnumConstantStatePrograms.readsConstructed()));
+        assertEquals(List.of(5), seen);
+    }
+
+    /** As the test before, with lambdas: the constructor's sets 5, the initialiser's adds 1. */
+    @Test
+    void lambdasRunByTheInitialiser() throws JmcCheckerException {
+        nameIsUsable(EnumConstantStatePrograms::usesNameOfSetByLambdas);
+        List<Integer> seen = new ArrayList<>();
+        refused(
+                "random",
+                EnumConstantStatePrograms.SetByLambdas.class.getName(),
+                "n",
+                NOT_FINAL,
+                () -> seen.add(EnumConstantStatePrograms.readsSetByLambdas()));
+        assertEquals(List.of(6), seen);
+    }
+
+    /**
+     * The initialiser of the first enum sets a field and then throws. The program catches the error
+     * and changes the second enum on the same thread. The first one has ended then, so the
+     * check is refused, for the second one.
+     */
+    @Test
+    void initialiserThatThrows() {
+        refused(
+                "random",
+                EnumConstantStatePrograms.AfterFailure.class.getName(),
+                "n",
+                NOT_FINAL,
+                EnumConstantStatePrograms::writesAfterAFailure);
+    }
+
+    /**
+     * Pins a limit: a correct program is refused, once in a JVM. The enum declares no field, so
+     * its initialiser is not told apart, and what the constructor does to the field of the
+     * constant's own class counts as a use. In a later check the constant exists.
+     */
+    @Test
+    void constructorSetsAFieldOfTheConstantsClass() throws JmcCheckerException {
+        refused(
+                "random",
+                EnumConstantStatePrograms.BodySetByConstructor.class.getName() + "$1",
+                "n",
+                NOT_FINAL,
+                EnumConstantStatePrograms::usesNameOfBodySetByConstructor);
+        nameIsUsable(EnumConstantStatePrograms::usesNameOfBodySetByConstructor);
+    }
+
+    /**
+     * Pins a limit: a correct program is refused, once in a JVM. Only the thread that runs the
+     * initialiser is left out, and the constructor has another one set the field.
+     */
+    @Test
+    void anotherThreadSetsTheFieldForTheConstructor() throws JmcCheckerException {
+        refused(
+                "random",
+                EnumConstantStatePrograms.SetByOtherThread.class.getName(),
+                "n",
+                NOT_FINAL,
+                EnumConstantStatePrograms::usesNameOfSetByOtherThread);
+        nameIsUsable(EnumConstantStatePrograms::usesNameOfSetByOtherThread);
     }
 
     /**

@@ -4,11 +4,13 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -20,8 +22,11 @@ import java.util.function.Predicate;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
 import org.mpi_sws.jmc.agent.InstrumentationLevel;
+import org.mpi_sws.jmc.runtime.JmcRefusal;
+import org.mpi_sws.jmc.runtime.StaticInit;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassWriter;
+import org.objectweb.asm.Label;
 import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.tree.AbstractInsnNode;
@@ -448,8 +453,8 @@ class JmcEnumStateTest {
         for (InstrumentationLevel level : InstrumentationLevel.values()) {
             for (boolean managed : new boolean[] {false, true}) {
                 String where = level + ", managed " + managed;
-                byte[] counter = transform(Counter.class, level, managed);
-                byte[] user = transform(User.class, level, managed);
+                byte[] counter = transform(classFile(Counter.class), level, managed);
+                byte[] user = transform(classFile(User.class), level, managed);
                 assertEquals(6, calls(counter), where);
                 assertEquals(3, calls(user), where);
                 Files loader =
@@ -464,11 +469,10 @@ class JmcEnumStateTest {
         }
     }
 
-    private static byte[] transform(Class<?> type, InstrumentationLevel level, boolean managed)
-            throws IOException {
+    private static byte[] transform(byte[] file, InstrumentationLevel level, boolean managed) {
         try {
             return JmcVisitor.transform(
-                    classFile(type), level, false, managed, new Files(), SCOPE, name -> null);
+                    file, level, false, managed, new Files(), SCOPE, name -> null);
         } finally {
             // Clears the answer, which another test in this thread would get.
             JmcVisitor.lastGotOnlyCalls();
@@ -556,5 +560,241 @@ class JmcEnumStateTest {
                 file,
                 JmcEnumState.addCalls(file, new Files().failingAt("made/Constant"), SCOPE),
                 "a loader that throws");
+    }
+
+    /** Has no field that can change; the class of its constant has one. */
+    enum FieldInBodyOnly {
+        ONE {
+            int own;
+
+            @Override
+            int get() {
+                return own;
+            }
+        };
+
+        final int number = Integer.parseInt("5");
+
+        abstract int get();
+    }
+
+    /** Has fields that can change, and no method uses them. */
+    enum NoAccess {
+        ONE;
+
+        int n;
+    }
+
+    /** The enum itself declares nothing that can change, so its initialiser gets no call. */
+    @Test
+    void initializerOfAnEnumWithoutSuchAField() throws Exception {
+        byte[] file = classFile(FieldInBodyOnly.class);
+        assertSame(file, addCalls(file));
+    }
+
+    /** The initialiser alone is changed. */
+    @Test
+    void initializerOfAnEnumWithoutAnAccess() throws Exception {
+        byte[] changed = addCalls(classFile(NoAccess.class));
+        assertEquals(0, calls(changed));
+        assertBracketed(changed, 0);
+    }
+
+    /** With and without names of variables and lines. */
+    @Test
+    void initializerWithoutDebugInformation() throws Exception {
+        ClassWriter writer = new ClassWriter(0);
+        new ClassReader(classFile(Counter.class)).accept(writer, ClassReader.SKIP_DEBUG);
+        assertBracketed(addCalls(classFile(Counter.class)), 0);
+        assertBracketed(addCalls(writer.toByteArray()), 0);
+    }
+
+    /** The name of the method of {@code JmcRefusal} that the instruction calls, or null. */
+    private static String refusalCall(AbstractInsnNode instruction) {
+        return instruction instanceof MethodInsnNode call
+                        && call.owner.equals("org/mpi_sws/jmc/runtime/JmcRefusal")
+                ? call.name
+                : null;
+    }
+
+    /**
+     * Asserts that the initialiser begins with the one call, has the other one directly before its
+     * return and in a handler at its end, and that this handler catches everything and comes last.
+     */
+    private static void assertBracketed(byte[] file, int otherHandlers) {
+        MethodNode initializer =
+                node(file).methods.stream()
+                        .filter(method -> method.name.equals("<clinit>"))
+                        .findFirst()
+                        .orElseThrow();
+        List<AbstractInsnNode> code = new ArrayList<>();
+        for (AbstractInsnNode instruction : initializer.instructions) {
+            if (instruction.getOpcode() >= 0) {
+                code.add(instruction);
+            }
+        }
+        int size = code.size();
+        assertEquals("enumInitializerBegins", refusalCall(code.get(0)));
+        assertEquals(Opcodes.ATHROW, code.get(size - 1).getOpcode());
+        assertEquals("enumInitializerEnds", refusalCall(code.get(size - 2)));
+        int returns = 0;
+        for (int i = 0; i < size; i++) {
+            if (code.get(i).getOpcode() == Opcodes.RETURN) {
+                returns++;
+                assertEquals("enumInitializerEnds", refusalCall(code.get(i - 1)));
+            }
+        }
+        assertEquals(1, returns);
+        assertEquals(otherHandlers + 1, initializer.tryCatchBlocks.size());
+        assertEquals(null, initializer.tryCatchBlocks.get(otherHandlers).type);
+    }
+
+    /**
+     * Makes an enum with a field that can change. Its initialiser throws an
+     * IllegalStateException, which it catches if asked to: it then sets {@code caught} to 1.
+     */
+    private static byte[] throwing(int version, boolean catches) {
+        boolean frames = version >= Opcodes.V1_6;
+        String thrown = "java/lang/IllegalStateException";
+        ClassWriter writer = new ClassWriter(0);
+        int access = Opcodes.ACC_PUBLIC | Opcodes.ACC_SUPER | Opcodes.ACC_ENUM;
+        writer.visit(version, access, "made/Throwing", null, "java/lang/Object", null);
+        writer.visitField(Opcodes.ACC_PUBLIC, "n", "I", null, null).visitEnd();
+        writer.visitField(
+                        Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, "caught", "I", null, null)
+                .visitEnd();
+        MethodVisitor method =
+                writer.visitMethod(Opcodes.ACC_STATIC, "<clinit>", "()V", null, null);
+        Label start = new Label();
+        Label handler = new Label();
+        method.visitCode();
+        if (catches) {
+            method.visitTryCatchBlock(start, handler, handler, thrown);
+        }
+        method.visitLabel(start);
+        method.visitTypeInsn(Opcodes.NEW, thrown);
+        method.visitInsn(Opcodes.DUP);
+        method.visitMethodInsn(Opcodes.INVOKESPECIAL, thrown, "<init>", "()V", false);
+        method.visitInsn(Opcodes.ATHROW);
+        if (catches) {
+            method.visitLabel(handler);
+            if (frames) {
+                method.visitFrame(Opcodes.F_SAME1, 0, null, 1, new Object[] {thrown});
+            }
+            method.visitInsn(Opcodes.POP);
+            method.visitInsn(Opcodes.ICONST_1);
+            method.visitFieldInsn(Opcodes.PUTSTATIC, "made/Throwing", "caught", "I");
+            method.visitInsn(Opcodes.RETURN);
+        }
+        method.visitMaxs(2, 0);
+        method.visitEnd();
+        writer.visitEnd();
+        return writer.toByteArray();
+    }
+
+    /** The value of a field in the object that a thread local variable of the runtime holds. */
+    private static int depth(Class<?> runtime, String variable, String field) throws Exception {
+        Field holder = runtime.getDeclaredField(variable);
+        holder.setAccessible(true);
+        Object state = ((ThreadLocal<?>) holder.get(null)).get();
+        if (field == null) {
+            return ((int[]) state)[0];
+        }
+        Field depth = state.getClass().getDeclaredField(field);
+        depth.setAccessible(true);
+        return depth.getInt(state);
+    }
+
+    private static void assertNoInitializerRuns(String where) throws Exception {
+        assertEquals(0, depth(JmcRefusal.class, "ENUM_INITIALIZERS", null), where);
+        assertEquals(0, depth(StaticInit.class, "RUN_ONCE", "depth"), where);
+    }
+
+    /**
+     * Loads the enum twice: its own handler still gets the exception first and the class is usable,
+     * or the exception comes out as it was thrown. The runtime then counts no initialiser.
+     */
+    private static void assertRuns(byte[] catching, byte[] throwing, String where)
+            throws Exception {
+        assertNoInitializerRuns("before, " + where);
+        Files usable = new Files().with("made/Throwing", catching);
+        Class<?> type = Class.forName("made.Throwing", true, usable);
+        assertEquals(1, type.getField("caught").getInt(null), where);
+        assertNoInitializerRuns("caught, " + where);
+        Files failing = new Files().with("made/Throwing", throwing);
+        ExceptionInInitializerError error =
+                assertThrows(
+                        ExceptionInInitializerError.class,
+                        () -> Class.forName("made.Throwing", true, failing),
+                        where);
+        assertEquals(IllegalStateException.class, error.getCause().getClass(), where);
+        assertNoInitializerRuns("thrown, " + where);
+    }
+
+    /** Version 49 has no frames, 50 may have them and 61 must. */
+    private static final int[] VERSIONS = {Opcodes.V1_5, Opcodes.V1_6, Opcodes.V17};
+
+    @Test
+    void initializerThatThrowsInEveryVersion() throws Exception {
+        for (int version : VERSIONS) {
+            byte[] catching = addCalls(throwing(version, true));
+            assertBracketed(catching, 1);
+            assertEquals(
+                    "java/lang/IllegalStateException",
+                    node(catching).methods.get(0).tryCatchBlocks.get(0).type);
+            assertRuns(catching, addCalls(throwing(version, false)), "version " + version);
+        }
+    }
+
+    /**
+     * With managed statics the initialiser gets the calls of an initialiser that runs once around
+     * these. An exception reaches the inner handler, whose own throw is only in the range of
+     * the outer one, so each end is told once.
+     */
+    @Test
+    void initializerWithBothPairsOfCalls() throws Exception {
+        for (int version : VERSIONS) {
+            byte[] catching = transform(throwing(version, true), InstrumentationLevel.FULL, true);
+            byte[] throwing = transform(throwing(version, false), InstrumentationLevel.FULL, true);
+            MethodNode initializer = node(catching).methods.get(0);
+            assertEquals(3, initializer.tryCatchBlocks.size());
+            List<String> told = new ArrayList<>();
+            for (AbstractInsnNode instruction : initializer.instructions) {
+                if (instruction instanceof MethodInsnNode call
+                        && (call.name.startsWith("enumInitializer")
+                                || call.name.endsWith("RunOnce"))) {
+                    told.add(call.name);
+                }
+            }
+            assertEquals(
+                    List.of(
+                            "enterRunOnce",
+                            "enumInitializerBegins",
+                            "enumInitializerEnds",
+                            "exitRunOnce",
+                            "enumInitializerEnds",
+                            "exitRunOnce"),
+                    told);
+            assertRuns(catching, throwing, "version " + version);
+        }
+    }
+
+    /**
+     * With both pairs of calls, the end of the outer pair stands before the return and in the range
+     * of the inner handler, after the inner end. It can throw, and the handler then tells the inner
+     * end again. Such an end must change nothing, or accesses of this thread are never reported.
+     */
+    @Test
+    void initializerThatEndsTwice() throws Exception {
+        assertNoInitializerRuns("before");
+        JmcRefusal.enumInitializerBegins();
+        JmcRefusal.enumInitializerEnds();
+        JmcRefusal.enumInitializerEnds();
+        int left = depth(JmcRefusal.class, "ENUM_INITIALIZERS", null);
+        if (left < 0) {
+            // The other tests can run in this thread.
+            JmcRefusal.enumInitializerBegins();
+        }
+        assertEquals(0, left);
     }
 }
