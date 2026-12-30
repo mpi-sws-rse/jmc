@@ -118,10 +118,17 @@ public final class JmcRefusal {
     /**
      * Called by the checker when a check or a replay has ended. Waits for refused work in the common pool,
      * for at most 1 s: the next check would refuse it again.
+     *
+     * @return the text of the refusal of that check, or {@code null}; it can have come after {@link #refused}
      */
-    public static void end() {
+    public static String end() {
         Run last = run;
         run = null;
+        awaitRefusedWork(last);
+        return refused(last);
+    }
+
+    private static void awaitRefusedWork(Run last) {
         if (last == null || !last.leavesWork || Thread.currentThread() instanceof ForkJoinWorkerThread) {
             return;
         }
@@ -303,12 +310,13 @@ public final class JmcRefusal {
     /**
      * Whether a thread that JMC does not control can still run code of the program ({@link PlainThreads}). To be
      * asked when the last execution of the check or replay is over and before its result is given; waits up to 1 s
-     * for such a thread. A call that it makes in that time is refused as during the check.
+     * for such a thread. A call that it makes in that time is refused as during the check if {@link #end} was not
+     * called yet.
      *
-     * @return the text of the refusal, or {@code null} if there is no such thread or no check
+     * @return the text of the refusal, or {@code null} if there is no such thread
      */
     public static String plainThreadLeft() {
-        String left = run == null ? null : PlainThreads.left();
+        String left = PlainThreads.left();
         return left == null
                 ? null
                 : "not supported: a thread that JMC does not control still runs at the end of the check ("
@@ -325,6 +333,22 @@ public final class JmcRefusal {
     public static Thread ownThread(Thread t) {
         PlainThreads.leaveOut(t);
         return t;
+    }
+
+    /** Ends what {@link #supervise} has begun. */
+    public interface Supervision extends AutoCloseable {
+        @Override
+        void close();
+    }
+
+    /**
+     * Leaves the calling thread out of {@link #plainThreadLeft} until the result is closed: a thread of JMC that waits
+     * with a time limit for a check on another thread. It must not run code of the program in that time.
+     *
+     * @return ends this
+     */
+    public static Supervision supervise() {
+        return PlainThreads.leaveOut(Thread.currentThread())::run;
     }
 
     /**
@@ -902,7 +926,10 @@ public final class JmcRefusal {
      * @return its message, or {@code null} if there is none
      */
     public static String refused() {
-        Run current = run;
+        return refused(run);
+    }
+
+    private static String refused(Run current) {
         if (current == null) {
             return null;
         }

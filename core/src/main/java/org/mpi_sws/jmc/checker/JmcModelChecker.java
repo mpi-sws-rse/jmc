@@ -507,6 +507,7 @@ public class JmcModelChecker {
             RegionProfiler.end(runtimeConfig.getReportPath());
             // The duration runs from startTime to the end of teardown, and is recorded even when
             // teardown throws.
+            String late = null;
             try {
                 tearDown(report);
                 if (passed) {
@@ -521,8 +522,12 @@ public class JmcModelChecker {
             } catch (JmcUnsupportedFeatureException e) {
                 throw unexpected(e, report);
             } finally {
-                JmcRefusal.end();
+                late = JmcRefusal.end();
                 report.setTotalTimeMillis(System.currentTimeMillis() - startTime);
+            }
+            if (passed && late != null) {
+                // Recorded after the last look.
+                throw unexpected(new JmcUnsupportedFeatureException(late), report);
             }
             int totalIterations = report.getTotalIterations();
             LOGGER.info("Model checking explored: {} completed iterations", totalIterations -
@@ -600,7 +605,8 @@ public class JmcModelChecker {
      * that failure in the report. If the run made a call that JMC does not support, that
      * refusal is thrown at the end and is the text of the report, in place of everything else.
      * That includes one recorded during the tear-down after main has failed; {@link #check} reports
-     * the failure of main then.
+     * the failure of main then. A replay without a failure is also refused if a thread that JMC does not
+     * control can still go on.
      *
      * @param target the test target to replay
      * @throws JmcCheckerException if an error occurs during replay (e.g. deriving the runtime
@@ -631,6 +637,7 @@ public class JmcModelChecker {
         // Whether the failure of a task other than main is in the report already: the reset
         // of the iteration forgets the record.
         boolean reported = false;
+        boolean failed = false;
         try {
             JmcRuntime.initIteration(0, dummyReport);
             runWithinTheBound(target);
@@ -679,16 +686,23 @@ public class JmcModelChecker {
             }
         } catch (Throwable e) {
             // Main fails the replay itself and is passed on: the other task's failure is logged.
+            failed = true;
             logFailureOfATask();
             throw e;
         } finally {
             long endTime = System.currentTimeMillis();
+            String left = null;
             String refused;
             try {
                 tearDown(dummyReport);
+                if (!failed && dummyReport.getErrorMessage() == null && JmcRefusal.refused() == null) {
+                    left = JmcRefusal.plainThreadLeft();
+                }
             } finally {
-                refused = JmcRefusal.refused();
-                JmcRefusal.end();
+                refused = JmcRefusal.end();
+            }
+            if (refused == null) {
+                refused = left;
             }
             dummyReport.setTotalTimeMillis(endTime - startTime);
             if (refused != null) {

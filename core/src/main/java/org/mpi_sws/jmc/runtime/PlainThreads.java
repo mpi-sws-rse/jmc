@@ -3,6 +3,7 @@ package org.mpi_sws.jmc.runtime;
 import java.io.IOException;
 import java.lang.management.ManagementFactory;
 import java.lang.management.PlatformManagedObject;
+import java.lang.management.ThreadMXBean;
 import java.lang.ref.WeakReference;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
@@ -14,6 +15,8 @@ import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.ForkJoinWorkerThread;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.LockSupport;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.mpi_sws.jmc.api.mp.MpThread;
 
 /**
@@ -24,33 +27,42 @@ import org.mpi_sws.jmc.api.mp.MpThread;
  *
  * <p>Left out are the threads of the JVM, of the test engine and of JMC ({@link #leaveOut}). A thread at rest does not
  * count either: one that waits without a time limit, and a worker of a pool that waits for its next task. Only another
- * thread can make it go on, and that one counts. A thread that was just woken still looks as if it were at rest, so
- * each has to be at rest at two looks, {@link #REST_NANOS} apart.
+ * thread can make it go on, and that one counts. Two waits are no rest, because something outside the JVM ends them:
+ * the one for the end of a process, and that of a virtual thread for a socket. A thread that was just woken still
+ * looks as if it were at rest, so each has to be at rest for {@link #REST_NANOS}, in every look of that time.
  *
- * <p>Limit: a woken thread that the operating system does not run between the two looks is not seen.
+ * <p>A look counts only if no thread was started during it: otherwise one that ends could have handed its work to one
+ * that the look does not contain.
+ *
+ * <p>Limits. Not seen are: a woken thread that the operating system does not run for {@link #REST_NANOS}; threads that
+ * wake each other in turn, if each look meets all of them waiting; what the program has given to a thread of the JVM
+ * (the action of a {@code Cleaner}, a finalizer, an action for the end of a process); and code of the program that the
+ * test engine runs on a thread of its own ({@code assertTimeoutPreemptively}).
  */
 final class PlainThreads {
 
     /** How long {@link #left} waits for the threads to end or to come to rest: 1 s. */
     private static final long WAIT_NANOS = TimeUnit.SECONDS.toNanos(1);
 
-    private static final long POLL_NANOS = TimeUnit.MILLISECONDS.toNanos(1);
+    /** The time between two looks: 1 ms, and 5 ms if each look needs a dump of the virtual threads. */
+    private static final long POLL_NANOS =
+            TimeUnit.MILLISECONDS.toNanos(Runtime.version().feature() < 21 ? 1 : 5);
 
-    /** The time between the two looks at a thread at rest: 20 ms. */
+    /** How long a thread has to be at rest: 20 ms. */
     private static final long REST_NANOS = TimeUnit.MILLISECONDS.toNanos(20);
 
     /** The packages of the test engines; their threads run other tests or none. */
     private static final List<String> ENGINES =
             List.of("org.junit.", "org.gradle.", "worker.org.gradle.", "org.apache.maven.", "com.intellij.");
 
-    /** The thread with which JUnit watches its time limits; its stack does not show JUnit. */
-    private static final String JUNIT_TIMER = "junit-jupiter-timeout-watcher";
+    /** The names of threads of the test engines (JUnit, Maven Surefire) that can have only frames of the JDK. */
+    private static final List<String> ENGINE_NAMES = List.of("junit-jupiter-timeout-watcher", "surefire-forkedjvm-");
 
-    /** The threads of JMC that never run code of the program. */
+    /** The threads of JMC that never run code of the program, or not at present. */
     private static final List<WeakReference<Thread>> OWN = new CopyOnWriteArrayList<>();
 
     /** What a look at a thread, or at all, tells; the later one counts more. */
-    private enum Look {
+    enum Look {
         LEFT_OUT,
         AT_REST,
         GOES_ON
@@ -58,16 +70,22 @@ final class PlainThreads {
 
     private PlainThreads() {}
 
-    /** Leaves out one thread of JMC. What that thread starts is not left out. */
-    static void leaveOut(Thread t) {
+    /**
+     * Leaves out one thread of JMC. What that thread starts is not left out.
+     *
+     * @return ends this
+     */
+    static Runnable leaveOut(Thread t) {
         OWN.removeIf(r -> r.get() == null);
-        OWN.add(new WeakReference<>(t));
+        WeakReference<Thread> mark = new WeakReference<>(t);
+        OWN.add(mark);
+        return () -> OWN.remove(mark);
     }
 
     /**
      * Waits until no thread can go on, for at most 1 s.
      *
-     * @return the class and the name of one that still can, or {@code null}
+     * @return what still can, or {@code null}
      */
     static String left() {
         long end = System.nanoTime() + WAIT_NANOS;
@@ -102,16 +120,13 @@ final class PlainThreads {
     }
 
     private static Look lookAtAll(String[] goesOn) {
+        ThreadMXBean bean = ManagementFactory.getThreadMXBean();
+        long started = bean.getTotalStartedThreadCount();
         Look all = Look.LEFT_OUT;
-        boolean virtual = false;
         for (Thread t : living()) {
             if (t == null) {
                 break;
             }
-            // Both exist only if the JVM has begun to run a virtual thread.
-            virtual |=
-                    t.getClass().getName().equals("jdk.internal.misc.CarrierThread")
-                            || t.getName().equals("VirtualThread-unparker");
             Look look = lookAt(t);
             if (look == Look.GOES_ON) {
                 goesOn[0] = t.getClass().getName() + " \"" + t.getName() + "\"";
@@ -121,18 +136,24 @@ final class PlainThreads {
                 all = look;
             }
         }
-        if (virtual) {
+        if (Runtime.version().feature() >= 21) {
             Look look = VirtualThreads.look(goesOn);
-            return look == Look.LEFT_OUT ? all : look;
+            if (look == Look.GOES_ON) {
+                return look;
+            }
+            if (look == Look.AT_REST) {
+                all = look;
+            }
+        }
+        if (bean.getTotalStartedThreadCount() != started) {
+            goesOn[0] = "threads are started all the time";
+            return Look.GOES_ON;
         }
         return all;
     }
 
     private static Look lookAt(Thread t) {
-        if (t == Thread.currentThread()
-                || t instanceof GenerationCarrier
-                || t instanceof MpThread
-                || t.getName().equals(JUNIT_TIMER)) {
+        if (t == Thread.currentThread() || t instanceof GenerationCarrier || t instanceof MpThread) {
             return Look.LEFT_OUT;
         }
         for (WeakReference<Thread> own : OWN) {
@@ -151,15 +172,15 @@ final class PlainThreads {
         }
         Thread.State state = t.getState();
         StackTraceElement[] stack = t.getStackTrace();
-        for (StackTraceElement frame : stack) {
-            if (ENGINES.stream().anyMatch(frame.getClassName()::startsWith)) {
-                return Look.LEFT_OUT;
-            }
-        }
-        if (!t.isAlive()) {
+        if (isOfTheEngine(t.getName(), stack)
+                || stack.length == 0 && t.getName().equals("DestroyJavaVM")
+                || !t.isAlive()) {
             return Look.LEFT_OUT;
         }
-        if (state == Thread.State.WAITING || state == Thread.State.TIMED_WAITING && isIdleWorker(stack)) {
+        if (state == Thread.State.WAITING) {
+            return waitsForAProcess(stack) ? Look.GOES_ON : Look.AT_REST;
+        }
+        if (state == Thread.State.TIMED_WAITING && isIdleWorker(stack)) {
             return Look.AT_REST;
         }
         if (t instanceof ForkJoinWorkerThread) {
@@ -169,6 +190,29 @@ final class PlainThreads {
             }
         }
         return Look.GOES_ON;
+    }
+
+    /**
+     * Whether the thread belongs to a test engine: the code that it was started with does. A thread of a library that
+     * is in a call of the engine at present does not.
+     */
+    private static boolean isOfTheEngine(String name, StackTraceElement[] stack) {
+        for (int i = stack.length - 1; i >= 0; i--) {
+            String module = stack[i].getModuleName();
+            if (module == null || !module.startsWith("java.") && !module.startsWith("jdk.")) {
+                return ENGINES.stream().anyMatch(stack[i].getClassName()::startsWith);
+            }
+        }
+        return ENGINE_NAMES.stream().anyMatch(name::startsWith);
+    }
+
+    private static boolean waitsForAProcess(StackTraceElement[] stack) {
+        for (StackTraceElement frame : stack) {
+            if (frame.getClassName().equals("java.lang.ProcessImpl") || frame.getClassName().equals("java.lang.Process")) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** Whether the worker of a pool waits for a task; one that waits for the time of a delayed task does not. */
@@ -202,39 +246,85 @@ final class PlainThreads {
     }
 
     /** The virtual threads, which only a dump of all threads shows. Reflective: Java 17 has neither. */
-    private static final class VirtualThreads {
+    static final class VirtualThreads {
+
+        /** The first line of a thread; the state is there from Java 25 on, or so. */
+        private static final Pattern FIRST =
+                Pattern.compile("#(\\d+) \"(.*)\"( virtual)?(?: ([A-Z_]+) \\S+)?");
+
+        private VirtualThreads() {}
 
         private static Look look(String[] goesOn) {
-            String dump;
+            if ("false".equalsIgnoreCase(System.getProperty("jdk.trackAllThreads"))) {
+                goesOn[0] = "a virtual thread cannot be excluded with -Djdk.trackAllThreads=false";
+                return Look.GOES_ON;
+            }
             try {
-                dump = dump();
-            } catch (ReflectiveOperationException | IOException | RuntimeException e) {
-                goesOn[0] = "a virtual thread cannot be excluded: " + cause(e);
+                return look(dump(), Thread.currentThread().getId(), goesOn);
+            } catch (ReflectiveOperationException | IOException | RuntimeException | LinkageError e) {
+                Throwable cause = e instanceof InvocationTargetException ? e.getCause() : e;
+                goesOn[0] = "a virtual thread cannot be excluded: " + cause;
+                return Look.GOES_ON;
+            }
+        }
+
+        /**
+         * Looks at a dump. A thread begins with a line such as {@code #22 "name" virtual}, and its other lines are
+         * indented. In a dump with any other line a virtual thread cannot be excluded.
+         *
+         * @param self the id of the thread that looks
+         */
+        static Look look(String dump, long self, String[] goesOn) {
+            int at = dump.indexOf("\n#") + 1;
+            if (at == 0) {
+                goesOn[0] = "a virtual thread cannot be excluded: the dump of the threads has none";
                 return Look.GOES_ON;
             }
             Look all = Look.LEFT_OUT;
-            // Each thread begins with a line such as: #22 "name" virtual
-            for (String thread : dump.split("\\R(?=#\\d+ \")")) {
-                String[] lines = thread.split("\\R", 2);
-                if (!lines[0].startsWith("#") || !lines[0].endsWith(" virtual") || lines.length == 1) {
+            Matcher first = null;
+            StringBuilder stack = new StringBuilder();
+            for (String line : (dump.substring(at) + "\n#").split("\\R")) {
+                if (line.isBlank() || line.startsWith(" ")) {
+                    stack.append(line).append('\n');
                     continue;
                 }
-                String stack = lines[1];
-                if (stack.isBlank() || stack.contains("org.mpi_sws.jmc.api.mp.MpThread.run(")) {
-                    continue;
+                if (first != null) {
+                    Look look = first.group(3) == null ? Look.LEFT_OUT : lookAt(first, stack.toString(), self);
+                    if (look == Look.GOES_ON) {
+                        goesOn[0] = "virtual thread #" + first.group(1) + " \"" + first.group(2) + "\"";
+                        return look;
+                    }
+                    if (look == Look.AT_REST) {
+                        all = look;
+                    }
                 }
-                if (stack.contains("java.lang.VirtualThread.park(")) {
-                    all = Look.AT_REST;
-                } else {
-                    goesOn[0] = "virtual thread " + lines[0].substring(0, lines[0].length() - " virtual".length());
+                if (line.equals("#")) {
+                    break;
+                }
+                first = FIRST.matcher(line);
+                stack.setLength(0);
+                if (!first.matches()) {
+                    goesOn[0] = "a virtual thread cannot be excluded: unknown line in the dump of the threads";
                     return Look.GOES_ON;
                 }
             }
             return all;
         }
 
-        private static String cause(Exception e) {
-            return String.valueOf(e instanceof InvocationTargetException ? e.getCause() : e);
+        private static Look lookAt(Matcher first, String stack, long self) {
+            if (Long.parseLong(first.group(1)) == self || stack.contains("org.mpi_sws.jmc.api.mp.MpThread.run(")) {
+                return Look.LEFT_OUT;
+            }
+            String state = first.group(4);
+            boolean waits = state == null ? stack.contains("java.lang.VirtualThread.park(") : state.equals("WAITING");
+            // The network or the end of a process makes the last ones go on.
+            return waits
+                            && !stack.isBlank()
+                            && !stack.contains("sun.nio.ch.")
+                            && !stack.contains("java.lang.Process.")
+                            && !stack.contains("java.lang.ProcessImpl.")
+                    ? Look.AT_REST
+                    : Look.GOES_ON;
         }
 
         private static String dump() throws ReflectiveOperationException, IOException {

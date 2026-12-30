@@ -1,6 +1,7 @@
 package org.mpi_sws.jmc.test.outsidemain;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -17,6 +18,7 @@ import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
 import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
 import org.mpi_sws.jmc.checker.JmcModelChecker;
 import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
+import org.mpi_sws.jmc.runtime.JmcRefusal;
 
 /** A check does not pass while a thread that JMC does not control can still call the program. */
 @JmcIgnoreInstrumentation
@@ -53,6 +55,9 @@ class LatePlainTest {
                     before ? LatePlainPrograms::runWithout : () -> LatePlainPrograms.run(how);
             String message = assertThrows(JmcCheckerException.class, () -> check(strategy, program)).getMessage();
             assertTrue(message.contains(text), strategy + ": " + message);
+            if (how.equals("calls soon")) {
+                assertTrue(LateLibrary.hasCalledAfterTheEnd(), strategy);
+            }
             LateLibrary.close();
         }
     }
@@ -72,16 +77,83 @@ class LatePlainTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"timer, false", "timer, true", "server, false", "server, true"})
+    @CsvSource({
+        "timer, false",
+        "timer, true",
+        "server, false",
+        "server, true",
+        "waits for a process, false",
+        "waits for a process, true",
+        "sleeps in a call of JUnit, false",
+        "sleeps in a call of JUnit, true",
+        "hands its work over, false",
+        "hands its work over, true"
+    })
     void aThreadThatCanStillCallIsRefused(String how, boolean before) throws Exception {
         refused(how, before, "still runs at the end of the check");
     }
 
     @ParameterizedTest
-    @CsvSource({"virtual sleeps, false", "virtual sleeps, true", "virtual computes, false"})
+    @CsvSource({"virtual sleeps, false", "virtual sleeps, true", "virtual computes, false", "virtual accepts, true",
+        "virtual waits for a process, true"})
     @EnabledForJreRange(min = JRE.JAVA_21)
     void aVirtualThreadThatCanStillCallIsRefused(String how, boolean before) throws Exception {
         refused(how, before, "still runs at the end of the check (virtual thread ");
+    }
+
+    /** The dump of the threads is then not clear. */
+    @Test
+    @EnabledForJreRange(min = JRE.JAVA_21)
+    void aVirtualThreadThatCannotBeExcludedIsRefused() throws Exception {
+        refused("virtual with a line break in its name", true, "a virtual thread cannot be excluded");
+    }
+
+    @Test
+    @EnabledForJreRange(min = JRE.JAVA_21)
+    void aCheckCanRunOnAVirtualThread() throws Exception {
+        Throwable[] failure = new Throwable[1];
+        Thread t =
+                (Thread)
+                        Thread.class
+                                .getMethod("startVirtualThread", Runnable.class)
+                                .invoke(
+                                        null,
+                                        (Runnable)
+                                                () -> {
+                                                    try {
+                                                        check("random", LatePlainPrograms::runWithout);
+                                                    } catch (Throwable e) {
+                                                        failure[0] = e;
+                                                    }
+                                                });
+        t.join();
+        assertNull(failure[0]);
+    }
+
+    /** A thread of JMC, or of a tool that runs a check on another thread and waits for it with a time limit. */
+    @Test
+    void aThreadOfJmcIsNoReason() throws Exception {
+        Thread own = JmcRefusal.ownThread(new Thread(() -> PlainLocks.sleep(5000), "own"));
+        Thread supervisor =
+                new Thread(
+                        () -> {
+                            try (JmcRefusal.Supervision s = JmcRefusal.supervise()) {
+                                PlainLocks.sleep(1500);
+                            }
+                            PlainLocks.sleep(2500);
+                        },
+                        "supervisor");
+        own.start();
+        supervisor.start();
+        PlainLocks.sleep(200);
+        check("random", LatePlainPrograms::runWithout);
+        PlainLocks.sleep(1500);
+        String message =
+                assertThrows(JmcCheckerException.class, () -> check("random", LatePlainPrograms::runWithout))
+                        .getMessage();
+        assertTrue(message.contains("\"supervisor\""), message);
+        supervisor.join();
+        own.join();
     }
 
     @Test
@@ -93,7 +165,7 @@ class LatePlainTest {
 
     /** Only another thread can make these go on. */
     @ParameterizedTest
-    @ValueSource(strings = {"idle worker", "idle worker with a limit", "common pool", "waits"})
+    @ValueSource(strings = {"idle worker", "idle worker with a limit", "common pool", "waits", "timer of Surefire"})
     void aThreadAtRestIsNoReason(String how) throws Exception {
         passes(how, false);
         passes(how, true);

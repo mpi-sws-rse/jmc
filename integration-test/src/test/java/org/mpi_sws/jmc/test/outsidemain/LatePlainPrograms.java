@@ -10,10 +10,12 @@ final class LatePlainPrograms {
     static void run(String how) {
         written = 0;
         LateLibrary.use(how, LatePlainPrograms::write);
+        LateLibrary.end();
     }
 
     static void runWithout() {
         written = 0;
+        LateLibrary.end();
     }
 
     static void write() {
