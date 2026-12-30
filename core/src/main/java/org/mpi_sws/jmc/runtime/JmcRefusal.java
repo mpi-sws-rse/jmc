@@ -643,10 +643,11 @@ public final class JmcRefusal {
     }
 
     /**
-     * To be called before a field is written by reflection, also if the write then fails: the
-     * check ends as not supported if
-     * an enum, or the class of an enum constant, that the bootstrap loader did not load
-     * declares the field, and it is neither a constant nor added by a compiler.
+     * To be called for a field that is written by reflection: the check ends as not supported
+     * if an enum, or the class of an enum constant, that the bootstrap loader did not load
+     * declares the field, and it is neither a constant nor added by a compiler. A caller that
+     * calls it before the write refuses a write that then fails too; one that calls it after
+     * the write refuses nothing if the write throws.
      *
      * @param field the field that is written
      */
