@@ -472,6 +472,13 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
     private String refused;
 
     /**
+     * A class whose static initializer had an event or made a task in this run, although the JVM runs that initializer
+     * only once, if there is one. Only the first execution that uses the class has such events, so no other run can
+     * repeat it: the explorer would follow no other execution and report a complete exploration.
+     */
+    private String initializedOnce;
+
+    /**
      * Whether the strategy has ended the current run. A task that is stopped can still pass
      * through code of the program on its way out: the exit of a synchronized block, a {@code
      * finally} block. That code is not code of the execution, so its events and its assertion
@@ -596,6 +603,7 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
     public synchronized void initIteration(int iteration, JmcModelCheckerReport report)
             throws HaltCheckerException {
         super.initIteration(iteration, report);
+        initializedOnce = null;
         if (!Boolean.getBoolean(READ_VALUES_PROPERTY)) {
             throw HaltCheckerException.error(
                     "the strategy jmt needs the agent option readValues=true");
@@ -725,6 +733,20 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
             fromExplorer.put(end);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
+        }
+    }
+
+    /** The numbers of the tasks made after it are others in a run without it. */
+    @Override
+    public synchronized void newTask(Long taskId) {
+        if (running && !over) {
+            noteAnInitializerThatRunsOnce();
+        }
+    }
+
+    private void noteAnInitializerThatRunsOnce() {
+        if (initializedOnce == null && !abandoned) {
+            initializedOnce = JmcRuntime.initializerThatRunsOnce();
         }
     }
 
@@ -899,6 +921,22 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
                 }
                 wellBehavedExecutions++;
             }
+        }
+        if (initializedOnce != null && failure == null) {
+            if (certainFailure == null
+                    && result != null
+                    && request.base == null
+                    && request.pins.isEmpty()
+                    && result.unjustified.isEmpty()) {
+                // In the well-behaved mode too: the explorer does not get this run.
+                certainFailure = result.failure();
+            }
+            refused =
+                    "not supported: accesses to shared memory, new threads or other events in the static"
+                            + " initializer of "
+                            + initializedOnce
+                            + ", which the JVM runs only once";
+            failure = refused;
         }
         resultOwed = true;
         super.resetIteration(iteration);
@@ -1215,6 +1253,7 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
             }
             return;
         }
+        noteAnInitializerThatRunsOnce();
         Long task = event.getTaskId();
         // Every beginning is counted here, also one that is rejected below and one of a run
         // the bound has stopped, so that every end finds its beginning. An end without one is

@@ -234,6 +234,13 @@ public interface SchedulingStrategy {
     default void created(Long taskId, Object object) {}
 
     /**
+     * Called by the task that makes a new task, such as a thread that is not started yet. This is no event.
+     *
+     * @param taskId the new task
+     */
+    default void newTask(Long taskId) {}
+
+    /**
      * Whether {@link #created} is called. A strategy that defines that method has to return {@code true} here: the call
      * costs time, since the stack of the calling thread is looked at for each object.
      *
