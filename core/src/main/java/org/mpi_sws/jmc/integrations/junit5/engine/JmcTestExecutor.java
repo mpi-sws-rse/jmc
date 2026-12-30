@@ -66,7 +66,7 @@ public class JmcTestExecutor {
             throws JmcCheckerException {
         LOGGER.info("JmcTestExecutor Executing test: {}", testMethod.getName());
         JmcModelChecker checker = new JmcModelChecker(config);
-        return checker.check(perIterationTarget(testMethod, instanceSource, true));
+        return checker.check(perIterationTarget(testMethod, instanceSource));
     }
 
     /**
@@ -110,10 +110,11 @@ public class JmcTestExecutor {
             throws JmcCheckerException {
         JmcModelChecker checker = new JmcModelChecker(config);
         if (checker.followsStoredSchedule()) {
-            checker.replayOrFail(perIterationTarget(testMethod, instanceSource, false));
+            checker.replayOrFail(perIterationTarget(testMethod, instanceSource));
         } else {
             LOGGER.info("The strategy does not read the stored schedule: the whole check runs again");
-            checker.check(perIterationTarget(testMethod, instanceSource, true));
+            checker.check(perIterationTarget(testMethod, instanceSource));
+            LOGGER.warn("The replay ended without a failure: with this seed the check has found none");
         }
     }
 
@@ -125,19 +126,16 @@ public class JmcTestExecutor {
      * JmcRuntime.initIteration}: when the source constructs, the constructor's instrumented field
      * writes are events of the main task, as in a program that executes {@code new T().m()}.
      *
-     * <p>A reflective failure of either step is mapped as follows. If {@code unwrapControlFlow} is
-     * set and the cause is a {@link HaltTaskException} or a {@link HaltExecutionException}, the
-     * cause itself is rethrown (check only). Any other failure is wrapped in a {@link
-     * RuntimeException}; so a replay fails on an assertion that fails in the constructor or the
-     * method, where the checker would only log a bare {@link AssertionError}.
+     * <p>A reflective failure of either step is mapped as follows. If the cause is a {@link
+     * HaltTaskException} or a {@link HaltExecutionException}, the cause itself is rethrown. Any
+     * other failure is wrapped in a {@link RuntimeException}.
      *
      * @param testMethod the test method
      * @param instanceSource supplies the receiver on every invocation
-     * @param unwrapControlFlow whether to rethrow JMC control-flow exceptions unwrapped
      * @return the per-iteration target
      */
     private static JmcTestTarget perIterationTarget(
-            Method testMethod, InstanceSource instanceSource, boolean unwrapControlFlow) {
+            Method testMethod, InstanceSource instanceSource) {
         return new JmcFunctionalTestTarget(
                 testMethod.getName(),
                 () -> {
@@ -148,9 +146,8 @@ public class JmcTestExecutor {
                             | InstantiationException
                             | InvocationTargetException e) {
                         Throwable cause = e.getCause();
-                        if (unwrapControlFlow
-                                && (cause instanceof HaltTaskException
-                                        || cause instanceof HaltExecutionException)) {
+                        if (cause instanceof HaltTaskException
+                                || cause instanceof HaltExecutionException) {
                             // JMC control flow raised inside the constructor or the test body: a
                             // halted or blocked main task, a re-execution request, or a strategy
                             // error. Rethrow it unwrapped so that JmcModelChecker.check

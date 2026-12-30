@@ -888,10 +888,23 @@ public class JmcModelChecker {
      * @throws JmcCheckerException if any task failed, with the error of the task as the cause, or as {@link #replay}
      */
     public void replayOrFail(JmcTestTarget target) throws JmcCheckerException {
-        TaskOrMainFailure failure = replayUnderTheHold(target);
+        TaskOrMainFailure failure;
+        try {
+            failure = replayUnderTheHold(target);
+        } catch (RuntimeException e) {
+            // A target that calls a method by reflection wraps what the method throws.
+            if (ExceptionUtil.isAssertionError(e)) {
+                throw new JmcCheckerException("Assertion error in the replay: " + e.getMessage(), e);
+            }
+            throw e;
+        }
         if (failure != null) {
             throw new JmcCheckerException(failure.message(), failure.cause());
         }
+        String incomplete = JmcRuntime.incomplete();
+        LOGGER.warn(
+                "The replay ended without a failure: the failure that was stored has not occurred{}",
+                incomplete == null ? "" : " (" + incomplete + ")");
     }
 
     /**

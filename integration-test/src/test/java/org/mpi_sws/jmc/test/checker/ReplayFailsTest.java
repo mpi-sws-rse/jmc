@@ -10,10 +10,11 @@ import java.nio.file.Path;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
-import org.junit.jupiter.params.provider.ValueSource;
+import org.mpi_sws.jmc.api.util.statements.JmcAssume;
 import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
 import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 import org.mpi_sws.jmc.integrations.junit5.engine.JmcTestExecutor;
+import org.mpi_sws.jmc.util.ExceptionUtil;
 
 /** A test that replays an execution fails if any task fails in it, not only main. */
 public class ReplayFailsTest {
@@ -42,6 +43,24 @@ public class ReplayFailsTest {
         }
     }
 
+    /** As {@link #worker()}, but main ends at a failed assumption. */
+    public void haltedMain() throws Exception {
+        x = 1;
+        Thread t = new Thread(() -> {
+            if (x == 1) {
+                throw new AssertionError("worker saw 1");
+            }
+        });
+        t.start();
+        t.join();
+        JmcAssume.assume(false);
+    }
+
+    /** Has no failure, and main ends at a failed assumption. */
+    public void onlyHalted() {
+        JmcAssume.assume(false);
+    }
+
     /** As {@link #worker()}, without the failure. */
     public void repaired() throws Exception {
         x = 0;
@@ -58,30 +77,30 @@ public class ReplayFailsTest {
     @ParameterizedTest
     @CsvSource({
         "trust, worker", "random, worker", "pct, worker", "fair-pct, worker",
+        "trust, haltedMain", "random, haltedMain",
         "trust, main", "random, main", "pct, main", "fair-pct, main"
     })
     void aFailureIsFoundAgain(String strategy, String program, @TempDir Path reports) throws Exception {
         Method method = ReplayFailsTest.class.getMethod(program);
         JmcCheckerException found = assertThrows(JmcCheckerException.class,
                 () -> JmcTestExecutor.execute(method, new ReplayFailsTest(), configuration(strategy, reports)));
-        Exception again = assertThrows(Exception.class,
+        JmcCheckerException again = assertThrows(JmcCheckerException.class,
                 () -> JmcTestExecutor.executeReplay(method, new ReplayFailsTest(), configuration(strategy, reports)));
-        String text = program + " saw 1";
+        String text = (program.equals("main") ? "main" : "worker") + " saw 1";
         assertTrue(textOf(found).contains(text), textOf(found));
         assertTrue(textOf(again).contains(text), textOf(again));
-        if (program.equals("worker")) {
-            assertTrue(again.getCause() instanceof AssertionError, "cause: " + again.getCause());
-        }
+        // What a test that expects the failure asks for.
+        assertTrue(ExceptionUtil.isAssertionError(again.getCause()), "cause: " + again.getCause());
     }
 
     /** A program that has been repaired since. */
     @ParameterizedTest
-    @ValueSource(strings = {"trust", "random"})
-    void aRepairedProgramPasses(String strategy, @TempDir Path reports) throws Exception {
+    @CsvSource({"trust, repaired", "random, repaired", "trust, onlyHalted", "random, onlyHalted"})
+    void aRepairedProgramPasses(String strategy, String program, @TempDir Path reports) throws Exception {
         assertThrows(JmcCheckerException.class, () -> JmcTestExecutor.execute(
                 ReplayFailsTest.class.getMethod("worker"), new ReplayFailsTest(), configuration(strategy, reports)));
         JmcTestExecutor.executeReplay(
-                ReplayFailsTest.class.getMethod("repaired"), new ReplayFailsTest(), configuration(strategy, reports));
+                ReplayFailsTest.class.getMethod(program), new ReplayFailsTest(), configuration(strategy, reports));
     }
 
     private static JmcCheckerConfiguration configuration(String strategy, Path reports) throws Exception {
