@@ -121,13 +121,12 @@ final class SharedArrays {
     private static synchronized void count(JmcRuntimeEvent event) {
         beginExecution();
         events++;
-        Object lock = event.getParam("instance");
         if (event.getType() == JmcRuntimeEvent.Type.LOCK_ACQUIRED_EVENT) {
-            LAST_EVENT.merge(event.getTaskId(), RELEASED.getOrDefault(lock, 0L), Math::max);
+            LAST_EVENT.merge(event.getTaskId(), RELEASED.getOrDefault(event.<Object>getParam("instance"), 0L), Math::max);
             return;
         }
         if (event.getType() == JmcRuntimeEvent.Type.LOCK_RELEASE_EVENT) {
-            RELEASED.put(lock, events);
+            RELEASED.put(event.<Object>getParam("instance"), events);
         }
         LAST_EVENT.put(event.getTaskId(), events);
     }
