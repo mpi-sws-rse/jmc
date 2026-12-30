@@ -483,6 +483,10 @@ final class JmcVectorContent<E> {
         return new Enumeration<>() {
             private final IntField next = new IntField(0);
 
+            {
+                JmcRuntimeUtils.created(this);
+            }
+
             @Override
             public boolean hasMoreElements() {
                 int i = next.get();
@@ -951,6 +955,7 @@ final class JmcVectorContent<E> {
         /** The caller holds the monitor. */
         Elements(int index) {
             cursor = new IntField(index);
+            JmcRuntimeUtils.created(this);
         }
 
         private boolean isUnmodified() {
@@ -1094,6 +1099,10 @@ final class JmcVectorContent<E> {
         private final IntField index = new IntField(0);
         private final IntField fence = new IntField(-1);
         private final IntField expected = new IntField(0);
+
+        private Remaining() {
+            JmcRuntimeUtils.created(this);
+        }
 
         private int fence() {
             int end = fence.get();

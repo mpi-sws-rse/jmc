@@ -131,6 +131,7 @@ public class JmcCopyOnWriteArrayList<E> extends CopyOnWriteArrayList<E> {
 
     /** Replaces the content: one write event. */
     private void store(Object[] content) {
+        JmcRuntimeUtils.created(content);
         JmcRuntimeUtils.writeEventWithoutYield(cell, content, OWNER, FIELD, DESCRIPTOR);
         cell.array = content;
         JmcRuntime.yield();
@@ -569,6 +570,7 @@ public class JmcCopyOnWriteArrayList<E> extends CopyOnWriteArrayList<E> {
         private Elements(Object[] elements, int index) {
             this.elements = elements;
             this.cursor = new JmcIteratorIndex(index, true);
+            JmcRuntimeUtils.created(this);
         }
 
         @Override
@@ -647,6 +649,7 @@ public class JmcCopyOnWriteArrayList<E> extends CopyOnWriteArrayList<E> {
 
         private Remaining(Object[] elements) {
             this.elements = elements;
+            JmcRuntimeUtils.created(this);
         }
 
         @Override

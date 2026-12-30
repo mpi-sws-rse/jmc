@@ -205,6 +205,36 @@ public class CreatedObjectsTest {
         assertEquals(Set.of(), names.unknown);
     }
 
+    private static final class Holder {
+        Object value;
+    }
+
+    /**
+     * What a vector or a copy-on-write list hands out, or writes itself, is known when a field gets it. The maps do not
+     * tell of theirs: the only strategy that needs it, {@code jmt}, refuses them.
+     */
+    @Test
+    void whatCollectionsHandOut() throws Exception {
+        CreatedNames names =
+                run(() -> {
+                            Holder holder = new Holder();
+                            Vector<Integer> vector = new Vector<>(List.of(1, 2));
+                            holder.value = vector.iterator();
+                            holder.value = vector.elements();
+                            holder.value = vector.spliterator();
+                            CopyOnWriteArrayList<Integer> list = new CopyOnWriteArrayList<>(List.of(1, 2));
+                            list.add(3);
+                            list.addIfAbsent(4);
+                            list.removeIf(i -> i == 1);
+                            list.set(0, 5);
+                            holder.value = list.iterator();
+                            holder.value = list.listIterator(1);
+                            holder.value = list.spliterator();
+                        });
+        assertEquals(Set.of(), names.unknown);
+        assertEquals(Set.of(), names.unknownValues);
+    }
+
     private static int sum(Iterable<Integer> numbers) {
         int sum = 0;
         for (int number : numbers) {

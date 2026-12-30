@@ -21,6 +21,8 @@ public final class CreatedNames extends RandomSchedulingStrategy {
     public final List<Object> monitors = new ArrayList<>();
     /** The classes of the objects that an event names before the strategy was told of them. */
     public final Set<String> unknown = new TreeSet<>();
+    /** The same for objects that are written. */
+    public final Set<String> unknownValues = new TreeSet<>();
     private final Map<Object, Long> creators = new IdentityHashMap<>();
     private final Set<Object> seen = Collections.newSetFromMap(new IdentityHashMap<>());
 
@@ -49,6 +51,10 @@ public final class CreatedNames extends RandomSchedulingStrategy {
                 if (instance != null && !seen.contains(instance)) {
                     unknown.add(event.getType() + " " + instance.getClass().getSimpleName());
                 }
+            }
+            Object value = event.getParam("newValue");
+            if (value != null && !seen.contains(value) && !(value instanceof Number || value instanceof Boolean)) {
+                unknownValues.add(value.getClass().getName());
             }
         }
         if (event.getType() == JmcRuntimeEvent.Type.START_EVENT
