@@ -337,7 +337,7 @@ public class Scheduler {
      */
     public boolean countStep() {
         Long task = currentTask();
-        if (isInStopAllMode()) {
+        if (isInStopAllMode() || strategy.endedInDeadlock()) {
             bound.countAfterTheStop(null);
             return false;
         }
@@ -370,6 +370,7 @@ public class Scheduler {
         if (strategy.endedInDeadlock()) {
             // Main is stopped last, outside this mode.
             LOGGER.debug("Event {} received after a deadlock, ignoring.", event);
+            bound.countAfterTheStop(event.getType());
             noteWriteAfterTheEnd(event);
             return;
         }
