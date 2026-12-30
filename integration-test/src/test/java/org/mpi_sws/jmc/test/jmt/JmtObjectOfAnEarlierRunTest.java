@@ -122,6 +122,37 @@ public class JmtObjectOfAnEarlierRunTest {
     }
 
     /**
+     * As above, for a program with two executions without a data race: if the strategy goes
+     * on after the failure of the first run, the second run finds the array changed, and
+     * the failure of the first is still what is reported.
+     */
+    @Test
+    public void aCertainFailureIsReportedAlsoIfALaterRunFindsTheArrayChanged() {
+        for (String strategy : new String[] {"jmt", "jmt-blocked"}) {
+            int[] cell = new int[1];
+            java.util.concurrent.atomic.AtomicInteger runs =
+                    new java.util.concurrent.atomic.AtomicInteger();
+            JmcCheckerException e =
+                    assertThrows(
+                            JmcCheckerException.class,
+                            () ->
+                                    found(
+                                            strategy,
+                                            p -> {
+                                                runs.incrementAndGet();
+                                                return p.countAndFailInTwoOrders(cell);
+                                            }),
+                            strategy);
+            String message = String.valueOf(e.getMessage());
+            assertTrue(runs.get() >= 2, strategy + ": runs " + runs.get());
+            assertTrue(
+                    message.contains("counted and failed in two orders")
+                            && !message.contains("cannot tell the initial value"),
+                    strategy + ": " + message);
+        }
+    }
+
+    /**
      * An object from outside that no run writes holds its initial value in every run. Not
      * for jmt-well-behaved, which has one run for this program.
      */

@@ -119,6 +119,29 @@ public class JmtObjectOfAnEarlierRunProgram {
         throw new AssertionError("counted and failed");
     }
 
+    private volatile int turn;
+
+    /**
+     * Adds one to the first element of an array from outside, lets a thread and the main
+     * thread access a volatile field, which gives two executions without a data race, and
+     * fails in both.
+     *
+     * @param cell the array
+     * @return nothing
+     */
+    public int countAndFailInTwoOrders(int[] cell) {
+        cell[0] = cell[0] + 1;
+        Thread t = new Thread(() -> turn = 1);
+        t.start();
+        int seen = turn;
+        try {
+            t.join();
+        } catch (InterruptedException e) {
+            throw new IllegalStateException(e);
+        }
+        throw new AssertionError("counted and failed in two orders, seen " + seen);
+    }
+
     /**
      * The first access to the box is a write.
      *
