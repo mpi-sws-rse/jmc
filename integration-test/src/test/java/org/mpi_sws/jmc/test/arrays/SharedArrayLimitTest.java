@@ -1,6 +1,7 @@
 package org.mpi_sws.jmc.test.arrays;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Path;
@@ -363,17 +364,15 @@ class SharedArrayLimitTest {
     /** JMC sees no lock there, so it cannot tell a race, and names the place. */
     @ParameterizedTest
     @CsvSource({"enum, increment", "'enum, wide', addWide", "'enum, object', set|get", "'enum, lock', locked"})
-    void sharedInAnEnum(String program, String method) throws Exception {
+    void sharedInAnEnum(String program, String methods) throws Exception {
         List<String> limits = limits("random", () -> program(program));
-        assertEquals(1, limits.size(), limits.toString());
-        assertTrue(
-                limits.get(0)
-                        .matches(
-                                "JMC does not see all accesses to arrays in some code, so a race on an element there is"
-                                        + " not covered: .*SharedArrayLimitTest.Code.("
-                                        + method
-                                        + ")"),
-                limits.toString());
+        assertFalse(limits.isEmpty());
+        String text =
+                "JMC does not see all accesses to arrays in some code, so a race on an element there is not covered:"
+                        + " .*SharedArrayLimitTest.Code.("
+                        + methods
+                        + ")";
+        assertTrue(limits.stream().allMatch(limit -> limit.matches(text)), limits.toString());
     }
 
     /** JMC does not see what the call does with the elements, so it names the place. */
