@@ -371,9 +371,10 @@ found only if another event, such as the read of a field, lies between the load 
 shows two threads that use the same element with nothing between them that puts them in order, and one of them writes it,
 the result names this as a limit (`JmcModelCheckerReport.getLimits()`): the program has a race on an element, and the check
 does not show all that can come of it. An array that is used under a lock, or that main fills before it starts the threads
-or reads after `join`, gives no limit. An array that
-an enum, a class with a finalizer or a method that is too large for the added code uses always gives one, which names the
-place: JMC does not see those accesses. `pct` switches threads at a few places only, so it needs more executions to show
+or reads after `join`, gives no limit. A second
+limit names code in which JMC does not see all accesses: an enum or a class with a finalizer that calls a method such as
+`System.arraycopy`, `clone` or `Arrays.fill` with an array, and a method that is too large for the added code. JMC leaves
+the calls in these classes as they are. `pct` switches threads at a few places only, so it needs more executions to show
 the race.
 
 To look for such races, use `trust`, or the agent option `readValues=true` (it cannot be set in the `jmc` block). The option

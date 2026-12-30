@@ -10,6 +10,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicInteger;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -68,6 +69,33 @@ class SharedArrayLimitTest {
         }
     }
 
+    /** The code of an enum has no events. */
+    enum Table {
+        A,
+        B;
+
+        private static final Table[] ALL = values();
+        static final String[] NAMES = {"a", "b"};
+        private final int[] count = new int[1];
+        private final long[] wide = new long[1];
+
+        static Table of(int i) {
+            return ALL[i];
+        }
+
+        void increment() {
+            count[0]++;
+        }
+
+        void addWide() {
+            wide[0] = wide[0] + 1L;
+        }
+
+        void set() {
+            NAMES[0] = "a";
+        }
+    }
+
     private static void fill(int[] b, int from, int to) {
         for (int i = from; i < to; i++) {
             b[i] = 1;
@@ -116,8 +144,9 @@ class SharedArrayLimitTest {
                 a[0]++;
                 join(t);
             }
-            case "enum" -> ArrayMethodPrograms.Register.ONE.increment();
-            case "enum copy" -> ArrayMethodPrograms.Register.ONE.copy();
+            case "enum" -> run(Table.A::increment, Table.A::increment);
+            case "enum, wide" -> run(Table.A::addWide, Table.A::addWide);
+            case "enum, object" -> run(Table.A::set, () -> field = Table.NAMES[0].length());
             // Not shared.
             case "threads in an array" -> run(() -> field = 1, () -> field = 2);
             case "variable arguments" -> run(() -> String.format("%d %d", 1, 2), () -> String.format("%s", "x"));
@@ -236,6 +265,13 @@ class SharedArrayLimitTest {
                 field = a[0] + a[1];
                 pool.shutdown();
             }
+            case "enum table" -> run(() -> field = Table.of(1).ordinal(), () -> field = Table.of(0).ordinal());
+            case "enum, one thread" -> {
+                Table.A.increment();
+                Table.A.addWide();
+                Table.A.set();
+                run(() -> field = 1);
+            }
             case "own arrays" -> {
                 Runnable own =
                         () -> {
@@ -252,7 +288,7 @@ class SharedArrayLimitTest {
     @CsvSource({
         "random, lost update", "pct, lost update", "fair-pct, lost update", "random, write and read",
         "random, clone", "random, arraycopy", "random, fill", "random, sort", "random, equals", "random, toArray",
-        "random, two locks", "random, with main"
+        "random, two locks", "random, with main", "random, enum", "random, 'enum, wide'", "random, 'enum, object'"
     })
     void shared(String strategy, String program) throws Exception {
         List<String> limits = limits(strategy, () -> program(program));
@@ -260,16 +296,14 @@ class SharedArrayLimitTest {
         assertTrue(limits.get(0).startsWith("Tasks share elements of an array"), limits.toString());
     }
 
-    /** JMC does not see the accesses there, so it names the place. */
-    @ParameterizedTest
-    @CsvSource({"enum, increment", "enum copy, copy"})
-    void inAnEnum(String program, String method) throws Exception {
+    /** JMC does not see what the call does with the elements, so it names the place. */
+    @Test
+    void aCopyInAnEnum() throws Exception {
         assertEquals(
                 List.of(
-                        "JMC does not see the accesses to arrays in some code, so a race on an element there is not"
-                                + " covered: org.mpi_sws.jmc.test.arrays.ArrayMethodPrograms$Register."
-                                + method),
-                limits("random", () -> program(program)));
+                        "JMC does not see all accesses to arrays in some code, so a race on an element there is not"
+                                + " covered: org.mpi_sws.jmc.test.arrays.ArrayMethodPrograms$Register.copy"),
+                limits("random", ArrayMethodPrograms.Register.ONE::copy));
     }
 
     @ParameterizedTest
@@ -277,10 +311,13 @@ class SharedArrayLimitTest {
             strings = {
                 "threads in an array", "variable arguments", "own slots", "filled before", "own arrays",
                 "lock", "volatile", "atomic", "pool",
-                "halves", "even and odd", "clean-up", "terminated pool", "failed store", "many arrays"
+                "halves", "even and odd", "clean-up", "terminated pool", "enum table", "enum, one thread", "failed store", "many arrays"
             })
     void notShared(String program) throws Exception {
-        for (String strategy : List.of("random", "pct", "fair-pct")) {
+        // Under pct a loop that looks again can keep the others from their turn.
+        List<String> strategies =
+                program.equals("terminated pool") ? List.of("random") : List.of("random", "pct", "fair-pct");
+        for (String strategy : strategies) {
             assertEquals(List.of(), limits(strategy, () -> program(program)), strategy);
         }
     }

@@ -34,7 +34,7 @@ final class SharedArrays {
 
     /** What it says for code in which the agent does not show the accesses; followed by the place. */
     static final String UNSEEN =
-            "JMC does not see the accesses to arrays in some code, so a race on an element there is not covered: ";
+            "JMC does not see all accesses to arrays in some code, so a race on an element there is not covered: ";
 
     /** How many ranges of accesses are kept for one array. */
     private static final int MOST_RANGES = 256;

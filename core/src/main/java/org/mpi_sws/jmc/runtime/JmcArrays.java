@@ -98,7 +98,22 @@ public final class JmcArrays {
     }
 
     /**
-     * Notes a load, a store or a copy in a class whose accesses are no events, such as an enum.
+     * Precedes a load that is no event, in a class whose accesses are none, such as an enum.
+     *
+     * @param array the array
+     * @param index the index
+     */
+    public static void plainLoad(Object array, int index) {
+        SharedArrays.access(array, index, (int) Math.min(Integer.MAX_VALUE, index + 1L), false);
+    }
+
+    /** Precedes a store like {@link #plainLoad} a load. */
+    public static void plainStore(Object array, int index) {
+        SharedArrays.access(array, index, (int) Math.min(Integer.MAX_VALUE, index + 1L), true);
+    }
+
+    /**
+     * Notes a call that copies or changes elements in a class whose accesses are no events, such as an enum.
      *
      * @param method the class and the name of the method
      */

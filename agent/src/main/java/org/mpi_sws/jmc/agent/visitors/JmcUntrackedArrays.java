@@ -177,6 +177,9 @@ final class JmcUntrackedArrays {
                                 noteFor(instructions[i], hierarchy),
                                 "(Ljava/lang/String;)V",
                                 false));
+                if (isLoad(instructions[i]) || isStore(instructions[i])) {
+                    showAccess(note, instructions[i]);
+                }
                 method.instructions.insertBefore(instructions[i], note);
                 noted = true;
             } else if (frames[i] != null && instructions[i] instanceof MethodInsnNode call) {
@@ -197,22 +200,47 @@ final class JmcUntrackedArrays {
     }
 
     /**
-     * The method of {@code JmcArrays} that notes the instruction. A load, a store and a call that would be
-     * replaced elsewhere are events in other classes, so they are a limit here.
+     * The method of {@code JmcArrays} that notes the instruction. A call that would be replaced elsewhere makes
+     * events in other classes, so it is a limit here; a load or store is shown by {@link #showAccess}.
      */
     private static String noteFor(AbstractInsnNode instruction, ClassHierarchy hierarchy) {
         if (keepsArray(instruction)) {
             return "notTrackedIn";
-        }
-        if (instruction instanceof InvokeDynamicInsnNode) {
-            return "notTrackedNow";
         }
         if (instruction instanceof MethodInsnNode call) {
             MethodNode events = new MethodNode();
             JmcArrayCalls.replace(events, hierarchy, call.getOpcode(), call.owner, call.name, call.desc);
             return events.instructions.size() > 0 ? "notTrackedHere" : "notTrackedNow";
         }
-        return "notTrackedHere";
+        return "notTrackedNow";
+    }
+
+    private static boolean isLoad(AbstractInsnNode instruction) {
+        return instruction.getOpcode() >= Opcodes.IALOAD && instruction.getOpcode() <= Opcodes.SALOAD;
+    }
+
+    private static boolean isStore(AbstractInsnNode instruction) {
+        return instruction.getOpcode() >= Opcodes.IASTORE && instruction.getOpcode() <= Opcodes.SASTORE;
+    }
+
+    /** Tells the runtime the array and the index of a load or a store, which stay on the stack. */
+    private static void showAccess(InsnList added, AbstractInsnNode access) {
+        boolean store = isStore(access);
+        boolean wide = access.getOpcode() == Opcodes.LASTORE || access.getOpcode() == Opcodes.DASTORE;
+        if (store) {
+            // array, index, value -> value, array, index
+            added.add(new InsnNode(wide ? Opcodes.DUP2_X2 : Opcodes.DUP_X2));
+            added.add(new InsnNode(wide ? Opcodes.POP2 : Opcodes.POP));
+        }
+        // a copy of the array and the index; for a store the first ones go below the value again
+        added.add(new InsnNode(!store ? Opcodes.DUP2 : wide ? Opcodes.DUP2_X2 : Opcodes.DUP2_X1));
+        added.add(
+                new MethodInsnNode(
+                        Opcodes.INVOKESTATIC,
+                        "org/mpi_sws/jmc/runtime/JmcArrays",
+                        store ? "plainStore" : "plainLoad",
+                        "(Ljava/lang/Object;I)V",
+                        false));
     }
 
     /** Whether a library can still have the array later; a load, a store or a copy gives it to nobody. */
@@ -230,10 +258,8 @@ final class JmcUntrackedArrays {
             Frame<SourceValue> frame,
             Origins origins) {
         ClassHierarchy hierarchy = origins.hierarchy;
-        int opcode = instruction.getOpcode();
-        boolean load = opcode >= Opcodes.IALOAD && opcode <= Opcodes.SALOAD;
-        boolean store = opcode >= Opcodes.IASTORE && opcode <= Opcodes.SASTORE;
-        if (load || store) {
+        boolean load = isLoad(instruction);
+        if (load || isStore(instruction)) {
             // ASM keeps a long or double as one value of the stack.
             SourceValue array = frame.getStack(frame.getStackSize() - (load ? 2 : 3));
             if (method.name.equals("<clinit>")) {
