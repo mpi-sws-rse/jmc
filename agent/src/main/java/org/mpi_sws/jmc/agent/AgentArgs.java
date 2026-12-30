@@ -1,6 +1,7 @@
 package org.mpi_sws.jmc.agent;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 /**
@@ -87,7 +88,8 @@ public class AgentArgs {
     public AgentArgs(String agentArgs) {
         if (agentArgs != null) {
             String[] args = agentArgs.split(",");
-            for (String arg : args) {
+            for (String untrimmed : args) {
+                String arg = untrimmed.trim();
                 // Handled before the generic split: an empty, missing or malformed value of this
                 // option must stop the agent, not fall through as an unknown token.
                 if (arg.equals(MANAGED_STATICS_FLAG)
@@ -113,9 +115,10 @@ public class AgentArgs {
                     } else if (parts[0].equals(DEBUG_PATH_FLAG)) {
                         debugSavePath = parts[1];
                     } else if (parts[0].equals(INSTRUMENTING_PKG_FLAG)) {
-                        instrumentingPackages = List.of(parts[1].split(";"));
+                        instrumentingPackages = names(parts[1]);
                     } else if (parts[0].equals(EXCLUDED_PKG_FLAG)) {
-                        excludedPackages = List.of(parts[1].split(";"));
+                        // An empty name is the start of every name: it would exclude all classes.
+                        excludedPackages = names(parts[1]).stream().filter(n -> !n.isEmpty()).toList();
                     } else if (parts[0].equals(JMC_RUNTIME_JAR_PATH_FLAG)) {
                         jmcRuntimeJarPath = parts[1];
                     } else if (parts[0].equals(INSTRUMENTATION_LEVEL_FLAG)) {
@@ -132,6 +135,11 @@ public class AgentArgs {
                 }
             }
         }
+    }
+
+    /** The names of a list, without the spaces around them: no name of a class begins with one. */
+    private static List<String> names(String list) {
+        return Arrays.stream(list.split(";")).map(String::trim).toList();
     }
 
     /**
