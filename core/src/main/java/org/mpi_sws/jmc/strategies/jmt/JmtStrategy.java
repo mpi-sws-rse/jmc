@@ -186,6 +186,9 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
      */
     public static final String READ_VALUES_PROPERTY = "jmc.agent.readValues";
 
+    /** The system property the agent sets to the name of its instrumentation level. */
+    public static final String LEVEL_PROPERTY = "jmc.agent.instrumentationLevel";
+
     /**
      * The system property with the number of events the other tasks may raise after an assertion
      * failure of the main task that the strategy has taken over. With more, the run is taken as
@@ -489,6 +492,13 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
         if (!Boolean.getBoolean(READ_VALUES_PROPERTY)) {
             throw HaltCheckerException.error(
                     "the strategy jmt needs the agent option readValues=true");
+        }
+        if ("sync_points_only".equalsIgnoreCase(System.getProperty(LEVEL_PROPERTY))) {
+            // The fields of the program give no events at this level, only its locks do:
+            // nothing the strategy explores would be an execution of the program.
+            throw HaltCheckerException.error(
+                    "the strategy jmt needs the events of fields: not supported with the agent"
+                            + " option instrumentationLevel=sync_points_only");
         }
         if (failure != null) {
             throw ownFailure();
