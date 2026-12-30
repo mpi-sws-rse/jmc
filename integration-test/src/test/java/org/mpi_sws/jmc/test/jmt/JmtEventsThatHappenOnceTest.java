@@ -49,7 +49,8 @@ class JmtEventsThatHappenOnceTest {
             JmtEventsThatHappenOnceProgram.two(true);
         };
         JmcCheckerException e = assertThrows(JmcCheckerException.class, () -> check("jmt", program));
-        String text = "not supported: accesses to shared memory or other events in the static initializer of "
+        String text = "not supported: accesses to shared memory, new threads or other events in the static"
+                + " initializer of "
                 + JmtEventsThatHappenOnceProgram.class.getName() + "$" + type + ", which the JVM runs"
                 + " only once";
         assertEquals(text, e.getMessage());
@@ -91,9 +92,33 @@ class JmtEventsThatHappenOnceTest {
     void anInitializerThatStartsAThread() {
         JmcCheckerException e = assertThrows(JmcCheckerException.class,
                 () -> check("jmt", JmtEventsThatHappenOnceProgram::startsAThreadInIt));
-        assertTrue(e.getMessage().startsWith("not supported: accesses to shared memory or other events in the static"
-                + " initializer of " + JmtEventsThatHappenOnceProgram.class.getName() + "$HolderThatStartsAThread,"),
+        assertTrue(e.getMessage().startsWith("not supported: accesses to shared memory, new threads or other events in the"
+                + " static initializer of " + JmtEventsThatHappenOnceProgram.class.getName() + "$HolderThatStartsAThread,"),
                 e.getMessage());
+    }
+
+    /** Nothing but the number of the task, which the next one gets in the other executions. */
+    @Test
+    void anInitializerThatOnlyMakesAThread() {
+        Runnable program = () -> {
+            JmtEventsThatHappenOnceProgram.use("thread that is not started");
+            JmtEventsThatHappenOnceProgram.two(true);
+        };
+        JmcCheckerException e = assertThrows(JmcCheckerException.class, () -> check("jmt", program));
+        assertTrue(e.getMessage().contains("$HolderOfAThread, which the JVM runs only once"), e.getMessage());
+        assertEquals(FAILURE, assertThrows(JmcCheckerException.class, () -> check("jmt", program)).getMessage());
+    }
+
+    /** JMC repeats the events of an interface that is initialized already in every execution. */
+    @Test
+    void anInterfaceThatIsInitializedBefore() {
+        JmtEventsThatHappenOnceProgram.use("interface");
+        JmcCheckerException e = assertThrows(JmcCheckerException.class, () -> check("jmt", () -> {
+            JmtEventsThatHappenOnceProgram.use("interface");
+            JmtEventsThatHappenOnceProgram.two(true);
+        }));
+        assertEquals(FAILURE, e.getMessage());
+        assertTrue(runs.get() > 1);
     }
 
     /** The refusal of the call ends the execution: it is the one that the check reports. */

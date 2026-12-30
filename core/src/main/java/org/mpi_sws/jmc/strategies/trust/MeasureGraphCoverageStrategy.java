@@ -208,6 +208,11 @@ public class MeasureGraphCoverageStrategy implements SchedulingStrategy {
     }
 
     @Override
+    public void newTask(Long taskId) {
+        this.schedulingStrategy.newTask(taskId);
+    }
+
+    @Override
     public boolean missesDefaultsOfFinalFields() {
         return this.schedulingStrategy.missesDefaultsOfFinalFields();
     }

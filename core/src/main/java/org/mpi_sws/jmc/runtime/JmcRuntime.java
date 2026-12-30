@@ -23,6 +23,7 @@ import org.mpi_sws.jmc.strategies.tracker.TrackExecutors;
 import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.EnumSet;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
@@ -1663,6 +1664,10 @@ public class JmcRuntime {
         RegionProfiler.count(RegionProfiler.Counter.TASKS);
         RegionProfiler.firstStartClose();
         LOGGER.debug("Adding new task {}", newTaskId);
+        org.mpi_sws.jmc.strategies.SchedulingStrategy current = strategy();
+        if (current != null) {
+            current.newTask(newTaskId);
+        }
         return newTaskId;
     }
 
@@ -1784,21 +1789,38 @@ public class JmcRuntime {
      * The class whose static initializer the calling thread runs, if the JVM runs that initializer only once: the
      * execution that uses the class first then has events that no other one has. The innermost initializer decides. That
      * of an enum, an interface, a class with a finalizer or a class that is not instrumented runs once; that of any
-     * other class runs again in every execution.
-     * A thread that such an initializer starts is not seen. Walks the stack.
+     * other class runs again in every execution. JMC repeats the events of an interface that an earlier execution has
+     * initialized: those are not such events.
+     * What a thread that such an initializer starts does is not seen. Walks the stack.
      *
      * @return the name of the class, or {@code null} if there is none
      */
     public static String initializerThatRunsOnce() {
         return StackWalker.getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE)
                 .walk(
-                        frames ->
-                                frames.takeWhile(f -> !f.getClassName().equals(CHECKER))
-                                        .filter(f -> OutsideStatics.isInitializer(f.getMethodName()))
-                                        .findFirst()
-                                        .filter(f -> !OutsideStatics.runsAgain(f))
-                                        .map(StackWalker.StackFrame::getClassName))
-                .orElse(null);
+                        frames -> {
+                            Class<?> innermost = null;
+                            Iterator<StackWalker.StackFrame> all =
+                                    frames.takeWhile(f -> !f.getClassName().equals(CHECKER))
+                                            .filter(f -> OutsideStatics.isInitializer(f.getMethodName()))
+                                            .iterator();
+                            while (all.hasNext()) {
+                                StackWalker.StackFrame f = all.next();
+                                if (innermost == null) {
+                                    if (OutsideStatics.runsAgain(f)) {
+                                        return null;
+                                    }
+                                    innermost = f.getDeclaringClass();
+                                }
+                                if (f.getDeclaringClass() != innermost) {
+                                    break;
+                                }
+                                if (f.getMethodName().equals("$staticInitExplicit")) {
+                                    return null;
+                                }
+                            }
+                            return innermost == null ? null : innermost.getName();
+                        });
     }
 
     private static boolean isBelowAStaticInitializer() {

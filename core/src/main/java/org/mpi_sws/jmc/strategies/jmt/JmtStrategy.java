@@ -369,8 +369,8 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
     private String refused;
 
     /**
-     * A class whose static initializer had an event in this run, although the JVM runs that initializer only once, if
-     * there is one. Only the first execution that uses the class has such events, so no other run can repeat it: the
+     * A class whose static initializer had an event or made a task in this run, although the JVM runs that initializer
+     * only once, if there is one. Only the first execution that uses the class has such events, so no other run can repeat it: the
      * explorer would follow no other execution and report a complete exploration.
      */
     private String initializedOnce;
@@ -618,6 +618,20 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
         }
     }
 
+    /** The numbers of the tasks made after it are others in a run without it. */
+    @Override
+    public synchronized void newTask(Long taskId) {
+        if (running && !over) {
+            noteAnInitializerThatRunsOnce();
+        }
+    }
+
+    private void noteAnInitializerThatRunsOnce() {
+        if (initializedOnce == null && !abandoned) {
+            initializedOnce = JmcRuntime.initializerThatRunsOnce();
+        }
+    }
+
     /** The error that ends the checking with a failure of the strategy itself. */
     private HaltCheckerException ownFailure() {
         if (certainFailure != null && (undecided != null || refused != null)) {
@@ -799,7 +813,8 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
                 certainFailure = result.failure();
             }
             refused =
-                    "not supported: accesses to shared memory or other events in the static initializer of "
+                    "not supported: accesses to shared memory, new threads or other events in the static"
+                            + " initializer of "
                             + initializedOnce
                             + ", which the JVM runs only once";
             failure = refused;
@@ -1104,9 +1119,7 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
             }
             return;
         }
-        if (initializedOnce == null && !abandoned) {
-            initializedOnce = JmcRuntime.initializerThatRunsOnce();
-        }
+        noteAnInitializerThatRunsOnce();
         Long task = event.getTaskId();
         // Every beginning is counted here, also one that is rejected below and one of a run
         // the bound has stopped, so that every end finds its beginning. An end without one is

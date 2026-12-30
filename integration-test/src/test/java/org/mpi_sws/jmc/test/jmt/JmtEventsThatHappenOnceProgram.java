@@ -1,5 +1,6 @@
 package org.mpi_sws.jmc.test.jmt;
 
+import java.util.Objects;
 import java.util.concurrent.ConcurrentSkipListMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.mpi_sws.jmc.annotations.JmcIgnoreInstrumentation;
@@ -102,6 +103,22 @@ public class JmtEventsThatHappenOnceProgram {
         static void use() {}
     }
 
+    /** Makes a thread, and has no event. */
+    static Thread idle() {
+        return new Thread(() -> {});
+    }
+
+    @JmcIgnoreInstrumentation
+    static final class HolderOfAThread {
+        static final Object VALUE = idle();
+
+        static void use() {}
+    }
+
+    interface Config {
+        Object KEY = new Object();
+    }
+
     enum Constants {
         ONE;
 
@@ -152,6 +169,8 @@ public class JmtEventsThatHappenOnceProgram {
             case "class" -> Holder.use();
             case "jmt-blocked" -> WithBlocked.use();
             case "jmt-well-behaved" -> WellBehaved.use();
+            case "thread that is not started" -> HolderOfAThread.use();
+            case "interface" -> Objects.requireNonNull(Config.KEY);
             case "enum" -> Constants.use();
             case "enum without events" -> Counters.use();
             case "in a thread" -> {
