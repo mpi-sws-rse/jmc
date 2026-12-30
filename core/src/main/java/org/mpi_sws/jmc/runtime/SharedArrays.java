@@ -230,6 +230,9 @@ final class SharedArrays {
         }
         if (event.getType() == JmcRuntimeEvent.Type.LOCK_RELEASE_EVENT) {
             RELEASED.put(event.<Object>getParam("instance"), events);
+        } else if (event.getType() == JmcRuntimeEvent.Type.WAIT_EVENT) {
+            // The task gives up the monitor; no other event tells it.
+            RELEASED.put(event.<Object>getParam("object"), events);
         }
         LAST_EVENT.put(event.getTaskId(), events);
     }
