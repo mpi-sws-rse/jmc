@@ -407,6 +407,11 @@ class LateInitializerTest {
         static volatile boolean failsLater;
         static volatile boolean failsAtItsFirstUse;
         static volatile boolean usesFailing;
+        static volatile int failures;
+
+        static boolean failsNow() {
+            return failures-- > 0;
+        }
     }
 
     static class Base { static Box box = make(0); }
@@ -616,6 +621,45 @@ class LateInitializerTest {
             }
         }));
         assertTrue(e.getMessage().contains("FailsAtItsFirstUse"), e.getMessage());
+    }
+
+    static class FailsOnce {
+        static Box box = make(0);
+
+        static {
+            if (Switch.failsNow()) {
+                throw new IllegalStateException("only once");
+            }
+        }
+    }
+
+    /** Java initializes the class in each run anew. The other thread runs after the failure as well. */
+    @Test
+    void aFailureIsOneOfTheExecutionOnly() throws Exception {
+        assumeFalse(isManaged());
+        check("random", () -> waitForEver(() -> FailsOnce.box.value = 7));
+        Switch.failures = 1;
+        JmcModelCheckerReport next = check("random", () -> {
+            int seen = 1;
+            try {
+                seen = FailsOnce.box.value;
+            } catch (ExceptionInInitializerError e) {
+                // only in the first execution
+            }
+            Box other = new Box(0);
+            Thread t = new Thread(() -> other.value = 1);
+            t.start();
+            try {
+                t.join();
+            } catch (InterruptedException e) {
+                throw new IllegalStateException(e);
+            }
+            expect(other.value);
+            expect(seen);
+        });
+        assertNull(next.getErrorMessage());
+        assertEquals(20, next.getTotalIterations());
+        assertTrue(Switch.failures < 0, "the initializer has not run");
     }
 
     static class Counter { static int n = 0; }

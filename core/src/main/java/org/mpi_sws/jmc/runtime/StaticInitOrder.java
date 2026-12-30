@@ -220,8 +220,8 @@ public final class StaticInitOrder {
     private static final Set<Class<?>> WAITING = ConcurrentHashMap.newKeySet();
 
     /**
-     * The classes whose initializer has failed at their first use. For the JVM they are initialized, but in Java every
-     * later use fails.
+     * The classes whose initializer has failed at their first use in this execution. For the JVM they are initialized,
+     * but in Java every later use fails. In the next execution they wait again.
      */
     private static final Set<Class<?>> LOST = ConcurrentHashMap.newKeySet();
 
@@ -230,6 +230,9 @@ public final class StaticInitOrder {
      * has an element. Written under the monitor of {@link #WAITING}.
      */
     private static volatile boolean anyWaiting;
+
+    /** How long a use waits for an initializer that has begun late: 30 seconds. */
+    private static final long LONGEST_LATE_RUN_NANOS = 30_000_000_000L;
 
     /** The registered class whose turn it is at the start of an execution, while its initializer initializes others. */
     private static final ThreadLocal<Class<?>> TURN = new ThreadLocal<>();
@@ -375,7 +378,10 @@ public final class StaticInitOrder {
     }
 
     private static void noteFailure(Class<?> type, Throwable thrown) {
-        BEGUN_LATE.remove(type);
+        synchronized (WAITING) {
+            BEGUN_LATE.remove(type);
+            WAITING.notifyAll();
+        }
         String start =
                 "the static initializer of class "
                         + type.getName()
@@ -495,6 +501,11 @@ public final class StaticInitOrder {
     /** Called before the runtime runs the initializers again. */
     static void beforeRunningAgain() {
         executions.incrementAndGet();
+        synchronized (WAITING) {
+            // In Java each run of the program initializes the class anew.
+            WAITING.addAll(LOST);
+            LOST.clear();
+        }
         if (!FAILED_IN.isEmpty()) {
             Object check = JmcRefusal.current();
             FAILED_IN.keySet().removeIf(other -> other != check);
@@ -541,6 +552,7 @@ public final class StaticInitOrder {
         synchronized (WAITING) {
             WAITING.add(type);
             BEGUN_LATE.remove(type);
+            WAITING.notifyAll();
         }
         return true;
     }
@@ -598,12 +610,7 @@ public final class StaticInitOrder {
             throw new NoClassDefFoundError("Could not initialize class " + type.getName());
         }
         if (BEGUN_LATE.contains(type)) {
-            // The JVM lets the use wait until that run has ended; only then does the class wait here.
-            try {
-                Class.forName(type.getName(), true, type.getClassLoader());
-            } catch (ClassNotFoundException e) {
-                throw new IllegalStateException(e);
-            }
+            awaitTheLateRun(type);
             if (again == null && Generation.beginsLate()) {
                 // The execution has ended meanwhile.
                 return;
@@ -637,8 +644,8 @@ public final class StaticInitOrder {
             } else if (stays) {
                 end(type);
             } else {
+                end(type);
                 LOST.add(type);
-                failed(type, thrown);
             }
             throw thrown;
         } finally {
@@ -656,9 +663,51 @@ public final class StaticInitOrder {
 
     private static void initialize(Class<?> type) {
         begin(type);
-        run(type, "$staticInitImplicit");
+        JmcRuntimeUtils.startStaticInitEventWithoutYield();
+        try {
+            run(type, "$staticInitExplicit");
+        } catch (Throwable thrown) {
+            if (!isAStop(thrown)) {
+                // The program can catch it, and the other tasks run again from here on.
+                JmcRuntimeUtils.endStaticInitEventWithoutYield();
+            }
+            throw thrown;
+        }
+        JmcRuntimeUtils.endStaticInitEventWithoutYield();
         end(type);
         JmcRuntimeUtils.register(type, null);
+    }
+
+    /**
+     * Waits until the run of an initializer that has begun late has ended, as the JVM would let the use wait. A thread
+     * that no execution controls runs it, and it can wait there for ever: the check is refused then.
+     */
+    private static void awaitTheLateRun(Class<?> type) {
+        long end = System.nanoTime() + LONGEST_LATE_RUN_NANOS;
+        boolean interrupted = false;
+        synchronized (WAITING) {
+            while (BEGUN_LATE.contains(type)) {
+                long left = (end - System.nanoTime()) / 1_000_000;
+                if (left <= 0) {
+                    break;
+                }
+                try {
+                    WAITING.wait(left);
+                } catch (InterruptedException e) {
+                    interrupted = true;
+                }
+            }
+        }
+        if (interrupted) {
+            Thread.currentThread().interrupt();
+        }
+        if (BEGUN_LATE.contains(type)) {
+            JmcRefusal.refuse(
+                    "the static initializer of class "
+                            + type.getName()
+                            + " does not end: clean-up code of a stopped thread was the first to use the class, and"
+                            + " the initializer still runs there");
+        }
     }
 
     /**
