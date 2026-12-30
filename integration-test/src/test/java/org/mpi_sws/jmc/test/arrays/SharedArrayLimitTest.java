@@ -6,6 +6,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -26,6 +31,8 @@ class SharedArrayLimitTest {
     @TempDir Path reports;
 
     private int field;
+
+    private volatile boolean ready;
 
     private List<String> limits(String strategy, Runnable program) throws Exception {
         JmcModelCheckerReport report =
@@ -73,16 +80,6 @@ class SharedArrayLimitTest {
                 Object[] o = new Object[3];
                 run(() -> List.of("x").toArray(o), () -> field = o[1] == null ? 0 : 1);
             }
-            case "lock" -> {
-                Object lock = new Object();
-                Runnable add =
-                        () -> {
-                            synchronized (lock) {
-                                a[0]++;
-                            }
-                        };
-                run(add, add);
-            }
             case "enum" -> ArrayMethodPrograms.Register.ONE.increment();
             case "enum copy" -> ArrayMethodPrograms.Register.ONE.copy();
             // Not shared.
@@ -96,6 +93,70 @@ class SharedArrayLimitTest {
                 a[0] = 1;
                 Arrays.fill(a, 3);
                 run(() -> field = a[0], () -> field = a[0] + a[1]);
+            }
+            case "lock" -> {
+                Object lock = new Object();
+                Runnable add =
+                        () -> {
+                            synchronized (lock) {
+                                a[0]++;
+                            }
+                        };
+                run(add, add);
+            }
+            case "volatile" -> {
+                ready = false;
+                run(
+                        () -> {
+                            a[0] = 1;
+                            ready = true;
+                        },
+                        () -> {
+                            if (ready) {
+                                field = a[0];
+                            }
+                        });
+            }
+            case "atomic" -> {
+                AtomicInteger next = new AtomicInteger();
+                run(
+                        () -> {
+                            a[0] = 1;
+                            next.set(1);
+                        },
+                        () -> {
+                            if (next.get() == 1) {
+                                field = a[0];
+                            }
+                        });
+            }
+            case "latch" -> {
+                CountDownLatch done = new CountDownLatch(1);
+                new Thread(
+                                () -> {
+                                    a[0] = 1;
+                                    done.countDown();
+                                })
+                        .start();
+                try {
+                    done.await();
+                } catch (InterruptedException e) {
+                    throw new IllegalStateException(e);
+                }
+                field = a[0];
+            }
+            case "pool" -> {
+                ExecutorService pool = Executors.newFixedThreadPool(2);
+                try {
+                    Future<?> one = pool.submit(() -> a[0] = 1);
+                    Future<?> two = pool.submit(() -> a[1] = 1);
+                    one.get();
+                    two.get();
+                } catch (Exception e) {
+                    throw new IllegalStateException(e);
+                }
+                field = a[0] + a[1];
+                pool.shutdown();
             }
             case "own arrays" -> {
                 Runnable own =
@@ -113,7 +174,7 @@ class SharedArrayLimitTest {
     @CsvSource({
         "random, lost update", "pct, lost update", "fair-pct, lost update", "random, write and read",
         "random, clone", "random, arraycopy", "random, fill", "random, sort", "random, equals", "random, toArray",
-        "random, lock", "random, enum", "random, enum copy"
+        "random, enum", "random, enum copy"
     })
     void shared(String strategy, String program) throws Exception {
         List<String> limits = limits(strategy, () -> program(program));
@@ -124,7 +185,8 @@ class SharedArrayLimitTest {
     @ParameterizedTest
     @ValueSource(
             strings = {
-                "threads in an array", "variable arguments", "own slots", "filled before", "own arrays"
+                "threads in an array", "variable arguments", "own slots", "filled before", "own arrays",
+                "lock", "volatile", "atomic", "latch", "pool"
             })
     void notShared(String program) throws Exception {
         for (String strategy : List.of("random", "pct", "fair-pct")) {

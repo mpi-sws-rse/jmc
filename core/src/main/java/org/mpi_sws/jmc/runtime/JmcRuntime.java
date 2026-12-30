@@ -1472,6 +1472,7 @@ public class JmcRuntime {
         try {
             StaticInit.beforeEvent();
             StartedThreads.note(event);
+            SharedArrays.event(event.getTaskId());
             deliver(event);
         } catch (Throwable t) {
             noteCutShort(t, true);
@@ -1634,11 +1635,6 @@ public class JmcRuntime {
         return running && IN_GUARD.get() == null && !Generation.isLeftover() && JmcRefusal.isOfTheCheck()
                 ? scheduler.currentTask()
                 : null;
-    }
-
-    /** Whether a task of the execution under way has ended. */
-    static boolean hasEnded(long task) {
-        return taskManager.isTaskOfStatus(task, TaskManager.TaskState.TERMINATED);
     }
 
     /**

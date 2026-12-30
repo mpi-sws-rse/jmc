@@ -1,6 +1,7 @@
 package org.mpi_sws.jmc.runtime;
 
 import java.lang.reflect.Array;
+import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.Map;
 
@@ -8,10 +9,10 @@ import java.util.Map;
  * Looks for elements of arrays that two tasks use, for a strategy that gets no events for them: it does not
  * switch tasks between a load and a store, so it can miss a race there, and the check then names that limit.
  *
- * <p>An element counts if in one execution two tasks access it, one of them writes, and neither the start of the
- * second nor the end of the first task lies between. So an array that main fills before it starts the others, or
- * reads when they have ended, does not count. An array that is always used under a lock does: this class does
- * not know the locks.
+ * <p>Two accesses count if they are of two tasks, one writes, and the second task had no event since the first
+ * access. It then waited directly before its access while the other task made its own, so nothing has put the two
+ * in order. A lock, a join or the start of the task would have been such an event. A race shows up in this way in
+ * some executions only: those that switch from the one task to the other just there.
  */
 final class SharedArrays {
 
@@ -34,8 +35,14 @@ final class SharedArrays {
 
     private SharedArrays() {}
 
-    /** The last access of a group: its task, and how many tasks there were. */
-    private record Access(long task, int tasks) {}
+    /** The last event of each task, by its number in the execution. Guarded by the class. */
+    private static final Map<Long, Long> LAST_EVENT = new HashMap<>();
+
+    /** The number of events of the execution. Guarded by the class. */
+    private static long events;
+
+    /** The last access of a group: its task, and the number of events before it. */
+    private record Access(long task, long events) {}
 
     private static final class Accesses {
         final Access[] reads;
@@ -52,7 +59,32 @@ final class SharedArrays {
     /** Called when a check begins or has ended. */
     static synchronized void look(boolean on) {
         looking = on;
+        forget();
+    }
+
+    private static void forget() {
         SEEN.clear();
+        LAST_EVENT.clear();
+        events = 0;
+    }
+
+    private static void beginExecution() {
+        if (generation != Generation.current()) {
+            generation = Generation.current();
+            forget();
+        }
+    }
+
+    /** Called for each event of a task, before the strategy gets it. */
+    static void event(Long task) {
+        if (looking && task != null) {
+            count(task);
+        }
+    }
+
+    private static synchronized void count(Long task) {
+        beginExecution();
+        LAST_EVENT.put(task, ++events);
     }
 
     /** Names the limit without a look at the array, for code in which the agent does not show it. */
@@ -83,12 +115,9 @@ final class SharedArrays {
     }
 
     private static synchronized boolean isShared(Object array, int from, int end, boolean write, long task) {
-        if (generation != Generation.current()) {
-            generation = Generation.current();
-            SEEN.clear();
-        }
+        beginExecution();
         Accesses seen = SEEN.computeIfAbsent(array, a -> new Accesses(Array.getLength(a)));
-        Access access = new Access(task, JmcRuntime.taskCount());
+        Access access = new Access(task, events);
         for (int i = from / seen.groupSize; i <= (end - 1) / seen.groupSize; i++) {
             if (conflicts(seen.writes[i], task) || write && conflicts(seen.reads[i], task)) {
                 return true;
@@ -98,11 +127,10 @@ final class SharedArrays {
         return false;
     }
 
-    /** Whether the calling task was there at the earlier access, and the task of that access still is. */
+    /** Whether the earlier access is of another task and the calling task had no event since. */
     private static boolean conflicts(Access earlier, long task) {
         return earlier != null
                 && earlier.task != task
-                && task <= earlier.tasks
-                && !JmcRuntime.hasEnded(earlier.task);
+                && LAST_EVENT.getOrDefault(task, Long.MAX_VALUE) <= earlier.events;
     }
 }
