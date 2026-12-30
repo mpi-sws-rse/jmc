@@ -17,6 +17,7 @@ import org.mpi_sws.jmc.uninstrumented.Library;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.ReentrantLock;
@@ -391,12 +392,17 @@ public class LibraryMethodTest {
     @Test
     public void otherObjectsOfTheLibraryStored() {
         for (Object other : Library.plainOthers()) {
-            boolean isLock = other.getClass().getName().endsWith("Lock");
+            Object[] array =
+                    switch (other.getClass().getSimpleName()) {
+                        case "ReentrantLock" -> new ReentrantLock[1];
+                        case "ConcurrentHashMap" -> new ConcurrentHashMap[1];
+                        default -> new AtomicInteger[1];
+                    };
             refused(
                     "random",
                     "a " + other.getClass().getName()
                             + " that JMC did not make, stored in an array in " + HERE + ".store",
-                    () -> store(isLock ? new ReentrantLock[1] : new AtomicInteger[1], other));
+                    () -> store(array, other));
         }
     }
 

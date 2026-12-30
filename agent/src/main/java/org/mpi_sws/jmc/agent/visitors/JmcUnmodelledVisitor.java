@@ -42,30 +42,56 @@ import java.util.stream.Collectors;
  *   <li>{@code interrupt()} on a thread or a group of threads. Whether the object is one is
  *       asked when the program runs, right before the call in the calling method, since a class or
  *       an interface of the program can have a method of that name; the runtime then also says
- *       whether the call is made at all.
+ *       whether the call is made at all;
+ *   <li>a class of a library that extends {@code Thread} or a class of {@code java.util.concurrent}
+ *       with shared state: its creation, and every method of it except {@code getClass}. So does a
+ *       class of the program that the agent leaves as it is, because of an annotation or a finalizer;
+ *   <li>the methods that a class of the program inherits from a class of {@code java.util.concurrent}
+ *       that JMC does not replace;
+ *   <li>{@code Collections.synchronizedList} and its likes for a collection that JMC replaces, also
+ *       if only one thread uses the result. Such a call, for any collection, also goes through an
+ *       added method, and a serializable reference to it cannot be read back.
  * </ul>
  *
  * <p>A read or a write by {@code java.lang.reflect.Field} is not refused: it goes through an added method that
  * makes the call and reports the event of a field instruction.
  *
- * <p>An interface call, and a method reference to one of these calls, goes through a method that
- * this visitor adds to the class: it refuses, or makes the call. So a method reference is refused
- * when it is used, not when it is created. A serializable one has to keep the method that it names, so
- * it is refused when it is created; one to a method of an interface is treated as the others, and
- * cannot be read back. A serializable one to {@code interrupt()} is left as it is, also one to a
- * method of an interface of the program. A class that extends a replacement, except those of
- * the thread pools, also gets a
- * refusing method for each method of the JDK's class that the replacement does not model. So does a class
- * that extends a reference, a {@code ReferenceQueue} or a {@code Timer}, for the methods named above.
+ * <p>An interface call, a call to a list, map, read-write lock or thread pool that a library may have
+ * made, and a method reference to one of these calls, goes through a method that this visitor adds
+ * to the class: it refuses, or makes the call. So a method reference is refused when it is used, not
+ * when it is created. A serializable one has to keep the method that it names, so it is refused when
+ * it is created; one to a method of an interface, or of a list, map, read-write lock or thread pool that a
+ * library may have made, is treated as the others, and cannot be read back. A serializable one to
+ * {@code interrupt()} is left as it is, also one to a method of an interface of the program. A class
+ * that extends a replacement, except those of the thread pools, also gets a refusing method for each
+ * method of the JDK's class that the replacement does not model. So does a class that extends a
+ * reference, a {@code ReferenceQueue} or a {@code Timer}, for the methods named above.
  *
- * <p>Not seen: the other calls by reflection or method handles, and a handle that a library invokes; the methods named above of a reference or a
- * {@code ReferenceQueue} whose class extends one of a library that is not instrumented; that the garbage
- * collector clears a reference; a task that a {@code Timer} got before the check; a method reference to a
- * method of {@code StreamSupport}; a parallel stream that a library makes; a serializable method reference, not to a method
- * of an interface, that is created outside a check and used in one; a serializable method
- * reference to {@code interrupt()}; an object of {@code java.util.concurrent} that
- * a library creates and the program uses through another interface, such as {@code java.util.Map},
- * or through a class; and classes that the agent leaves as they are, such as enums.
+ * <p>Not seen:
+ *
+ * <ul>
+ *   <li>the other calls by reflection or method handles, and a handle that a library invokes;
+ *   <li>a serializable method reference that is refused when it is created, if that is outside a
+ *       check and it is used in one; and a serializable method reference to {@code interrupt()};
+ *   <li>an object of {@code java.util.concurrent} that a library creates and the program uses through
+ *       another interface, such as {@code java.util.Map}; also one of a library's class that extends
+ *       {@code Thread} or such a class, used through an interface such as {@code Runnable};
+ *   <li>a class of a library that implements an interface of {@code java.util.concurrent} without
+ *       extending a class that JMC replaces, for the methods that it declares itself and that the
+ *       program calls through that interface;
+ *   <li>a call through an interface of the program or of a library that extends one of {@code
+ *       java.util.concurrent};
+ *   <li>a call of the program, or of a replacement, that the JDK makes while it holds a monitor, such
+ *       as a function given to {@code Hashtable.computeIfAbsent}: if another thread needs the
+ *       monitor, the check can hang. This includes a synchronized wrapper that was made outside the
+ *       check, and one around a collection of the JDK that holds or calls a replacement;
+ *   <li>the methods named above of a reference or a {@code ReferenceQueue} whose class extends one of
+ *       a library that is not instrumented; that the garbage collector clears a reference; a task
+ *       that a {@code Timer} got before the check;
+ *   <li>a method reference to a method of {@code StreamSupport}; a parallel stream that a library
+ *       makes;
+ *   <li>classes that the agent leaves as they are, such as enums.
+ * </ul>
  */
 public class JmcUnmodelledVisitor extends ClassVisitor {
 
@@ -88,6 +114,7 @@ public class JmcUnmodelledVisitor extends ClassVisitor {
     private final Map<Call, String> added = new LinkedHashMap<>();
 
     private final Set<String> declared = new HashSet<>();
+    private final ClassHierarchy hierarchy;
     private String className;
     private String superName;
     private boolean isInterface;
@@ -99,10 +126,12 @@ public class JmcUnmodelledVisitor extends ClassVisitor {
      * Creates the visitor.
      *
      * @param cv the next visitor
+     * @param hierarchy the superclasses of the classes that the transformed class refers to
      * @param fields whether reads and writes of fields are events
      */
-    public JmcUnmodelledVisitor(ClassVisitor cv, boolean fields) {
+    JmcUnmodelledVisitor(ClassVisitor cv, ClassHierarchy hierarchy, boolean fields) {
         super(Opcodes.ASM9, cv);
+        this.hierarchy = hierarchy;
         this.fields = fields;
     }
 
@@ -171,21 +200,31 @@ public class JmcUnmodelledVisitor extends ClassVisitor {
                         null,
                         null);
         mv.visitCode();
-        if (call.opcode == Opcodes.INVOKEINTERFACE && ModelledClasses.dependsOnObject(call.owner)) {
+        if (dependsOnObject(call.opcode, call.owner, call.name)) {
             mv.visitVarInsn(Opcodes.ALOAD, 0);
-            mv.visitInsn(
-                    ModelledClasses.isModelled(call.owner, call.name, call.descriptor, false)
-                            ? Opcodes.ICONST_1
-                            : Opcodes.ICONST_0);
-            mv.visitLdcInsn(call.name);
-            mv.visitLdcInsn(call.descriptor);
-            mv.visitLdcInsn(display(call.owner, call.name, call.descriptor));
-            mv.visitMethodInsn(
-                    Opcodes.INVOKESTATIC,
-                    REFUSAL,
-                    "refuseUnlessOfProgram",
-                    "(Ljava/lang/Object;ZLjava/lang/String;Ljava/lang/String;Ljava/lang/String;)V",
-                    false);
+            if (call.opcode == Opcodes.INVOKESTATIC) {
+                mv.visitLdcInsn(display(call.owner, call.name, call.descriptor));
+                mv.visitMethodInsn(
+                        Opcodes.INVOKESTATIC,
+                        REFUSAL,
+                        "refuseReplacement",
+                        "(Ljava/lang/Object;Ljava/lang/String;)V",
+                        false);
+            } else {
+                mv.visitInsn(
+                        ModelledClasses.isModelled(call.owner, call.name, call.descriptor, false)
+                                ? Opcodes.ICONST_1
+                                : Opcodes.ICONST_0);
+                mv.visitLdcInsn(call.name);
+                mv.visitLdcInsn(call.descriptor);
+                mv.visitLdcInsn(display(call.owner, call.name, call.descriptor));
+                mv.visitMethodInsn(
+                        Opcodes.INVOKESTATIC,
+                        REFUSAL,
+                        "refuseUnlessOfProgram",
+                        "(Ljava/lang/Object;ZLjava/lang/String;Ljava/lang/String;Ljava/lang/String;)V",
+                        false);
+            }
         } else if (FieldAccessCalls.invokesHandle(call.owner, call.name)) {
             mv.visitVarInsn(Opcodes.ALOAD, 0);
             mv.visitLdcInsn(display(call.owner, call.name, call.descriptor));
@@ -382,12 +421,25 @@ public class JmcUnmodelledVisitor extends ClassVisitor {
         };
     }
 
-    private static boolean isRefused(
+    /** Whether the object of a call, or its argument, decides if the call is refused. */
+    private static boolean dependsOnObject(int opcode, String owner, String name) {
+        return opcode == Opcodes.INVOKEINTERFACE && ModelledClasses.dependsOnObject(owner)
+                || opcode == Opcodes.INVOKEVIRTUAL && ModelledClasses.canBeOfTheJdk(owner)
+                || opcode == Opcodes.INVOKESTATIC
+                        && owner.equals("java/util/Collections")
+                        && name.startsWith("synchronized");
+    }
+
+    private boolean isRefused(
             int opcode, String owner, String name, String descriptor, boolean special) {
         return (opcode == Opcodes.INVOKEVIRTUAL || opcode == Opcodes.INVOKESPECIAL)
                         && isMonitorMethod(name, descriptor)
                 || FieldAccessCalls.isRefused(owner, name)
-                || !ModelledClasses.isModelled(owner, name, descriptor, special);
+                || !ModelledClasses.isModelled(owner, name, descriptor, special)
+                || opcode != Opcodes.INVOKESTATIC
+                        && !(name.equals("getClass") && descriptor.equals("()Ljava/lang/Class;"))
+                        && !isInterrupt(opcode, owner, name, descriptor)
+                        && hierarchy.isUncontrolled(owner, name, descriptor);
     }
 
     private final class UnmodelledMethodVisitor extends MethodVisitor {
@@ -409,8 +461,7 @@ public class JmcUnmodelledVisitor extends ClassVisitor {
                         false);
                 return;
             }
-            if (opcode == Opcodes.INVOKEINTERFACE && ModelledClasses.dependsOnObject(owner)
-                    || goesThroughMethod(owner, name)) {
+            if (dependsOnObject(opcode, owner, name) || goesThroughMethod(owner, name)) {
                 Call call = new Call(opcode, owner, name, descriptor, itf, "L" + owner + ";");
                 super.visitMethodInsn(
                         Opcodes.INVOKESTATIC,
@@ -484,14 +535,13 @@ public class JmcUnmodelledVisitor extends ClassVisitor {
             String owner = handle.getOwner();
             boolean interrupt = isInterrupt(opcode, owner, handle.getName(), handle.getDesc());
             if (opcode == Opcodes.NOP
-                    || !(opcode == Opcodes.INVOKEINTERFACE
-                            ? interrupt
-                                    || ModelledClasses.dependsOnObject(owner)
-                                    || !ModelledClasses.isModelled(
+                    || !interrupt
+                            && !dependsOnObject(opcode, owner, handle.getName())
+                            && !goesThroughMethod(owner, handle.getName())
+                            && (opcode == Opcodes.INVOKEINTERFACE
+                                    ? ModelledClasses.isModelled(
                                             owner, handle.getName(), handle.getDesc(), false)
-                            : interrupt
-                                    || goesThroughMethod(owner, handle.getName())
-                                    || isRefused(
+                                    : !isRefused(
                                             opcode,
                                             owner,
                                             handle.getName(),
@@ -499,12 +549,18 @@ public class JmcUnmodelledVisitor extends ClassVisitor {
                                             opcode == Opcodes.NEW))) {
                 return handle;
             }
-            // For an interface it depends on the object, so the call goes through an added method.
-            if (serializable && (interrupt || opcode != Opcodes.INVOKEINTERFACE)) {
-                if (FieldAccessCalls.isRefused(owner, handle.getName())
-                        || goesThroughMethod(owner, handle.getName())
-                        || !ModelledClasses.isModelled(
-                                owner, handle.getName(), handle.getDesc(), opcode == Opcodes.NEW)) {
+            // If it depends on the object, the call goes through an added method.
+            if (serializable
+                    && (interrupt
+                            || opcode != Opcodes.INVOKEINTERFACE
+                                    && !dependsOnObject(opcode, owner, handle.getName()))) {
+                if (goesThroughMethod(owner, handle.getName())
+                        || isRefused(
+                                opcode,
+                                owner,
+                                handle.getName(),
+                                handle.getDesc(),
+                                opcode == Opcodes.NEW)) {
                     refuse(mv, display(owner, handle.getName(), handle.getDesc()));
                 }
                 return handle;

@@ -70,18 +70,45 @@ final class ModelledClasses {
                     "java/util/concurrent/ThreadPoolExecutor",
                     REPLACEMENTS + "JmcExecutorService",
                     "java/util/concurrent/ScheduledThreadPoolExecutor",
-                    REPLACEMENTS + "JmcScheduledExecutorService");
+                    REPLACEMENTS + "JmcScheduledExecutorService",
+                    CONCURRENT + "CopyOnWriteArrayList", REPLACEMENTS + "JmcCopyOnWriteArrayList",
+                    CONCURRENT + "ConcurrentSkipListMap", REPLACEMENTS + "JmcConcurrentSkipListMap",
+                    CONCURRENT + "locks/ReentrantReadWriteLock",
+                            REPLACEMENTS + "JmcReentrantReadWriteLock",
+                    CONCURRENT + "locks/ReentrantReadWriteLock$ReadLock",
+                            REPLACEMENTS + "JmcReentrantReadWriteLock$ReadLock",
+                    CONCURRENT + "locks/ReentrantReadWriteLock$WriteLock",
+                            REPLACEMENTS + "JmcReentrantReadWriteLock$WriteLock");
 
-    /** The replacements whose objects the program uses through an interface. */
+    /**
+     * The replacements whose objects the program uses through an interface. If there are several for
+     * one interface, each has to model or refuse by itself what the one named here declares.
+     */
     private static final Map<String, String> IMPLEMENTED =
-            Map.of(
-                    CONCURRENT + "Executor", REPLACEMENTS + "JmcExecutorService",
-                    CONCURRENT + "ExecutorService", REPLACEMENTS + "JmcExecutorService",
-                    CONCURRENT + "ScheduledExecutorService",
-                            REPLACEMENTS + "JmcScheduledExecutorService",
-                    CONCURRENT + "Future", REPLACEMENTS + "JmcFuture",
-                    CONCURRENT + "ScheduledFuture", REPLACEMENTS + "JmcScheduledFuture",
-                    CONCURRENT + "CompletionStage", REPLACEMENTS + "JmcCompletableFuture");
+            Map.ofEntries(
+                    Map.entry(CONCURRENT + "Executor", REPLACEMENTS + "JmcExecutorService"),
+                    Map.entry(CONCURRENT + "ExecutorService", REPLACEMENTS + "JmcExecutorService"),
+                    Map.entry(
+                            CONCURRENT + "ScheduledExecutorService",
+                            REPLACEMENTS + "JmcScheduledExecutorService"),
+                    Map.entry(CONCURRENT + "Future", REPLACEMENTS + "JmcFuture"),
+                    Map.entry(CONCURRENT + "ScheduledFuture", REPLACEMENTS + "JmcScheduledFuture"),
+                    Map.entry(
+                            CONCURRENT + "CompletionStage",
+                            REPLACEMENTS + "JmcCompletableFuture"),
+                    Map.entry(
+                            CONCURRENT + "ConcurrentMap",
+                            REPLACEMENTS + "JmcConcurrentSkipListMap"),
+                    Map.entry(
+                            CONCURRENT + "ConcurrentNavigableMap",
+                            REPLACEMENTS + "JmcConcurrentSkipListMap"),
+                    Map.entry(
+                            CONCURRENT + "locks/ReadWriteLock",
+                            REPLACEMENTS + "JmcReentrantReadWriteLock"),
+                    Map.entry(
+                            CONCURRENT + "locks/Lock",
+                            REPLACEMENTS + "JmcReentrantReadWriteLock$ReadLock"),
+                    Map.entry(CONCURRENT + "locks/Condition", REPLACEMENTS + "JmcCondition"));
 
     private static final String TIMED_LOCK = "tryLock(JLjava/util/concurrent/TimeUnit;)Z";
 
@@ -92,6 +119,8 @@ final class ModelledClasses {
                     REPLACEMENTS + "JmcScheduledExecutorService",
                             "java/util/concurrent/ScheduledThreadPoolExecutor",
                     REPLACEMENTS + "JmcReentrantLock", "java/util/concurrent/locks/ReentrantLock",
+                    REPLACEMENTS + "JmcReentrantReadWriteLock",
+                            "java/util/concurrent/locks/ReentrantReadWriteLock",
                     REPLACEMENTS + "JmcThread", "java/lang/Thread");
 
     /** The classes whose {@code clear} and {@code enqueue} change what {@code get} returns. */
@@ -202,6 +231,23 @@ final class ModelledClasses {
      */
     static boolean dependsOnObject(String owner) {
         return owner.startsWith(CONCURRENT) && !owner.equals(CONCURRENT + "Callable");
+    }
+
+    /**
+     * Whether a call that names a class of the JDK can meet an object of that class, made by code
+     * that is not transformed, in place of one of JMC's subclass.
+     *
+     * @param owner the internal name of the class
+     * @return whether the object has to be looked at
+     */
+    static boolean canBeOfTheJdk(String owner) {
+        return SUBCLASSED.containsKey(owner);
+    }
+
+    /** Whether a class of the JDK has threads, or shared state that JMC would have to see. */
+    static boolean isUncontrolled(String type) {
+        return type.equals("java/lang/Thread")
+                || type.startsWith(CONCURRENT) && !ALLOWED.contains(type);
     }
 
     /**

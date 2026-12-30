@@ -48,9 +48,23 @@ public class JmcObject {
      * @throws IllegalMonitorStateException if the task does not hold the monitor
      */
     public static void objectWait(Object o, long timeoutMillis) throws InterruptedException {
-        JmcReentrantLock lock = heldMonitor(o);
-        boolean onThread = o instanceof Thread;
-        o = lock.getInstance();
+        waitOn(heldMonitor(o), timeoutMillis, o instanceof Thread);
+    }
+
+    /**
+     * Waits on the monitor that a lock stands for, without a time limit. For the replacements; not
+     * for programs.
+     *
+     * @param lock the lock of the monitor, held by the calling thread
+     * @throws InterruptedException if the wait or wakeup is interrupted
+     */
+    public static void waitOn(JmcReentrantLock lock) throws InterruptedException {
+        waitOn(lock, 0, false);
+    }
+
+    private static void waitOn(JmcReentrantLock lock, long timeoutMillis, boolean onThread)
+            throws InterruptedException {
+        Object o = lock.getInstance();
         JmcRuntimeEvent event =
                 new JmcRuntimeEvent.Builder()
                         .type(JmcRuntimeEvent.Type.WAIT_EVENT)
@@ -133,8 +147,17 @@ public class JmcObject {
      * @throws IllegalMonitorStateException if the task does not hold the monitor
      */
     public static void objectNotify(Object o) {
-        JmcReentrantLock lock = heldMonitor(o);
-        o = lock.getInstance();
+        notifyOn(heldMonitor(o));
+    }
+
+    /**
+     * Notifies one task that waits on the monitor that a lock stands for. For {@link
+     * #objectNotify(Object)} and the replacements; not for programs.
+     *
+     * @param lock the lock of the monitor, held by the calling task
+     */
+    public static void notifyOn(JmcReentrantLock lock) {
+        Object o = lock.getInstance();
         JmcRuntimeEvent event =
                 new JmcRuntimeEvent.Builder()
                         .type(JmcRuntimeEvent.Type.NOTIFY_EVENT)

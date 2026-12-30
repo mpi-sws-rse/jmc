@@ -57,13 +57,16 @@ public class JmcVisitor {
      *       returned or, with managed static initialization, the result of {@link #staticUseCalls}.
      *   <li><b>Transformation chain.</b> A single {@link org.objectweb.asm.ClassReader#accept} drives
      *       the bytes through the chained visitors (outermost first): {@link JmcWaitNotifyVisitor} →
-     *       {@link JmcStaticMethodVisitor} → {@link JmcSyncMethodVisitor} → {@code
+     *       {@link JmcStaticMethodVisitor} → {@link JmcSyncMethodVisitor} → the first parts of {@link
+     *       JmcLibraryMethodVisitor} and {@link JmcLambdaVisitor} → {@code
      *       JmcScheduledExecutorClassVisitor} → {@code JmcFutureTaskClassVisitor} → {@code
      *       JmcExecutorsClassVisitor} → {@link JmcAtomicVisitor} → {@link JmcReentrantLockVisitor} →
      *       {@code ThreadClassVisitor} → {@code ThreadCallReplacerClassVisitor} → {@link
-     *       JmcNativeMethodVisitor} → {@link JmcThreadSubclassVisitor} →
-     *       {@link JmcUnmodelledVisitor} → {@code ReadWriteClassVisitor}
-     *       → the {@link org.objectweb.asm.ClassWriter} that emits the result.
+     *       JmcNativeMethodVisitor} → {@link JmcConcurrentHashMapVisitor} → {@link
+     *       JmcCollectionVisitor} → {@link JmcThreadLocalRandomVisitor} → {@link
+     *       JmcThreadSubclassVisitor} → the second parts of the two → {@link JmcUnmodelledVisitor} → {@link JmcThreadNameVisitor} →
+     *       {@code ReadWriteClassVisitor} → the {@link org.objectweb.asm.ClassWriter} that emits the
+     *       result.
      * </ol>
      *
      * <p>With {@link InstrumentationLevel#SYNC_POINTS_ONLY}, the read/write visitor is omitted;
@@ -352,10 +355,12 @@ public class JmcVisitor {
                             cw, readValues, withoutArrays, hierarchy);
         }
 
+        innermost = new JmcThreadNameVisitor(innermost, hierarchy);
+
         // sees what the visitors before it have not replaced
         innermost =
                 new JmcUnmodelledVisitor(
-                        innermost, level != InstrumentationLevel.SYNC_POINTS_ONLY);
+                        innermost, hierarchy, level != InstrumentationLevel.SYNC_POINTS_ONLY);
 
         JmcLambdaVisitor lambdas = new JmcLambdaVisitor(hierarchy);
         JmcLibraryMethodVisitor library = new JmcLibraryMethodVisitor(hierarchy, refusesStores);
@@ -414,10 +419,11 @@ public class JmcVisitor {
                             withoutArrays,
                             hierarchy);
         }
+        inner = new JmcThreadNameVisitor(inner, hierarchy);
         // sees what the visitors before it have not replaced
         inner =
                 new JmcUnmodelledVisitor(
-                        inner, level != InstrumentationLevel.SYNC_POINTS_ONLY);
+                        inner, hierarchy, level != InstrumentationLevel.SYNC_POINTS_ONLY);
         JmcLambdaVisitor lambdas = new JmcLambdaVisitor(hierarchy);
         JmcLibraryMethodVisitor library = new JmcLibraryMethodVisitor(hierarchy, refusesStores);
         inner =
@@ -454,13 +460,17 @@ public class JmcVisitor {
 
     /**
      * The part of the chain that replaces classes of the JDK by those of JMC, in front of {@code
-     * next}.
+     * next}. {@link ClassHierarchy} uses it too, to know which superclass an instrumented class
+     * gets; a new visitor that replaces a superclass belongs here.
      *
      * @param next the visitor that receives the result
      * @return the outermost visitor of the part
      */
     static ClassVisitor replaceLibraryClasses(ClassVisitor next) {
-        ClassVisitor cv = new JmcNativeMethodVisitor(next);
+        ClassVisitor cv = new JmcThreadLocalRandomVisitor(next);
+        cv = new JmcCollectionVisitor(cv);
+        cv = new JmcConcurrentHashMapVisitor(cv);
+        cv = new JmcNativeMethodVisitor(cv);
         cv = new JmcThreadVisitor.ThreadCallReplacerClassVisitor(cv);
         cv = new JmcThreadVisitor.ThreadClassVisitor(cv);
         cv = new JmcReentrantLockVisitor(cv);
