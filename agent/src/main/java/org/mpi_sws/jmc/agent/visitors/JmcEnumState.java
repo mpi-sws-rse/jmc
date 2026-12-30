@@ -270,8 +270,8 @@ final class JmcEnumState {
      * Looks a field up from the class that an instruction names.
      *
      * @return the enum that declares the field and, for a field that is not final, the empty
-     *     text, for a final field of a type of {@link #isOfConcurrency} the name of the type, else no
-     *     text; or {@code null} if no enum inside the instrumented packages declares the field
+     *     text, for a final field of a type of {@link #isOfConcurrency} the name of the type,
+     *     else no text; or {@code null} if no enum inside the instrumented packages declares the field
      *     or it cannot change
      */
     private String[] changeable(String owner, String field, boolean ofClass) {
