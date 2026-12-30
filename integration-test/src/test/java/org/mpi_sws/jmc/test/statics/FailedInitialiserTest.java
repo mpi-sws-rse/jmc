@@ -349,7 +349,8 @@ public class FailedInitialiserTest {
     /**
      * The thread that execution 1 leaves behind ends while the check waits for it before execution
      * 2. In its clean-up it is the first to use a class; JMC ends it at the first event of the
-     * initialiser, and the class is unusable in the JVM.
+     * initialiser, and the class is unusable in the JVM. Execution 2 uses it and gets an error that
+     * the program does not have in Java; the check reports the refusal, which came first.
      */
     @Test
     void initialiserDuringTheWaitForTheThread() {
@@ -359,14 +360,18 @@ public class FailedInitialiserTest {
         assertEquals(
                 checkCannotGoOnAfterAStop(FailedInitialiserPrograms.UsedDuringTheWait.class),
                 refusalIn(
-                        1,
+                        2,
                         "random",
                         List.of(0),
                         () -> {
                             if (behind.isNew()) {
                                 behind.finishLater();
                             }
-                            return FailedInitialiserPrograms.leavesAThreadBehind(behind);
+                            int ended = FailedInitialiserPrograms.leavesAThreadBehind(behind);
+                            if (ended == 1) {
+                                FailedInitialiserPrograms.UsedDuringTheWait.use();
+                            }
+                            return ended;
                         }));
         assertThrows(NoClassDefFoundError.class, FailedInitialiserPrograms.UsedDuringTheWait::use);
     }
