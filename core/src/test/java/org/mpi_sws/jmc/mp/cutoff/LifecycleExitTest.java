@@ -25,19 +25,29 @@ import java.util.jar.Manifest;
  * complete result line is there, and each verdict has an exit code of its own. Kills: {@code halt} replaced by
  * {@code exit}, flush left out.
  *
+ * <p>The user thread waits without a time limit. If it runs instead, it could still act in the program, so the run is
+ * UNKNOWN(REFUSED) and names it; the JVM ends all the same.
+ *
  * <p>With {@code -javaagent} the result is UNKNOWN(ISOLATION_RUN), both for a program that passes and for one that
  * fails.
  */
 class LifecycleExitTest {
 
     private static void halted(String name, String verdict, String reason) throws Exception {
+        halted(List.of(name), verdict, reason);
+    }
+
+    /** Runs the case that the first argument names; returns the result line. */
+    private static String halted(List<String> args, String verdict, String reason) throws Exception {
+        String name = args.get(0);
         LifecycleCase c = LifecycleCases.byName(name);
-        LifecycleJvm.Child child = LifecycleJvm.start(List.of(), LifecycleHaltMain.class, List.of(name),
+        LifecycleJvm.Child child = LifecycleJvm.start(List.of(), LifecycleHaltMain.class, args,
                 c.maxMs + 60_000);
-        System.out.println("LIFECYCLE-EXIT " + name + " exit " + child.exit() + " destroyed " + child.destroyed());
-        assertFalse(child.destroyed(), "the JVM did not end by itself");
-        assertEquals(LifecycleBridge.exitCode(verdict), child.exit(), "exit code");
         List<String> lines = child.out().lines().filter(l -> l.startsWith("CUTOFF-RESULT")).toList();
+        System.out.println("LIFECYCLE-EXIT " + args + " exit " + child.exit() + " destroyed " + child.destroyed() + " "
+                + lines);
+        assertFalse(child.destroyed(), "the JVM did not end by itself");
+        assertEquals(LifecycleBridge.exitCode(verdict), child.exit(), "exit code: " + lines);
         assertEquals(1, lines.size(), "result lines: " + lines);
         assertTrue(lines.get(0).contains("verdict=" + verdict + " ") && lines.get(0).contains("reason=" + reason)
                 && lines.get(0).contains("detail="), "the complete result: " + lines.get(0));
@@ -45,11 +55,21 @@ class LifecycleExitTest {
         assertTrue(child.out().contains("(B)") && child.out().contains("(R)"), "the assumptions are printed");
         assertFalse(child.out().contains("SHUTDOWN-HOOK-RAN"), "a shutdown hook ran");
         assertFalse(child.out().contains("AFTER-HALT"), "the tool returned");
+        return lines.get(0);
     }
 
     @Test
     void halt_safe() throws Exception {
         halted("normal/send-recv", "SAFE", "-");
+    }
+
+    /** The same program; the user thread runs for ever. */
+    @Test
+    void halt_unknown_plainThreadRuns() throws Exception {
+        String line = halted(List.of("normal/send-recv", LifecycleHaltMain.LOOPS), "UNKNOWN", "REFUSED");
+        assertTrue(line.contains(
+                "not supported: a thread that JMC does not control still runs at the end of the check"), line);
+        assertTrue(line.contains("\"" + LifecycleHaltMain.THREAD + "\""), line);
     }
 
     @Test

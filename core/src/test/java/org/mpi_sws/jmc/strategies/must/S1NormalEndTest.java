@@ -473,7 +473,7 @@ class S1NormalEndTest {
     /**
      * Main catches the refusal and then itself throws {@link HaltCheckerException#ok} or
      * {@link HaltCheckerException#timeout}. The check fails with the refusal under every strategy; under {@code must}
-     * also with that of MBOX. {@code exhausted()} is false after the refusal of a symbolic condition.
+     * also with that of MBOX. {@code exhausted()} is false: the program has ended the check itself.
      */
     @Test
     void normalEndByTheProgram_doesNotHideTheRefusal() {
@@ -504,7 +504,7 @@ class S1NormalEndTest {
                     // what still tells: no graph, a skipped iteration, the kind of the fault
                     assertEquals(List.of(0, 0, 1, 1, MpFailureKind.RULE), List.of(m.distinctCompleteGraphs(),
                             m.distinctBlockedGraphs(), m.iterations(), m.skippedIterations(), m.failureKind()));
-                    assertEquals(!choice && !symbolic, m.exhausted(), "no work was left, and no condition refused");
+                    assertFalse(m.exhausted(), "the program has ended the check itself");
                 }
             }
         }
@@ -613,7 +613,7 @@ class S1NormalEndTest {
         assertEquals("2" + none, launch("ok"));
         assertEquals("2" + none, launch("process"));
         assertEquals("1" + none, launch(List.of(), "ok"));
-        assertEquals("2 graphs:     0 distinct complete, 0 distinct blocked; stack exhausted", launch("mbox"));
+        assertEquals("2" + none, launch("mbox"));
         String split = launch(List.of("count", "--program"), "ok", "--split", "1");
         assertFalse(split.startsWith("0 ") || split.contains("stack exhausted"), split);
     }

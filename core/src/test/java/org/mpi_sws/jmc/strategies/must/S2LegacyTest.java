@@ -2,6 +2,7 @@ package org.mpi_sws.jmc.strategies.must;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mpi_sws.jmc.strategies.must.PathSolver.Answer.SAT;
 import static org.mpi_sws.jmc.strategies.must.PathSolver.Answer.UNSAT;
@@ -24,6 +25,8 @@ import org.mpi_sws.jmc.api.symbolic.integer.SymbolicInteger;
 import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
 import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
 import org.mpi_sws.jmc.checker.JmcModelChecker;
+import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
+import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 import org.mpi_sws.jmc.mp.symbolic.SymInt;
 import org.mpi_sws.jmc.runtime.JmcRefusal;
 import org.mpi_sws.jmc.solver.SymbolicSolver;
@@ -49,6 +52,10 @@ class S2LegacyTest {
 
     /** The outcomes of the last run. */
     private final List<String> trace = new ArrayList<>();
+    /** The limits that the last check has noted. */
+    private List<String> limits;
+    /** Whether the thread "s2-caller" goes on beside the check. */
+    private boolean beside;
 
     /** Three executions each: tt, tf, ff for {@code x > 0; x > 1} and tf, ft, ff for {@code x > 0; x < 0}. */
     private void legacy() throws Exception {
@@ -60,19 +67,30 @@ class S2LegacyTest {
         trace.clear();
         assertEquals(3, legacy(opposite), trace.toString());
         assertEquals(expected, Set.copyOf(trace));
+        if (beside) {
+            // no unlimited result: the check passes under this limit only
+            assertEquals(1, limits.size(), limits.toString());
+            assertTrue(limits.get(0).startsWith("a thread that JMC does not control could still run at the end of the"
+                    + " check (java.lang.Thread \"s2-caller\"") && limits.get(0).endsWith(
+                    "; the system property jmc.threads.vouched says that this does not matter"), limits.toString());
+        } else {
+            assertEquals(List.of(), limits);
+        }
     }
 
     private int legacy(boolean opposite) throws Exception {
         JmcCheckerConfiguration config = new JmcCheckerConfiguration.Builder().strategyType("trust").solver("z3")
                 .schedulingPolicy(TrustStrategy.SchedulingPolicy.FIFO).seed(42L).numIterations(20)
                 .reportPath(report.toString()).build();
-        return new JmcModelChecker(config).check(new JmcFunctionalTestTarget("s2-legacy", () -> {
+        JmcModelCheckerReport r = new JmcModelChecker(config).check(new JmcFunctionalTestTarget("s2-legacy", () -> {
             SymbolicInteger x = new SymbolicInteger("x");
             ArithmeticFormula f = new ArithmeticFormula();
             boolean a = new SymbolicFormula().evaluate(f.gt(x, 0));
             boolean b = new SymbolicFormula().evaluate(opposite ? f.lt(x, 0) : f.gt(x, 1));
             trace.add((a ? "t" : "f") + (b ? "t" : "f"));
-        })).getTotalIterations();
+        }));
+        limits = r.getLimits();
+        return r.getTotalIterations();
     }
 
     /** Tests 1, 2, 12 and 17. */
@@ -91,7 +109,7 @@ class S2LegacyTest {
     }
 
     private static void questions() {
-        try (PathSolver p = new PathSolver()) {
+        try (PathSolver p = new PathSolver(JmcRefusal::ownThread)) {
             questions(p);
         }
     }
@@ -118,6 +136,29 @@ class S2LegacyTest {
         legacy();
     }
 
+    /**
+     * 50 rounds while another thread asks a path solver, and then its end. That thread goes on during each check, which
+     * is what is tested. It has nothing to do with the program of the check, so the test vouches for it, as a user can.
+     * The thread of the solver is named to JMC by its owner, as the strategy does it.
+     */
+    private void beside(AtomicBoolean end) throws Exception {
+        String before = System.setProperty("jmc.threads.vouched", "s2-caller");
+        beside = true;
+        try {
+            for (int i = 0; i < 50; i++) {
+                legacy();
+            }
+        } finally {
+            beside = false;
+            end.set(true);
+            if (before == null) {
+                System.clearProperty("jmc.threads.vouched");
+            } else {
+                System.setProperty("jmc.threads.vouched", before);
+            }
+        }
+    }
+
     @Test
     void t45c_atTheSameTime() throws Exception {
         AtomicBoolean end = new AtomicBoolean();
@@ -128,11 +169,32 @@ class S2LegacyTest {
             }
             return rounds;
         });
-        for (int i = 0; i < 50; i++) {
-            legacy();
-        }
-        end.set(true);
+        beside(end);
         System.out.println("ROUNDS " + within(120, other));
+    }
+
+    /** As t45c, but nobody vouches for the thread: JMC refuses the check, after the same executions. */
+    @Test
+    void t45e_atTheSameTime_withoutTheProperty_isRefused() throws Exception {
+        AtomicBoolean end = new AtomicBoolean();
+        CompletableFuture<Integer> other = start(() -> {
+            int rounds = 0;
+            for (; !end.get(); rounds++) {
+                questions();
+            }
+            return rounds;
+        });
+        try {
+            String text = assertThrows(JmcCheckerException.class, () -> legacy(false)).getMessage();
+            assertTrue(text.startsWith("not supported: a thread that JMC does not control still runs at the end of the"
+                    + " check (java.lang.Thread \"s2-caller\""), text);
+            assertEquals(3, trace.size(), trace.toString());
+            assertEquals(Set.of("tt", "tf", "ff"), Set.copyOf(trace));
+        } finally {
+            end.set(true);
+        }
+        within(120, other);
+        legacy();
     }
 
     /** With time-outs, faults and replaced contexts beside it. */
@@ -141,17 +203,14 @@ class S2LegacyTest {
         AtomicBoolean end = new AtomicBoolean();
         CompletableFuture<Integer> other = start(() -> {
             int unknown = 0;
-            try (PathSolver p = new PathSolver(30)) {
+            try (PathSolver p = new PathSolver(30, 5_000, JmcRefusal::ownThread)) {
                 for (int i = 0; !end.get() || i < 20; i++) {
                     unknown += p.sat(S2Support.pigeons(12, 11)) == PathSolver.Answer.UNKNOWN ? 1 : 0;
                 }
             }
             return unknown;
         });
-        for (int i = 0; i < 50; i++) {
-            legacy();
-        }
-        end.set(true);
+        beside(end);
         assertTrue(within(120, other) > 0);
         legacy();
     }

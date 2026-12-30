@@ -396,13 +396,13 @@ final class S3Support {
     static Run run(Prog p, Setup u) {
         Run r = new Run();
         r.name = p.name();
-        if (u.property != null) {
-            System.setProperty(u.property, "true");
-        }
+        String old = u.property == null ? null : System.setProperty(u.property, "true");
         try {
             r.s = u.roles == null ? new Recorder() : new Recorder(u.roles);
         } finally {
-            if (u.property != null) {
+            if (old != null) {
+                System.setProperty(u.property, old);
+            } else if (u.property != null) {
                 System.clearProperty(u.property);
             }
         }

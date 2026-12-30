@@ -526,8 +526,14 @@ final class BoundaryCases {
 
     static List<LifecycleCase> wrongKinds() {
         List<LifecycleCase> l = new ArrayList<>();
-        secondCall(l, "WRONG_TYPE_CHOICE", "TOOL", () -> Nondet.chooseIndex(2));
-        secondCall(l, "WRONG_TYPE_RECEIVE", "TOOL", () -> Channel.recv(M));
+        // JMC tells the run that the engine has not answered, before the call fails.
+        secondCall(l, "WRONG_TYPE_CHOICE", "REFUSED", () -> Nondet.chooseIndex(2));
+        l.forEach(c -> c.detail("ND_EVENT is not supported by the configured strategy (no PrimitiveValue came back;"));
+        List<LifecycleCase> receives = new ArrayList<>();
+        secondCall(receives, "WRONG_TYPE_RECEIVE", "REFUSED", () -> Channel.recv(M));
+        receives.forEach(c -> c.detail("MP_RECV_REQUEST_EVENT is not supported by the configured strategy (no"
+                + " MpDeliveryValue came back;"));
+        l.addAll(receives);
         secondCall(l, "BOTTOM_RECEIVE", "TOOL", () -> Channel.recv(M));
         return l;
     }

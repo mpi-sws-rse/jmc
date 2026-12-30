@@ -26,6 +26,7 @@ import static org.mpi_sws.jmc.mp.obligation.TsExamples.t3;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.function.Executable;
 import org.mpi_sws.jmc.api.mp.Symbolic;
 import org.mpi_sws.jmc.api.symbolic.bool.JmcBooleanFormula;
 import org.mpi_sws.jmc.api.util.statements.JmcAssert;
@@ -38,6 +39,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
@@ -336,8 +338,11 @@ class C5ScanSmokeTest {
         ClassLoader loader = C5ScanSmokeTest.class.getClassLoader();
         String name = C5ScanSmokeTest.class.getName();
         loader.setClassAssertionStatus(name, false);
-        OffFirst.one();
-        loader.setClassAssertionStatus(name, true);
+        try {
+            OffFirst.one();
+        } finally {
+            loader.setClassAssertionStatus(name, true);
+        }
         refused("assertions were disabled when", new Clean() {
             @Override
             void use() {
@@ -860,17 +865,31 @@ class C5ScanSmokeTest {
         neverPlain(unscanned(requestReply(), 1, t0(L.lt(X)), t1(SymBool.of(true)), t2(), t3()).run());
     }
 
-    /** A thread that lives at the end of an execution is refused, whatever it does and whatever else happened. */
+    /**
+     * A thread that lives at the end of an execution is refused, whatever it does and whatever else happened. JMC waits
+     * for it at the end of the check, for at most 1 s: a call that it refuses then is the reason, or else that the
+     * thread still runs. A thread that waits without a limit is at rest for JMC; only the look of the obligation itself
+     * finds it.
+     */
     @Test
     void plainThread_isUnsupported() throws Exception {
+        plainThread(() -> {
+            Thread.sleep(60);
+            JmcRefusal.refuse("late");
+        }, "JMC refused a call of the program: not supported: late");
+        plainThread(() -> Thread.sleep(60_000), "still runs at the end of the check (java.lang.Thread \"mine\"");
+        plainThread(() -> new CountDownLatch(1).await(), "the thread \"mine\" began during the run and is no process");
+        answered(PROVED, unscannedAll(requestReply(), 1, requestReplyTemplates()).run());
+    }
+
+    private static void plainThread(Executable body, String text) throws Exception {
         Operation a = choose(Value.of("a"), Value.of("b"));
         List<Thread> started = java.util.Collections.synchronizedList(new ArrayList<>());
         Runnable start = () -> {
             Thread t = new Thread(() -> {
                 try {
-                    Thread.sleep(400);
-                    JmcRefusal.refuse("late");
-                } catch (InterruptedException | RuntimeException e) {
+                    body.execute();
+                } catch (Throwable e) {
                     // The end.
                 }
             }, "mine");
@@ -879,14 +898,13 @@ class C5ScanSmokeTest {
         };
         for (State end : List.of(State.of("s", X), State.ERR)) {
             Report r = answered(Answer.UNSUPPORTED, unscanned(one(State.of("s", n(0)), s -> a,
-                    (s, v) -> after(start, end.isError() ? end : s)), 1, at("B", State.of("s", X))).run(),
-                    "the thread \"mine\" began during the run");
+                    (s, v) -> after(start, end.isError() ? end : s)), 1, at("B", State.of("s", X))).run(), text);
             neverPlain(r);
             for (Thread t : List.copyOf(started)) {
+                t.interrupt();
                 t.join();
             }
         }
-        answered(PROVED, unscannedAll(requestReply(), 1, requestReplyTemplates()).run());
     }
 
     /** Different results for the same arguments, in different executions or budgets, also in calls with a condition. */

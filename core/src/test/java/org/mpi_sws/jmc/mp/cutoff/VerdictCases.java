@@ -960,7 +960,8 @@ final class VerdictCases {
         }));
         l.add(unknown("caller/forged-start", "CALLER").observes("rejected-at-once")
                 .init(one(VerdictCases::forgedStart)));
-        l.add(unknown("caller/forged-start-on-a-plain-thread", "CALLER").observes("rejected-at-once")
+        l.add(unknown("caller/forged-start-on-a-plain-thread", "REFUSED").detail("not supported: code of the program on"
+                + " a thread that JMC does not control (java.lang.Thread \"plain\")").observes("rejected-at-once")
                 .init(one(() -> onPlainThread(VerdictCases::forgedStart))));
         l.add(unknown("caller/forged-start-by-another-process", "CALLER").observes("rejected-at-once").init(() -> {
             proc("genuine", VerdictCases::goodCalls);
@@ -978,8 +979,8 @@ final class VerdictCases {
      * A second START of process 2, which has begun already. R3: a start event is accepted once, from the thread of a
      * process that has none yet. It must be rejected here and not at the next event: when the call returns, CALLER is
      * latched, and the event did not reach the engine. The body that raises it still runs, so its end event, which
-     * would show a table that was overwritten, has not been raised. On a plain thread JMC refuses the event itself:
-     * then the call throws, and CALLER is latched all the same.
+     * would show a table that was overwritten, has not been raised. On a plain thread JMC refuses the event itself and
+     * tells the run: then the call throws, and the reason is REFUSED.
      */
     private static void forgedStart() {
         int calls = LifecycleBridge.engineCalls();
@@ -994,7 +995,8 @@ final class VerdictCases {
         }
         String after = LifecycleBridge.latchedReason();
         boolean reached = LifecycleBridge.engineCalls() != calls;
-        obs(before.equals("none") && after.equals("CALLER") && !reached && refused == plain ? "rejected-at-once"
+        boolean expected = after.equals(plain ? "REFUSED" : "CALLER");
+        obs(before.equals("none") && expected && !reached && refused == plain ? "rejected-at-once"
                 : BAD + "forged-start-before-" + before + "-after-" + after + (reached ? "-reached-the-engine" : "")
                 + (refused ? "-refused-by-jmc" : ""));
     }

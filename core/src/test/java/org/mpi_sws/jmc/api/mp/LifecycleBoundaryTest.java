@@ -93,7 +93,9 @@ class LifecycleBoundaryTest {
         assertEquals(new TreeMap<>(Map.of("tid", 1, "await", 1)), publicMethods(MpProcess.Handle.class));
         Map<String, Integer> thread = new TreeMap<>();
         for (String n : List.of("start", "run", "join1", "getTaskId", "failure", "newEpoch", "reportAssertion",
-                "isMpDaemon", "role", "toString", "setStaleWaitMillis")) {
+                "isMpDaemon", "role", "toString", "setStaleWaitMillis",
+                // Each only reads a field. The first says no more than whether MpHarnessAccess.current() is null.
+                "runsAProcess", "staleWaitMillis")) {
             thread.put(n, 1);
         }
         assertEquals(thread, publicMethods(MpThread.class));

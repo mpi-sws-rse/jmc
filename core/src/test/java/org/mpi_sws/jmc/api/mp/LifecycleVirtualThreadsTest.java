@@ -126,7 +126,8 @@ class LifecycleVirtualThreadsTest {
         expect("many/");
     }
 
-    // The harness under a strategy of the test, in this JVM: one method for each site, as on platform threads.
+    // The harness under a strategy of the test, each case in a JVM of its own: one method for each site, as on
+    // platform threads.
 
     private interface Harness {
         void run(LifecycleHarnessTest t) throws Exception;

@@ -332,15 +332,15 @@ class C3SmokeTest {
     void refusedModes_startNoSolver() throws Exception {
         for (String mode : List.of("export", "declared", "ownership", "memory")) {
             String property = mode.equals("ownership") || mode.equals("memory") ? "jmc.must." + mode : null;
-            if (property != null) {
-                System.setProperty(property, "true");
-            }
+            String old = property == null ? null : System.setProperty(property, "true");
             Run r;
             try {
                 r = new Run(mode.equals("export") ? new MustStrategy(1L, REPORT, List.of("p"), List.of("p"))
                         : new MustStrategy(1L, REPORT));
             } finally {
-                if (property != null) {
+                if (old != null) {
+                    System.setProperty(property, old);
+                } else if (property != null) {
                     System.clearProperty(property);
                 }
             }
@@ -543,25 +543,28 @@ class C3SmokeTest {
         }
     }
 
-    /** Main ends the check by {@code ok()}, without a refusal: the strategy and the launcher say what they said. */
+    /**
+     * Main ends the check by {@code ok()}, without a refusal: what the program ends itself is not exhausted, and the
+     * launcher says so, with the status for an incomplete run.
+     */
     @Test
-    void okByMainWithoutARefusal_isAsBefore(@TempDir Path dir) throws Exception {
+    void okByMainWithoutARefusal_isIncomplete(@TempDir Path dir) throws Exception {
         Run r = new Run().check(() -> {
             processes(() -> Nondet.chooseIndex(1)).run();
             throw HaltCheckerException.ok();
         });
         assertNull(r.thrown, () -> S1RefusalTest.chain(r.thrown));
-        assertTrue(r.must.exhausted());
+        assertFalse(r.must.exhausted());
 
         Path spec = dir.resolve("spec");
         assertEquals("0 graphs: 1 distinct complete, 0 distinct blocked; stack exhausted",
                 launch(dir, "export", "none,return,one", "--out", spec.toString()));
-        String nothing = "0 graphs: 0 distinct complete, 0 distinct blocked; stack exhausted";
+        String nothing = "3 graphs: 0 distinct complete, 0 distinct blocked; stack not exhausted";
         Path out = dir.resolve("out");
         assertEquals(nothing, launch(dir, "export", "none,ok,one", "--out", out.toString()));
-        assertTrue(Files.readAllLines(out).get(0).replace(" ", "").contains("\"enumeration\":\"complete\""),
+        assertTrue(Files.readAllLines(out).get(0).replace(" ", "").contains("\"enumeration\":\"bounded\""),
                 Files.readString(out));
-        assertEquals(nothing + " verdict: conforms",
+        assertEquals(nothing + " verdict: partial",
                 launch(dir, "online", "none,ok,one", "--spec", spec.toString()));
         assertEquals(nothing, launch(dir, "count", "none,ok,one"));
     }

@@ -34,14 +34,17 @@ class S1DeadlockTest {
     private static final List<String> TRUST =
             List.of("trust", "trust-estimation", "wg-trust-estimation", "testor");
     private static final String AGAIN = "not supported: taking a lock or monitor again while holding it, under trust";
-    private static final String WAIT = "not supported: java.lang.Object.wait() under trust";
+    private static final String WAIT = "not supported: java.lang.Object.wait() under an estimator of trust";
     private static final String JOIN =
             "not supported: joining a thread whose start is not ordered before the join, under trust";
 
-    /** The exception of a check or {@code null}, and whether its last execution ended in a deadlock. */
+    /**
+     * The exception of a check or {@code null}, and whether the check ended with it in a deadlock. The second is false
+     * after a check that ended because no execution was left: the strategy has looked for the next one before.
+     */
     private record Result(Throwable thrown, boolean deadlock) {
         String text() {
-            return S1RefusalTest.chain(thrown) + ", the last execution deadlocked: " + deadlock;
+            return S1RefusalTest.chain(thrown) + ", in a deadlock: " + deadlock;
         }
 
         boolean names(String what) {
@@ -193,7 +196,11 @@ class S1DeadlockTest {
         assertEquals(asked.get(), refusals.get(), "a condition after a deadlock was answered");
     }
 
-    /** A lock taken twice, or a wait, and a condition: the first refusal is reported. */
+    /**
+     * A lock taken twice, or a wait, and a condition: the first refusal is reported. The estimators refuse the wait.
+     * {@code trust} supports it: nobody notifies the only thread, so the execution ends in a deadlock. A condition
+     * before the wait is reported, and one after it is not part of the execution.
+     */
     @Test
     void ofALockAndACondition_theFirstRefusalIsReported() {
         List<String> wrong = new ArrayList<>();
@@ -210,7 +217,9 @@ class S1DeadlockTest {
             }
             for (boolean first : new boolean[] {true, false}) {
                 refusals.set(0);
+                boolean supported = s.equals("trust");
                 AtomicInteger waits = new AtomicInteger();
+                AtomicInteger deadlocks = new AtomicInteger();
                 Result wait = check(s, 3, "a wait " + (first ? "after" : "before") + " a condition", () -> {
                     Object monitor = new Object();
                     JmcRuntimeUtils.syncBlockLock(monitor);
@@ -221,15 +230,21 @@ class S1DeadlockTest {
                         JmcObject.objectWait(monitor);
                     } catch (RuntimeException | InterruptedException e) {
                         waits.incrementAndGet();
+                        if (JmcRuntime.strategy().endedInDeadlock()) {
+                            deadlocks.incrementAndGet();
+                        }
                     }
                     if (!first) {
                         refused(refusals);
                     }
                     JmcRuntimeUtils.syncBlockUnLock(monitor);
                 });
-                if (wait.names(WAIT) == first || wait.names(REFUSED) != first || refusals.get() != 1
-                        || waits.get() != 1) {
-                    wrong.add(s + ", refusals " + refusals + ", of the wait " + waits + ": " + wait.text());
+                boolean right = first ? wait.names(REFUSED) && !wait.names(WAIT)
+                        : supported ? wait.thrown() == null : wait.names(WAIT) && !wait.names(REFUSED);
+                if (!right || refusals.get() != 1 || waits.get() != 1
+                        || deadlocks.get() != (supported ? 1 : 0)) {
+                    wrong.add(s + ", refusals " + refusals + ", waits that ended " + waits + ", in a deadlock "
+                            + deadlocks + ": " + wait.text());
                 }
             }
         }

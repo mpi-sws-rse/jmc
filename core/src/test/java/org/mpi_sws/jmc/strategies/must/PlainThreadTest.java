@@ -27,12 +27,14 @@ import java.util.stream.IntStream;
 
 /**
  * Plain threads ({@code java.lang.Thread}) of a program in a cutoff run ({@link PlainThreads}): the run is refused if
- * one lives at the end of an iteration or of the run, or calls JMC before the verdict is decided. Each case runs in a
- * JVM of its own.
+ * one lives at the end of an iteration or of the run, or calls JMC before the last look. Each case runs in a JVM of its
+ * own.
  */
 class PlainThreadTest {
 
     private static final String RESULT = "PLAIN ";
+    /** The run itself has found the thread. */
+    private static final String FOUND = "UNKNOWN REFUSED a plain thread of the program: plain";
     /** How often a case that depends on the schedule runs. */
     private static final int RUNS = Integer.getInteger("jmc.test.plainThreadRuns", 5);
 
@@ -332,26 +334,42 @@ class PlainThreadTest {
     }
 
     /**
-     * The thread calls JMC after the last iteration: while the run is still open, after the tear-down began, and when
-     * the gate has closed. Which of the three reasons is given depends on the schedule; the verdict does not.
+     * The thread calls JMC when the last iteration has just ended. After the reset, at the start of the next iteration
+     * or of the attempt to begin one, the run looks for threads of the program too. Which of the two is first depends
+     * on the schedule, so each case has two texts; the verdict does not depend on it.
      */
     @Test
     void callAfterTheLastIteration_isNeverSafe() throws Exception {
         for (int i = 0; i < RUNS; i++) {
-            for (String name : new String[] {"call/1", "event/1", "call/2", "event/2", "event/closed"}) {
-                String line = run(name);
-                assertTrue(line.startsWith(RESULT + "UNKNOWN CALLER ")
-                        // the thread was inside the strategy at the reset
-                        || line.equals(RESULT + "UNKNOWN LATE_CALLBACK at the reset")
-                        || line.equals(RESULT + "UNKNOWN REFUSED a plain thread of the program: plain"), line);
+            // An operation of the API tells the run itself, before it does anything else.
+            eitherOf("call/1", "UNKNOWN CALLER a call of JMC by a thread that is no process", FOUND);
+            // JMC refuses an event before the run gets it, and tells the run: the reason is never CALLER.
+            eitherOf("event/1", "UNKNOWN " + refusedByJmc("plain"), FOUND);
+        }
+    }
+
+    /**
+     * The thread calls only after the tear-down began, or when the gate has closed. It lived before that, when the run
+     * tried to begin the next iteration and looked for threads: that has found it and is always the reason.
+     */
+    @Test
+    void callAfterTheTearDownBegan_isNeverSafe() throws Exception {
+        for (int i = 0; i < RUNS; i++) {
+            for (String name : new String[] {"call/2", "event/2", "event/closed"}) {
+                expect(name, FOUND);
             }
         }
+    }
+
+    private static void eitherOf(String name, String called, String found) throws Exception {
+        String line = run(name);
+        assertTrue(line.equals(RESULT + called) || line.equals(RESULT + found), name + ": " + line);
     }
 
     /** A call in the run by a thread that lived before it. JMC refuses the event itself, and tells the run. */
     @Test
     void callByAnOlderThread_isRefused() throws Exception {
-        expect("poolCallsInTheRun", "UNKNOWN CALLER a call of JMC by a thread that is no process");
+        expect("poolCallsInTheRun", "UNKNOWN " + refusedByJmc("pool"));
     }
 
     /**
@@ -361,8 +379,7 @@ class PlainThreadTest {
     @Test
     void eventOfAnOlderThreadAtTheTearDown_isNeverSafe() throws Exception {
         for (String type : new String[] {"ND_EVENT", "START_EVENT", "WRITE_EVENT"}) {
-            String line = run("tearDown/" + type);
-            assertTrue(line.startsWith(RESULT + "UNKNOWN CALLER ") && line.contains(", then "), type + ": " + line);
+            expect("tearDown/" + type, "UNKNOWN " + refusedByJmc("plain") + ", then " + afterTheEvent(type));
         }
     }
 
@@ -376,6 +393,12 @@ class PlainThreadTest {
             expect("lastLook/" + type, "UNKNOWN CALLER a call of JMC by a thread that is no process, then "
                     + afterTheEvent(type));
         }
+    }
+
+    /** The reason and the text if JMC refuses the thread before the end of the check. */
+    private static String refusedByJmc(String thread) {
+        return "REFUSED not supported: code of the program on a thread that JMC does not control (java.lang.Thread \""
+                + thread + "\")";
     }
 
     /** JMC drops an event of shared memory there, and refuses the others. */

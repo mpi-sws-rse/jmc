@@ -155,11 +155,15 @@ class S5RefusedEventTest {
     private static String check(String solver, String who, String event, String end) {
         MustStrategy s;
         if (solver.equals("memory")) {
-            System.setProperty("jmc.must.memory", "true");
+            String old = System.setProperty("jmc.must.memory", "true");
             try {
                 s = MustStrategy.create(1L, REPORT);
             } finally {
-                System.clearProperty("jmc.must.memory");
+                if (old == null) {
+                    System.clearProperty("jmc.must.memory");
+                } else {
+                    System.setProperty("jmc.must.memory", old);
+                }
             }
         } else {
             s = new MustStrategy(1L, REPORT);

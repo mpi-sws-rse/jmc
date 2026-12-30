@@ -53,6 +53,19 @@ class NoteRefusalTest {
         expect("late/fails", "UNSAFE");
     }
 
+    /** The control of the case above: the call at the tear-down is made, and it counts if nothing is latched. */
+    @Test
+    void refusalAtTheTearDown_isTheVerdict() throws Exception {
+        expect("late/ok", "UNKNOWN REFUSED " + TEXT);
+    }
+
+    /** A refusal without a text counts as well, and the call does not throw. */
+    @Test
+    void refusalWithoutAText_isTheVerdict() throws Exception {
+        expect("null/fails", "UNKNOWN REFUSED null");
+        expect("null/ok", "UNKNOWN REFUSED null");
+    }
+
     static final class Child {
 
         public static void main(String[] args) {
@@ -68,6 +81,8 @@ class NoteRefusalTest {
                     Nondet.chooseIndex(2);
                     if (c[0].equals("process")) {
                         ApiCallers.noteRefusal(TEXT);
+                    } else if (c[0].equals("null")) {
+                        ApiCallers.noteRefusal(null);
                     } else if (c[0].equals("thread")) {
                         Thread t = new Thread(() -> ApiCallers.noteRefusal(TEXT), "plain");
                         t.start();

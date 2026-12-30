@@ -82,6 +82,17 @@ class LastLookTest {
         refused("timer", "java.util.TimerThread \"left timer\"");
     }
 
+    /**
+     * The user waits for the run with a limit, on a thread of the program: that thread goes on by itself, so the run is
+     * refused and names it. JMC's own thread that supervises the run waits so too, but is left out. Without a limit the
+     * user's thread is at rest.
+     */
+    @Test
+    void userThatWaitsWithALimit_isRefusedByName() throws Exception {
+        refused("waits/limit", "java.lang.Thread \"main\" in " + Child.class.getName());
+        assertEquals("SAFE", run("waits/for-ever"));
+    }
+
     /** A thread that sleeps after the last execution, and then calls JMC: the checker waits for it. */
     @Test
     void callAfterASleep_isNeverSafe() throws Exception {
@@ -159,6 +170,12 @@ class LastLookTest {
                             .configurationParameter("junit.jupiter.execution.parallel.mode.default", "concurrent")
                             .build());
                     out = ofTheTest;
+                } else if (c[0].equals("waits")) {
+                    FutureTask<String> run = new FutureTask<>(() -> verdict(new String[] {"long"}));
+                    Thread t = new Thread(run, "runs the check");
+                    t.setDaemon(true);
+                    t.start();
+                    out = c[1].equals("limit") ? run.get(60, TimeUnit.SECONDS) : run.get();
                 } else {
                     out = verdict(c);
                 }

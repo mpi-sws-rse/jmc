@@ -32,7 +32,7 @@ class S5ThreadTest {
         }
     }
 
-    /** A known gap of the checker (S1LatchTest): a plain thread refuses after the last iteration. */
+    /** A plain thread refuses after the last iteration; the check looks for such threads before its answer. */
     @Test
     void rf7_afterTheEnd() throws InterruptedException {
         for (int ms : new int[] {0, 1, 5, 20, 100, 400}) {
@@ -68,38 +68,37 @@ class S5ThreadTest {
         }
     }
 
-    /** As rf7, but the work goes to a pool that lived before the run: the text of PROVED names this limit. Recorded. */
+    /** As rf7, but the work goes to a pool that lived before the run: the last look waits for work that is pending. */
     @Test
     void rf7b_afterTheEndInAnOlderPool() throws Exception {
         ExecutorService pool = Executors.newSingleThreadExecutor();
         pool.submit(() -> { }).get();
-        for (int ms : new int[] {0, 100}) {
-            Map<String, Integer> n = new TreeMap<>();
-            for (int i = 0; i < 20; i++) {
-                Report r = run(cand("RF7b " + ms, proc("P", st("p"), s -> COIN, (s, a) -> {
-                    pool.submit(() -> {
-                        Thread.sleep(ms);
-                        refuse(true);
-                        return null;
-                    });
-                    return s;
-                })).templates(tmpl("a", st("p"))), 1, o -> o.scanCode = false);
-                n.merge(r.answer().name(), 1, Integer::sum);
-                for (String line : r.toString().split("\\R")) {
-                    assertTrue(!line.contains("PROVED") || line.contains("work given to an older thread"), line);
+        try {
+            for (int ms : new int[] {0, 100}) {
+                Map<String, Integer> n = new TreeMap<>();
+                for (int i = 0; i < 20; i++) {
+                    Report r = run(cand("RF7b " + ms, proc("P", st("p"), s -> COIN, (s, a) -> {
+                        pool.submit(() -> {
+                            Thread.sleep(ms);
+                            refuse(true);
+                            return null;
+                        });
+                        return s;
+                    })).templates(tmpl("a", st("p"))), 1, o -> o.scanCode = false);
+                    n.merge(r.answer().name(), 1, Integer::sum);
+                    assertEquals(Answer.UNSUPPORTED, r.answer(), "after " + ms + " ms: " + r);
+                    assertTrue(r.toString().contains("a call named s5")
+                            || r.toString().contains("a thread that JMC does not control"), r.toString());
+                    pool.submit(() -> { }).get();
+                    Report clean = run(cand("clean", proc("P", st("p"), s -> COIN, (s, a) -> s)).templates(
+                            tmpl("a", st("p"))), 1, o -> o.scanCode = false);
+                    assertEquals(Answer.PROVED_UNDER_THE_ASSUMPTIONS, clean.answer(), "after a late refusal: " + clean);
                 }
-                pool.submit(() -> { }).get();
-                Report clean = run(cand("clean", proc("P", st("p"), s -> COIN, (s, a) -> s)).templates(
-                        tmpl("a", st("p"))), 1, o -> o.scanCode = false);
-                assertEquals(Answer.PROVED_UNDER_THE_ASSUMPTIONS, clean.answer(), "after a late refusal: " + clean);
+                System.out.println("S5 RATE RF7b older pool, refusal after " + ms + " ms, runs=20: " + n);
             }
-            for (String answer : n.keySet()) {
-                assertTrue(answer.equals(Answer.PROVED_UNDER_THE_ASSUMPTIONS.name()) || answer.equals("UNSUPPORTED"), n.toString());
-            }
-            assertTrue(ms == 0 || n.containsKey(Answer.PROVED_UNDER_THE_ASSUMPTIONS.name()), "seen now, the item is out of date: " + n);
-            System.out.println("S5 RATE RF7b older pool, refusal after " + ms + " ms, runs=20: " + n);
+        } finally {
+            pool.shutdown();
         }
-        pool.shutdown();
     }
 
     @Test

@@ -29,9 +29,10 @@ import java.util.concurrent.TimeUnit;
 /**
  * The harness of a process under a strategy that judges failures (DESIGN-A.md 4.5, "Harness of the cutoff mode"; L14,
  * L23 and L31), with a strategy of the test in place of the tool's, so that the strategy itself can throw. No
- * verdict, so in the test JVM; public for the runs on virtual threads ({@code api.mp.LifecycleVirtualThreadsTest}).
- * The check runs on a thread of its own and is not waited for. Expected, from {@link FaultCases} (THROW, DELIVER) and
- * the table BodyEnd:
+ * verdict. Public for the runs on virtual threads ({@code api.mp.LifecycleVirtualThreadsTest}). The check runs on a
+ * thread of its own, and after a throw at FINISH it does not end: main waits for the process. No other check can run
+ * beside it, so each case has a JVM of its own. Expected, from {@link FaultCases} (THROW, DELIVER) and the table
+ * BodyEnd:
  *
  * <pre>
  * the strategy throws at START         toolFault(HARNESS) first; the body does not run
@@ -171,8 +172,81 @@ public class LifecycleHarnessTest {
         assertEquals(List.of(), LifecycleObs.seen().stream().filter(s -> s.startsWith(LifecycleObs.BAD)).toList());
     }
 
+    private static void alone(String name) throws Exception {
+        LifecycleJvm.Child child = LifecycleJvm.start(List.of(), Child.class, List.of(name), 120_000);
+        child.out().lines().filter(l -> l.startsWith("HARNESS ")).forEach(System.out::println);
+        assertEquals(List.of(LifecycleJvm.RESULT + "\tok"), child.results(), () -> name + ":\n" + child.out());
+    }
+
     @Test
     public void startThrows_bodyNotEntered() throws Exception {
+        alone("startThrows");
+    }
+
+    @Test
+    public void finishThrows_isAFaultOfTheHarness() throws Exception {
+        alone("finishThrows");
+    }
+
+    @Test
+    public void firstConfirmationFails_bodyNotEntered() throws Exception {
+        alone("firstConfirmationFails");
+    }
+
+    @Test
+    public void sendThrows_endIsTool() throws Exception {
+        alone("sendThrows");
+    }
+
+    @Test
+    public void receiveThrows_endIsTool() throws Exception {
+        alone("receiveThrows");
+    }
+
+    @Test
+    public void choiceThrows_endIsTool() throws Exception {
+        alone("choiceThrows");
+    }
+
+    @Test
+    public void normalReturn_finishWithNull() throws Exception {
+        alone("normalReturn");
+    }
+
+    @Test
+    public void assertion_isHandedOverUntouched() throws Exception {
+        alone("assertion");
+    }
+
+    /** Runs one case in its JVM. */
+    static final class Child {
+
+        public static void main(String[] args) {
+            String out = "ok";
+            try {
+                switch (args[0]) {
+                    case "startThrows" -> startThrows();
+                    case "finishThrows" -> finishThrows();
+                    case "firstConfirmationFails" -> firstConfirmationFails();
+                    case "sendThrows" -> sendThrows();
+                    case "receiveThrows" -> receiveThrows();
+                    case "choiceThrows" -> choiceThrows();
+                    case "normalReturn" -> normalReturn();
+                    case "assertion" -> assertion();
+                    default -> throw new IllegalArgumentException(args[0]);
+                }
+            } catch (Throwable t) {
+                out = "threw " + t.toString().replace('\n', ' ');
+            }
+            System.out.println("\n" + LifecycleJvm.RESULT + "\t" + out);
+            System.out.flush();
+            Runtime.getRuntime().halt(0);
+        }
+    }
+
+    // ---------------------------------------------------------------- the cases, in the JVM of the child
+
+    private static void startThrows() throws Exception {
         boolean[] ran = {false};
         Judge j = judge(JmcRuntimeEvent.Type.START_EVENT, true, () -> ran[0] = true);
         assertFalse(j.faults.isEmpty(), "a fault is recorded");
@@ -180,8 +254,7 @@ public class LifecycleHarnessTest {
         assertFalse(ran[0], "the body ran");
     }
 
-    @Test
-    public void finishThrows_isAFaultOfTheHarness() throws Exception {
+    private static void finishThrows() throws Exception {
         boolean[] ran = {false};
         Judge j = judge(JmcRuntimeEvent.Type.FINISH_EVENT, true, () -> ran[0] = true);
         assertFalse(j.faults.isEmpty(), "a fault is recorded");
@@ -189,8 +262,7 @@ public class LifecycleHarnessTest {
         assertTrue(ran[0], "the body ran");
     }
 
-    @Test
-    public void firstConfirmationFails_bodyNotEntered() throws Exception {
+    private static void firstConfirmationFails() throws Exception {
         boolean[] ran = {false};
         Judge j = judge(null, false, () -> ran[0] = true);
         assertFalse(j.faults.isEmpty(), "a fault is recorded");
@@ -208,32 +280,27 @@ public class LifecycleHarnessTest {
         assertNothingBad();
     }
 
-    @Test
-    public void sendThrows_endIsTool() throws Exception {
+    private static void sendThrows() throws Exception {
         failedRequest(JmcRuntimeEvent.Type.MP_SEND_EVENT,
                 () -> Channel.send(M, Tid.of(2), new VerdictCases.Msg(1)));
     }
 
-    @Test
-    public void receiveThrows_endIsTool() throws Exception {
+    private static void receiveThrows() throws Exception {
         failedRequest(JmcRuntimeEvent.Type.MP_RECV_REQUEST_EVENT, () -> Channel.recv(M));
     }
 
-    @Test
-    public void choiceThrows_endIsTool() throws Exception {
+    private static void choiceThrows() throws Exception {
         failedRequest(JmcRuntimeEvent.Type.ND_EVENT, () -> Nondet.chooseIndex(2));
     }
 
-    @Test
-    public void normalReturn_finishWithNull() throws Exception {
+    private static void normalReturn() throws Exception {
         Judge j = judge(null, true, VerdictCases::goodCalls);
         assertEquals(List.of("RETURNED false null"), j.ends);
         assertEquals(List.of(), j.faults);
         assertNothingBad();
     }
 
-    @Test
-    public void assertion_isHandedOverUntouched() throws Exception {
+    private static void assertion() throws Exception {
         AssertionError e = new HostileAssertion(Mode.THROWS);
         Judge j = judge(null, true, () -> {
             throw e;

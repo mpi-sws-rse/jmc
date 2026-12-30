@@ -1,18 +1,20 @@
 package org.mpi_sws.jmc.mp.obligation;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.mpi_sws.jmc.runtime.JmcRefusal;
 
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 
 /** Two runner calls from two threads in one JVM: S5-TESTS.md 18 (RR4). */
+@Timeout(value = 300, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
 class S5TwoChecksTest {
 
     private static final class Fails extends S5Loop {
@@ -72,8 +74,7 @@ class S5TwoChecksTest {
                 t[k].start();
             }
             for (Thread x : t) {
-                x.join(120_000);
-                assertFalse(x.isAlive(), what + ", round " + i + ": still runs after 120 s");
+                x.join();
             }
             for (String g : got) {
                 n.merge(g.length() > 160 ? g.substring(0, 160) : g, 1, Integer::sum);

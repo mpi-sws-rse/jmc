@@ -36,17 +36,26 @@ class S5HiddenTest {
      * later version sees such a program, or never proves it, the item or this row is out of date.
      */
     private static void named(String what, StateMachine m, String item) {
+        named(what, m, item, () -> { }, () -> true);
+    }
+
+    /** As above, with something to do before each run, and whether a proof in the last run is one that went wrong. */
+    private static void named(String what, StateMachine m, String item, Runnable before,
+                              java.util.function.BooleanSupplier wrong) {
         Map<String, Integer> n = new TreeMap<>();
         int runs = 0;
         while (runs < 40 || runs < 400 && !n.containsKey(Answer.PROVED_UNDER_THE_ASSUMPTIONS.name())) {
             runs++;
+            before.run();
             Report r = S5ScanTest.run(m, 1);
-            n.merge(r.answer().name(), 1, Integer::sum);
+            boolean right = r.answer() == Answer.PROVED_UNDER_THE_ASSUMPTIONS && !wrong.getAsBoolean();
+            n.merge(r.answer().name() + (right ? ", nothing hidden was seen" : ""), 1, Integer::sum);
             assertNotEquals(Answer.INTERNAL_ERROR, r.answer(), r.toString());
             assertTrue(r.programs() > 0, "seen before the run now: " + r);
         }
         System.out.println("S5 RATE AL6 " + what + " runs=" + runs + ": " + n);
-        assertTrue(n.containsKey(Answer.PROVED_UNDER_THE_ASSUMPTIONS.name()), "never proved, " + what + " " + n);
+        assertTrue(n.containsKey(Answer.PROVED_UNDER_THE_ASSUMPTIONS.name()), "never proved: " + what + " " + n
+                + "; if JMC sees it now, take the item out of Answer.ASSUMPTION and turn this row");
         assertTrue(Answer.ASSUMPTION.contains(item), what + " " + n);
     }
 
@@ -611,14 +620,56 @@ class S5HiddenTest {
     private static volatile int shared;
 
     private static final class ReadsShared extends Wrong {
+        private static volatile int last;
+        /** How often a read gave another value than the one before; the first read counts too. */
+        private static volatile int changes;
+
         @Override
         protected int number() {
-            return shared;
+            int n = shared;
+            if (n != last) {
+                last = n;
+                changes++;
+            }
+            return n;
         }
     }
 
+    /**
+     * The older thread ends while the check still runs: the last look finds nothing. It lives longer than the
+     * executions take, and shorter than the look waits (1 s). A proof counts only if the process has read different
+     * values in that run, that is, if the thread wrote between two reads.
+     */
     @Test
-    void al6_olderThread() throws InterruptedException {
+    void al6_olderThreadThatEnds() throws InterruptedException {
+        List<Thread> writers = new java.util.ArrayList<>();
+        try {
+            named("older thread writes a field and ends", new ReadsShared(), "older thread", () -> {
+                ReadsShared.last = -1;
+                ReadsShared.changes = 0;
+                Thread t = new Thread(() -> {
+                    long begin = System.nanoTime();
+                    while (System.nanoTime() - begin < 200_000_000L) {
+                        shared++;
+                    }
+                });
+                t.setDaemon(true);
+                writers.add(t);
+                t.start();
+            }, () -> ReadsShared.changes > 1);
+        } finally {
+            for (Thread t : writers) {
+                t.join();
+            }
+        }
+    }
+
+    /** The same thread, but it goes on: the last look finds it, so this program is never proved. */
+    @Test
+    void al6_olderThreadThatGoesOn_isUnsupported() throws InterruptedException {
+        int unsupported = 0;
+        int seen = 0;
+        Report last = null;
         Thread t = new Thread(() -> {
             while (!Thread.currentThread().isInterrupted()) {
                 shared++;
@@ -627,7 +678,20 @@ class S5HiddenTest {
         t.setDaemon(true);
         t.start();
         try {
-            named("older thread writes a field", new ReadsShared(), "older thread");
+            for (int i = 0; i < 40; i++) {
+                Report r = S5ScanTest.run(new ReadsShared(), 1);
+                // The run may see the program's failure or its different results first.
+                assertNotEquals(Answer.PROVED_UNDER_THE_ASSUMPTIONS, r.answer(), "run " + i + ": " + r);
+                if (r.answer() == Answer.UNSUPPORTED) {
+                    unsupported++;
+                    last = r;
+                    seen += r.toString().contains("a thread that JMC does not control still runs at the end of the"
+                            + " check") ? 1 : 0;
+                }
+            }
+            System.out.println("S5 RATE AL6 older thread goes on, runs=40: UNSUPPORTED " + unsupported + ", " + seen
+                    + " by the last look, " + last);
+            assertTrue(seen > 0, "never found by the last look: " + last);
         } finally {
             t.interrupt();
             t.join();

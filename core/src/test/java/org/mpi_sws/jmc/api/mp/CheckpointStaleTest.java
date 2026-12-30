@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
 import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
 import org.mpi_sws.jmc.checker.JmcModelChecker;
@@ -30,8 +31,10 @@ import java.util.concurrent.TimeUnit;
  *       {@code LeftoverThreadExit}, which a call without step 3 would meet), and the next run gets no event of it;
  *   <li>next run does not: the call returns.
  * </ul>
- * In both, the holder's thread ends and the next run completes: 3 iterations, 0 blocked.
+ * In both, the holder's thread ends and the next run completes: 3 iterations, 0 blocked. The start of the next run is
+ * told nothing of the holder ({@code Hold.unknownToTheNextRun}): it would wait for it before its main begins.
  */
+@Timeout(value = 180, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
 class CheckpointStaleTest {
 
     private static final String REPORT = "build/test-results/checkpoint-stale";
@@ -55,11 +58,23 @@ class CheckpointStaleTest {
 
     private static void staleCall(CheckpointRecorder next, boolean returned, String threw) throws Exception {
         MpStaleLifecycleTest.Hold h = new MpStaleLifecycleTest.Hold();
+        CountDownLatch go = new CountDownLatch(1);
+        try {
+            staleCall(h, go, next, returned, threw);
+        } finally {
+            // A holder or a run that goes on would make the next tests of this JVM fail too.
+            h.release.countDown();
+            go.countDown();
+        }
+    }
+
+    private static void staleCall(MpStaleLifecycleTest.Hold h, CountDownLatch go, CheckpointRecorder next,
+            boolean returned, String threw) throws Exception {
+        h.unknownToTheNextRun = true;
         h.action = () -> MpProcess.checkpoint("stale");
         MpStaleLifecycleTest.holdingRunFails(h, false);
         assertTrue(h.inFinally.await(10, TimeUnit.SECONDS), "the stale holder is in its finally");
         CountDownLatch point = new CountDownLatch(1);
-        CountDownLatch go = new CountDownLatch(1);
         Future<JmcModelCheckerReport> run = start(next, 3, () -> {
             point.countDown();
             MpStaleLifecycleTest.awaitQuietly(go);
@@ -70,7 +85,7 @@ class CheckpointStaleTest {
         h.thread.join(10_000L);
         final boolean alive = h.thread.isAlive();
         go.countDown();
-        MpStaleLifecycleTest.Outcome o = MpStaleLifecycleTest.await(run, 60);
+        MpStaleLifecycleTest.Outcome o = MpStaleLifecycleTest.await(run);
         assertEquals(null, o.failure(), "the next run");
         assertEquals(List.of(false, returned, threw), List.of(alive, h.actionReturned,
                 h.actionThrew == null ? "none" : h.actionThrew.getClass().getSimpleName()),
@@ -118,7 +133,7 @@ class CheckpointStaleTest {
         h.action = () -> MpProcess.checkpoint("stale");
         CheckpointRecorder s = new RunScopedRecorder(7L, REPORT);
         MpStaleLifecycleTest.Outcome o =
-                MpStaleLifecycleTest.await(start(s, 1, MpStaleLifecycleTest.holding(h, false)), 60);
+                MpStaleLifecycleTest.await(start(s, 1, MpStaleLifecycleTest.holding(h, false)));
         assertTrue(String.valueOf(o.failure()).contains("deliberate failure"), "the holding run fails: " + o);
         assertTrue(h.inFinally.await(10, TimeUnit.SECONDS), "the stale holder is in its finally");
         h.release.countDown();
@@ -170,7 +185,7 @@ class CheckpointStaleTest {
         process[0].join(10_000L);
         // Main is parked only if the process ended without an end event; otherwise it goes on by itself.
         RuntimeTestAccess.wake(1L);
-        MpStaleLifecycleTest.Outcome o = MpStaleLifecycleTest.await(run, 60);
+        MpStaleLifecycleTest.Outcome o = MpStaleLifecycleTest.await(run);
         assertEquals("Stale", seen[0], "what the call did");
         assertEquals(1, s.checkpoints().size(), "checkpoint events");
         assertTrue(String.valueOf(o.failure()).contains(DONE), "the run ended as planned: " + o);

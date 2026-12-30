@@ -2,6 +2,7 @@ package org.mpi_sws.jmc.strategies.must;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mpi_sws.jmc.strategies.must.S1CaughtRefusalTest.REFUSED;
 
@@ -15,12 +16,17 @@ import org.mpi_sws.jmc.runtime.HaltExecutionException;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
 import org.mpi_sws.jmc.strategies.SchedulingStrategy;
+import org.mpi_sws.jmc.strategies.estimation.trust.TrustEstimationStrategy;
+import org.mpi_sws.jmc.strategies.estimation.trust.TrustEstimator;
+import org.mpi_sws.jmc.strategies.estimation.trust.testor.Testor;
+import org.mpi_sws.jmc.strategies.estimation.trust.testor.TestorStrategy;
 import org.mpi_sws.jmc.strategies.tracker.TrackActiveTasksStrategy;
 import org.mpi_sws.jmc.strategies.tracker.Tracker;
 import org.mpi_sws.jmc.strategies.must.S1CaughtRefusalTest.Act;
 import org.mpi_sws.jmc.strategies.must.S1CaughtRefusalTest.Family;
 import org.mpi_sws.jmc.strategies.must.S1CaughtRefusalTest.Maker;
 import org.mpi_sws.jmc.strategies.must.S1CaughtRefusalTest.Outcome;
+import org.mpi_sws.jmc.strategies.must.S1CaughtRefusalTest.Shape;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
@@ -33,14 +39,15 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * The life of a recorded refusal of a symbolic condition: it ends the check of its iteration, on every path but one
- * ({@link #knownGap_refusalAfterTheLastReset_isNotReported}), and nothing else. The families whose strategy keeps
+ * The life of a recorded refusal of a symbolic condition: it ends the check of its iteration, on every path, and
+ * nothing else. The families whose strategy keeps
  * nothing itself, so that all rests on the record of the checker ({@code JmcRefusal}), are random, pct, fair-pct, the
  * three DAG estimators, and trust with its estimators and testor; jmt has a field of its own besides.
  *
@@ -125,6 +132,41 @@ class S1LatchTest {
             }
         }
         S1CaughtRefusalTest.report(wrong);
+    }
+
+    // ------------------------------------------------------------------ a thread that waits for the check
+
+    /**
+     * A user runs a check on a thread and waits for it with a limit: the waiting thread goes on by itself, so the check
+     * is refused and names it. Without a limit it is at rest.
+     */
+    @Test
+    void threadThatWaitsForTheCheckWithALimit_isRefusedByName() throws Exception {
+        for (Family f : families(List.of("random", "trust", "jmt", "must"))) {
+            for (boolean limit : new boolean[] {true, false}) {
+                FutureTask<Outcome> check = new FutureTask<>(() -> S1CaughtRefusalTest.run(f, f.maker(), 2, false,
+                        n -> S1CaughtRefusalTest.program(f.shape(), Act.CLEAN)));
+                FutureTask<Outcome> waits = new FutureTask<>(() -> {
+                    Thread t = new Thread(check, "runs the check");
+                    t.setDaemon(true);
+                    t.start();
+                    return limit ? check.get(60, TimeUnit.SECONDS) : check.get();
+                });
+                Thread user = new Thread(waits, "waits for the check");
+                user.setDaemon(true);
+                user.start();
+                Outcome o = print(f, "a thread waits, with a limit " + limit, waits.get());
+                if (limit) {
+                    String text = o.thrown() == null ? "none" : o.thrown().getMessage();
+                    assertTrue(text.startsWith("not supported: a thread that JMC does not control still runs at the end"
+                            + " of the check (java.lang.Thread \"waits for the check\" in "
+                            + S1LatchTest.class.getName()), f + ": " + text);
+                    assertTrue(text.endsWith("); what it does later in the program is not seen"), f + ": " + text);
+                } else {
+                    assertEquals("none", S1RefusalTest.chain(o.thrown()), f.toString());
+                }
+            }
+        }
     }
 
     // ------------------------------------------------------------------ a reset that fails
@@ -376,9 +418,11 @@ class S1LatchTest {
     }
 
     /**
-     * Without a symbolic condition the estimators do what they did in commit 7ab24645, where the numbers were measured:
-     * after a reset that fails they record no estimate and do not start anew. The estimate of {@code fj-pestor}
-     * differs from run to run, there too.
+     * Without a symbolic condition the estimators do what they did before there were any: after a reset that fails they
+     * record no estimate and do not start anew. The numbers are MEASURED on commit 97e8c7ce6 with seed 5, not derived,
+     * so they say nothing about the estimators being right. For {@code fj-pestor} there is no number because of a known
+     * defect of JMC: {@code FjDagEstimationStrategy.nextTask} makes an unseeded generator for each choice, so the
+     * estimate differs from run to run. When that is repaired, its value belongs here as well.
      */
     @Test
     void failingReset_withoutACondition_isThatOfTheBase() throws Exception {
@@ -390,8 +434,8 @@ class S1LatchTest {
     private static void failingReset_isThatOfTheBase(RuntimeException thrown) throws Exception {
         String exception = " | org.mpi_sws.jmc.checker.exceptions.JmcCheckerException: of the shutdown"
                 + " | " + thrown.getClass().getName() + ": of the shutdown";
-        Map<String, List<Double>> estimates = Map.of("pestor", List.of(4.5160235E-5, 2.0071215E-5),
-                "abs-dag-estimation", List.of(0.5, 0.015625));
+        Map<String, List<Double>> estimates = Map.of("pestor", List.of(0.75, 0.037037037),
+                "abs-dag-estimation", List.of(2.0, 0.25));
         List<String> wrong = new ArrayList<>();
         for (Family f : families(DAG)) {
             for (int at : new int[] {1, 2}) {
@@ -403,8 +447,8 @@ class S1LatchTest {
                 }
                 double estimate = S1CaughtRefusalTest.estimate(same.made);
                 boolean good = o.runs() == at && trials(same.made) == at - 1 && causes.equals(exception)
-                        && (f.name().equals("fj-pestor")
-                                || Math.abs(estimate / estimates.get(f.name()).get(at - 1) - 1) < 1e-6);
+                        && (f.name().equals("fj-pestor") ? Double.isFinite(estimate) && estimate > 0
+                                : Math.abs(estimate / estimates.get(f.name()).get(at - 1) - 1) < 1e-6);
                 if (!good) {
                     wrong.add(f + " at " + at + ": runs " + o.runs() + ", trials " + trials(same.made) + ", estimate "
                             + estimate + causes);
@@ -438,6 +482,8 @@ class S1LatchTest {
     /**
      * A thread is inside a delivery when the first iteration ends, and the event comes to the strategy when the
      * generation has moved so many times: 1 while the reset waits for the delivery, 2 while the tear-down does.
+     *
+     * @return the end of the check; {@code null} if an estimator has ignored the event and the check has passed
      */
     private static Outcome late(Family f, int moves, int iterations) {
         AtomicReference<String> how = new AtomicReference<>("not delivered");
@@ -452,8 +498,27 @@ class S1LatchTest {
                     S1CaughtRefusalTest.program(f.shape(), Act.CLEAN);
                 })));
         ended(late.get());
+        if (how.get().equals(IGNORED + moves)) {
+            assertFalse(f.repeatable(), f + ": " + o.text());
+            assertNull(o.thrown(), f + ": " + o.text());
+            return null;
+        }
         assertEquals("refused after " + moves, how.get(), f + ": " + o.text());
         return o;
+    }
+
+    /** What {@link #deliverLate} notes for an event in an execution that the estimator has given up. */
+    private static final String IGNORED = "ignored, the execution is given up, after ";
+
+    /**
+     * Whether an estimator of {@code trust} has given the execution up to begin the one that it has drawn. It ignores
+     * all further events of the old one, since commit aff0e8903.
+     */
+    private static boolean givenUp(SchedulingStrategy s) {
+        return s instanceof TestorStrategy
+                ? ((Testor) S3Support.field(TestorStrategy.class, s, "testor")).isReExecutionNeeded()
+                : s instanceof TrustEstimationStrategy && ((TrustEstimator) S3Support.field(
+                        TrustEstimationStrategy.class, s, "tEst")).isReExecutionNeeded();
     }
 
     private static void withDeliveryWait(long millis, Runnable test) {
@@ -466,38 +531,49 @@ class S1LatchTest {
         }
     }
 
-    /** The reset waits for the delivery, and the check fails, whether another iteration would follow or not. */
+    /**
+     * The reset waits for the delivery, and the check fails, whether another iteration would follow or not. An
+     * estimator of {@code trust} can have given the execution up; then there is nothing to report. It does not do so in
+     * a program with one execution, where it has nothing to draw: there the refusal is demanded of each.
+     */
     @Test
     void refusalDuringTheReset_isReported() {
         List<String> wrong = new ArrayList<>();
+        List<String> ignored = new ArrayList<>();
         withDeliveryWait(5_000, () -> {
+            for (Family f : families(TRUST)) {
+                Outcome o = late(new Family(f.name(), Shape.MAIN, f.maker()), 1, 1);
+                if (o == null || !o.names(REFUSED) || o.runs() != 1) {
+                    wrong.add(f + ", one execution: " + (o == null ? "ignored" : o.text()));
+                }
+            }
             for (Family f : families(RANDOM, TRUST, JMT)) {
                 for (int iterations : new int[] {1, 3}) {
                     Outcome o = late(f, 1, iterations);
-                    if (!o.names(REFUSED) || o.runs() != 1) {
+                    if (o == null) {
+                        ignored.add(f + ", " + iterations + " iterations");
+                    } else if (!o.names(REFUSED) || o.runs() != 1) {
                         wrong.add(f + ", " + iterations + " iterations: " + o.text());
                     }
                 }
             }
         });
+        System.out.println("IGNORED by an estimator that has given the execution up: " + ignored);
         S1CaughtRefusalTest.report(wrong);
     }
 
     /**
-     * KNOWN GAP, JMC session: {@code JmcModelChecker} reads the record of the refusals after the last reset and before
-     * the tear-down. A delivery that outlasts the wait of that reset and is refused later is recorded, but the check
-     * succeeds. No program without a plain thread of its own is known that does this. The estimators of {@code trust}
-     * and {@code testor} are left out: they repeat an execution, so its reset is not the last one, and they report the
-     * refusal. This test asserts the present behaviour. If it fails because the check reports the refusal, main is
-     * repaired: then turn the test around.
+     * A delivery that outlasts the wait of the last reset and is refused in the tear-down: the check reads the record
+     * after it. Before commit de248586 it succeeded. The estimators of {@code trust}
+     * and {@code testor} are left out: they repeat an execution, so its reset is not the last one.
      */
     @Test
-    void knownGap_refusalAfterTheLastReset_isNotReported() {
+    void refusalAfterTheLastReset_isReported() {
         List<String> other = new ArrayList<>();
         withDeliveryWait(300, () -> {
             for (Family f : families(RANDOM, List.of("trust"), JMT)) {
                 Outcome o = late(f, 2, 1);
-                if (o.thrown() != null) {
+                if (!o.names(REFUSED) || o.runs() != 1) {
                     other.add(f + ": " + o.text());
                 }
             }
@@ -505,7 +581,11 @@ class S1LatchTest {
         S1CaughtRefusalTest.report(other);
     }
 
-    /** Starts the thread of the late delivery, and returns when it is inside. */
+    /**
+     * Starts the thread of the late delivery, and returns when it is inside. The thread calls the strategy directly, so
+     * that the refusal of the strategy is tested. A real thread that JMC does not control does not come so far: {@code
+     * JmcRuntime.updateEvent} refuses it first, whatever an estimator has given up.
+     */
     private static Thread deliverLate(SchedulingStrategy s, int moves, AtomicReference<String> how) {
         long from = Generation.current();
         CountDownLatch inside = new CountDownLatch(1);
@@ -518,9 +598,11 @@ class S1LatchTest {
                     Thread.onSpinWait();
                 }
                 long moved = Generation.current() - from;
+                // It stays so until the delivery has ended: the reset waits for it.
+                boolean givenUp = givenUp(s);
                 try {
                     s.updateEvent(event());
-                    how.set("accepted after " + moved);
+                    how.set((givenUp ? IGNORED : "accepted after ") + moved);
                 } catch (RuntimeException e) {
                     boolean refused = S1RefusalTest.chain(e).contains(REFUSED);
                     how.set((refused ? "refused" : S1RefusalTest.chain(e)) + " after " + moved);
@@ -599,11 +681,12 @@ class S1LatchTest {
             CountDownLatch secondRuns = new CountDownLatch(1);
             Thread[] late = new Thread[1];
             AtomicBoolean delivered = new AtomicBoolean();
+            // It waits without a limit: a check refuses if a thread of the program goes on at its end.
             Outcome first = S1CaughtRefusalTest.inTime(f, "the first check",
                     () -> S1CaughtRefusalTest.run(f, same, 1, false, n -> {
                         late[0] = new Thread(() -> {
                             try {
-                                assertTrue(secondRuns.await(60, TimeUnit.SECONDS));
+                                secondRuns.await();
                                 same.made.updateEvent(event());
                             } catch (RuntimeException | InterruptedException e) {
                                 delivered.set(true);
@@ -612,17 +695,22 @@ class S1LatchTest {
                         late[0].setDaemon(true);
                         late[0].start();
                     }));
-            assertEquals("none", S1RefusalTest.chain(first.thrown()), f.toString());
-            Outcome second = print(f, "an event of the first check in the second", S1CaughtRefusalTest.inTime(f,
-                    "the second check", () -> S1CaughtRefusalTest.run(f, later, 1, false, n -> {
-                        secondRuns.countDown();
-                        try {
-                            late[0].join();
-                        } catch (InterruptedException e) {
-                            throw new IllegalStateException(e);
-                        }
-                    })));
-            ended(late[0]);
+            Outcome second;
+            try {
+                assertEquals("none", S1RefusalTest.chain(first.thrown()), f.toString());
+                second = print(f, "an event of the first check in the second", S1CaughtRefusalTest.inTime(f,
+                        "the second check", () -> S1CaughtRefusalTest.run(f, later, 1, false, n -> {
+                            secondRuns.countDown();
+                            try {
+                                late[0].join();
+                            } catch (InterruptedException e) {
+                                throw new IllegalStateException(e);
+                            }
+                        })));
+            } finally {
+                secondRuns.countDown();
+                ended(late[0]);
+            }
             assertTrue(delivered.get(), f.toString());
             if (!second.names(REFUSED)) {
                 other.add(f + ": " + second.text());

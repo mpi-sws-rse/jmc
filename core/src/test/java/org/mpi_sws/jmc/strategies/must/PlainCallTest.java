@@ -39,8 +39,9 @@ import java.util.concurrent.TimeUnit;
  * inside   while the process that started the thread runs, and waits for its end
  * step     in a scheduling step, where the runtime has no current task; the engine waits for the end of the thread
  * race     the same without help of the engine: the thread waits until there is no current task
- * closed   after the gate has closed and before the verdict is given; by a thread that lived before the run, since
- *          another one is found by the comparison
+ * closed   after the gate has closed; by a thread that lived before the run, since another one is found by the
+ *          comparison. The call comes before the verdict or not
+ * late     the same after the verdict is latched
  * </pre>
  */
 class PlainCallTest {
@@ -50,7 +51,10 @@ class PlainCallTest {
     private static final String NOTED = RESULT + "UNKNOWN CALLER a call of JMC by a thread that is no process; ";
     /** The end of the line in the place "race" if the runtime had no current task before and after the call. */
     private static final String IN_STEP = "in the step";
-    private static final String NO_CALL = RESULT + "SAFE; calls before the verdict 0 []";
+    /** The caller still runs when the checker looks for such threads, which is before the gate closes. */
+    private static final String STILL_RUNS = RESULT + "UNKNOWN REFUSED not supported: a thread that JMC does not"
+            + " control still runs at the end of the check (java.lang.Thread \"older\" in " + Child.class.getName()
+            + ")";
 
     private record Msg(int n) implements MpMessage {}
 
@@ -192,9 +196,9 @@ class PlainCallTest {
                     answered[0] = true;
                     join(t, 10_000);
                 }
-                case "closed" -> {
+                case "closed", "late" -> {
                     older.execute(() -> {
-                        while (control.active()) {
+                        while (place.equals("late") ? control.verdict() == null : control.active()) {
                             Thread.onSpinWait();
                         }
                         // Once: in a loop a later call would hide that the first one was lost.
@@ -274,17 +278,22 @@ class PlainCallTest {
 
     private static void refused(String place, List<String> names) throws Exception {
         List<String> wrong = new ArrayList<>();
+        int missed = 0;
         for (String name : names) {
             String line = PlainThreadTest.run(Child.class, RESULT, place + "/" + name);
-            // Runs that show nothing: the verdict came before the call had ended, or the call may have missed the step.
-            for (int i = 0; i < 10 && (place.equals("closed") && line.equals(NO_CALL)
-                    || place.equals("race") && line.startsWith(NOTED) && !line.endsWith(IN_STEP)); i++) {
+            // Runs that show nothing: the call may have missed the step.
+            for (int i = 0; i < 10 && place.equals("race") && line.startsWith(NOTED)
+                    && !line.endsWith(IN_STEP); i++) {
+                missed++;
                 line = PlainThreadTest.run(Child.class, RESULT, place + "/" + name);
             }
             // The text shows that the call itself was seen, not its event. The verdict can come before it has ended.
             if (!line.startsWith(NOTED) || place.equals("race") && !line.endsWith(IN_STEP)) {
                 wrong.add(place + "/" + name + ": " + line);
             }
+        }
+        if (place.equals("race")) {
+            System.out.println("RACE the call missed the step in " + missed + " runs, for " + names.size() + " calls");
         }
         assertEquals(List.of(), wrong);
     }
@@ -304,9 +313,36 @@ class PlainCallTest {
         refused("race", new ArrayList<>(CALLS.keySet()));
     }
 
+    /**
+     * Never SAFE. CALLER if the call comes before the verdict. Otherwise REFUSED with the name of the thread: it still
+     * ran when the checker looked, and the check has ended with that text. Which one comes depends on the schedule;
+     * some call has to be noted, which 16 and 17 of 17 were.
+     */
     @Test
     void afterTheGateHasClosed_isRefused() throws Exception {
-        refused("closed", names(SILENT, CALLS));
+        List<String> wrong = new ArrayList<>();
+        int called = 0;
+        List<String> names = names(SILENT, CALLS);
+        for (String name : names) {
+            String line = PlainThreadTest.run(Child.class, RESULT, "closed/" + name);
+            if (line.startsWith(NOTED)) {
+                called++;
+            } else if (!line.startsWith(STILL_RUNS)) {
+                wrong.add("closed/" + name + ": " + line);
+            }
+        }
+        System.out.println("CLOSED CALLER " + called + " of " + names.size());
+        assertEquals(List.of(), wrong);
+        assertTrue(called > 0, "no call after the gate has closed was noted");
+    }
+
+    /** The second outcome of {@link #afterTheGateHasClosed_isRefused}, whatever the schedule is. */
+    @Test
+    void afterTheVerdict_theThreadIsRefused() throws Exception {
+        for (String name : List.of("send", "self")) {
+            String line = PlainThreadTest.run(Child.class, RESULT, "late/" + name);
+            assertTrue(line.startsWith(STILL_RUNS), line);
+        }
     }
 
     /** Known limit: a call that fails on a {@code null} argument before it does anything of JMC is not seen. */

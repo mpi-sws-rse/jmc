@@ -232,32 +232,61 @@ class CheckpointRefusalTest {
     /**
      * Transport only. An evaluation inside a scheduling step, where there is no current task; the step runs on the
      * thread that asks for it, here main in its first yield. mp-random evaluates no
-     * guard there, so the stub evaluates one itself in its first {@code nextTask()}. Control: the task lookup fails
-     * there. Expected: the call is refused with the documented exception, not with the lookup's "No current task.".
+     * guard there, so the stub evaluates one itself in its first {@code nextTask()}. Expected: the call is refused with
+     * the documented exception, not with the lookup's "No current task.", and the run succeeds: a lookup that fails
+     * fails the run even if its exception is caught ({@link #insideAStep_theTaskLookupFailsTheRun}).
      */
     @Test
     void insideAStep_refusedBeforeTheTaskLookup() throws Exception {
         List<String> seen = new ArrayList<>();
-        Thread[] evaluator = {null};
-        GuardAware s = new GuardAware() {
+        InAStep s = new InAStep() {
             @Override
-            public SchedulingChoice<?> nextTask() {
-                if (evaluator[0] == null) {
-                    evaluator[0] = Thread.currentThread();
-                    try {
-                        seen.add("current task " + JmcRuntime.currentTask());
-                    } catch (HaltExecutionException e) {
-                        seen.add("lookup failed");
-                    }
-                    evaluate(m -> seen.add(call("inside a step")), null);
-                }
-                return super.nextTask();
+            void inTheStep() {
+                evaluate(m -> seen.add(call("inside a step")), null);
             }
         };
         run(s, 1, () -> MpProcess.checkpoint("inside"));
-        assertSame(Thread.currentThread(), evaluator[0], "the step, and so the evaluation, was on the thread of main");
-        assertEquals("lookup failed", seen.get(0), "control: there is no current task");
-        assertRefused(seen.get(1));
+        assertSame(Thread.currentThread(), s.thread, "the step, and so the evaluation, was on the thread of main");
+        assertEquals(1, seen.size(), "calls inside the step");
+        assertRefused(seen.get(0));
         assertEquals(List.of("inside"), s.checkpoints().stream().map(Entry::state).toList(), "states received");
+    }
+
+    /** Control of the test above: at the same place there is no current task, and the runtime records the failure. */
+    @Test
+    void insideAStep_theTaskLookupFailsTheRun() {
+        List<String> seen = new ArrayList<>();
+        InAStep s = new InAStep() {
+            @Override
+            void inTheStep() {
+                try {
+                    seen.add("current task " + JmcRuntime.currentTask());
+                } catch (HaltExecutionException e) {
+                    seen.add("lookup failed");
+                }
+            }
+        };
+        JmcCheckerException e = assertThrows(JmcCheckerException.class,
+                () -> run(s, 1, () -> MpProcess.checkpoint("inside")));
+        assertSame(Thread.currentThread(), s.thread, "the step was on the thread of main");
+        assertEquals(List.of("lookup failed"), seen, "the lookup in the step");
+        assertTrue(String.valueOf(e.getMessage()).contains("No current task"), "the run's failure: " + e);
+    }
+
+    /** Does something in its first scheduling step. */
+    private abstract static class InAStep extends GuardAware {
+        /** The thread of that step. */
+        Thread thread;
+
+        abstract void inTheStep();
+
+        @Override
+        public SchedulingChoice<?> nextTask() {
+            if (thread == null) {
+                thread = Thread.currentThread();
+                inTheStep();
+            }
+            return super.nextTask();
+        }
     }
 }

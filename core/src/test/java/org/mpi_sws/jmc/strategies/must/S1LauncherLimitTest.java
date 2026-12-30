@@ -28,9 +28,9 @@ import java.util.concurrent.TimeUnit;
 
 /**
  * What {@code MpLauncher online} and {@code export} say if main itself throws {@link HaltCheckerException#ok} or
- * {@link HaltCheckerException#timeout}. A refusal that main catches before is reported. Limit L7 (S1-API.md) remains
- * for the exception alone. For {@code count} see {@link S1NormalEndTest}. Every run is a JVM of its own, as the
- * launcher ends its JVM.
+ * {@link HaltCheckerException#timeout}. A refusal that main catches before is reported, and the exception alone makes
+ * the run incomplete (it was the limit L7 of S1-API.md). For {@code count} see {@link S1NormalEndTest}. Every run is a
+ * JVM of its own, as the launcher ends its JVM.
  */
 @Timeout(value = 600, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
 class S1LauncherLimitTest {
@@ -160,8 +160,7 @@ class S1LauncherLimitTest {
                 + ", summaries " + (lines.size() - 1);
     }
 
-    private static final String NOTHING = "; graphs: 0 distinct complete, 0 distinct blocked; stack exhausted";
-    /** Work is left, or a symbolic condition was refused. */
+    /** Work is left, a symbolic condition was refused, or the program has ended the check itself. */
     private static final String WORK_LEFT = "; graphs: 0 distinct complete, 0 distinct blocked; stack not exhausted";
     private static final String NO_LOOKUP = "; lookups: 0 (0 found, 0 signature misses, 0 not found)";
     /** The refusal of a send of main, in an export and an online check. */
@@ -212,33 +211,26 @@ class S1LauncherLimitTest {
     @Test
     void swallowedSend_isReported() throws Exception {
         for (String program : List.of("mbox,ok,one", "mbox,timeout,one")) {
-            assertEquals("exit 2" + NOTHING + NO_LOOKUP + "; verdict: partial; FAILED",
+            assertEquals("exit 2" + WORK_LEFT + NO_LOOKUP + "; verdict: partial; FAILED",
                     failed(online(program), SEND), program);
-            assertEquals("exit 2" + NOTHING + "; FAILED; header aborted, summaries 0",
+            assertEquals("exit 2" + WORK_LEFT + "; FAILED; header aborted, summaries 0",
                     failed(export(program), SEND), program);
         }
     }
 
-    /**
-     * KNOWN LIMIT L7 (S1-API.md), not a wanted result, what remains of it: after the exception alone, without a
-     * refusal, the online check says "conforms", with status 0, although it looked no execution up. Also in commit
-     * 7ab24645.
-     */
+    /** After the exception alone, without a refusal, the online check looked no execution up: "partial", status 3. */
     @Test
-    void knownLimitL7_online_withoutARefusal_saysConforms() throws Exception {
+    void exceptionAlone_online_isPartial() throws Exception {
         for (String program : List.of("none,ok,one", "none,timeout,one")) {
-            assertEquals("exit 0" + NOTHING + NO_LOOKUP + "; verdict: conforms", online(program), program);
+            assertEquals("exit 3" + WORK_LEFT + NO_LOOKUP + "; verdict: partial", online(program), program);
         }
     }
 
-    /**
-     * KNOWN LIMIT L7 (S1-API.md), not a wanted result: in the same cases the export has the status 0, the header
-     * "complete" and no summary. Also in commit 7ab24645 with the exception alone.
-     */
+    /** In the same cases the export has the status 3 and does not say "complete". */
     @Test
-    void knownLimitL7_export_withoutARefusal_saysComplete() throws Exception {
+    void exceptionAlone_export_isIncomplete() throws Exception {
         for (String program : List.of("none,ok,one", "none,timeout,one")) {
-            assertEquals("exit 0" + NOTHING + "; header complete, summaries 0", export(program), program);
+            assertEquals("exit 3" + WORK_LEFT + "; header bounded, summaries 0", export(program), program);
         }
     }
 

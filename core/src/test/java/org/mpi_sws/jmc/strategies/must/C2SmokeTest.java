@@ -30,6 +30,7 @@ import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /** Smoke tests of {@link PathSolver}. */
 @Timeout(120)
@@ -113,8 +114,16 @@ class C2SmokeTest {
         }
     }
 
+    /**
+     * The time of the first question is that of Z3, which needs four times as long for a chain of twice the length: its
+     * own table of terms has few different hash codes for such a chain. That is about 25 s on an idle machine, and 40 s
+     * and more on a busy one. So its time limit is wide, and the work of the solver's own code for it is tested without
+     * a clock: how often it looks at a node, and that its table does not depend on Z3's hash codes. The other questions
+     * have the ordinary limit.
+     */
     @Test
-    void deepAndSharedTerms() {
+    @Timeout(600)
+    void deepAndSharedTerms() throws Exception {
         SymInt chain = x;
         SymInt wide = x;
         SymInt doubled = x;
@@ -132,10 +141,21 @@ class C2SmokeTest {
         for (int i = 0; i < 40; i++) {
             doubled = doubled.plus(doubled);
         }
-        try (PathSolver s = new PathSolver()) {
+        try (PathSolver s = new PathSolver(300_000)) {
+            AtomicInteger looks = new AtomicInteger();
+            s.before(SolverService.Place.TRANSLATION, looks::incrementAndGet);
             long t = System.nanoTime();
             assertEquals(Validity.VALID, s.entails(chain.eq(x.plus(66_666))), s::unknownReason);
-            t = lap("chain", t);
+            lap("chain, " + looks + " looks,", t);
+            // Each step of the chain has two nodes. A node with operands is looked at again when they are translated.
+            assertTrue(looks.get() >= 200_000 && looks.get() <= 3 * 200_000, looks + " looks at 200000 nodes");
+            Map<?, ?> formulas = (Map<?, ?>) S2StaleTest.field(S2StaleTest.field(s, "service"), "formulas");
+            long hashes = formulas.keySet().stream().mapToInt(Object::hashCode).distinct().count();
+            assertTrue(formulas.size() > 50_000 && hashes > formulas.size() / 2,
+                    hashes + " different hash codes of " + formulas.size() + " formulas");
+        }
+        try (PathSolver s = new PathSolver()) {
+            long t = System.nanoTime();
             assertEquals(Validity.VALID, s.entails(doubled.eq(x.times(1L << 40))), s::unknownReason);
             t = lap("doubled", t);
             Branches b = s.branches(conditions);

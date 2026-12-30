@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.mpi_sws.jmc.api.util.concurrent.JmcThread;
 import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
 import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
@@ -27,7 +28,6 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -40,6 +40,7 @@ import java.util.concurrent.atomic.AtomicReference;
  * parked; the holder's {@code finally} runs an action, under the test's control, after the next run has started.
  * The next run here uses a recording strategy, so that every event the holder's thread posts to it is seen.
  */
+@Timeout(value = 180, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
 class MpStaleGenerationTest {
 
     private static final String REPORT_PATH = "build/test-results/mp-stale-generation";
@@ -106,10 +107,8 @@ class MpStaleGenerationTest {
 
     static String outcome(Future<JmcModelCheckerReport> f) {
         try {
-            JmcModelCheckerReport r = f.get(60, TimeUnit.SECONDS);
+            JmcModelCheckerReport r = f.get();
             return "total " + r.getTotalIterations() + " blocked " + r.getBlockedIterations();
-        } catch (TimeoutException e) {
-            return "TIMEOUT";
         } catch (ExecutionException e) {
             return "failed: " + MpStaleLifecycleTest.chain(e.getCause());
         } catch (InterruptedException e) {
@@ -453,12 +452,10 @@ class MpStaleGenerationTest {
         });
         String o;
         try {
-            replay.get(60, TimeUnit.SECONDS);
+            replay.get();
             o = "returned";
         } catch (ExecutionException e) {
             o = "failed: " + MpStaleLifecycleTest.chain(e.getCause());
-        } catch (TimeoutException e) {
-            o = "TIMEOUT";
         }
         List<String> seen = new ArrayList<>();
         seen.add("holder left its receive: " + ended.await(BOUND_S, TimeUnit.SECONDS));
@@ -501,7 +498,7 @@ class MpStaleGenerationTest {
                     }));
             return null;
         });
-        replay.get(60, TimeUnit.SECONDS);
+        replay.get();
         Recorder next = new Recorder(11L, REPORT_PATH + "/after-replay");
         String o = outcome(start("stale-generation-after-replay", 1, next, () -> pending.get().start(() -> {})));
         System.out.println("STALE-GEN point3-pending pending made: " + (pending.get() != null) + " next run: " + o);
@@ -530,7 +527,7 @@ class MpStaleGenerationTest {
                     }));
             return null;
         });
-        replay.get(60, TimeUnit.SECONDS);
+        replay.get();
         Recorder next = new Recorder(11L, REPORT_PATH + "/after-replay-tid");
         String o = outcome(start("stale-generation-after-replay-tid", 1, next, () -> pending.get().tid()));
         System.out.println("STALE-GEN point3-pending-tid pending made: " + (pending.get() != null) + " next run: " + o);
@@ -559,7 +556,7 @@ class MpStaleGenerationTest {
                     }));
             return null;
         });
-        replay.get(60, TimeUnit.SECONDS);
+        replay.get();
         Recorder next = new Recorder(11L, REPORT_PATH + "/after-replay-thread");
         String o = outcome(start("stale-generation-after-replay-thread", 1, next, () -> old.get().start()));
         System.out.println("STALE-GEN point3-thread made: " + (old.get() != null) + " next run: " + o);

@@ -158,6 +158,9 @@ public final class LifecycleJvm {
         if (v == LifecycleCase.V.UNKNOWN && !c.reasons.isEmpty() && !c.reasons.contains(f[2])) {
             d.add("reason " + f[2] + ", expected one of " + c.reasons);
         }
+        if (c.detail != null && !f[11].startsWith(c.detail)) {
+            d.add("detail " + f[11] + ", expected " + c.detail + "..");
+        }
         if (c.failureClass != null && !c.failureClass.equals(f[3])) {
             d.add("failure class " + f[3] + ", expected " + c.failureClass);
         }

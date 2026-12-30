@@ -23,6 +23,7 @@ import org.mpi_sws.jmc.mp.summary.Tag;
 import org.mpi_sws.jmc.mp.symbolic.SymInt;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
+import org.mpi_sws.jmc.runtime.JmcRuntimeUtils;
 import org.mpi_sws.jmc.strategies.SchedulingStrategy;
 import org.mpi_sws.jmc.strategies.SchedulingStrategyConfiguration;
 import org.mpi_sws.jmc.strategies.SchedulingStrategyFactory;
@@ -66,6 +67,8 @@ class S1CaughtRefusalTest {
         MESSAGES,
         /** Threads and shared memory. */
         THREADS,
+        /** The same without a lock: the DAG estimators refuse one, also that of an atomic variable. */
+        THREADS_WITHOUT_A_LOCK,
         /** The main task alone. */
         MAIN
     }
@@ -99,7 +102,8 @@ class S1CaughtRefusalTest {
         List<Family> l = new ArrayList<>();
         for (String s : List.of("random", "pct", "fair-pct", "pestor", "abs-dag-estimation", "fj-pestor", "trust",
                 "trust-estimation", "wg-trust-estimation", "testor")) {
-            l.add(named(s, Shape.THREADS));
+            l.add(named(s, List.of("pestor", "abs-dag-estimation", "fj-pestor").contains(s)
+                    ? Shape.THREADS_WITHOUT_A_LOCK : Shape.THREADS));
         }
         for (String s : List.of("jmt", "jmt-well-behaved", "jmt-blocked")) {
             // without the agent only the main task can run
@@ -189,6 +193,19 @@ class S1CaughtRefusalTest {
         }
     }
 
+    /** The increment of a new variable, a read and a write, as the agent reports them; its first write is made here. */
+    private static Runnable plain() {
+        Object holder = new Object();
+        int[] value = new int[1];
+        JmcRuntimeUtils.writeEvent(0, "Holder", "value", "I", holder);
+        return () -> {
+            JmcRuntimeUtils.readEvent("Holder", "value", "I", holder);
+            int next = value[0] + 1;
+            JmcRuntimeUtils.writeEvent(next, "Holder", "value", "I", holder);
+            value[0] = next;
+        };
+    }
+
     /** The program: more than one execution under the exhaustive strategies, except for the shape MAIN. */
     static void program(Shape shape, Act a) {
         switch (shape) {
@@ -197,18 +214,18 @@ class S1CaughtRefusalTest {
                 inATask(a);
                 after(a);
             }
-            case THREADS -> {
+            case THREADS, THREADS_WITHOUT_A_LOCK -> {
                 before(a);
-                JmcAtomicInteger x = new JmcAtomicInteger(0);
+                Runnable increment = shape == Shape.THREADS ? new JmcAtomicInteger(0)::incrementAndGet : plain();
                 List<JmcThread> ts = new ArrayList<>();
                 for (int i = 0; i < 2; i++) {
                     int n = i;
                     ts.add(new JmcThread(() -> {
-                        x.incrementAndGet();
+                        increment.run();
                         if (n == 0) {
                             inATask(a);
                         }
-                        x.incrementAndGet();
+                        increment.run();
                     }));
                 }
                 ts.forEach(Thread::start);
@@ -326,6 +343,21 @@ class S1CaughtRefusalTest {
         report(wrong);
     }
 
+    /** Why the programs of these three have no lock (see {@link Shape#THREADS_WITHOUT_A_LOCK}). */
+    @Test
+    void theDagEstimators_refuseAnAtomicVariable() {
+        for (Family f : families()) {
+            if (f.shape() == Shape.THREADS_WITHOUT_A_LOCK) {
+                Outcome o = run(f, f.maker(), 2, false, n -> program(Shape.THREADS, Act.CLEAN));
+                assertEquals(1, o.runs(), f + ": " + o.text());
+                assertTrue(o.thrown() != null, f.toString());
+                assertEquals("not supported: a lock under pestor, fj-pestor or abs-dag-estimation, also that of a"
+                        + " monitor, an atomic variable or a concurrent collection: the estimate would be wrong",
+                        o.thrown().getMessage(), f.toString());
+            }
+        }
+    }
+
     private static void caughtIsReported(Act act) {
         List<String> wrong = new ArrayList<>();
         for (Family f : families()) {
@@ -437,8 +469,10 @@ class S1CaughtRefusalTest {
         t.setDaemon(true);
         t.start();
         try {
-            t.join(20_000);
+            // Without a limit, which is that of the class: a thread that waits with one goes on, and the check refuses.
+            t.join();
         } catch (InterruptedException e) {
+            System.out.println("S1 the check does not end: " + f + ", " + what);
             throw new IllegalStateException(e);
         }
         // The runtime is static, so nothing can be tested in this JVM after a check that does not end. That is only so

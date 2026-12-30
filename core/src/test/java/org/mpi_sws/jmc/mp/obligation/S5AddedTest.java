@@ -288,14 +288,12 @@ class S5AddedTest {
 
     @Test
     void ad1_assertionsOffForTheClass() {
-        off(FailsOff.class);
-        neverSilent(new FailsOff(), false);
+        withAssertionsOff(FailsOff.class, () -> neverSilent(new FailsOff(), false));
     }
 
     @Test
     void ad1_assertionsOffForAHelper() {
-        off(HelperOff.class);
-        neverSilent(new InAHelper(), false);
+        withAssertionsOff(HelperOff.class, () -> neverSilent(new InAHelper(), false));
     }
 
     private static final class FailsToBegin {
@@ -323,11 +321,20 @@ class S5AddedTest {
         }
     }
 
-    private static void off(Class<?> c) {
-        // Nested classes ask for their outermost class.
-        S5AddedTest.class.getClassLoader().setClassAssertionStatus(S5AddedTest.class.getName(), false);
-        S5AddedTest.class.getClassLoader().setClassAssertionStatus(c.getName(), false);
-        assertTrue(!c.desiredAssertionStatus());
+    /** The status belongs to the class loader, so it is put back: other tests of this JVM need theirs. */
+    private static void withAssertionsOff(Class<?> c, Runnable test) {
+        ClassLoader loader = S5AddedTest.class.getClassLoader();
+        boolean before = S5AddedTest.class.desiredAssertionStatus();
+        // The code of nested classes asks for their outermost class.
+        loader.setClassAssertionStatus(S5AddedTest.class.getName(), false);
+        loader.setClassAssertionStatus(c.getName(), false);
+        try {
+            assertTrue(!c.desiredAssertionStatus());
+            test.run();
+        } finally {
+            loader.setClassAssertionStatus(S5AddedTest.class.getName(), before);
+            loader.setClassAssertionStatus(c.getName(), before);
+        }
     }
 
     private static void neverSilent(StateMachine m, boolean on) {

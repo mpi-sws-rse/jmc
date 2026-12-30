@@ -22,6 +22,7 @@ import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
 import org.mpi_sws.jmc.checker.JmcModelChecker;
 import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
 import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
+import org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException;
 import org.mpi_sws.jmc.mp.checkpoint.CheckpointPrograms.Ck;
 import org.mpi_sws.jmc.mp.checkpoint.CheckpointPrograms.Program;
 import org.mpi_sws.jmc.mp.checkpoint.CheckpointRecorder.Entry;
@@ -212,12 +213,11 @@ class CheckpointEventTest {
     }
 
     /**
-     * CHARACTERISATION, not a requirement: the runtime does not enforce the rule. A strategy that breaks it by
-     * answering true after its run is sent the event of a later call. If the runtime is ever changed to test for an
-     * active run itself, this test is to be deleted, not the change undone.
+     * A strategy that breaks the rule by answering true after its run does not get the event of a later call: the
+     * runtime refuses an event outside a check, with the operation in the text.
      */
     @Test
-    void characterisation_afterARun_strategyBreakingTheRule_getsTheEvent() throws Exception {
+    void afterARun_strategyBreakingTheRule_theCallIsRefused() throws Exception {
         CheckpointRecorder s = new CheckpointRecorder(true, SEED, REPORT) {
             @Override
             public boolean usesCheckpoints() {
@@ -226,10 +226,13 @@ class CheckpointEventTest {
         };
         try {
             run(s, 1, () -> MpProcess.checkpoint("inside"));
-            int before = s.log().size();
-            MpProcess.checkpoint("outside");
-            assertEquals(before + 1, s.log().size(), "one more entry");
-            assertEquals(List.of("inside", "outside"), s.checkpoints().stream().map(Entry::state).toList());
+            List<String> before = texts(s.log());
+            JmcUnsupportedFeatureException e =
+                    assertThrows(JmcUnsupportedFeatureException.class, () -> MpProcess.checkpoint("outside"));
+            assertEquals("not supported outside a check: the operation of a MP_CHECKPOINT_EVENT in instrumented code",
+                    e.getMessage());
+            assertEquals(before, texts(s.log()), "the log after the run");
+            assertEquals(List.of("inside"), s.checkpoints().stream().map(Entry::state).toList(), "states received");
         } finally {
             // Do not leave a strategy that breaks the rule to the next test of this JVM.
             run(true, 1, () -> { });

@@ -104,7 +104,8 @@ import java.util.function.BiFunction;
  *
  * <p><b>Limits that JMC notes</b> ({@link CheckLimits}): SAFE is not given if there is one. A thread for which the user
  * vouches ({@code jmc.threads.vouched}) and that can still run at the end is such a limit, and a replaced class of the
- * JDK that does not show every behaviour. The run is then UNKNOWN(REFUSED) with the text of the first limit.
+ * JDK that does not show every behaviour. The run is then UNKNOWN(REFUSED) with the text of the first limit; with an
+ * agent too, in place of ISOLATION_RUN.
  *
  * <p><b>The agent, and assumption (B)</b> of {@link #ASSUMPTIONS}. Without the JMC agent, calls to unmodelled {@code
  * java.util.concurrent} classes run uncontrolled, and a SAFE verdict does not cover them. With the agent ({@code

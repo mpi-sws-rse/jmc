@@ -4,13 +4,28 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
 /**
  * The status of assertions belongs to the class at its initialisation: S5-TESTS.md 20 (AS), and errors of static
  * initialisers without the scan (JL). The compiler asks for the status of the outermost class, which is this one.
+ * A class keeps the status of its initialisation for the whole JVM, so a test that switches assertions off has classes
+ * of its own.
  */
 class S5StatusTest {
+
+    /** The status of classes without one of their own, before the first test here. */
+    private static final boolean DEFAULT = S5ScanTest.class.desiredAssertionStatus();
+
+    /** The status belongs to the class loader: other tests of this JVM need theirs. */
+    @AfterEach
+    void putBack() {
+        ClassLoader loader = S5StatusTest.class.getClassLoader();
+        loader.setDefaultAssertionStatus(DEFAULT);
+        loader.setClassAssertionStatus(S5StatusTest.class.getName(), DEFAULT);
+        loader.setClassAssertionStatus(S5StatusLooks.class.getName(), DEFAULT);
+    }
 
     private static void status(boolean on) {
         S5StatusTest.class.getClassLoader().setClassAssertionStatus(S5StatusTest.class.getName(), on);
@@ -159,10 +174,18 @@ class S5StatusTest {
         is(Answer.FAILED, new ByInterface());
     }
 
+    private static final class ByInterfaceOff extends Asserting implements S5StatusLooks {
+        @Override
+        void look() {
+            look(use);
+        }
+    }
+
     @Test
     void as4_interfaceOff() {
         status(false);
-        is(Answer.UNSUPPORTED, new ByInterface());
+        S5StatusTest.class.getClassLoader().setClassAssertionStatus(S5StatusLooks.class.getName(), false);
+        is(Answer.UNSUPPORTED, new ByInterfaceOff());
     }
 
     private static final class ByLambda extends Asserting {
@@ -181,10 +204,20 @@ class S5StatusTest {
         is(Answer.FAILED, new ByLambda());
     }
 
+    private static final class ByLambdaOff extends Asserting {
+        @Override
+        void look() {
+            Runnable r = () -> {
+                assert use == null : "s5";
+            };
+            r.run();
+        }
+    }
+
     @Test
     void as4_lambdaOff() {
         status(false);
-        is(Answer.UNSUPPORTED, new ByLambda());
+        is(Answer.UNSUPPORTED, new ByLambdaOff());
     }
 
     private static final class Late {
@@ -206,12 +239,25 @@ class S5StatusTest {
         is(Answer.FAILED, new InitialisesLate());
     }
 
+    private static final class LateOff {
+        static void look(String use) {
+            assert use == null : "s5";
+        }
+    }
+
+    private static final class InitialisesLateOff extends Asserting {
+        @Override
+        void look() {
+            LateOff.look(use);
+        }
+    }
+
     @Test
     void as5_initialisedInTheRunOff() {
         status(false);
         // The first run decides: a later one finds the class initialised.
-        assertEquals(0, S5ScanTest.run(new InitialisesLate(), 1).programs());
-        is(Answer.UNSUPPORTED, new InitialisesLate());
+        assertEquals(0, S5ScanTest.run(new InitialisesLateOff(), 1).programs());
+        is(Answer.UNSUPPORTED, new InitialisesLateOff());
     }
 
     private static final class SwitchesOff extends Asserting {

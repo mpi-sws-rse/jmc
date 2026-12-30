@@ -47,6 +47,8 @@ final class LifecycleCase {
     final String name;
     Set<V> verdicts;
     Set<String> reasons = Set.of();
+    /** How the detail of the verdict begins; {@code null} if not tested. */
+    String detail;
     String failureClass;
     Limits limits = LONG;
     long minMs;
@@ -123,6 +125,12 @@ final class LifecycleCase {
     @SafeVarargs
     final LifecycleCase failures(Class<? extends Throwable>... kinds) {
         this.failures = List.of(kinds);
+        return this;
+    }
+
+    /** How the detail of the verdict must begin. */
+    LifecycleCase detail(String text) {
+        this.detail = text;
         return this;
     }
 
