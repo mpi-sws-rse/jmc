@@ -409,7 +409,9 @@ If a check with such a strategy finds no failure but has not seen all accesses, 
 such as `array elements not tracked in java.nio.ByteBuffer.wrap`: executions can be missing. The log says so, and
 `JmcModelCheckerReport.getIncomplete()` returns the reason; a JUnit test still passes. The reasons are:
 
-- The events are switched off, or `instrumentationLevel` is `sync_points_only`.
+- The events are switched off, or `instrumentationLevel` is `sync_points_only`. The strategies `jmt`, `jmt-blocked`
+  and `jmt-well-behaved` do not run at that level: the check ends with "not supported", since they need the events of
+  fields.
 - A library got an array of the program (as an array; for `Object` see below): what it does with the elements is not
   seen. An array made for the call alone, as for `String.format("%s", x)`, does not count. If the call came in a static
   initializer or before the check, all later checks of the JVM say so. Copy the elements in a loop instead, or let the
