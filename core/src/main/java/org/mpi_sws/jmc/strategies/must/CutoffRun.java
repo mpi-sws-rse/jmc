@@ -89,7 +89,7 @@ import java.util.function.BiFunction;
  * <p><b>Bound</b> (item R8 of DESIGN-A 10.4). After a phase stops making progress, {@code run} returns within the rest
  * of its limit, plus one poll, plus two times {@code drainMillis}, if the JVM schedules the caller. The time before the
  * check thread starts is not included: the initialisation of JMC's classes, and the wait for the end of another check,
- * at most 10 s ({@code jmc.reset.threadWaitMillis}). Without {@code
+ * at most {@code jmc.reset.threadWaitMillis}, by default 10 s. Without {@code
  * totalMillis} nothing is promised about the length of a run that makes progress. The caller interrupts nobody.
  * If SAFE would be the verdict, the last look for plain threads takes about 1 s more at most, with one exception: it
  * takes the monitors of thread groups and asks each thread for its state and its stack. A program that holds such a
@@ -409,8 +409,8 @@ public final class CutoffRun {
 
     /**
      * As {@link OneCheck} does for a check: the caller can be a thread of the program that runs. It is a limit of the
-     * check that runs, up to the last look at its notes. A note made while no program runs is lost: the next check
-     * deletes it.
+     * check that runs, up to the last look at its notes, which can come after the end of the check; so the note is made
+     * whether or not a check runs. One made while no program runs is lost: the next check deletes it.
      */
     private static void noteAttempt() {
         CheckLimits.note("the thread \"" + Thread.currentThread().getName() + "\" tried to begin a cutoff run during"
@@ -420,9 +420,7 @@ public final class CutoffRun {
 
     private static void refuseAfterACheck() {
         if (JmcRuntime.strategy() != null) {
-            if (JmcRefusal.inACheck()) {
-                noteAttempt();
-            }
+            noteAttempt();
             throw new IllegalStateException("a JMC check ran in this JVM before");
         }
     }

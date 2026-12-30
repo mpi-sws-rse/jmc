@@ -49,6 +49,8 @@ final class LifecycleCase {
     Set<String> reasons = Set.of();
     /** How the detail of the verdict begins; {@code null} if not tested. */
     String detail;
+    /** How it ends; {@code null} if not tested. */
+    String detailEnd;
     String failureClass;
     Limits limits = LONG;
     long minMs;
@@ -131,6 +133,12 @@ final class LifecycleCase {
     /** How the detail of the verdict must begin. */
     LifecycleCase detail(String text) {
         this.detail = text;
+        return this;
+    }
+
+    /** How it must end, if a part between depends on the kind of the threads. */
+    LifecycleCase detailEnd(String text) {
+        this.detailEnd = text;
         return this;
     }
 

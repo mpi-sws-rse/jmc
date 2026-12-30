@@ -14,9 +14,11 @@ import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 import org.mpi_sws.jmc.runtime.CheckAssumptions;
 import org.mpi_sws.jmc.runtime.CheckLimits;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
+import org.mpi_sws.jmc.strategies.must.LifecycleBridge;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Set;
 import java.util.Timer;
 import java.util.TimerTask;
@@ -152,6 +154,13 @@ class C6LastLookTest {
                 + " \"other-check\" tried to begin another check during this one");
     }
 
+    /** The same with the first cutoff run of the JVM: it finds that a check has run, and none that runs. */
+    @Test
+    void cutoffRunDuringTheLook_isUnsupported() throws Exception {
+        unsupported("late/cutoff", "executions by length {1=2}: a proof would hold only under a limit: the thread"
+                + " \"other-check\" tried to begin a cutoff run during this check");
+    }
+
     /** Each check deletes the notes of the one before, so they have to be read after each. */
     @Test
     void attemptDuringTheFirstOfTwoChecks_isUnsupported() throws Exception {
@@ -219,7 +228,7 @@ class C6LastLookTest {
                         .anyMatch(t -> t.getName().equals("jmc-path-solver"));
                 Set<String> others = new TreeSet<>();
                 if (c[0].equals("late")) {
-                    Exploration.beforeTheLook = () -> onAThread(Child::anotherCheck);
+                    Exploration.beforeTheLook = () -> onAThread(c.length > 1 ? Child::cutoffRun : Child::anotherCheck);
                 }
                 if (c[0].equals("between")) {
                     runner.onStrategy = s -> others.add(onAThread(Child::anotherCheck));
@@ -247,6 +256,15 @@ class C6LastLookTest {
                 return "it ran";
             } catch (JmcCheckerException e) {
                 return e.getMessage().split(",")[0];
+            }
+        }
+
+        private static String cutoffRun() {
+            try {
+                return LifecycleBridge.runCutoffEngine(() -> { }, new LifecycleBridge.Setting(60_000, 60_000, 1_000, 1,
+                        List.of(AssertionError.class), null), 1).toString();
+            } catch (IllegalStateException e) {
+                return e.getMessage();
             }
         }
 

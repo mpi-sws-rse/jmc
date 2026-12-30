@@ -266,6 +266,15 @@ class LastLookTest {
                 + " begin a cutoff run during this check"), line);
     }
 
+    /** After a check that has ended the attempt is noted too. The next check does not take the note over. */
+    @Test
+    void cutoffRunBetweenTwoChecks_isNoLimitOfTheSecond() throws Exception {
+        String line = run("cutoffBetweenChecks");
+        assertTrue(line.startsWith("a JMC check ran in this JVM before, noted: [the thread \"other-check\" tried to"
+                + " begin a cutoff run during this check"), line);
+        assertTrue(line.endsWith("], limits of the next check: []"), line);
+    }
+
     /**
      * The engine of {@code must} does not ask for the accesses to array elements. The checker asks the {@link
      * RunControl} around it, which does not pass the question on. On the day that this is true for the engine, {@code
@@ -311,6 +320,12 @@ class LastLookTest {
                     out = ofTheTest;
                 } else if (c[0].equals("cutoffInACheck")) {
                     out = cutoffInACheck();
+                } else if (c[0].equals("cutoffBetweenChecks")) {
+                    JmcFunctionalTestTarget nothing = new JmcFunctionalTestTarget("other", () -> { });
+                    new JmcModelChecker(other()).check(nothing);
+                    startAnother("cutoff-thread");
+                    out = said + ", noted: " + CheckLimits.noted() + ", limits of the next check: "
+                            + new JmcModelChecker(other()).check(nothing).getLimits();
                 } else if (c[0].equals("waits")) {
                     FutureTask<String> run = new FutureTask<>(() -> verdict(new String[] {"long"}));
                     Thread t = new Thread(run, "runs the check");
