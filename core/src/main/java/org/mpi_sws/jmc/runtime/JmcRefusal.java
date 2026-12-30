@@ -343,7 +343,8 @@ public final class JmcRefusal {
 
     /**
      * Leaves the calling thread out of {@link #plainThreadLeft} until the result is closed: a thread of JMC that waits
-     * with a time limit for a check on another thread. It must not run code of the program in that time.
+     * with a time limit for a check on another thread. It must not run code of the program in that time. If the
+     * result is never closed, a thread that is used again later, such as one of a pool, stays left out.
      *
      * @return ends this
      */

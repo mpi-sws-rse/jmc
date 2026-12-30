@@ -652,6 +652,7 @@ public class JmcModelChecker {
                 reportFailureOfATask(dummyReport);
                 LOGGER.debug("Halting execution: re-execution requested in a replay");
             } else {
+                failed = true;
                 logFailureOfATask();
                 dummyReport.setErrorMessage(e.getMessage());
                 LOGGER.error("Halting execution: due to exception: {}", e.getMessage());

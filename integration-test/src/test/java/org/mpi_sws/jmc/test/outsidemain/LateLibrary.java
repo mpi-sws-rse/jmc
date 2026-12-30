@@ -76,6 +76,24 @@ final class LateLibrary {
                     PlainLocks.sleep(200);
                 }
                 case "waits for a process" -> process(false);
+                case "waits for the collector" -> {
+                    Thread t =
+                            new Thread(
+                                    () -> {
+                                        try {
+                                            new java.lang.ref.ReferenceQueue<>().remove();
+                                        } catch (InterruptedException e) {
+                                            // ends
+                                        }
+                                    },
+                                    "library");
+                    t.start();
+                    open = () -> {
+                        t.interrupt();
+                        t.join();
+                    };
+                    PlainLocks.sleep(200);
+                }
                 case "virtual waits for a process" -> process(true);
                 case "sleeps in a call of JUnit" -> {
                     Thread t =

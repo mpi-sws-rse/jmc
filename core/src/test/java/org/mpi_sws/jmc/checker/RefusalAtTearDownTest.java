@@ -122,6 +122,55 @@ class RefusalAtTearDownTest {
                 assertThrows(JmcCheckerException.class, () -> checker.check(target(() -> {}))));
     }
 
+    private static final class Replays extends RandomSchedulingStrategy implements ReplayableSchedulingStrategy {
+
+        Replays(Path reportPath) {
+            super(1L, reportPath.toString());
+        }
+
+        @Override
+        public void recordTrace() {}
+
+        @Override
+        public void replayRecordedTrace() {}
+    }
+
+    /** A replay looks for threads that are left as a check does, unless it has a failure. */
+    @Test
+    void aReplayWithAThreadThatIsLeft() throws Exception {
+        JmcModelChecker checker =
+                new JmcModelChecker(
+                        new JmcCheckerConfiguration.Builder()
+                                .reportPath(reportPath.toString())
+                                .strategyConstructor(config -> new Replays(reportPath))
+                                .build());
+        Thread left =
+                new Thread(
+                        () -> {
+                            try {
+                                Thread.sleep(60_000);
+                            } catch (InterruptedException e) {
+                                // ends
+                            }
+                        },
+                        "left");
+        checker.replay(target(() -> {}));
+        left.start();
+        try {
+            String message =
+                    assertThrows(JmcCheckerException.class, () -> checker.replay(target(() -> {}))).getMessage();
+            assertTrue(message.contains("still runs at the end of the check (java.lang.Thread \"left\")"), message);
+            checker.replay(
+                    target(
+                            () -> {
+                                throw new AssertionError("of the program");
+                            }));
+        } finally {
+            left.interrupt();
+            left.join();
+        }
+    }
+
     /** The failure came first, in an iteration without a refusal. */
     @Test
     void aFailureOfTheProgramStaysTheOneReported() throws Exception {
