@@ -1780,6 +1780,27 @@ public class JmcRuntime {
         }
     }
 
+    /**
+     * The class whose static initializer the calling thread runs, if the JVM runs that initializer only once: the
+     * execution that uses the class first then has events that no other one has. The innermost initializer decides. That
+     * of an enum, an interface, a class with a finalizer or a class that is not instrumented runs once; that of any
+     * other class runs again in every execution.
+     * A thread that such an initializer starts is not seen. Walks the stack.
+     *
+     * @return the name of the class, or {@code null} if there is none
+     */
+    public static String initializerThatRunsOnce() {
+        return StackWalker.getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE)
+                .walk(
+                        frames ->
+                                frames.takeWhile(f -> !f.getClassName().equals(CHECKER))
+                                        .filter(f -> OutsideStatics.isInitializer(f.getMethodName()))
+                                        .findFirst()
+                                        .filter(f -> !OutsideStatics.runsAgain(f))
+                                        .map(StackWalker.StackFrame::getClassName))
+                .orElse(null);
+    }
+
     private static boolean isBelowAStaticInitializer() {
         // The frames above the call of the checker are no part of the program.
         return StackWalker.getInstance()
