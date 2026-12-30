@@ -231,7 +231,8 @@ public class JmcVisitor {
 
         if (finalizerVisitor.hasFinalizer()) {
             ONLY_CALLS.set(true);
-            byte[] noted = JmcUntrackedArrays.note(classFileBuffer, level, hierarchy);
+            byte[] noted =
+                    JmcFinalizerClass.note(JmcUntrackedArrays.note(classFileBuffer, level, hierarchy));
             return managedStatics ? staticUseCalls(noted) : noted;
         }
 

@@ -319,6 +319,8 @@ such as `array elements not tracked in java.nio.ByteBuffer.wrap`: executions can
   initializer or before the check, all later checks of the JVM say so. Copy the elements in a loop instead, or let the
   agent instrument the library.
 - An enum or a class with a finalizer uses an array: the agent does not change such classes.
+- A method of a class with a finalizer (`protected void finalize()`) runs, under every strategy: the agent leaves the
+  class as it is, and a race or a lock in it is not seen. Remove the finalizer, or test the class without it.
 - A method is too large for the added code.
 
 JMC knows what these methods do with the elements, so they are no such reason: `clone` of an array, `System.arraycopy`,

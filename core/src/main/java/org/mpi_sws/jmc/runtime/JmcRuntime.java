@@ -90,6 +90,18 @@ public class JmcRuntime {
         INCOMPLETE.add(reason);
     }
 
+    /**
+     * Notes that code of a class with a finalizer runs. The agent puts the call there, since it leaves such a
+     * class as it is: an access to a field or a lock in it is no event.
+     *
+     * @param type the name of the class
+     */
+    public static void noteClassWithFinalizer(String type) {
+        if (JmcRefusal.inACheck() && !Generation.isLeftover()) {
+            noteIncomplete("the code of the class " + type + " is not tracked, because it has a finalizer");
+        }
+    }
+
     /** The reason if main has ended the check itself. */
     public static final String ENDED_BY_THE_PROGRAM = "the program ended the check with HaltCheckerException";
 
