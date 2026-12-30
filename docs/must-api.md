@@ -294,4 +294,5 @@ visible message may name main, a visible role or a payload-nameable role, never 
   `assert` statements need `-ea` on the launcher's JVM; `throw new AssertionError(...)` works without it. The
   launcher tests `exit1_assertionInProcess`, `exit1_assertionInMain` and `exit1_assertionInMain_onLastIteration`
   (`core/src/test/java/org/mpi_sws/jmc/mp/launch/MpLauncherTest.java`) prove this.
-- A `finally` block of a process may run after the process was stopped; it must not block, loop, or use this API.
+- A `finally` block of a process may run after the process was stopped; it must not block, loop, use this
+  API or, if the check models shared memory, use that.
