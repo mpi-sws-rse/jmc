@@ -297,6 +297,7 @@ final class JmcVectorContent<E> {
         private int value;
 
         IntField(int first) {
+            JmcRuntimeUtils.created(this);
             set(first);
         }
 
@@ -333,6 +334,7 @@ final class JmcVectorContent<E> {
         private T value;
 
         Field(T first) {
+            JmcRuntimeUtils.created(this);
             set(first);
         }
 

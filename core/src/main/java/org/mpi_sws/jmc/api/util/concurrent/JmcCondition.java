@@ -138,7 +138,7 @@ final class JmcCondition implements Condition {
             // It would take a signal from another thread. It is halted again, with the lock held.
             JmcRuntime.haltAgain();
         }
-        JmcReentrantLock mine = new JmcReentrantLock(new Object());
+        JmcReentrantLock mine = JmcReentrantLock.onNewObject();
         mine.lock();
         // The program works with this class also for main and the threads of a pool.
         Waiter waiter = new Waiter(JmcThread.currentThread(), mine);

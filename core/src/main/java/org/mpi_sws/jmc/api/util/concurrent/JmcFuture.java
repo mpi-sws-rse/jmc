@@ -197,7 +197,7 @@ public class JmcFuture<T> implements RunnableFuture<T> {
      */
     final void reportStart(Long previous) {
         if (previous != null) {
-            beginOrRemove = new JmcReentrantLock(new Object());
+            beginOrRemove = JmcReentrantLock.onNewObject();
         }
         thread.reportStart(previous);
     }

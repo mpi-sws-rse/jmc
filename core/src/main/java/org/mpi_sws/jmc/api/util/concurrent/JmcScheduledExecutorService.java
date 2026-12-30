@@ -72,6 +72,7 @@ public class JmcScheduledExecutorService  extends ScheduledThreadPoolExecutor {
         counter = new AtomicInteger(0);
         capacity = Math.max(1, corePoolSize);
         names = new JmcPoolNames(capacity);
+        JmcRuntimeUtils.created(this);
         startWorkers();
     }
 
@@ -86,6 +87,7 @@ public class JmcScheduledExecutorService  extends ScheduledThreadPoolExecutor {
         counter = new AtomicInteger(0);
         capacity = Math.max(1, corePoolSize);
         names = new JmcPoolNames(capacity);
+        JmcRuntimeUtils.created(this);
         startWorkers();
 
     }

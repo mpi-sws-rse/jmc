@@ -1642,9 +1642,17 @@ public class JmcRuntime {
 
     /** Tells the strategy of an object that the calling task has created, if it is one of the check. */
     static void created(Object object) {
-        Long task = taskOfCaller();
-        if (task != null) {
-            strategy().created(task, object);
+        if (taskOfCaller() == null) {
+            return;
+        }
+        Generation.beginDelivery();
+        try {
+            Long task = taskOfCaller();
+            if (task != null) {
+                strategy().created(task, object);
+            }
+        } finally {
+            Generation.endDelivery();
         }
     }
 

@@ -258,6 +258,13 @@ public class JmcReentrantLock implements Lock {
         this.lockObj = lockObj;
     }
 
+    /** A lock of JMC itself, on a new object that its events name. */
+    static JmcReentrantLock onNewObject() {
+        Object object = new Object();
+        JmcRuntimeUtils.created(object);
+        return new JmcReentrantLock(object);
+    }
+
     /**
      * The name of a monitor in the events of its lock. The events of a monitor and of the fields of
      * its object carry the same instance, so a monitor has a name that no field can have.

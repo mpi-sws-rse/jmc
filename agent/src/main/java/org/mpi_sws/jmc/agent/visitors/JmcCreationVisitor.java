@@ -21,15 +21,18 @@ final class JmcCreationVisitor extends ClassVisitor {
 
     private static final String UTILS = "org/mpi_sws/jmc/runtime/JmcRuntimeUtils";
 
-    JmcCreationVisitor(ClassVisitor next) {
+    private final ClassHierarchy hierarchy;
+
+    JmcCreationVisitor(ClassVisitor next, ClassHierarchy hierarchy) {
         super(Opcodes.ASM9, next);
+        this.hierarchy = hierarchy;
     }
 
     @Override
     public MethodVisitor visitMethod(
             int access, String name, String descriptor, String signature, String[] exceptions) {
         MethodVisitor next = super.visitMethod(access, name, descriptor, signature, exceptions);
-        return next == null ? null : new Creations(api, next, name.equals("<init>"));
+        return next == null ? null : new Creations(api, next, hierarchy, name.equals("<init>"));
     }
 
     private static final class Creations extends MethodVisitor {
@@ -43,8 +46,11 @@ final class JmcCreationVisitor extends ClassVisitor {
         /** Whether the constructor has not called {@code super(...)} or {@code this(...)} yet. */
         private boolean beforeSuper;
 
-        Creations(int api, MethodVisitor next, boolean isConstructor) {
+        private final ClassHierarchy hierarchy;
+
+        Creations(int api, MethodVisitor next, ClassHierarchy hierarchy, boolean isConstructor) {
             super(api, next);
+            this.hierarchy = hierarchy;
             beforeSuper = isConstructor;
         }
 
@@ -109,9 +115,25 @@ final class JmcCreationVisitor extends ClassVisitor {
                     super.visitMethodInsn(
                             Opcodes.INVOKESTATIC, UTILS, "created", "(Ljava/lang/Object;)V", false);
                 }
-            } else if (opcode != Opcodes.INVOKESTATIC && name.equals("clone") && descriptor.startsWith("()L")) {
+            } else if (makesObject(opcode, owner, name, descriptor)) {
                 created();
             }
+        }
+
+        /**
+         * Whether a call gives a new object that no constructor of an instrumented class has made. Not each {@code
+         * clone()}: that of the program can return an object that another task has made.
+         */
+        private boolean makesObject(int opcode, String owner, String name, String descriptor) {
+            return JmcArrayCalls.makesArray(hierarchy, opcode, owner, name, descriptor)
+                    || opcode == Opcodes.INVOKESPECIAL
+                            && owner.startsWith("java/")
+                            && name.equals("clone")
+                            && descriptor.equals("()Ljava/lang/Object;")
+                    || owner.startsWith("java/util/")
+                            && name.equals("toArray")
+                            && descriptor.equals("()[Ljava/lang/Object;")
+                    || owner.equals("java/lang/reflect/Array") && name.equals("newInstance");
         }
 
         @Override
