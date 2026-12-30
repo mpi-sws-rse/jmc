@@ -10,6 +10,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
+import org.mpi_sws.jmc.mp.Premise;
 import org.mpi_sws.jmc.mp.events.CommunicationModel;
 import org.mpi_sws.jmc.mp.summary.PairingCheck;
 import org.mpi_sws.jmc.mp.summary.RunIdentity;
@@ -17,6 +18,7 @@ import org.mpi_sws.jmc.mp.summary.SetIndex;
 import org.mpi_sws.jmc.mp.summary.SpecificationFile;
 import org.mpi_sws.jmc.mp.summary.Summary;
 import org.mpi_sws.jmc.mp.summary.SummaryExporter;
+import org.mpi_sws.jmc.runtime.CheckLimits;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.strategies.SchedulingStrategyFactory;
 import org.mpi_sws.jmc.strategies.mp.GraphReplayStrategy;
@@ -666,6 +668,8 @@ public final class MpLauncher {
                 return usage("--tau, --depth and --cache need --split");
             }
             if (workerDir != null) {
+                // A worker notes a thread that is left out only after its last result, so none may be left out there.
+                System.clearProperty("jmc.threads.vouched");
                 // The worker summarises when run.json says so (an export or an online check), with the
                 // program's roles; it loads the specification named in run.json, never one of its own.
                 MpProgram wp = program instanceof MpProgram m ? m : null;
@@ -682,6 +686,7 @@ public final class MpLauncher {
 
         System.out.println("program:    " + programClass.getName());
         System.out.println("strategy:   " + strategy);
+        printPremise(strategy);
         System.out.println("iterations: " + (iterations == 0 ? "unbounded, timeout " + timeoutSeconds + " s"
                 : iterations + " requested"));
         System.out.println("seed:       " + seed);
@@ -699,6 +704,7 @@ public final class MpLauncher {
 
         JmcModelCheckerReport report = null;
         String failure = null;
+        Throwable thrown = null;
         long startNanos = System.nanoTime();
         try {
             JmcCheckerConfiguration.Builder builder =
@@ -730,8 +736,10 @@ public final class MpLauncher {
                                     // daemons run on after main's body (raises nothing without them)
                                     () -> MpProcess.runMain(watched)));
         } catch (JmcCheckerException e) {
+            thrown = e;
             failure = e.getMessage() != null ? e.getMessage() : e.toString();
         } catch (RuntimeException | Error e) {
+            thrown = e;
             // The checker lets an Error (an AssertionError raised by main) out unwrapped.
             failure = e.toString();
         }
@@ -747,7 +755,12 @@ public final class MpLauncher {
             int blocked = report.getBlockedIterations();
             System.out.println("ran:        " + total + " iterations");
             System.out.println("blocked:    " + blocked + " (counted by the strategy)");
-            System.out.println("completed:  " + (total - blocked));
+            int completed = report.getCompletedIterations();
+            System.out.println("completed:  " + completed);
+            if (completed + blocked != total) {
+                System.out.println("cut short:  " + (total - completed - blocked)
+                        + " (ended at a state visited before, or at a limit)");
+            }
             System.out.printf(
                     Locale.ROOT,
                     "rate:       %.1f iterations/s%n",
@@ -758,6 +771,7 @@ public final class MpLauncher {
             if (report.getIncomplete() != null) {
                 System.out.println("incomplete: " + report.getIncomplete());
             }
+            printLimits(report.getLimits());
         }
         System.out.printf(Locale.ROOT, "elapsed:    %.3f s%n", elapsedSeconds);
         System.out.println("observed:   " + program);
@@ -890,9 +904,13 @@ public final class MpLauncher {
                 // The check completed; only the launcher's output could not be written.
                 return EXIT_REFUSED;
             }
+            if ("reports".equals(verdict)) {
+                // The miss is real, whatever ended the check after it; a split run says the same.
+                return EXIT_VIOLATION;
+            }
             MpFailureKind kind = mustStrategy != null ? mustStrategy.failureKind()
                     : recorder != null ? recorder.failureKind() : sampler != null ? sampler.failureKind() : null;
-            return status(MpOutcome.ofFailure(kind, watched.seen()));
+            return status(MpOutcome.ofFailure(kind, watched.seen(), thrown));
         }
         if (verdict == null && assertionIterations > 0) {
             // Count and export: an execution with a failed assertion is a violation (the export is written). The
@@ -1451,6 +1469,7 @@ public final class MpLauncher {
         String classPath = System.getProperty("java.class.path");
         System.out.println("program:    " + programClass.getName());
         System.out.println("strategy:   must");
+        printPremise("must");
         System.out.println("iterations: unbounded, timeout " + timeoutSeconds + " s");
         System.out.println("seed:       " + seed);
         System.out.println("reportPath: " + reportPath);
@@ -1517,6 +1536,7 @@ public final class MpLauncher {
                 }
                 partialNanos = System.nanoTime() - exportStart;
             }
+            printLimitsOfTheRun(runDir);
             if (result.timedOut()) {
                 // With or without an export: the distinct counts reached so far, marked partial.
                 printPartialCount(result, runDir);
@@ -1544,6 +1564,7 @@ public final class MpLauncher {
         System.out.println("ran:        " + result.ran() + " iterations");
         System.out.println("blocked:    " + result.blockedIterations() + " (counted by the strategy)");
         System.out.println("completed:  " + (result.ran() - result.blockedIterations()));
+        printLimitsOfTheRun(runDir);
         System.out.println("items:      " + result.itemIterations() + (result.workersLost() == 0 ? ""
                 : "; " + result.workersLost() + " worker(s) lost, the run continued without them"));
         System.out.printf(Locale.ROOT, "elapsed:    %.3f s%n", elapsedSeconds);
@@ -1872,6 +1893,7 @@ public final class MpLauncher {
         // replayed process must fail the same check at the same point, and its awaiter goes on.
         replay.setAssertionsAsErr(GraphReplayStrategy.hasError(threads));
         String failure = null;
+        List<String> limits = List.of();
         try {
             JmcCheckerConfiguration config = new JmcCheckerConfiguration.Builder()
                     .strategyType("mp-random")
@@ -1882,8 +1904,8 @@ public final class MpLauncher {
                     .wipeReportPath(true)
                     .strategyConstructor(c -> replay)
                     .build();
-            new JmcModelChecker(config).check(new JmcFunctionalTestTarget(programClass.getName(),
-                    () -> MpProcess.runMain(program)));
+            limits = new JmcModelChecker(config).check(new JmcFunctionalTestTarget(programClass.getName(),
+                    () -> MpProcess.runMain(program))).getLimits();
         } catch (JmcCheckerException e) {
             failure = e.getMessage() != null ? e.getMessage() : e.toString();
         } catch (RuntimeException | Error e) {
@@ -1903,6 +1925,7 @@ public final class MpLauncher {
             status = namedCommand != null && JmcRuntime.boundMessage() != null ? EXIT_INCOMPLETE : 1;
         } else {
             System.out.println("replay: reproduced (" + replay.events() + " events, " + threads.size() + " threads)");
+            printLimits(limits);
             status = 0;
         }
         for (String w : new java.util.LinkedHashSet<>(warnings)) {
@@ -2533,5 +2556,32 @@ public final class MpLauncher {
                         + " [--no-pairing-check] [--witness <file or dir/>]] [--graphs <store> [--graphs-limit N]]"
                         + " [--split W [--k K]] [--worker <run dir> <id>]");
         return 2;
+    }
+
+    /** The limits of a run with {@code --split}: those of the root, whose check ran in this JVM, and of the workers. */
+    private static void printLimitsOfTheRun(Path runDir) {
+        java.util.Set<String> limits = new java.util.LinkedHashSet<>(CheckLimits.noted());
+        try {
+            limits.addAll(SplitWorker.limits(runDir));
+        } catch (IOException | RuntimeException e) {
+            limits.add("the limits of the workers' executions could not be read (" + e + ")");
+        }
+        printLimits(List.copyOf(limits));
+    }
+
+    /** What every result of the strategy takes for granted. Printed at the start, so a run that is killed has it too. */
+    private static void printPremise(String strategy) {
+        String premise = strategy.equals("must") ? MustStrategy.premiseNow()
+                : strategy.equals("mp-state") ? Premise.NOTHING_SHARED : null;
+        if (premise != null) {
+            System.out.println("premise:    " + premise);
+        }
+    }
+
+    /** What the result does not cover, one line each; no line if there is nothing. */
+    private static void printLimits(List<String> limits) {
+        for (String limit : limits) {
+            System.out.println("limit:      " + limit);
+        }
     }
 }

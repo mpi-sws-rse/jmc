@@ -29,7 +29,7 @@ import java.util.function.LongSupplier;
  *       included; {@link #found()} then names what was in use without a collection.
  * </ul>
  */
-final class HeapWatch {
+public final class HeapWatch {
 
     /**
      * The system property that sets the limit, a percentage of the greatest heap size of the JVM, from 1
@@ -80,9 +80,28 @@ final class HeapWatch {
      * @throws IllegalArgumentException if the property is not a whole number from 0 to 100
      */
     static HeapWatch ofJvm() {
+        return ofJvm(PROPERTY);
+    }
+
+    /**
+     * Creates a watch of this JVM whose limit is set by another system property than {@link #PROPERTY}, with the
+     * same values and the same default.
+     *
+     * @param property the name of the system property
+     * @return the watch
+     * @throws IllegalArgumentException if the property is not a whole number from 0 to 100
+     */
+    public static HeapWatch ofJvm(String property) {
         Runtime runtime = Runtime.getRuntime();
+        int percent;
+        try {
+            percent = percent(System.getProperty(property));
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException(property + " must be from 0 to 100, not "
+                    + System.getProperty(property), e);
+        }
         return new HeapWatch(() -> runtime.totalMemory() - runtime.freeMemory(), runtime.maxMemory(),
-                System::gc, percent(System.getProperty(PROPERTY)));
+                System::gc, percent);
     }
 
     /**
@@ -123,7 +142,7 @@ final class HeapWatch {
      *
      * @return whether the part in use after a collection is at least the limit less the margin
      */
-    boolean full() {
+    public boolean full() {
         if (percent == 0 || max <= 0 || max == Long.MAX_VALUE || !above(used.getAsLong(), percent)) {
             return false;
         }
@@ -147,7 +166,7 @@ final class HeapWatch {
      *
      * @return for instance {@code "460 MB of 512 MB in use after a collection was asked for"}
      */
-    String found() {
+    public String found() {
         return (usedWhenFull >> 20) + " MB of " + (max >> 20) + " MB in use after a collection was asked for";
     }
 }

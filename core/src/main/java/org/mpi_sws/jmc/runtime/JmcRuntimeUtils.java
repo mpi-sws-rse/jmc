@@ -7,6 +7,10 @@ import org.mpi_sws.jmc.api.util.concurrent.JmcReentrantLock;
 import org.mpi_sws.jmc.api.util.concurrent.JmcThread;
 import org.mpi_sws.jmc.runtime.scheduling.PrimitiveValue;
 import org.mpi_sws.jmc.runtime.scheduling.ReadValue;
+import org.mpi_sws.jmc.strategies.mp.MpAwareStrategy;
+import org.mpi_sws.jmc.strategies.mp.TrustedFailures;
+import org.mpi_sws.jmc.strategies.must.MustStrategy;
+import org.mpi_sws.jmc.strategies.trust.MeasureGraphCoverageStrategy;
 
 
 import org.mpi_sws.jmc.strategies.SchedulingStrategy;
@@ -607,6 +611,58 @@ public class JmcRuntimeUtils {
         return JmcThread.class.isAssignableFrom(t.getClass());
     }
 
+    /**
+     * Whether the accesses to a final field that another thread can read before it is written are
+     * reported. Not outside a check, and not to a strategy that explores messages only: the guard of a
+     * receive reads final fields while the runtime handles the event. {@code must} with shared memory explores
+     * the accesses to fields and gets them; a guard must not read such a field then, as any other shared one.
+     *
+     * @return whether they are
+     */
+    public static boolean reportsFinalFields() {
+        if (!JmcRefusal.inACheck()) {
+            return false;
+        }
+        SchedulingStrategy strategy = JmcRuntime.strategy();
+        if (strategy instanceof MeasureGraphCoverageStrategy coverage) {
+            strategy = coverage.measured();
+        }
+        if (strategy instanceof TrustedFailures) {
+            // It judges the failures of processes that share no memory.
+            return false;
+        }
+        if (strategy instanceof MustStrategy must) {
+            return must.exploresFields();
+        }
+        return strategy != null && !(strategy instanceof MpAwareStrategy);
+    }
+
+    /**
+     * Refuses a generated method of a record whose constructor gives the object to others before it writes
+     * the components: JMC does not see that the method reads them.
+     *
+     * @param method the name of the method
+     */
+    public static void refuseEarlyRecord(String method) {
+        if (reportsFinalFields()) {
+            JmcRefusal.refuse(
+                    method
+                            + ", generated for a record whose constructor gives the object to others before it"
+                            + " writes the components");
+        }
+    }
+
+    private static final String UNSEEN_WRITES =
+            "JMC does not see a write of a field by deserialization: that another thread reads the"
+                    + " field before such a write is not covered.";
+
+    /** Called before the program writes fields by deserialization. */
+    public static void noteUnseenWrites() {
+        if (JmcRefusal.inACheck()) {
+            CheckLimits.note(UNSEEN_WRITES);
+        }
+    }
+
     // Synchronized method and blocks calls are replaced with calls to
     // These methods which maintains state in a static global instance
     // of `JmcSyncLockStore`.
@@ -739,6 +795,58 @@ public class JmcRuntimeUtils {
     }
 
     /**
+     * The object whose monitor the events of a lock stand for.
+     *
+     * @param instance the {@code instance} of an event of a lock, or the {@code object} of one of {@code wait} and
+     *     {@code notify}
+     * @return the object; {@code instance} itself for a lock that is no monitor
+     */
+    public static Object objectOfMonitor(Object instance) {
+        Object object = instance instanceof Integer number ? syncMethodLocksStore.numbers.get(number) : null;
+        return object == null ? instance : object;
+    }
+
+    /**
+     * Called when a class has created an object or an array, with the agent option {@code readValues} and not
+     * with {@code instrumentationLevel=sync_points_only}. An object comes
+     * once for each constructor of an instrumented class that it runs, the superclass first, and once more after
+     * {@code new}. JMC's own classes with a state that events describe call it before the first of these events.
+     *
+     * @param object the object
+     */
+    public static void created(Object object) {
+        if (object != null) {
+            JmcRuntime.created(object);
+        }
+    }
+
+    /**
+     * Called when a constructor begins that writes a final field and can let its object out later, before it ends, with
+     * the agent option {@code readValues}. Java guarantees the field only from the end of the constructor on.
+     *
+     * @param type the name of the class
+     */
+    public static void handsOutBeforeItsEnd(String type) {
+        JmcRuntime.handsOutBeforeItsEnd(type);
+    }
+
+    /**
+     * As {@link #created} for a new array of several dimensions, whose inner arrays are new too and come after it.
+     *
+     * @param array the array
+     */
+    public static void createdWithInner(Object[] array) {
+        created(array);
+        for (Object inner : array) {
+            if (inner instanceof Object[] deeper) {
+                createdWithInner(deeper);
+            } else {
+                created(inner);
+            }
+        }
+    }
+
+    /**
      * Clears all synchronization locks.
      *
      * <p>This method clears the internal store of synchronization locks.
@@ -779,7 +887,7 @@ public class JmcRuntimeUtils {
      */
     private static class JmcSyncLocksStore {
         private final Map<Object, JmcReentrantLock> locks = new IdentityHashMap<>();
-        private final Set<Integer> numbers = new HashSet<>();
+        private final Map<Integer, Object> numbers = new HashMap<>();
 
         /** Removes all locks. */
         public void clear() {
@@ -799,7 +907,7 @@ public class JmcRuntimeUtils {
             JmcReentrantLock lock = locks.get(object);
             if (lock == null) {
                 int number = System.identityHashCode(object);
-                while (!numbers.add(number)) {
+                while (numbers.putIfAbsent(number, object) != null) {
                     number++;
                 }
                 lock = new JmcReentrantLock(number);

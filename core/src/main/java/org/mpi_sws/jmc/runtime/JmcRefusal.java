@@ -120,10 +120,17 @@ public final class JmcRefusal {
     /**
      * Called by the checker when a check or a replay has ended. Waits for refused work in the common pool,
      * for at most 1 s: the next check would refuse it again.
+     *
+     * @return the text of the refusal of that check, or {@code null}; it can have come after {@link #refused}
      */
-    public static void end() {
+    public static String end() {
         Run last = run;
         run = null;
+        awaitRefusedWork(last);
+        return refused(last);
+    }
+
+    private static void awaitRefusedWork(Run last) {
         if (last == null || !last.leavesWork || Thread.currentThread() instanceof ForkJoinWorkerThread) {
             return;
         }
@@ -135,6 +142,29 @@ public final class JmcRefusal {
                 Thread.currentThread().interrupt();
                 return;
             }
+        }
+    }
+
+    /**
+     * The one place where a refusal enters the record of a check. The first one stays. A cutoff run is told before
+     * another thread can see the record.
+     *
+     * @return whether it is the first
+     */
+    private static boolean enter(Run check, Refusal refusal) {
+        if (check == run) {
+            org.mpi_sws.jmc.strategies.mp.ApiCallers.noteRefusal(refusal.message());
+        }
+        return check.refused.compareAndSet(null, refusal);
+    }
+
+    /**
+     * Tells a cutoff run that JMC cannot answer the calling task, which gets an exception that the program can catch.
+     * Nothing is told for a task past its end or a thread of an earlier check. Never throws.
+     */
+    static void tellTheRun(String message) {
+        if (run != null && !Generation.isLeftover() && !JmcRuntime.isPastItsEnd()) {
+            org.mpi_sws.jmc.strategies.mp.ApiCallers.noteRefusal(message);
         }
     }
 
@@ -297,9 +327,54 @@ public final class JmcRefusal {
             // and the check would report it.
             JmcRuntime.rethrowIfCutShort();
         } else {
-            current.refused.compareAndSet(null, new Refusal(message, null, null));
+            enter(current, new Refusal(message, null, null));
         }
         throw new JmcUnsupportedFeatureException(message);
+    }
+
+    /**
+     * Whether a thread that JMC does not control can still run code of the program ({@link PlainThreads}). To be
+     * asked when the last execution of the check or replay is over and before its result is given; waits up to 1 s
+     * for such a thread. A call that it makes in that time is refused as during the check if {@link #end} was not
+     * called yet.
+     *
+     * @return the text of the refusal, or {@code null} if there is no such thread
+     */
+    public static String plainThreadLeft() {
+        String left = PlainThreads.left();
+        return left == null
+                ? null
+                : "not supported: a thread that JMC does not control still runs at the end of the check ("
+                        + left
+                        + "); what it does later in the program is not seen";
+    }
+
+    /**
+     * Leaves a thread of JMC out of {@link #plainThreadLeft}. Only for a thread that never runs code of the program.
+     *
+     * @param t the thread, before its start; what it starts itself is not left out
+     * @return the thread
+     */
+    public static Thread ownThread(Thread t) {
+        PlainThreads.leaveOut(t);
+        return t;
+    }
+
+    /** Ends what {@link #supervise} has begun. */
+    public interface Supervision extends AutoCloseable {
+        @Override
+        void close();
+    }
+
+    /**
+     * Leaves the calling thread out of {@link #plainThreadLeft} until the result is closed: a thread of JMC that waits
+     * with a time limit for a check on another thread. It must not run code of the program in that time. If the
+     * result is never closed, a thread that is used again later, such as one of a pool, stays left out.
+     *
+     * @return ends this
+     */
+    public static Supervision supervise() {
+        return PlainThreads.leaveOut(Thread.currentThread())::run;
     }
 
     /**
@@ -312,6 +387,12 @@ public final class JmcRefusal {
     public static void refuseAlways(String name) {
         refuse(name);
         throw new UnsupportedOperationException(name);
+    }
+
+    /** Whether the calling thread runs the check or a task of it; refuses nothing. */
+    static boolean isOfTheCheck() {
+        Run current = run;
+        return current != null && (Thread.currentThread() == current.checker || Generation.isKnownThread());
     }
 
     /**
@@ -327,8 +408,8 @@ public final class JmcRefusal {
      *
      * <p>Always recorded, also while the scheduler stops the tasks: the thread is none of them.
      *
-     * <p>Limits. The check ends with the refusal only if the thread comes here before the last iteration
-     * has ended. It does not end if the thread waits for ever without an event, or the program for a thread
+     * <p>Limits. The check ends with the refusal only if the thread comes here before the check has
+     * ended; for one that comes later see {@link #plainThreadLeft}. The check does not end if the thread waits for ever without an event, or the program for a thread
      * that got the exception. If a library shares work between the calling thread and its own, and
      * the calling thread does all of it, nothing is refused here; for parallel streams see {@link
      * #refuseDividedWork}. A thread that an earlier check has left behind is refused in this one.
@@ -348,7 +429,7 @@ public final class JmcRefusal {
                         + " \""
                         + caller.getName()
                         + "\")";
-        if (current.refused.compareAndSet(null, new Refusal(message, null, null))) {
+        if (enter(current, new Refusal(message, null, null))) {
             sayNow(message);
         }
         goOnPlainly(current, message);
@@ -368,20 +449,31 @@ public final class JmcRefusal {
     }
 
     /**
-     * Takes the lock of code that goes on as plain Java, for at most the time that such code has.
+     * Takes the lock of code that goes on as plain Java, for at most the time that such code has. The wait ends with
+     * the check: a thread that the check has stopped may hold the lock for ever.
      *
      * @return the lock
-     * @throws JmcUnsupportedFeatureException if the time is up
+     * @throws JmcUnsupportedFeatureException if the time is up or the check is over
      */
     public static ReentrantLock lockForPlainCode() {
-        ReentrantLock lock = plainLock();
+        Run asked = run;
+        // The check can have ended since the caller was refused; then nobody shares the lock.
+        ReentrantLock lock = asked == null ? new ReentrantLock() : asked.plain;
         long end = System.nanoTime() + MOST_PLAIN_NANOS;
         boolean interrupted = false;
         try {
             while (true) {
                 try {
-                    if (lock.tryLock(end - System.nanoTime(), TimeUnit.NANOSECONDS)) {
+                    if (lock.tryLock(10, TimeUnit.MILLISECONDS)) {
                         return lock;
+                    }
+                    if (run != asked) {
+                        throw new JmcUnsupportedFeatureException(
+                                "not supported: a lock in code that JMC does not control was not free before the check"
+                                        + " ended");
+                    }
+                    if (System.nanoTime() - end < 0) {
+                        continue;
                     }
                     throw new JmcUnsupportedFeatureException(
                             "not supported: a lock in code that JMC does not control was not free for "
@@ -463,7 +555,7 @@ public final class JmcRefusal {
         Generation.exitIfLeftover();
         current.leavesWork = true;
         if (!JmcRuntime.isPastItsEnd()
-                && current.refused.compareAndSet(null, new Refusal(DIVIDED, null, null))) {
+                && enter(current, new Refusal(DIVIDED, null, null))) {
             sayNow(DIVIDED);
         }
         if (part == Part.HELPS && plain) {
@@ -540,7 +632,7 @@ public final class JmcRefusal {
         Run current = run;
         if (current != null && !JmcRuntime.isPastItsEnd()) {
             Generation.exitIfLeftover();
-            current.refused.compareAndSet(null, new Refusal(refusal.getMessage(), refusal.type(), refusal.by()));
+            enter(current, new Refusal(refusal.getMessage(), refusal.type(), refusal.by()));
         }
         return refusal;
     }
@@ -645,10 +737,11 @@ public final class JmcRefusal {
     }
 
     /**
-     * To be called before a field is written by reflection, also if the write then fails: the
-     * check ends as not supported if
-     * an enum, or the class of an enum constant, that the bootstrap loader did not load
-     * declares the field, and it is neither a constant nor added by a compiler.
+     * To be called for a field that is written by reflection: the check ends as not supported
+     * if an enum, or the class of an enum constant, that the bootstrap loader did not load
+     * declares the field, and it is neither a constant nor added by a compiler. A caller that
+     * calls it before the write refuses a write that then fails too; one that calls it after
+     * the write refuses nothing if the write throws.
      *
      * @param field the field that is written
      */
@@ -877,7 +970,7 @@ public final class JmcRefusal {
         Run current = run;
         if (current != null) {
             Generation.exitIfLeftover();
-            current.refused.compareAndSet(null, new Refusal(message, null, null));
+            enter(current, new Refusal(message, null, null));
         }
     }
 
@@ -1202,7 +1295,10 @@ public final class JmcRefusal {
      * @return its message, or {@code null} if there is none
      */
     public static String refused() {
-        Run current = run;
+        return refused(run);
+    }
+
+    private static String refused(Run current) {
         if (current == null) {
             return null;
         }

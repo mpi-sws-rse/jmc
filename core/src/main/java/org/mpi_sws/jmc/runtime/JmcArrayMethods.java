@@ -72,6 +72,8 @@ public final class JmcArrayMethods {
             for (int i = Math.max(0, from); i < end; i++) {
                 load(array, i, copy);
             }
+        } else {
+            SharedArrays.access(array, Math.max(0, from), to, false);
         }
         return copy;
     }
@@ -111,6 +113,7 @@ public final class JmcArrayMethods {
     /** Reports a write of the elements from {@code from} to before {@code to}, with the values of the copy. */
     private static void write(Object array, Object copy, int from, int to) {
         if (copy == array) {
+            SharedArrays.access(array, from, to, true);
             return;
         }
         for (int i = from; i < to; i++) {
@@ -147,7 +150,12 @@ public final class JmcArrayMethods {
      * from the last to the first if the array is copied onto itself further up.
      */
     public static void arraycopy(Object source, int from, Object target, int to, int length) {
-        if (JmcArrays.isPlain() || !fits(source, from, target, to, length)) {
+        boolean plain = JmcArrays.isPlain();
+        if (plain || !fits(source, from, target, to, length)) {
+            if (plain && fits(source, from, target, to, length)) {
+                SharedArrays.access(source, from, from + length, false);
+                SharedArrays.access(target, to, to + length, true);
+            }
             // throws what the call has to throw, if the arguments do not fit
             System.arraycopy(source, from, target, to, length);
             return;
@@ -199,6 +207,7 @@ public final class JmcArrayMethods {
      */
     private static void writeChanged(Object array, Object before, Object sorted, int from, int to) {
         if (sorted == array) {
+            SharedArrays.access(array, from, to, true);
             return;
         }
         for (int i = from; i < to; i++) {
@@ -222,11 +231,18 @@ public final class JmcArrayMethods {
 
     /** Whether the elements of two arrays are to be compared; else the answer needs none of them. */
     private static boolean compares(Object first, Object second) {
-        return first != second
-                && first != null
-                && second != null
-                && Array.getLength(first) == Array.getLength(second)
-                && !JmcArrays.isPlain();
+        if (first == second
+                || first == null
+                || second == null
+                || Array.getLength(first) != Array.getLength(second)) {
+            return false;
+        }
+        if (JmcArrays.isPlain()) {
+            SharedArrays.access(first, 0, Integer.MAX_VALUE, false);
+            SharedArrays.access(second, 0, Integer.MAX_VALUE, false);
+            return false;
+        }
+        return true;
     }
 
     /** Reads two arrays of one length in turns: both first elements, then both second ones. */
@@ -239,7 +255,8 @@ public final class JmcArrayMethods {
 
     /** Replaces {@code Collection.toArray(T[])}. */
     public static Object[] toArray(Collection<?> collection, Object[] array) {
-        if (array == null || JmcArrays.isPlain() || collection instanceof ReportsArrayWrites) {
+        boolean plain = array == null || JmcArrays.isPlain() || collection instanceof ReportsArrayWrites;
+        if (plain && !(array != null && SharedArrays.isLooking() && !(collection instanceof ReportsArrayWrites))) {
             return collection.toArray(array);
         }
         Object[] elements = collection.toArray(Arrays.copyOf(array, 0));

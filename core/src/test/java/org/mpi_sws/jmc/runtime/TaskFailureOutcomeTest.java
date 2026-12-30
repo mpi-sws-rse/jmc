@@ -18,7 +18,6 @@ import java.util.function.BooleanSupplier;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.core.Logger;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.mpi_sws.jmc.api.util.concurrent.JmcThread;
@@ -946,9 +945,6 @@ class TaskFailureOutcomeTest {
 
     /** The thread attempts a lock and gets no answer. */
     @Test
-    @Disabled(
-            "A lock attempt of a thread started by a task that is being stopped waits for the turn"
-                    + " of that task, which waits for the thread: the check does not end.")
     void threadStartedByAStoppedWorkerThenLockAttemptPasses() {
         passesWithThreadStartedOnTheWayOut(TaskFailureOutcomeTest::attemptsLock);
     }

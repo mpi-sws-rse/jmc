@@ -20,6 +20,7 @@ public class JmcAtomicBoolean {
      * @param initialValue the initial value of the atomic boolean
      */
     public JmcAtomicBoolean(boolean initialValue) {
+        JmcRuntimeUtils.created(this);
         JmcRuntimeUtils.writeEventWithoutYield(
                 this,
                 initialValue,

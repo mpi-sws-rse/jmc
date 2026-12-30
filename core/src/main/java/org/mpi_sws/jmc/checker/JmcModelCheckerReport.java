@@ -137,6 +137,23 @@ public class JmcModelCheckerReport {
     }
 
     /**
+     * Records what every result of the strategy takes for granted.
+     *
+     * @param premise the sentence of the strategy, or {@code null} if it has none
+     */
+    public void setPremise(String premise) {
+        setParam("premise", premise);
+    }
+
+    /**
+     * @return what every result of the strategy takes for granted, whatever the program does, or {@code null} if there
+     *     is nothing (see {@link org.mpi_sws.jmc.strategies.SchedulingStrategy#premise})
+     */
+    public String getPremise() {
+        return getParam("premise");
+    }
+
+    /**
      * Records the seed needed to reproduce (replay) the recorded schedule; written by the strategy.
      *
      * @param replaySeed the replay seed
@@ -179,6 +196,29 @@ public class JmcModelCheckerReport {
      */
     public void setBlockedIterations(Integer blockedIterations) {
         setParam("blockedIterations", blockedIterations);
+    }
+
+    /**
+     * Records how many iterations ran an execution of the program to its end; written by a strategy for which an
+     * iteration can end otherwise than completed or blocked. {@code mp-state} is one: an iteration that reaches a
+     * state it has visited before stops there, and is neither.
+     *
+     * @param completedIterations the completed iteration count
+     */
+    public void setCompletedIterations(Integer completedIterations) {
+        setParam("completedIterations", completedIterations);
+    }
+
+    /**
+     * @return the completed iteration count: what the strategy recorded, or {@code total − blocked} if it
+     *     recorded none
+     */
+    public Integer getCompletedIterations() {
+        Object o = getParam("completedIterations");
+        if (o == null) {
+            return getTotalIterations() - getBlockedIterations();
+        }
+        return (Integer) o;
     }
 
     /**

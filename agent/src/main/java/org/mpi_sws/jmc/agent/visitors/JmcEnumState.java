@@ -46,11 +46,19 @@ import java.util.function.Predicate;
  * between by the same thread. The calls change neither the operand stack nor the local
  * variables of the code around them, so the stack map frames of the class stay valid.
  *
- * <p>Limits: an access by reflection or through a handle, an access in a class that the agent
- * does not transform, a field of an enum outside the instrumented packages, a field of an enum
- * whose class file the loader of the class that uses it does not give as a resource, and state
- * that a constant keeps elsewhere, for example in a static field of another class that is not
- * set again, are not seen.
+ * <p>The methods of an enum also tell the runtime when they use a field of another class that is not final: other
+ * threads can use it too, and such an access is no event. So they do for a field that is not found.
+ *
+ * <p>An access by {@code java.lang.reflect.Field} in transformed code is seen by the calls
+ * that the agent puts around it, see {@link JmcRefusal#enumFieldRead}.
+ *
+ * <p>Limits: an access through a handle, an access by reflection that is itself made by
+ * reflection or by code that the agent does not transform, an access by a field instruction
+ * in a class that the agent does not transform, a field of an enum outside the instrumented
+ * packages that a field instruction accesses, a field of an enum whose class file the loader
+ * of the class that uses it does not give as a resource, and state that a constant keeps
+ * elsewhere, for example in a static field of another class that is not set again, are not
+ * seen.
  */
 final class JmcEnumState {
 
@@ -130,6 +138,8 @@ final class JmcEnumState {
 
     private ClassVisitor visitor(ClassVisitor next, String className) {
         boolean inEnum = isEnum(className);
+        // The agent makes no events in it. The class of a constant can be one without the mark, which has them.
+        boolean leftOut = info(className).isEnum;
         // Also an enum without such a field: its constructors can use the state of another.
         boolean bracketsInitializer = inEnum;
         return new ClassVisitor(Opcodes.ASM9, next) {
@@ -210,6 +220,15 @@ final class JmcEnumState {
                                         RUNTIME,
                                         ofClass ? "enumStaticUsed" : "enumStateUsed",
                                         "(Ljava/lang/String;Ljava/lang/String;)V",
+                                        false);
+                            } else if (leftOut && isVariableOfAnotherClass(owner, field, ofClass)) {
+                                added = true;
+                                super.visitLdcInsn(className.replace('/', '.'));
+                                super.visitMethodInsn(
+                                        Opcodes.INVOKESTATIC,
+                                        "org/mpi_sws/jmc/runtime/JmcRuntime",
+                                        "noteEnumUsesFields",
+                                        "(Ljava/lang/String;)V",
                                         false);
                             }
                         }
@@ -299,6 +318,24 @@ final class JmcEnumState {
             type = info.superName;
         }
         return null;
+    }
+
+    /** Whether a class that is no enum declares the field, and it is not final; {@code true} if it is not found. */
+    private boolean isVariableOfAnotherClass(String owner, String field, boolean ofClass) {
+        String type = owner;
+        for (int depth = 0; type != null && depth < 64; depth++) {
+            if (type.equals("java/lang/Object")) {
+                // A static field: a constant of an enum, one that a compiler added, or one of an interface, all final.
+                return !ofClass;
+            }
+            Info info = info(type);
+            String kept = (ofClass ? info.statics : info.fields).get(field);
+            if (kept != null) {
+                return kept.isEmpty() && !isEnum(type);
+            }
+            type = info.superName;
+        }
+        return true;
     }
 
     private boolean isValue(String descriptor) {

@@ -74,6 +74,7 @@ final class JmcMapByKey<V> {
     /** Reports one access, so that the strategy knows which task has made the map. */
     JmcMapByKey(JmcConcurrentHashMap<?, V> map) {
         this.map = map;
+        JmcRuntimeUtils.created(map);
         JmcRuntimeUtils.writeEventWithoutYield(map, null, OWNER, "", DESCRIPTOR);
         JmcRuntime.yield();
     }

@@ -27,6 +27,9 @@ final class JmcIteratorIndex {
      */
     JmcIteratorIndex(int first, boolean shared) {
         this.shared = shared;
+        if (shared) {
+            JmcRuntimeUtils.created(this);
+        }
         set(first);
     }
 

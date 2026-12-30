@@ -57,6 +57,9 @@ import java.util.regex.Pattern;
  * scheduler thread's three INFO lines: started, shutting down, finished) was deleted by hand; no other line of the
  * goldens changed.
  *
+ * <p>When every result of {@code must} began to state its premise, two lines were added by hand to each stdout golden: the
+ * launcher's {@code premise:} and the checker's {@code Premise of this result:}; no other line changed.
+ *
  * <p>Masked values, and nothing else:
  * <ul>
  *   <li>wall time: the values of {@code rate:}, {@code elapsed:}, {@code wall_ms}, {@code explore_ms},
