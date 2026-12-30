@@ -24,9 +24,9 @@ import org.objectweb.asm.tree.TryCatchBlockNode;
  *
  * <p>Such a class gets no events for its accesses. Its initializer runs once for the JVM, at
  * the first such {@code switch}, and what it stores depends on the enums only, so every
- * execution finds the same arrays. With events inside, the initializer could give the turn to a second thread that comes
- * to its first {@code switch} and then waits in the JVM for the initialization to end, which the
- * first thread cannot end without the turn.
+ * execution finds the same arrays. With events inside, the initializer could give the turn to a
+ * second thread that comes to its first {@code switch} and then waits in the JVM for the
+ * initialization to end, which the first thread cannot end without the turn.
  *
  * <p>Limits. Only the form of {@code javac} is recognized; a class that another compiler adds for
  * the same purpose is instrumented like any class. The initializer calls {@code values()} of each
