@@ -236,8 +236,8 @@ libraries that are not instrumented have threads of their own, and these can run
   If a thread of yours waits for a check on another thread, let it wait without a time limit.
 - A library can have a thread that cannot be ended, such as the one of Guava's `FinalizableReferenceQueue`. If you know
   that it has nothing to do with the program, name it in the system property `jmc.threads.vouched`, for example
-  `-Djmc.threads.vouched=Finalizer,pool-housekeeper*`: names of threads, separated by commas; `*` at the end stands for
-  any rest. JMC does not check this. The result then says "a thread that JMC does not control could still run at the end
+  `-Djmc.threads.vouched=com.google.common.base.internal.Finalizer,pool-housekeeper*`: names of threads, separated by
+  commas; `*` at the end stands for any rest. JMC does not check this. The result then says "a thread that JMC does not control could still run at the end
   of the check", with the class, the name and the code of each such thread that was there, as a limit. A virtual thread
   has to be named itself, not the worker that carries it. `process reaper*` stands for every process that Java code has
   started or waits for. With `--split` the property has no effect in the worker JVMs, because their limits do not reach
