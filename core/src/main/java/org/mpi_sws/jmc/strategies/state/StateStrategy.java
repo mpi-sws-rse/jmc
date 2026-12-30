@@ -62,6 +62,11 @@ import java.util.function.Predicate;
  * most once, and an execution that comes to a visited state is cut; a state on the current path is passed
  * again whenever that path is executed again.
  *
+ * <p><b>One object, one check.</b> An object of this class holds the search of one check and serves that check
+ * only. A second check that is given the same object is refused with {@link #USED_BEFORE} before it runs
+ * anything; {@link #status()}, {@link #errorMessage()} and the other results then still describe the first
+ * check. Make a new object for each check.
+ *
  * <p><b>What a state is.</b> The processes of a program are threads whose state cannot be read. The strategy
  * sees every event a task raises and gives every answer, so it keeps, per task, the trace of its events and
  * answers; a task is deterministic, so its trace (with the context it was started in) determines its state.
@@ -435,6 +440,19 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
     /** The time of the start of iteration 0; the time limit counts from it. */
     private long startMillis;
 
+    /** Whether a check has begun with this object. */
+    private boolean usedForACheck;
+
+    /**
+     * Whether the check that is running is one that was refused because the object had been used. Its teardown
+     * then writes nothing of the first check into the report of the refused one.
+     */
+    private boolean refusedAsUsed;
+
+    /** The failure of a second check that is given an object which a check has used. */
+    public static final String USED_BEFORE =
+            "mp-state: this strategy object was used for a check before; make a new one for each check";
+
     /** Tells when the heap is nearly full of what the search remembers; looked at between iterations. */
     private HeapWatch heap = HeapWatch.ofJvm();
 
@@ -734,6 +752,13 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
         super.initIteration(iteration, report);
         this.report = report;
         if (iteration == 0) {
+            if (usedForACheck) {
+                // The search of the first check is over, or holds that check's states: a second check would
+                // run no execution and pass, or search the wrong program.
+                refusedAsUsed = true;
+                throw HaltCheckerException.error(USED_BEFORE);
+            }
+            usedForACheck = true;
             startMillis = System.currentTimeMillis();
         }
         // The time limit is looked at only between iterations, so it never interrupts an iteration.
@@ -960,6 +985,10 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
     @Override
     public void teardown(JmcModelCheckerReport report) {
         super.teardown(report);
+        if (refusedAsUsed) {
+            // The counts and the outcome that this object holds are those of the first check.
+            return;
+        }
         report.setBlockedIterations(blockedIterations);
         logOutcome();
         if (mainMessagePending) {
