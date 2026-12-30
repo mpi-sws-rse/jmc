@@ -555,7 +555,7 @@ public final class StaticInitOrder {
             return;
         }
         Class<?> again = AGAIN.get();
-        if (again == null && (isInALateOne() || JmcRuntime.isOutside() || JmcRuntime.isPastItsEnd())) {
+        if (again == null && (Generation.beginsLate() || JmcRuntime.isOutside())) {
             return;
         }
         if (other != null) {
