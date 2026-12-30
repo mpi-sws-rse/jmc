@@ -24,6 +24,8 @@ import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
 import org.mpi_sws.jmc.checker.JmcModelChecker;
 import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
 import org.mpi_sws.jmc.mp.Premise;
+import org.mpi_sws.jmc.mp.fixtures.MustSection13;
+import org.mpi_sws.jmc.runtime.JmcRefusal;
 import org.mpi_sws.jmc.strategies.must.MustStrategy;
 
 /** Every result of {@code must} and {@code mp-state} says that nothing checks what the processes share. */
@@ -39,7 +41,7 @@ class PremiseTest {
     private static final String LOG = "Premise of this result: " + Premise.NOTHING_SHARED;
 
     private static final List<String> OPTIONS =
-            List.of("jmc.agent.instrumentationLevel", "jmc.agent.readValues", "jmc.must.ownership");
+            List.of("jmc.agent.instrumentationLevel", "jmc.agent.readValues", "jmc.must.ownership", "jmc.must.memory");
 
     private final List<String> before = OPTIONS.stream().map(o -> System.getProperty(o, "")).toList();
 
@@ -74,8 +76,8 @@ class PremiseTest {
                 .check(new JmcFunctionalTestTarget("premise", () -> MpProcess.runMain(body)));
     }
 
-    /** What the checker logs while it runs a check that fails. */
-    private List<String> logOfAFailure(String strategy) {
+    /** What the checker logs while it runs a check that does not pass. */
+    private List<String> logOfAFailure(String strategy, Runnable body) {
         List<String> lines = new CopyOnWriteArrayList<>();
         AbstractAppender capture = new AbstractAppender("premise", null, null, true, Property.EMPTY_ARRAY) {
             @Override
@@ -88,9 +90,7 @@ class PremiseTest {
         capture.start();
         logger.addAppender(capture);
         try {
-            check(strategy, () -> MpProcess.spawn("p", () -> {
-                throw new IllegalStateException("the program fails");
-            }).await());
+            check(strategy, () -> MpProcess.spawn("p", body).await());
         } catch (Throwable e) {
             thrown = e;
         } finally {
@@ -116,8 +116,24 @@ class PremiseTest {
     @Test
     void aCheckThatFailsStatesIt() {
         for (String strategy : BOTH) {
-            List<String> log = logOfAFailure(strategy);
+            List<String> log = logOfAFailure(strategy, () -> {
+                throw new IllegalStateException("the program fails");
+            });
             assertTrue(log.contains(LOG), strategy + ": " + log);
+            log = logOfAFailure(strategy, () -> JmcRefusal.refuse("the call"));
+            assertTrue(log.contains(LOG), strategy + ", refused: " + log);
+        }
+    }
+
+    /** Stopped by its number of executions, with others left. */
+    @Test
+    void aCheckThatIsStoppedStatesIt() throws Exception {
+        for (String strategy : BOTH) {
+            JmcModelCheckerReport report = new JmcModelChecker(new JmcCheckerConfiguration.Builder()
+                    .strategyType(strategy).numIterations(1).seed(1L).reportPath(reports.toString()).build())
+                    .check(new JmcFunctionalTestTarget("stopped", () -> MpProcess.runMain(new MustSection13())));
+            assertNotNull(report.getIncomplete(), strategy);
+            assertEquals(Premise.NOTHING_SHARED, report.getPremise(), strategy);
         }
     }
 
@@ -135,6 +151,10 @@ class PremiseTest {
         assertEquals(Premise.REPORTED_MEMORY_SHARED, premise("FULL", "true", ""));
         assertEquals(Premise.REPORTED_MEMORY_SHARED, premise("FULL", "true", "true"));
         assertEquals(Premise.NOTHING_SHARED_UNREPORTED, premise("FULL", "false", "true"));
+        set(3, "true");
+        assertEquals(Premise.NOTHING_SHARED_UNREPORTED, premise("FULL", "false", ""));
+        assertEquals(Premise.REPORTED_MEMORY_SHARED, premise("FULL", "true", ""));
+        set(3, "");
         // No access is reported.
         assertEquals(Premise.NOTHING_SHARED, premise("SYNC_POINTS_ONLY", "true", ""));
         assertEquals(Premise.NOTHING_SHARED, premise("SYNC_POINTS_ONLY", "false", "true"));
@@ -144,7 +164,7 @@ class PremiseTest {
     void theLauncherPrintsIt() throws Exception {
         for (String strategy : List.of("must", "mp-state", "mp-random")) {
             MpLauncherTest.Out out = MpLauncherTest.launch(
-                    LAUNCHER, PROGRAM, strategy, strategy.equals("mp-random") ? "5" : "0", "1", reports.toString());
+                    LAUNCHER, PROGRAM, strategy, strategy.equals("must") ? "0" : "1000", "1", reports.toString());
             assertEquals(0, out.exit(), out.text());
             assertEquals(!strategy.equals("mp-random"), out.text().lines().anyMatch(LINE::equals), out.text());
         }

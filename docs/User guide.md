@@ -246,7 +246,9 @@ When `must` splits a check over several JVMs, the launcher prints the limits of 
 are not stated.
 
 Every result of `must` and `mp-state` also states what these strategies take for granted, whatever the program does:
-that processes share nothing outside the message-passing API. See `getPremise()` in the report and
+that processes share nothing outside the message-passing API. By default this is not checked, so a program that breaks it
+can pass although it has a failure. `must` with `readValues=true` or with its ownership check looks at the fields of
+instrumented classes, and its sentence says what it leaves out. See `getPremise()` in the report and
 [the restrictions](must-api.md#the-mp-state-strategy).
 
 A result without an assumption can still have limits, for example on the `size()` of a map under `trust`. The limits

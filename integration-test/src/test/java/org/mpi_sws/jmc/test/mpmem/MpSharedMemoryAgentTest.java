@@ -63,8 +63,8 @@ public class MpSharedMemoryAgentTest {
     /** The options that the agent has set: the fields of these classes are looked at, other memory is not. */
     @Test
     void theResultSaysWhatIsNotLookedAt() throws Exception {
-        assertEquals("processes are assumed to share nothing outside the API but the fields and array elements of"
-                        + " instrumented classes; this is not checked",
+        assertEquals("processes are assumed to share no memory that the agent does not report, such as a collection"
+                        + " of the JDK or an object of a class that is not instrumented; this is not checked",
                 MustStrategy.create(1L, REPORT_PATH).premise());
     }
 

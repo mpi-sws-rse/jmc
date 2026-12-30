@@ -723,18 +723,22 @@ public class MustStrategy extends TrackActiveTasksStrategy
 
     @Override
     public String premise() {
-        return premiseNow();
+        return premise(agentMemory, ownership || memory);
     }
 
-    /** What a strategy takes for granted with the options that are set now. */
+    /** What a strategy built now takes for granted. */
     public static String premiseNow() {
+        return premise(Boolean.getBoolean("jmc.agent.readValues"),
+                Boolean.getBoolean("jmc.must.ownership") || memoryEnabled());
+    }
+
+    private static String premise(boolean explores, boolean refuses) {
         // Set by the agent. With sync_points_only it reports no access.
         if (!"FULL".equals(System.getProperty("jmc.agent.instrumentationLevel"))) {
             return Premise.NOTHING_SHARED;
         }
-        return Boolean.getBoolean("jmc.agent.readValues") ? Premise.REPORTED_MEMORY_SHARED
-                : Boolean.getBoolean("jmc.must.ownership") ? Premise.NOTHING_SHARED_UNREPORTED
-                : Premise.NOTHING_SHARED;
+        return explores ? Premise.REPORTED_MEMORY_SHARED
+                : refuses ? Premise.NOTHING_SHARED_UNREPORTED : Premise.NOTHING_SHARED;
     }
 
     /** Whether a strategy built now searches with shared memory ({@link #memory}). */

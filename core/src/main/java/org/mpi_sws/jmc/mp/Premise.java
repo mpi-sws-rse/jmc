@@ -10,15 +10,15 @@ public final class Premise {
     public static final String NOTHING_SHARED =
             "processes are assumed to share nothing outside the API; this is not checked";
 
-    /** For a check that refuses such an access if the agent reports it. */
+    /** For a check that refuses it if the agent reports the second access. */
     public static final String NOTHING_SHARED_UNREPORTED =
-            "processes are assumed to share nothing outside the API; this is checked only for the fields of"
-                    + " instrumented classes";
+            "processes are assumed to share nothing outside the API; this is checked only for the fields,"
+                    + " atomics and locks that the agent reports";
 
-    /** For a search in which the accesses that the agent reports are events. */
+    /** For a search that explores the accesses that the agent reports, or refuses them: static fields and locks. */
     public static final String REPORTED_MEMORY_SHARED =
-            "processes are assumed to share nothing outside the API but the fields and array elements of instrumented"
-                    + " classes; this is not checked";
+            "processes are assumed to share no memory that the agent does not report, such as a collection of the JDK"
+                    + " or an object of a class that is not instrumented; this is not checked";
 
     private Premise() {}
 }

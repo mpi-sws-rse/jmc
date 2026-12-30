@@ -182,8 +182,8 @@ public class MpOwnershipCheckTest {
     @SuppressWarnings("checkstyle:MethodName")
     public void recordSentByMessage_withCheck_passes() {
         JmcModelCheckerReport r = assertDoesNotThrow(() -> run("true", "job", MpOwnershipCheckTest::jobByMessage));
-        assertEquals("processes are assumed to share nothing outside the API; this is checked only for the fields of"
-                + " instrumented classes", r.getPremise());
+        assertEquals("processes are assumed to share nothing outside the API; this is checked only for the fields,"
+                + " atomics and locks that the agent reports", r.getPremise());
         assertEquals(1, r.getTotalIterations());
     }
 
