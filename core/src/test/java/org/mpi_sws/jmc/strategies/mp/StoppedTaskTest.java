@@ -28,6 +28,10 @@ class StoppedTaskTest {
 
     /** The text of the failure and of its causes; empty if the check has passed. */
     private static String check(String strategy, Runnable program) {
+        return check(strategy, 300L, program);
+    }
+
+    private static String check(String strategy, long maxEvents, Runnable program) {
         StringBuilder text = new StringBuilder();
         try {
             JmcModelCheckerReport report =
@@ -36,7 +40,7 @@ class StoppedTaskTest {
                                             .strategyType(strategy)
                                             .numIterations(5)
                                             .seed(1L)
-                                            .maxEvents(300L)
+                                            .maxEvents(maxEvents)
                                             .reportPath("build/test-results/stopped-task")
                                             .build())
                             .check(new JmcFunctionalTestTarget("stopped", () -> MpProcess.runMain(program)));
@@ -154,6 +158,35 @@ class StoppedTaskTest {
     private void errorOfTheVirtualMachineInAnAwaitedProcess(String strategy) {
         String text = check(strategy, () -> MpProcess.spawn("p", StoppedTaskTest::overflowInTheCleanUp).await());
         assertTrue(text.contains("StackOverflowError"), text);
+    }
+
+    /** With one of the bounds, the event that passes it is the start of the prepared process. */
+    @Test
+    void boundPassedByAStartInTheCleanUp() {
+        for (String strategy : new String[] {"mp-random", "mp-state"}) {
+            for (long bound = 1; bound <= 20; bound++) {
+                String text =
+                        check(
+                                strategy,
+                                bound,
+                                () -> {
+                                    MpProcess.spawn(
+                                            "p",
+                                            () -> {
+                                                MpProcess.Pending prepared = MpProcess.create("w");
+                                                try {
+                                                    Channel.recv(P2P);
+                                                } finally {
+                                                    prepared.start(() -> {});
+                                                }
+                                            });
+                                    Channel.recv(P2P);
+                                });
+                assertTrue(
+                        text.contains("more than " + bound + " events") || text.contains("never started"),
+                        strategy + " " + bound + ": " + text);
+            }
+        }
     }
 
     /** In the program the process waits for ever, and so does main: nothing after the await runs. */

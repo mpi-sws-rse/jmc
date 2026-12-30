@@ -24,6 +24,7 @@ import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentSkipListSet;
@@ -1495,7 +1496,8 @@ public class JmcRuntime {
             Generation.endDelivery();
         }
         if (stop != null) {
-            if (scheduler.isBoundPassed()) {
+            // Not for the start of a task: the turn is still that of the starter, and the step of the new task follows.
+            if (scheduler.isBoundPassed() && Objects.equals(event.getTaskId(), scheduler.currentTask())) {
                 // The program can catch the stop and call again, for ever. No scheduling step comes then unless this
                 // one, and only such a step ends the execution at the bound of the events.
                 JmcRuntime.yield();

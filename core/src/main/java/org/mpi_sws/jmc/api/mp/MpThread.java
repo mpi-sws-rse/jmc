@@ -19,6 +19,7 @@ import org.mpi_sws.jmc.strategies.mp.AssertionSummariser;
 import org.mpi_sws.jmc.strategies.mp.CallMarks;
 import org.mpi_sws.jmc.strategies.mp.TrustedFailures;
 import org.mpi_sws.jmc.strategies.must.MustStrategy;
+import org.mpi_sws.jmc.strategies.trust.MeasureGraphCoverageStrategy;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -606,7 +607,7 @@ public final class MpThread extends Thread {
             return;
         }
         if (JmcRuntime.isPastItsEnd() && JmcRuntime.errorOfTheVirtualMachine(failure) == null
-                && !(JmcRuntime.strategy() instanceof MustStrategy)) {
+                && !underMust()) {
             // JMC stopped the process, and its code went on: it caught the stop, or its clean-up threw something else.
             // In the program it waits for ever, and so does its awaiter. Under must the await returns, and the next
             // operation of the awaiter is refused.
@@ -664,6 +665,14 @@ public final class MpThread extends Thread {
                 ALIVE.notifyAll();
             }
         }
+    }
+
+    private static boolean underMust() {
+        SchedulingStrategy strategy = JmcRuntime.strategy();
+        if (strategy instanceof MeasureGraphCoverageStrategy coverage) {
+            strategy = coverage.measured();
+        }
+        return strategy instanceof MustStrategy;
     }
 
     /**

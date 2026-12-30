@@ -141,8 +141,9 @@ import java.util.function.Predicate;
  *
  * <p>Limitation: a task is ended by an exception thrown from its request, or from any other event of the
  * API (a send, for one) while the iteration is being ended. A task that catches every exception around
- * such a call in a loop and calls again is stopped again each time, without a bound, and the iteration does
- * not end. A program must let that exception pass.
+ * such a call in a loop and calls again is stopped again each time, until the execution has more events than
+ * the check allows ({@code maxEvents}); without that bound the iteration does not end. A program must let that
+ * exception pass.
  *
  * <p><b>Lifecycle rules.</b> When main finishes, every process that is not a daemon must have been
  * awaited, by main or by a process main awaited (and so on); a process that merely happens to have
