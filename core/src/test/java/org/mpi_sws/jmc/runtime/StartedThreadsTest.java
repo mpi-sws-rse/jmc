@@ -168,23 +168,30 @@ class StartedThreadsTest {
         assertEquals(List.of(), StartedThreads.awaitEnd(), "it is forgotten");
     }
 
+    /** The thread is released only when the check waits on after the interrupt, or has returned. */
     @Test
     void anInterruptDoesNotShortenTheWait() throws InterruptedException {
         Thread t = held();
         StartedThreads.setWaitMillis(30_000);
+        Thread checker = Thread.currentThread();
+        AtomicBoolean returned = new AtomicBoolean();
+        checker.interrupt();
         Thread releaser =
                 new Thread(
                         () -> {
-                            try {
-                                Thread.sleep(300);
-                            } catch (InterruptedException e) {
-                                // releases at once
+                            while (!returned.get()) {
+                                if (!checker.isInterrupted()
+                                        && checker.getState() == Thread.State.TIMED_WAITING
+                                        && inWait(checker)) {
+                                    release.countDown();
+                                    return;
+                                }
+                                Thread.onSpinWait();
                             }
-                            release.countDown();
                         });
         releaser.start();
-        Thread.currentThread().interrupt();
         List<Thread> left = StartedThreads.awaitEnd();
+        returned.set(true);
         assertTrue(Thread.interrupted(), "the flag is set again");
         assertEquals(List.of(), left);
         assertTrue(!t.isAlive());
