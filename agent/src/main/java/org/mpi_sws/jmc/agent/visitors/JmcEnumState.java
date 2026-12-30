@@ -307,10 +307,12 @@ final class JmcEnumState {
      * code another type for them than the enum declares, so that a read of the field fails.
      */
     private static boolean isOfConcurrency(String descriptor) {
-        return descriptor.startsWith("Ljava/util/concurrent/")
-                        && !descriptor.equals("Ljava/util/concurrent/Callable;")
-                || descriptor.equals("Ljava/lang/Thread;")
-                || descriptor.equals("Ljava/lang/ThreadLocal;");
+        // An array of such a type gets another type in instrumented code as well.
+        String element = descriptor.substring(descriptor.lastIndexOf('[') + 1);
+        return element.startsWith("Ljava/util/concurrent/")
+                        && !element.equals("Ljava/util/concurrent/Callable;")
+                || element.equals("Ljava/lang/Thread;")
+                || element.equals("Ljava/lang/ThreadLocal;");
     }
 
     private static String typeName(String descriptor) {

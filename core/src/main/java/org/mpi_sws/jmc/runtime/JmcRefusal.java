@@ -598,14 +598,17 @@ public final class JmcRefusal {
                 && current.refused.get() == null
                 && ENUM_INITIALIZERS.get()[0] == 0
                 && !isValue(value, 0)) {
-            // A hidden class has an address after its name that differs from JVM to JVM.
+            // The class of a lambda has a number and an address after its name that differ
+            // from one JVM to the next.
             String name = value.getClass().getTypeName();
-            int slash = name.indexOf('/');
+            int lambda = name.indexOf("$$Lambda");
+            int cut = lambda >= 0 ? lambda : name.indexOf('/');
             enumState(
                     type,
                     field,
-                    "it holds an object of class "
-                            + (slash < 0 ? name : name.substring(0, slash))
+                    "it holds "
+                            + (lambda >= 0 ? "a lambda of class " : "an object of class ")
+                            + (cut < 0 ? name : name.substring(0, cut))
                             + ", which can change");
         }
     }
