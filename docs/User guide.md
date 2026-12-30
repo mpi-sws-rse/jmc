@@ -80,8 +80,8 @@ can keep the check from ending. If another thread waits for the stopped task in 
 `awaitTermination` with a time limit, or after `shutdownNow` or `Future.cancel`, the test ends with "not supported": JMC
 has no execution in which that wait ends. A static field that such a block writes and no static initialiser sets keeps
 the value for the next execution, as after any other write. If such a block is the first code of all that uses a class,
-the static initialiser of the class can be cut short, and a later use fails with `NoClassDefFoundError`: use the class
-before the assumption. The estimation strategies do not follow the rule; there the
+the static initialiser of the class can be cut short. The test then ends with "not supported", or a later test in the
+same JVM fails with `NoClassDefFoundError`, even if no other code uses the class: use the class before the assumption. The estimation strategies do not follow the rule; there the
 other threads see the clean-up. The processes of the message-passing API have [their own rules](must-api.md#failures-finally-assertions).
 
 ## Time limits
