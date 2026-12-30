@@ -313,8 +313,9 @@ public class FailedInitialiserTest {
                 new FailedInitialiserPrograms.LeftBehind(
                         FailedInitialiserPrograms.UsedBySameCheck::use);
         assertThreadLeftBehind(
+                behind,
                 refusalIn(
-                        3,
+                        1,
                         "random",
                         List.of(0),
                         () -> FailedInitialiserPrograms.leavesAThreadBehind(behind)));
@@ -336,11 +337,13 @@ public class FailedInitialiserTest {
                         1,
                         () -> FailedInitialiserPrograms.leavesAThreadBehind(behind)));
         assertThreadLeftBehind(
+                behind,
                 refusalIn(
-                        3,
+                        0,
                         "random",
                         List.of(),
                         () -> FailedInitialiserPrograms.leavesAThreadBehind(behind)));
+        assertThrows(NoClassDefFoundError.class, FailedInitialiserPrograms.UsedByEarlierCheck::use);
     }
 
     /**
@@ -353,8 +356,9 @@ public class FailedInitialiserTest {
                 new FailedInitialiserPrograms.LeftBehind(
                         FailedInitialiserPrograms.UsedAtOnce::use);
         assertThreadLeftBehind(
+                behind,
                 refusalIn(
-                        5,
+                        1,
                         "random",
                         List.of(0),
                         () -> {
@@ -366,7 +370,10 @@ public class FailedInitialiserTest {
                         }));
     }
 
-    private static void assertThreadLeftBehind(String refusal) {
+    /** Then lets the thread go on, because the next check in this JVM waits for it. */
+    private static void assertThreadLeftBehind(
+            FailedInitialiserPrograms.LeftBehind behind, String refusal) {
+        behind.finish();
         assertTrue(
                 refusal.startsWith(
                         "not supported: a thread that main has not joined and that does not end with"
