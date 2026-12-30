@@ -19,6 +19,8 @@ import org.mpi_sws.jmc.strategies.ReplayableSchedulingStrategy;
 import org.mpi_sws.jmc.strategies.SchedulingStrategy;
 import org.mpi_sws.jmc.strategies.tracker.TrackExecutors;
 
+import java.util.ArrayDeque;
+import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Set;
@@ -700,6 +702,33 @@ public class JmcRuntime {
     }
 
     /**
+     * The error of the virtual machine, such as a stack that is too small, for which a task has ended: the throwable
+     * itself, a cause of it, or one that {@code close()} has thrown and Java has suppressed. It is reported even if the
+     * task was stopped before, because it can have cut short what JMC does itself. Not found is one inside an exception
+     * class of the program: a class can override {@code getCause()}, and no code of the program is run here.
+     *
+     * @return the error, or {@code null}
+     */
+    public static VirtualMachineError errorOfTheVirtualMachine(Throwable thrown) {
+        ArrayDeque<Throwable> left = new ArrayDeque<>();
+        if (thrown != null) {
+            left.add(thrown);
+        }
+        // Causes can form a cycle.
+        for (int seen = 0; !left.isEmpty() && seen < 100; seen++) {
+            Throwable t = left.remove();
+            if (t instanceof VirtualMachineError error) {
+                return error;
+            }
+            if (t.getClass().getName().startsWith("java.") && t.getCause() != null) {
+                left.add(t.getCause());
+            }
+            left.addAll(Arrays.asList(t.getSuppressed()));
+        }
+        return null;
+    }
+
+    /**
      * If the calling task is halted, also by its own assumption, throws what has halted it. Called with what
      * the code of the task has thrown in the end: that is then no behaviour of the program.
      */
@@ -859,7 +888,9 @@ public class JmcRuntime {
      *   <li>nothing is one if the runtime had told the task to stop before ({@link
      *       #noteStop()}), while the scheduler is stopping all tasks, or once the execution
      *       was ended for its number of events: what a task throws on its way out,
-     *       from a {@code finally} block for example, is not a behaviour of the program;
+     *       from a {@code finally} block for example, is not a behaviour of the program. Only an
+     *       error of the virtual machine is one after such a stop of this task
+     *       ({@link #errorOfTheVirtualMachine});
      *   <li>an {@link Error} (a failed assertion, a linkage error) is one, wherever the program
      *       threw it, unless it is a {@link ThreadExit};
      *   <li>an operation that the strategy refused ({@link JmcUnsupportedEventException}) is
@@ -905,8 +936,11 @@ public class JmcRuntime {
             // The program's own claim after a failed assumption says nothing, and the worker of a pool has no next
             // task then. A refusal and a failure of the strategy count: the other tasks go on without what the
             // task would have done.
+            VirtualMachineError ofTheJvm = stoppedBefore ? errorOfTheVirtualMachine(error) : null;
             if (error == null
-                    || stoppedBefore && (BY_ASSUMPTION.get() == null || error instanceof Error)) {
+                    || stoppedBefore
+                            && ofTheJvm == null
+                            && (BY_ASSUMPTION.get() == null || error instanceof Error)) {
                 return text;
             }
             Scheduler stopping = scheduler;
@@ -915,7 +949,9 @@ public class JmcRuntime {
                 return text;
             }
             Throwable failure = null;
-            if (error instanceof Error) {
+            if (ofTheJvm != null) {
+                failure = ofTheJvm;
+            } else if (error instanceof Error) {
                 failure = error instanceof ThreadExit ? null : error;
             } else if (error instanceof JmcUnsupportedEventException) {
                 failure = error;

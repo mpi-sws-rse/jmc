@@ -697,7 +697,7 @@ public class JmcModelChecker {
             try {
                 invoke(target);
             } catch (Throwable e) {
-                if (JmcRuntime.strategy().endedInDeadlock()) {
+                if (JmcRuntime.strategy().endedInDeadlock() && JmcRuntime.errorOfTheVirtualMachine(e) == null) {
                     LOGGER.debug("Main ended after a deadlock by {}", e.getClass().getName());
                 } else if (runOn && e instanceof HaltTaskException) {
                     JmcRuntime.checkBound();
@@ -745,7 +745,9 @@ public class JmcModelChecker {
                 }
                 throw HaltCheckerException.error(message);
             }
-            if (JmcRuntime.endsForDeadlock() && !JmcRuntime.strategy().endedInDeadlock()) {
+            if (JmcRuntime.endsForDeadlock()
+                    && !JmcRuntime.strategy().endedInDeadlock()
+                    && (thrown == null || JmcRuntime.errorOfTheVirtualMachine(thrown) == null)) {
                 // If the strategy has found it, the strategy decides whether the execution counts.
                 throw HaltTaskException.blocked(1L);
             }
@@ -785,8 +787,8 @@ public class JmcModelChecker {
      * {@code finally} block throws after that is not a behaviour of the program, and what has stopped main
      * is thrown in its place ({@link JmcRuntime#rethrowIfHalted}). Nor is a failure from before the
      * stop that has not left main a behaviour: if main waits for ever in {@code close()} or a {@code
-     * finally} block, the failure never gets out. An error of the virtual machine, such as a stack that is too
-     * small, is always reported: it can have cut short what JMC does itself.
+     * finally} block, the failure never gets out. An error of the virtual machine is reported
+     * all the same, see {@link JmcRuntime#errorOfTheVirtualMachine}.
      */
     private static void invoke(JmcTestTarget target) {
         try {
@@ -795,24 +797,16 @@ public class JmcModelChecker {
             if (JmcRuntime.isTaskHalted()
                     && JmcRuntime.boundMessage() == null
                     && !(e instanceof HaltCheckerException)
-                    && !(e instanceof ThreadExit)
-                    && !isOfTheVirtualMachine(e)) {
-                JmcRuntime.rethrowIfHalted();
+                    && !(e instanceof ThreadExit)) {
+                VirtualMachineError error = JmcRuntime.errorOfTheVirtualMachine(e);
+                if (error == null) {
+                    JmcRuntime.rethrowIfHalted();
+                } else if (isSignal(e)) {
+                    // It came from close(), and Java throws what was thrown first.
+                    throw error;
+                }
             }
             throw e;
         }
-    }
-
-    /** Whether an error of the virtual machine is the throwable or a cause of it; a cycle of causes ends. */
-    private static boolean isOfTheVirtualMachine(Throwable thrown) {
-        Throwable t = thrown;
-        for (int followed = 0; t != null && followed < 100; followed++) {
-            if (t instanceof VirtualMachineError) {
-                return true;
-            }
-            // A class of the program can override the method.
-            t = t.getClass().getName().startsWith("java.") ? t.getCause() : null;
-        }
-        return false;
     }
 }

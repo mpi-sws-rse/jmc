@@ -105,6 +105,87 @@ class MainCleanUpTest {
         assertTrue(isInTheCauses(error, e), "the error is not in the causes: " + e);
     }
 
+    private interface Resource extends AutoCloseable {
+        @Override
+        void close();
+    }
+
+    /** Java throws the stop of the assumption, and adds what {@code close()} throws as suppressed. */
+    @ParameterizedTest
+    @CsvSource({"random, true", "random, false", "pct, true", "pct, false", "trust, true", "trust, false"})
+    void anErrorOfTheVirtualMachineInCloseFailsTheCheck(String strategy, boolean onMain) {
+        Error error = new StackOverflowError("in close()");
+        Runnable task =
+                () -> {
+                    try (Resource resource = () -> throwIt(error)) {
+                        JmcAssume.assume(false);
+                    }
+                };
+        failsWith(error, strategy, onMain ? task : inAThread(task));
+    }
+
+    /** As main. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "trust"})
+    void anErrorOfTheVirtualMachineInTheCleanUpOfAThreadFailsTheCheck(String strategy) {
+        Error error = new StackOverflowError("in the clean-up");
+        failsWith(
+                error,
+                strategy,
+                inAThread(
+                        () -> {
+                            try {
+                                JmcAssume.assume(false);
+                            } finally {
+                                throwIt(error);
+                            }
+                        }));
+    }
+
+    /** Main waits for ever for a lock, and JMC stops it. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "trust"})
+    void anErrorOfTheVirtualMachineAfterADeadlockFailsTheCheck(String strategy) {
+        Error error = new StackOverflowError("after a deadlock");
+        failsWith(
+                error,
+                strategy,
+                () -> {
+                    ReentrantLock lock = new ReentrantLock();
+                    Thread holder = new Thread(lock::lock);
+                    holder.start();
+                    join(holder);
+                    try {
+                        lock.lock();
+                    } finally {
+                        throwIt(error);
+                    }
+                });
+    }
+
+    private static Runnable inAThread(Runnable task) {
+        return () -> {
+            Thread thread = new Thread(task);
+            thread.start();
+            join(thread);
+        };
+    }
+
+    private static void join(Thread thread) {
+        try {
+            thread.join();
+        } catch (InterruptedException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static void failsWith(Throwable error, String strategy, Runnable program) {
+        Throwable e = assertThrows(Throwable.class, () -> run(strategy, program));
+        assertTrue(
+                isInTheCauses(error, e) || String.valueOf(e.getMessage()).contains("StackOverflowError"),
+                "the error is not named: " + e);
+    }
+
     private static boolean isInTheCauses(Throwable sought, Throwable thrown) {
         Throwable t = thrown;
         while (t != null && t != sought) {
