@@ -9,6 +9,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.mpi_sws.jmc.api.mp.Channel;
 import org.mpi_sws.jmc.api.mp.MpProcess;
 import org.mpi_sws.jmc.api.util.JmcRandom;
+import org.mpi_sws.jmc.api.util.concurrent.JmcReentrantLock;
 import org.mpi_sws.jmc.mp.cli.MpLauncher;
 import org.mpi_sws.jmc.mp.cli.MpProgram;
 import org.mpi_sws.jmc.mp.events.CommunicationModel;
@@ -51,19 +52,21 @@ class CaughtRefusalLauncherTest {
         private final boolean byMain;
         private final boolean guard;
         private final boolean random;
+        private final boolean lock;
         private final String end;
 
         /**
          * A program.
          *
          * @param args {@code main} or {@code client}, who sends (or, with {@code random-} before it, asks for a
-         *     random number instead), or {@code guard}: main receives with a guard that throws; and {@code clean}: no refused send; {@code clean-ok}, {@code clean-timeout}: none, and the sender ends the check; {@code alone}: the
+         *     random number instead; with {@code lock-}, for a lock with a time limit), or {@code guard}: main receives with a guard that throws; and {@code clean}: no refused send; {@code clean-ok}, {@code clean-timeout}: none, and the sender ends the check; {@code alone}: the
          *     sender does not catch the refusal; {@code return}, {@code ok}, {@code timeout}: it catches it and then
          *     ends so
          */
         public Program(String... args) {
             byMain = args[0].endsWith("main");
             random = args[0].startsWith("random-");
+            lock = args[0].startsWith("lock-");
             guard = args[0].equals("guard");
             end = args[1];
         }
@@ -118,6 +121,8 @@ class CaughtRefusalLauncherTest {
             try {
                 if (random) {
                     new JmcRandom().nextInt(2);
+                } else if (lock) {
+                    lockWithATimeLimit();
                 } else {
                     Channel.send(CommunicationModel.MBOX, server.tid(), new Number(2));
                 }
@@ -126,6 +131,15 @@ class CaughtRefusalLauncherTest {
                 return;
             }
             throw new IllegalStateException("not refused");
+        }
+
+        /** A call that JMC itself refuses, not the strategy. */
+        private static void lockWithATimeLimit() {
+            try {
+                new JmcReentrantLock(new Object()).tryLock(1, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                throw new AssertionError(e);
+            }
         }
 
         private void end(RuntimeException caught) {
@@ -245,6 +259,21 @@ class CaughtRefusalLauncherTest {
             String nothing = end.endsWith("ok") ? NOTHING.replace("stack exhausted", "stack not exhausted") : NOTHING;
             assertEquals("exit 2" + nothing + "; FAILED",
                     failed(launch("count", end), "RANDOM_VALUE is not supported by the strategy must"), end);
+        }
+    }
+
+    /** A call that JMC refuses under every strategy: the status of a refusal too, whoever makes the call. */
+    @Test
+    void callThatJmcRefusesIsNoViolation() throws Exception {
+        String why = "not supported: java.util.concurrent.locks.ReentrantLock.tryLock(long, TimeUnit)";
+        for (String end : List.of("lock-client,alone", "lock-client,return", "lock-client,ok", "lock-main,alone",
+                "lock-main,return", "lock-main,ok")) {
+            String s = launch("count", end);
+            assertTrue(s.startsWith("exit 2; ") && s.contains("; FAILED: " + why), end + ": " + s);
+        }
+        for (String end : List.of("lock-client,alone", "lock-main,alone")) {
+            String s = launch("count", end, "--split", "2", "--k", "1");
+            assertTrue(s.startsWith("exit 2; ") && s.contains(why), end + ", split: " + s);
         }
     }
 
