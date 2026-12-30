@@ -9,6 +9,7 @@ import java.util.Deque;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 
@@ -46,7 +47,7 @@ final class SharedArrays {
     /** Whether the running check looks for races. */
     private static volatile boolean looking;
 
-    /** Whether it has found one. */
+    /** Whether it has found one in code that it sees. */
     private static volatile boolean found;
 
     /** The accesses of the execution {@link #generation}. Guarded by the class, as all that follows. */
@@ -89,19 +90,103 @@ final class SharedArrays {
     }
 
     /**
-     * The accesses of a task to the elements from {@code from} to before {@code end}, all after {@code events}
-     * events; {@code where} is the place if it is one where JMC sees nothing else, such as a lock.
+     * Accesses of a task to the elements from {@code from} to before {@code end}; {@code where} is the place if it is
+     * one where JMC sees nothing else, such as a lock.
      */
-    private record Access(long task, boolean write, int from, int end, long events, String where) {}
+    record Range(long task, boolean write, int from, int end, String where) {}
 
-    /** The accesses to an array, the latest one last. */
-    private static final class Accesses {
-        private final Deque<Access> ranges = new ArrayDeque<>(2);
+    /** A range and the number of events before its last access. */
+    private record Access(Range range, long events) {}
+
+    /** The accesses to an array. */
+    static final class Accesses {
+        /** The latest ones, the last one last. */
+        private final Deque<Access> recent = new ArrayDeque<>(2);
+
+        /** Older ones; one that is repeated takes no second place. Made when it is needed. */
+        private Map<Range, Long> older;
+
         private final long firstTask;
         private boolean shared;
 
         Accesses(long firstTask) {
             this.firstTask = firstTask;
+        }
+
+        /**
+         * Returns what the check says of an access, or {@code null}. A race in code that JMC sees comes first.
+         *
+         * @param last the last event of the task
+         */
+        String limit(Range access, long last) {
+            shared |= firstTask != access.task;
+            if (!shared) {
+                return null;
+            }
+            String limit = null;
+            for (Access earlier : recent) {
+                limit = first(limit, limit(access, last, earlier.range, earlier.events));
+            }
+            if (older != null) {
+                for (Map.Entry<Range, Long> earlier : older.entrySet()) {
+                    limit = first(limit, limit(access, last, earlier.getKey(), earlier.getValue()));
+                }
+            }
+            return limit;
+        }
+
+        private static String first(String one, String two) {
+            return one == null || LIMIT.equals(two) ? two : one;
+        }
+
+        private static String limit(Range access, long last, Range earlier, long events) {
+            if (earlier.task == access.task
+                    || !access.write && !earlier.write
+                    || last > events
+                    || access.from >= earlier.end
+                    || earlier.from >= access.end) {
+                return null;
+            }
+            String where = access.where != null ? access.where : earlier.where;
+            return where == null ? LIMIT : UNSEEN + where;
+        }
+
+        /**
+         * Adds an access, as one range with those that it continues or repeats: a loop gives one range.
+         *
+         * @param events the number of events before it
+         */
+        void keep(Range access, long events) {
+            int from = access.from;
+            int end = access.end;
+            for (Iterator<Access> all = recent.descendingIterator(); all.hasNext(); ) {
+                Access earlier = all.next();
+                Range range = earlier.range;
+                if (range.task != access.task
+                        || range.write != access.write
+                        || !Objects.equals(range.where, access.where)) {
+                    continue;
+                }
+                if (access.from <= range.from && range.end <= access.end) {
+                    all.remove();
+                } else if (earlier.events == events && range.from <= access.end && access.from <= range.end) {
+                    all.remove();
+                    from = Math.min(from, range.from);
+                    end = Math.max(end, range.end);
+                }
+            }
+            recent.addLast(new Access(new Range(access.task, access.write, from, end, access.where), events));
+            if (recent.size() > RANGES_TO_JOIN) {
+                Access oldest = recent.removeFirst();
+                if (older == null) {
+                    older = new LinkedHashMap<>();
+                }
+                older.remove(oldest.range);
+                older.put(oldest.range, oldest.events);
+                if (older.size() > MOST_RANGES - RANGES_TO_JOIN) {
+                    older.remove(older.keySet().iterator().next());
+                }
+            }
         }
     }
 
@@ -193,7 +278,7 @@ final class SharedArrays {
         }
         int end = Math.min(to, Array.getLength(array));
         Long task = from < 0 || from >= end ? null : JmcRuntime.taskOfCaller();
-        String limit = task == null ? null : limit(array, new Access(task, write, from, end, 0, where));
+        String limit = task == null ? null : limit(array, new Range(task, write, from, end, where));
         if (limit != null) {
             CheckLimits.note(limit);
         }
@@ -204,8 +289,8 @@ final class SharedArrays {
         return looking && !found;
     }
 
-    /** Keeps an access. Returns what the check says if it is in a race with an earlier one. */
-    private static synchronized String limit(Object array, Access access) {
+    /** Keeps an access. Returns what the check says of it, or {@code null}. */
+    private static synchronized String limit(Object array, Range access) {
         if (Generation.isLeftover()) {
             return null;
         }
@@ -218,48 +303,10 @@ final class SharedArrays {
             seen = new Accesses(access.task);
             SEEN.put(new Key(array, GONE), seen);
         }
-        seen.shared |= seen.firstTask != access.task;
-        if (seen.shared) {
-            long last = LAST_EVENT.getOrDefault(access.task, 0L);
-            for (Access earlier : seen.ranges) {
-                if (earlier.task != access.task
-                        && (access.write || earlier.write)
-                        && last <= earlier.events
-                        && access.from < earlier.end
-                        && earlier.from < access.end) {
-                    found = true;
-                    String where = access.where != null ? access.where : earlier.where;
-                    return where == null ? LIMIT : UNSEEN + where;
-                }
-            }
-        }
-        keep(seen.ranges, access);
-        return null;
-    }
-
-    /** Adds an access, as one range with those that it continues or repeats: a loop gives one range. */
-    private static void keep(Deque<Access> ranges, Access access) {
-        int from = access.from;
-        int end = access.end;
-        int joined = 0;
-        for (Iterator<Access> all = ranges.descendingIterator(); all.hasNext() && joined < RANGES_TO_JOIN; joined++) {
-            Access earlier = all.next();
-            if (earlier.task != access.task
-                    || earlier.write != access.write
-                    || !Objects.equals(earlier.where, access.where)) {
-                continue;
-            }
-            if (access.from <= earlier.from && earlier.end <= access.end) {
-                all.remove();
-            } else if (earlier.events == events && earlier.from <= access.end && access.from <= earlier.end) {
-                all.remove();
-                from = Math.min(from, earlier.from);
-                end = Math.max(end, earlier.end);
-            }
-        }
-        ranges.addLast(new Access(access.task, access.write, from, end, events, access.where));
-        if (ranges.size() > MOST_RANGES) {
-            ranges.removeFirst();
-        }
+        String limit = seen.limit(access, LAST_EVENT.getOrDefault(access.task, 0L));
+        // One about code that JMC does not see can stand for a correct program: the search goes on.
+        found |= LIMIT.equals(limit);
+        seen.keep(access, events);
+        return limit;
     }
 }

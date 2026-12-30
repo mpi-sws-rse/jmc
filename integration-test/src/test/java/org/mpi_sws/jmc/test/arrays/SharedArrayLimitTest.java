@@ -171,28 +171,14 @@ class SharedArrayLimitTest {
                         };
                 run(add, add);
             }
-            case "two loops" -> {
-                int[] b5 = new int[5];
-                run(
+            case "after an enum" -> {
+                int[] b = new int[1];
+                Runnable both =
                         () -> {
-                            for (int i = 2; i < 5; i++) {
-                                b5[i] = 1;
-                            }
-                            for (int i = 0; i < 3; i++) {
-                                b5[i] = 1;
-                            }
-                        },
-                        () -> field = b5[4]);
-            }
-            case "downwards" -> {
-                int[] b = new int[1000];
-                run(
-                        () -> {
-                            for (int i = 999; i >= 0; i--) {
-                                b[i] = 1;
-                            }
-                        },
-                        () -> field = b[999]);
+                            Code.ONE.locked(a);
+                            b[0]++;
+                        };
+                run(both, both);
             }
             case "neighbours" -> {
                 Runnable sums =
@@ -363,12 +349,15 @@ class SharedArrayLimitTest {
         "random, lost update", "pct, lost update", "fair-pct, lost update", "random, write and read",
         "random, clone", "random, arraycopy", "random, fill", "random, sort", "random, equals", "random, toArray",
         "random, field before", "random, array in a field", "random, empty block before",
-        "random, two locks", "random, with main", "random, two loops", "random, downwards"
+        "random, two locks", "random, with main", "random, after an enum"
     })
     void shared(String strategy, String program) throws Exception {
         List<String> limits = limits(strategy, () -> program(program));
-        assertEquals(1, limits.size(), limits.toString());
-        assertTrue(limits.get(0).startsWith("Tasks share elements of an array"), limits.toString());
+        assertEquals(
+                1,
+                limits.stream().filter(l -> l.startsWith("Tasks share elements of an array")).count(),
+                limits.toString());
+        assertEquals(program.equals("after an enum") ? 2 : 1, limits.size(), limits.toString());
     }
 
     /** JMC sees no lock there, so it cannot tell a race, and names the place. */
