@@ -75,6 +75,10 @@ public class JmcCopyOnWriteArrayList<E> extends CopyOnWriteArrayList<E> {
     private static final class Cell {
         /** The array is never modified after it has been stored here. */
         private volatile Object[] array;
+
+        Cell() {
+            JmcRuntimeUtils.created(this);
+        }
     }
 
     private transient Cell cell = new Cell();

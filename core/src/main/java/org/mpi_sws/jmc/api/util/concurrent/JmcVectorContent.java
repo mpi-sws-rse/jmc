@@ -118,6 +118,8 @@ final class JmcVectorContent<E> {
         this.capacityIncrement = capacityIncrement;
         this.elementData = array;
         JmcRuntimeUtils.created(vector);
+        JmcRuntimeUtils.created(this);
+        JmcRuntimeUtils.created(array);
         // The first events of the fields, so that no read comes before a write.
         writeCount(count);
         writeModifications(0);
@@ -370,6 +372,7 @@ final class JmcVectorContent<E> {
                 old + Math.max(minCapacity - old, capacityIncrement > 0 ? capacityIncrement : old);
         // negative after an overflow
         elementData = Arrays.copyOf(elementData, length < 0 ? minCapacity : length);
+        JmcRuntimeUtils.created(elementData);
     }
 
     static RuntimeException unsupported(String method) {
@@ -441,6 +444,7 @@ final class JmcVectorContent<E> {
                     modified();
                     if (elementCount < elementData.length) {
                         elementData = Arrays.copyOf(elementData, elementCount);
+                        JmcRuntimeUtils.created(elementData);
                     }
                 });
     }
