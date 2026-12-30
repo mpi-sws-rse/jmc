@@ -103,8 +103,8 @@ public class JmtEventsThatHappenOnceProgram {
         static void use() {}
     }
 
-    /** Makes a thread, and has no event. */
-    static Thread idle() {
+    /** Makes a thread, and has no event. The agent does not change the type Object, so a holder can call it. */
+    static Object idle() {
         return new Thread(() -> {});
     }
 
@@ -205,7 +205,7 @@ public class JmtEventsThatHappenOnceProgram {
     private static int written;
 
     /** The events of the thread come from its own stack, which has no initializer. */
-    static Thread startAThread() {
+    static Object startAThread() {
         Thread t = new Thread(() -> written = 1);
         t.start();
         return t;

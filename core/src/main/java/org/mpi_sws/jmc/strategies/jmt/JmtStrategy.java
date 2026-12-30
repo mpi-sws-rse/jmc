@@ -370,8 +370,8 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
 
     /**
      * A class whose static initializer had an event or made a task in this run, although the JVM runs that initializer
-     * only once, if there is one. Only the first execution that uses the class has such events, so no other run can repeat it: the
-     * explorer would follow no other execution and report a complete exploration.
+     * only once, if there is one. Only the first execution that uses the class has such events, so no other run can
+     * repeat it: the explorer would follow no other execution and report a complete exploration.
      */
     private String initializedOnce;
 

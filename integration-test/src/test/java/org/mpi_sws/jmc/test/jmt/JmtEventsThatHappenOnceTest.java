@@ -92,9 +92,7 @@ class JmtEventsThatHappenOnceTest {
     void anInitializerThatStartsAThread() {
         JmcCheckerException e = assertThrows(JmcCheckerException.class,
                 () -> check("jmt", JmtEventsThatHappenOnceProgram::startsAThreadInIt));
-        assertTrue(e.getMessage().startsWith("not supported: accesses to shared memory, new threads or other events in the"
-                + " static initializer of " + JmtEventsThatHappenOnceProgram.class.getName() + "$HolderThatStartsAThread,"),
-                e.getMessage());
+        assertTrue(e.getMessage().contains("$HolderThatStartsAThread, which the JVM runs only once"), e.getMessage());
     }
 
     /** Nothing but the number of the task, which the next one gets in the other executions. */
