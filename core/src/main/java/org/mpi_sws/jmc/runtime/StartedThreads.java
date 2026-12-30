@@ -131,7 +131,7 @@ final class StartedThreads {
      *       thread that has ended, or one that waits for such a lock itself, in a circle for example;
      *   <li>still runs after {@link #nextWaitMillis}, or after the limit of {@link MpThread} for a process if that
      *       is longer. Only this one depends on time, and the text says so. A later check waits for it
-     *       only for {@link #AGAIN_MILLIS}; for a process {@link MpThread} waits then.
+     *       only for {@link #AGAIN_MILLIS}.
      * </ul>
      *
      * <p>An interrupt of the calling thread does not shorten the wait. A thread that has not ended is kept.
@@ -199,10 +199,8 @@ final class StartedThreads {
                     boolean process = processes.stream().anyMatch(p -> p == t);
                     long limit = process ? Math.max(nextWaitMillis, MpThread.staleWaitMillis()) : nextWaitMillis;
                     if (waited >= TimeUnit.MILLISECONDS.toNanos(limit)) {
-                        if (!process) {
-                            synchronized (THREADS) {
-                                TOO_LATE.add(t);
-                            }
+                        synchronized (THREADS) {
+                            TOO_LATE.add(t);
                         }
                         return text(
                                 t,
@@ -400,10 +398,8 @@ final class StartedThreads {
         }
         synchronized (THREADS) {
             for (Thread t : left) {
-                // For the processes of an earlier check MpThread waits when the next one is made.
-                if (PROCESSES.stream().noneMatch(p -> p == t)) {
-                    EARLIER.add(t);
-                }
+                // Processes too: MpThread waits for them only when the next one is made, after the first steps of main.
+                EARLIER.add(t);
             }
         }
         return left;
