@@ -886,12 +886,12 @@ public final class SplitWorker implements MustStrategy.SplitControl {
         } catch (JmcCheckerException e) {
             failure = e.getMessage() != null ? e.getMessage() : e.toString();
             thrown = e;
-            outcome = MpOutcome.ofFailure(strategy.failureKind(), MainWatch.seenBy(program));
+            outcome = MpOutcome.ofFailure(strategy.failureKind(), MainWatch.seenBy(program), e);
             outOfMemory = outOfMemory(e);
         } catch (RuntimeException | Error e) {
             failure = e.toString();
             thrown = e;
-            outcome = MpOutcome.ofFailure(strategy.failureKind(), MainWatch.seenBy(program));
+            outcome = MpOutcome.ofFailure(strategy.failureKind(), MainWatch.seenBy(program), e);
             outOfMemory = outOfMemory(e);
         }
         if (worker.depth > 1) {

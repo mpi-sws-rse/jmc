@@ -1307,10 +1307,10 @@ public final class SplitCoordinator {
             }
         } catch (JmcCheckerException e) {
             root.failure = e.getMessage() != null ? e.getMessage() : e.toString();
-            root.outcome = MpOutcome.ofFailure(strategy.failureKind(), MainWatch.seenBy(config.program()));
+            root.outcome = MpOutcome.ofFailure(strategy.failureKind(), MainWatch.seenBy(config.program()), e);
         } catch (RuntimeException | Error e) {
             root.failure = e.toString();
-            root.outcome = MpOutcome.ofFailure(strategy.failureKind(), MainWatch.seenBy(config.program()));
+            root.outcome = MpOutcome.ofFailure(strategy.failureKind(), MainWatch.seenBy(config.program()), e);
         } finally {
             MpThread.setStaleWaitMillis(MpThread.DEFAULT_STALE_WAIT_MILLIS);
             if (graphs != null) {

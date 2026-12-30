@@ -702,6 +702,7 @@ public final class MpLauncher {
 
         JmcModelCheckerReport report = null;
         String failure = null;
+        Throwable thrown = null;
         long startNanos = System.nanoTime();
         try {
             JmcCheckerConfiguration.Builder builder =
@@ -733,8 +734,10 @@ public final class MpLauncher {
                                     // daemons run on after main's body (raises nothing without them)
                                     () -> MpProcess.runMain(watched)));
         } catch (JmcCheckerException e) {
+            thrown = e;
             failure = e.getMessage() != null ? e.getMessage() : e.toString();
         } catch (RuntimeException | Error e) {
+            thrown = e;
             // The checker lets an Error (an AssertionError raised by main) out unwrapped.
             failure = e.toString();
         }
@@ -896,7 +899,7 @@ public final class MpLauncher {
             }
             MpFailureKind kind = mustStrategy != null ? mustStrategy.failureKind()
                     : recorder != null ? recorder.failureKind() : sampler != null ? sampler.failureKind() : null;
-            return status(MpOutcome.ofFailure(kind, watched.seen()));
+            return status(MpOutcome.ofFailure(kind, watched.seen(), thrown));
         }
         if (verdict == null && assertionIterations > 0) {
             // Count and export: an execution with a failed assertion is a violation (the export is written). The
