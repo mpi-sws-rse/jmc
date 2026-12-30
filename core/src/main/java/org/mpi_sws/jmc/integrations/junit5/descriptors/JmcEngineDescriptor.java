@@ -1,5 +1,6 @@
 package org.mpi_sws.jmc.integrations.junit5.descriptors;
 
+import org.junit.platform.engine.TestDescriptor;
 import org.junit.platform.engine.UniqueId;
 import org.junit.platform.engine.support.descriptor.EngineDescriptor;
 
@@ -23,5 +24,27 @@ public class JmcEngineDescriptor extends EngineDescriptor {
      */
     public JmcEngineDescriptor(UniqueId uniqueId) {
         super(uniqueId, ENGINE_DISPLAY_NAME);
+    }
+
+    /**
+     * Adds a test class. A class that is there already is not added again.
+     *
+     * @param child the descriptor to add
+     * @throws IllegalStateException if another class has the same unique id; its tests would be lost
+     *     otherwise
+     */
+    @Override
+    public void addChild(TestDescriptor child) {
+        for (TestDescriptor known : getChildren()) {
+            if (known.equals(child)) {
+                if (known instanceof JmcClassTestDescriptor knownClass
+                        && child instanceof JmcClassTestDescriptor testClass
+                        && knownClass.getTestClass() == testClass.getTestClass()) {
+                    return;
+                }
+                throw new IllegalStateException("Two classes have the id " + child.getUniqueId());
+            }
+        }
+        super.addChild(child);
     }
 }

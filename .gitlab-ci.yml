@@ -132,6 +132,23 @@ agent-test:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
     - if: $CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/
 
+spark-test:
+  # A race in Spark's BlockInfoManager (module spark-test). Some tests have to fail with the class that Spark has
+  # published, with the texts in expected-failures.txt; all have to pass with the repaired class. The job fails if a
+  # result is another one, or if a test that JUnit finds did not run. Only this job downloads Spark's jars.
+  # At most 4 test JVMs run at once, half as many as there are processors, each with a heap of up to 2 GB.
+  stage: test
+  timeout: 1h
+  script:
+    - ./gradlew --no-daemon --continue :spark-test:testLockRace
+  artifacts:
+    when: always
+    paths:
+      - spark-test/build/lock-race/*/*/output.log
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/
+
 publish:
   # A release: runs only on a version tag (v0.3.0, ...), after the test stage. Uploads the signed bundle to the
   # Central Portal as a USER_MANAGED deployment; it is published from the Portal's web interface.

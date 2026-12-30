@@ -19,6 +19,27 @@ import java.time.Duration;
  * annotation takes precedence over a class-level one. Retained at runtime for reflective reading. A
  * test needs this (or {@link JmcCheck}) to be discovered, and a stopping condition — either {@link
  * #numIterations()} or a {@link JmcTimeout}.
+ *
+ * <p>On a class, it makes a test of every method that is not private, not static, has no parameters
+ * and returns {@code void}, and is their configuration. This includes public helper methods, such as
+ * {@code public void reset()}, and in Scala {@code def reset(): Unit} and the accessor of a {@code val
+ * x: Unit}. The accessors of other fields are not tests, because they return a value or have a
+ * parameter. Inherited methods count too. To choose the tests one by one, annotate the methods and not
+ * the class.
+ *
+ * <p>An inherited test runs on an object of the class that is run as the test, not of the class that
+ * declares the method. As for every test, that class must be public and not abstract, and must have a
+ * public constructor without parameters.
+ *
+ * <p>A {@code @JmcTrustStrategy} is taken from the method, else from the class that is run as the test,
+ * else, for an inherited method, from the class that declares it, unless the configuration names a
+ * {@link #strategy()} other than the default {@code "random"}.
+ *
+ * <p>A method with its own {@link JmcCheck} or {@code JmcCheckConfiguration} is always taken as a test.
+ * If the class has the annotation, so is a method with any other JMC annotation for tests, such as
+ * {@link JmcTimeout} or {@link JmcExpectExecutions}. If such a method cannot run, because it is static
+ * or has parameters, the test fails with a message that says so. A class with the annotation and
+ * without any test method is reported as a failed test.
  */
 @Target({ElementType.METHOD, ElementType.TYPE})
 @Retention(RetentionPolicy.RUNTIME)

@@ -26,6 +26,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
 
 /**
@@ -41,6 +42,24 @@ public class PremainInstrumentor implements ClassFileTransformer {
     /** Logger for instrumentation progress and errors. */
     private static final Logger LOGGER = LogManager.getLogger(PremainInstrumentor.class);
 
+    /** What the log adds if the option {@code scalaLibrary} is false. */
+    private static final String SCALA_OFF =
+            ". The library is off by default: JMC by default runs static initialisers again at the"
+                    + " start of an execution, and then with the library instrumented a correct"
+                    + " program can be refused and trust can hang. JMC does not see races in"
+                    + " collections, a Promise or a Future of the library if they are not"
+                    + " instrumented, so a check can pass although the program has one. To see most"
+                    + " of those in the mutable collections, name scala.collection.mutable. in"
+                    + " instrumentingPackages next to the packages of the program, which is left"
+                    + " out if it is not named; this prefix does not cover Promise and Future. Use"
+                    + " random or pct then, since by default trust can hang on a correct program,"
+                    + " and executions can be lost. With jmcManagedStatics=on a check is then"
+                    + " refused if the program uses collections of the library. A package of the"
+                    + " program inside scala is"
+                    + " instrumented only if instrumentingPackages has a longer prefix for it, such"
+                    + " as scala.concurrent.mytest. To instrument the library, excludedPackages"
+                    + " must not name it; use the option scalaLibrary=true";
+
     /** The parsed agent configuration; supplies the debug flag and save path used by {@link #record}. */
     private final AgentArgs agentArgs;
     /** The scope filter deciding which classes are instrumented (built from {@code agentArgs}). */
@@ -48,6 +67,9 @@ public class PremainInstrumentor implements ClassFileTransformer {
 
     /** The JVM's instrumentation, asked for the loaded classes; null if there is none. */
     private final Instrumentation instrumentation;
+
+    /** Whether a class of the Scala library was seen, and the setting for it was logged. */
+    private final AtomicBoolean scalaSeen = new AtomicBoolean();
 
     /**
      * Constructs a new PremainInstrumentor with the specified agent arguments, which does not know
@@ -70,7 +92,9 @@ public class PremainInstrumentor implements ClassFileTransformer {
         this.instrumentation = instrumentation;
         this.matcher =
                 new JmcMatcher(
-                        agentArgs.getInstrumentingPackages(), agentArgs.getExcludedPackages());
+                        agentArgs.getInstrumentingPackages(),
+                        agentArgs.getExcludedPackages(),
+                        agentArgs.isScalaLibrary());
     }
 
     /**
@@ -81,8 +105,10 @@ public class PremainInstrumentor implements ClassFileTransformer {
      * <ol>
      *   <li>Copy the input buffer (the JVM requires that {@code classFileBuffer} itself is not
      *       mutated).
-     *   <li>Take the name from the class file if the loader gave none, and ask {@link #matcher}
-     *       whether the class is in scope; if not, return the (unchanged) copy.
+     *   <li>Take the name from the class file if the loader gave none.
+     *   <li>If the class is one of the Scala library, log the setting for it at the first one, and add
+     *       the refusals of {@link JmcScalaRefusalVisitor}, also if the user excludes the class.
+     *   <li>Ask {@link #matcher} whether the class is in scope; if not, return the copy.
      *   <li>Run {@link JmcIgnoreVisitor} to check for the {@code @JmcIgnoreInstrumentation} annotation;
      *       if present, return the copy, unchanged without managed static initialization and with
      *       the calls of {@link JmcVisitor#staticUseCalls} added with it.
@@ -114,7 +140,8 @@ public class PremainInstrumentor implements ClassFileTransformer {
      * @return the transformed class file, or an unchanged copy if the class is out of scope; a
      *     class annotated to be ignored, an enum and a class with a finalizer are returned
      *     unchanged without managed static initialization, and with only the calls of {@link
-     *     JmcVisitor#staticUseCalls} added with it
+     *     JmcVisitor#staticUseCalls} added with it. In each case a class of the Scala library has
+     *     the refusals too
      * @throws IllegalClassFormatException if instrumentation fails for a reason other than an
      *     unsupported feature
      * @throws JmcUnsupportedFeatureException if the class uses a concurrent feature JMC does not
@@ -139,6 +166,22 @@ public class PremainInstrumentor implements ClassFileTransformer {
                             ? className
                             : new ClassReader(copiedClassBuffer).getClassName();
             finalClassName = internalName.replace("/", ".");
+
+            if (JmcMatcher.isOfScalaLibrary(finalClassName)) {
+                if (scalaSeen.compareAndSet(false, true)) {
+                    LOGGER.info(
+                            "The program uses the Scala library: scalaLibrary={},"
+                                    + " excludedPackages={}, instrumentingPackages={}{}",
+                            agentArgs.isScalaLibrary(),
+                            agentArgs.getExcludedPackages(),
+                            agentArgs.getInstrumentingPackages(),
+                            agentArgs.isScalaLibrary() ? "" : SCALA_OFF);
+                }
+                // Also for an excluded class: its threads would run or wait outside JMC.
+                copiedClassBuffer =
+                        JmcScalaRefusalVisitor.transform(
+                                copiedClassBuffer, name -> this.matcher.matches(name, loader));
+            }
 
             if (!this.matcher.matches(finalClassName, loader)) {
                 if (this.agentArgs.isManagedStatics()) {
@@ -189,7 +232,8 @@ public class PremainInstrumentor implements ClassFileTransformer {
             // An enum or a class with a finalizer keeps its members; it has no record.
             boolean onlyCalls = JmcVisitor.lastGotOnlyCalls();
             if (managedStatics && !onlyCalls && transformed != copiedClassBuffer) {
-                recordMetadata(loader, finalClassName, copiedClassBuffer, transformed);
+                // As received: the refusals can add methods to a class of the Scala library.
+                recordMetadata(loader, finalClassName, classFileBuffer, transformed);
             }
             if (this.agentArgs.isDebug()) {
                 record(internalName, transformed);

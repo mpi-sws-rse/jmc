@@ -132,7 +132,8 @@ class JmcPlugin : Plugin<Project> {
      *
      * Always emits `jmcRuntimeJarPath=<libraryJar>` so the agent can load the JMC runtime before
      * instrumentation; conditionally adds the `debug` flag with `debugSavePath`,
-     * `instrumentingPackages` (semicolon-joined), and `excludedPackages` (semicolon-joined). These
+     * `instrumentingPackages` (semicolon-joined), `excludedPackages` (semicolon-joined),
+     * `instrumentationLevel`, and `scalaLibrary` if the build script sets it. These
      * keys are exactly those parsed by the agent's `AgentArgs` (see the Instrumentation docs), so
      * this method is the build-side counterpart of the agent's argument contract.
      *
@@ -155,6 +156,9 @@ class JmcPlugin : Plugin<Project> {
         }
         if (extension.instrumentationLevel != "full") {
             args.add("instrumentationLevel=${extension.instrumentationLevel}")
+        }
+        if (extension.scalaLibraryGiven) {
+            args.add("scalaLibrary=${extension.scalaLibrary}")
         }
         if (!extension.arrayElements) {
             args.add("arrayElements=false")
@@ -210,6 +214,36 @@ open class JmcExtension {
      *   Much faster for large codebases where most fields are accessed under locks.
      */
     var instrumentationLevel: String = "full"
+
+    /**
+     * Whether to instrument the classes of the Scala library (package `scala`) as well, except a
+     * few that JMC leaves out so that the global pool works outside a check and a symbol stays the
+     * same object. It is off by default: JMC by default runs static initialisers again at the start
+     * of an execution, and then with `true` a correct program can be refused, because initialisers
+     * need each other, and the strategy `trust` can hang. A check is also refused if its program and
+     * code outside a check, such as a set-up, both call `println`. Without it, JMC does not see what
+     * the program does inside the library, for example in a mutable collection or a `Promise`.
+     *
+     * To see most races in the mutable collections only, name `scala.collection.mutable.` in
+     * `instrumentingPackage` next to the packages of the program, which is left out if it is not
+     * named. Races on a `Promise` or a `Future` are then still not seen. Use `random` or `pct` then,
+     * not `trust`.
+     *
+     * If the library is off, a program whose own package is in `scala` has to name it in
+     * `instrumentingPackage`, for example `scala.concurrent.mytest`; `scala` and `scala.` alone do not
+     * turn the library on. If this property is not set, the agent stops with an error at these two and
+     * at `scala.*`. If it is set to `false`, they are accepted, and `scala` still covers other packages,
+     * such as `scalax` and `scalatest`.
+     */
+    var scalaLibrary: Boolean = false
+        set(value) {
+            field = value
+            scalaLibraryGiven = true
+        }
+
+    /** Whether the build script sets [scalaLibrary]; the agent tells `false` from no setting. */
+    internal var scalaLibraryGiven: Boolean = false
+        private set
 
     /**
      * Whether accesses to array elements are events for the strategies that need them, such as trust.

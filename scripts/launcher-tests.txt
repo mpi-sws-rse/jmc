@@ -46,3 +46,9 @@ org.mpi_sws.jmc.runtime.JmcRefusalNotInstrumentedTest
 org.mpi_sws.jmc.runtime.StaticFieldsAreSetAgainTest
 # a task that was told to stop, and a program's interrupt() during a check
 org.mpi_sws.jmc.runtime.TaskHaltedTest
+# which methods the JUnit engine finds as tests, and how it reports those that cannot run
+org.mpi_sws.jmc.integrations.junit5.engine.JmcTestDiscoveryTest
+# the list of the tests, for two tests of one name
+org.mpi_sws.jmctests.ListTestsTest
+# the record of the tests that started and of those that did not
+org.mpi_sws.jmctests.RecordTestsTest

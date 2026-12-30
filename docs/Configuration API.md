@@ -17,8 +17,23 @@ public class JmcExampleTest {
 ./gradlew :core:test --tests org.mpi_sws.jmc.checker.JmcExampleTest.testRandomCorrectCounter
 ```
 
-A test runs under JMC when it is annotated with `@JmcCheck` (on a method or a class). `@JmcCheckConfiguration` (method
-or class; the method's wins) sets the exploration:
+A method with `@JmcCheck` or `@JmcCheckConfiguration` is a JMC test. `@JmcCheckConfiguration` on a class makes a test of
+every method, also an inherited one, that is not private, not static, has no parameters and returns `void`, public
+helper methods included, and of every method with another JMC annotation for tests, such as `@JmcTimeout`. `@JmcCheck`
+alone on a class makes no test of its methods. An annotated method that is static or has parameters is reported as a
+failed test, and so is a class with one of the two annotations but without a test.
+
+Earlier, `@JmcCheckConfiguration` on a class ran every method of the class, also one that is private or returns a value;
+such a method is now a test only with an annotation of its own, and a warning in the log names the methods that are left
+out because they return a value, other than getters of a field (in Scala, give a test the result type `Unit`). A scan of
+a package or of a class path finds only classes that have one of the two annotations on the class. Gradle does not run
+the tests of non-static inner classes. An abstract class that has tests and is itself selected fails.
+
+If a class has a method with the name and parameters of an inherited test that it does not override, the name of the
+inherited test begins with its declaring class, as in `a.Base.same`. An annotated default method of an interface is not
+run if a superclass replaces it by a method that is no test; a warning in the log names it.
+
+`@JmcCheckConfiguration` (method or class; the method's wins) sets the exploration:
 
 | Parameter | Default | Meaning |
 |---|---|---|

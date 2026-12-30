@@ -8,8 +8,9 @@
 #   integration-tests.sh launcher      the classes of core that scripts/launcher-tests.txt names, one invocation per
 #                                      class
 #
-# JUnit's own discovery gives the list (task listTests); a listener notes each method that starts. Methods with
-# @Disabled are left out, and so are the classes of scripts/tests-by-hand.txt.
+# JUnit's own discovery gives the list (task listTests); a listener notes each method that starts, and each test of JMC
+# that was planned but did not start. Methods with @Disabled are left out, and so are the classes of
+# scripts/tests-by-hand.txt. If JMC warns that it leaves out methods that look like tests, nothing is run.
 #
 # The job log has one line per invocation, and the end of the output of one that failed. The rest is in
 # <module>/build/test-selection:
@@ -48,6 +49,11 @@ mkdir -p "$OUT/logs" "$OUT/results"
 if ! timeout -k 30s 1800s "${GRADLE[@]}" ":$MODULE:listTests" > "$OUT/logs/000-listTests.log" 2>&1; then
   tail -n 200 "$OUT/logs/000-listTests.log" | cut -c 1-500
   echo "The tests could not be compiled or listed."
+  exit 1
+fi
+# The engine of JMC warns of methods that look like tests but are none.
+if grep -a 'are not run as tests' "$OUT/logs/000-listTests.log"; then
+  echo "These methods are not run. Annotate them, or change them so that they do not look like tests."
   exit 1
 fi
 
@@ -209,7 +215,10 @@ while read -r TEST; do
   sed 's/.*: //' "$OUT/problems" | grep -qxF "$TEST" || problem "found by JUnit, but no test of it started: $TEST"
 done < <(comm -23 "$OUT/found" "$OUT/ran")
 while read -r TEST; do
-  problem "ran, but is not one of the tests to run here: $TEST"
+  case "$TEST" in
+    *" (did not start)") problem "planned by JUnit, but it did not start: ${TEST% (did not start)}" ;;
+    *) problem "ran, but is not one of the tests to run here: $TEST" ;;
+  esac
 done < <(comm -13 "$OUT/found" "$OUT/ran")
 
 echo "===================== test summary (elapsed ${SECONDS}s) ====================="
