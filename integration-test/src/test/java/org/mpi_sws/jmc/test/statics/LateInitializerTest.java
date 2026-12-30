@@ -1,0 +1,163 @@
+package org.mpi_sws.jmc.test.statics;
+
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.mpi_sws.jmc.api.util.statements.JmcAssume;
+import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
+import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
+import org.mpi_sws.jmc.checker.JmcModelChecker;
+import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
+
+import java.util.Map;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+
+/**
+ * The clean-up code of a stopped task, or a thread that it starts, is the first code in the JVM that uses a class. The
+ * static initializer has events, and it has to run to its end, or no later execution can use the class.
+ */
+@Timeout(value = 120, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+class LateInitializerTest {
+
+    static class Box {
+        int value;
+
+        Box(int value) {
+            this.value = value;
+        }
+    }
+
+    /** What an initializer does: accesses to fields, an atomic operation and a monitor. */
+    static Box make(int n) {
+        AtomicInteger count = new AtomicInteger(n);
+        Box box = new Box(0);
+        synchronized (box) {
+            box.value = count.incrementAndGet();
+        }
+        return box;
+    }
+
+    // One for each row, since a class is initialized once in a JVM.
+    static class A1 { static int n = 0; static Box box = make(n); }
+
+    static class A2 { static int n = 0; static Box box = make(n); }
+
+    static class A3 { static int n = 0; static Box box = make(n); }
+
+    static class A4 { static int n = 0; static Box box = make(n); }
+
+    static class B1 { static int n = 0; static Box box = make(n); }
+
+    static class B2 { static int n = 0; static Box box = make(n); }
+
+    static class B3 { static int n = 0; static Box box = make(n); }
+
+    static class B4 { static int n = 0; static Box box = make(n); }
+
+    static class C1 { static int n = 0; static Box box = make(n); }
+
+    static class C2 { static int n = 0; static Box box = make(n); }
+
+    static class C3 { static int n = 0; static Box box = make(n); }
+
+    static class C4 { static int n = 0; static Box box = make(n); }
+
+    private record Use(Runnable first, Runnable read) {}
+
+    private static final Map<String, Use> USES = Map.ofEntries(
+            Map.entry("A random", new Use(() -> A1.box.value++, () -> expect(A1.box.value))),
+            Map.entry("A pct", new Use(() -> A2.box.value++, () -> expect(A2.box.value))),
+            Map.entry("A fair-pct", new Use(() -> A3.box.value++, () -> expect(A3.box.value))),
+            Map.entry("A trust", new Use(() -> A4.box.value++, () -> expect(A4.box.value))),
+            Map.entry("B random", new Use(() -> B1.box.value++, () -> expect(B1.box.value))),
+            Map.entry("B pct", new Use(() -> B2.box.value++, () -> expect(B2.box.value))),
+            Map.entry("B fair-pct", new Use(() -> B3.box.value++, () -> expect(B3.box.value))),
+            Map.entry("B trust", new Use(() -> B4.box.value++, () -> expect(B4.box.value))),
+            Map.entry("C random", new Use(() -> C1.box.value++, () -> expect(C1.box.value))),
+            Map.entry("C pct", new Use(() -> C2.box.value++, () -> expect(C2.box.value))),
+            Map.entry("C fair-pct", new Use(() -> C3.box.value++, () -> expect(C3.box.value))),
+            Map.entry("C trust", new Use(() -> C4.box.value++, () -> expect(C4.box.value))));
+
+    private static void expect(int value) {
+        if (value != 1) {
+            throw new AssertionError("box holds " + value);
+        }
+    }
+
+    private static JmcModelCheckerReport check(String strategy, Runnable program) throws Exception {
+        return new JmcModelChecker(new JmcCheckerConfiguration.Builder().strategyType(strategy).numIterations(20).seed(1L)
+                .reportPath("build/test-results/late-initializer").build())
+                .check(new JmcFunctionalTestTarget("late", program::run));
+    }
+
+    /** A daemon that waits for ever and then runs the code; main waits until it does. */
+    private static void waitForEver(Runnable cleanUp) {
+        Object monitor = new Object();
+        boolean[] waits = new boolean[1];
+        Thread t = new Thread(() -> {
+            synchronized (monitor) {
+                waits[0] = true;
+                monitor.notifyAll();
+                try {
+                    monitor.wait();
+                } catch (InterruptedException e) {
+                    throw new IllegalStateException(e);
+                } finally {
+                    cleanUp.run();
+                }
+            }
+        });
+        t.setDaemon(true);
+        t.start();
+        synchronized (monitor) {
+            while (!waits[0]) {
+                try {
+                    monitor.wait();
+                } catch (InterruptedException e) {
+                    throw new IllegalStateException(e);
+                }
+            }
+        }
+    }
+
+    /** The program, then another one that uses the class as usual. */
+    private static void checkBoth(String strategy, Use use, Runnable program) throws Exception {
+        JmcModelCheckerReport first = check(strategy, program);
+        assertNull(first.getErrorMessage());
+        assertTrue(first.getTotalIterations() > 0);
+        JmcModelCheckerReport next = check(strategy, use.read);
+        assertNull(next.getErrorMessage());
+        assertTrue(next.getTotalIterations() > 0);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "fair-pct", "trust"})
+    void afterAWaitForEver(String strategy) throws Exception {
+        Use use = USES.get("A " + strategy);
+        checkBoth(strategy, use, () -> waitForEver(use.first));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "fair-pct", "trust"})
+    void afterAFailedAssumption(String strategy) throws Exception {
+        Use use = USES.get("B " + strategy);
+        checkBoth(strategy, use, () -> {
+            try {
+                JmcAssume.assume(false);
+            } finally {
+                use.first.run();
+            }
+        });
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "fair-pct", "trust"})
+    void inAThreadThatCleanUpCodeStarts(String strategy) throws Exception {
+        Use use = USES.get("C " + strategy);
+        checkBoth(strategy, use, () -> waitForEver(() -> new Thread(use.first).start()));
+    }
+}
