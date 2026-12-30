@@ -188,6 +188,16 @@ public interface SchedulingStrategy {
     }
 
     /**
+     * Whether a check has to say that the strategy can miss a race on an array element, if tasks of the program
+     * share one: the strategy switches tasks at the accesses to a field, but not at those to an element.
+     *
+     * @return {@code false} by default
+     */
+    default boolean missesRacesOnArrayElements() {
+        return false;
+    }
+
+    /**
      * Whether the strategy knows an atomic update as one event: a read event with the parameters {@code
      * updateWrites} and {@code updateValue}. A strategy that orders the accesses to a location and does
      * not know them would take the update as a read and miss the orders of two updates. It gets a read

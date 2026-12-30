@@ -1629,6 +1629,18 @@ public class JmcRuntime {
         return taskManager.size();
     }
 
+    /** The task that the calling thread runs, or {@code null} if it runs none now. Refuses nothing. */
+    static Long taskOfCaller() {
+        return running && IN_GUARD.get() == null && !Generation.isLeftover() && JmcRefusal.isOfTheCheck()
+                ? scheduler.currentTask()
+                : null;
+    }
+
+    /** Whether a task of the execution under way has ended. */
+    static boolean hasEnded(long task) {
+        return taskManager.isTaskOfStatus(task, TaskManager.TaskState.TERMINATED);
+    }
+
     /**
      * Internal testing support, not part of JMC's user API: the task manager of the runtime. No
      * production code reads it.

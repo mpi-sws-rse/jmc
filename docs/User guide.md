@@ -366,7 +366,15 @@ array element that nothing has written before, such as `a[0]++` on a new array. 
 They refuse a program that takes a lock, because the estimate would be wrong. Monitors, updates of atomic variables and
 changes of concurrent collections take one.
 
-`random`, `pct` and `fair-pct` have no events for array elements and do not say so: they do not switch threads there.
+`random`, `pct` and `fair-pct` have no events for array elements: they do not switch threads there. A race on an element is
+found only if another event, such as the read of a field, lies between the load and the store. If two threads use the same
+element in one execution and one of them writes it, the result names this as a limit
+(`JmcModelCheckerReport.getLimits()`). An array that main fills before it starts the threads, or reads after they have ended,
+gives no limit. One that is always used under a lock does, although no race is possible: JMC does not look at the locks. So
+does an array that an enum or a class with a finalizer uses.
+
+To look for such races, use `trust`, or the agent option `readValues=true` (it cannot be set in the `jmc` block). The option
+gives `random` more places to switch threads, so it can need many more executions to find other bugs; `pct` suffers less.
 
 ## Programs that do not repeat an execution
 

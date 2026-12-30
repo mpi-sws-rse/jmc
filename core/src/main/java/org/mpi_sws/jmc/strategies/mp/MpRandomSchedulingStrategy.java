@@ -864,4 +864,10 @@ public class MpRandomSchedulingStrategy extends RandomSchedulingStrategy
     public TaskClocks clocks() {
         return clocks;
     }
+
+    /** Only the messages are explored, not the memory. */
+    @Override
+    public boolean missesRacesOnArrayElements() {
+        return false;
+    }
 }

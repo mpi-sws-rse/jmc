@@ -174,7 +174,7 @@ final class JmcUntrackedArrays {
                         new MethodInsnNode(
                                 Opcodes.INVOKESTATIC,
                                 "org/mpi_sws/jmc/runtime/JmcArrays",
-                                keepsArray(instructions[i]) ? "notTrackedIn" : "notTrackedNow",
+                                noteFor(instructions[i], hierarchy),
                                 "(Ljava/lang/String;)V",
                                 false));
                 method.instructions.insertBefore(instructions[i], note);
@@ -194,6 +194,25 @@ final class JmcUntrackedArrays {
             }
         }
         return noted;
+    }
+
+    /**
+     * The method of {@code JmcArrays} that notes the instruction. A load, a store and a call that would be
+     * replaced elsewhere are events in other classes, so they are a limit here.
+     */
+    private static String noteFor(AbstractInsnNode instruction, ClassHierarchy hierarchy) {
+        if (keepsArray(instruction)) {
+            return "notTrackedIn";
+        }
+        if (instruction instanceof InvokeDynamicInsnNode) {
+            return "notTrackedNow";
+        }
+        if (instruction instanceof MethodInsnNode call) {
+            MethodNode events = new MethodNode();
+            JmcArrayCalls.replace(events, hierarchy, call.getOpcode(), call.owner, call.name, call.desc);
+            return events.instructions.size() > 0 ? "notTrackedHere" : "notTrackedNow";
+        }
+        return "notTrackedHere";
     }
 
     /** Whether a library can still have the array later; a load, a store or a copy gives it to nobody. */

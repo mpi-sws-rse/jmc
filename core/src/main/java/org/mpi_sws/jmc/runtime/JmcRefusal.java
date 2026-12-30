@@ -366,6 +366,12 @@ public final class JmcRefusal {
         throw new UnsupportedOperationException(name);
     }
 
+    /** Whether the calling thread runs the check or a task of it; refuses nothing. */
+    static boolean isOfTheCheck() {
+        Run current = run;
+        return current != null && (Thread.currentThread() == current.checker || Generation.isKnownThread());
+    }
+
     /**
      * Refuses a call of the runtime by a thread that runs no task, for example a thread of the JDK or of
      * a library that calls a function of the program. The runtime would take it for the task whose turn

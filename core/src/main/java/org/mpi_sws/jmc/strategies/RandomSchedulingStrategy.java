@@ -388,4 +388,10 @@ public class RandomSchedulingStrategy extends TrackActiveTasksStrategy
             return choices;
         }
     }
+
+    /** {@inheritDoc} It is false for a race with no other event between the load and the store. */
+    @Override
+    public boolean missesRacesOnArrayElements() {
+        return true;
+    }
 }
