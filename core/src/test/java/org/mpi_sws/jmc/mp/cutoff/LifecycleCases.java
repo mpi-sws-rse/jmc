@@ -5,6 +5,7 @@ import static org.mpi_sws.jmc.mp.cutoff.LifecycleCase.safe;
 import static org.mpi_sws.jmc.mp.cutoff.LifecycleCase.unknown;
 import static org.mpi_sws.jmc.mp.cutoff.LifecycleCase.unsafe;
 import static org.mpi_sws.jmc.mp.cutoff.LifecycleObs.BAD;
+import static org.mpi_sws.jmc.mp.cutoff.LifecycleObs.hold;
 import static org.mpi_sws.jmc.mp.cutoff.LifecycleObs.obs;
 import static org.mpi_sws.jmc.mp.cutoff.LifecycleObs.sleep;
 import static org.mpi_sws.jmc.mp.cutoff.VerdictCases.M;
@@ -20,6 +21,7 @@ import org.mpi_sws.jmc.api.mp.Nondet;
 import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
 import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
 import org.mpi_sws.jmc.checker.JmcModelChecker;
+import org.mpi_sws.jmc.checker.OneCheck;
 import org.mpi_sws.jmc.mp.cutoff.HostileThrowables.ForgedExit;
 import org.mpi_sws.jmc.mp.cutoff.HostileThrowables.Mode;
 import org.mpi_sws.jmc.mp.cutoff.LifecycleCase.Limits;
@@ -71,8 +73,9 @@ import java.util.concurrent.atomic.AtomicReference;
  *          else.
  * TIME     a loop in init or in a body: UNKNOWN(TIME), not before the limit of the phase, not after the bound of 4.2.
  * ONCE     one run per JVM: a second one, a concurrent one, one from inside the program, one after an ordinary check
- *          that reached the runtime: IllegalStateException; the running one, or the first result, is unchanged. Inside
- *          a process an exception that is not caught is an undeclared failure.
+ *          that reached the runtime: IllegalStateException; the first result is unchanged. A call during the run is a
+ *          limit of it: UNKNOWN(REFUSED) in place of SAFE. Inside a process an exception that is not caught is an
+ *          undeclared failure.
  * MANY     1,000 iterations of a program with two processes: SAFE, all process threads ended.
  * EVENTS   The checker ends an execution after 100,000 events, or the number in jmc.maxEvents. This limit is not one of
  *          DESIGN-A, whose only one is the budget of the cutoff engine: the verdict is that without it.
@@ -493,6 +496,10 @@ final class LifecycleCases {
 
     // ------------------------------------------------------------------ ONCE
 
+    private static final String ATTEMPT = "SAFE would hold only under a limit: the thread \"";
+    private static final String ATTEMPTED = "\" tried to begin a cutoff run during this check; if the program of this"
+            + " check has started that thread, what the thread does in the program is not covered";
+
     static List<LifecycleCase> once() {
         List<LifecycleCase> l = new ArrayList<>();
         Runnable good = one(VerdictCases::goodCalls);
@@ -510,24 +517,33 @@ final class LifecycleCases {
             refusedCall();
             return first;
         }));
-        l.add(safe("once/eight-callers").observes("one-ran").driver(LifecycleCases::eightCallers));
+        l.add(safe("once/eight-callers").observes("one-ran").jvmArgs("-Djmc.reset.threadWaitMillis=60000")
+                .driver(LifecycleCases::eightCallers));
+        l.add(unknown("once/another-caller-during-the-run", "REFUSED").detail(ATTEMPT + "other-caller" + ATTEMPTED)
+                .observes("refused").driver(LifecycleCases::anotherCallerDuringTheRun));
         l.add(refused("once/after-ordinary-check").driver(() -> {
             ordinaryCheck();
             return LifecycleAdapter.run(safe("inner").init(() -> obs(BAD + "second-run-ran")));
         }));
-        l.add(safe("once/from-a-process-caught").observes("refused").init(one(() -> {
-            goodCalls();
-            refusedCall();
-            goodCalls();
-        })));
+        // The next and from-init-caught were SAFE before an attempt was a limit of the check that runs. That was too
+        // much: the program did something that JMC refused, and swallowed the refusal. JMC does the same for a check
+        // inside the program of a check: caught or not, the outer check ends with "not supported: a check inside the
+        // program of another check" (OneCheckTest.insideACheck*).
+        l.add(unknown("once/from-a-process-caught", "REFUSED").detail(ATTEMPT).detailEnd(ATTEMPTED).observes("refused")
+                .init(one(() -> {
+                    goodCalls();
+                    refusedCall();
+                    goodCalls();
+                })));
         LifecycleCase u = unknown("once/from-a-process-uncaught", "UNDECLARED_FAILURE").init(one(() ->
                 LifecycleAdapter.run(safe("inner").init(() -> obs(BAD + "second-run-ran")))));
         u.failureClass = IllegalStateException.class.getName();
         l.add(u);
-        l.add(safe("once/from-init-caught").observes("refused").init(() -> {
-            refusedCall();
-            proc("p", VerdictCases::goodCalls);
-        }));
+        l.add(unknown("once/from-init-caught", "REFUSED").detail(ATTEMPT + "jmc-cutoff-check" + ATTEMPTED)
+                .observes("refused").init(() -> {
+                    refusedCall();
+                    proc("p", VerdictCases::goodCalls);
+                }));
         return l;
     }
 
@@ -541,7 +557,12 @@ final class LifecycleCases {
         }
     }
 
+    /**
+     * Eight threads call at once. No check can begin before seven of them have been refused, since this thread has the
+     * right to run checks. So no attempt comes during the check, and it has no limit.
+     */
     private static Result eightCallers() throws Exception {
+        OneCheck.Hold hold = OneCheck.hold();
         CyclicBarrier together = new CyclicBarrier(8);
         AtomicInteger ran = new AtomicInteger();
         AtomicInteger refusals = new AtomicInteger();
@@ -564,11 +585,30 @@ final class LifecycleCases {
             callers.add(t);
             t.start();
         }
+        while (callers.stream().filter(Thread::isAlive).count() > 1) {
+            sleep(5);
+        }
+        hold.close();
         for (Thread t : callers) {
             t.join();
         }
         obs(ran.get() == 1 && refusals.get() == 7 ? "one-ran" : BAD + "ran-" + ran + "-refused-" + refusals);
         return result.get();
+    }
+
+    /** A thread that is older than the run calls while the process of the run waits for it. */
+    private static Result anotherCallerDuringTheRun() {
+        AtomicBoolean began = new AtomicBoolean();
+        Thread other = new Thread(() -> {
+            hold("the-run-began", began::get);
+            refusedCall();
+        }, "other-caller");
+        other.start();
+        return LifecycleAdapter.run(safe("inner").init(one(() -> {
+            goodCalls();
+            began.set(true);
+            hold("the-other-caller-ended", () -> !other.isAlive());
+        })));
     }
 
     private static void ordinaryCheck() throws Exception {

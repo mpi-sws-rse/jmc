@@ -25,6 +25,8 @@ final class C8Jvm {
 
     private static final long DEADLINE = 120_000;
     private static final int PARALLEL = 4;
+    /** For {@link #expectInTime}: how many times the bound of 4.2 a run may take, with all that is done before it. */
+    private static final int GENEROUS = 10;
     private static final String OFF = "@off";
     /** With a Java agent. */
     private static final String AGENT = "@agent";
@@ -132,7 +134,27 @@ final class C8Jvm {
                 + String.join("\n", wrong));
     }
 
+    /** Each case ends by a time limit, and soon after it. One after another; the only comparison with a clock. */
+    static void expectInTime(List<String> names) throws Exception {
+        List<String> wrong = new ArrayList<>();
+        for (String name : names) {
+            String w = one(name, GENEROUS);
+            if (w != null) {
+                wrong.add(w);
+            }
+        }
+        assertTrue(wrong.isEmpty(), () -> String.join("\n", wrong));
+    }
+
     private static String one(String name) throws Exception {
+        return one(name, 0);
+    }
+
+    /**
+     * The time is that of the whole child: JMC's classes are loaded in it, and executions come before the limit. So it
+     * is compared only if {@code factor} is not 0; else the case demands the reason TIME, and that the JVM ends.
+     */
+    private static String one(String name, int factor) throws Exception {
         List<String> d = new ArrayList<>();
         Ended ended = run(name, d);
         String out = ended.out();
@@ -157,8 +179,8 @@ final class C8Jvm {
             if (p != null && "TIME".equals(p.instead()) || name.contains("/LOOP/") || total) {
                 long bound = (total ? C8Child.TOTAL : C8Child.ITERATION) + 50 + 2 * C8Child.DRAIN;
                 System.out.println("MEASURED " + name + " " + f[2] + " ms bound " + bound);
-                if (Long.parseLong(f[2]) > bound + C5Jvm.SLACK) {
-                    d.add("took " + f[2] + " ms, bound " + bound + " and slack " + C5Jvm.SLACK);
+                if (factor > 0 && Long.parseLong(f[2]) > factor * bound) {
+                    d.add("took " + f[2] + " ms, more than " + factor + " times the bound " + bound);
                 }
             }
         }

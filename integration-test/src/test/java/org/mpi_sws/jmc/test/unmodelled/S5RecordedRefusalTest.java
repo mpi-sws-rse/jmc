@@ -2,10 +2,12 @@ package org.mpi_sws.jmc.test.unmodelled;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
 import org.mpi_sws.jmc.annotations.JmcIgnoreInstrumentation;
+import org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException;
 import org.mpi_sws.jmc.mp.obligation.ObligationRunner;
 import org.mpi_sws.jmc.mp.obligation.Report;
 import org.mpi_sws.jmc.mp.obligation.Result;
@@ -13,6 +15,7 @@ import org.mpi_sws.jmc.mp.obligation.State;
 import org.mpi_sws.jmc.mp.obligation.StateMachine;
 import org.mpi_sws.jmc.mp.obligation.StateMachineProgram;
 import org.mpi_sws.jmc.mp.obligation.Template;
+import org.mpi_sws.jmc.runtime.JmcClassMetadata;
 
 import java.lang.reflect.Field;
 import java.util.List;
@@ -122,8 +125,13 @@ class S5RecordedRefusalTest {
         before("own object given", new S5RefusalPrograms.OwnObjectGiven(new S5RefusalPrograms.ReadsTheClock()));
         try {
             assertTrue(S5RefusalPrograms.StaticSource.RANDOM != null);
+            assertNotEquals("on", System.getProperty(JmcClassMetadata.MANAGED_STATICS_PROPERTY), "JMC refuses it");
         } catch (ExceptionInInitializerError e) {
             System.out.println("S5 TEXT RR2 class with a static field outside a check: " + e.getCause());
+        } catch (JmcUnsupportedFeatureException e) {
+            // The agent runs the static initialisers itself (jmcManagedStatics=on).
+            assertEquals("on", System.getProperty(JmcClassMetadata.MANAGED_STATICS_PROPERTY), e.toString());
+            assertTrue(e.getMessage().contains("has a static initializer and is used outside a check"), e.toString());
         }
         before("Random of a static field", new S5RefusalPrograms.RandomOfAStaticField());
     }

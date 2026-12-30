@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.mpi_sws.jmc.strategies.must.CutoffRun;
 import org.mpi_sws.jmc.strategies.must.LifecycleBridge;
 
 import java.io.OutputStream;
@@ -16,6 +17,7 @@ import java.util.Set;
 import java.util.jar.Attributes;
 import java.util.jar.JarOutputStream;
 import java.util.jar.Manifest;
+import java.util.stream.Collectors;
 
 /**
  * The end of the JVM (DESIGN-A.md 4.2, "One run per JVM", and L11) and the runs with an agent (4.5, L21).
@@ -32,6 +34,16 @@ import java.util.jar.Manifest;
  * fails.
  */
 class LifecycleExitTest {
+
+    private static final String LABELS = "(A-det), (O-iso), (O-D), (O-val), (S), (E), (Clean-up), (Effectiveness), (P),"
+            + " (B), (R), (A-enum, part C), (Engine)";
+
+    /** A premise is a line of the text that begins with its label. With a new one the line has to change too. */
+    @Test
+    void labelsOfTheLine_areThoseOfTheText() {
+        assertEquals(LABELS, CutoffRun.ASSUMPTIONS.lines().filter(l -> l.startsWith("("))
+                .map(l -> l.substring(0, l.indexOf(')') + 1)).collect(Collectors.joining(", ")));
+    }
 
     private static void halted(String name, String verdict, String reason) throws Exception {
         halted(List.of(name), verdict, reason);
@@ -52,7 +64,14 @@ class LifecycleExitTest {
         assertTrue(lines.get(0).contains("verdict=" + verdict + " ") && lines.get(0).contains("reason=" + reason)
                 && lines.get(0).contains("detail="), "the complete result: " + lines.get(0));
         assertEquals(LifecycleHaltMain.LINES, child.out().lines().filter(l -> l.startsWith("filler ")).count());
-        assertTrue(child.out().contains("(B)") && child.out().contains("(R)"), "the assumptions are printed");
+        // The text is there for every verdict; SAFE names each premise in its line too, and comes directly after it.
+        String text = child.out().replace(System.lineSeparator(), "\n");
+        assertTrue(text.contains(CutoffRun.ASSUMPTIONS + "\n"), "the assumptions are printed");
+        assertEquals(verdict.equals("SAFE"), lines.get(0).contains("assuming"), lines.get(0));
+        if (verdict.equals("SAFE")) {
+            assertTrue(lines.get(0).endsWith(" assuming " + LABELS), lines.get(0));
+            assertTrue(text.contains(CutoffRun.ASSUMPTIONS + "\n" + lines.get(0)), "the text is directly above");
+        }
         assertFalse(child.out().contains("SHUTDOWN-HOOK-RAN"), "a shutdown hook ran");
         assertFalse(child.out().contains("AFTER-HALT"), "the tool returned");
         return lines.get(0);
