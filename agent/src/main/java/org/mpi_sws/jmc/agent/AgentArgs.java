@@ -102,7 +102,7 @@ public class AgentArgs {
      * Parses the raw agent argument string, populating the option fields.
      *
      * <p>When {@code agentArgs} is non-{@code null} it is split on commas into tokens; each token is
-     * then split on {@code =}. A two-part token sets the matching option ({@code debug},
+     * then split on the first {@code =}; spaces around a token, a name and a value do not count. A two-part token sets the matching option ({@code debug},
      * {@code debugSavePath}, {@code instrumentingPackages}, {@code excludedPackages},
      * {@code jmcRuntimeJarPath}, {@code instrumentationLevel}, {@code readValues}, {@code scalaLibrary},
      * {@code arrayElements}), with the list options further split on {@code ;}. A single-part token
