@@ -556,6 +556,316 @@ public final class JmcRefusal {
         recordMessage("not supported: " + name);
     }
 
+    /** The number of static initializers of enums that the calling thread is running. */
+    private static final ThreadLocal<int[]> ENUM_INITIALIZERS =
+            ThreadLocal.withInitial(() -> new int[1]);
+
+    /**
+     * Called when the static initializer of an enum begins: what it does to its constants,
+     * also through the methods it calls, is done once for the JVM and is not a use of state
+     * by an execution.
+     */
+    public static void enumInitializerBegins() {
+        ENUM_INITIALIZERS.get()[0]++;
+    }
+
+    /**
+     * Called when the static initializer of an enum ends, also with a throwable. Code that
+     * follows the first call can throw into the handler that calls this again: the second call
+     * changes nothing if no other initializer of an enum runs around this one, and else ends
+     * that one early, so that an access made in its rest is reported.
+     */
+    public static void enumInitializerEnds() {
+        int[] depth = ENUM_INITIALIZERS.get();
+        if (depth[0] > 0) {
+            depth[0]--;
+        }
+    }
+
+    /**
+     * Called before an access to a field of an enum constant that can change, inside the
+     * instrumented packages: the check ends as not supported. An enum constant is one object
+     * for the whole JVM, so what one execution writes there the next one reads. Not for an
+     * access that the static initializer of an enum makes in the calling thread, and not in a
+     * task that is past its end.
+     *
+     * @param type the name of the enum that declares the field
+     * @param field the name of the field
+     */
+    public static void enumStateUsed(String type, String field) {
+        enumState(type, field, "it is not final");
+    }
+
+    /**
+     * Called after the read of a final field of an enum constant, inside the instrumented
+     * packages, with the object that was read: the check ends as not supported if the object
+     * can change. These cannot: no object, a {@code String}, an object of a class that wraps a
+     * primitive type, an enum constant, a {@code Class}, an object of exactly one of some
+     * classes of the JDK such as {@code BigDecimal} and {@code Duration}, a lambda without
+     * captured variables, and an unmodifiable collection or map of the JDK that holds only
+     * such objects.
+     *
+     * @param value the object that was read
+     * @param type the name of the enum that declares the field
+     * @param field the name of the field
+     */
+    public static void enumStateRead(Object value, String type, String field) {
+        String why = whyState(value);
+        if (why != null) {
+            enumState(type, field, why);
+        }
+    }
+
+    /**
+     * To be called after a field was read by reflection, with the value that was read. Like
+     * every refusal, it ends a thread that an earlier execution left behind with that thread's
+     * exit, and else throws nothing. The
+     * check ends as not supported if the field is state of an enum that can change. The field
+     * counts if an enum, or the class of an enum constant, that the bootstrap loader did not
+     * load declares it, and it is neither a constant nor added by a compiler. One that is not
+     * final is such state; a final one if the value is an object that can change.
+     *
+     * @param field the field that was read
+     * @param value the value that was read, a primitive one in its wrapper
+     */
+    public static void enumFieldRead(java.lang.reflect.Field field, Object value) {
+        if (!isOfEnum(field)) {
+            return;
+        }
+        boolean ofClass = java.lang.reflect.Modifier.isStatic(field.getModifiers());
+        String type = field.getDeclaringClass().getName();
+        if (!java.lang.reflect.Modifier.isFinal(field.getModifiers())) {
+            enumState(type, field.getName(), "it is not final", ofClass);
+            return;
+        }
+        String why = whyState(value);
+        if (why != null) {
+            enumState(type, field.getName(), why, ofClass);
+        }
+    }
+
+    /**
+     * To be called before a field is written by reflection, also if the write then fails: the
+     * check ends as not supported if
+     * an enum, or the class of an enum constant, that the bootstrap loader did not load
+     * declares the field, and it is neither a constant nor added by a compiler.
+     *
+     * @param field the field that is written
+     */
+    public static void enumFieldWritten(java.lang.reflect.Field field) {
+        if (isOfEnum(field)) {
+            boolean isFinal = java.lang.reflect.Modifier.isFinal(field.getModifiers());
+            enumState(
+                    field.getDeclaringClass().getName(),
+                    field.getName(),
+                    isFinal ? "it is written by reflection" : "it is not final",
+                    java.lang.reflect.Modifier.isStatic(field.getModifiers()));
+        }
+    }
+
+    private static boolean isOfEnum(java.lang.reflect.Field field) {
+        Class<?> declaring = field.getDeclaringClass();
+        return Enum.class.isAssignableFrom(declaring)
+                && declaring != Enum.class
+                && declaring.getClassLoader() != null
+                && !field.isEnumConstant()
+                && !field.isSynthetic();
+    }
+
+    /** Why an object in a final field is state, or {@code null} if it is none or nothing counts. */
+    private static String whyState(Object value) {
+        Run current = run;
+        if (current == null
+                || current.refused.get() != null
+                || ENUM_INITIALIZERS.get()[0] != 0
+                || isValue(value, 0)) {
+            return null;
+        }
+        // The class of a lambda has a number and an address after its name that differ
+        // from one JVM to the next.
+        String name = value.getClass().getTypeName();
+        int lambda = name.indexOf("$$Lambda");
+        int cut = lambda >= 0 ? lambda : name.indexOf('/');
+        return "it holds "
+                + (lambda >= 0 ? "a lambda of class " : "an object of class ")
+                + (cut < 0 ? name : name.substring(0, cut))
+                + ", which can change";
+    }
+
+    /**
+     * Called before an access to a final field of an enum constant whose type is one of the
+     * JDK's for threads, locks, atomic values, executors or concurrent collections, or its
+     * vector or stack, inside the instrumented packages: the check ends as not supported.
+     *
+     * @param type the name of the enum that declares the field
+     * @param field the name of the field
+     * @param fieldType the name of the type of the field
+     */
+    public static void enumStateOfType(String type, String field, String fieldType) {
+        enumState(type, field, "its type " + fieldType + " can be changed");
+    }
+
+    /** Classes of the JDK whose objects cannot change; an object of a subclass can. */
+    private static final java.util.Set<String> IMMUTABLE =
+            java.util.Set.of(
+                    "java.math.BigInteger",
+                    "java.math.BigDecimal",
+                    "java.time.Duration",
+                    "java.time.Instant",
+                    "java.time.LocalDate",
+                    "java.time.LocalTime",
+                    "java.time.LocalDateTime",
+                    "java.time.Period",
+                    "java.time.ZoneOffset",
+                    "java.util.regex.Pattern",
+                    "java.util.UUID",
+                    "java.util.Locale",
+                    "java.net.URI");
+
+    /**
+     * Whether an object of a class has nothing that can change: a logger, or a class that
+     * declares no instance field and inherits none, and that has no class of the JDK above it
+     * but {@code Object}. An {@code Object} serves as a lock or a mark and counts as state.
+     */
+    private static final ClassValue<Boolean> WITHOUT_STATE =
+            new ClassValue<>() {
+                @Override
+                protected Boolean computeValue(Class<?> type) {
+                    if (type == Object.class || type.isArray()) {
+                        return false;
+                    }
+                    if (OutsideStatics.isLogger(type)) {
+                        return true;
+                    }
+                    try {
+                        for (Class<?> c = type; c != Object.class; c = c.getSuperclass()) {
+                            // A class of the JDK can hide its fields from this question.
+                            if (c.getClassLoader() == null) {
+                                return false;
+                            }
+                            for (java.lang.reflect.Field field : c.getDeclaredFields()) {
+                                if (!java.lang.reflect.Modifier.isStatic(field.getModifiers())) {
+                                    return false;
+                                }
+                            }
+                        }
+                        return true;
+                    } catch (LinkageError | RuntimeException e) {
+                        // The type of a field is missing, for example: taken as state.
+                        return false;
+                    }
+                }
+            };
+
+    private static boolean isValue(Object value, int depth) {
+        if (value == null
+                || value instanceof String
+                || value instanceof Number && value.getClass().getName().startsWith("java.lang.")
+                || value instanceof Boolean
+                || value instanceof Character
+                || value instanceof Enum
+                || value instanceof Class) {
+            return true;
+        }
+        Class<?> c = value.getClass();
+        if (IMMUTABLE.contains(c.getName()) && c.getClassLoader() == null) {
+            return true;
+        }
+        if (c.isHidden() && c.isSynthetic() && c.getDeclaredFields().length == 0) {
+            return true;
+        }
+        if (WITHOUT_STATE.get(c)) {
+            return true;
+        }
+        if (depth >= 4 || !c.getName().startsWith("java.util.ImmutableCollections$")) {
+            return false;
+        }
+        if (value instanceof java.util.Map) {
+            // Only here is an entry looked into: elsewhere an entry can be changed itself.
+            for (java.util.Map.Entry<?, ?> entry : ((java.util.Map<?, ?>) value).entrySet()) {
+                if (!isValue(entry.getKey(), depth + 1)
+                        || !isValue(entry.getValue(), depth + 1)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        if (value instanceof java.util.Collection) {
+            for (Object part : (java.util.Collection<?>) value) {
+                if (!isValue(part, depth + 1)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        // An iterator of such a collection, for example, has a position.
+        return false;
+    }
+
+    private static void enumState(String type, String field, String why) {
+        enumState(type, field, why, false);
+    }
+
+    private static void enumState(String type, String field, String why, boolean ofClass) {
+        Run current = run;
+        if (current != null
+                && current.refused.get() == null
+                && ENUM_INITIALIZERS.get()[0] == 0
+                && !JmcRuntime.isPastItsEnd()) {
+            record(
+                    "enum "
+                            + type
+                            + (ofClass ? " has the static field " : " has the field ")
+                            + field
+                            + " that can change ("
+                            + why
+                            + (ofClass
+                                    ? "): a static field of an enum is not set again"
+                                    : "): an enum constant is not created again")
+                            + " in every execution, so a change in one execution is seen by the"
+                            + " next");
+        }
+    }
+
+    /**
+     * Called before an access to a static field of an enum that is not final, inside the
+     * instrumented packages: the check ends as not supported.
+     *
+     * @param type the name of the enum that declares the field
+     * @param field the name of the field
+     */
+    public static void enumStaticUsed(String type, String field) {
+        enumState(type, field, "it is not final", true);
+    }
+
+    /**
+     * Called before an access to a final static field of an enum whose type is one of the JDK's
+     * for threads, locks, atomic values, executors or concurrent collections, or its vector or
+     * stack.
+     *
+     * @param type the name of the enum that declares the field
+     * @param field the name of the field
+     * @param fieldType the name of the type of the field
+     */
+    public static void enumStaticOfType(String type, String field, String fieldType) {
+        enumState(type, field, "its type " + fieldType + " can be changed", true);
+    }
+
+    /**
+     * Called after the read of a final static field of an enum, with the object that was read:
+     * the check ends as not supported if the object can change, as for a field of a constant.
+     *
+     * @param value the object that was read
+     * @param type the name of the enum that declares the field
+     * @param field the name of the field
+     */
+    public static void enumStaticRead(Object value, String type, String field) {
+        String why = whyState(value);
+        if (why != null) {
+            enumState(type, field, why, true);
+        }
+    }
+
     /**
      * Like {@link #record}, for a check that cannot go on for another reason than an operation that
      * is not supported.

@@ -626,7 +626,7 @@ final class InitOrderUnderRandom extends InitOrderPrograms {
     enum ReadingEnum {
         ONLY;
 
-        static int y = EnumReadOuter.x + 1;
+        static final int y = EnumReadOuter.x + 1;
     }
 
     @Override
