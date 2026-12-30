@@ -78,8 +78,9 @@ when the execution is over, and nothing in them is a failure, with one exception
 runs out there, the test fails, because JMC itself may have been cut short. A loop there that catches every `Throwable`
 can keep the check from ending. If another thread waits for the stopped task in a way that Java can end, by
 `awaitTermination` with a time limit, or after `shutdownNow` or `Future.cancel`, the test ends with "not supported": JMC
-has no execution in which that wait ends. The estimation strategies do not follow the rule; there the other threads see
-the clean-up. The processes of the message-passing API have [their own rules](must-api.md#failures-finally-assertions).
+has no execution in which that wait ends. A static field that such a block writes and no static initialiser sets keeps
+the value for the next execution, as after any other write. The estimation strategies do not follow the rule; there the
+other threads see the clean-up. The processes of the message-passing API have [their own rules](must-api.md#failures-finally-assertions).
 
 ## Time limits
 

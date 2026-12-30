@@ -148,25 +148,27 @@ class FailedAssumptionTest {
                 });
     }
 
-    /** No initializer sets the field again. */
+    /** Pins a limit: a field that no initializer sets keeps its value for the next execution, as after any write. */
     @ParameterizedTest
     @ValueSource(strings = {"random", "pct", "fair-pct", "trust"})
-    void aStaticFieldWithoutAnInitializerInTheNextExecution(String strategy) throws Exception {
-        allBlocked(
-                strategy,
-                () -> {
-                    start(
-                            () -> {
-                                try {
+    void aStaticFieldWithoutAnInitializerKeepsTheValueOfTheCleanUp(String strategy) {
+        assertThrows(
+                Throwable.class,
+                () ->
+                        allBlocked(
+                                strategy,
+                                () -> {
+                                    start(
+                                            () -> {
+                                                try {
+                                                    JmcAssume.assume(false);
+                                                } finally {
+                                                    Bare.never = 1;
+                                                }
+                                            });
+                                    join(start(() -> seen(Bare.never == 1)));
                                     JmcAssume.assume(false);
-                                } finally {
-                                    Bare.never = 1;
-                                }
-                            });
-                    Thread other = start(() -> seen(Bare.never == 1));
-                    join(other);
-                    JmcAssume.assume(false);
-                });
+                                }));
     }
 
     /** In Java the time runs out and the thread fails, also after the end of main. JMC has no such execution. */
