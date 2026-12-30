@@ -14,6 +14,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.IntBinaryOperator;
 import java.util.function.IntUnaryOperator;
 import java.util.function.Supplier;
+import java.util.logging.Logger;
 import org.mpi_sws.jmc.annotations.JmcIgnoreInstrumentation;
 import org.mpi_sws.jmc.test.statics.EnumConstantStateTest.CalledFromOutside;
 import org.mpi_sws.jmc.uninstrumented.StepCaller;
@@ -976,6 +977,220 @@ final class EnumConstantStatePrograms {
     /** Java gives 1. */
     static int countsBesideTheEnum() {
         return WithHolder.ONE.next();
+    }
+
+    /** Its objects have no field. */
+    static class Doubler {
+        int apply(int a) {
+            return 2 * a;
+        }
+    }
+
+    /** Its objects have a field, which is not final. */
+    static class Tally {
+        private int uses;
+
+        int next() {
+            return ++uses;
+        }
+    }
+
+    /** Declares no field and inherits one. */
+    static final class NamedTally extends Tally {}
+
+    /** Has objects with and without fields. */
+    enum WithPlainObjects {
+        ONE;
+
+        final Doubler doubler = new Doubler();
+        final Tally tally = new Tally();
+        final Tally named = new NamedTally();
+        final Object lock = new Object();
+        static final Tally SHARED = new Tally();
+        static final Object LOCK = new Object();
+    }
+
+    /** Java gives 8. */
+    static int usesObjectWithoutFields() {
+        return WithPlainObjects.ONE.doubler.apply(4);
+    }
+
+    /** Java gives 1. */
+    static int usesTally() {
+        return WithPlainObjects.ONE.tally.next();
+    }
+
+    /** Java gives 1. */
+    static int usesNamedTally() {
+        return WithPlainObjects.ONE.named.next();
+    }
+
+    /** Java gives 1. */
+    static int usesSharedTally() {
+        return WithPlainObjects.SHARED.next();
+    }
+
+    /** Java gives true. */
+    static boolean readsLock() {
+        return WithPlainObjects.ONE.lock != null;
+    }
+
+    /** Java gives true. */
+    static boolean readsSharedLock() {
+        return WithPlainObjects.LOCK != null;
+    }
+
+    /** Has an object for the methods of the enum, as the compiler of Kotlin makes it. */
+    enum WithCompanion {
+        A,
+        B;
+
+        static final Companion COMPANION = new Companion();
+
+        static final class Companion {
+            int count() {
+                return values().length;
+            }
+        }
+    }
+
+    /** Java gives 2. */
+    static int usesCompanion() {
+        return WithCompanion.COMPANION.count();
+    }
+
+    /** Has objects of anonymous classes that use nothing from around them. */
+    enum WithAnonymous {
+        ONE(
+                new IntUnaryOperator() {
+                    @Override
+                    public int applyAsInt(int a) {
+                        return 2 * a;
+                    }
+                });
+
+        static final IntUnaryOperator TRIPLE =
+                new IntUnaryOperator() {
+                    @Override
+                    public int applyAsInt(int a) {
+                        return 3 * a;
+                    }
+                };
+
+        final IntUnaryOperator function;
+
+        WithAnonymous(IntUnaryOperator function) {
+            this.function = function;
+        }
+    }
+
+    /** Java gives 8. */
+    static int callsAnonymous() {
+        return WithAnonymous.ONE.function.applyAsInt(4);
+    }
+
+    /** Java gives 12. */
+    static int callsSharedAnonymous() {
+        return WithAnonymous.TRIPLE.applyAsInt(4);
+    }
+
+    /** Has objects of an anonymous class that uses a parameter of the method around it. */
+    enum WithCapturingAnonymous {
+        ONE;
+
+        final IntUnaryOperator function = adding(1);
+        static final IntUnaryOperator TWO = adding(2);
+
+        private static IntUnaryOperator adding(int by) {
+            return new IntUnaryOperator() {
+                @Override
+                public int applyAsInt(int a) {
+                    return a + by;
+                }
+            };
+        }
+    }
+
+    /** Java gives 5. */
+    static int callsCapturingAnonymous() {
+        return WithCapturingAnonymous.ONE.function.applyAsInt(4);
+    }
+
+    /** Java gives 6. */
+    static int callsSharedCapturingAnonymous() {
+        return WithCapturingAnonymous.TWO.applyAsInt(4);
+    }
+
+    /** Has an object of an anonymous class that uses the constant. */
+    enum WithAnonymousOfConstant {
+        ONE;
+
+        final IntUnaryOperator function =
+                new IntUnaryOperator() {
+                    @Override
+                    public int applyAsInt(int a) {
+                        return a + ordinal();
+                    }
+                };
+    }
+
+    /** Java gives 4. */
+    static int callsAnonymousOfConstant() {
+        return WithAnonymousOfConstant.ONE.function.applyAsInt(4);
+    }
+
+    /** Has loggers of the JDK. */
+    enum WithLoggers {
+        ONE;
+
+        private final System.Logger own = System.getLogger("jmc.test.own");
+        private static final Logger SHARED = Logger.getLogger("jmc.test.shared");
+
+        String nameOfOwn() {
+            return own.getName();
+        }
+
+        static String nameOfShared() {
+            return SHARED.getName();
+        }
+    }
+
+    /** Java gives "jmc.test.own". */
+    static String readsNameOfLogger() {
+        return WithLoggers.ONE.nameOfOwn();
+    }
+
+    /** Java gives "jmc.test.shared". */
+    static String readsNameOfSharedLogger() {
+        return WithLoggers.nameOfShared();
+    }
+
+    /** Has a static field that every execution sets again. */
+    static final class Config {
+        static int x = 1;
+
+        private Config() {}
+    }
+
+    /** Its static initialiser reads that field. */
+    enum Configured {
+        ONE;
+
+        static final int START = Config.x;
+    }
+
+    /**
+     * Returns what it finds in the class and in the enum. Java gives "1 5" if the write comes
+     * first and else "1 1".
+     */
+    static String readsConfigured(boolean writesFirst) {
+        int found = Config.x;
+        if (writesFirst) {
+            Config.x = 5;
+        }
+        int start = Configured.START;
+        Config.x = 5;
+        return found + " " + start;
     }
 
     /** Is changed by a class that the agent leaves out. */

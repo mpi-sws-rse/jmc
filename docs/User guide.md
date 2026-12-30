@@ -357,9 +357,10 @@ them. A final field declared with a type of `java.util.concurrent` (other than `
 an object that the program makes in every execution. What the static initialiser of an enum does to constants in its own
 thread, also through the methods it calls, is not refused. It happens once in the JVM, where Java does it once in
 every run of the program: a value that the initialiser computes from something an execution can change, such as a
-static field of another class, stays as the first execution computed it, and nothing tells you. What another thread
-does in that time is refused. An object without fields of its own, such as the companion object of a Kotlin enum, and
-a logger are no state. Not noticed: an access by reflection, through a `VarHandle` or a field updater, one in a class marked
+static field of another class, stays as the first execution computed it; without `jmcManagedStatics` nothing tells
+you, with it the check ends as not supported. What another thread does in that time is refused. An object without
+fields of its own, such as the companion object of a Kotlin enum, and a logger are no state; an object of an anonymous
+class that is made in the initialiser of a field of a constant has a field for its constant and is state. Not noticed: an access by reflection, through a `VarHandle` or a field updater, one in a class marked
 `@JmcIgnoreInstrumentation`, a field of an enum outside the instrumented packages, and state that a constant keeps
 elsewhere, for example in a static field of another class that JMC does not set again; there the next execution reads
 what the last one wrote. A static field of an enum is judged like a field of a constant, with or without

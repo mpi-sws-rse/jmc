@@ -513,8 +513,8 @@ public class LibraryMethodTest {
      * The first use of the class, in a thread, runs its initialiser, and the store is refused in
      * the first execution. By default the agent moves the initialiser to another method before it
      * looks at the store; if it manages static initialisation, it does so afterwards, and the
-     * message has the name in the class file. By default a second check finds the class unusable, so only one
-     * program uses it.
+     * message has the name in the class file. By default a second check finds the class unusable,
+     * so only one program uses it.
      */
     @Test
     public void storeInAStaticInitialiser() {

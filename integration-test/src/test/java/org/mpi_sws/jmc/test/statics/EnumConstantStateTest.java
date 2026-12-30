@@ -3,6 +3,8 @@ package org.mpi_sws.jmc.test.statics;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mpi_sws.jmc.test.statics.StaticChecks.assertTwoChecksInitial;
 import static org.mpi_sws.jmc.test.statics.StaticChecks.assertTwoRacyChecksInitial;
+import static org.mpi_sws.jmc.test.statics.StaticChecks.assumeManagedStatics;
+import static org.mpi_sws.jmc.test.statics.StaticChecks.assumeNoManagedStatics;
 import static org.mpi_sws.jmc.test.statics.StaticChecks.observe;
 import static org.mpi_sws.jmc.test.statics.StaticChecks.refusalIn;
 
@@ -342,7 +344,7 @@ public class EnumConstantStateTest {
         assertTwoChecksInitial(strategy, true, EnumConstantStatePrograms::readsNothing);
     }
 
-    /** Pins that a correct program is refused: the fields of the class are not looked at. */
+    /** Pins that a correct program is refused: that the fields are final is not looked at. */
     @ParameterizedTest
     @ValueSource(strings = {"random", "pct", "trust"})
     void objectOfTheProgram(String strategy) {
@@ -840,6 +842,195 @@ public class EnumConstantStateTest {
                 holds("java.util.HashMap"),
                 () -> seen.add(EnumConstantStatePrograms.readsSizeOfFilledMap()));
         assertEquals(List.of(1), seen);
+    }
+
+    /** An object of a class of the program without fields has nothing to change: as in Java. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "trust"})
+    void objectWithoutFields(String strategy) throws JmcCheckerException {
+        assertTwoChecksInitial(
+                strategy, 8, EnumConstantStatePrograms::usesObjectWithoutFields);
+    }
+
+    /** The same in a static field, which holds what the compiler of Kotlin makes: as in Java. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "trust"})
+    void companionOfTheEnum(String strategy) throws JmcCheckerException {
+        assertTwoChecksInitial(
+                strategy, 2, EnumConstantStatePrograms::usesCompanion);
+    }
+
+    /** Unrefused, the second execution would give 2: one field makes the object state. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "trust"})
+    void objectWithAField(String strategy) {
+        refused(
+                strategy,
+                EnumConstantStatePrograms.WithPlainObjects.class.getName(),
+                "tally",
+                holds(EnumConstantStatePrograms.Tally.class.getName()),
+                EnumConstantStatePrograms::usesTally);
+    }
+
+    /** The same in a static field. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "trust"})
+    void objectWithAFieldInAStaticField(String strategy) {
+        refusedStatic(
+                strategy,
+                EnumConstantStatePrograms.WithPlainObjects.class.getName(),
+                "SHARED",
+                holds(EnumConstantStatePrograms.Tally.class.getName()),
+                EnumConstantStatePrograms::usesSharedTally);
+    }
+
+    /** The class declares no field, and its superclass has one. Unrefused, 2 would follow. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "trust"})
+    void objectThatInheritsAField(String strategy) {
+        refused(
+                strategy,
+                EnumConstantStatePrograms.WithPlainObjects.class.getName(),
+                "named",
+                holds(EnumConstantStatePrograms.NamedTally.class.getName()),
+                EnumConstantStatePrograms::usesNamedTally);
+    }
+
+    /** Pins that a correct program is refused: an Object has no field and counts as a lock. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "trust"})
+    void plainObject(String strategy) {
+        refused(
+                strategy,
+                EnumConstantStatePrograms.WithPlainObjects.class.getName(),
+                "lock",
+                holds("java.lang.Object"),
+                EnumConstantStatePrograms::readsLock);
+    }
+
+    /** Pins the same for a static field. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "trust"})
+    void plainObjectInAStaticField(String strategy) {
+        refusedStatic(
+                strategy,
+                EnumConstantStatePrograms.WithPlainObjects.class.getName(),
+                "LOCK",
+                holds("java.lang.Object"),
+                EnumConstantStatePrograms::readsSharedLock);
+    }
+
+    /**
+     * The object is made in the arguments of the constant, where there is no object around it, so
+     * it has no field: as in Java.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "trust"})
+    void anonymousObject(String strategy) throws JmcCheckerException {
+        assertTwoChecksInitial(
+                strategy, 8, EnumConstantStatePrograms::callsAnonymous);
+    }
+
+    /** The same in a static field: as in Java. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "trust"})
+    void anonymousObjectInAStaticField(String strategy) throws JmcCheckerException {
+        assertTwoChecksInitial(
+                strategy, 12, EnumConstantStatePrograms::callsSharedAnonymous);
+    }
+
+    /** A captured variable is a field. Pins that this correct program is refused. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "trust"})
+    void anonymousObjectWithACapturedVariable(String strategy) {
+        refused(
+                strategy,
+                EnumConstantStatePrograms.WithCapturingAnonymous.class.getName(),
+                "function",
+                holds(EnumConstantStatePrograms.WithCapturingAnonymous.class.getName() + "$1"),
+                EnumConstantStatePrograms::callsCapturingAnonymous);
+    }
+
+    /** Pins the same for a static field. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "trust"})
+    void anonymousObjectWithACapturedVariableInAStaticField(String strategy) {
+        refusedStatic(
+                strategy,
+                EnumConstantStatePrograms.WithCapturingAnonymous.class.getName(),
+                "TWO",
+                holds(EnumConstantStatePrograms.WithCapturingAnonymous.class.getName() + "$1"),
+                EnumConstantStatePrograms::callsSharedCapturingAnonymous);
+    }
+
+    /**
+     * The object is made in the initialiser of the field and uses the constant, which it has in a
+     * field. Pins that this correct program is refused.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "trust"})
+    void anonymousObjectOfTheConstant(String strategy) {
+        refused(
+                strategy,
+                EnumConstantStatePrograms.WithAnonymousOfConstant.class.getName(),
+                "function",
+                holds(EnumConstantStatePrograms.WithAnonymousOfConstant.class.getName() + "$1"),
+                EnumConstantStatePrograms::callsAnonymousOfConstant);
+    }
+
+    /** What can change in a logger is no part of what a program computes: as in Java. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "trust"})
+    void logger(String strategy) throws JmcCheckerException {
+        assertTwoChecksInitial(
+                strategy, "jmc.test.own", EnumConstantStatePrograms::readsNameOfLogger);
+    }
+
+    /** The same for the other logger of the JDK, in a static field: as in Java. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "trust"})
+    void loggerInAStaticField(String strategy) throws JmcCheckerException {
+        assertTwoChecksInitial(
+                strategy, "jmc.test.shared", EnumConstantStatePrograms::readsNameOfSharedLogger);
+    }
+
+    /**
+     * Pins a wrong result, a limit that the user guide states: the static initialiser of an enum
+     * runs once in the JVM, and what it computes from a field of another class stays. The first
+     * execution writes 5 to that field before it uses the enum, the later ones use the enum before
+     * the write. Each finds the field set again, to 1. Java gives 5 for the enum in the first one
+     * and 1 in the others: "1 5", "1 1", "1 1". If the agent manages static initialisation, see
+     * the next test.
+     */
+    @Test
+    void valueComputedByTheInitialiserStays() throws JmcCheckerException {
+        assumeNoManagedStatics();
+        int[] runs = new int[1];
+        assertEquals(
+                List.of("1 5", "1 5", "1 5"),
+                observe(
+                        "random",
+                        3,
+                        () -> EnumConstantStatePrograms.readsConfigured(runs[0]++ == 0)));
+    }
+
+    /**
+     * The same program if the agent manages static initialisation: the use of the other class by
+     * the initialiser of the enum is refused, in the first execution.
+     */
+    @Test
+    void valueComputedByTheInitialiserWithManagedStatics() {
+        assumeManagedStatics();
+        int[] runs = new int[1];
+        assertEquals(
+                "not supported: class "
+                        + EnumConstantStatePrograms.Config.class.getName()
+                        + " is used by a static initializer that runs once, not in every execution",
+                refusalIn(
+                        1,
+                        "random",
+                        List.of(),
+                        () -> EnumConstantStatePrograms.readsConfigured(runs[0]++ == 0)));
     }
 
     /**
