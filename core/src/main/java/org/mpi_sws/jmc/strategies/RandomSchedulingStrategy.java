@@ -228,6 +228,13 @@ public class RandomSchedulingStrategy extends TrackActiveTasksStrategy
             throw JmcRefusal.recorded(
                     new JmcUnsupportedEventException(type, getClass().getSimpleName()));
         }
+        if (type == JmcRuntimeEvent.Type.ASSUME_EVENT
+                && Boolean.FALSE.equals(event.getParam("result"))
+                && !(this instanceof MpAwareStrategy)) {
+            // The task waits here for ever. It is stopped with the other waiting tasks at the end of the execution, so
+            // no task sees what its clean-up does.
+            markInactive(event.getTaskId());
+        }
         if (event.getType() == JmcRuntimeEvent.Type.REACTIVE_EVENT_RANDOM_VALUE) {
             Long taskId = event.getTaskId();
             Integer bits = event.getParam("bits");
