@@ -379,13 +379,22 @@ public class BlockInfoManagerTest {
         }
     }
 
-    /** Whether the class on the class path gives a lock on a removed block. */
-    private static boolean hasRace() {
+    /**
+     * Whether the class on the class path gives a lock on a removed block. Any other failure of the check,
+     * such as a refusal by JMC, is thrown on.
+     */
+    private static boolean hasRace() throws JmcCheckerException {
         try {
             explore("trust", 3, () -> remove(false, true));
             return false;
         } catch (JmcCheckerException e) {
-            return true;
+            for (Throwable cause = e; cause != null; cause = cause.getCause()) {
+                String text = cause.getMessage();
+                if (text != null && text.contains("has a lock on a removed block")) {
+                    return true;
+                }
+            }
+            throw e;
         }
     }
 
