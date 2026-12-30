@@ -82,9 +82,9 @@ has no execution in which that wait ends. A static field that such a block write
 the value for the next execution, as after any other write. If such a block is the first code of all that uses a class,
 the static initialiser of the class runs to its end. If it starts a thread, waits, uses the message-passing API or
 throws an exception there, the test ends with "not supported"; if that happened after its last execution, a later test
-in the same JVM that uses the class fails with `NoClassDefFoundError`. Under `trust` such a first use can end the test with "it
-did not repeat an execution"; the class can be used all the same, and the next run of the test in the JVM does not say so.
-The estimation strategies do not follow the rule; there the other threads see the clean-up.
+in the same JVM that uses the class fails with `NoClassDefFoundError`. Under `trust` such a first use can end the test with
+"it did not repeat an execution"; the class can be used all the same, and the next run of the test in the JVM does not
+say so. The estimation strategies do not follow the rule; there the other threads see the clean-up.
 The processes of the message-passing API have [their own rules](must-api.md#failures-finally-assertions).
 
 ## Time limits
