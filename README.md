@@ -556,7 +556,13 @@ When using the agent directly (without the plugin):
 
 ### Static initialisers
 
-With `managedStatics = true` (agent option `jmcManagedStatics=on`), each execution initialises an instrumented class at its first use, instead of running its static initialiser again at the start of an execution. Only `random`, `pct`, `fair-pct` and `trust` support this: under another strategy, a check ends with "not supported" at the first use of a class that has to be initialised in this way. See the [user guide](docs/User%20guide.md#programs-that-do-not-repeat-an-execution).
+With `managedStatics = true` (agent option `jmcManagedStatics=on`), each execution initialises an instrumented class at its first use, instead of running its static initialiser again at the start of an execution. So its static fields keep no values from an earlier execution (those of an enum do), and `random` and `pct` do not refuse a program because its initialisers need each other. Costs:
+
+- Only `random`, `pct`, `fair-pct` and `trust` support this: under another strategy, a check ends with "not supported" at the first use of a class that has to be initialised in this way.
+- `trust` also refuses a class with a static initialiser that is first used after a thread was started, if two threads use it.
+- Code outside a check cannot use an instrumented class with a static initialiser before an execution has initialised it. So an ordinary JUnit test of a class with a static logger can fail with "not supported: class ... has a static initializer and is used outside a check". Without `testTask`, every `Test` task has the agent. The task that `testTask` creates runs all tests of the project, so select the JMC tests, for example with `--tests`.
+
+See the [user guide](docs/User%20guide.md#programs-that-do-not-repeat-an-execution).
 
 ### Scala Library
 
