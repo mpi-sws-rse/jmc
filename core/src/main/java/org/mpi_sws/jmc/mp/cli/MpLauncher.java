@@ -17,6 +17,7 @@ import org.mpi_sws.jmc.mp.summary.SetIndex;
 import org.mpi_sws.jmc.mp.summary.SpecificationFile;
 import org.mpi_sws.jmc.mp.summary.Summary;
 import org.mpi_sws.jmc.mp.summary.SummaryExporter;
+import org.mpi_sws.jmc.runtime.CheckLimits;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.strategies.SchedulingStrategyFactory;
 import org.mpi_sws.jmc.strategies.mp.GraphReplayStrategy;
@@ -666,6 +667,8 @@ public final class MpLauncher {
                 return usage("--tau, --depth and --cache need --split");
             }
             if (workerDir != null) {
+                // A worker notes a thread that is left out only after its last result, so none may be left out there.
+                System.clearProperty("jmc.threads.vouched");
                 // The worker summarises when run.json says so (an export or an online check), with the
                 // program's roles; it loads the specification named in run.json, never one of its own.
                 MpProgram wp = program instanceof MpProgram m ? m : null;
@@ -758,6 +761,7 @@ public final class MpLauncher {
             if (report.getIncomplete() != null) {
                 System.out.println("incomplete: " + report.getIncomplete());
             }
+            printLimits(report.getLimits());
         }
         System.out.printf(Locale.ROOT, "elapsed:    %.3f s%n", elapsedSeconds);
         System.out.println("observed:   " + program);
@@ -1517,6 +1521,7 @@ public final class MpLauncher {
                 }
                 partialNanos = System.nanoTime() - exportStart;
             }
+            printLimitsOfTheRun(runDir);
             if (result.timedOut()) {
                 // With or without an export: the distinct counts reached so far, marked partial.
                 printPartialCount(result, runDir);
@@ -1544,6 +1549,7 @@ public final class MpLauncher {
         System.out.println("ran:        " + result.ran() + " iterations");
         System.out.println("blocked:    " + result.blockedIterations() + " (counted by the strategy)");
         System.out.println("completed:  " + (result.ran() - result.blockedIterations()));
+        printLimitsOfTheRun(runDir);
         System.out.println("items:      " + result.itemIterations() + (result.workersLost() == 0 ? ""
                 : "; " + result.workersLost() + " worker(s) lost, the run continued without them"));
         System.out.printf(Locale.ROOT, "elapsed:    %.3f s%n", elapsedSeconds);
@@ -1903,6 +1909,7 @@ public final class MpLauncher {
             status = namedCommand != null && JmcRuntime.boundMessage() != null ? EXIT_INCOMPLETE : 1;
         } else {
             System.out.println("replay: reproduced (" + replay.events() + " events, " + threads.size() + " threads)");
+            printLimits(CheckLimits.noted());
             status = 0;
         }
         for (String w : new java.util.LinkedHashSet<>(warnings)) {
@@ -2533,5 +2540,23 @@ public final class MpLauncher {
                         + " [--no-pairing-check] [--witness <file or dir/>]] [--graphs <store> [--graphs-limit N]]"
                         + " [--split W [--k K]] [--worker <run dir> <id>]");
         return 2;
+    }
+
+    /** The limits of a run with {@code --split}: those of the root, whose check ran in this JVM, and of the workers. */
+    private static void printLimitsOfTheRun(Path runDir) {
+        java.util.Set<String> limits = new java.util.LinkedHashSet<>(CheckLimits.noted());
+        try {
+            limits.addAll(SplitWorker.limits(runDir));
+        } catch (IOException | RuntimeException e) {
+            limits.add("the limits of the workers' executions could not be read (" + e + ")");
+        }
+        printLimits(List.copyOf(limits));
+    }
+
+    /** What the result does not cover, one line each; no line if there is nothing. */
+    private static void printLimits(List<String> limits) {
+        for (String limit : limits) {
+            System.out.println("limit:      " + limit);
+        }
     }
 }

@@ -14,6 +14,7 @@ import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 import org.mpi_sws.jmc.runtime.scheduling.MpFaultValue;
 import org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException;
 import org.mpi_sws.jmc.runtime.scheduling.Scheduler;
+import org.mpi_sws.jmc.strategies.ExecutionReportingStrategy;
 import org.mpi_sws.jmc.strategies.JmcReplayUnsupported;
 import org.mpi_sws.jmc.strategies.ReplayableSchedulingStrategy;
 import org.mpi_sws.jmc.strategies.SchedulingStrategy;
@@ -390,10 +391,19 @@ public class JmcRuntime {
     }
 
     /**
+     * Counts that the calling thread is told to end because its execution is over; it can catch this and go on.
+     * For the errors that do not say it with a {@link LeftoverThreadExit}, which counts itself.
+     */
+    public static void noteToldToEnd() {
+        StartedThreads.noteExit();
+    }
+
+    /**
      * Initializes the runtime for a given iteration and starts the main task.
      *
      * <p>When debug logging is enabled, redirects logs to a per-iteration file. Initializes the
-     * strategy for the iteration, creates the main task (marking it {@link
+     * strategy for the iteration, waits until the threads of the execution before have ended, or refuses the check
+     * if one does not ({@link StartedThreads#awaitEndBeforeNext()}), creates the main task (marking it {@link
      * TaskManager.TaskState#BLOCKED}), binds the scheduler to the task manager, emits the {@link
      * JmcRuntimeEvent.Type#START_EVENT} for the main task, and yields control to the scheduler. Then
      * re-invokes the static initializers of the instrumented classes that the JVM has initialized
@@ -412,6 +422,17 @@ public class JmcRuntime {
             }
             LOGGER.debug("Initializing iteration");
             scheduler.initIteration(iteration, report);
+            // After the strategy, which can end the check here: then no execution follows.
+            String runs = StartedThreads.awaitEndBeforeNext();
+            if (runs != null) {
+                // A failure that the strategy holds, waiting for more executions, comes first.
+                if (strategy() instanceof ExecutionReportingStrategy reporting) {
+                    reporting.reportLastIteration();
+                }
+                // What it still writes would be seen by the next execution.
+                JmcRefusal.record(runs);
+                JmcRefusal.throwIfRefused();
+            }
             Long mainThreadId = taskManager.addNextTask();
             RegionProfiler.count(RegionProfiler.Counter.TASKS);
             taskManager.markStatus(mainThreadId, TaskManager.TaskState.BLOCKED);
@@ -1538,6 +1559,7 @@ public class JmcRuntime {
      * @param taskId the task
      */
     public static void threadStarts(Long taskId) {
+        StartedThreads.noteWorker();
         taskManager.starts(taskId);
     }
 

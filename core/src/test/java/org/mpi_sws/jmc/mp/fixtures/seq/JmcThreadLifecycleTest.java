@@ -14,6 +14,7 @@ import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
 import org.mpi_sws.jmc.mp.events.CommunicationModel;
 import org.mpi_sws.jmc.mp.events.MpMessage;
 import org.mpi_sws.jmc.mp.events.Tid;
+import org.mpi_sws.jmc.runtime.RuntimeTestAccess;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -95,6 +96,8 @@ class JmcThreadLifecycleTest {
         Future<JmcModelCheckerReport> run1 = start("holding", first, () -> {
             Tid main = MpProcess.self();
             JmcThreadProcess.spawn("holder", () -> {
+                // Only main of the next run releases it.
+                RuntimeTestAccess.keepCallerIntoTheNextExecution();
                 holder.set(Thread.currentThread());
                 try {
                     Channel.send(M, main, new Ready(0));

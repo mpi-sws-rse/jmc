@@ -125,7 +125,16 @@ the execution ends when none can go on.
 
 The strategies `random`, `pct` and `fair-pct` end an execution with main. What the other threads would do after
 that, a failure included, is not seen: let main join its threads. Such a thread still runs its `finally` blocks when it is
-ended, possibly while the next execution has begun, which can then read a static field that the block has written.
+ended, and the next execution begins when it has ended. If it does not end, the check ends with "not supported: a thread
+that main has not joined and that does not end with its execution". It names the thread and one of three reasons:
+
+- The thread catches the error by which JMC ends it, again and again (10,000 times, also if it would end later).
+- It waits without a time limit for a lock that is never given back, such as the lock of a library that main has kept.
+- It still runs after a time limit, 10 s. The system property `jmc.reset.threadWaitMillis` changes the limit.
+  For a process of the message-passing API the limit is at least 30 s.
+
+The same holds for a task of a thread pool; the thread is then the worker that runs it. It also holds for a second check in
+the same JVM, which waits for the threads and processes that an earlier check has left and is refused if one does not end.
 
 A second `start()` of a thread throws `IllegalThreadStateException`, as in Java. If another thread has made the first one, the
 check refuses it, also when a join fixes the order: which of the two fails is no event.
@@ -224,8 +233,33 @@ libraries that are not instrumented have threads of their own, and these can run
   something else in the JVM has used the common pool before.
 - **Not always seen:** a library that gives work to threads of its own only sometimes. If the calling thread happens to do
   all the work, the check can say "completed" although it has not explored the other orders.
-- **Not seen:** a thread that gets there only after the last execution has ended, and one that does nothing that is an
-  event. Under `random` and `pct`, for example, accesses to array elements are no events by default.
+- A check that would pass looks once more for threads that JMC does not control. If one can still go on, whoever started
+  it and also if it is older than the check, the check ends with "not supported: a thread that JMC does not control still
+  runs at the end of the check" and names the thread. JMC waits up to 1 second for such threads to end. A thread that
+  waits without a time limit and an idle worker of a pool are no reason, because only another thread can make them go
+  on; the wait for the end of a process or for a `ReferenceQueue`, and that of a virtual thread for a socket, are one.
+  So is, on Java 21, a virtual thread that waits in `Object.wait` or inside `synchronized`. Threads of the JVM and of
+  the test engine (JUnit, Gradle, Maven, IntelliJ) are left out.
+  A process that Java code has started, or for whose end it waits, counts while it lives, because of what follows its end; so do a finalizer
+  that runs, and code in JUnit's `assertTimeoutPreemptively` that goes on after its time limit.
+  To avoid the refusal, end the thread in the program or before the check: cancel the timer, close the client or the
+  server, shut the pool down, or join the thread. This also concerns the threads that a library keeps, such as the
+  selector of an HTTP client or the housekeeping of a connection pool. Do not run tests that start threads beside a
+  check in the same JVM: a check in which threads are started all the time is refused too.
+  If a thread of yours waits for a check on another thread, let it wait without a time limit.
+- A library can have a thread that cannot be ended, such as the one of Guava's `FinalizableReferenceQueue`. If you know
+  that it has nothing to do with the program, name it in the system property `jmc.threads.vouched`, for example
+  `-Djmc.threads.vouched=com.google.common.base.internal.Finalizer,pool-housekeeper*`: names of threads, separated by
+  commas; `*` at the end stands for any rest. JMC does not check this. The result then says "a thread that JMC does not control could still run at the end
+  of the check", with the class, the name and the code of each such thread that was there, as a limit. A virtual thread
+  has to be named itself, not the worker that carries it. `process reaper*` stands for every process that Java code has
+  started or waits for, and `RMI *,JMX *` for the threads of a JMX connection to the JVM. With `--split` the property has no effect in the worker JVMs:
+  such a thread there is refused.
+- **Not seen:** a finalizer or the action of a `Cleaner` that a library has registered and that has not begun yet when the
+  check ends: the JVM does not tell of them, and the check says "completed". Elsewhere than on Linux with HotSpot also a
+  thread that was woken at the end of the check and that the operating system does not run for 20 ms. And a thread that
+  does nothing that is an event. Under `random` and
+  `pct`, for example, accesses to array elements are no events by default.
 
 ## Fields reached without a field instruction
 
