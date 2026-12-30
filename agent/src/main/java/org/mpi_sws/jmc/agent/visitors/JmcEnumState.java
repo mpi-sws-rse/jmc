@@ -311,6 +311,7 @@ final class JmcEnumState {
         String element = descriptor.substring(descriptor.lastIndexOf('[') + 1);
         return element.startsWith("Ljava/util/concurrent/")
                         && !element.equals("Ljava/util/concurrent/Callable;")
+                        && !element.equals("Ljava/util/concurrent/TimeUnit;")
                 || element.equals("Ljava/lang/Thread;")
                 || element.equals("Ljava/lang/ThreadLocal;");
     }
