@@ -20,7 +20,8 @@ import org.mpi_sws.jmc.runtime.JmcRefusal;
  * if it does not.
  *
  * <p>The check that runs does not count the waiting thread as one that could still run code of its program. If that
- * program has started the thread, this is wrong; the two cases look alike, so the attempt is a limit of the result, for each check that runs while the thread waits.
+ * program has started the thread, this is wrong; the two cases look alike, so the attempt is a limit of the result of
+ * each check that runs while the thread waits.
  */
 public final class OneCheck {
 
@@ -177,11 +178,14 @@ public final class OneCheck {
 
     private static boolean becomesFree() {
         Thread caller = Thread.currentThread();
-        // In this order: a check that begins now finds the thread, or the note comes after its begin.
-        WAITING.add(caller);
-        noteAttempt(caller);
-        try (JmcRefusal.Supervision waits = JmcRefusal.supervise()) {
-            return FREE.tryAcquire(refused ? Math.min(AGAIN_MILLIS, WAIT_MILLIS) : WAIT_MILLIS, TimeUnit.MILLISECONDS);
+        try {
+            // In this order: a check that begins now finds the thread, or the note comes after its begin.
+            WAITING.add(caller);
+            noteAttempt(caller);
+            try (JmcRefusal.Supervision waits = JmcRefusal.supervise()) {
+                return FREE.tryAcquire(
+                        refused ? Math.min(AGAIN_MILLIS, WAIT_MILLIS) : WAIT_MILLIS, TimeUnit.MILLISECONDS);
+            }
         } catch (InterruptedException e) {
             caller.interrupt();
             return false;

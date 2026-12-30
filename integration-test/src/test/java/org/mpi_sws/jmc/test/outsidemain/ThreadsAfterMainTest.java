@@ -18,7 +18,11 @@ import org.mpi_sws.jmc.checker.JmcModelChecker;
 import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
 import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 
-/** An execution begins when the threads of the execution before have ended, or the check says that it cannot. */
+/**
+ * An execution begins when the threads of the execution before have ended, or the check says that it cannot. With the
+ * agent option {@code jmcManagedStatics} most of the late writes do not happen: such a thread ends at the start of the
+ * lambda that would write. The task {@code test} has them.
+ */
 @JmcIgnoreInstrumentation
 @Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
 class ThreadsAfterMainTest {
