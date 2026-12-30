@@ -103,7 +103,7 @@ public final class OneCheck {
     /**
      * Keeps every check and replay of the JVM out until the result is closed, except the checks that get the
      * result. {@link JmcModelChecker} does so for each check; a tool whose run consists of several checks does it
-     * for all of them together.
+     * for all of them together. The tool must pass the hold to each of its checks: one without it is refused.
      *
      * @return the hold
      * @throws JmcCheckerException if a check still runs or somebody else has a hold; nothing has changed then. A

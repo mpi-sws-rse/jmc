@@ -483,7 +483,8 @@ Only one check runs at a time in a JVM. A check whose caller has given it up can
 of JUnit with `threadMode = SEPARATE_THREAD` or after `assertTimeoutPreemptively`. The next check then waits up to 10
 seconds for it (`jmc.reset.threadWaitMillis`), and is refused with "not supported: a check while another one runs in this JVM" if it has not ended.
 So are all later ones while it runs, which can be until the end of the JVM. Give such tests a JVM of their own, or limit
-the check itself (`timeout` of the configuration). A program that starts a check fails its own check.
+the check itself (`timeout` of the configuration). A program that starts a check on one of its
+threads that JMC controls fails its own check.
 
 A test can call instrumented code before a check, between two checks and after the last one, for example to prepare the
 input. That code runs as plain Java: its steps are no part of any execution, and no strategy chooses anything in it.
