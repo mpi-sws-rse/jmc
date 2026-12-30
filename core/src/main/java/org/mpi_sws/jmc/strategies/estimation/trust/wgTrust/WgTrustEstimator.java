@@ -9,7 +9,6 @@ import org.mpi_sws.jmc.strategies.trust.ExplorationStack;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
-import java.util.random.RandomGeneratorFactory;
 
 /**
  * Weighted variant of {@link TrustEstimator} (Algorithm T) — the estimator behind the {@code
@@ -30,11 +29,6 @@ import java.util.random.RandomGeneratorFactory;
  * cut variance, but the balancing/correction was not fully worked out and something may have been
  * missed. For now this is treated as an <em>intentionally biased</em> heuristic; deriving a correct
  * weighted (importance-sampling) estimator is future work.
- *
- * <p><b>TODO (unseeded randomness — to revisit together in future):</b> {@link #pickNextOption}
- * creates a fresh {@code Xoshiro256PlusPlus} generator on every call instead of drawing from the
- * strategy's configured seed, so the weighted sampling is not reproducible from the seed. This
- * should use a single seeded generator so runs are deterministic given a seed.
  */
 public class WgTrustEstimator extends TrustEstimator {
 
@@ -45,6 +39,15 @@ public class WgTrustEstimator extends TrustEstimator {
 
     /** Selection weight of a backward revisit. */
     private final int BWR_WEIGHT = 1;
+
+    /**
+     * Creates the estimator.
+     *
+     * @param seed the seed of the check.
+     */
+    public WgTrustEstimator(long seed) {
+        super(seed);
+    }
 
     /**
      * Picks one child by <em>weighted</em> random selection (forward {@link #FWR_WEIGHT}, backward
@@ -62,7 +65,7 @@ public class WgTrustEstimator extends TrustEstimator {
     protected ExplorationStack.Item pickNextOption(List<ExplorationStack.Item> items, ExplorationStack stack, Algo alg) {
         if (!hasBackwardRevisit(items)) {
             // Then everything is a forward revisits, we can pick any of them uniformly
-            int index = RandomGeneratorFactory.of("Xoshiro256PlusPlus").create().nextInt(items.size());
+            int index = random.nextInt(items.size());
             return items.get(index);
         }
 
@@ -79,7 +82,7 @@ public class WgTrustEstimator extends TrustEstimator {
             cumulativeWeights[i] = sum;
         }
         totalWeight = sum;
-        int r = RandomGeneratorFactory.of("Xoshiro256PlusPlus").create().nextInt(totalWeight);
+        int r = random.nextInt(totalWeight);
         int index = Arrays.binarySearch(cumulativeWeights, r);
         if (index < 0) index = -index - 1;
         return items.get(index);

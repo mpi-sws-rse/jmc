@@ -15,7 +15,6 @@ import org.mpi_sws.jmc.strategies.trust.Event;
 
 import java.util.List;
 import java.util.Set;
-import java.util.random.RandomGeneratorFactory;
 
 /**
  * Scheduling strategy for the fork-join PeStor estimator ({@code fj-pestor}): the fork-join
@@ -27,11 +26,6 @@ import java.util.random.RandomGeneratorFactory;
  * skip charging thread creation/join events, dramatically reducing variance on fork-join programs.
  * Each iteration is one random-walk trial whose point estimate is recorded; results are saved under
  * {@code fj-pestor-*}.
- *
- * <p><b>TODO (unseeded randomness — to revisit together in future):</b> {@link #nextTask} creates a
- * fresh {@code Xoshiro256PlusPlus} generator on every call instead of drawing from the strategy's
- * configured seed, so the scheduling (and hence the walk) is not reproducible from the seed. This
- * should use a single seeded generator so runs are deterministic given a seed.
  */
 public class FjDagEstimationStrategy extends RandomSchedulingStrategy implements EstimationStrategy {
 
@@ -85,7 +79,7 @@ public class FjDagEstimationStrategy extends RandomSchedulingStrategy implements
                 if (activeThreads.contains(1L) && activeThreads.size() > 1) {
                     activeThreads.remove(1L);
                 }
-                int index = RandomGeneratorFactory.of("Xoshiro256PlusPlus").create().nextInt(activeThreads.size());
+                int index = random.nextInt(activeThreads.size());
                 taskToSchedule = (Long) activeThreads.toArray()[index];
             }
         }

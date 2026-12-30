@@ -322,6 +322,8 @@ specification side with TraceForge are in the daavar framework repository: <http
 
 JMC also supports several estimation-based strategies that estimate the size of a concurrent program's state space using a DPOR-based representation of interleavings. In other words, JMC can estimate the number of distinct interleavings of a concurrent program without exploring all of them. This is useful for comparing the complexity of different tests or deciding which strategy to use for a given test. It can also indicate how long a systematic exploration is likely to take, and, when paired with the random strategy, it gives a precise notion of coverage as the percentage of interleavings explored out of the total.
 
+Two checks of a test with the same `seed` get the same estimates, trial by trial. Without a `seed`, each check draws a new one, which the log names. With a `timeout`, the number of trials can still differ.
+
 #### Testor
 
 The `testor` strategy is a budget-aware, polynomial-time, unbiased estimation algorithm (Algorithm S) [4] built on top of stateless DPOR-based model checking and stochastic enumeration techniques. It estimates the size of the state space by running `b` (budget) copies of the Trust-based estimation algorithm (Algorithm T) [4] in parallel, producing a precise estimate within a reasonably short time and modest budget, even for tests with a large state space.
