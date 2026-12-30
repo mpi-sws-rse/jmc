@@ -161,8 +161,8 @@ sees their accesses:
 | `Vector`, `Stack` | a critical section of the object's monitor for a call that is synchronized in the JDK, also if it only reads; a bulk call writes element by element; a read event for `hasNext()` of an iterator and `hasMoreElements()`, and for each element that a stream reads; read and write events for the positions of iterators, enumerations and spliterators | `subList`, `reversed`, access of a subclass to the protected fields, `stream()` and `spliterator()` under `jmt` |
 
 All of them refuse parallel streams (`parallelStream()`, `stream().parallel()`), `trySplit()` of a spliterator and
-serialization. The strategy `jmt` does not support `ConcurrentSkipListMap`, and of `ConcurrentHashMap` only `new` without
-entries, `get`, `put`, `putIfAbsent`, `containsKey` and `getOrDefault`, on a map that the execution itself has made. Its
+serialization. The strategy `jmt` does not support `ConcurrentSkipListMap`, and of `ConcurrentHashMap` only `new` without a
+map to copy, `get`, `put`, `putIfAbsent`, `containsKey` and `getOrDefault`, on a map that the execution itself has made. Its
 keys have to be strings, boxed values, enum constants or classes there; any other key (a record, a `UUID`, a list) only
 if main has put it into the map before it made the first thread. A refused call ends the check with "not supported" and
 the name of the call. Other classes of `java.util.concurrent` with shared state, such as `ConcurrentLinkedQueue`, are
@@ -206,10 +206,20 @@ What a library does with threads of its own is described under "Threads that JMC
 
 ## What a result assumes
 
-Some replacements of classes of the JDK show fewer executions than Java allows. If the program uses one of them in this
-way and the check finds no failure, the log says "completed, assuming ..." with the assumption, and
-`JmcModelCheckerReport.getAssumption()` returns it; a JUnit test still passes. An incomplete result stays incomplete and
-names the assumption too. A failure is reported without it.
+Two uses of the JDK make the result itself weaker, so the result states them. If the program uses one of them and the
+check finds no failure, the log says "completed, assuming ..." with the assumption, and
+`JmcModelCheckerReport.getAssumption()` returns it; a JUnit test still passes:
+
+- numbers from `ThreadLocalRandom`: each thread or pool task gets one fixed sequence;
+- under `jmt`, lookups and `putIfAbsent` of a `ConcurrentHashMap` after the program has made a thread: each call is one
+  action in the order Java gives the volatile accesses and the locks.
+
+A check that is incomplete, or that ends at its time limit, states the assumption too. A failure is reported without it.
+Not stated is what executions in other JVMs assume, when `must` splits a check over several of them.
+
+Everything else that a replacement leaves out is no part of this line, for example the exact `size()` of a map.
+`JmcModelCheckerReport.getLimits()` has these limits, and the log warns of each. So look there too: a result without an
+assumption can have limits.
 
 ## Threads that JMC does not control
 

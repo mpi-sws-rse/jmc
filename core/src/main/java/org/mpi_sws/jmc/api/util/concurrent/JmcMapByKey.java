@@ -26,6 +26,9 @@ import java.util.Objects;
  *       As in the JDK, only a key that is in the map is kept: the program can change any other.
  * </ul>
  *
+ * <p>So a key of the program whose {@code equals} accepts a string, against the contract of {@code
+ * equals}, does not find the entry of that string.
+ *
  * <p>Each of these accesses is one action in the order that Java gives the accesses to volatile
  * fields and the locks. So a check misses executions in which a lookup misses an update against such an
  * order: one thread puts a key and then reads 0 from a volatile field, another writes 1 to the field

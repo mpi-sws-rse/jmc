@@ -474,10 +474,7 @@ public class JmcModelChecker {
                 }
                 report.setTotalIterations(completedIterations);
                 String incomplete = JmcRuntime.incomplete();
-                String assumption = CheckAssumptions.noted();
-                if (assumption != null) {
-                    report.setAssumption(assumption);
-                }
+                String assumption = stateAssumption(report);
                 if (incomplete == null && assumption != null) {
                     LOGGER.info(
                             "Model checking completed, assuming {}. It covered {} iterations",
@@ -500,7 +497,11 @@ public class JmcModelChecker {
                                 ? ((ExecutionReportingStrategy) JmcRuntime.strategy())
                                         .exploredExecutions()
                                 : completedIterations);
-                LOGGER.error("Model checker timeout out: {}", e.getMessage());
+                String assumption = stateAssumption(report);
+                LOGGER.error(
+                        "Model checker timeout out: {}{}",
+                        e.getMessage(),
+                        assumption == null ? "" : ", assuming " + assumption);
             } else {
                 report.setErrorIteration(-1);
                 report.setErrorMessage(String.format("Model checking failed: %s", e.getMessage()));
@@ -554,6 +555,19 @@ public class JmcModelChecker {
             }
             LOGGER.warn("The tear-down after a refusal failed: {}", e.getMessage());
         }
+    }
+
+    /**
+     * Puts what the program's use of the replacements assumes into the report.
+     *
+     * @return the assumption, or {@code null} if there is none
+     */
+    private static String stateAssumption(JmcModelCheckerReport report) {
+        String assumption = CheckAssumptions.noted();
+        if (assumption != null) {
+            report.setAssumption(assumption);
+        }
+        return assumption;
     }
 
     /**

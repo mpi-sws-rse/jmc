@@ -341,7 +341,7 @@ public class JmcConcurrentHashMap<K, V> extends AbstractMap<K, V>
             throw unsupported("under jmt a map that the current execution has not made");
         }
         if (!jmt && byKey != null) {
-            throw unsupported("a map that a check under jmt has made, after that check");
+            throw unsupported("a map made by a check under jmt, used outside it");
         }
         return jmt;
     }

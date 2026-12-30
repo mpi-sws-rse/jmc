@@ -15,6 +15,8 @@ import org.mpi_sws.jmc.checker.JmcModelChecker;
 import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
 import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 
+import java.time.Duration;
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
@@ -75,28 +77,64 @@ class CheckAssumptionsTest {
                         }));
     }
 
-    /** The assumption stops the worker in every execution; what it does after that does not count. */
+    /** Clean-up code after a failed assumption runs in Java too, and the other tasks see what it does. */
     @Test
-    void aTaskThatWasStoppedNotesNothing() throws JmcCheckerException {
+    void cleanUpAfterAFailedAssumptionCounts() throws JmcCheckerException {
+        for (String strategy : List.of("trust", "random")) {
+            JmcModelCheckerReport report =
+                    check(
+                            strategy,
+                            () -> {
+                                JmcThread worker =
+                                        new JmcThread(
+                                                () -> {
+                                                    CheckAssumptions.note(A);
+                                                    try {
+                                                        JmcAssume.assume(false);
+                                                    } finally {
+                                                        CheckAssumptions.note(B);
+                                                    }
+                                                });
+                                worker.start();
+                            });
+            assertEquals("a holds and b holds", report.getAssumption(), strategy);
+        }
+    }
+
+    /** What a task does after JMC has stopped it is no part of an execution. */
+    @Test
+    void aTaskThatJmcHasStoppedNotesNothing() throws JmcCheckerException {
         AtomicBoolean reached = new AtomicBoolean();
-        JmcModelCheckerReport report =
-                check(
-                        "trust",
+        String stated =
+                assumption(
                         () -> {
                             JmcThread worker =
                                     new JmcThread(
                                             () -> {
                                                 CheckAssumptions.note(A);
-                                                try {
-                                                    JmcAssume.assume(false);
-                                                } finally {
-                                                    CheckAssumptions.note(B);
-                                                    reached.set(true);
-                                                }
+                                                JmcRuntime.noteStop();
+                                                CheckAssumptions.note(B);
+                                                reached.set(true);
                                             });
                             worker.start();
                         });
         assertTrue(reached.get());
+        assertEquals(A, stated);
+    }
+
+    @Test
+    void aCheckThatEndsAtItsTimeLimitStatesIt() throws JmcCheckerException {
+        JmcCheckerConfiguration config =
+                new JmcCheckerConfiguration.Builder()
+                        .strategyType("random")
+                        .numIterations(Integer.MAX_VALUE)
+                        .timeout(Duration.ofMillis(300))
+                        .reportPath("build/test-results/check-assumptions")
+                        .build();
+        JmcModelCheckerReport report =
+                new JmcModelChecker(config)
+                        .check(new JmcFunctionalTestTarget("limit", () -> CheckAssumptions.note(A)));
+        assertTrue(report.getTotalIterations() < Integer.MAX_VALUE);
         assertEquals(A, report.getAssumption());
     }
 

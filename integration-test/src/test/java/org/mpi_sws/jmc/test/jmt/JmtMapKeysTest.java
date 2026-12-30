@@ -123,39 +123,41 @@ public class JmtMapKeysTest {
         RuntimeException thrown =
                 assertThrows(RuntimeException.class, () -> JmtMapKeysProgram.keptMap(kept));
         assertTrue(
-                String.valueOf(thrown.getMessage()).contains("a check under jmt has made"),
+                String.valueOf(thrown.getMessage()).contains("made by a check under jmt"),
                 thrown.toString());
-        refused("a check under jmt has made", "random", () -> JmtMapKeysProgram.keptMap(kept));
+        refused("made by a check under jmt", "random", () -> JmtMapKeysProgram.keptMap(kept));
         assertEquals(1, JmtMapKeysProgram.sizeOfANewMap(), "a map made outside is an ordinary one");
     }
 
-    /**
-     * The second check makes the map again from its second execution on. The strategy of the third
-     * does not know that content, and must not take the entry for absent.
-     */
+    /** An old map must not count as empty: its entries are lost with the execution that has put them. */
     @Test
     public void mapOfAnEarlierCheckUnderJmt() throws Exception {
-        // Initializes the class; refused if the other test has left a map of jmt there.
-        rightOrRefused("random", JmtMapKeysProgram::mapOfAnInitializer);
-        assertEquals(2, executions(JmtMapKeysProgram::twoExecutions));
-        rightOrRefused("jmt", JmtMapKeysProgram::mapOfAnInitializer);
+        List<Map<String, String>> kept = new ArrayList<>();
+        executions(() -> JmtMapKeysProgram.keptMap(kept));
+        refused("the current execution has not made", "jmt", () -> JmtMapKeysProgram.keptMap(kept));
     }
 
-    /** The other direction: the map of the second check has no content for another strategy. */
+    /** The same inside one check, which has two executions. */
     @Test
-    public void mapOfAnEarlierCheckUnderRandom() throws Exception {
-        // Initializes the class; refused if the other test has left a map of jmt there.
-        rightOrRefused("random", JmtMapKeysProgram::mapOfAnInitializer);
-        assertEquals(2, executions(JmtMapKeysProgram::twoExecutions));
-        rightOrRefused("random", JmtMapKeysProgram::mapOfAnInitializer);
+    public void mapOfAnEarlierExecution() {
+        List<Map<String, String>> kept = new ArrayList<>();
+        refused(
+                "the current execution has not made",
+                "jmt",
+                () -> {
+                    JmtMapKeysProgram.keptMap(kept);
+                    JmtMapKeysProgram.twoExecutions();
+                });
+        assertEquals(1, kept.size());
     }
 
-    private static void rightOrRefused(String strategy, Program program) throws Exception {
-        try {
-            executions(strategy, program);
-        } catch (JmcCheckerException e) {
-            assertTrue(e.getMessage().contains("not supported"), e.getMessage());
+    /** Every execution runs the initializer again, so the map is always one of its own. */
+    @Test
+    public void mapOfAnInitializer() throws Exception {
+        for (String strategy : List.of("random", "jmt", "jmt", "random")) {
+            executions(strategy, JmtMapKeysProgram::mapOfAnInitializer);
         }
+        assertEquals(2, executions(JmtMapKeysProgram::twoExecutions));
     }
 
     @Test

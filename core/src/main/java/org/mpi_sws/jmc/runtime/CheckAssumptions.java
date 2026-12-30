@@ -24,14 +24,14 @@ public final class CheckAssumptions {
     }
 
     /**
-     * Notes an assumption. What a task does after it was told to stop is no part of an execution, so it
-     * notes nothing, and neither does a thread left over from an earlier iteration.
+     * Notes an assumption. A task that is past its end ({@link JmcRuntime#isPastItsEnd()}) notes nothing,
+     * and neither does a thread left over from an earlier iteration.
      *
      * @param assumption a clause that can follow "completed, assuming"
      */
     public static void note(String assumption) {
         // This can ask the strategy, so not under the lock.
-        if (JmcRuntime.isToldToStop()) {
+        if (JmcRuntime.isPastItsEnd()) {
             return;
         }
         synchronized (CheckAssumptions.class) {

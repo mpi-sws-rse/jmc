@@ -11,6 +11,7 @@ org.mpi_sws.jmc.strategies.trust.CoverageOfWaitTest
 org.mpi_sws.jmc.strategies.trust.LocationStoreTest
 # the replacements of java.util.concurrent, and the limits named in the report of a check
 org.mpi_sws.jmc.api.util.concurrent.CheckLimitsTest
+org.mpi_sws.jmc.runtime.CheckAssumptionsTest
 org.mpi_sws.jmc.api.util.concurrent.JmcConcurrentSkipListMapTest
 org.mpi_sws.jmc.api.util.concurrent.JmcCopyOnWriteArrayListTest
 org.mpi_sws.jmc.api.util.concurrent.JmcReentrantReadWriteLockTest
