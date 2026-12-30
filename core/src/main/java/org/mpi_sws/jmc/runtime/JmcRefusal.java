@@ -601,7 +601,9 @@ public final class JmcRefusal {
     }
 
     /**
-     * To be called after a field was read by reflection, with the value that was read: the
+     * To be called after a field was read by reflection, with the value that was read. Like
+     * every refusal, it ends a thread that an earlier execution left behind with that thread's
+     * exit, and else throws nothing. The
      * check ends as not supported if the field is state of an enum that can change. The field
      * counts if an enum, or the class of an enum constant, that the bootstrap loader did not
      * load declares it, and it is neither a constant nor added by a compiler. One that is not
@@ -627,7 +629,8 @@ public final class JmcRefusal {
     }
 
     /**
-     * To be called before a field is written by reflection: the check ends as not supported if
+     * To be called before a field is written by reflection, also if the write then fails: the
+     * check ends as not supported if
      * an enum, or the class of an enum constant, that the bootstrap loader did not load
      * declares the field, and it is neither a constant nor added by a compiler.
      *
@@ -703,6 +706,32 @@ public final class JmcRefusal {
                     "java.util.Locale",
                     "java.net.URI");
 
+    /**
+     * Whether an object of a class has nothing that can change: a logger, or a class other
+     * than {@code Object} that declares no instance field and inherits none. An {@code Object}
+     * serves as a lock or a mark and counts as state.
+     */
+    private static final ClassValue<Boolean> WITHOUT_STATE =
+            new ClassValue<>() {
+                @Override
+                protected Boolean computeValue(Class<?> type) {
+                    if (type == Object.class || type.isArray()) {
+                        return false;
+                    }
+                    if (OutsideStatics.isLogger(type)) {
+                        return true;
+                    }
+                    for (Class<?> c = type; c != Object.class; c = c.getSuperclass()) {
+                        for (java.lang.reflect.Field field : c.getDeclaredFields()) {
+                            if (!java.lang.reflect.Modifier.isStatic(field.getModifiers())) {
+                                return false;
+                            }
+                        }
+                    }
+                    return true;
+                }
+            };
+
     private static boolean isValue(Object value, int depth) {
         if (value == null
                 || value instanceof String
@@ -718,6 +747,9 @@ public final class JmcRefusal {
             return true;
         }
         if (c.isHidden() && c.isSynthetic() && c.getDeclaredFields().length == 0) {
+            return true;
+        }
+        if (WITHOUT_STATE.get(c)) {
             return true;
         }
         if (depth >= 4 || !c.getName().startsWith("java.util.ImmutableCollections$")) {

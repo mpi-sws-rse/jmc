@@ -355,11 +355,15 @@ that can be changed and an object of a class of the program are taken as state, 
 them. A final field declared with a type of `java.util.concurrent` (other than `Callable` and `TimeUnit`), `Thread` or
 `ThreadLocal` is refused by that type, whatever it holds. The message names the enum and the field. Keep such state in
 an object that the program makes in every execution. What the static initialiser of an enum does to constants in its own
-thread, also through the methods it calls, is not refused: it happens once, as in Java; what another thread does in
-that time is refused. Not noticed: an access by reflection, through a `VarHandle` or a field updater, one in a class marked
+thread, also through the methods it calls, is not refused. It happens once in the JVM, where Java does it once in
+every run of the program: a value that the initialiser computes from something an execution can change, such as a
+static field of another class, stays as the first execution computed it, and nothing tells you. What another thread
+does in that time is refused. An object without fields of its own, such as the companion object of a Kotlin enum, and
+a logger are no state. Not noticed: an access by reflection, through a `VarHandle` or a field updater, one in a class marked
 `@JmcIgnoreInstrumentation`, a field of an enum outside the instrumented packages, and state that a constant keeps
 elsewhere, for example in a static field of another class that JMC does not set again; there the next execution reads
-what the last one wrote. A static field of an enum is judged like a field of a constant, in both modes, since the static
+what the last one wrote. A static field of an enum is judged like a field of a constant, with or without
+`jmcManagedStatics`, since the static
 initialiser of an enum runs once: one that is not final, or a final one that holds an object that can change, such as a
 map from names to constants or an array of the constants, ends the check as not supported when it is used. Keep such
 a table in a class beside the enum.

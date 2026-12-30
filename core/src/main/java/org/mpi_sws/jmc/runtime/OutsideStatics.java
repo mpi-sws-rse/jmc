@@ -554,7 +554,7 @@ public final class OutsideStatics {
         }
     }
 
-    private static boolean isLogger(Class<?> type) {
+    static boolean isLogger(Class<?> type) {
         if (type == null) {
             return false;
         }
