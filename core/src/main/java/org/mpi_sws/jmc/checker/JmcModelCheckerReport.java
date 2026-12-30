@@ -182,6 +182,29 @@ public class JmcModelCheckerReport {
     }
 
     /**
+     * Records how many iterations ran an execution of the program to its end; written by a strategy for which an
+     * iteration can end otherwise than completed or blocked. {@code mp-state} is one: an iteration that reaches a
+     * state it has visited before stops there, and is neither.
+     *
+     * @param completedIterations the completed iteration count
+     */
+    public void setCompletedIterations(Integer completedIterations) {
+        setParam("completedIterations", completedIterations);
+    }
+
+    /**
+     * @return the completed iteration count: what the strategy recorded, or {@code total − blocked} if it
+     *     recorded none
+     */
+    public Integer getCompletedIterations() {
+        Object o = getParam("completedIterations");
+        if (o == null) {
+            return getTotalIterations() - getBlockedIterations();
+        }
+        return (Integer) o;
+    }
+
+    /**
      * @return the blocked iteration count, or {@code 0} if unset (so {@code total − blocked} is always
      *     well-defined)
      */
