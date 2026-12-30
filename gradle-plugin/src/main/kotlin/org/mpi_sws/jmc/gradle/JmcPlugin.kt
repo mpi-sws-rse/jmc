@@ -271,15 +271,17 @@ open class JmcExtension {
 
     /**
      * Stops the build if a Groovy build script gives a text, such as `managedStatics = "off"`. Without
-     * this method, Groovy would take every text that is not empty as `true`.
+     * this method, Groovy would take every text that is not empty as `true`. `null` is refused too, for
+     * example from `findProperty` if the project property is not set.
      *
-     * @param value the text
+     * @param value the text or `null`
      * @throws GradleException always
      */
     fun setManagedStatics(value: CharSequence?) {
         throw GradleException(
             "The property managedStatics in the jmc block must be true or false, without quotes; found: " +
-                if (value == null) "null" else "\"$value\""
+                (if (value == null) "null" else "\"$value\"") +
+                ". A project property is a text: convert it with toBoolean()."
         )
     }
 
