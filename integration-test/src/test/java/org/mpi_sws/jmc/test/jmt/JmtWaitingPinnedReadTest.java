@@ -118,4 +118,17 @@ public class JmtWaitingPinnedReadTest {
         assertNull(next.getErrorMessage());
         assertNull(next.getIncomplete());
     }
+
+    /**
+     * A failure that the strategy finds in a run in which a read has waited for an object ends
+     * the check as a failure: that the check may have missed other executions does not hide it.
+     */
+    @Test
+    public void aFailureFoundThroughAReadThatWaitedIsReported() {
+        for (String strategy : new String[] {"jmt", "jmt-blocked"}) {
+            fails(
+                    strategy,
+                    () -> new JmtWaitingPinnedReadProgram().eachReadsTheLaterWriteOfTheOther());
+        }
+    }
 }

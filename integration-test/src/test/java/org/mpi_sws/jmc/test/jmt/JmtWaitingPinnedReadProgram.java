@@ -106,4 +106,32 @@ public class JmtWaitingPinnedReadProgram {
                         });
         join(first, second);
     }
+
+    /**
+     * One thread reads the field of reference type and then writes 1 to the field of type int;
+     * the other reads the field of type int and then writes a new object to the first field.
+     * Allowed: each read takes the write of the other thread, as none of the four accesses is
+     * ordered with one of the other thread and the written values do not depend on a read. In
+     * every run with this outcome the first thread has waited for the object.
+     */
+    public void eachReadsTheLaterWriteOfTheOther() {
+        boolean[] seen = new boolean[1];
+        int[] a = new int[1];
+        Thread first =
+                new Thread(
+                        () -> {
+                            seen[0] = object != null;
+                            number = 1;
+                        });
+        Thread second =
+                new Thread(
+                        () -> {
+                            a[0] = number;
+                            object = new Object();
+                        });
+        join(first, second);
+        if (seen[0] && a[0] == 1) {
+            throw new AssertionError("each read took the later write of the other thread");
+        }
+    }
 }
