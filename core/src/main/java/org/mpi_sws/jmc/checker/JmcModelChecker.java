@@ -801,9 +801,12 @@ public class JmcModelChecker {
                 VirtualMachineError error = JmcRuntime.errorOfTheVirtualMachine(e);
                 if (error == null) {
                     JmcRuntime.rethrowIfHalted();
-                } else if (isSignal(e)) {
-                    // It came from close(), and Java throws what was thrown first.
-                    throw error;
+                } else {
+                    LOGGER.error("In the clean-up of main, which JMC had stopped: {}", JmcRuntime.textOf(error));
+                    if (isSignal(ExceptionUtil.withoutReflection(e))) {
+                        // It came from close(), and Java throws what was thrown first.
+                        throw error;
+                    }
                 }
             }
             throw e;

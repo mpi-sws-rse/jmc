@@ -16,6 +16,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mpi_sws.jmc.annotations.JmcIgnoreInstrumentation;
+import org.mpi_sws.jmc.api.mp.MpProcess;
 import org.mpi_sws.jmc.api.mp.Nondet;
 import org.mpi_sws.jmc.api.util.statements.JmcAssume;
 import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
@@ -137,10 +138,43 @@ class MainCleanUpTest {
                         }));
     }
 
-    /** Main waits for ever for a lock, and JMC stops it. */
+    /** As a thread. */
+    @ParameterizedTest
+    @ValueSource(strings = {"must", "mp-random"})
+    void anErrorOfTheVirtualMachineInCloseOfAProcessFailsTheCheck(String strategy) {
+        Error error = new StackOverflowError("in close()");
+        failsWith(
+                error,
+                strategy,
+                () ->
+                        MpProcess.spawn(
+                                        "p",
+                                        () -> {
+                                            try (Resource resource = () -> throwIt(error)) {
+                                                MpProcess.assume(false);
+                                            }
+                                        })
+                                .await());
+    }
+
+    /** The first task keeps the only thread of the pool for ever, so the second one never runs. */
     @ParameterizedTest
     @ValueSource(strings = {"random", "pct", "trust"})
-    void anErrorOfTheVirtualMachineAfterADeadlockFailsTheCheck(String strategy) {
+    void anErrorOfATaskThatCannotRunIsNoFailure(String strategy) throws Exception {
+        run(
+                strategy,
+                () -> {
+                    ExecutorService pool = Executors.newFixedThreadPool(1);
+                    pool.submit(() -> JmcAssume.assume(false));
+                    pool.submit(() -> throwIt(new StackOverflowError("of the second task")));
+                    pool.shutdown();
+                });
+    }
+
+    /** Main waits for ever for a lock, and JMC stops it. */
+    @ParameterizedTest
+    @CsvSource({"random, true", "random, false", "pct, true", "pct, false", "trust, true", "trust, false"})
+    void anErrorOfTheVirtualMachineAfterADeadlockFailsTheCheck(String strategy, boolean inClose) {
         Error error = new StackOverflowError("after a deadlock");
         failsWith(
                 error,
@@ -150,6 +184,11 @@ class MainCleanUpTest {
                     Thread holder = new Thread(lock::lock);
                     holder.start();
                     join(holder);
+                    if (inClose) {
+                        try (Resource resource = () -> throwIt(error)) {
+                            lock.lock();
+                        }
+                    }
                     try {
                         lock.lock();
                     } finally {

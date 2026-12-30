@@ -513,7 +513,9 @@ public final class MpThread extends Thread {
                 LOGGER.debug("Re-execution needed, throwing HaltExecutionException");
             } else if (e instanceof HaltTaskException h && h.isBlocked()) {
                 LOGGER.debug("Blocked task execution, throwing HaltTaskException");
-                endedBlocked = true;
+                // Of a close(), for example: Java throws what was thrown first.
+                failure = JmcRuntime.errorOfTheVirtualMachine(e);
+                endedBlocked = failure == null;
             } else {
                 LOGGER.error("Exception running the process: {}", e.toString());
                 failure = e;

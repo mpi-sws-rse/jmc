@@ -704,16 +704,22 @@ public class JmcRuntime {
     /**
      * The error of the virtual machine, such as a stack that is too small, for which a task has ended: the throwable
      * itself, a cause of it, or one that {@code close()} has thrown and Java has suppressed. It is reported even if the
-     * task was stopped before, because it can have cut short what JMC does itself. Not found is one inside an exception
-     * class of the program: a class can override {@code getCause()}, and no code of the program is run here.
+     * task was stopped before, because it can have cut short what JMC does itself; but not while all tasks are being
+     * stopped, nor after the bound of events. Not found is one inside an exception class of the program: a class can
+     * override {@code getCause()}, and no code of the program is run here.
      *
      * @return the error, or {@code null}
      */
     public static VirtualMachineError errorOfTheVirtualMachine(Throwable thrown) {
-        ArrayDeque<Throwable> left = new ArrayDeque<>();
-        if (thrown != null) {
-            left.add(thrown);
+        if (thrown == null) {
+            return null;
         }
+        if (thrown instanceof VirtualMachineError error) {
+            // At once: there may be no memory for the rest.
+            return error;
+        }
+        ArrayDeque<Throwable> left = new ArrayDeque<>();
+        left.add(thrown);
         // Causes can form a cycle.
         for (int seen = 0; !left.isEmpty() && seen < 100; seen++) {
             Throwable t = left.remove();
@@ -936,7 +942,8 @@ public class JmcRuntime {
             // The program's own claim after a failed assumption says nothing, and the worker of a pool has no next
             // task then. A refusal and a failure of the strategy count: the other tasks go on without what the
             // task would have done.
-            VirtualMachineError ofTheJvm = stoppedBefore ? errorOfTheVirtualMachine(error) : null;
+            // Not for the next task of the thread, which could not run if the stopped one waits for ever.
+            VirtualMachineError ofTheJvm = isTaskHalted() ? errorOfTheVirtualMachine(error) : null;
             if (error == null
                     || stoppedBefore
                             && ofTheJvm == null
@@ -971,6 +978,9 @@ public class JmcRuntime {
                     } catch (Throwable unexpected) {
                         recorded = "unreadable";
                     }
+                }
+                if (ofTheJvm != null) {
+                    recorded += " (in the clean-up of a task that JMC had stopped)";
                 }
                 TASK_FAILURES.putIfAbsent(generation, new TaskFailure(taskId, failure, recorded));
             }
