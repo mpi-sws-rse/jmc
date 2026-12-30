@@ -2,6 +2,8 @@ package org.mpi_sws.jmc.agent.visitors;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
+import java.util.stream.Collectors;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.Type;
@@ -85,6 +87,14 @@ final class WritesBeforeSuper {
                             + ", not to " + field);
         }
         return found.beforeSuper;
+    }
+
+    /** The fields of the class that a constructor, given by its number, writes before the call. */
+    Set<String> fields(int constructor) {
+        return constructors.get(constructor).stream()
+                .filter(Write::beforeSuper)
+                .map(Write::field)
+                .collect(Collectors.toSet());
     }
 
     private static List<Write> writes(String className, MethodNode method) {

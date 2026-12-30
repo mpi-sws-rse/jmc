@@ -9,6 +9,7 @@ import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.Label;
 import org.objectweb.asm.Handle;
 
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.HashSet;
@@ -44,12 +45,15 @@ public class JmcReadWriteVisitor {
         private final List<EarlyFinalFields.Constructor> constructorsOfTheClass;
 
         /**
-         * Whether a constructor writes a final field and lets its object out later, before Java guarantees the field.
-         * Not if the accesses to all these fields are events, which they are if one is also written after that.
+         * Whether a constructor writes a final field and can let its object out later, before Java guarantees the
+         * field. Not if all these writes are events: they are for the fields that some constructor also writes after
+         * the object is out, except a write before {@code super(...)}.
          */
         private boolean handsOutBeforeItsEnd(int constructor) {
             EarlyFinalFields.Constructor found = constructorsOfTheClass.get(constructor);
-            return found.letsOut() && !earlyFinalFields.containsAll(found.finals());
+            return found.letsOut()
+                    && (!earlyFinalFields.containsAll(found.finals())
+                            || !Collections.disjoint(found.finals(), writesBeforeSuper.fields(constructor)));
         }
 
         /** The writes that cannot be reported. */

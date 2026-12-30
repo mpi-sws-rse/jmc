@@ -48,9 +48,10 @@ class JmtFinalFieldTest {
     }
 
     private static final String HANDS_OUT =
-            "the constructor of org.mpi_sws.jmc.test.jmt.JmtFinalFieldProgram$HandsOut writes a final field and then"
-                    + " hands out its object before it ends: executions in which another thread reads the default"
-                    + " value of that field are not explored";
+            "the constructor of org.mpi_sws.jmc.test.jmt.JmtFinalFieldProgram$HandsOut writes a final field (perhaps one"
+                    + " that the compiler has added) and can then give its object to other code before it ends; if"
+                    + " another thread gets the object by a data race, Java also allows it to read the default value"
+                    + " of the field, and such executions are not explored";
 
     /** Whether the check names a constructor. With a race on the object jmt can have another reason as well. */
     private static boolean namesAConstructor(JmcModelCheckerReport report) {
@@ -76,6 +77,34 @@ class JmtFinalFieldTest {
     void otherConstructorsAreNotNamed() throws Exception {
         assertFalse(namesAConstructor(shows("jmt", Set.of("none", "5a"), JmtFinalFieldProgram::publishedByARace)));
         assertFalse(namesAConstructor(shows("jmt", Set.of("0", "5"), JmtFinalFieldProgram::readEarly)));
+        assertFalse(
+                namesAConstructor(
+                        shows("jmt", Set.of("none", "5"), JmtFinalFieldProgram::handedOutAfterTheInnerConstructor)));
+    }
+
+    /** The field that the compiler adds counts as well; the class is named as the JVM names it. */
+    @Test
+    void aFieldOfTheCompilerCounts() throws Exception {
+        JmcModelCheckerReport report = shows("jmt", Set.of("none", "5"), JmtFinalFieldProgram::capturedVariable);
+        assertTrue(
+                report.getIncomplete().contains("the constructor of org.mpi_sws.jmc.test.jmt.JmtFinalFieldProgram$1 "),
+                report.getIncomplete());
+    }
+
+    /** A thread that has got the object without a race has the write of the field before its read. */
+    @Test
+    void wellBehavedExecutionsAreAllThere() throws Exception {
+        assertFalse(
+                namesAConstructor(
+                        shows("jmt-well-behaved", Set.of("none"), JmtFinalFieldProgram::handedOutByARace)));
+    }
+
+    /** The initializer of a class that the JVM has loaded runs again in a check of any program. */
+    @Test
+    void initializersThatRunAgainAreNotNamed() throws Exception {
+        JmtFinalFieldProgram.useMadeBefore();
+        assertFalse(
+                namesAConstructor(shows("jmt", Set.of("5a"), JmtFinalFieldProgram::publishedByAStart)));
     }
 
     @ParameterizedTest

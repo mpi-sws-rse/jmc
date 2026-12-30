@@ -500,7 +500,12 @@ public class JmcRuntime {
             // and all iterations have to begin with the same steps.
             RegionProfiler.enter(RegionProfiler.Region.RESET_STATICS);
             try {
-                JmcRuntimeUtils.invokeStaticInitializedClasses(iteration);
+                initializersRunAgain = true;
+                try {
+                    JmcRuntimeUtils.invokeStaticInitializedClasses(iteration);
+                } finally {
+                    initializersRunAgain = false;
+                }
             } finally {
                 RegionProfiler.exit(RegionProfiler.Region.RESET_STATICS);
             }
@@ -1676,14 +1681,38 @@ public class JmcRuntime {
                 : null;
     }
 
-    /** Notes the constructor of a class if the strategy misses executions because of it. */
+    /** Whether JMC runs the static initializers of the known classes again, before the program. */
+    private static volatile boolean initializersRunAgain;
+
+    /**
+     * Notes the constructor of a class if the strategy misses executions because of it. Not while JMC runs static
+     * initializers again, also those of classes that this program does not use: every thread that starts later has the
+     * write before its start.
+     */
     static void handsOutBeforeItsEnd(String type) {
-        if (taskOfCaller() != null && strategy().missesDefaultsOfFinalFields()) {
-            noteIncomplete(
-                    "the constructor of "
-                            + type
-                            + " writes a final field and then hands out its object before it ends: executions in which"
-                            + " another thread reads the default value of that field are not explored");
+        if (taskOfCaller() == null
+                || !strategy().missesDefaultsOfFinalFields()
+                || initializersRunAgain && taskCount() == 1) {
+            return;
+        }
+        try {
+            Generation.beginDelivery();
+        } catch (LeftoverThreadExit e) {
+            // The execution has ended meanwhile, and the note would count for the next check.
+            return;
+        }
+        try {
+            if (taskOfCaller() != null) {
+                noteIncomplete(
+                        "the constructor of "
+                                + type
+                                + " writes a final field (perhaps one that the compiler has added) and can then give its"
+                                + " object to other code before it ends; if another thread gets the object by a data"
+                                + " race, Java also allows it to read the default value of the field, and such"
+                                + " executions are not explored");
+            }
+        } finally {
+            Generation.endDelivery();
         }
     }
 

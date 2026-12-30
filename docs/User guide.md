@@ -224,7 +224,8 @@ The same holds for an enum with a method that reads or writes a field of another
 JMC does not see". If no other thread uses these fields at the same time, no race is missed. Let the enum call a method of
 the class instead, such as `c.increment()`; its accesses are seen. Do not call it from a `synchronized` method or block of
 the enum: JMC does not know that lock, and the check can hang. What a constructor or the static initialiser of an enum does
-directly to fields of other classes is not named. With `readValues=true`, `jmt` and `must` do not give the value that a
+directly to fields of other classes is not named, nor is a constructor of an enum that gives its object to other code
+before it ends. With `readValues=true`, `jmt` and `must` do not give the value that a
 method of such an enum, or of a class with a finalizer, writes to a field that the program has used before: a later read
 gets the older value, so the check can fail for a correct program or pass for a wrong one.
 

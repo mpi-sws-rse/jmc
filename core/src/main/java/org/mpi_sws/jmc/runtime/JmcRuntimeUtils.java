@@ -821,7 +821,7 @@ public class JmcRuntimeUtils {
     }
 
     /**
-     * Called when a constructor begins that writes a final field and lets its object out later, before it ends, with
+     * Called when a constructor begins that writes a final field and can let its object out later, before it ends, with
      * the agent option {@code readValues}. Java guarantees the field only from the end of the constructor on.
      *
      * @param type the name of the class
