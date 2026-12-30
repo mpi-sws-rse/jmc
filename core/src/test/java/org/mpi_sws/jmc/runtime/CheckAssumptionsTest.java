@@ -96,6 +96,11 @@ class CheckAssumptionsTest {
                                                     }
                                                 });
                                 worker.start();
+                                try {
+                                    worker.join1();
+                                } catch (InterruptedException e) {
+                                    throw new IllegalStateException(e);
+                                }
                             });
             assertEquals("a holds and b holds", report.getAssumption(), strategy);
         }

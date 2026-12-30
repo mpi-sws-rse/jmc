@@ -219,9 +219,10 @@ public final class JmtMapKeysProgram {
      * A plain field is read in a race before a put, and written after the lookup of that key.
      *
      * @param value makes the value that is put
-     * @param outcomes gets the value of the field that was read, and whether the lookup found the value
+     * @param outcome fails if it is the value of the field that was read, and whether the lookup found
+     *     the value
      */
-    static void racyReadAndPut(Supplier<Object> value, Set<String> outcomes)
+    static void racyReadAndPut(Supplier<Object> value, String outcome)
             throws InterruptedException {
         ConcurrentHashMap<String, Object> map = new ConcurrentHashMap<>();
         Plain plain = new Plain();
@@ -243,7 +244,7 @@ public final class JmtMapKeysProgram {
         b.start();
         a.join();
         b.join();
-        outcomes.add(read[0] + " " + found[0]);
+        check(!outcome.equals(read[0] + " " + found[0]), outcome);
     }
 
     /** Two threads put the same key. */

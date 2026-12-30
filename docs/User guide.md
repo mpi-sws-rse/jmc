@@ -215,11 +215,10 @@ check finds no failure, the log says "completed, assuming ..." with the assumpti
   action in the order Java gives the volatile accesses and the locks.
 
 A check that is incomplete, or that ends at its time limit, states the assumption too. A failure is reported without it.
-Not stated is what executions in other JVMs assume, when `must` splits a check over several of them.
+Assumptions and limits of executions in other JVMs are not stated, when `must` splits a check over several of them.
 
-Everything else that a replacement leaves out is no part of this line, for example the exact `size()` of a map.
-`JmcModelCheckerReport.getLimits()` has these limits, and the log warns of each. So look there too: a result without an
-assumption can have limits.
+A result without an assumption can still have limits, for example on the `size()` of a map under `trust`. The limits
+that JMC notes are in `JmcModelCheckerReport.getLimits()`, and the log warns of each.
 
 ## Threads that JMC does not control
 

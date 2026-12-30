@@ -107,14 +107,28 @@ public class JmtMapKeysTest {
         }
     }
 
-    /** Not "1 true": the read happens before the put, that before the lookup, and that before the write. */
+    /**
+     * Not "1 true": the read happens before the put, that before the lookup, and that before the write.
+     * The strategy also makes runs that it rejects at their end, so an outcome counts only if the check
+     * reports it.
+     */
     @Test
     public void objectIsPutAfterARacyRead() throws Exception {
         for (Supplier<Object> value : List.<Supplier<Object>>of(() -> 1, () -> "b", Object::new)) {
-            Set<String> outcomes = new TreeSet<>();
-            executions(() -> JmtMapKeysProgram.racyReadAndPut(value, outcomes));
+            for (String outcome : List.of("0 false", "0 true", "1 false")) {
+                JmcCheckerException found =
+                        assertThrows(
+                                JmcCheckerException.class,
+                                () ->
+                                        executions(
+                                                () ->
+                                                        JmtMapKeysProgram.racyReadAndPut(
+                                                                value, outcome)));
+                String message = String.valueOf(found.getMessage());
+                assertTrue(message.contains(JmtMapKeysProgram.FAILURE + outcome), message);
+            }
+            assertEquals(3, executions(() -> JmtMapKeysProgram.racyReadAndPut(value, "1 true")));
             assertNull(lastReport.getIncomplete());
-            assertEquals(Set.of("0 false", "0 true", "1 false"), outcomes);
         }
     }
 
