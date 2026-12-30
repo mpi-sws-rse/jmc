@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
@@ -19,6 +20,7 @@ import org.mpi_sws.jmc.annotations.JmcIgnoreInstrumentation;
 import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
 import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
 import org.mpi_sws.jmc.checker.JmcModelChecker;
+import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
 import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 import org.mpi_sws.jmc.runtime.JmcRefusal;
 
@@ -30,17 +32,19 @@ class LatePlainTest {
     private static final String[] STRATEGIES = {"random", "trust"};
 
     private static void check(String strategy, JmcFunctionalTestTarget.Target program) throws JmcCheckerException {
-        assertEquals(
-                1,
-                new JmcModelChecker(
+        assertEquals(1, reportOf(strategy, program).getTotalIterations());
+    }
+
+    private static JmcModelCheckerReport reportOf(String strategy, JmcFunctionalTestTarget.Target program)
+            throws JmcCheckerException {
+        return new JmcModelChecker(
                                 new JmcCheckerConfiguration.Builder()
                                         .strategyType(strategy)
                                         .numIterations(1)
                                         .seed(1L)
                                         .reportPath("build/test-results/jmc-report")
                                         .build())
-                        .check(new JmcFunctionalTestTarget("late", program))
-                        .getTotalIterations());
+                        .check(new JmcFunctionalTestTarget("late", program));
     }
 
     @AfterEach
@@ -90,7 +94,15 @@ class LatePlainTest {
         "sleeps in a call of JUnit, false",
         "sleeps in a call of JUnit, true",
         "hands its work over, false",
-        "hands its work over, true"
+        "hands its work over, true",
+        "wake each other, false",
+        "wake each other, true",
+        "a process lives, false",
+        "a process lives, true",
+        "goes on after the time limit of JUnit, false",
+        "goes on after the time limit of JUnit, true",
+        "a finalizer runs, false",
+        "a finalizer runs, true"
     })
     void aThreadThatCanStillCallIsRefused(String how, boolean before) throws Exception {
         refused(how, before, "still runs at the end of the check");
@@ -103,6 +115,38 @@ class LatePlainTest {
     void aVirtualThreadThatCanStillCallIsRefused(String how, boolean before) throws Exception {
         // From Java 25 on, or so, a thread of the carriers' pool waits for the time of a sleeping one.
         refused(how, before, "still runs at the end of the check (" + (how.endsWith("sleeps") ? "" : "virtual thread "));
+    }
+
+    /** The user vouches for threads by name; the result says that this was used, and for which. */
+    @ParameterizedTest
+    @CsvSource({"library", "lib*", "'other, library'"})
+    void aThreadThatTheUserVouchesForIsALimitOfTheResult(String names) throws Exception {
+        System.setProperty("jmc.threads.vouched", names);
+        try {
+            LateLibrary.use("calls late", LatePlainPrograms::write);
+            List<String> limits = reportOf("random", LatePlainPrograms::runWithout).getLimits();
+            assertEquals(
+                    List.of(
+                            "the thread \"library\", which JMC does not control, could still run at the end of the check; the"
+                                    + " system property jmc.threads.vouched says that this does not matter"),
+                    limits);
+            LateLibrary.close();
+            // Not used, so no limit.
+            assertEquals(List.of(), reportOf("random", LatePlainPrograms::runWithout).getLimits());
+        } finally {
+            System.clearProperty("jmc.threads.vouched");
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "other", "libraries", "librar", "*", ","})
+    void aThreadThatTheUserDoesNotNameIsRefused(String names) throws Exception {
+        System.setProperty("jmc.threads.vouched", names);
+        try {
+            refused("calls late", true, "still runs at the end of the check (java.lang.Thread \"library\"");
+        } finally {
+            System.clearProperty("jmc.threads.vouched");
+        }
     }
 
     /** The dump of the threads is then not clear. */

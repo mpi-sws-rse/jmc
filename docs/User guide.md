@@ -227,18 +227,22 @@ libraries that are not instrumented have threads of their own, and these can run
   on; the wait for the end of a process or for a `ReferenceQueue`, and that of a virtual thread for a socket, are one.
   So is, on Java 21, a virtual thread that waits in `Object.wait` or inside `synchronized`. Threads of the JVM and of
   the test engine (JUnit, Gradle, Maven, IntelliJ) are left out.
+  A child process that Java code has started counts while it lives, because code can wait for its end; so do a finalizer
+  that runs, and code in JUnit's `assertTimeoutPreemptively` that goes on after its time limit.
   To avoid the refusal, end the thread in the program or before the check: cancel the timer, close the client or the
   server, shut the pool down, or join the thread. This also concerns the threads that a library keeps, such as the
-  selector of an HTTP client or the housekeeping of a connection pool. A library with a thread that cannot be ended,
-  such as the one of Guava's `FinalizableReferenceQueue`, cannot be used in the JVM of a check. Do not run tests that
-  start threads beside a check in the same JVM: a check in which threads are started all the time is refused too.
-  If a thread of yours waits for a check on another
-  thread, let it wait without a time limit.
-- **Not seen:** a thread that was woken at the end of the check and that the operating system does not run for 20 ms;
-  threads that wake each other in turn, if JMC finds all of them waiting each time it looks;
-  what the program has given to a thread of the JVM, such as a finalizer or the action for the end of a process,
-  and a thread that waits for that action; code of
-  the program in JUnit's `assertTimeoutPreemptively`; and a thread that does nothing that is an event. Under `random` and
+  selector of an HTTP client or the housekeeping of a connection pool. Do not run tests that start threads beside a
+  check in the same JVM: a check in which threads are started all the time is refused too.
+  If a thread of yours waits for a check on another thread, let it wait without a time limit.
+- A library can have a thread that cannot be ended, such as the one of Guava's `FinalizableReferenceQueue`. If you know
+  that it has nothing to do with the program, name it in the system property `jmc.threads.vouched`, for example
+  `-Djmc.threads.vouched=Finalizer,pool-housekeeper*`: names of threads, separated by commas; `*` at the end stands for
+  any rest. JMC does not check this. The result then says "the thread "Finalizer", which JMC does not control, could
+  still run at the end of the check" as a limit, for each such thread that was there.
+- **Not seen:** a finalizer or the action of a `Cleaner` that a library has registered, for an object that is not collected
+  yet when the check ends: the JVM does not tell of them, and the check says "completed". Elsewhere than on Linux also a
+  thread that was woken at the end of the check and that the operating system does not run for 20 ms. And a thread that
+  does nothing that is an event. Under `random` and
   `pct`, for example, accesses to array elements are no events by default.
 
 ## Fields reached without a field instruction

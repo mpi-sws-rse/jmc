@@ -2,15 +2,17 @@ package org.mpi_sws.jmc.test.outsidemain;
 
 import java.net.InetAddress;
 import java.net.ServerSocket;
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.time.Duration;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ForkJoinPool;
-import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.locks.LockSupport;
 import org.junit.jupiter.api.Assertions;
 import org.mpi_sws.jmc.annotations.JmcIgnoreInstrumentation;
 
@@ -107,6 +109,66 @@ final class LateLibrary {
                     handOver(ends);
                     open = () -> ends.set(true);
                 }
+                case "wake each other" -> {
+                    Thread[] threads = new Thread[2];
+                    AtomicBoolean ends = new AtomicBoolean();
+                    for (int i = 0; i < 2; i++) {
+                        int other = 1 - i;
+                        threads[i] =
+                                new Thread(
+                                        () -> {
+                                            while (!ends.get()) {
+                                                LockSupport.unpark(threads[other]);
+                                                LockSupport.park();
+                                            }
+                                            LockSupport.unpark(threads[other]);
+                                        },
+                                        "library");
+                    }
+                    threads[0].start();
+                    threads[1].start();
+                    open = () -> {
+                        ends.set(true);
+                        for (Thread t : threads) {
+                            LockSupport.unpark(t);
+                        }
+                        threads[0].join();
+                        threads[1].join();
+                    };
+                }
+                case "a process lives" -> {
+                    Process process = new ProcessBuilder("sleep", "60").start();
+                    open = () -> process.destroyForcibly().waitFor();
+                }
+                case "goes on after the time limit of JUnit" -> {
+                    CountDownLatch ended = new CountDownLatch(1);
+                    AtomicBoolean ends = new AtomicBoolean();
+                    Assertions.assertThrows(
+                            AssertionError.class,
+                            () ->
+                                    Assertions.assertTimeoutPreemptively(
+                                            Duration.ofMillis(100),
+                                            () -> {
+                                                // JUnit interrupts it, and it goes on.
+                                                while (!ends.get()) {
+                                                    LockSupport.parkNanos(1_000_000);
+                                                }
+                                                ended.countDown();
+                                            }));
+                    open = () -> {
+                        ends.set(true);
+                        ended.await();
+                    };
+                }
+                case "a finalizer runs" -> {
+                    CountDownLatch runs = new CountDownLatch(1);
+                    CountDownLatch ends = new CountDownLatch(1);
+                    dropFinalizable(runs, ends);
+                    while (!runs.await(100, TimeUnit.MILLISECONDS)) {
+                        System.gc();
+                    }
+                    open = ends::countDown;
+                }
                 case "timer of Surefire" -> {
                     ScheduledExecutorService timer =
                             Executors.newScheduledThreadPool(1, r -> new Thread(r, "surefire-forkedjvm-ping-30s"));
@@ -151,6 +213,27 @@ final class LateLibrary {
             }
         } catch (Exception e) {
             throw new IllegalStateException(e);
+        }
+    }
+
+    private static void dropFinalizable(CountDownLatch runs, CountDownLatch ends) {
+        new Finalizable(runs, ends);
+    }
+
+    @SuppressWarnings({"deprecation", "removal"})
+    private static final class Finalizable {
+        private final CountDownLatch runs;
+        private final CountDownLatch ends;
+
+        private Finalizable(CountDownLatch runs, CountDownLatch ends) {
+            this.runs = runs;
+            this.ends = ends;
+        }
+
+        @Override
+        protected void finalize() {
+            runs.countDown();
+            awaitQuietly(ends);
         }
     }
 

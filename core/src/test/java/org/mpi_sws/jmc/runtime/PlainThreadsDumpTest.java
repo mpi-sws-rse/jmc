@@ -2,8 +2,11 @@ package org.mpi_sws.jmc.runtime;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
+import java.util.Map;
+import java.util.TreeSet;
 import org.junit.jupiter.api.Test;
 import org.mpi_sws.jmc.runtime.PlainThreads.Look;
+import org.mpi_sws.jmc.runtime.PlainThreads.Sleepers;
 import org.mpi_sws.jmc.runtime.PlainThreads.VirtualThreads;
 
 /** What a dump of the threads tells of the virtual ones, in the formats of Java 21 and Java 25. */
@@ -18,7 +21,20 @@ class PlainThreadsDumpTest {
 
     private static Look look(String threads) {
         return VirtualThreads.look("4711\n2026-12-30T01:46:31Z\n21\n\n#1 \"main\"\n      Main.main(M.java:1)\n\n" + threads,
-                99, new String[1]);
+                99, new TreeSet<>(), new String[1]);
+    }
+
+    /** The numbers of the kernel, as Java 17, 21 and 25 print them. */
+    @Test
+    void theNumbersOfTheKernel() {
+        assertEquals(
+                Map.of(12L, 0x169L, 13L, 1517501L, 14L, 77L),
+                Sleepers.numbers(
+                        "\"a\" #12 prio=5 os_prio=0 cpu=0.10ms elapsed=1.00s tid=0x01 nid=0x169 waiting on condition  [0x0]\n"
+                                + "   java.lang.Thread.State: WAITING (parking)\n\n"
+                                + "\"b \" #9 c\" #13 [1517501] daemon prio=5 os_prio=0 tid=0x02 nid=1517501 waiting\n\n"
+                                + "\"c\" #14 [77] prio=5 os_prio=0 tid=0x03 nid=77 waiting\n\n"
+                                + "\"VM Thread\" os_prio=0 cpu=2ms tid=0x04 nid=0x16a runnable\n"));
     }
 
     /** The first line ends with {@code end}. */

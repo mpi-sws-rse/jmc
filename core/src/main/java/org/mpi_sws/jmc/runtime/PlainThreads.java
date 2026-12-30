@@ -3,12 +3,19 @@ package org.mpi_sws.jmc.runtime;
 import java.io.IOException;
 import java.lang.management.ManagementFactory;
 import java.lang.management.PlatformManagedObject;
+import java.lang.management.ThreadInfo;
 import java.lang.ref.WeakReference;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.ForkJoinWorkerThread;
@@ -16,6 +23,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.LockSupport;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import javax.management.JMException;
+import javax.management.ObjectName;
 import org.mpi_sws.jmc.api.mp.MpThread;
 
 /**
@@ -24,21 +33,22 @@ import org.mpi_sws.jmc.api.mp.MpThread;
  * belongs to the program: the thread is only slow. So a check does not pass while such a thread is left, whoever
  * has started it and when.
  *
- * <p>Left out are the threads of the JVM, of the test engine and of JMC ({@link #leaveOut}). A thread at rest does not
- * count either: one that waits without a time limit, and a worker of a pool that waits for its next task. Only another
- * thread can make it go on, and that one counts. Three waits are no rest, because no thread that counts ends them:
- * the one for the end of a process, the one for a {@code ReferenceQueue}, and that of a virtual thread for a socket. A
- * thread that was just woken still looks as if it were at rest, so each has to be at rest for {@link #REST_NANOS}, in
- * every look of that time.
+ * <p>Left out are the threads of the JVM while they run no code of others, those of the test engine and of JMC ({@link
+ * #leaveOut}), and those that the user vouches for ({@link #VOUCHED}). A thread at rest does not count either: one that
+ * waits without a time limit, and a worker of a pool that waits for its next task. Only another thread can make it go on,
+ * and that one counts. Three waits are no rest, because no thread that counts ends them: the one for the end of a process,
+ * the one for a {@code ReferenceQueue}, and that of a virtual thread for a socket.
  *
- * <p>A look counts only if no thread was started during it: otherwise one that ends could have handed its work to one
- * that the look does not contain.
+ * <p>All threads have to be at rest at one time, not one after the other: threads that wake each other in turn could be
+ * met waiting each time. So there are several looks, and between the first and the last one each thread has to stay in one
+ * and the same wait; the JVM counts the waits of each. No thread may be started in that time either.
  *
- * <p>Limits. Not seen are: a woken thread that the operating system does not run for {@link #REST_NANOS}; threads that
- * wake each other in turn, if each look meets all of them waiting; what the program has given to a thread of the JVM
- * (the action of a {@code Cleaner}, a finalizer, an action for the end of a process), and a thread that waits for such an
- * action, for example for {@code Process.onExit()}: nothing shows whose it is; and code of the program that the
- * test engine runs on a thread of its own ({@code assertTimeoutPreemptively}).
+ * <p>A thread that was woken and has no processor yet still looks to Java as if it waited. On Linux the kernel tells the
+ * two apart ({@link Sleepers}), whatever the load is. Elsewhere there is only the time of the looks, {@link #REST_NANOS}.
+ *
+ * <p>Limits. Not seen are: elsewhere than on Linux, a woken thread that the operating system does not run for {@link
+ * #REST_NANOS}; and what waits for the garbage collector on a thread of the JVM, that is a finalizer or the action of a
+ * {@code Cleaner} for an object that is not collected yet: no interface of the JVM lists them.
  */
 final class PlainThreads {
 
@@ -49,7 +59,13 @@ final class PlainThreads {
     private static final long POLL_NANOS =
             TimeUnit.MILLISECONDS.toNanos(Runtime.version().feature() < 21 ? 1 : 5);
 
-    /** How long a thread has to be at rest: 20 ms. */
+    /**
+     * A system property with the names of threads that the user vouches for, separated by commas: what they still do has
+     * nothing to do with the program. A name can end with {@code *}. Each use is a limit of the result.
+     */
+    static final String VOUCHED = "jmc.threads.vouched";
+
+    /** How long the threads have to be at rest: 20 ms. */
     private static final long REST_NANOS = TimeUnit.MILLISECONDS.toNanos(20);
 
     /** The packages of the test engines; their threads run other tests or none. */
@@ -93,17 +109,29 @@ final class PlainThreads {
      */
     static String left() {
         Thread caller = Thread.currentThread();
+        Set<String> vouched = new TreeSet<>();
+        String left = left(caller, vouched);
+        if (left == null) {
+            for (String name : vouched) {
+                CheckLimits.note(
+                        "the thread \"" + name + "\", which JMC does not control, could still run at the end of the check;"
+                                + " the system property " + VOUCHED + " says that this does not matter");
+            }
+        }
+        return left;
+    }
+
+    private static String left(Thread caller, Set<String> vouched) {
         if (caller.getThreadGroup() == null || !caller.getThreadGroup().getName().equals("VirtualThreads")) {
-            return left(caller);
+            return new Search(caller, vouched).left();
         }
         // The caller must not run during a dump of the threads (see VirtualThreads).
-        // Stays if the look ends with an exception or an error.
-        String[] left = {"the look for such threads has failed"};
+        String[] left = new String[1];
         Thread looks =
                 new Thread(
                         () -> {
                             try {
-                                left[0] = left(caller);
+                                left[0] = new Search(caller, vouched).left();
                             } catch (Throwable t) {
                                 left[0] = "the look for such threads has failed: " + t;
                             }
@@ -126,60 +154,138 @@ final class PlainThreads {
         return left[0];
     }
 
-    private static String left(Thread caller) {
-        long end = System.nanoTime() + WAIT_NANOS;
-        long restSince = -1;
-        int dumps = 0;
-        boolean interrupted = false;
-        try {
-            while (true) {
-                String[] goesOn = new String[1];
-                Look look = lookAtAll(goesOn);
-                long now = System.nanoTime();
-                if (look == Look.GOES_ON) {
-                    restSince = -1;
-                    dumps = 0;
-                } else {
-                    if (restSince == -1) {
-                        restSince = now;
+    /** The looks of one call of {@link #left}. */
+    private static final class Search {
+        private final Thread caller;
+        /** The names of the threads that count only because the user does not vouch for them. */
+        private final Set<String> vouched;
+        /** What can go on, after a look that found something. */
+        private final String[] goesOn = new String[1];
+        /** The threads at rest in the last look, by id, and the number of waits that each has begun. */
+        private Map<Long, Long> atRest = Map.of();
+        private boolean interrupted;
+
+        private Search(Thread caller, Set<String> vouched) {
+            this.caller = caller;
+            this.vouched = vouched;
+        }
+
+        private String left() {
+            long end = System.nanoTime() + WAIT_NANOS;
+            try {
+                while (true) {
+                    if (areAtRest()) {
+                        return null;
                     }
-                    if (look == Look.LEFT_OUT || now - restSince >= REST_NANOS) {
-                        if (Runtime.version().feature() < 21) {
-                            return null;
-                        }
-                        boolean mayBeVirtual = look == Look.AT_REST;
-                        long started = started();
-                        look = VirtualThreads.look(caller, goesOn);
-                        dumps++;
-                        if (look != Look.GOES_ON) {
-                            Look after = lookAtAll(goesOn);
-                            if (after == Look.GOES_ON) {
-                                look = after;
-                            } else if (started() != started) {
-                                goesOn[0] = STARTED;
-                                look = Look.GOES_ON;
-                            } else if (dumps == 2 || !mayBeVirtual && after == Look.LEFT_OUT) {
-                                // One dump can miss a virtual thread that another one starts during it.
-                                return null;
-                            }
-                        }
-                        if (look == Look.GOES_ON) {
-                            restSince = -1;
-                            dumps = 0;
-                        }
+                    if (System.nanoTime() - end >= 0) {
+                        return goesOn[0];
                     }
+                    pause();
                 }
-                if (look == Look.GOES_ON && now - end >= 0) {
-                    return goesOn[0];
+            } finally {
+                if (interrupted) {
+                    Thread.currentThread().interrupt();
                 }
-                LockSupport.parkNanos(POLL_NANOS);
-                interrupted |= Thread.interrupted();
-            }
-        } finally {
-            if (interrupted) {
-                Thread.currentThread().interrupt();
             }
         }
+
+        private void pause() {
+            LockSupport.parkNanos(POLL_NANOS);
+            interrupted |= Thread.interrupted();
+        }
+
+        /** Whether all threads are at rest, in every look of {@link #REST_NANOS} if there are any. */
+        private boolean areAtRest() {
+            vouched.clear();
+            long started = started();
+            if (!look(null)) {
+                return false;
+            }
+            Map<Long, Long> first = atRest;
+            if (!first.isEmpty()) {
+                long begin = System.nanoTime();
+                do {
+                    pause();
+                    if (!look(first)) {
+                        return false;
+                    }
+                } while (System.nanoTime() - begin < REST_NANOS);
+            }
+            if (Runtime.version().feature() >= 21
+                    && (VirtualThreads.look(caller, vouched, goesOn) == Look.GOES_ON || !look(first))) {
+                return false;
+            }
+            if (started() != started) {
+                goesOn[0] = STARTED;
+                return false;
+            }
+            return true;
+        }
+
+        /**
+         * Looks at all threads but the virtual ones.
+         *
+         * @param before the threads at rest in the look before, or {@code null}
+         * @return whether none can go on, and the same threads are still in the same waits
+         */
+        private boolean look(Map<Long, Long> before) {
+            Map<Long, Long> rest = new HashMap<>();
+            Map<Long, Thread> threads = new HashMap<>();
+            for (Thread t : living()) {
+                if (t == null) {
+                    break;
+                }
+                Look look = lookAt(t);
+                if (look == Look.GOES_ON) {
+                    if (isVouched(t.getName())) {
+                        vouched.add(t.getName());
+                        continue;
+                    }
+                    goesOn[0] =
+                            t.getClass().getName().equals(CARRIER)
+                                    ? "virtual thread on \"" + t.getName() + "\""
+                                    : t.getThreadGroup() == null ? STARTED : describe(t);
+                    return false;
+                }
+                if (look == Look.AT_REST) {
+                    threads.put(t.getId(), t);
+                    // After the state: a wait that began in between counts.
+                    rest.put(t.getId(), waits(t));
+                }
+            }
+            for (Map.Entry<Long, Long> thread : rest.entrySet()) {
+                Thread t = threads.get(thread.getKey());
+                if (before != null && !thread.getValue().equals(before.get(thread.getKey()))
+                        || Sleepers.isAwake(t)) {
+                    goesOn[0] = describe(t);
+                    return false;
+                }
+            }
+            if (before != null && before.size() != rest.size()) {
+                goesOn[0] = STARTED;
+                return false;
+            }
+            atRest = rest;
+            return true;
+        }
+    }
+
+    /** How many waits the thread has begun, those with a time limit included; -1 if it has ended. */
+    private static long waits(Thread t) {
+        ThreadInfo info = ManagementFactory.getThreadMXBean().getThreadInfo(t.getId());
+        return info == null ? -1 : info.getWaitedCount();
+    }
+
+    static boolean isVouched(String name) {
+        for (String entry : System.getProperty(VOUCHED, "").split(",")) {
+            String vouched = entry.trim();
+            if (vouched.endsWith("*")
+                    ? vouched.length() > 1 && name.startsWith(vouched.substring(0, vouched.length() - 1))
+                    : !vouched.isEmpty() && name.equals(vouched)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static final String STARTED = "threads are started all the time";
@@ -187,33 +293,6 @@ final class PlainThreads {
     /** How many threads the JVM has started, without the virtual ones. */
     private static long started() {
         return ManagementFactory.getThreadMXBean().getTotalStartedThreadCount();
-    }
-
-    /** Looks at all threads but the virtual ones. */
-    private static Look lookAtAll(String[] goesOn) {
-        long started = started();
-        Look all = Look.LEFT_OUT;
-        for (Thread t : living()) {
-            if (t == null) {
-                break;
-            }
-            Look look = lookAt(t);
-            if (look == Look.GOES_ON) {
-                goesOn[0] =
-                        t.getClass().getName().equals(CARRIER)
-                                ? "virtual thread on \"" + t.getName() + "\""
-                                : t.getThreadGroup() == null ? STARTED : describe(t);
-                return look;
-            }
-            if (look == Look.AT_REST) {
-                all = look;
-            }
-        }
-        if (started() != started) {
-            goesOn[0] = STARTED;
-            return Look.GOES_ON;
-        }
-        return all;
     }
 
     /** The class and the name of the thread, and the code that it was started with if that is not of the JDK. */
@@ -257,7 +336,12 @@ final class PlainThreads {
         }
         if (group.getParent() == null
                 || group.getParent().getParent() == null && group.getName().equals("InnocuousThreadGroup")) {
-            // Of the JVM.
+            // Of the JVM. It can run code of others: a finalizer, or an action for an object or a process.
+            for (StackTraceElement frame : t.getStackTrace()) {
+                if (!isOfTheJdk(frame) || frame.getMethodName().startsWith("waitForProcessExit")) {
+                    return Look.GOES_ON;
+                }
+            }
             return Look.LEFT_OUT;
         }
         if (t.getClass().getName().equals(CARRIER)) {
@@ -269,7 +353,7 @@ final class PlainThreads {
         }
         Thread.State state = t.getState();
         StackTraceElement[] stack = t.getStackTrace();
-        if (isOfTheEngine(t.getName(), stack) || stack.length == 0 && t.getName().equals("DestroyJavaVM")) {
+        if (isOfTheEngine(t.getName(), stack) && !runsATest(t.getName(), stack) || stack.length == 0 && t.getName().equals("DestroyJavaVM")) {
             return Look.LEFT_OUT;
         }
         if (state == Thread.State.WAITING) {
@@ -300,10 +384,27 @@ final class PlainThreads {
         return ENGINE_NAMES.stream().anyMatch(name::startsWith);
     }
 
+    /** Whether the thread is one of JUnit for code with a time limit, and is in that code. */
+    private static boolean runsATest(String name, StackTraceElement[] stack) {
+        if (!name.startsWith("junit-timeout-thread-")) {
+            return false;
+        }
+        for (StackTraceElement frame : stack) {
+            if (!isOfTheJdk(frame)) {
+                return ENGINES.stream().noneMatch(frame.getClassName()::startsWith);
+            }
+        }
+        return false;
+    }
+
     /** Whether the thread waits for the end of a process or for the garbage collector. */
     private static boolean isWokenByTheJvm(StackTraceElement[] stack) {
         for (StackTraceElement frame : stack) {
-            if (List.of("java.lang.ProcessImpl", "java.lang.Process", "java.lang.ref.ReferenceQueue")
+            if (List.of(
+                            "java.lang.ProcessImpl",
+                            "java.lang.Process",
+                            "java.lang.ProcessHandleImpl",
+                            "java.lang.ref.ReferenceQueue")
                     .contains(frame.getClassName())) {
                 return true;
             }
@@ -341,6 +442,75 @@ final class PlainThreads {
         return threads;
     }
 
+    /**
+     * What Linux says of a thread that waits: whether it sleeps, or was woken and is only without a processor. The number
+     * that the kernel gives to a thread is only in a dump of the threads; it is kept, so there are few dumps.
+     */
+    static final class Sleepers {
+
+        /** The first line of a thread; its name can have quotes. */
+        private static final Pattern FIRST =
+                Pattern.compile("^\".*\" #(\\d+)[ \\[].* nid=(0x[0-9a-f]+|\\d+)\\b.*$", Pattern.MULTILINE);
+
+        private static final Path TASKS = Path.of("/proc/self/task");
+
+        /** The numbers of the kernel, by the id of the thread; no id is used twice. */
+        private static final Map<Long, Long> NUMBERS = new ConcurrentHashMap<>();
+
+        private Sleepers() {}
+
+        /** Whether the thread is awake, or {@code false} if that cannot be found out. */
+        private static boolean isAwake(Thread t) {
+            if (!Files.isDirectory(TASKS)) {
+                return false;
+            }
+            Long number = NUMBERS.get(t.getId());
+            if (number == null) {
+                Map<Long, Long> all = numbers(dump());
+                NUMBERS.keySet().removeIf(id -> !all.containsKey(id) && NUMBERS.get(id) != -1L);
+                NUMBERS.putAll(all);
+                // If the dump does not have it, there is no second one for it.
+                number = NUMBERS.computeIfAbsent(t.getId(), id -> -1L);
+            }
+            return number >= 0 && isAwake(number);
+        }
+
+        static Map<Long, Long> numbers(String dump) {
+            Map<Long, Long> numbers = new HashMap<>();
+            Matcher thread = FIRST.matcher(dump);
+            while (thread.find()) {
+                numbers.put(Long.parseLong(thread.group(1)), Long.decode(thread.group(2)));
+            }
+            return numbers;
+        }
+
+        private static boolean isAwake(long number) {
+            try {
+                // The state is the first letter after the name, which is in parentheses and can have some itself.
+                String stat = Files.readString(TASKS.resolve(number + "/stat"), StandardCharsets.ISO_8859_1);
+                return stat.charAt(stat.lastIndexOf(')') + 2) == 'R';
+            } catch (IOException | IndexOutOfBoundsException e) {
+                // Ended: the next look at the threads tells.
+                return true;
+            }
+        }
+
+        /** A dump as of {@code jcmd Thread.print}, or an empty one if this JVM has none. */
+        private static String dump() {
+            try {
+                return (String)
+                        ManagementFactory.getPlatformMBeanServer()
+                                .invoke(
+                                        new ObjectName("com.sun.management:type=DiagnosticCommand"),
+                                        "threadPrint",
+                                        new Object[] {new String[0]},
+                                        new String[] {String[].class.getName()});
+            } catch (JMException | RuntimeException e) {
+                return "";
+            }
+        }
+    }
+
     /** The virtual threads, which only a dump of all threads shows. Reflective: Java 17 has neither. */
     static final class VirtualThreads {
 
@@ -350,13 +520,13 @@ final class PlainThreads {
 
         private VirtualThreads() {}
 
-        private static Look look(Thread caller, String[] goesOn) {
+        private static Look look(Thread caller, Set<String> vouched, String[] goesOn) {
             if ("false".equalsIgnoreCase(System.getProperty("jdk.trackAllThreads"))) {
                 goesOn[0] = "a virtual thread cannot be excluded with -Djdk.trackAllThreads=false";
                 return Look.GOES_ON;
             }
             try {
-                return look(dump(), caller.getId(), goesOn);
+                return look(dump(), caller.getId(), vouched, goesOn);
             } catch (ReflectiveOperationException | IOException | RuntimeException | LinkageError e) {
                 Throwable cause = e instanceof InvocationTargetException ? e.getCause() : e;
                 goesOn[0] = "a virtual thread cannot be excluded: " + cause;
@@ -369,8 +539,9 @@ final class PlainThreads {
          * indented. In a dump with any other line a virtual thread cannot be excluded.
          *
          * @param self the id of the thread that asks
+         * @param vouched gets the names of the threads that the user vouches for
          */
-        static Look look(String dump, long self, String[] goesOn) {
+        static Look look(String dump, long self, Set<String> vouched, String[] goesOn) {
             int at = dump.indexOf("\n#") + 1;
             if (at == 0) {
                 goesOn[0] = "a virtual thread cannot be excluded: the dump of the threads has none";
@@ -386,7 +557,9 @@ final class PlainThreads {
                 }
                 if (first != null) {
                     Look look = first.group(3) == null ? Look.LEFT_OUT : lookAt(first, stack.toString(), self);
-                    if (look == Look.GOES_ON) {
+                    if (look == Look.GOES_ON && isVouched(first.group(2))) {
+                        vouched.add(first.group(2));
+                    } else if (look == Look.GOES_ON) {
                         goesOn[0] = "virtual thread #" + first.group(1) + " \"" + first.group(2) + "\"";
                         return look;
                     }
