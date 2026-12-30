@@ -19,7 +19,6 @@ import java.util.ListIterator;
 import java.util.NoSuchElementException;
 import java.util.Objects;
 import java.util.Spliterator;
-import java.util.Spliterators;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
@@ -35,9 +34,10 @@ import java.util.stream.StreamSupport;
  * Replacement of {@link CopyOnWriteArrayList} whose accesses are visible to the strategy.
  *
  * <p>The content is one field that refers to an array that is never modified. A call that only
- * reads the list raises one read event on that field and works on the array it got; iterators do
- * the same and raise no further events. A call that may modify the list is a critical section of
- * the list's lock: a read event, and a write event if the JDK's method would store a new array.
+ * reads the list raises one read event on that field and works on the array it got; iterators and
+ * spliterators do the same, and the accesses to their positions are events too, since threads can
+ * share them. A call that may modify the list is a critical section of the list's lock: a read
+ * event, and a write event if the JDK's method would store a new array.
  * The write is never raised without the read before it, because the result of a modifying call
  * depends on the calls before it.
  *
@@ -54,9 +54,9 @@ import java.util.stream.StreamSupport;
  * which a subclass can override.
  *
  * <p>A check can hang if a class of the JDK calls the list while it holds a monitor that another
- * thread needs, such as {@code Vector.addAll(list)}, {@code StringBuffer.append(list)} or {@code
- * System.out.println(list)}. For this reason {@code Collections.synchronizedList(list)} is refused in
- * a check; a wrapper made before the check, or around a view of the list, is not noticed.
+ * thread needs, such as {@code StringBuffer.append(list)} or {@code System.out.println(list)}. For
+ * this reason {@code Collections.synchronizedList(list)} is refused in a check; a wrapper made before
+ * the check, or around a view of the list, is not noticed.
  *
  * @param <E> the type of the elements
  */
@@ -531,50 +531,159 @@ public class JmcCopyOnWriteArrayList<E> extends CopyOnWriteArrayList<E> {
 
     @Override
     public Iterator<E> iterator() {
-        return snapshot().iterator();
+        return new Elements<>(load(), 0);
     }
 
     @Override
     public ListIterator<E> listIterator() {
-        return snapshot().listIterator();
+        return new Elements<>(load(), 0);
     }
 
     @Override
     public ListIterator<E> listIterator(int index) {
-        return snapshot().listIterator(index);
+        Object[] elements = load();
+        if (index < 0 || index > elements.length) {
+            throw new IndexOutOfBoundsException("Index: " + index + ", Size: " + elements.length);
+        }
+        return new Elements<>(elements, index);
     }
 
     @Override
     public Spliterator<E> spliterator() {
-        Spliterator<E> elements =
-                Spliterators.spliterator(load(), Spliterator.IMMUTABLE | Spliterator.ORDERED);
-        return new Spliterator<>() {
-            @Override
-            public boolean tryAdvance(Consumer<? super E> action) {
-                return elements.tryAdvance(action);
-            }
+        return new Remaining<>(load());
+    }
 
-            @Override
-            public void forEachRemaining(Consumer<? super E> action) {
-                elements.forEachRemaining(action);
-            }
+    /**
+     * Goes through an array that is never modified. The position is read and written where the JDK's
+     * iterator does it: {@code next} reads it twice and writes it. So two threads that share the
+     * iterator can get the same element, and {@code next} can fail with either exception.
+     */
+    private static final class Elements<E> implements ListIterator<E> {
+        private final Object[] elements;
+        private final JmcIteratorIndex cursor;
 
-            /** Called by a parallel stream, whose threads JMC does not control. */
-            @Override
-            public Spliterator<E> trySplit() {
-                throw unsupported(PARALLEL);
-            }
+        private Elements(Object[] elements, int index) {
+            this.elements = elements;
+            this.cursor = new JmcIteratorIndex(index, true);
+        }
 
-            @Override
-            public long estimateSize() {
-                return elements.estimateSize();
-            }
+        @Override
+        public boolean hasNext() {
+            return cursor.get() < elements.length;
+        }
 
-            @Override
-            public int characteristics() {
-                return elements.characteristics();
+        @Override
+        public boolean hasPrevious() {
+            return cursor.get() > 0;
+        }
+
+        @Override
+        @SuppressWarnings("unchecked")
+        public E next() {
+            if (!hasNext()) {
+                throw new NoSuchElementException();
             }
-        };
+            int i = cursor.get();
+            cursor.set(i + 1);
+            return (E) elements[i];
+        }
+
+        @Override
+        @SuppressWarnings("unchecked")
+        public E previous() {
+            if (!hasPrevious()) {
+                throw new NoSuchElementException();
+            }
+            int i = cursor.get() - 1;
+            cursor.set(i);
+            return (E) elements[i];
+        }
+
+        @Override
+        public int nextIndex() {
+            return cursor.get();
+        }
+
+        @Override
+        public int previousIndex() {
+            return cursor.get() - 1;
+        }
+
+        @Override
+        public void remove() {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public void set(E e) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public void add(E e) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        @SuppressWarnings("unchecked")
+        public void forEachRemaining(Consumer<? super E> action) {
+            Objects.requireNonNull(action);
+            int i = cursor.get();
+            cursor.set(elements.length);
+            for (; i < elements.length; i++) {
+                action.accept((E) elements[i]);
+            }
+        }
+    }
+
+    /** As the JDK's spliterator of an array, which reads its position three times in a step. */
+    private static final class Remaining<E> implements Spliterator<E> {
+        private final Object[] elements;
+        private final JmcIteratorIndex index = new JmcIteratorIndex(0, true);
+
+        private Remaining(Object[] elements) {
+            this.elements = elements;
+        }
+
+        @Override
+        @SuppressWarnings("unchecked")
+        public boolean tryAdvance(Consumer<? super E> action) {
+            Objects.requireNonNull(action);
+            if (index.get() < 0 || index.get() >= elements.length) {
+                return false;
+            }
+            int i = index.get();
+            index.set(i + 1);
+            action.accept((E) elements[i]);
+            return true;
+        }
+
+        @Override
+        @SuppressWarnings("unchecked")
+        public void forEachRemaining(Consumer<? super E> action) {
+            Objects.requireNonNull(action);
+            int i = index.get();
+            index.set(elements.length);
+            for (; i < elements.length; i++) {
+                action.accept((E) elements[i]);
+            }
+        }
+
+        /** Called by a parallel stream, whose threads JMC does not control. */
+        @Override
+        public Spliterator<E> trySplit() {
+            throw unsupported(PARALLEL);
+        }
+
+        @Override
+        public long estimateSize() {
+            return elements.length - index.get();
+        }
+
+        @Override
+        public int characteristics() {
+            return IMMUTABLE | ORDERED | SIZED | SUBSIZED;
+        }
     }
 
     @Override

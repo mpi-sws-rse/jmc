@@ -327,7 +327,7 @@ final class JmcEnumState {
 
     /**
      * Whether a type is one of the JDK's for threads, locks, atomic values, executors and
-     * concurrent collections. Their objects are state, and the agent can give instrumented
+     * concurrent collections, or a vector or stack. Their objects are state, and the agent can give instrumented
      * code another type for them than the enum declares, so that a read of the field fails.
      */
     private static boolean isOfConcurrency(String descriptor) {
@@ -337,7 +337,9 @@ final class JmcEnumState {
                         && !element.equals("Ljava/util/concurrent/Callable;")
                         && !element.equals("Ljava/util/concurrent/TimeUnit;")
                 || element.equals("Ljava/lang/Thread;")
-                || element.equals("Ljava/lang/ThreadLocal;");
+                || element.equals("Ljava/lang/ThreadLocal;")
+                || element.length() > 2
+                        && ModelledClasses.isVector(element.substring(1, element.length() - 1));
     }
 
     private static String typeName(String descriptor) {

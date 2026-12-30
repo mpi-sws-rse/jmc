@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mpi_sws.jmc.annotations.JmcIgnoreInstrumentation;
@@ -16,11 +17,13 @@ import org.mpi_sws.jmc.uninstrumented.CountingLock;
 import org.mpi_sws.jmc.uninstrumented.CountingMap;
 import org.mpi_sws.jmc.uninstrumented.CountingPool;
 import org.mpi_sws.jmc.uninstrumented.CountingReadLock;
+import org.mpi_sws.jmc.uninstrumented.CountingVector;
 import org.mpi_sws.jmc.uninstrumented.CountingWriteLock;
 import org.mpi_sws.jmc.uninstrumented.Worker;
 
 import java.io.Serializable;
 import java.util.List;
+import java.util.Vector;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -64,6 +67,13 @@ public class LibrarySubclassTest {
         }
     }
 
+    /** Uses a field of the JDK's vector, which the library's class extends. */
+    private static class OwnCountingVector extends CountingVector {
+        int count() {
+            return elementCount;
+        }
+    }
+
     /**
      * Made outside a check, so that the calls are what is refused. The agent leaves this class as
      * it is and does not run its initializer again. The objects are not in an enum: a use of such
@@ -74,6 +84,7 @@ public class LibrarySubclassTest {
         static final CountingPool pool = new CountingPool();
         static final CountingLock lock = new CountingLock();
         static final CountingMap map = new CountingMap();
+        static final CountingVector vector = new CountingVector();
         static final CountingReadLock readLock = new CountingReadLock();
         static final CountingWriteLock writeLock = new CountingWriteLock();
         static final Worker worker = new Worker(LibrarySubclassTest::fail);
@@ -218,6 +229,30 @@ public class LibrarySubclassTest {
                 LIBRARY + "CountingReadLock.lock()",
                 () -> Made.readLock.lock());
         refused(strategy, JDK + "locks.Lock.lock()", () -> ((Lock) Made.writeLock).lock());
+    }
+
+    /** The library's class runs the code of the JDK's vector, which has no events. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "trust"})
+    public void vector(String strategy) {
+        refused(
+                strategy,
+                "java.util.Vector.addElement(Object)",
+                () -> ((Vector<Integer>) Made.vector).addElement(1));
+        refused(
+                strategy,
+                LIBRARY + "CountingVector.addElement(Integer)",
+                () -> Made.vector.addElement(1));
+        refused(strategy, LIBRARY + "CountingVector.size()", () -> Made.vector.size());
+        refused(strategy, "new " + LIBRARY + "CountingVector()", () -> new CountingVector());
+    }
+
+    /** Outside a check the field works, since the superclass is the JDK's vector and no replacement. */
+    @Test
+    public void fieldOfAVectorOutsideACheck() {
+        OwnCountingVector vector = new OwnCountingVector();
+        vector.addElement(1);
+        assertEquals(1, vector.count());
     }
 
     /** A class of the program that the agent leaves as it is. */

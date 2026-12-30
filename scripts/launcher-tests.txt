@@ -6,12 +6,15 @@ org.mpi_sws.jmc.mp.cli.NamedExitCodesTest
 org.mpi_sws.jmc.strategies.must.split.SplitOutcomeTest
 org.mpi_sws.jmc.strategies.must.CapabilityMatrixTest
 org.mpi_sws.jmc.mp.witness.HidingTest
+org.mpi_sws.jmc.strategies.trust.CoverageOfInitialValueTest
+org.mpi_sws.jmc.strategies.trust.CoverageOfWaitTest
 org.mpi_sws.jmc.strategies.trust.LocationStoreTest
 # the replacements of java.util.concurrent, and the limits named in the report of a check
 org.mpi_sws.jmc.api.util.concurrent.CheckLimitsTest
 org.mpi_sws.jmc.api.util.concurrent.JmcConcurrentSkipListMapTest
 org.mpi_sws.jmc.api.util.concurrent.JmcCopyOnWriteArrayListTest
 org.mpi_sws.jmc.api.util.concurrent.JmcReentrantReadWriteLockTest
+org.mpi_sws.jmc.api.util.concurrent.JmcVectorTest
 # The explicit-state strategy mp-state and its state layer. Not listed: StateStoreEventKeysTest, which takes
 # about twenty minutes (a job limit of ten minutes applies to each class).
 org.mpi_sws.jmc.mp.state.DecisionTest

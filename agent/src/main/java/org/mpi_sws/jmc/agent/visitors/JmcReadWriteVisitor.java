@@ -670,6 +670,8 @@ public class JmcReadWriteVisitor {
             for (Object argument : arguments) {
                 if (argument instanceof Handle handle
                         && handle.getTag() >= Opcodes.H_INVOKEVIRTUAL
+                        && !JmcArrayCalls.isCopyOfVector(
+                                hierarchy, handle.getOwner(), handle.getName(), handle.getDesc())
                         && (handle.getOwner().startsWith("[")
                                 || JmcArrayCalls.isUnknown(
                                         hierarchy,

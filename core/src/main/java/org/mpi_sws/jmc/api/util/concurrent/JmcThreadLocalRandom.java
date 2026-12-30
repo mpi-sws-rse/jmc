@@ -2,6 +2,7 @@ package org.mpi_sws.jmc.api.util.concurrent;
 
 import org.mpi_sws.jmc.runtime.CheckLimits;
 import org.mpi_sws.jmc.runtime.Generation;
+import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcArrays;
 
 import java.util.Map;
@@ -68,6 +69,13 @@ public final class JmcThreadLocalRandom extends Random {
         return INSTANCE;
     }
 
+    /** The generator for a draw: outside a check and in refused code, that of Java. */
+    private static Random generator() {
+        return JmcRuntime.isOutside()
+                ? java.util.concurrent.ThreadLocalRandom.current()
+                : state();
+    }
+
     /** The generator of the calling task. Ends a thread left over from an earlier execution. */
     private static State state() {
         JmcTaskName task = JmcTaskName.ofCaller();
@@ -95,19 +103,22 @@ public final class JmcThreadLocalRandom extends Random {
     /** All other draws are made of this one, except {@link #nextGaussian}, which keeps a number. */
     @Override
     protected int next(int bits) {
-        return state().draw(bits);
+        Random generator = generator();
+        return generator instanceof State state
+                ? state.draw(bits)
+                : generator.nextInt() >>> (32 - bits);
     }
 
     @Override
     public double nextGaussian() {
-        return state().nextGaussian();
+        return generator().nextGaussian();
     }
 
     /** Writes the elements of the array one by one, as events if the accesses to elements are. */
     @Override
     public void nextBytes(byte[] bytes) {
         byte[] drawn = new byte[bytes.length];
-        state().nextBytes(drawn);
+        generator().nextBytes(drawn);
         for (int i = 0; i < drawn.length; i++) {
             JmcArrays.storeByte(bytes, i, drawn[i]);
         }

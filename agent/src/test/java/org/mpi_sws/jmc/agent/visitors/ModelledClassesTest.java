@@ -80,6 +80,23 @@ class ModelledClassesTest {
                 ModelledClasses.jdkName(R + "JmcConcurrentHashMap"));
     }
 
+    /** What a replacement does not declare would work on the empty vector of its superclass. */
+    @Test
+    void vectorAndStack() {
+        assertTrue(modelled("java/util/Vector", "elementAt", "(I)Ljava/lang/Object;"));
+        assertTrue(modelled("java/util/Stack", "pop", "()Ljava/lang/Object;"));
+        assertTrue(modelled("java/util/Stack", "elementAt", "(I)Ljava/lang/Object;"));
+        assertFalse(modelled("java/util/Vector", "parallelStream", "()Ljava/util/stream/Stream;"));
+        assertFalse(modelled("java/util/Vector", "methodOfALaterJdk", "()V"));
+        assertFalse(ModelledClasses.isModelled("java/util/Vector", "<init>", "()V", true));
+        assertTrue(ModelledClasses.isModelled(R + "JmcVector", "<init>", "(II)V", true));
+        assertTrue(ModelledClasses.canBeOfTheJdk("java/util/Vector"));
+        assertTrue(ModelledClasses.isUncontrolled("java/util/Stack"));
+        assertEquals("java.util.Vector", ModelledClasses.jdkName(R + "JmcVector"));
+        assertEquals("java.util.Stack", ModelledClasses.jdkName(R + "JmcStack"));
+        assertEquals(List.of(), ModelledClasses.unmodelledMethods(R + "JmcStack"));
+    }
+
     private static boolean declares(Class<?> replacement, Method method) {
         try {
             replacement.getDeclaredMethod(method.getName(), method.getParameterTypes());
