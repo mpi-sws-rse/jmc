@@ -46,7 +46,7 @@ public class LockDeadlockTest {
     private static final class Interleavings {
         final Set<String> complete = new TreeSet<>();
         final Set<String> deadlocked = new TreeSet<>();
-        /** The number of complete executions in which an assumption does not hold. */
+        /** The number of executions in which only a thread whose assumption does not hold has not ended. */
         int stopped = 0;
         private final Set<String> seen = new TreeSet<>();
         private final List<String[]> threads = new ArrayList<>();
@@ -118,15 +118,13 @@ public class LockDeadlockTest {
                 explore(nextAt, next, nextHeld, nextWrites);
             }
             if (ended) {
-                complete.add(result.toString());
-                stopped +=
-                        result.entrySet().stream()
-                                        .anyMatch(
-                                                e ->
-                                                        e.getKey().startsWith("a")
-                                                                && !e.getValue().equals("0"))
-                                ? 1
-                                : 0;
+                // Main joins every thread, and one that an assumption has stopped does not end.
+                if (result.entrySet().stream()
+                        .anyMatch(e -> e.getKey().startsWith("a") && !e.getValue().equals("0"))) {
+                    stopped++;
+                } else {
+                    complete.add(result.toString());
+                }
             } else if (!moved) {
                 deadlocked.add(state);
             }
