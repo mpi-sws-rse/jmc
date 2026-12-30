@@ -392,10 +392,11 @@ A check under `jmt` or `jmt-blocked` is also incomplete if a constructor writes 
 object to other code before it ends. Another thread that reads the object in a data race is never shown the default
 value of that field. The check may name a constructor whose object reaches no other thread; nothing is lost then.
 
-A check under `jmt`, `jmt-blocked` or `jmt-well-behaved` ends with "not supported: accesses to shared memory or other
-events in the static initializer of ..." when the static initialiser of a class that is not instrumented, such as a
-class of a library or an enum, calls instrumented code: the JVM runs such an initialiser only once, so only one
-execution has its events. A failure of the program that the same execution shows for certain is reported instead.
+A check under `jmt`, `jmt-blocked` or `jmt-well-behaved` ends with "not supported: accesses to shared memory,
+new threads or other events in the static initializer of ..." when the static initialiser of a class that is
+not instrumented, such as a class of a library or an enum, calls instrumented code or makes a thread: the JVM
+runs such an initialiser only once, so only one execution has its events. A failure of the program that the
+same execution shows for certain is reported instead.
 
 Under `jmt` and `jmt-blocked` these cases are known and are not noticed: a check can end as completed although
 executions are missing, and in the first case it can also report a failure that no execution has.
