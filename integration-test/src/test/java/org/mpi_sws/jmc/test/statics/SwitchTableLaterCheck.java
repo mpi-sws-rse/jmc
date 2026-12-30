@@ -1,9 +1,9 @@
 package org.mpi_sws.jmc.test.statics;
 
-/** A program without a switch for {@link SwitchTableTest}, for a check that follows another. */
-final class SwitchTableLaterCheck {
+import java.util.function.Supplier;
 
-    private SwitchTableLaterCheck() {}
+/** A program without a switch for {@link SwitchTableTest}, for a check that follows another. */
+final class SwitchTableLaterCheck implements Supplier<Integer> {
 
     /** Holds an object that its own initialiser makes. */
     static final class Shared {
@@ -16,7 +16,8 @@ final class SwitchTableLaterCheck {
     }
 
     /** Main reads the object, and then uses the other class. Java gives 11. */
-    static int get() {
+    @Override
+    public Integer get() {
         int before = Shared.numbers[0];
         return 10 * before + Late.first;
     }

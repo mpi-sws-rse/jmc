@@ -28,7 +28,13 @@ import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mpi_sws.jmc.annotations.JmcIgnoreInstrumentation;
+import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
+import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
+import org.mpi_sws.jmc.checker.JmcModelChecker;
 import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
+import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
+import org.mpi_sws.jmc.runtime.JmcUnsupportedEventException;
+import org.mpi_sws.jmc.strategies.RandomSchedulingStrategy;
 
 /**
  * A switch on an enum. The compiler adds a class whose static initialiser fills an array with a
@@ -46,6 +52,8 @@ public class SwitchTableTest {
 
     /** Enough iterations for random and pct to lose an addition of two threads. */
     private static final int ITERATIONS = 500;
+
+    private static final String REPORTS = "build/test-results/statics";
 
     /**
      * Defines the classes of the programs itself, from the files of the class path. It has no
@@ -112,6 +120,11 @@ public class SwitchTableTest {
     static Supplier<Integer> program(Class<?> type)
             throws ReflectiveOperationException, IOException {
         assertTrue(hasTable(type), "this compiler makes no table for " + type.getName());
+        return created(type);
+    }
+
+    /** As {@link #program}, also for a program without a table. */
+    private static Supplier<Integer> created(Class<?> type) throws ReflectiveOperationException {
         ProgramLoader loader = new ProgramLoader();
         Class<?> loaded = loader.loadClass(type.getName());
         assertSame(loader, loaded.getClassLoader());
@@ -292,22 +305,68 @@ public class SwitchTableTest {
     }
 
     /**
-     * The strategy jmt refuses the beginning of the initialiser of the table, which fails there.
-     * It must not count as running after that: the next check in this thread initialises a class
-     * that reads an object which main has read before, and that depends on no other initialiser.
-     * The last check shows that the refusal came inside the initialiser. With managed static
-     * initialisation the table tells nothing, so there is nothing to refuse.
+     * As random, but fails at the beginning of a static initialiser, and on request at the end of
+     * one too.
      */
-    @Test
-    void refusedBeginningOfTheTable() throws Exception {
+    @JmcIgnoreInstrumentation
+    private static final class FailsAtInitialisers extends RandomSchedulingStrategy {
+        private final boolean alsoAtTheEnd;
+        private int beginnings;
+
+        FailsAtInitialisers(boolean alsoAtTheEnd) {
+            super(StaticChecks.SEED, REPORTS);
+            this.alsoAtTheEnd = alsoAtTheEnd;
+        }
+
+        @Override
+        public void updateEvent(JmcRuntimeEvent event) {
+            // First, so that an end finds its beginning.
+            super.updateEvent(event);
+            JmcRuntimeEvent.Type type = event.getType();
+            if (type == JmcRuntimeEvent.Type.START_STATIC_INIT_EVENT) {
+                beginnings++;
+                throw new JmcUnsupportedEventException(type, "this strategy");
+            }
+            if (type == JmcRuntimeEvent.Type.END_STATIC_INIT_EVENT && alsoAtTheEnd) {
+                throw new JmcUnsupportedEventException(type, "this strategy");
+            }
+        }
+    }
+
+    /**
+     * The strategy throws when the initialiser of the table tells that it begins, so the
+     * initialiser fails there. It must not count as running after that, also if the strategy
+     * throws again when it tells that it ends. Else the next check in this thread is refused: main
+     * reads an object there, and then an initialiser that reads it too would seem to run inside
+     * the one of the table. The last check shows that the table has failed. With managed static
+     * initialisation the table tells nothing.
+     */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void strategyFailsAtTheBeginningOfTheTable(boolean alsoAtTheEnd) throws Exception {
         StaticChecks.assumeNoManagedStatics();
         Supplier<Integer> program = program(SwitchTableOneEnum.FirstInMain.class);
-        assertThrows(Throwable.class, () -> observe("jmt", 1, program));
-        assertEquals(List.of(11, 11, 11), observe("random", 3, SwitchTableLaterCheck::get));
+        FailsAtInitialisers strategy = new FailsAtInitialisers(alsoAtTheEnd);
+        JmcModelChecker checker =
+                new JmcModelChecker(
+                        new JmcCheckerConfiguration.Builder()
+                                .strategyConstructor(config -> strategy)
+                                .numIterations(1)
+                                .reportPath(REPORTS)
+                                .build());
+        assertThrows(
+                Throwable.class,
+                () -> checker.check(new JmcFunctionalTestTarget("statics", program::get)));
+        assertEquals(1, strategy.beginnings, "the strategy has not seen the table");
+        Supplier<Integer> later = created(SwitchTableLaterCheck.class);
+        assertEquals(List.of(11, 11, 11), observe("random", 3, later));
         assertThrows(NoClassDefFoundError.class, () -> observe("random", 1, program));
     }
 
-    /** As the test before; the error ends main and the check, and a later check is as usual. */
+    /**
+     * As {@link #enumThatFailsInsideTheTable}, but the error ends main and with it the check. A
+     * later check is as usual.
+     */
     @ParameterizedTest
     @ValueSource(strings = {"random", "pct", "trust"})
     void enumThatFailsInsideTheTableEndsTheCheck(String strategy) throws Exception {
