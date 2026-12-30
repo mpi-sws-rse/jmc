@@ -121,7 +121,6 @@ final class JmcEnumState {
     }
 
     private ClassVisitor visitor(ClassVisitor next, String className) {
-        Info own = infos.get(className);
         boolean inEnum = isEnum(className);
         // Also an enum without such a field: its constructors can use the state of another.
         boolean bracketsInitializer = inEnum;
