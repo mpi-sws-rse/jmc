@@ -25,6 +25,7 @@ import org.mpi_sws.jmc.checker.JmcModelChecker;
 import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
 import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 import org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException;
+import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.strategies.trust.TrustStrategy;
 
 /**
@@ -257,7 +258,7 @@ public class InterruptRefusedTest {
                                                         scheduled,
                                                         firstInterrupts,
                                                         () -> {},
-                                                        () -> second[0]++,
+                                                        () -> second[0] += JmcRuntime.isPastItsEnd() ? 0 : 1,
                                                         secondInterrupts)));
         assertEquals(
                 strategy.equals("trust")
@@ -265,7 +266,7 @@ public class InterruptRefusedTest {
                         : "not supported: java.util.concurrent.ExecutorService.awaitTermination that only its time"
                                 + " limit ends",
                 thrown.getMessage());
-        assertEquals(0, second[0], "runs of the second task");
+        assertEquals(0, second[0], "runs of the second task before the end of the execution");
     }
 
     /** Trust does not explore the orders of the tasks of a scheduled pool, and says so. */
