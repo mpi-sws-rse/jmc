@@ -692,8 +692,8 @@ public final class JmcRefusal {
 
     /**
      * Called before an access to a final field of an enum constant whose type is one of the
-     * JDK's for threads, locks, atomic values, executors or concurrent collections, inside the
-     * instrumented packages: the check ends as not supported.
+     * JDK's for threads, locks, atomic values, executors or concurrent collections, or its
+     * vector or stack, inside the instrumented packages: the check ends as not supported.
      *
      * @param type the name of the enum that declares the field
      * @param field the name of the field
@@ -838,7 +838,8 @@ public final class JmcRefusal {
 
     /**
      * Called before an access to a final static field of an enum whose type is one of the JDK's
-     * for threads, locks, atomic values, executors or concurrent collections.
+     * for threads, locks, atomic values, executors or concurrent collections, or its vector or
+     * stack.
      *
      * @param type the name of the enum that declares the field
      * @param field the name of the field

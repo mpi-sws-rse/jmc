@@ -54,8 +54,9 @@ public class JmcVisitor {
      *       synchronized blocks. {@link JmcSyncMethodVisitor} needs this before it starts rewriting.
      *   <li><b>Early opt-outs.</b> If {@link JmcIgnoreEnumVisitor} reports the class is an {@code enum},
      *       or {@link JmcIgnoreFinalizerVisitor} reports it declares a {@code protected void
-     *       finalize()}, the main chain is left out: the original {@code classFileBuffer} is
-     *       returned or, with managed static initialization, the result of {@link #staticUseCalls}.
+     *       finalize()}, the main chain is left out: the class gets only the calls of {@link
+     *       JmcUntrackedArrays} and {@link JmcEnumState} and, with managed static initialization,
+     *       those of {@link #staticUseCalls}.
      *   <li><b>Transformation chain.</b> A single {@link org.objectweb.asm.ClassReader#accept} drives
      *       the bytes through the chained visitors (outermost first): {@link JmcWaitNotifyVisitor} →
      *       {@link JmcStaticMethodVisitor} → {@link JmcSyncMethodVisitor} → the first parts of {@link
