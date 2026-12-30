@@ -122,7 +122,8 @@ states.
   - *Exceptions.* The checker ends a process by an exception thrown from a call of this API (a receive, a choice,
     an await, also a send). Code of the process that still runs after that (a `finally` block, a handler) is no
     part of an execution: what it throws is not reported, and its sends, receives, choices and awaits have no
-    effect and end it again (a process it starts runs up to its first such call). The same holds
+    effect and end it again (a process it starts from one created earlier does not run, and is reported as
+    created and never started). The same holds
     for what such code in main throws. If that code returns or throws something else and main awaits the
     process, the execution ends with main blocked and is not counted against `numIterations`. Such code must
     not write memory that another process or main reads (a `finally` block that sets a flag which main tests
@@ -307,4 +308,8 @@ visible message may name main, a visible role or a payload-nameable role, never 
   launcher tests `exit1_assertionInProcess`, `exit1_assertionInMain` and `exit1_assertionInMain_onLastIteration`
   (`core/src/test/java/org/mpi_sws/jmc/mp/launch/MpLauncherTest.java`) prove this.
 - A `finally` block of a process may run after the process was stopped; it must not block, loop, use this
-  API or, if the check models shared memory, use that.
+  API or, if the check models shared memory, use that. Under `mp-state` and `mp-random` a call of this API from
+  such code has no effect and stops the process again, what the code throws is no failure, and a process it starts
+  does not run; the verdict and the count of blocked executions are those of the program without that code. A
+  process is stopped in this way only when no process can run any more, or when main has returned and it is a
+  daemon. What such code writes to shared memory is not covered.

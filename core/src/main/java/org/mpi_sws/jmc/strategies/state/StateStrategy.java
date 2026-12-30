@@ -1768,9 +1768,7 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
                 }
             }
             case JOIN_COMPLETE_EVENT -> awaiting.remove(task);
-            case START_EVENT ->
-            {
-            }
+            // START_EVENT too: a process started by the code of a halted one is stopped before its body runs.
             default -> throw HaltTaskException.blocked(task);
         }
     }

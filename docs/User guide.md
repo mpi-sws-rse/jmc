@@ -318,7 +318,15 @@ every execution and do not say so, nor do the estimators. If one of the other li
 steps of the processes between two decisions), the check is "incomplete" as well, with the reason
 `mp-state reached a limit of its own` and the list of these limits. If the heap was nearly full, the search is stopped
 and the reason is `mp-state ended its search because the heap was nearly full; give the JVM more memory (-Xmx) or bound
-the search`.
+the search`. For every other strategy the checker itself looks at the heap between two executions: if at least 90 % of
+its greatest size is in use, and still at least 80 % after a collection, the check ends there without a failure, as
+"incomplete" with the reason `the check ended early because the heap was nearly full; give the JVM more memory (-Xmx)
+or bound the check: after K executions` (`after K of N executions` with a bound). A check that ran until the JVM failed
+with `OutOfMemoryError` before, or became slower and slower, now ends in this way. `-Djmc.maxHeapPercent=P` sets the
+first number (the second is 10 points lower), 0 turns the check off; `mp-state` has its own property,
+`-Djmc.mpstate.maxHeapPercent`. One execution that fills the heap alone is not stopped, and in a JVM that does not
+collect on request (`-XX:+DisableExplicitGC`) garbage counts as in use. The workers of a split check (`--split`) turn
+this check off: each is a JVM of its own and reports a full heap as a failure of its item.
 
 A check under `jmt` or `jmt-blocked` is "incomplete" as well if a read that was to take a value written by another thread
 had to wait until that thread had written the object to the field, with the reason `the strategy jmt made a read wait for an object
