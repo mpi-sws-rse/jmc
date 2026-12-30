@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 import org.mpi_sws.jmc.api.mp.Channel;
 import org.mpi_sws.jmc.api.mp.MpProcess;
+import org.mpi_sws.jmc.api.mp.Nondet;
 import org.mpi_sws.jmc.api.util.JmcRandom;
 import org.mpi_sws.jmc.api.util.concurrent.JmcReentrantLock;
 import org.mpi_sws.jmc.mp.cli.MpLauncher;
@@ -53,6 +54,7 @@ class CaughtRefusalLauncherTest {
         private final boolean guard;
         private final boolean random;
         private final boolean lock;
+        private final int branch;
         private final String end;
 
         /**
@@ -61,7 +63,7 @@ class CaughtRefusalLauncherTest {
          * @param args {@code main} or {@code client}, who sends (or, with {@code random-} before it, asks for a
          *     random number instead; with {@code lock-}, for a lock with a time limit), or {@code guard}: main receives with a guard that throws; and {@code clean}: no refused send; {@code clean-ok}, {@code clean-timeout}: none, and the sender ends the check; {@code alone}: the
          *     sender does not catch the refusal; {@code return}, {@code ok}, {@code timeout}: it catches it and then
-         *     ends so
+         *     ends so; and, if given, the number from 0 to 3 that the client must choose first to make the call
          */
         public Program(String... args) {
             byMain = args[0].endsWith("main");
@@ -69,6 +71,7 @@ class CaughtRefusalLauncherTest {
             lock = args[0].startsWith("lock-");
             guard = args[0].equals("guard");
             end = args[1];
+            branch = args.length > 2 ? Integer.parseInt(args[2]) : -1;
         }
 
         /** Main receives with a guard that throws when the message comes. */
@@ -97,7 +100,8 @@ class CaughtRefusalLauncherTest {
             MpProcess.Handle server = MpProcess.spawn("server", () -> Channel.recv(CommunicationModel.P2P));
             MpProcess.Handle client = MpProcess.spawn("client", () -> {
                 Channel.send(CommunicationModel.P2P, server.tid(), new Number(1));
-                if (!byMain) {
+                boolean asks = branch < 0 || Nondet.chooseIndex(4) == branch;
+                if (!byMain && asks) {
                     refused(server);
                 }
             });
@@ -275,6 +279,14 @@ class CaughtRefusalLauncherTest {
             String s = launch("count", end, "--split", "2", "--k", "1");
             assertTrue(s.startsWith("exit 2; ") && s.contains(why), end + ", split: " + s);
         }
+        // whatever the root explores first, some of these calls are made in a worker only
+        int byAWorker = 0;
+        for (int branch = 0; branch < 4; branch++) {
+            String s = launch("count", "lock-client,alone," + branch, "--split", "2", "--k", "1");
+            assertTrue(s.startsWith("exit 2; ") && s.contains(why), branch + ", split: " + s);
+            byAWorker += s.contains("worker") ? 1 : 0;
+        }
+        assertTrue(byAWorker > 0, "no worker has made the call");
     }
 
     /** Without a refusal, a main that ends the check itself is no failure; the run is not complete either. */

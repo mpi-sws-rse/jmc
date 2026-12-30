@@ -1,6 +1,9 @@
 package org.mpi_sws.jmc.strategies.mp;
 
+import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 import org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException;
+import org.mpi_sws.jmc.runtime.HaltCheckerException;
+import org.mpi_sws.jmc.runtime.HaltExecutionException;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcUnsupportedEventException;
 
@@ -37,14 +40,16 @@ public enum MpOutcome {
         return kind == MpFailureKind.PROCESS || main == MainWatch.Seen.PROGRAM ? VIOLATION : REFUSED;
     }
 
+    /**
+     * Whether the check failed with a refusal. An exception of the program is not asked for its cause: that is
+     * code of the program, and one that wraps an older refusal is a failure of the program all the same.
+     */
     private static boolean isRefusal(Throwable failure) {
-        // The bound is for a chain of causes that is a circle.
         Throwable t = failure;
-        for (int depth = 0; t != null && depth < 100; depth++, t = t.getCause()) {
-            if (t instanceof JmcUnsupportedFeatureException || t instanceof JmcUnsupportedEventException) {
-                return true;
-            }
+        while (t instanceof JmcCheckerException || t instanceof HaltCheckerException
+                || t instanceof HaltExecutionException) {
+            t = t.getCause();
         }
-        return false;
+        return t instanceof JmcUnsupportedFeatureException || t instanceof JmcUnsupportedEventException;
     }
 }
