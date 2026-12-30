@@ -99,7 +99,16 @@ final class PlainThreads {
         // The caller must not run during a dump of the threads (see VirtualThreads).
         // Stays if the look ends with an exception or an error.
         String[] left = {"the look for such threads has failed"};
-        Thread looks = new Thread(() -> left[0] = left(caller), "jmc-looks-for-threads");
+        Thread looks =
+                new Thread(
+                        () -> {
+                            try {
+                                left[0] = left(caller);
+                            } catch (Throwable t) {
+                                left[0] = "the look for such threads has failed: " + t;
+                            }
+                        },
+                        "jmc-looks-for-threads");
         looks.setDaemon(true);
         looks.start();
         boolean interrupted = false;
