@@ -2,6 +2,7 @@ package org.mpi_sws.jmc.test.statics;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mpi_sws.jmc.test.statics.StaticChecks.assertRacyCheckInitial;
 import static org.mpi_sws.jmc.test.statics.StaticChecks.assertRefusedOnceRunAgain;
 import static org.mpi_sws.jmc.test.statics.StaticChecks.assertTwoRacyChecksInitial;
@@ -13,7 +14,6 @@ import static org.mpi_sws.jmc.test.statics.StaticChecks.initialiserStopped;
 import static org.mpi_sws.jmc.test.statics.StaticChecks.observe;
 import static org.mpi_sws.jmc.test.statics.StaticChecks.refusalIn;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
@@ -303,27 +303,26 @@ public class FailedInitialiserTest {
     }
 
     /**
-     * Execution 1 leaves a thread behind. During execution 2 it is the first to use a class; JMC
-     * ends it at the first event of the initialiser, and the class is unusable in the JVM. The
-     * thread is one of this check, so execution 3 is refused when it starts.
+     * Execution 1 leaves a thread behind, which would use a class during execution 2. The class
+     * would then be unusable in the JVM, so execution 2 does not start: the check waits for the
+     * thread and is refused.
      */
     @Test
     void initialiserOnAThreadOfAnEarlierExecution() {
         FailedInitialiserPrograms.LeftBehind behind =
                 new FailedInitialiserPrograms.LeftBehind(
                         FailedInitialiserPrograms.UsedBySameCheck::use);
-        assertEquals(
-                checkCannotGoOnAfterAStop(FailedInitialiserPrograms.UsedBySameCheck.class),
+        assertThreadLeftBehind(
                 refusalIn(
                         3,
                         "random",
-                        List.of(0, 1),
+                        List.of(0),
                         () -> FailedInitialiserPrograms.leavesAThreadBehind(behind)));
     }
 
     /**
-     * As the test before, but the thread is left behind by an earlier check, whose end waits one
-     * second for it. This check does not use the class, and nothing is refused.
+     * As the test before, but the thread is left behind by an earlier check. The next check waits
+     * for it and is refused before its first execution.
      */
     @Test
     void initialiserOnAThreadOfAnEarlierCheck() throws JmcCheckerException {
@@ -336,41 +335,43 @@ public class FailedInitialiserTest {
                         "random",
                         1,
                         () -> FailedInitialiserPrograms.leavesAThreadBehind(behind)));
-        assertEquals(
-                List.of(1, 1, 1),
-                observe(
-                        "random",
+        assertThreadLeftBehind(
+                refusalIn(
                         3,
+                        "random",
+                        List.of(),
                         () -> FailedInitialiserPrograms.leavesAThreadBehind(behind)));
-        assertThrows(NoClassDefFoundError.class, FailedInitialiserPrograms.UsedByEarlierCheck::use);
     }
 
     /**
-     * Pins a wrong result. The thread of execution 1 makes the class unusable during execution 2,
-     * which then uses it itself. The refusal comes with the start of the next execution only, so
-     * the check ends with an error that the program does not have in Java.
+     * As the first of these tests, but execution 2 would use the class too. It would fail with an
+     * error that the program does not have in Java, so it must not start.
      */
     @Test
     void useInTheExecutionInWhichAnEarlierThreadFails() {
         FailedInitialiserPrograms.LeftBehind behind =
                 new FailedInitialiserPrograms.LeftBehind(
                         FailedInitialiserPrograms.UsedAtOnce::use);
-        List<Integer> seen = new ArrayList<>();
-        assertThrows(
-                NoClassDefFoundError.class,
-                () ->
-                        StaticChecks.check(
-                                "random",
-                                5,
-                                () -> {
-                                    int ended =
-                                            FailedInitialiserPrograms.leavesAThreadBehind(behind);
-                                    seen.add(ended);
-                                    if (ended == 1) {
-                                        FailedInitialiserPrograms.UsedAtOnce.use();
-                                    }
-                                }));
-        assertEquals(List.of(0, 1), seen);
+        assertThreadLeftBehind(
+                refusalIn(
+                        5,
+                        "random",
+                        List.of(0),
+                        () -> {
+                            int ended = FailedInitialiserPrograms.leavesAThreadBehind(behind);
+                            if (ended == 1) {
+                                FailedInitialiserPrograms.UsedAtOnce.use();
+                            }
+                            return ended;
+                        }));
+    }
+
+    private static void assertThreadLeftBehind(String refusal) {
+        assertTrue(
+                refusal.startsWith(
+                        "not supported: a thread that main has not joined and that does not end with"
+                                + " its execution: thread "),
+                refusal);
     }
 
     /**
