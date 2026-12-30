@@ -1,9 +1,7 @@
 package org.mpi_sws.jmc.strategies.must;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mpi_sws.jmc.strategies.must.S3Support.X;
 import static org.mpi_sws.jmc.strategies.must.S3Support.count;
-import static org.mpi_sws.jmc.strategies.must.S3Support.halted;
 import static org.mpi_sws.jmc.strategies.must.S3Support.prog;
 
 import org.junit.jupiter.api.Test;
@@ -13,7 +11,10 @@ import org.mpi_sws.jmc.mp.symbolic.SymInt;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 
-/** The halt at a backward revisit that deletes a condition, and programs that just avoid it. S3-TESTS, section 7. */
+/**
+ * Backward revisits that delete a condition, and programs that just avoid it. S3-TESTS, section 7. Up to C3 the first
+ * ones halted; since C4 the count is the number of pairs of sources and possible outcomes.
+ */
 @Timeout(value = 300, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
 class S3HaltTest {
 
@@ -55,15 +56,11 @@ class S3HaltTest {
         }, sendTo(0));
     }
 
-    /** Between the ids: the condition is deleted in one order only. */
+    /** Between the ids: the condition is deleted in one order only. 2 sources x 2 outcomes in all. */
     @Test
     void h1_h2_theSixOrders() {
         for (List<Integer> o : S3Support.orders(3)) {
-            if (o.equals(List.of(0, 1, 2))) {
-                halted(three(o));
-            } else {
-                count(three(o), 4, 0);
-            }
+            count(three(o), 4, 0);
         }
     }
 
@@ -83,7 +80,8 @@ class S3HaltTest {
             c.recv();
             c.eval(X.gt(0));
         };
-        halted(prog("H6", sendTo(1), receiver, sendTo(1)));
+        // 2 sources x 2 outcomes; the other message is not read.
+        count(prog("H6", sendTo(1), receiver, sendTo(1)), 4, 0);
         count(prog("H7", sendTo(1), c -> {
             c.recv(m -> m.from() == 0);
             c.eval(X.gt(0));
@@ -96,36 +94,36 @@ class S3HaltTest {
         count(h9(), 6, 0);
     }
 
+    /** The message is sent only if x <= 0: 1 for x > 0, and 2 sources for x <= 0. */
     @Test
-    void h10_threeGraphs_haltsLater() {
-        S3Support.Run r = halted(prog("H10", c -> {
+    void h10_threeGraphs() {
+        count(prog("H10", c -> {
             c.tryRecv();
             c.eval(X.gt(0));
         }, c -> {
             if (!c.eval(X.gt(0))) {
                 c.send(0, ONE);
             }
-        }));
-        assertEquals(2, r.started, r.text());
-        assertEquals(1, r.s.distinctCompleteGraphs(), r.text());
+        }), 3, 0);
     }
 
+    /** 2 sources x 3 pairs of outcomes (tf, ft, ff); the condition x <= 0 of the second program follows from them. */
     @Test
     void h11_theProgramsOfC4() {
         S3Support.Proc worker = c -> {
             c.eval(X.gt(0));
             c.eval(X.lt(0));
         };
-        halted(prog("H11/two", c -> c.tryRecv(), worker, sendTo(0)));
-        halted(prog("H11/retained", c -> c.tryRecv(), worker, c -> {
+        count(prog("H11/two", c -> c.tryRecv(), worker, sendTo(0)), 6, 0);
+        count(prog("H11/retained", c -> c.tryRecv(), worker, c -> {
             c.eval(X.le(0));
             c.send(0, ONE);
-        }));
+        }), 6, 0);
     }
 
     @Test
-    void h12_theProgramCatchesTheHalt() {
-        S3Support.Run r = halted(prog("H12", c -> {
+    void h12_theProgramCatchesAll_nothingIsThrown() {
+        count(prog("H12", c -> {
             c.tryRecv();
             try {
                 c.eval(X.gt(0));
@@ -138,7 +136,6 @@ class S3HaltTest {
             } catch (Throwable t) {
                 // the program goes on
             }
-        }));
-        assertEquals(0, r.s.distinctCompleteGraphs(), r.text());
+        }), 4, 0);
     }
 }

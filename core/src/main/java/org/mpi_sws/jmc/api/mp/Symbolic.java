@@ -23,10 +23,10 @@ import java.util.Objects;
  * and under every other strategy, the condition is refused with a message that names the feature. The checking then
  * ends with an error, also if the program catches the exception.
  *
- * <p>Two more cases end the check with an error that is not one of the program. "Not supported": a send could be read
- * by an earlier receive of another process, but this would undo a condition that was asked for after that receive.
- * "Verdict unknown": the solver failed, or did not decide a condition within its time limit, which is 60 seconds for
- * each of the two outcomes. Then the check says nothing about the program.
+ * <p>One more case ends the check with an error that is not one of the program, "verdict unknown": the solver failed,
+ * or did not decide a condition within its time limit, which is 60 seconds for each question. There are two questions
+ * for each new condition, and one for each condition that has to be undone so that an earlier receive can get a message
+ * sent later. Then the check says nothing about the program.
  *
  * <p>A condition without variables is a constant, not a choice: it is answered here, without an event.
  *

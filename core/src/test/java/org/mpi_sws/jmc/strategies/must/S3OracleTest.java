@@ -1,6 +1,5 @@
 package org.mpi_sws.jmc.strategies.must;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mpi_sws.jmc.strategies.must.S3Support.X;
@@ -11,8 +10,6 @@ import static org.mpi_sws.jmc.strategies.must.S3Support.run;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
-import org.mpi_sws.jmc.mp.events.MpLabel;
-import org.mpi_sws.jmc.mp.events.Tid;
 import org.mpi_sws.jmc.mp.symbolic.SymBool;
 import org.mpi_sws.jmc.mp.symbolic.SymInt;
 
@@ -99,7 +96,7 @@ class S3OracleTest {
                 r.nextInt(3) - 1, to, r.nextInt(2));
     }
 
-    /** Only the last process receives, so that no send can revisit: a halt would be an error. */
+    /** Only the last process receives, so that no send can revisit. */
     @Test
     void b1_randomPrograms_theLastProcessReceives() {
         Random r = new Random(20261228L);
@@ -125,28 +122,12 @@ class S3OracleTest {
         assertTrue(several >= 20, "the programs branch: " + several);
     }
 
-    /**
-     * Whether the last event is a send to a process with a receive that is not before it, and the text names a
-     * condition later than this receive and not before the send: only such a condition is deleted.
-     */
-    private static boolean isCause(Graph g, String text) {
-        List<Graph.Node> all = List.copyOf(g.nodesByStamp());
-        Graph.Node send = all.get(all.size() - 1);
-        if (!(send.label instanceof MpLabel.Send s)) {
-            return false;
-        }
-        return all.stream().filter(r -> r.isRecv() && Tid.of(r.key.tid()).equals(s.dst()) && !send.inPrefix(r.key))
-                .anyMatch(r -> all.stream().anyMatch(c -> c.label instanceof MpLabel.Constraint && c.stamp > r.stamp
-                        && !send.inPrefix(c.key) && text.contains("(event " + c.key + ")")));
-    }
-
-    /** Receives anywhere: the same paths, or the halt, and then with a cause. */
+    /** Receives anywhere: the same paths. Up to C3 some of the programs halted at a revisit; since C4 none does. */
     @Test
     void b2_randomPrograms_receivesAnywhere() {
         Random r = new Random(4711L);
-        int halted = 0;
-        int compared = 0;
         int revisited = 0;
+        int deleted = 0;
         for (int k = 0; k < 120; k++) {
             int n = 2 + r.nextInt(2);
             List<List<Op>> all = new ArrayList<>();
@@ -160,21 +141,15 @@ class S3OracleTest {
             }
             S3Support.Prog p = prog("b2/" + k + all, all.stream().map(S3OracleTest::process)
                     .toArray(S3Support.Proc[]::new));
-            S3Support.Run x = run(p, new S3Support.Setup());
-            if (x.thrown == null) {
-                S3Support.same(x, p, null, XY, RANGE);
-                compared++;
-                revisited += x.logs().stream().anyMatch(l -> l.contains(".")) ? 1 : 0;
-                continue;
-            }
-            S3Support.failed(x, "a backward revisit that deletes a symbolic condition");
-            assertNull(x.s.unknown(), x.text());
-            assertTrue(isCause(x.s.last, S3Support.chain(x.thrown)), "halted without a cause: " + x.text());
-            halted++;
+            int[] asked = new int[1];
+            S3Support.Run x = run(p, new S3Support.Setup().configure(
+                    s -> s.solverHook = at -> asked[0] += at == MustStrategy.SolverStep.DELETED ? 1 : 0));
+            assertNull(x.thrown, x.text());
+            S3Support.same(x, p, null, XY, RANGE);
+            revisited += x.logs().stream().anyMatch(l -> l.contains(".")) ? 1 : 0;
+            deleted += asked[0] > 0 ? 1 : 0;
         }
-        System.out.println("S3 b2: compared " + compared + " (with messages " + revisited + "), halted " + halted);
-        assertTrue(compared >= 40 && revisited >= 15 && halted >= 5,
-                "both cases occur: " + compared + " " + revisited + " " + halted);
-        assertEquals(120, compared + halted);
+        System.out.println("S3 b2: with messages " + revisited + ", with a revisit over a condition " + deleted);
+        assertTrue(revisited >= 15 && deleted >= 5, "both cases occur: " + revisited + " " + deleted);
     }
 }

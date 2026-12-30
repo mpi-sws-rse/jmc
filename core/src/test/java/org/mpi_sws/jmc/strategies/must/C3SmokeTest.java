@@ -185,14 +185,13 @@ class C3SmokeTest {
         }).counts(2, 0);
     }
 
+    /** Unsupported up to C3; since C4 two sources x two outcomes. More in {@link C4SmokeTest}. */
     @Test
-    void revisitOverACondition_isUnsupported() throws Exception {
-        Run r = new Run().check(withReceiver(() -> {
+    void revisitOverACondition() throws Exception {
+        new Run().check(withReceiver(() -> {
             Channel.tryRecv(ASYN);
             eval(x().gt(0));
-        }, to -> Channel.send(ASYN, to.tid(), new Val(x()))));
-        r.failed("a backward revisit that deletes a symbolic condition");
-        assertNull(r.must.unknown());
+        }, to -> Channel.send(ASYN, to.tid(), new Val(x())))).counts(4, 0);
     }
 
     /**
@@ -498,12 +497,6 @@ class C3SmokeTest {
     /** The stack is empty when the check ends with a refusal; still it is no complete exploration. */
     @Test
     void refusalWithAnEmptyStack_isNotExhausted() throws Exception {
-        Run revisit = new Run().check(withReceiver(() -> {
-            Channel.tryRecv(ASYN);
-            eval(x().lt(x().plus(1)));
-        }, to -> Channel.send(ASYN, to.tid(), new Val(x()))));
-        revisit.failed("a backward revisit that deletes a symbolic condition");
-
         Run main = new Run().check(() -> MpProcess.runMain(() -> eval(x().gt(0))));
         main.failed("evaluated by main is not supported");
 
@@ -511,7 +504,7 @@ class C3SmokeTest {
         off.must.setSolver("off");
         off.check(processes(() -> eval(x().gt(0))));
         off.failed("is not supported yet by must without a path solver");
-        for (Run r : List.of(revisit, main, off)) {
+        for (Run r : List.of(main, off)) {
             assertTrue(((Deque<?>) S1RefusalTest.field(r.must, "stack")).isEmpty());
             assertEquals(1, r.must.iterations());
             assertNull(r.must.unknown());
@@ -625,15 +618,36 @@ class C3SmokeTest {
         }
     }
 
+    /** A cutoff run while a solver lives, in a JVM of its own, since no other check may have run in it before. */
+    static final class CutoffMain {
+        private CutoffMain() {}
+
+        /**
+         * Runs it and prints the verdict, and whether the solver has ended.
+         *
+         * @param args not used
+         */
+        public static void main(String[] args) {
+            String out;
+            try (PathSolver other = new PathSolver()) {
+                Verdict v = CutoffRun.run(() -> MpProcess.create("p").start(() -> Nondet.chooseIndex(2)),
+                        CutoffRun.Options.defaults().withReportPath("build/test-results/c3-cutoff")).verdict();
+                out = v.kind() + " " + v.reason() + " " + v.detail() + " terminated=" + other.terminated();
+            } catch (Throwable t) {
+                out = "threw " + S1RefusalTest.chain(t);
+            }
+            System.out.println("S1-CUTOFF " + out);
+            System.out.flush();
+            Runtime.getRuntime().halt(0);
+        }
+    }
+
     /** The solver lives before the cutoff run, so its thread is no plain thread of the program. */
     @Test
-    void cutoffRun_whileASolverLives() {
-        try (PathSolver other = new PathSolver()) {
-            Verdict v = CutoffRun.run(() -> MpProcess.create("p").start(() -> Nondet.chooseIndex(2)),
-                    CutoffRun.Options.defaults().withReportPath("build/test-results/c3-cutoff")).verdict();
-            assertEquals("SAFE", v.kind().toString(), v.reason() + " " + v.detail());
-            assertFalse(other.terminated());
-        }
+    void cutoffRun_whileASolverLives() throws Exception {
+        String result = S1RefusalTest.cutoff(CutoffMain.class, "solver");
+        assertTrue(result.startsWith("SAFE "), result);
+        assertTrue(result.endsWith(" terminated=false"), result);
     }
 
     /** Not reachable in a run, since split runs refuse conditions: a branch on the stack is refused by name. */
