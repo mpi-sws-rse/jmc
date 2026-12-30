@@ -506,8 +506,10 @@ There are two remedies:
   initialiser of the test class. Every execution then runs their initialisers at its start.
 - Give the agent the option `jmcManagedStatics=on`, for example
   `-javaagent:jmc-agent.jar=instrumentingPackages=com.example,jmcManagedStatics=on,jmcRuntimeJarPath=jmc.jar`. Every
-  execution then initialises such a class at its first use. The option is new: it works with `trust`, `random` and `pct`,
-  and the Gradle plugin has no setting for it. Much of what it cannot handle ends with "not supported", for example an
+  execution then initialises such a class at its first use. The option is new: it works with `trust`, `random`, `pct`
+  and `fair-pct`; with the Gradle plugin, set `managedStatics = true` in the `jmc` block. With the option, an ordinary
+  test that is not a check cannot use a class with a static initializer; it ends with "not supported". Much of what it
+  cannot handle ends with "not supported", for example an
   interface with a field that is not a constant, or under `trust` a class that is first used after a thread was started
   and then used by a second thread, main included. The static fields of an enum, and of a class that is not instrumented,
   keep their values from one execution to the next; a check that uses one of an enum that can change ends with "not
