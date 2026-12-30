@@ -804,7 +804,7 @@ public class JmcRuntimeUtils {
     /**
      * Called when a class has created an object or an array, with the agent option {@code readValues}. An object comes
      * once for each constructor of an instrumented class that it runs, the superclass first, and once more after
-     * {@code new}.
+     * {@code new}. JMC's own classes with a state that events describe call it before the first of these events.
      *
      * @param object the object
      */

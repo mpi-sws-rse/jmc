@@ -117,6 +117,7 @@ final class JmcVectorContent<E> {
         this.vector = vector;
         this.capacityIncrement = capacityIncrement;
         this.elementData = array;
+        JmcRuntimeUtils.created(vector);
         // The first events of the fields, so that no read comes before a write.
         writeCount(count);
         writeModifications(0);

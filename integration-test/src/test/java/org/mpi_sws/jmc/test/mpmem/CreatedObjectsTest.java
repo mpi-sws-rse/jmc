@@ -14,6 +14,16 @@ import org.mpi_sws.jmc.checker.JmcModelChecker;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
+import java.util.Vector;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.atomic.AtomicStampedReference;
+import java.util.concurrent.locks.ReentrantLock;
 
 /** With the agent option {@code readValues} the strategy is told which task creates which object. */
 @Timeout(120)
@@ -110,5 +120,39 @@ public class CreatedObjectsTest {
                         });
         assertEquals(1, names.monitors.size());
         assertSame(Object.class, names.monitors.get(0).getClass());
+    }
+
+    /** Also objects of JMC's own classes, whose constructors make events. */
+    @Test
+    void beforeTheFirstEvent() throws Exception {
+        CreatedNames names =
+                run(() -> {
+                            new AtomicInteger(1).set(2);
+                            new AtomicLong(1).set(2);
+                            new AtomicBoolean().set(true);
+                            new AtomicReference<>("a").set("b");
+                            new AtomicStampedReference<>("a", 1).set("b", 2);
+                            new ReentrantLock().lock();
+                            new Vector<Integer>().add(1);
+                            new ConcurrentHashMap<Integer, Integer>().put(1, 1);
+                            new CompletableFuture<Integer>().complete(1);
+                            new Derived().n = 1;
+                            int[] a = new int[1];
+                            a[0] = 1;
+                        });
+        assertEquals(Set.of(), names.unknown);
+    }
+
+    /** A thread has the number of its task when the strategy is told of it. */
+    @Test
+    void theTasksOfThreads() throws Exception {
+        class Sub extends Thread {}
+        assertEquals(
+                List.of(2L, 3L),
+                run(() -> {
+                            new Thread(() -> {});
+                            new Sub();
+                        })
+                        .threads);
     }
 }
