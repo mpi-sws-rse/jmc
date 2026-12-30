@@ -9,6 +9,7 @@ import org.apache.logging.log4j.core.config.builder.api.ConfigurationBuilder;
 import org.apache.logging.log4j.core.config.builder.api.ConfigurationBuilderFactory;
 import org.apache.logging.log4j.core.config.builder.impl.BuiltConfiguration;
 import org.mpi_sws.jmc.api.util.concurrent.JmcReentrantLock;
+import org.mpi_sws.jmc.checker.JmcModelChecker;
 import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
 import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 import org.mpi_sws.jmc.runtime.scheduling.MpFaultValue;
@@ -21,6 +22,7 @@ import org.mpi_sws.jmc.strategies.SchedulingStrategy;
 import org.mpi_sws.jmc.strategies.tracker.TrackExecutors;
 
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.Iterator;
@@ -33,6 +35,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.function.Predicate;
+import java.util.stream.Stream;
 
 /**
  * The Runtime environment complete with a scheduler and configuration options used by the model
@@ -1796,31 +1799,73 @@ public class JmcRuntime {
      * @return the name of the class, or {@code null} if there is none
      */
     public static String initializerThatRunsOnce() {
-        return StackWalker.getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE)
-                .walk(
-                        frames -> {
-                            Class<?> innermost = null;
-                            Iterator<StackWalker.StackFrame> all =
-                                    frames.takeWhile(f -> !f.getClassName().equals(CHECKER))
-                                            .filter(f -> OutsideStatics.isInitializer(f.getMethodName()))
-                                            .iterator();
-                            while (all.hasNext()) {
-                                StackWalker.StackFrame f = all.next();
-                                if (innermost == null) {
-                                    if (OutsideStatics.runsAgain(f)) {
-                                        return null;
-                                    }
-                                    innermost = f.getDeclaringClass();
-                                }
-                                if (f.getDeclaringClass() != innermost) {
-                                    break;
-                                }
-                                if (f.getMethodName().equals("$staticInitExplicit")) {
-                                    return null;
-                                }
+        if (FRAMES.walk(JmcRuntime::areAllInitialized)) {
+            return null;
+        }
+        return FRAMES.walk(
+                frames -> {
+                    List<Class<?>> seen = new ArrayList<>();
+                    Class<?> innermost = null;
+                    boolean known = false;
+                    Iterator<StackWalker.StackFrame> all = frames.iterator();
+                    while (all.hasNext()) {
+                        StackWalker.StackFrame f = all.next();
+                        Class<?> type = f.getDeclaringClass();
+                        if (type == JmcModelChecker.class) {
+                            break;
+                        }
+                        seen.add(type);
+                        if (known || !OutsideStatics.isInitializer(f.getMethodName())) {
+                            continue;
+                        }
+                        if (innermost == null) {
+                            if (OutsideStatics.runsAgain(f)) {
+                                return null;
                             }
-                            return innermost == null ? null : innermost.getName();
-                        });
+                            innermost = type;
+                        }
+                        if (type != innermost) {
+                            known = true;
+                        } else if (f.getMethodName().equals("$staticInitExplicit")) {
+                            return null;
+                        }
+                    }
+                    if (innermost == null) {
+                        seen.forEach(type -> INITIALIZED.get(type)[0] = true);
+                        return null;
+                    }
+                    return innermost.getName();
+                });
+    }
+
+    private static final StackWalker FRAMES =
+            StackWalker.getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE);
+
+    /**
+     * Whether a thread has run a method of the class with no static initializer on its stack. Then the JVM has
+     * initialized the class, so no stack has its initializer from then on. This saves the names of the methods, which
+     * are most of the cost of a walk.
+     */
+    private static final ClassValue<boolean[]> INITIALIZED =
+            new ClassValue<>() {
+                @Override
+                protected boolean[] computeValue(Class<?> type) {
+                    return new boolean[1];
+                }
+            };
+
+    private static boolean areAllInitialized(Stream<StackWalker.StackFrame> frames) {
+        Iterator<StackWalker.StackFrame> all = frames.iterator();
+        while (all.hasNext()) {
+            Class<?> type = all.next().getDeclaringClass();
+            if (type == JmcModelChecker.class) {
+                return true;
+            }
+            if (!INITIALIZED.get(type)[0]) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static boolean isBelowAStaticInitializer() {
