@@ -134,6 +134,7 @@ class MpStaleGenerationTest {
             self.set(MpThread.current());
             action.run();
         };
+        h.unknownToTheNextRun = true;
         MpStaleLifecycleTest.holdingRunFails(h, false);
         assertTrue(h.inFinally.await(BOUND_S, TimeUnit.SECONDS), "the stale holder is in its finally");
         Recorder next = new Recorder(11L, REPORT_PATH + "/next");
