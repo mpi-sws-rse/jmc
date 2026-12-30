@@ -382,7 +382,7 @@ the check ends as not supported. What another thread does in that time is refuse
 program without fields, such as the companion object of a Kotlin enum, and a logger are no state; a logger of your
 own that keeps what it is given is taken as none all the same. An object of an anonymous class that is made in the
 initialiser of a field of a constant can have a field for its constant and is then state. An access through
-`java.lang.reflect.Field` counts as a direct one. Not noticed: an access through a field updater, one in a class that is not
+`java.lang.reflect.Field` counts as a direct one, and there an enum outside the instrumented packages counts too. Not noticed: an access through a field updater, one in a class that is not
 instrumented or is marked `@JmcIgnoreInstrumentation`, a field of an enum outside the instrumented packages, and state that a constant keeps
 elsewhere, for example in a static field of another class that JMC does not set again; there the next execution reads
 what the last one wrote. A static field of an enum is judged like a field of a constant, with or without
