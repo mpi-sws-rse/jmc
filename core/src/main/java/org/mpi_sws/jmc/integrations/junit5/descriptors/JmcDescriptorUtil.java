@@ -22,6 +22,7 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.time.Duration;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
 
@@ -105,20 +106,48 @@ public class JmcDescriptorUtil {
      *
      * <p>Several tests can have the same name and parameters: a private method of a superclass, or a
      * package-private one of another package, is not overridden by a method of the class. Each of them
-     * runs. A default method of an interface that another of the methods replaces is left out, because
-     * a call of it runs the other one.
+     * runs. A default method of an interface that another method of the class replaces is left out,
+     * because a call of it runs the other one, also if that is no test (see {@link
+     * #findReplacedTests}).
      *
      * @param testClass the class that is searched for tests
      * @return the methods that {@link #isTestMethod} accepts
      */
     public static List<Method> findTestMethods(Class<?> testClass) {
-        List<Method> found =
-                ReflectionUtils.findMethods(
-                        testClass,
-                        method -> isTestMethod(testClass, method),
-                        ReflectionUtils.HierarchyTraversalMode.TOP_DOWN);
-        return found.stream()
-                .filter(method -> found.stream().noneMatch(other -> replaces(other, method)))
+        return withoutReplaced(findAllMethods(testClass)).stream()
+                .filter(method -> isTestMethod(testClass, method))
+                .toList();
+    }
+
+    /**
+     * Finds the default methods of interfaces that would be tests of a class, but are replaced by a
+     * method of a superclass or of another interface that is no test. Neither of the two is run.
+     *
+     * @param testClass the class that is searched for tests
+     * @return the replaced methods
+     */
+    public static List<Method> findReplacedTests(Class<?> testClass) {
+        List<Method> all = findAllMethods(testClass);
+        List<Method> replacing =
+                withoutReplaced(all).stream()
+                        .filter(method -> !isTestMethod(testClass, method))
+                        .toList();
+        return all.stream()
+                .filter(method -> isTestMethod(testClass, method))
+                .filter(method -> replacing.stream().anyMatch(other -> replaces(other, method)))
+                .toList();
+    }
+
+    /** All methods of the class, tests or not, the inherited ones first. */
+    private static List<Method> findAllMethods(Class<?> testClass) {
+        return ReflectionUtils.findMethods(
+                testClass, method -> true, ReflectionUtils.HierarchyTraversalMode.TOP_DOWN);
+    }
+
+    /** The methods without the default methods that another one of them replaces. */
+    private static List<Method> withoutReplaced(List<Method> methods) {
+        return methods.stream()
+                .filter(method -> methods.stream().noneMatch(other -> replaces(other, method)))
                 .toList();
     }
 
@@ -148,9 +177,10 @@ public class JmcDescriptorUtil {
     }
 
     /**
-     * Whether a test of the class has the same name and parameters as another one that is nearer to the
-     * class. The nearest one keeps the plain name; the others need their declaring class to be told
-     * apart.
+     * Whether a test of the class has the same name and parameters as another method that is nearer to
+     * the class, be it a test or not. The plain name stands for the nearest one; the others need their
+     * declaring class to be told apart. A method of a superclass is nearer than one of an interface,
+     * and a method of an interface that is no test hides nothing.
      *
      * @param testClass the class that is searched for tests
      * @param method    a test method of the class
@@ -160,11 +190,16 @@ public class JmcDescriptorUtil {
         if (method.getDeclaringClass() == testClass) {
             return false;
         }
-        List<Method> tests =
-                findTestMethods(testClass).stream()
-                        .filter(test -> haveSameSignature(test, method))
-                        .toList();
-        return tests.size() > 1 && !tests.get(tests.size() - 1).equals(method);
+        return withoutReplaced(findAllMethods(testClass)).stream()
+                .filter(other -> haveSameSignature(other, method))
+                .filter(
+                        other ->
+                                !other.getDeclaringClass().isInterface()
+                                        || isTestMethod(testClass, other))
+                .sorted(Comparator.comparing(other -> !other.getDeclaringClass().isInterface()))
+                .reduce((first, second) -> second)
+                .filter(nearest -> !nearest.equals(method))
+                .isPresent();
     }
 
     /** Whether a call of {@code method}, a default method of an interface, runs {@code other}. */

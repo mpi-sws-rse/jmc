@@ -44,8 +44,8 @@ import org.junit.platform.launcher.core.LauncherFactory;
  * tests that ran could not tell them apart. The exception is a method of the class together with one of a
  * superclass that has the same name and parameters and is not overridden, because it is private or
  * package-private in another package: the engine of JMC runs both, and so does Gradle for this name. They
- * are one line. A test that is a class and not a method is an error too: the engine of JMC reports a class
- * without test methods in this way.
+ * are one line, unless only one of them has {@code @Disabled}, which is an error. A test that is a class and
+ * not a method is an error too: the engine of JMC reports a class without test methods in this way.
  *
  * <p>Arguments: the file, and the directories of the compiled tests.
  */
@@ -87,12 +87,14 @@ public final class ListTests {
                     String name = nameOf(plan, test).orElseThrow();
                     List<TestIdentifier> others = named.computeIfAbsent(name, n -> new ArrayList<>());
                     for (TestIdentifier other : others) {
-                        if (!runTogether(other, test)) {
+                        boolean pair = areOfOneSignature(other, test);
+                        if (!pair || isDisabled(other) != isDisabled(test)) {
                             throw new IllegalStateException(
                                     "one name for two tests: "
                                             + other.getUniqueId()
                                             + " and "
-                                            + test.getUniqueId());
+                                            + test.getUniqueId()
+                                            + (pair ? "; only one of them has @Disabled" : ""));
                         }
                     }
                     others.add(test);
@@ -110,15 +112,22 @@ public final class ListTests {
 
     /**
      * Whether two tests of one name are methods of one signature that two classes of a hierarchy declare,
-     * found by one engine in one class, and both or none of them disabled.
+     * found by one engine in one class.
      */
-    private static boolean runTogether(TestIdentifier first, TestIdentifier second) {
-        Method one = ((MethodSource) first.getSource().orElseThrow()).getJavaMethod();
-        Method other = ((MethodSource) second.getSource().orElseThrow()).getJavaMethod();
+    private static boolean areOfOneSignature(TestIdentifier first, TestIdentifier second) {
+        Method one = methodOf(first);
+        Method other = methodOf(second);
         return Objects.equals(first.getParentId(), second.getParentId())
                 && one.getDeclaringClass() != other.getDeclaringClass()
-                && Arrays.equals(one.getParameterTypes(), other.getParameterTypes())
-                && one.isAnnotationPresent(Disabled.class) == other.isAnnotationPresent(Disabled.class);
+                && Arrays.equals(one.getParameterTypes(), other.getParameterTypes());
+    }
+
+    private static boolean isDisabled(TestIdentifier test) {
+        return methodOf(test).isAnnotationPresent(Disabled.class);
+    }
+
+    private static Method methodOf(TestIdentifier test) {
+        return ((MethodSource) test.getSource().orElseThrow()).getJavaMethod();
     }
 
     /** The name of a test, or of the parameterized test it is a row of. */

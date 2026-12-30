@@ -102,6 +102,7 @@ public class JmcClassTestDescriptor extends AbstractTestDescriptor {
      */
     private void discoverChildren() {
         warnOfMethodsWithResult();
+        warnOfReplacedTests(testClass);
         JmcDescriptorUtil.findTestMethods(testClass)
                 .forEach(
                         method -> {
@@ -109,6 +110,26 @@ public class JmcClassTestDescriptor extends AbstractTestDescriptor {
                         });
         if (getChildren().isEmpty()) {
             addChild(new JmcNoTestsDescriptor(testClass, this));
+        }
+    }
+
+    /**
+     * Logs a warning that names the annotated default methods of interfaces that are not run because a
+     * method that is no test replaces them (see {@link JmcDescriptorUtil#findReplacedTests}).
+     *
+     * @param testClass the class that is searched for tests
+     */
+    public static void warnOfReplacedTests(Class<?> testClass) {
+        List<String> replaced =
+                JmcDescriptorUtil.findReplacedTests(testClass).stream()
+                        .map(method -> method.getDeclaringClass().getName() + "." + method.getName())
+                        .toList();
+        if (!replaced.isEmpty()) {
+            LOGGER.warn(
+                    "{}: these methods of interfaces are not run as tests, because a call of them runs"
+                            + " another method, which is no test: {}. That one needs the annotation.",
+                    testClass.getName(),
+                    String.join(", ", replaced));
         }
     }
 

@@ -47,7 +47,7 @@ public class JmcMethodTestDescriptor extends AbstractTestDescriptor
      * after the name if there are any, so that overloaded methods differ), the method name as the
      * display name, and a {@link MethodSource} that names the test class, also for an inherited method.
      * If a method nearer to the test class has the same name and parameters but does not override this
-     * one, the id and the display name begin with the declaring class (see {@link
+     * one, be it a test or not, the id and the display name begin with the declaring class (see {@link
      * JmcDescriptorUtil#isHidden}).
      *
      * <p>Records whether the method is a {@link JmcReplay} test and captures the parent's
@@ -84,7 +84,7 @@ public class JmcMethodTestDescriptor extends AbstractTestDescriptor
                 .collect(Collectors.joining(", ", name + "(", ")"));
     }
 
-    /** The name of the method, or its id if it is hidden, so that reports tell the two tests apart. */
+    /** The name of the method, or its id if it is hidden, so that reports tell the two methods apart. */
     private static String displayNameOf(Method method, Class<?> testClass) {
         return JmcDescriptorUtil.isHidden(testClass, method)
                 ? idOf(method, testClass)

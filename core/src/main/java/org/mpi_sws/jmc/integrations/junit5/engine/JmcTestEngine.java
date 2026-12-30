@@ -3,6 +3,7 @@ package org.mpi_sws.jmc.integrations.junit5.engine;
 import org.apache.logging.log4j.Level;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.junit.platform.commons.annotation.Testable;
 import org.junit.platform.commons.support.AnnotationSupport;
 import org.junit.platform.commons.support.ReflectionSupport;
 import org.junit.platform.engine.*;
@@ -21,6 +22,7 @@ import org.mpi_sws.jmc.integrations.junit5.descriptors.JmcMethodTestDescriptor;
 
 import java.lang.reflect.Method;
 import java.net.URI;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.function.Predicate;
@@ -188,6 +190,7 @@ public class JmcTestEngine implements TestEngine {
             engineDescriptor.addChild(
                     new JmcClassTestDescriptor(javaClass, engineDescriptor, true));
         } else {
+            JmcClassTestDescriptor.warnOfReplacedTests(javaClass);
             List<Method> methods = JmcDescriptorUtil.findTestMethods(javaClass);
 
             if (methods.isEmpty()) {
@@ -210,8 +213,9 @@ public class JmcTestEngine implements TestEngine {
      * {@link JmcDescriptorUtil#findTestMethod}). The descriptor of the class is shared with the other
      * selectors of the request.
      *
-     * <p>Otherwise it adds nothing and says so in the log: as a warning if the class or the method has
-     * to do with JMC. It is no failure, because every engine gets the selector and the method can be a
+     * <p>Otherwise it adds nothing and says so in the log: as a warning if the method has a JMC
+     * annotation, or if the class has to do with JMC and the method is no test of another engine. It is
+     * no failure, because every engine gets the selector and the method can be a
      * test of another one.
      *
      * @param javaClass the selected class; the method can be an inherited one
@@ -226,10 +230,13 @@ public class JmcTestEngine implements TestEngine {
         if (test.isEmpty()) {
             boolean usesJmc =
                     IS_JMC_TEST_CONTAINER.test(javaClass)
-                            || JmcDescriptorUtil.hasTestAnnotation(method)
-                            || !JmcDescriptorUtil.findTestMethods(javaClass).isEmpty();
+                            || !JmcDescriptorUtil.findTestMethods(javaClass).isEmpty()
+                            || !JmcDescriptorUtil.findReplacedTests(javaClass).isEmpty();
+            boolean warn =
+                    JmcDescriptorUtil.hasTestAnnotation(method)
+                            || usesJmc && !isTestOfAnotherEngine(method);
             LOGGER.log(
-                    usesJmc ? Level.WARN : Level.DEBUG,
+                    warn ? Level.WARN : Level.DEBUG,
                     "The selected method {} of {} is not a JMC test and is not run by JMC",
                     method,
                     javaClass.getName());
@@ -243,6 +250,16 @@ public class JmcTestEngine implements TestEngine {
                 .findByUniqueId(testDescriptor.getUniqueId())
                 .orElseThrow()
                 .addChild(new JmcMethodTestDescriptor(test.get(), testDescriptor));
+    }
+
+    /**
+     * Whether a method without a JMC annotation has an annotation of another engine for tests: one that
+     * is marked as {@link Testable}, as those of JUnit Jupiter are, or {@code @Test} of JUnit 4.
+     */
+    private static boolean isTestOfAnotherEngine(Method method) {
+        return AnnotationSupport.isAnnotated(method, Testable.class)
+                || Arrays.stream(method.getAnnotations())
+                        .anyMatch(a -> a.annotationType().getName().equals("org.junit.Test"));
     }
 
     /**
