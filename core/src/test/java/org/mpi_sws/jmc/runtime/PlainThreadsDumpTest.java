@@ -3,8 +3,6 @@ package org.mpi_sws.jmc.runtime;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.CsvSource;
 import org.mpi_sws.jmc.runtime.PlainThreads.Look;
 import org.mpi_sws.jmc.runtime.PlainThreads.VirtualThreads;
 
@@ -23,31 +21,27 @@ class PlainThreadsDumpTest {
                 99, new String[1]);
     }
 
-    private static String stack(String name) {
-        return switch (name) {
-            case "parked" -> PARKED;
-            case "sleeps" -> SLEEPS;
-            case "accepts" -> ACCEPTS;
-            case "process" -> PROCESS;
-            default -> "";
-        };
+    /** The first line ends with {@code end}. */
+    private static void assertCountsAs(Look expected, String end, String stack) {
+        assertEquals(expected, look("#22 \"v\" virtual" + end + "\n" + stack + "\n"));
+        assertEquals(expected, look("#22 \"a \" b\" virtual" + end + "\n" + stack + "\n#23 \"p\"\n"));
     }
 
-    @ParameterizedTest
-    @CsvSource({
-        "'', parked, AT_REST",
-        "'', sleeps, GOES_ON",
-        "'', accepts, GOES_ON",
-        "'', process, GOES_ON",
-        "'', none, GOES_ON",
-        "' WAITING 2025-10-01T10:00:00Z', parked, AT_REST",
-        "' TIMED_WAITING 2025-10-01T10:00:00Z', parked, GOES_ON",
-        "' WAITING 2025-10-01T10:00:00Z', accepts, GOES_ON",
-        "' RUNNABLE 2025-10-01T10:00:00Z', none, GOES_ON"
-    })
-    void eachVirtualThreadCounts(String end, String stack, Look expected) {
-        assertEquals(expected, look("#22 \"v\" virtual" + end + "\n" + stack(stack) + "\n"));
-        assertEquals(expected, look("#22 \"a \" b\" virtual" + end + "\n" + stack(stack) + "\n#23 \"p\"\n"));
+    @Test
+    void java21HasNoState() {
+        assertCountsAs(Look.AT_REST, "", PARKED);
+        assertCountsAs(Look.GOES_ON, "", SLEEPS);
+        assertCountsAs(Look.GOES_ON, "", ACCEPTS);
+        assertCountsAs(Look.GOES_ON, "", PROCESS);
+        assertCountsAs(Look.GOES_ON, "", "");
+    }
+
+    @Test
+    void java25HasTheState() {
+        assertCountsAs(Look.AT_REST, " WAITING 2025-10-01T10:00:00Z", PARKED);
+        assertCountsAs(Look.GOES_ON, " TIMED_WAITING 2025-10-01T10:00:00Z", PARKED);
+        assertCountsAs(Look.GOES_ON, " WAITING 2025-10-01T10:00:00Z", ACCEPTS);
+        assertCountsAs(Look.GOES_ON, " RUNNABLE 2025-10-01T10:00:00Z", "");
     }
 
     @Test
