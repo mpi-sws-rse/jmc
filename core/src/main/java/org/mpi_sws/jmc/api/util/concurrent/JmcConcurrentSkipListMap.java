@@ -107,6 +107,10 @@ public class JmcConcurrentSkipListMap<K, V> extends ConcurrentSkipListMap<K, V> 
     private static final class Cell {
         /** The map is never modified after it has been stored here. */
         private volatile TreeMap<?, ?> content;
+
+        Cell() {
+            JmcRuntimeUtils.created(this);
+        }
     }
 
     private final transient Cell cell = new Cell();

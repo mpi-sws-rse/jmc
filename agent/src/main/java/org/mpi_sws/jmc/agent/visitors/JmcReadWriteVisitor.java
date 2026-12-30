@@ -1,6 +1,7 @@
 package org.mpi_sws.jmc.agent.visitors;
 
 import org.mpi_sws.jmc.runtime.JmcClassMetadata;
+import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassVisitor;
 import org.objectweb.asm.FieldVisitor;
 import org.objectweb.asm.MethodVisitor;
@@ -8,9 +9,11 @@ import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.Label;
 import org.objectweb.asm.Handle;
 
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import java.util.function.BiPredicate;
@@ -38,6 +41,21 @@ public class JmcReadWriteVisitor {
         /** The final instance fields that another thread can read before they are written. */
         private final Set<String> earlyFinalFields;
 
+        /** What is known of the constructors, in the order of the class file. */
+        private final List<EarlyFinalFields.Constructor> constructorsOfTheClass;
+
+        /**
+         * Whether a constructor writes a final field and can let its object out later, before Java guarantees the
+         * field. Not if all these writes are events: they are for the fields that some constructor also writes after
+         * the object is out, except a write before {@code super(...)}.
+         */
+        private boolean handsOutBeforeItsEnd(int constructor) {
+            EarlyFinalFields.Constructor found = constructorsOfTheClass.get(constructor);
+            return found.letsOut()
+                    && (!earlyFinalFields.containsAll(found.finals())
+                            || !Collections.disjoint(found.finals(), writesBeforeSuper.fields(constructor)));
+        }
+
         /** The writes that cannot be reported. */
         private final WritesBeforeSuper writesBeforeSuper;
 
@@ -53,8 +71,9 @@ public class JmcReadWriteVisitor {
          * @param withoutArrays the methods (name and descriptor) whose array instructions stay as they
          *     are, because the method would become too large; the runtime is told when one runs
          * @param hierarchy Knows which classes are of a library, or {@code null}
-         * @param earlyFinalFields the names of the final instance fields of the class that another
-         *     thread can read before they are written; see {@link EarlyFinalFields}
+         * @param finals looks for the final instance fields of the class that another thread can read before they
+         *     are written
+         * @param reader the class
          * @param writesBeforeSuper the writes that cannot be reported
          */
         public ReadWriteClassVisitor(
@@ -62,10 +81,12 @@ public class JmcReadWriteVisitor {
                 boolean readValues,
                 Set<String> withoutArrays,
                 ClassHierarchy hierarchy,
-                Set<String> earlyFinalFields,
+                EarlyFinalFields finals,
+                ClassReader reader,
                 WritesBeforeSuper writesBeforeSuper) {
             super(Opcodes.ASM9, cv);
-            this.earlyFinalFields = earlyFinalFields;
+            this.earlyFinalFields = finals.of(reader);
+            this.constructorsOfTheClass = finals.constructors();
             this.writesBeforeSuper = writesBeforeSuper;
             this.readValues = readValues;
             this.withoutArrays = withoutArrays;
@@ -100,8 +121,9 @@ public class JmcReadWriteVisitor {
          * @param withoutArrays the methods whose array instructions stay as they are, see the other
          *     constructor
          * @param hierarchy Knows which classes are of a library, or {@code null}
-         * @param earlyFinalFields the names of the final instance fields of the class that another
-         *     thread can read before they are written; see {@link EarlyFinalFields}
+         * @param finals looks for the final instance fields of the class that another thread can read before they
+         *     are written
+         * @param reader the class
          * @param writesBeforeSuper the writes that cannot be reported
          */
         public ReadWriteClassVisitor(
@@ -110,10 +132,12 @@ public class JmcReadWriteVisitor {
                 Set<String> emittedFinalStatics,
                 Set<String> withoutArrays,
                 ClassHierarchy hierarchy,
-                Set<String> earlyFinalFields,
+                EarlyFinalFields finals,
+                ClassReader reader,
                 WritesBeforeSuper writesBeforeSuper) {
             super(Opcodes.ASM9, cv);
-            this.earlyFinalFields = earlyFinalFields;
+            this.earlyFinalFields = finals.of(reader);
+            this.constructorsOfTheClass = finals.constructors();
             this.writesBeforeSuper = writesBeforeSuper;
             this.readValues = readValues;
             this.withoutArrays = withoutArrays;
@@ -230,6 +254,7 @@ public class JmcReadWriteVisitor {
             if ("<init>".equals(name)) {
                 int number = constructors++;
                 method.unreported = (write, field) -> writesBeforeSuper.contains(number, write, field);
+                method.handsOutBeforeItsEnd = readValues && handsOutBeforeItsEnd(number);
             }
             return method;
         }
@@ -266,6 +291,9 @@ public class JmcReadWriteVisitor {
 
         /** For a constructor: whether the write with this number, to this field of the class, is not reported. */
         private BiPredicate<Integer, String> unreported;
+
+        /** For a constructor: whether the strategy is told that it hands out its object before it ends. */
+        private boolean handsOutBeforeItsEnd;
 
         /** The number of writes to fields of the class so far. */
         private int writes;
@@ -664,6 +692,13 @@ public class JmcReadWriteVisitor {
         @Override
         public void visitMethodInsn(
                 int opcode, String owner, String name, String descriptor, boolean isInterface) {
+            if (owner.equals("org/mpi_sws/jmc/runtime/JmcRuntimeUtils") && name.startsWith("created")) {
+                // JmcCreationVisitor has put it behind the instruction that makes an array, with a copy of the array.
+                fresh = freshBelow;
+                freshBelow = false;
+                super.visitMethodInsn(opcode, owner, name, descriptor, isInterface);
+                return;
+            }
             if (opcode == Opcodes.INVOKESPECIAL) {
                 // We do not instrument method calls in this visit method
                 if (Objects.equals(name, "<init>")) {
@@ -784,6 +819,9 @@ public class JmcReadWriteVisitor {
          */
         private boolean fresh;
 
+        /** Whether the last instruction has copied the reference to such an array. */
+        private boolean freshBelow;
+
         /** Whether the last instruction has left a copy of the value below an array and its index. */
         private boolean copied;
 
@@ -853,6 +891,15 @@ public class JmcReadWriteVisitor {
             if (!arrays) {
                 mv.visitMethodInsn(Opcodes.INVOKESTATIC, ARRAYS, "notTracked", "()V", false);
             }
+            if (handsOutBeforeItsEnd) {
+                mv.visitLdcInsn(className.replace('/', '.'));
+                mv.visitMethodInsn(
+                        Opcodes.INVOKESTATIC,
+                        "org/mpi_sws/jmc/runtime/JmcRuntimeUtils",
+                        "handsOutBeforeItsEnd",
+                        "(Ljava/lang/String;)V",
+                        false);
+            }
         }
 
         /** Returns whether the call reads or writes a field by reflection or through a handle. */
@@ -895,6 +942,7 @@ public class JmcReadWriteVisitor {
          */
         @Override
         public void visitInsn(int opcode) {
+            freshBelow = fresh && opcode == Opcodes.DUP;
             // The value of an assignment, as in f(a[0] = b), is copied just before the store.
             fresh = opcode >= Opcodes.IASTORE && opcode <= Opcodes.SASTORE && !copied;
             copied = opcode == Opcodes.DUP_X2 || opcode == Opcodes.DUP2_X2;

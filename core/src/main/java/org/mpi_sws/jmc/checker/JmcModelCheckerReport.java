@@ -137,6 +137,23 @@ public class JmcModelCheckerReport {
     }
 
     /**
+     * Records what every result of the strategy takes for granted.
+     *
+     * @param premise the sentence of the strategy, or {@code null} if it has none
+     */
+    public void setPremise(String premise) {
+        setParam("premise", premise);
+    }
+
+    /**
+     * @return what every result of the strategy takes for granted, whatever the program does, or {@code null} if there
+     *     is nothing (see {@link org.mpi_sws.jmc.strategies.SchedulingStrategy#premise})
+     */
+    public String getPremise() {
+        return getParam("premise");
+    }
+
+    /**
      * Records the seed needed to reproduce (replay) the recorded schedule; written by the strategy.
      *
      * @param replaySeed the replay seed

@@ -131,6 +131,10 @@ the execution ends when none can go on.
   other threads have ended. Let the program end such threads, or join them.
 - Threads or pool tasks that wait for each other at a join or `get()` after the end of main are not reported: the
   execution counts as completed. While main itself waits, such a deadlock without a lock hangs the check.
+- When an execution ends, JMC stops the threads that still wait, the one created last first. A check can hang then,
+  without a result, if the clean-up code (`finally`, `catch`) of such a thread waits, by `join()` or `Future.get()`, for
+  a thread or a pool's task that was created before it and has not ended. This holds for `jmt` too. Let clean-up code
+  wait for no thread or task that can wait for ever.
 
 The strategies `random`, `pct` and `fair-pct` end an execution with main. What the other threads would do after
 that, a failure included, is not seen: let main join its threads. Such a thread still runs its `finally` blocks when it is
@@ -222,7 +226,18 @@ The agent rewrites the calls in the classes that it instruments. It does not see
 
 If a method of a class with a finalizer (`protected void finalize()`) runs in a check, the result says so: "the code of
 the class ... is not tracked, because it has a finalizer". A race or a lock in such a class is not seen. It is a limit under
-every strategy, and under `trust` the result is also "incomplete". Remove the finalizer for the test.
+every strategy. The result is also "incomplete" under `trust`, and with `readValues=true` under every strategy that
+explores all executions, such as `jmt`. Remove the finalizer for the test.
+
+The same holds for an enum with a method that reads or writes a field of another class directly, as in
+`enum Op { INC; void apply(Cell c) { c.x++; } }`: "the code of the enum ... reads or writes fields of other classes, which
+JMC does not see". If no other thread uses these fields at the same time, no race is missed. Let the enum call a method of
+the class instead, such as `c.increment()`; its accesses are seen. Do not call it from a `synchronized` method or block of
+the enum: JMC does not know that lock, and the check can hang. What a constructor or the static initialiser of an enum does
+directly to fields of other classes is not named, nor is a constructor of an enum that gives its object to other code
+before it ends. With `readValues=true`, `jmt` and `must` do not give the value that a
+method of such an enum, or of a class with a finalizer, writes to a field that the program has used before: a later read
+gets the older value, so the check can fail for a correct program or pass for a wrong one.
 
 What a library does with threads of its own is described under "Threads that JMC does not control".
 
@@ -240,8 +255,48 @@ A check that is incomplete, or that ends at its time limit, states the assumptio
 When `must` splits a check over several JVMs, the launcher prints the limits of all of them; the assumptions of the workers
 are not stated.
 
+Every result of `must` and `mp-state` also states what these strategies take for granted, whatever the program does:
+that processes share nothing outside the message-passing API. By default this is not checked, so a program that breaks it
+can pass although it has a failure. `must` with `readValues=true` or with its ownership check looks at the fields of
+instrumented classes, and its sentence says what it leaves out. See `getPremise()` in the report and
+[the restrictions](must-api.md#the-mp-state-strategy). A cutoff run
+states it in its own list of premises instead, as (O-iso).
+
 A result without an assumption can still have limits, for example on the `size()` of a map under `trust`. The limits
 that JMC notes are in `JmcModelCheckerReport.getLimits()`, and the log warns of each.
+
+## Obligations and cutoff runs
+
+`ObligationRunner` checks a program of state machines step by step from templates. A cutoff run explores a program with
+`must` and stops a process when its declared states repeat. It is a prototype that only JMC's own code can start today.
+Both answers hold only under premises.
+
+- **What SAFE assumes.** The result line of a cutoff run with the verdict SAFE ends with "assuming" and the labels of the
+  premises, such as (A-det) and (O-D). The text of each premise is printed directly above the line.
+- **A process must be a function of its arguments**, that is, of its state and the answers that it gets. JMC does not
+  detect every program that breaks this. For example, a process may not read a static field that is not final. In a
+  class that the agent rewrites, JMC sees the read and refuses the run, except with
+  `instrumentationLevel=sync_points_only`. In a class that the agent does not rewrite, and in a run without the agent,
+  it does not see it, and "PROVED" or SAFE can be wrong.
+- **With or without the agent.** `ObligationRunner` runs both ways. A cutoff run gives SAFE or UNSAFE only without the
+  agent; with it the answer is UNKNOWN(ISOLATION_RUN) instead. "PROVED" does not say whether the agent was there, and SAFE
+  does not say that it was absent.
+- **A message that can name the wrong cause.** After an obligation that JMC has refused, the next ones of the same
+  report, and later runs in the same JVM, can be UNSUPPORTED with "the static initialiser of K may have failed earlier
+  in this JVM, which then never runs it again; use a new JVM". JMC says so for every class of the program that has a
+  static initialiser and was not yet initialised then. The class K may be untouched and correct. Look at the first
+  refusal in the report, and at the end of the message after "What happened"; then run the program in a new JVM.
+- **The time limits of a cutoff run** hold for a phase: 30 s for the set-up, 60 s for each iteration and 10 s for the
+  tear-down, by default. The last search for further work, which finds none, counts as an iteration. By default nothing
+  limits the whole run: one with k iterations can take about k times the limit of an iteration. `withTotal` sets a limit for
+  the whole run. When a limit passes, the answer is UNKNOWN(TIME). JMC promises an end after a phase stops making progress,
+  not a length of the run.
+- **A nearly full heap.** If JMC stops the check because the heap is nearly full, an obligation answers INTERNAL_ERROR
+  with "exhausted=false" and a cutoff run answers UNKNOWN(INCOMPLETE) with a text that begins "missing: exhausted".
+  Neither names the heap; the warning "The heap is nearly full" in JMC's log does. Give the JVM more memory (`-Xmx`).
+- **One cutoff run in a JVM.** A second one is refused, also after the first has ended, and so is one after another
+  check. If two threads start one at once, only one runs, and it can answer UNKNOWN because of the other's attempt.
+  Start each in a JVM of its own.
 
 ## Threads that JMC does not control
 
@@ -499,7 +554,8 @@ does not record: an access through `null` whose exception the program catches.
 ## Random numbers
 
 A `JmcRandom` gets its numbers from the strategy under `random`, `pct`, `fair-pct`, `mp-random` and the estimators built
-on `random`. They try some values, not all. A seed given to `JmcRandom` is ignored. The strategies `trust`, `must`, `jmt`
+on `random`. They try some values, not all. A seed given to `JmcRandom` is ignored. The seed of a check that you have
+stored with an earlier version of JMC can lead to a different execution with this one. The strategies `trust`, `must`, `jmt`
 and `mp-state`, and those built on them, do not give any numbers: the check ends with an error that names the event
 `REACTIVE_EVENT_RANDOM_VALUE`. Under `trust` and `must` this includes a thread that asks in a `finally` block after a
 `JmcAssume` that does not hold, because other threads can see the number. Under `must`, use `Nondet`: every choice is

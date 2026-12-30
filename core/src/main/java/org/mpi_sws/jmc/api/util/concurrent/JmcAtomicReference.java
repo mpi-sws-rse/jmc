@@ -38,6 +38,7 @@ public class JmcAtomicReference<V> {
      * @param initialValue the initial value of the atomic reference
      */
     public JmcAtomicReference(V initialValue) {
+        JmcRuntimeUtils.created(this);
         JmcRuntimeUtils.writeEventWithoutYield(
                 this,
                 initialValue,

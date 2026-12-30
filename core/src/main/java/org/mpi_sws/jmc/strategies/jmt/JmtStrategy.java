@@ -476,6 +476,12 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
         return true;
     }
 
+    /** In a well-behaved execution a thread that has got the object has the write of the field before its read. */
+    @Override
+    public boolean missesDefaultsOfFinalFields() {
+        return !wellBehavedOnly;
+    }
+
     @Override
     public synchronized void initIteration(int iteration, JmcModelCheckerReport report)
             throws HaltCheckerException {

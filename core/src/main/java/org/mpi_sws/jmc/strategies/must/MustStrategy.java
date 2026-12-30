@@ -9,6 +9,7 @@ import org.apache.logging.log4j.Logger;
 import org.mpi_sws.jmc.annotations.JmcIgnoreInstrumentation;
 import org.mpi_sws.jmc.api.mp.MpThread;
 import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
+import org.mpi_sws.jmc.mp.Premise;
 import org.mpi_sws.jmc.mp.consistency.MpConsistency;
 import org.mpi_sws.jmc.mp.events.Annotation;
 import org.mpi_sws.jmc.mp.events.CommunicationModel;
@@ -724,6 +725,26 @@ public class MustStrategy extends TrackActiveTasksStrategy
         APPENDED,
         /** A condition that a backward revisit would delete is about to be asked for. */
         DELETED
+    }
+
+    @Override
+    public String premise() {
+        return premise(agentMemory, ownership || memory);
+    }
+
+    /** What a strategy built now takes for granted. */
+    public static String premiseNow() {
+        return premise(Boolean.getBoolean("jmc.agent.readValues"),
+                Boolean.getBoolean("jmc.must.ownership") || memoryEnabled());
+    }
+
+    private static String premise(boolean explores, boolean refuses) {
+        // Set by the agent. With sync_points_only it reports no access.
+        if (!"FULL".equals(System.getProperty("jmc.agent.instrumentationLevel"))) {
+            return Premise.NOTHING_SHARED;
+        }
+        return explores ? Premise.REPORTED_MEMORY_SHARED
+                : refuses ? Premise.NOTHING_SHARED_UNREPORTED : Premise.NOTHING_SHARED;
     }
 
     /** Whether a strategy built now searches with shared memory ({@link #memory}). */

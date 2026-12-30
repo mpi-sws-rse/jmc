@@ -5,6 +5,7 @@ import org.apache.logging.log4j.Logger;
 import org.mpi_sws.jmc.api.mp.MpThread;
 import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
 import org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException;
+import org.mpi_sws.jmc.mp.Premise;
 import org.mpi_sws.jmc.mp.consistency.TaskClocks;
 import org.mpi_sws.jmc.mp.consistency.VectorClock;
 import org.mpi_sws.jmc.mp.events.Annotation;
@@ -462,6 +463,11 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
 
     /** Tells when the heap is nearly full of what the search remembers; looked at between iterations. */
     private HeapWatch heap = HeapWatch.ofJvm();
+
+    @Override
+    public String premise() {
+        return Premise.NOTHING_SHARED;
+    }
 
     @Override
     public boolean watchesTheHeap() {

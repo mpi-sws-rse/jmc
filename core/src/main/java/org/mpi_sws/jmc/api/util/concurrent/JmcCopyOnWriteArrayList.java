@@ -75,6 +75,10 @@ public class JmcCopyOnWriteArrayList<E> extends CopyOnWriteArrayList<E> {
     private static final class Cell {
         /** The array is never modified after it has been stored here. */
         private volatile Object[] array;
+
+        Cell() {
+            JmcRuntimeUtils.created(this);
+        }
     }
 
     private transient Cell cell = new Cell();
@@ -111,7 +115,7 @@ public class JmcCopyOnWriteArrayList<E> extends CopyOnWriteArrayList<E> {
 
     private JmcCopyOnWriteArrayList(Object[] content, boolean owned) {
         this.lock = new JmcReentrantLock();
-        store(content);
+        storeNew(content);
     }
 
     private static Object[] copy(Object[] a) {
@@ -123,6 +127,12 @@ public class JmcCopyOnWriteArrayList<E> extends CopyOnWriteArrayList<E> {
         JmcRuntimeUtils.readEventWithoutYield(cell, OWNER, FIELD, DESCRIPTOR);
         Object[] actual = cell.array;
         return (Object[]) JmcRuntimeUtils.yieldRead(actual);
+    }
+
+    /** As {@link #store}, for an array that the calling task has just made. */
+    private void storeNew(Object[] content) {
+        JmcRuntimeUtils.created(content);
+        store(content);
     }
 
     /** Replaces the content: one write event. */
@@ -167,7 +177,7 @@ public class JmcCopyOnWriteArrayList<E> extends CopyOnWriteArrayList<E> {
                         throw new ConcurrentModificationException();
                     }
                     if (stores.test(result)) {
-                        store(copy(copy.toArray()));
+                        storeNew(copy(copy.toArray()));
                     }
                     return result;
                 });
@@ -250,6 +260,7 @@ public class JmcCopyOnWriteArrayList<E> extends CopyOnWriteArrayList<E> {
     @SuppressWarnings("unchecked")
     public Object clone() {
         JmcCopyOnWriteArrayList<E> clone = (JmcCopyOnWriteArrayList<E>) super.clone();
+        JmcRuntimeUtils.created(clone);
         Object[] content = load();
         clone.cell = new Cell();
         clone.lock = new JmcReentrantLock();
@@ -288,6 +299,7 @@ public class JmcCopyOnWriteArrayList<E> extends CopyOnWriteArrayList<E> {
                     if (old != element) {
                         after = before.clone();
                         after[index] = element;
+                        JmcRuntimeUtils.created(after);
                     }
                     store(after);
                     return old;
@@ -389,7 +401,7 @@ public class JmcCopyOnWriteArrayList<E> extends CopyOnWriteArrayList<E> {
                             System.arraycopy(before, 0, after, 0, index);
                             System.arraycopy(
                                     before, index + 1, after, index, after.length - index);
-                            store(after);
+                            storeNew(after);
                             return true;
                         });
     }
@@ -406,7 +418,7 @@ public class JmcCopyOnWriteArrayList<E> extends CopyOnWriteArrayList<E> {
                             }
                             Object[] after = Arrays.copyOf(before, before.length + 1);
                             after[before.length] = e;
-                            store(after);
+                            storeNew(after);
                             return true;
                         });
     }
@@ -565,6 +577,7 @@ public class JmcCopyOnWriteArrayList<E> extends CopyOnWriteArrayList<E> {
         private Elements(Object[] elements, int index) {
             this.elements = elements;
             this.cursor = new JmcIteratorIndex(index, true);
+            JmcRuntimeUtils.created(this);
         }
 
         @Override
@@ -643,6 +656,7 @@ public class JmcCopyOnWriteArrayList<E> extends CopyOnWriteArrayList<E> {
 
         private Remaining(Object[] elements) {
             this.elements = elements;
+            JmcRuntimeUtils.created(this);
         }
 
         @Override

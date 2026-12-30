@@ -1,5 +1,6 @@
 package org.mpi_sws.jmc.runtime;
 
+import org.mpi_sws.jmc.checker.JmcModelChecker;
 import org.mpi_sws.jmc.strategies.SchedulingStrategy;
 
 import java.util.Set;
@@ -37,12 +38,18 @@ public final class JmcArrays {
     /** Whether the strategy of the running check needs the events. */
     private static volatile boolean needed;
 
+    /** Whether the strategy of the running check claims to see every access, so that code without events is a gap. */
+    private static volatile boolean seesAll;
+
     /** Called when a check or a replay begins. */
     static void begin(SchedulingStrategy strategy) {
         needed = strategy.needsArrayElements();
+        // Without that option such a strategy, must for example, does not deal with fields at all.
+        boolean givesValues = Boolean.getBoolean("jmc.agent.readValues");
+        seesAll = needed || givesValues && JmcModelChecker.exploresEveryExecution(strategy);
         boolean switchedOff =
                 "false".equalsIgnoreCase(System.getProperty("jmc.agent.arrayElements"));
-        tracked = Boolean.getBoolean("jmc.agent.readValues") || needed && !switchedOff;
+        tracked = givesValues || needed && !switchedOff;
         SharedArrays.look(!tracked && !needed && strategy.missesRacesOnArrayElements());
         if (needed) {
             KEPT.forEach(
@@ -60,12 +67,13 @@ public final class JmcArrays {
     static void end() {
         tracked = false;
         needed = false;
+        seesAll = false;
         SharedArrays.look(false);
     }
 
-    /** Notes that the check is incomplete if its strategy needs the accesses to array elements. */
+    /** Notes that the check is incomplete if its strategy claims to see every access. */
     static void noteIfNeeded(String reason) {
-        if (needed) {
+        if (seesAll) {
             JmcRuntime.noteIncomplete(reason);
         }
     }

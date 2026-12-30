@@ -388,7 +388,8 @@ public class JmcVisitor {
                             readValues,
                             withoutArrays,
                             hierarchy,
-                            new EarlyFinalFields(hierarchy).of(cr),
+                            new EarlyFinalFields(hierarchy),
+                            cr,
                             new WritesBeforeSuper(cr));
         }
 
@@ -413,7 +414,7 @@ public class JmcVisitor {
                         new JmcStaticMethodVisitor(
                                 new JmcSyncMethodVisitor(replacing, syncScanData),
                                 level != InstrumentationLevel.SYNC_POINTS_ONLY));
-        accept(cr, cv);
+        accept(cr, tellsCreations(readValues, level) ? new JmcCreationVisitor(cv, hierarchy) : cv);
         return cw.toByteArray();
     }
 
@@ -457,7 +458,8 @@ public class JmcVisitor {
                             staticScan.getEmittedFinalStatics(),
                             withoutArrays,
                             hierarchy,
-                            new EarlyFinalFields(hierarchy).of(cr),
+                            new EarlyFinalFields(hierarchy),
+                            cr,
                             new WritesBeforeSuper(cr));
         }
         inner = new JmcThreadNameVisitor(inner, hierarchy);
@@ -477,7 +479,13 @@ public class JmcVisitor {
         // Inside the visitor of synchronized methods: the call then stands before the monitor of
         // a static synchronized method is taken, as the JVM initializes the class before it.
         inner = new JmcStaticUseVisitor(inner);
-        return new JmcWaitNotifyVisitor(new JmcSyncMethodVisitor(inner, syncScanData));
+        ClassVisitor outer = new JmcWaitNotifyVisitor(new JmcSyncMethodVisitor(inner, syncScanData));
+        return tellsCreations(readValues, level) ? new JmcCreationVisitor(outer, hierarchy) : outer;
+    }
+
+    /** Whether the created objects are told: for a strategy that gives the values of fields. */
+    private static boolean tellsCreations(boolean readValues, InstrumentationLevel level) {
+        return readValues && level != InstrumentationLevel.SYNC_POINTS_ONLY;
     }
 
     /**

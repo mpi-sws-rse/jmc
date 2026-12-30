@@ -161,6 +161,9 @@ public final class LifecycleJvm {
         if (c.detail != null && !f[11].startsWith(c.detail)) {
             d.add("detail " + f[11] + ", expected " + c.detail + "..");
         }
+        if (c.detailEnd != null && !f[11].endsWith(c.detailEnd)) {
+            d.add("detail " + f[11] + ", expected .." + c.detailEnd);
+        }
         if (c.failureClass != null && !c.failureClass.equals(f[3])) {
             d.add("failure class " + f[3] + ", expected " + c.failureClass);
         }

@@ -1,6 +1,10 @@
 package org.mpi_sws.jmc.mp.obligation;
 
+import org.mpi_sws.jmc.api.mp.MpThread;
+import org.mpi_sws.jmc.checker.OneCheck;
+import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 import org.mpi_sws.jmc.mp.symbolic.SymBool;
+import org.mpi_sws.jmc.runtime.CheckLimits;
 import org.mpi_sws.jmc.runtime.JmcRefusal;
 import org.mpi_sws.jmc.strategies.must.MustStrategy;
 import org.mpi_sws.jmc.strategies.must.PathSolver;
@@ -40,6 +44,7 @@ public final class ObligationRunner {
 
     /** Whether a runner of this JVM is in {@link #run}. */
     private static final AtomicBoolean RUNNING = new AtomicBoolean();
+    private static final String ALREADY = "this JVM already runs a check, and JMC runs one at a time";
     /** The checker needs a limit; this one, which is not reached in practice, stands for none. */
     private static final int NO_LIMIT = 1 << 30;
 
@@ -118,23 +123,40 @@ public final class ObligationRunner {
     }
 
     /**
-     * Decides all obligations, also after one that fails.
+     * Decides all obligations, also after one that fails. No other check of this JVM can begin before it returns, also
+     * not between two of its own. It waits a while for the end of another check that still runs.
      *
      * @return the answers
-     * @throws IllegalStateException if this JVM runs a check or another runner; JMC runs one at a time
+     * @throws IllegalStateException if this JVM runs a check or another runner; JMC runs one at a time. If the program
+     *     of a check calls this, that check is refused too, or, for a caller that is no process, notes a limit
      */
     public Report run() {
-        if (JmcRefusal.inACheck() || !RUNNING.compareAndSet(false, true)) {
-            throw new IllegalStateException("this JVM already runs a check, and JMC runs one at a time");
+        // Another runner is refused at once: while it waited, the check would take its thread for one of the program. A
+        // process of a program goes on to hold(), which refuses it too and records that for the running check.
+        boolean process = Thread.currentThread() instanceof MpThread;
+        if (!process && !RUNNING.compareAndSet(false, true)) {
+            // As OneCheck does for a check: the caller can be a thread of the program that runs. A note made between
+            // two obligations is lost, since the next check deletes it; no program runs then.
+            CheckLimits.note("the thread \"" + Thread.currentThread().getName() + "\" tried to run obligations during"
+                    + " this check; if the program of this check has started that thread, what the thread does in the"
+                    + " program is not covered");
+            throw new IllegalStateException(ALREADY);
         }
-        try {
-            return runAll();
+        try (OneCheck.Hold hold = OneCheck.hold()) {
+            if (JmcRefusal.inACheck()) {
+                throw new IllegalStateException(ALREADY);
+            }
+            return runAll(hold);
+        } catch (JmcCheckerException e) {
+            throw new IllegalStateException(ALREADY + ": " + e.getMessage(), e);
         } finally {
-            RUNNING.set(false);
+            if (!process) {
+                RUNNING.set(false);
+            }
         }
     }
 
-    private Report runAll() {
+    private Report runAll(OneCheck.Hold hold) {
         List<Obligation> all = obligations();
         Shapes shapes = new Shapes();
         Transitions transitions = new Transitions(tableLimit);
@@ -163,7 +185,7 @@ public final class ObligationRunner {
                 for (Obligation o : all) {
                     if (o.template() == i) {
                         results.add(without != null ? notRun(o, without.answer(), without.reason())
-                                : decide(o, start, shapes, transitions, solver, scan));
+                                : decide(o, start, shapes, transitions, solver, scan, hold));
                     }
                 }
             }
@@ -173,14 +195,14 @@ public final class ObligationRunner {
 
     /** Runs one obligation, if this JVM can still run the classes of the program. */
     private Result decide(Obligation o, Exploration.Start start, Shapes shapes, Transitions transitions,
-                          PathSolver solver, CodeScan scan) {
+                          PathSolver solver, CodeScan scan, OneCheck.Hold hold) {
         String unusable = ClassState.unusable(scan.initialisers());
         if (unusable != null) {
             return notRun(o, Answer.UNSUPPORTED, unusable);
         }
         Exploration run = new Exploration(program, steps, templates, start, o.budget(), shapes, transitions, solver,
                 skipListenerCall);
-        Result r = run.run(iterationLimit, timeLimit, reportPath, onStrategy);
+        Result r = run.run(iterationLimit, timeLimit, reportPath, onStrategy, hold);
         if (run.mayHaveFailed() != null) {
             ClassState.failedIn(scan.initialisers(), run.mayHaveFailed());
         }

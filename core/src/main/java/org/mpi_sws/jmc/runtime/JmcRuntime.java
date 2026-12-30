@@ -93,31 +93,47 @@ public class JmcRuntime {
         INCOMPLETE.add(reason);
     }
 
-    /** The classes with a finalizer that the running check, or the last one, has used. */
-    private static final Set<String> WITH_FINALIZER = new ConcurrentSkipListSet<>();
+    /** The classes that the running check, or the last one, has named as not tracked. */
+    private static final Set<String> NOT_TRACKED = new ConcurrentSkipListSet<>();
 
     /**
      * Notes that code of a class with a finalizer runs. The agent puts the call there, since it leaves such a
      * class as it is: an access to a field or a lock in it is no event. This is a limit of the result; a check
-     * whose strategy needs the accesses to array elements, such as {@code trust}, is also incomplete.
+     * whose strategy claims to explore every execution, such as {@code trust}, is also incomplete.
      *
      * <p>The thread of the JVM that runs the finalizers notes nothing: it can have an object of an earlier check.
      *
      * @param type the name of the class
      */
     public static void noteClassWithFinalizer(String type) {
-        if (WITH_FINALIZER.contains(type)
+        noteNotTracked(type, "the code of the class " + type + " is not tracked, because it has a finalizer");
+    }
+
+    /**
+     * Notes that the code of an enum uses a field of an object that is no constant of an enum. The agent puts the call
+     * there, since it leaves an enum as it is: the access is no event. The consequences are those of {@link
+     * #noteClassWithFinalizer}.
+     *
+     * @param type the name of the enum
+     */
+    public static void noteEnumUsesFields(String type) {
+        noteNotTracked(
+                type,
+                "the code of the enum " + type + " reads or writes fields of other classes, which JMC does not see");
+    }
+
+    private static void noteNotTracked(String type, String limit) {
+        if (NOT_TRACKED.contains(type)
                 || !JmcRefusal.inACheck()
                 || Generation.isLeftover()
                 || Thread.currentThread().getClass().getName().equals("java.lang.ref.Finalizer$FinalizerThread")) {
             return;
         }
-        String limit = "the code of the class " + type + " is not tracked, because it has a finalizer";
         CheckLimits.note(limit);
         JmcArrays.noteIfNeeded(limit);
         if (CheckLimits.noted().contains(limit)) {
             // Not if the execution of this thread has ended meanwhile: the next one has to note it.
-            WITH_FINALIZER.add(type);
+            NOT_TRACKED.add(type);
         }
     }
 
@@ -274,7 +290,7 @@ public class JmcRuntime {
         forgetTaskFailures();
         JmcRuntime.config = config;
         INCOMPLETE.clear();
-        WITH_FINALIZER.clear();
+        NOT_TRACKED.clear();
         JmcArrays.begin(config.getStrategy());
         scheduler =
                 new Scheduler(
@@ -304,7 +320,7 @@ public class JmcRuntime {
         forgetTaskFailures();
         JmcRuntime.config = config;
         INCOMPLETE.clear();
-        WITH_FINALIZER.clear();
+        NOT_TRACKED.clear();
         JmcArrays.begin(config.getStrategy());
         SchedulingStrategy strategy = config.getStrategy();
         if (!(strategy instanceof ReplayableSchedulingStrategy)) {
@@ -484,7 +500,13 @@ public class JmcRuntime {
             // and all iterations have to begin with the same steps.
             RegionProfiler.enter(RegionProfiler.Region.RESET_STATICS);
             try {
-                JmcRuntimeUtils.invokeStaticInitializedClasses(iteration);
+                initializersRunAgain = true;
+                try {
+                    JmcRuntimeUtils.invokeStaticInitializedClasses(iteration);
+                } finally {
+                    initializersRunAgain = false;
+                    noteHeldBack();
+                }
             } finally {
                 RegionProfiler.exit(RegionProfiler.Region.RESET_STATICS);
             }
@@ -580,6 +602,18 @@ public class JmcRuntime {
 
     /** Set if the calling thread, a worker of a pool, has begun another task since it was told to stop. */
     private static final ThreadLocal<Boolean> NEXT_TASK_BEGUN = new ThreadLocal<>();
+
+    /**
+     * The generation in which the calling thread began a task while the scheduler stopped all tasks, or {@code null}. A
+     * stopped task has started it in its clean-up code, or it waited in a pool for the worker of a stopped task. It is
+     * no part of the execution, and runs until its first scheduling point.
+     */
+    private static final ThreadLocal<Long> BEGUN_WHILE_STOPPING = new ThreadLocal<>();
+
+    private static boolean wasBegunWhileStopping() {
+        Long begun = BEGUN_WHILE_STOPPING.get();
+        return begun != null && begun == Generation.ofCallingThread();
+    }
 
     /** Called by the worker of a pool before it runs a task. */
     public static void noteNextTask() {
@@ -1185,7 +1219,11 @@ public class JmcRuntime {
         Long currentTask = IN_GUARD.get() == null ? scheduler.currentTask() : currentTask();
         try {
             LOGGER.debug("Yielding task {}", currentTask);
-            scheduler.yield();
+            if (scheduler.yield() == null && wasBegunWhileStopping()) {
+                // No turn comes for this task, and a stopped task that has started it waits for its end.
+                noteStop();
+                throw HaltTaskException.blocked(currentTask);
+            }
         } catch (TaskAlreadyPaused e) {
             LOGGER.error("Yielding an already paused task.");
             throw HaltExecutionException.error("Yielding an already paused task.");
@@ -1206,7 +1244,12 @@ public class JmcRuntime {
         RegionProfiler.threadStart();
         try {
             LOGGER.debug("Yielding task explicitly {}", taskId);
-            scheduler.yield(taskId);
+            if (scheduler.yield(taskId) == null) {
+                BEGUN_WHILE_STOPPING.set(Generation.ofCallingThread());
+            } else {
+                // The worker of a pool may have begun its last task in that time.
+                BEGUN_WHILE_STOPPING.remove();
+            }
         } catch (TaskAlreadyPaused e) {
             LOGGER.error("Yielding an already paused task.");
             throw HaltExecutionException.error("Yielding an already paused task.");
@@ -1665,6 +1708,94 @@ public class JmcRuntime {
                 ? scheduler.currentTask()
                 : null;
     }
+
+    /** Whether JMC runs the static initializers of the known classes again, before the program. */
+    private static volatile boolean initializersRunAgain;
+
+    /**
+     * The classes whose constructors have run in that time, before there was another task. Nothing is missed if there is
+     * still none at the end: every thread that starts later has the write before its start.
+     */
+    private static final Set<String> HELD_BACK = new ConcurrentSkipListSet<>();
+
+    private static void noteHeldBack() {
+        if (taskCount() > 1) {
+            HELD_BACK.forEach(JmcRuntime::handsOutBeforeItsEnd);
+        }
+        HELD_BACK.clear();
+    }
+
+    /**
+     * Notes the constructor of a class if the strategy misses executions because of it. While JMC runs static
+     * initializers again, also those of classes that this program does not use, the note can wait: see {@link
+     * #HELD_BACK}.
+     */
+    static void handsOutBeforeItsEnd(String type) {
+        if (taskOfCaller() == null || !strategy().missesDefaultsOfFinalFields()) {
+            return;
+        }
+        if (initializersRunAgain && taskCount() == 1) {
+            HELD_BACK.add(type);
+            return;
+        }
+        try {
+            Generation.beginDelivery();
+        } catch (LeftoverThreadExit e) {
+            // The execution has ended meanwhile, and the note would count for the next check.
+            return;
+        }
+        try {
+            if (taskOfCaller() != null) {
+                noteIncomplete(
+                        "the constructor of "
+                                + type
+                                + " writes a final field (perhaps one that the compiler has added) and can then give its"
+                                + " object to other code before it ends; if another thread gets the object by a data"
+                                + " race, Java also allows it to read the default value of the field, and such"
+                                + " executions are not explored");
+            }
+        } finally {
+            Generation.endDelivery();
+        }
+    }
+
+    /**
+     * Tells the strategy of an object that the calling task has created, if it is one of the check. Not while the JVM
+     * runs a static initializer in the calling thread: for an enum, an interface, a class with a finalizer and a class
+     * that is not instrumented it does so once, and only one execution would have the object. The initializer of any other class
+     * runs again in every execution, but only the first time by the JVM: a strategy that is told of such objects has to
+     * look at the event of its start.
+     */
+    static void created(Object object) {
+        if (taskOfCaller() == null || !strategy().needsCreatedObjects() || isBelowAStaticInitializer()) {
+            return;
+        }
+        try {
+            Generation.beginDelivery();
+        } catch (LeftoverThreadExit e) {
+            // The execution has ended meanwhile. The next event of the thread ends it; no event stands here.
+            return;
+        }
+        try {
+            Long task = taskOfCaller();
+            if (task != null) {
+                strategy().created(task, object);
+            }
+        } finally {
+            Generation.endDelivery();
+        }
+    }
+
+    private static boolean isBelowAStaticInitializer() {
+        // The frames above the call of the checker are no part of the program.
+        return StackWalker.getInstance()
+                .walk(
+                        frames ->
+                                frames.takeWhile(f -> !f.getClassName().equals(CHECKER))
+                                        .anyMatch(f -> f.getMethodName().equals("<clinit>")));
+    }
+
+    private static final String CHECKER = "org.mpi_sws.jmc.checker.JmcModelChecker";
 
     /** Called by a replacement that tells the calling task without an event that other tasks have ended. */
     public static void noteOrdered() {

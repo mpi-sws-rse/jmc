@@ -73,7 +73,7 @@ public class JmcModelChecker {
      * @param strategy the strategy of the check
      * @return whether the strategy defines {@code hasUnexplored} itself
      */
-    static boolean exploresEveryExecution(SchedulingStrategy strategy) {
+    public static boolean exploresEveryExecution(SchedulingStrategy strategy) {
         if (strategy instanceof MeasureGraphCoverageStrategy coverage) {
             strategy = coverage.measured();
         }
@@ -351,6 +351,9 @@ public class JmcModelChecker {
         // Whether the checking ended without a failure.
         boolean passed = false;
         RegionProfiler.begin();
+        // For every result, also that of a check that fails or is stopped.
+        String premise = JmcRuntime.strategy().premise();
+        report.setPremise(premise);
         try {
             LOGGER.info("JMC checker started");
             while (true) {
@@ -634,6 +637,9 @@ public class JmcModelChecker {
             } finally {
                 late = JmcRefusal.end();
                 report.setTotalTimeMillis(System.currentTimeMillis() - startTime);
+                if (premise != null) {
+                    LOGGER.info("Premise of this result: {}", premise);
+                }
             }
             if (passed && late != null) {
                 // Recorded after the last look.

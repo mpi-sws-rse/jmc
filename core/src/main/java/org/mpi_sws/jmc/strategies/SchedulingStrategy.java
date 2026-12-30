@@ -211,6 +211,60 @@ public interface SchedulingStrategy {
     }
 
     /**
+     * Tells of an object that a task has created, before any other task can have it, unless its constructor gives it away.
+     * For the program's own code only with the agent option {@code readValues}; JMC's own classes always tell. The same
+     * object can come several times; the first call counts, since a {@code toArray()} of the program can return an array
+     * that another task has made. This is no event: the method neither yields nor throws, and
+     * must not keep the object longer than the execution.
+     *
+     * <p>Events can name an object that never comes here: one made before this execution; an enum constant or a {@code Class};
+     * one made by reflection, by deserialization, by code that is not instrumented, or by the clean-up of a stopped task;
+     * one made while the JVM runs a static initializer, also by the code that this calls. Most classes run theirs again
+     * in every later execution, and the objects do come then: see the event {@code START_STATIC_INIT_EVENT};
+     * and an inner array of {@code Array.newInstance}. An object comes too late if the constructor of a superclass that is
+     * not instrumented calls a method that the object's class overrides. With {@code
+     * instrumentationLevel=sync_points_only} no object that the program's own code makes comes here, but the events of
+     * its locks remain and name them.
+     *
+     * @param taskId the task
+     * @param object the object or array
+     */
+    default void created(Long taskId, Object object) {}
+
+    /**
+     * Whether {@link #created} is called. A strategy that defines that method has to return {@code true} here: the call
+     * costs time, since the stack of the calling thread is looked at for each object.
+     *
+     * @return {@code false} by default
+     */
+    default boolean needsCreatedObjects() {
+        return false;
+    }
+
+    /**
+     * Whether the strategy explores executions of the Java memory model, but none in which a read gives the default
+     * value of a final field although the field has been written. Java allows that if the constructor hands out its
+     * object after the write and before it ends (JLS 17.5). A check is then incomplete if a
+     * constructor runs that can do so.
+     *
+     * @return {@code false} by default: with sequential consistency there is no such execution
+     */
+    default boolean missesDefaultsOfFinalFields() {
+        return false;
+    }
+
+    /**
+     * What every result of this strategy takes for granted and the strategy does not check, whatever the program does.
+     * The checker states it with each result. What only some programs make necessary is noted during the check instead,
+     * see {@link org.mpi_sws.jmc.runtime.CheckAssumptions}.
+     *
+     * @return a sentence without a full stop, or {@code null}, the default, if there is nothing to state
+     */
+    default String premise() {
+        return null;
+    }
+
+    /**
      * Whether the strategy knows an atomic update as one event: a read event with the parameters {@code
      * updateWrites} and {@code updateValue}. A strategy that orders the accesses to a location and does
      * not know them would take the update as a read and miss the orders of two updates. It gets a read

@@ -297,4 +297,19 @@ class EarlyFinalFieldsTest {
         // The lambda has the object when it is made, before it is stored.
         assertEquals(Set.of("first", "a"), early(InALambda.class));
     }
+
+    @Test
+    void constructorsThatWriteFinalFields() throws IOException {
+        ClassReader reader = new ClassReader(AfterTheReturn.class.getName());
+        EarlyFinalFields finals =
+                new EarlyFinalFields(
+                        new ClassHierarchy(
+                                reader, getClass().getClassLoader(), name -> true, name -> null));
+        assertEquals(Set.of(), finals.of(reader));
+        assertEquals(List.of(new EarlyFinalFields.Constructor(Set.of("a"), true)), finals.constructors());
+        reader = new ClassReader(Plain.class.getName());
+        finals.of(reader);
+        assertEquals(
+                new EarlyFinalFields.Constructor(Set.of("a", "b"), false), finals.constructors().get(0));
+    }
 }

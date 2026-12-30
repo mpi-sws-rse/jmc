@@ -117,6 +117,11 @@ states.
     such sharing the search can miss behaviour, and nothing reports it (with one exception, see *Exceptions*
     below). This includes the atomics of
     `java.util.concurrent`; between processes use the objects of `api.mp.sync` instead.
+    Every result of `mp-state` and `must` therefore states this premise: "processes are assumed to share
+    nothing outside the API; this is not checked". The log and the launcher print it, also for a check that fails, and
+    `JmcModelCheckerReport.getPremise()` returns it. Under `must` with `readValues=true`, or with
+    `-Djmc.must.ownership=true`, the sentence says what is left unchecked. With
+    `instrumentationLevel=sync_points_only` no access to a field is looked at.
   - *Loops.* A process that loops over memory without ever calling this API (waiting for a shared flag, say) is
     stopped by no bound, and the run does not end.
   - *Exceptions.* The checker ends a process by an exception thrown from a call of this API (a receive, a choice,
@@ -178,7 +183,8 @@ states.
         before;
       - a write by code that still runs after the check has ended its process (a `finally` block, say) is not
         looked at;
-      - a write that the agent does not report is not seen: by an enum's own code to a field of another class,
+      - a write that the agent does not report is not seen: by an enum's own code to a field of another class (the
+        result names the enum, but not for what its constructor or static initialiser writes directly),
         by a class the agent does not instrument, by a `Field.set` that the program calls through
         `Method.invoke`, and by a handle that a library invokes. A direct `Field.set` is seen; a write by a
         `VarHandle` or `Unsafe` ends the run with "not supported", except in an enum's own code;

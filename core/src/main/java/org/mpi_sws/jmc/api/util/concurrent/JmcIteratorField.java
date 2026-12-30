@@ -32,6 +32,9 @@ final class JmcIteratorField<T> {
      */
     JmcIteratorField(T first, boolean shared) {
         this.shared = shared;
+        if (shared) {
+            JmcRuntimeUtils.created(this);
+        }
         set(first);
     }
 

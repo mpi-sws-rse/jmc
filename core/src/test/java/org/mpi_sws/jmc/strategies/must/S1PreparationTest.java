@@ -201,7 +201,10 @@ class S1PreparationTest {
     @Test
     void aMissingClassFile_refusesTheRun() throws Exception {
         List<String> wrong = new ArrayList<>();
-        for (String missing : symbolicFiles()) {
+        TreeSet<String> needed = symbolicFiles();
+        // Used at every event.
+        needed.add("org.mpi_sws.jmc.runtime.SharedArrays");
+        for (String missing : needed) {
             for (String ending : List.of("swallowed", "then-assert", "propagates")) {
                 Child c = child(missing, ending);
                 if (!c.result().startsWith("REFUSED java.lang.IllegalStateException: a class of JMC cannot be")
