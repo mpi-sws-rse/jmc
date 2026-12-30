@@ -1,6 +1,7 @@
 package org.mpi_sws.jmc.agent;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
@@ -16,5 +17,19 @@ class PackageNamesTest {
         assertEquals(List.of("com.a.x", "com.b.x"), args.getExcludedPackages());
         assertTrue(args.isDebug());
         assertTrue(args.isReadValues());
+    }
+
+    @Test
+    void aPathKeepsItsSigns() {
+        assertEquals("/a=b/c d", new AgentArgs("debugSavePath=/a=b/c d").getDebugSavePath());
+        assertEquals(List.of(), new AgentArgs("excludedPackages=").getExcludedPackages());
+    }
+
+    @Test
+    void anEmptyNameExcludesNothing() {
+        AgentArgs args = new AgentArgs("instrumentingPackages=com.a,excludedPackages=;com.a.x");
+        JmcMatcher matcher = new JmcMatcher(args.getInstrumentingPackages(), args.getExcludedPackages());
+        assertTrue(matcher.matches("com.a.B", null));
+        assertFalse(matcher.matches("com.a.x.B", null));
     }
 }

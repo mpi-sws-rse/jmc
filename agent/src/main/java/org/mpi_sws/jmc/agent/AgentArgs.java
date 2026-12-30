@@ -108,8 +108,9 @@ public class AgentArgs {
                     }
                     continue;
                 }
-                String[] parts = arg.split("=");
-                if (parts.length == 2) {
+                // A path can contain the sign too.
+                String[] parts = arg.split("=", 2);
+                if (parts.length == 2 && !parts[1].isEmpty()) {
                     if (parts[0].equals(DEBUG_FLAG)) {
                         debug = Boolean.parseBoolean(parts[1]);
                     } else if (parts[0].equals(DEBUG_PATH_FLAG)) {
