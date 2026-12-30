@@ -357,7 +357,11 @@ an object that the program makes in every execution. What the static initialiser
 thread, also through the methods it calls, is not refused: it happens once, as in Java; what another thread does in
 that time is refused. Not noticed: an access by reflection, through a `VarHandle` or a field updater, one in a class marked
 `@JmcIgnoreInstrumentation`, a field of an enum outside the instrumented packages, and state that a constant keeps
-elsewhere, for example in a static map of the enum; there the next execution reads what the last one wrote.
+elsewhere, for example in a static field of another class that JMC does not set again; there the next execution reads
+what the last one wrote. A static field of an enum is judged like a field of a constant, in both modes, since the static
+initialiser of an enum runs once: one that is not final, or a final one that holds an object that can change, such as a
+map from names to constants or an array of the constants, ends the check as not supported when it is used. Keep such
+a table in a class beside the enum.
 
 Not everything is noticed: a difference in values alone, as long as the program reads, writes and locks the same, and a
 difference after the part that is run again.

@@ -619,7 +619,6 @@ public final class JmcRefusal {
                 + (cut < 0 ? name : name.substring(0, cut))
                 + ", which can change";
     }
-    }
 
     /**
      * Called before an access to a final field of an enum constant whose type is one of the
