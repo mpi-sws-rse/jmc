@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.LockSupport;
 import org.mpi_sws.jmc.annotations.JmcIgnoreInstrumentation;
 import org.mpi_sws.jmc.api.util.statements.JmcAssume;
 
@@ -971,7 +972,7 @@ abstract class FailedInitialiserPrograms {
     }
 
     /**
-     * Holds back a thread of execution 1 until a later execution, the test or the time lets it go
+     * Holds back a thread of execution 1 until a later execution or the test lets it go
      * on, and has it then use a class. The agent leaves it as it is: it reports no event, which
      * would end the thread, and its waits are those of the JDK.
      */
@@ -1008,20 +1009,31 @@ abstract class FailedInitialiserPrograms {
             }
         }
 
-        /** Lets the thread go on in two seconds, longer than the end of an execution waits for it. */
-        void finishLater() {
-            Thread later =
+        /**
+         * Lets the thread go on once the caller, which runs the check, waits for the threads of the
+         * execution or check before. To be called when that wait has not begun.
+         */
+        void finishWhenWaitedFor() {
+            Thread checker = Thread.currentThread();
+            Thread watcher =
                     new Thread(
                             () -> {
-                                try {
-                                    Thread.sleep(2000);
-                                } catch (InterruptedException e) {
-                                    throw new IllegalStateException(e);
+                                while (!isWaiting(checker) && goOn.getCount() > 0) {
+                                    LockSupport.parkNanos(1_000_000);
                                 }
                                 goOn.countDown();
                             });
-            later.setDaemon(true);
-            later.start();
+            watcher.setDaemon(true);
+            watcher.start();
+        }
+
+        private static boolean isWaiting(Thread checker) {
+            for (StackTraceElement frame : checker.getStackTrace()) {
+                if (frame.getMethodName().equals("awaitEndBeforeNext")) {
+                    return true;
+                }
+            }
+            return false;
         }
 
         /** Lets the thread go on and waits until it has used the class. */

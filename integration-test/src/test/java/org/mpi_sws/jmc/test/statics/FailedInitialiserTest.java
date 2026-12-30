@@ -352,9 +352,7 @@ public class FailedInitialiserTest {
      * initialiser, and the class is unusable in the JVM. Execution 2 uses it and gets an error that
      * the program does not have in Java; the check reports the refusal, which came first.
      *
-     * <p>The thread goes on 2 seconds after the start, and the check waits 10 seconds for it. If it
-     * is faster than the check, the class breaks at the end of execution 1, with the same result.
-     * That the class stays unusable after the check is not intended: a later check cannot use it.
+     * <p>That the class stays unusable after the check is not intended: a later check cannot use it.
      */
     @Test
     void initialiserDuringTheWaitForTheThread() {
@@ -369,7 +367,7 @@ public class FailedInitialiserTest {
                         List.of(0),
                         () -> {
                             if (behind.isNew()) {
-                                behind.finishLater();
+                                behind.finishWhenWaitedFor();
                             }
                             int ended = FailedInitialiserPrograms.leavesAThreadBehind(behind);
                             if (ended == 1) {
@@ -384,8 +382,7 @@ public class FailedInitialiserTest {
      * As the test before, but the thread is one of an earlier check, and the next one waits for it.
      * That check does not use the class, and nothing is refused.
      *
-     * <p>The next check waits 10 seconds for the thread, which goes on after 2 seconds. That the
-     * class stays unusable after the checks is not intended: a later check cannot use it.
+     * <p>That the class stays unusable after the checks is not intended: a later check cannot use it.
      */
     @Test
     void initialiserDuringTheWaitForAThreadOfAnEarlierCheck() throws JmcCheckerException {
@@ -398,7 +395,7 @@ public class FailedInitialiserTest {
                         "random",
                         1,
                         () -> FailedInitialiserPrograms.leavesAThreadBehind(behind)));
-        behind.finishLater();
+        behind.finishWhenWaitedFor();
         assertEquals(
                 List.of(1, 1, 1),
                 observe(
