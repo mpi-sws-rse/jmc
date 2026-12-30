@@ -2,6 +2,7 @@ package org.mpi_sws.jmc.test.jmt;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -23,6 +24,7 @@ import org.mpi_sws.jmc.annotations.JmcIgnoreInstrumentation;
 import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
 import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
 import org.mpi_sws.jmc.checker.JmcModelChecker;
+import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
 
 /**
  * Tests of what the strategy {@code jmt} says about the runs it abandons because a read that
@@ -177,5 +179,50 @@ public class JmtAbandonedRunTest {
             assertTrue(cycle, state.group(2));
         }
         assertTrue(states > 0, "no state of an abandoned run");
+    }
+
+    private static JmcModelCheckerReport reportOfTheCheck(
+            String strategy, JmcFunctionalTestTarget.Target program) throws Exception {
+        JmcCheckerConfiguration config =
+                new JmcCheckerConfiguration.Builder()
+                        .strategyType(strategy)
+                        .numIterations(10000)
+                        .seed(1L)
+                        .build();
+        return assertTimeoutPreemptively(
+                Duration.ofSeconds(60),
+                () ->
+                        new JmcModelChecker(config)
+                                .check(new JmcFunctionalTestTarget("abandoned-run", program)));
+    }
+
+    /**
+     * A check that abandons runs and finds no failure has not explored every execution: its
+     * report says so, and does not call the check completed.
+     */
+    @Test
+    public void aCheckThatAbandonsRunsIsReportedAsIncomplete() throws Exception {
+        JmcModelCheckerReport report =
+                reportOfTheCheck(
+                        "jmt", () -> new JmtAbandonedRunProgram().twoThreadsCreateLazily());
+        assertNull(report.getErrorMessage());
+        assertEquals(
+                "the strategy jmt abandoned runs in which a read needed an object of another"
+                        + " run, so executions may be missing",
+                report.getIncomplete());
+    }
+
+    /**
+     * The variant that performs one run per execution pins no read and abandons no run: its
+     * check of the same program is not incomplete.
+     */
+    @Test
+    public void aCheckWithoutPinnedReadsIsNotIncomplete() throws Exception {
+        JmcModelCheckerReport report =
+                reportOfTheCheck(
+                        "jmt-well-behaved",
+                        () -> new JmtAbandonedRunProgram().twoThreadsCreateLazily());
+        assertNull(report.getErrorMessage());
+        assertNull(report.getIncomplete());
     }
 }

@@ -132,7 +132,8 @@ import java.util.function.UnaryOperator;
  * earlier run keeps those values. Every started thread has to be joined before the test method
  * returns. A pinned read of a field of reference type can only take the object written in
  * the current run: its task waits until the write has been executed. If the write cannot be
- * executed while the task waits, the run is abandoned and counted ({@link #unsupportedPins}).
+ * executed while the task waits, the run is abandoned and counted ({@link #unsupportedPins}),
+ * and a check that finds no failure ends as incomplete ({@link #ABANDONED_RUNS}).
  * When the exploration is complete, or the number of iterations or the time ends the check
  * before that, the check warns with the number of such runs, and with one line for every state
  * in which a run was abandoned: what each task waited for, and the number of runs. A check
@@ -402,6 +403,14 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
 
     /** The number of other runs that ended with a failure; some may be of the same execution. */
     private int failedRuns;
+
+    /**
+     * What the report of a check says if a run was abandoned because a pin needed an object of
+     * another run: the check has not explored every execution, and ends as incomplete.
+     */
+    public static final String ABANDONED_RUNS =
+            "the strategy jmt abandoned runs in which a read needed an object of another run,"
+                    + " so executions may be missing";
 
     /** The number of runs abandoned because a pin needed an object of another run. */
     private int unsupportedPins;
@@ -1694,6 +1703,8 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
                 // A pinned read waits for an object that no task can write any more.
                 unsupportedPins++;
                 unsupportedPinRuns.merge(waitingTasks(), 1, Integer::sum);
+                // The log is not the verdict: the report of the check has to say it too.
+                JmcRuntime.noteEndedByALimit(ABANDONED_RUNS);
                 abandoned = true;
                 return endRun();
             }
