@@ -241,12 +241,8 @@ public class CreatedObjectsTest {
     @Test
     void anArrayOfAnOlderListIsNotNew() throws Exception {
         CopyOnWriteArrayList<Integer> older = new CopyOnWriteArrayList<>(List.of(1, 2));
-        CreatedNames names =
-                run(() -> {
-                            older.set(0, 1);
-                            older.clone();
-                        });
-        assertEquals(Set.of("[Ljava.lang.Object;"), names.unknownValues);
+        assertEquals(Set.of("[Ljava.lang.Object;"), run(() -> older.set(0, 1)).unknownValues);
+        assertEquals(Set.of("[Ljava.lang.Object;"), run(older::clone).unknownValues);
     }
 
     private static int sum(Iterable<Integer> numbers) {
