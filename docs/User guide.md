@@ -285,8 +285,8 @@ Both answers hold only under premises.
   the whole run. When a limit passes, the answer is UNKNOWN(TIME). JMC promises an end after a phase stops making progress,
   not a length of the run.
 - **A nearly full heap.** If JMC stops the check because the heap is nearly full, an obligation answers INTERNAL_ERROR with
-  "exhausted=false" and a cutoff run answers UNKNOWN(INCOMPLETE) with "missing: exhausted". Neither names the heap; the
-  warning "The heap is nearly full" in JMC's log does. Give the JVM more memory (`-Xmx`).
+  "exhausted=false" and a cutoff run answers UNKNOWN(INCOMPLETE) with "missing: exhausted, processes". Neither names the
+  heap; the warning "The heap is nearly full" in JMC's log does. Give the JVM more memory (`-Xmx`).
 - **One cutoff run in a JVM.** A second one is refused, also after the first has ended, and so is one after another
   check. If two threads start one at once, only one runs, and it can answer UNKNOWN because of the other's attempt.
   Start each in a JVM of its own.
