@@ -259,7 +259,7 @@ and the reason is `mp-state ended its search because the heap was nearly full; g
 the search`.
 
 A check under `jmt` or `jmt-blocked` is "incomplete" as well if a read that was to take a value written by another thread
-had to wait until that thread had created the object, with the reason `the strategy jmt made a read wait for an object
+had to wait until that thread had written the object to the field, with the reason `the strategy jmt made a read wait for an object
 that the run had not yet written, so executions may be missing`: the strategy does not run the executions in which the
 waiting thread goes on before the writing thread has reached the write.
 
