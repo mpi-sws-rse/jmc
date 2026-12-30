@@ -557,13 +557,15 @@ class LastLookTest {
             }
         }
 
-        /** What JMC says while this thread waits with a time limit. */
+        /** What JMC says while this thread waits with a time limit. The thread that asks has ended then. */
         private static String lookFromAnotherThread() throws Exception {
             FutureTask<String> look = new FutureTask<>(JmcRefusal::plainThreadLeft);
             Thread t = new Thread(look, "looks");
             t.setDaemon(true);
             t.start();
-            return look.get(30, TimeUnit.SECONDS);
+            String said = look.get(30, TimeUnit.SECONDS);
+            t.join();
+            return said;
         }
 
         private interface Wait {
