@@ -13,6 +13,7 @@ import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
 import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 
 import java.util.List;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
@@ -37,6 +38,14 @@ public class LibraryPoolTest {
         static final ThreadPoolExecutor pool =
                 new ThreadPoolExecutor(1, 1, 1, TimeUnit.SECONDS, new LinkedBlockingQueue<>());
         static final ScheduledThreadPoolExecutor scheduled = new ScheduledThreadPoolExecutor(1);
+    }
+
+    /** The same pool in a field of the constant, which every execution would find as it was left. */
+    private enum PoolOfConstant {
+        ONE;
+
+        final ExecutorService pool =
+                new ThreadPoolExecutor(1, 1, 1, TimeUnit.SECONDS, new LinkedBlockingQueue<>());
     }
 
     private static JmcModelCheckerReport check(String strategy, Runnable program)
@@ -87,6 +96,29 @@ public class LibraryPoolTest {
                     Consumer<Runnable> execute = Pools.pool::execute;
                     List.<Runnable>of(LibraryPoolTest::fail).forEach(execute);
                 });
+    }
+
+    /** The read of the field comes before the call, so the message names the enum. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "trust"})
+    public void poolInAFieldOfAConstant(String strategy) {
+        JmcCheckerException e =
+                assertThrows(
+                        JmcCheckerException.class,
+                        () ->
+                                check(
+                                        strategy,
+                                        () ->
+                                                PoolOfConstant.ONE.pool.execute(
+                                                        LibraryPoolTest::fail)));
+        assertEquals(
+                "not supported: enum "
+                        + PoolOfConstant.class.getName()
+                        + " has the field pool that can change (it holds an object of class"
+                        + " java.util.concurrent.ThreadPoolExecutor, which can change): an enum"
+                        + " constant is not created again in every execution, so a change in one"
+                        + " execution is seen by the next",
+                e.getMessage());
     }
 
     /** A pool that the program makes itself is JMC's, also through its class. */

@@ -1,12 +1,16 @@
 package org.mpi_sws.jmc.test.statics;
 
 import java.lang.reflect.Field;
+import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.IntBinaryOperator;
+import java.util.function.IntUnaryOperator;
+import java.util.function.Supplier;
 import org.mpi_sws.jmc.annotations.JmcIgnoreInstrumentation;
 
 /**
@@ -97,6 +101,203 @@ final class EnumConstantStatePrograms {
     /** Java gives 1. */
     static int counts() {
         return WithCounter.ONE.counter.incrementAndGet();
+    }
+
+    /** As {@link WithCounter}, and uses the counter in its own method only. */
+    enum WithOwnCounter {
+        ONE;
+
+        private final AtomicInteger counter = new AtomicInteger();
+
+        int next() {
+            return counter.incrementAndGet();
+        }
+    }
+
+    /** Java gives 1. */
+    static int countsInOwnMethod() {
+        return WithOwnCounter.ONE.next();
+    }
+
+    /** Has a function that uses a parameter of the constructor. */
+    enum WithCapture {
+        ADD(1);
+
+        final IntUnaryOperator function;
+
+        WithCapture(int by) {
+            function = a -> a + by;
+        }
+    }
+
+    /** Java gives 3. */
+    static int callsCapturingFunction() {
+        return WithCapture.ADD.function.applyAsInt(2);
+    }
+
+    /** Has references to a method, one with its receiver and one without. */
+    enum WithReferences {
+        ONE;
+
+        final Supplier<String> bound = "a "::trim;
+        final IntBinaryOperator free = Math::max;
+    }
+
+    /** Java gives "a". */
+    static String callsBoundReference() {
+        return WithReferences.ONE.bound.get();
+    }
+
+    /** Java gives 3. */
+    static int callsFreeReference() {
+        return WithReferences.ONE.free.applyAsInt(2, 3);
+    }
+
+    /** Has a table that no code writes. */
+    enum WithTable {
+        ONE;
+
+        final int[] table = {4, 5};
+    }
+
+    /** Java gives 5. */
+    static int readsTable() {
+        return WithTable.ONE.table[1];
+    }
+
+    /** Counts in an array. */
+    enum WithCell {
+        ONE;
+
+        private final int[] cell = {0};
+
+        int next() {
+            return ++cell[0];
+        }
+    }
+
+    /** Java gives 1. */
+    static int countsInCell() {
+        return WithCell.ONE.next();
+    }
+
+    /** Has collections that cannot be changed themselves or that no code changes. */
+    enum WithCollections {
+        ONE;
+
+        final List<List<String>> ofChangeable = List.of(new ArrayList<>());
+        final List<String> view = Collections.unmodifiableList(new ArrayList<>(List.of("a")));
+        final List<String> onlyRead = new ArrayList<>(List.of("a"));
+        final Map<String, String> names = Map.of("a", "b", "c", "d");
+        final List<Object> values = List.of("a", 1, new BigDecimal("5"), Other.X, List.of("b"));
+    }
+
+    /** Java gives 1. */
+    static int changesElementOfList() {
+        WithCollections.ONE.ofChangeable.get(0).add("a");
+        return WithCollections.ONE.ofChangeable.get(0).size();
+    }
+
+    /** Java gives 1. */
+    static int readsView() {
+        return WithCollections.ONE.view.size();
+    }
+
+    /** Java gives 1. */
+    static int readsArrayList() {
+        return WithCollections.ONE.onlyRead.size();
+    }
+
+    /** Java gives "b". */
+    static String readsMap() {
+        return WithCollections.ONE.names.get("a");
+    }
+
+    /** Java gives 5. */
+    static int readsListOfValues() {
+        return WithCollections.ONE.values.size();
+    }
+
+    /** Has fields whose type does not tell what they hold. */
+    enum WithObjects {
+        ONE;
+
+        final Object text = "a";
+        final Object counter = new AtomicInteger();
+        final Number number = new BigDecimal("5");
+        final BigDecimal decimal = new BigDecimal("6");
+        final BigDecimal counted = new Counted();
+        final Object nothing = null;
+        final Point point = new Point(1, 2);
+        final Pair pair = new Pair(3, 4);
+    }
+
+    /** A number of the program that has state. */
+    static final class Counted extends BigDecimal {
+        private static final long serialVersionUID = 1L;
+        private int uses;
+
+        Counted() {
+            super("7");
+        }
+
+        int next() {
+            return ++uses;
+        }
+    }
+
+    /** A class of the program whose objects cannot be changed. */
+    static final class Point {
+        final int x;
+        final int y;
+
+        Point(int x, int y) {
+            this.x = x;
+            this.y = y;
+        }
+    }
+
+    /** A record of the program whose objects cannot be changed. */
+    record Pair(int x, int y) {}
+
+    /** Java gives "a". */
+    static String readsText() {
+        return WithObjects.ONE.text.toString();
+    }
+
+    /** Java gives true. */
+    static boolean readsCounterAsObject() {
+        return WithObjects.ONE.counter != null;
+    }
+
+    /** Java gives 5. */
+    static int readsNumber() {
+        return WithObjects.ONE.number.intValue();
+    }
+
+    /** Java gives 6. */
+    static int readsDecimal() {
+        return WithObjects.ONE.decimal.intValue();
+    }
+
+    /** Java gives 1. */
+    static int usesCountedNumber() {
+        return ((Counted) WithObjects.ONE.counted).next();
+    }
+
+    /** Java gives true. */
+    static boolean readsNothing() {
+        return WithObjects.ONE.nothing == null;
+    }
+
+    /** Java gives 1. */
+    static int readsPoint() {
+        return WithObjects.ONE.point.x;
+    }
+
+    /** Java gives 3. */
+    static int readsPair() {
+        return WithObjects.ONE.pair.x();
     }
 
     /** The type of a field of {@link WithValues}. */

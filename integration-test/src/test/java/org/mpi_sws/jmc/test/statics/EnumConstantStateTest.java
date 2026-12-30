@@ -1,6 +1,8 @@
 package org.mpi_sws.jmc.test.statics;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mpi_sws.jmc.test.statics.StaticChecks.assertTwoChecksInitial;
 import static org.mpi_sws.jmc.test.statics.StaticChecks.assertTwoRacyChecksInitial;
 import static org.mpi_sws.jmc.test.statics.StaticChecks.observe;
 import static org.mpi_sws.jmc.test.statics.StaticChecks.refusalIn;
@@ -21,9 +23,10 @@ import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
  * a constant once, and JMC does not set its fields again, so an execution finds what earlier ones
  * have left there. The first access of a check to such a field that can change is recorded, the
  * program goes on, and the check ends as not supported after that execution, the first one here.
- * The declaration decides, not what the program does with the field.
+ * For a field that is not final the declaration decides, for a final one the object in it; not
+ * what the program does with it.
  *
- * <p>The methods can share a JVM: each has an enum of its own.
+ * <p>The methods can share a JVM: each has an enum of its own, or a field that no other one uses.
  */
 @JmcIgnoreInstrumentation
 @Timeout(value = 60, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
@@ -31,9 +34,9 @@ public class EnumConstantStateTest {
 
     private static final String NOT_FINAL = "it is not final";
 
-    /** The reason for a final field of a type that is not one of the known values. */
-    private static String changeable(Class<?> type) {
-        return "its type " + type.getName() + " can be changed";
+    /** The reason for a final field that holds an object of the class. */
+    private static String holds(String className) {
+        return "it holds an object of class " + className + ", which can change";
     }
 
     /** Asserts that a check is refused in its first execution, for the field of the enum. */
@@ -83,50 +86,235 @@ public class EnumConstantStateTest {
                 strategy,
                 EnumConstantStatePrograms.WithList.class.getName(),
                 "list",
-                changeable(List.class),
+                holds("java.util.ArrayList"),
                 EnumConstantStatePrograms::addsToList);
     }
 
-    /**
-     * Pins that a correct program is refused: it only reads the list, which cannot be changed. The
-     * type of the field is List, and the object in it is not looked at.
-     */
+    /** The list cannot be changed and holds texts: as in Java. */
     @ParameterizedTest
     @ValueSource(strings = {"random", "pct", "trust"})
-    void readOfAListInAFinalField(String strategy) {
-        refused(
-                strategy,
-                EnumConstantStatePrograms.WithFixedList.class.getName(),
-                "list",
-                changeable(List.class),
-                EnumConstantStatePrograms::readsList);
+    void readOfAListInAFinalField(String strategy) throws JmcCheckerException {
+        assertTwoChecksInitial(strategy, 2, EnumConstantStatePrograms::readsList);
     }
 
-    /** Pins that a correct program is refused: the function in the final field has no state. */
+    /** A lambda that uses no variable from around it has no field: as in Java. */
     @ParameterizedTest
     @ValueSource(strings = {"random", "pct", "trust"})
-    void functionInAFinalField(String strategy) {
+    void functionInAFinalField(String strategy) throws JmcCheckerException {
+        assertTwoChecksInitial(strategy, 5, EnumConstantStatePrograms::callsFunction);
+    }
+
+    /** A captured variable is a field of the lambda. Pins that this correct program is refused. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "trust"})
+    void functionWithACapturedVariable(String strategy) {
         refused(
                 strategy,
-                EnumConstantStatePrograms.WithFunction.class.getName(),
+                EnumConstantStatePrograms.WithCapture.class.getName(),
                 "function",
-                changeable(java.util.function.IntBinaryOperator.class),
-                EnumConstantStatePrograms::callsFunction);
+                holds(
+                        EnumConstantStatePrograms.WithCapture.ADD.function.getClass().getName()),
+                EnumConstantStatePrograms::callsCapturingFunction);
+    }
+
+    /** The receiver is captured, here a text. Pins that this correct program is refused. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "trust"})
+    void referenceWithItsReceiver(String strategy) {
+        refused(
+                strategy,
+                EnumConstantStatePrograms.WithReferences.class.getName(),
+                "bound",
+                holds(
+                        EnumConstantStatePrograms.WithReferences.ONE.bound.getClass().getName()),
+                EnumConstantStatePrograms::callsBoundReference);
+    }
+
+    /** A reference to a static method captures nothing: as in Java. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "trust"})
+    void referenceWithoutAReceiver(String strategy) throws JmcCheckerException {
+        assertTwoChecksInitial(strategy, 3, EnumConstantStatePrograms::callsFreeReference);
+    }
+
+    /** Pins that a correct program is refused: every array counts as state. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "trust"})
+    void tableThatIsOnlyRead(String strategy) {
+        refused(
+                strategy,
+                EnumConstantStatePrograms.WithTable.class.getName(),
+                "table",
+                holds("[I"),
+                EnumConstantStatePrograms::readsTable);
+    }
+
+    /** Unrefused, the second execution would give 2. The enum has the access itself. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "trust"})
+    void arrayThatAMethodChanges(String strategy) {
+        refused(
+                strategy,
+                EnumConstantStatePrograms.WithCell.class.getName(),
+                "cell",
+                holds("[I"),
+                EnumConstantStatePrograms::countsInCell);
+    }
+
+    /** Unrefused, the second execution would give 2. The message names the outer list. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "trust"})
+    void listOfAListThatChanges(String strategy) {
+        refused(
+                strategy,
+                EnumConstantStatePrograms.WithCollections.class.getName(),
+                "ofChangeable",
+                holds("java.util.ImmutableCollections$List12"),
+                EnumConstantStatePrograms::changesElementOfList);
+    }
+
+    /** Pins that a correct program is refused: what is behind the view is not looked at. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "trust"})
+    void viewOfAList(String strategy) {
+        refused(
+                strategy,
+                EnumConstantStatePrograms.WithCollections.class.getName(),
+                "view",
+                holds(
+                        "java.util.Collections$UnmodifiableRandomAccessList"),
+                EnumConstantStatePrograms::readsView);
+    }
+
+    /** Pins that a correct program is refused: the list could be changed. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "trust"})
+    void arrayListThatIsOnlyRead(String strategy) {
+        refused(
+                strategy,
+                EnumConstantStatePrograms.WithCollections.class.getName(),
+                "onlyRead",
+                holds("java.util.ArrayList"),
+                EnumConstantStatePrograms::readsArrayList);
+    }
+
+    /** A map that cannot be changed, of texts: as in Java. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "trust"})
+    void mapOfTexts(String strategy) throws JmcCheckerException {
+        assertTwoChecksInitial(strategy, "b", EnumConstantStatePrograms::readsMap);
+    }
+
+    /** A text, two numbers, an enum constant and a list of a text: as in Java. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "trust"})
+    void listOfValues(String strategy) throws JmcCheckerException {
+        assertTwoChecksInitial(strategy, 5, EnumConstantStatePrograms::readsListOfValues);
+    }
+
+    /** Declared as Object, the field holds a text: as in Java. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "trust"})
+    void textDeclaredAsObject(String strategy) throws JmcCheckerException {
+        assertTwoChecksInitial(strategy, "a", EnumConstantStatePrograms::readsText);
+    }
+
+    /** Declared as Object, the field holds a counter. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "trust"})
+    void counterDeclaredAsObject(String strategy) {
+        refused(
+                strategy,
+                EnumConstantStatePrograms.WithObjects.class.getName(),
+                "counter",
+                holds("java.util.concurrent.atomic.AtomicInteger"),
+                EnumConstantStatePrograms::readsCounterAsObject);
+    }
+
+    /** Declared as Number, the field holds a BigDecimal: as in Java. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "trust"})
+    void decimalDeclaredAsNumber(String strategy) throws JmcCheckerException {
+        assertTwoChecksInitial(strategy, 5, EnumConstantStatePrograms::readsNumber);
+    }
+
+    /** Declared as BigDecimal, the field holds one: as in Java. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "trust"})
+    void decimalInAFinalField(String strategy) throws JmcCheckerException {
+        assertTwoChecksInitial(strategy, 6, EnumConstantStatePrograms::readsDecimal);
+    }
+
+    /** Declared as BigDecimal, it holds a subclass with state: unrefused, 2 would follow. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "trust"})
+    void subclassOfADecimal(String strategy) {
+        refused(
+                strategy,
+                EnumConstantStatePrograms.WithObjects.class.getName(),
+                "counted",
+                holds(EnumConstantStatePrograms.Counted.class.getName()),
+                EnumConstantStatePrograms::usesCountedNumber);
+    }
+
+    /** No object, no state: as in Java. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "trust"})
+    void finalFieldWithoutAnObject(String strategy) throws JmcCheckerException {
+        assertTwoChecksInitial(strategy, true, EnumConstantStatePrograms::readsNothing);
+    }
+
+    /** Pins that a correct program is refused: the fields of the class are not looked at. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "trust"})
+    void objectOfTheProgram(String strategy) {
+        refused(
+                strategy,
+                EnumConstantStatePrograms.WithObjects.class.getName(),
+                "point",
+                holds(EnumConstantStatePrograms.Point.class.getName()),
+                EnumConstantStatePrograms::readsPoint);
+    }
+
+    /** Pins the same for a record. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "trust"})
+    void recordOfTheProgram(String strategy) {
+        refused(
+                strategy,
+                EnumConstantStatePrograms.WithObjects.class.getName(),
+                "pair",
+                holds(EnumConstantStatePrograms.Pair.class.getName()),
+                EnumConstantStatePrograms::readsPair);
+    }
+
+    /** The enum has the access itself, and finds the counter of the JDK. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "trust"})
+    void counterUsedInTheEnum(String strategy) {
+        refused(
+                strategy,
+                EnumConstantStatePrograms.WithOwnCounter.class.getName(),
+                "counter",
+                holds("java.util.concurrent.atomic.AtomicInteger"),
+                EnumConstantStatePrograms::countsInOwnMethod);
     }
 
     /**
      * The program is instrumented and looks for a field of JMC's counter, which the enum does not
-     * have. The access is recorded before that, so the refusal is reported and not the error.
+     * have, so the read ends with a NoSuchFieldError and gives no object. That is no result about
+     * the program: the check still has to end as not supported and to name the field.
      */
     @ParameterizedTest
     @ValueSource(strings = {"random", "pct", "trust"})
     void counterInAFinalField(String strategy) {
-        refused(
-                strategy,
-                EnumConstantStatePrograms.WithCounter.class.getName(),
-                "counter",
-                changeable(java.util.concurrent.atomic.AtomicInteger.class),
-                EnumConstantStatePrograms::counts);
+        String message =
+                refusalIn(1, strategy, List.of(), EnumConstantStatePrograms::counts);
+        String start =
+                "not supported: enum "
+                        + EnumConstantStatePrograms.WithCounter.class.getName()
+                        + " has the field counter that can change (";
+        assertTrue(message.startsWith(start), message);
     }
 
     /** An int, a String, an Integer and a constant without a field: as in Java. */

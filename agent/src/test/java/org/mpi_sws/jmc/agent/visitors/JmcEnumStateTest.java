@@ -12,6 +12,9 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.math.BigDecimal;
+import java.net.URI;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -20,6 +23,7 @@ import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
+import java.util.regex.Pattern;
 import org.junit.jupiter.api.Test;
 import org.mpi_sws.jmc.agent.InstrumentationLevel;
 import org.mpi_sws.jmc.runtime.JmcRefusal;
@@ -44,7 +48,11 @@ class JmcEnumStateTest {
     private static final Predicate<String> SCOPE =
             name -> name.startsWith("org.mpi_sws.jmc.agent.visitors.") || name.startsWith("made.");
 
-    private static final String NOT_FINAL = "it is not final";
+    /** The call for a field that is not final: before the access, with the enum and the field. */
+    private static final String BEFORE = "before";
+
+    /** The call for a final field: after the read, with the object as well. */
+    private static final String AFTER = "after";
 
     enum Counter {
         ONE;
@@ -87,9 +95,13 @@ class JmcEnumStateTest {
         final Integer boxed = 1000;
         final TimeUnit unit = TimeUnit.SECONDS;
         final Counter other = Counter.ONE;
+        final Class<?> type = String.class;
+        final Duration duration = Duration.ZERO;
+        final Pattern pattern = Pattern.compile("a");
+        final URI uri = URI.create("a");
 
         String all() {
-            return number + text + boxed + unit + other;
+            return number + text + boxed + unit + other + type + duration + pattern + uri;
         }
     }
 
@@ -100,9 +112,14 @@ class JmcEnumStateTest {
         final List<String> list = List.of();
         final Object any = "a";
         final TimeUnit[] units = {};
+        final BigDecimal price = BigDecimal.ONE;
 
         int sum() {
-            return cells.length + list.size() + any.hashCode() + units.length;
+            return cells.length
+                    + list.size()
+                    + any.hashCode()
+                    + units.length
+                    + price.intValue();
         }
     }
 
@@ -231,7 +248,13 @@ class JmcEnumStateTest {
         return instruction instanceof MethodInsnNode call
                 && call.getOpcode() == Opcodes.INVOKESTATIC
                 && call.owner.equals("org/mpi_sws/jmc/runtime/JmcRefusal")
-                && call.name.equals("enumStateUsed");
+                && (call.name.equals("enumStateUsed") || call.name.equals("enumStateRead"));
+    }
+
+    private static boolean isCall(AbstractInsnNode instruction, String name, String descriptor) {
+        return isCall(instruction)
+                && ((MethodInsnNode) instruction).name.equals(name)
+                && ((MethodInsnNode) instruction).desc.equals(descriptor);
     }
 
     private static int calls(byte[] file) {
@@ -244,37 +267,51 @@ class JmcEnumStateTest {
         return calls;
     }
 
-    /** The constant that the first, second or third instruction of a call puts on the stack. */
-    private static String argument(FieldInsnNode access, int index) {
-        AbstractInsnNode at = access.getPrevious();
-        for (int i = 3; i > index; i--) {
-            at = at.getPrevious();
+    private static String text(AbstractInsnNode instruction) {
+        return (String) ((LdcInsnNode) instruction).cst;
+    }
+
+    /** The enum that the call for an access names and where the call stands; null without one. */
+    private static String callOf(FieldInsnNode access) {
+        AbstractInsnNode call = access.getPrevious();
+        if (isCall(call, "enumStateUsed", "(Ljava/lang/String;Ljava/lang/String;)V")) {
+            assertEquals(access.name, text(call.getPrevious()));
+            return text(call.getPrevious().getPrevious()) + "." + access.name + ": " + BEFORE;
         }
-        return (String) ((LdcInsnNode) at).cst;
+        AbstractInsnNode copy = access.getNext();
+        if (access.getOpcode() != Opcodes.GETFIELD || copy.getOpcode() != Opcodes.DUP) {
+            return null;
+        }
+        AbstractInsnNode type = copy.getNext();
+        AbstractInsnNode field = type.getNext();
+        if (!isCall(
+                field.getNext(),
+                "enumStateRead",
+                "(Ljava/lang/Object;Ljava/lang/String;Ljava/lang/String;)V")) {
+            return null;
+        }
+        assertEquals(access.name, text(field));
+        return text(type) + "." + access.name + ": " + AFTER;
     }
 
     /**
-     * Lists the accesses to a field with a call directly before them: method, access, and the
-     * arguments of the call. Asserts that the class has no other call.
+     * Lists the accesses to a field that have a call: method, access, enum, field, and where the
+     * call stands. Asserts that the class has no other call.
      */
     private static List<String> reported(byte[] file) {
         List<String> found = new ArrayList<>();
         for (MethodNode method : node(file).methods) {
             for (AbstractInsnNode instruction : method.instructions) {
-                if (instruction instanceof FieldInsnNode access && isCall(access.getPrevious())) {
-                    assertEquals(access.name, argument(access, 1));
-                    found.add(
-                            method.name
-                                    + (access.getOpcode() == Opcodes.GETFIELD ? " get " : " put ")
-                                    + argument(access, 0)
-                                    + "."
-                                    + access.name
-                                    + ": "
-                                    + argument(access, 2));
+                if (instruction instanceof FieldInsnNode access) {
+                    String call = callOf(access);
+                    if (call != null) {
+                        String kind = access.getOpcode() == Opcodes.GETFIELD ? " get " : " put ";
+                        found.add(method.name + kind + call);
+                    }
                 }
             }
         }
-        assertEquals(found.size(), calls(file), "a call that is not before a field instruction");
+        assertEquals(found.size(), calls(file), "a call that belongs to no field instruction");
         Collections.sort(found);
         return found;
     }
@@ -306,17 +343,17 @@ class JmcEnumStateTest {
         byte[] changed = addCalls(classFile(Counter.class));
         assertEquals(
                 sorted(
-                        "next get " + of + ".n: " + NOT_FINAL,
-                        "next put " + of + ".n: " + NOT_FINAL,
-                        "widen get " + of + ".wide: " + NOT_FINAL,
-                        "widen put " + of + ".wide: " + NOT_FINAL,
-                        "choose get " + of + ".n: " + NOT_FINAL,
-                        "lambda$later$0 get " + of + ".n: " + NOT_FINAL),
+                        "next get " + of + ".n: " + BEFORE,
+                        "next put " + of + ".n: " + BEFORE,
+                        "widen get " + of + ".wide: " + BEFORE,
+                        "widen put " + of + ".wide: " + BEFORE,
+                        "choose get " + of + ".n: " + BEFORE,
+                        "lambda$later$0 get " + of + ".n: " + BEFORE),
                 reported(changed));
     }
 
     /**
-     * The JVM verifies the class, whose stack is deeper by three below a long. The constructor
+     * The JVM verifies the class, whose stack is deeper by two above a long. The constructor
      * leaves 2 and the initialiser 4, so the first call of next gives 5.
      */
     @Test
@@ -353,7 +390,7 @@ class JmcEnumStateTest {
         for (AbstractInsnNode instruction : after.instructions) {
             if (instruction instanceof FieldInsnNode) {
                 AbstractInsnNode first = instruction;
-                for (int i = 0; i < 5; i++) {
+                for (int i = 0; i < 4; i++) {
                     first = first.getPrevious();
                 }
                 assertTrue(first instanceof FrameNode, "before the call: " + first);
@@ -383,17 +420,34 @@ class JmcEnumStateTest {
         assertSame(file, addCalls(file));
     }
 
-    /** The declared type decides, so the list that cannot be changed counts too. */
+    /** The object decides at run time, so every such read has a call, which gets the object. */
     @Test
     void finalFieldsOfOtherTypes() throws Exception {
         String of = "sum get " + Changeable.class.getName();
         assertEquals(
                 sorted(
-                        of + ".cells: its type int[] can be changed",
-                        of + ".list: its type java.util.List can be changed",
-                        of + ".any: its type java.lang.Object can be changed",
-                        of + ".units: its type java.util.concurrent.TimeUnit[] can be changed"),
+                        of + ".cells: " + AFTER,
+                        of + ".list: " + AFTER,
+                        of + ".any: " + AFTER,
+                        of + ".units: " + AFTER,
+                        of + ".price: " + AFTER),
                 reported(addCalls(classFile(Changeable.class))));
+    }
+
+    /** The JVM verifies the class in every mode. One cell, 97 for "a" and 1 are 99. */
+    @Test
+    void readsOfFinalFieldsRunAsBefore() throws Exception {
+        for (InstrumentationLevel level : InstrumentationLevel.values()) {
+            for (boolean managed : new boolean[] {false, true}) {
+                String where = level + ", managed " + managed;
+                byte[] changed = transform(classFile(Changeable.class), level, managed);
+                assertEquals(5, calls(changed), where);
+                Files loader = new Files().with(internal(Changeable.class), changed);
+                Class<?> type = Class.forName(Changeable.class.getName(), true, loader);
+                assertSame(loader, type.getClassLoader(), where);
+                assertEquals(99, call(type, type.getEnumConstants()[0], "sum"), where);
+            }
+        }
     }
 
     /** One field of the constant's own class, and twice the one of the enum. */
@@ -402,16 +456,16 @@ class JmcEnumStateTest {
         String of = Body.class.getName();
         assertEquals(
                 sorted(
-                        "get get " + of + "$1.own: " + NOT_FINAL,
-                        "get get " + of + ".n: " + NOT_FINAL,
-                        "get get " + of + ".n: " + NOT_FINAL),
+                        "get get " + of + "$1.own: " + BEFORE,
+                        "get get " + of + ".n: " + BEFORE,
+                        "get get " + of + ".n: " + BEFORE),
                 reported(addCalls(classFile(internal(Body.class) + "$1"))));
     }
 
     @Test
     void innerClassOfAnEnum() throws Exception {
         assertEquals(
-                List.of("get get " + Outer.class.getName() + ".n: " + NOT_FINAL),
+                List.of("get get " + Outer.class.getName() + ".n: " + BEFORE),
                 reported(addCalls(classFile(Outer.Inner.class))));
     }
 
@@ -421,9 +475,9 @@ class JmcEnumStateTest {
         String of = Counter.class.getName();
         assertEquals(
                 sorted(
-                        "<init> put " + of + ".n: " + NOT_FINAL,
-                        "<init> get " + of + ".n: " + NOT_FINAL,
-                        "read get " + of + ".n: " + NOT_FINAL),
+                        "<init> put " + of + ".n: " + BEFORE,
+                        "<init> get " + of + ".n: " + BEFORE,
+                        "read get " + of + ".n: " + BEFORE),
                 reported(addCalls(classFile(User.class))));
     }
 
@@ -512,7 +566,7 @@ class JmcEnumStateTest {
         return writer.toByteArray();
     }
 
-    /** The version stays, and the stack holds the constant below the three texts: four. */
+    /** The version stays, and the stack holds the constant below the two texts: three. */
     @Test
     void oldVersionsOfTheClassFile() throws Exception {
         byte[] constant = made("made/Constant", "java/lang/Enum", Opcodes.ACC_ENUM, true);
@@ -523,10 +577,10 @@ class JmcEnumStateTest {
             Files loader = new Files().with("made/Constant", constant);
             byte[] changed =
                     JmcEnumState.addCalls(reader(version, "made/Constant"), loader, SCOPE);
-            assertEquals(List.of("read get made.Constant.n: " + NOT_FINAL), reported(changed));
+            assertEquals(List.of("read get made.Constant.n: " + BEFORE), reported(changed));
             ClassNode node = node(changed);
             assertEquals(version, node.version);
-            assertEquals(4, node.methods.get(0).maxStack, "version " + version);
+            assertEquals(3, node.methods.get(0).maxStack, "version " + version);
             loader.with("made/Reader", changed);
             Class<?> loaded = Class.forName("made.Reader", true, loader);
             assertSame(loader, loaded.getClassLoader());
