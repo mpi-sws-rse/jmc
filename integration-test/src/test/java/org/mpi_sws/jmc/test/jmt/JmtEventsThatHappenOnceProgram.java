@@ -66,6 +66,27 @@ public class JmtEventsThatHappenOnceProgram {
         static void use() {}
     }
 
+    @JmcIgnoreInstrumentation
+    static final class HolderBeforeADeadlock {
+        static final Object VALUE = make();
+
+        static void use() {}
+    }
+
+    @JmcIgnoreInstrumentation
+    static final class HolderBeforeADeadlockWithBlocked {
+        static final Object VALUE = make();
+
+        static void use() {}
+    }
+
+    @JmcIgnoreInstrumentation
+    static final class HolderBeforeADeadlockWellBehaved {
+        static final Object VALUE = make();
+
+        static void use() {}
+    }
+
     enum Constants {
         ONE;
 
@@ -128,6 +149,22 @@ public class JmtEventsThatHappenOnceProgram {
                 }
             }
             default -> throw new IllegalArgumentException(name);
+        }
+    }
+
+    static void deadlocksAfterIt(String strategy) {
+        switch (strategy) {
+            case "jmt" -> HolderBeforeADeadlock.use();
+            case "jmt-blocked" -> HolderBeforeADeadlockWithBlocked.use();
+            default -> HolderBeforeADeadlockWellBehaved.use();
+        }
+        Object lock = new Object();
+        synchronized (lock) {
+            try {
+                lock.wait();
+            } catch (InterruptedException e) {
+                throw new IllegalStateException(e);
+            }
         }
     }
 

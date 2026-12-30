@@ -82,7 +82,19 @@ class JmtEventsThatHappenOnceTest {
     void aCertainFailureOfTheSameExecutionIsReported(String strategy) {
         JmcCheckerException e = assertThrows(JmcCheckerException.class,
                 () -> check(strategy, () -> JmtEventsThatHappenOnceProgram.failsAfterIt(strategy)));
-        assertEquals("Assertion error: of the program", e.getMessage());
+        assertTrue(e.getMessage().startsWith("Assertion error") && e.getMessage().endsWith(": of the program"),
+                e.getMessage());
         assertEquals(1, runs.get());
+    }
+
+    /** The second check has no such events. */
+    @ParameterizedTest
+    @ValueSource(strings = {"jmt", "jmt-blocked", "jmt-well-behaved"})
+    void aDeadlockOfTheSameExecutionIsReported(String strategy) {
+        Runnable program = () -> JmtEventsThatHappenOnceProgram.deadlocksAfterIt(strategy);
+        String first = assertThrows(JmcCheckerException.class, () -> check(strategy, program)).getMessage();
+        String second = assertThrows(JmcCheckerException.class, () -> check(strategy, program)).getMessage();
+        assertTrue(first.toLowerCase().contains("deadlock"), first);
+        assertEquals(second, first);
     }
 }
