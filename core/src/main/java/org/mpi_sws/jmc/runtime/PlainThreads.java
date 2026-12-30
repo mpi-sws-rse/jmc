@@ -129,7 +129,10 @@ final class PlainThreads {
             }
             Look look = lookAt(t);
             if (look == Look.GOES_ON) {
-                goesOn[0] = t.getClass().getName() + " \"" + t.getName() + "\"";
+                goesOn[0] =
+                        t.getThreadGroup() != null && t.getThreadGroup().getName().equals("CarrierThreads")
+                                ? "virtual thread on \"" + t.getName() + "\""
+                                : t.getClass().getName() + " \"" + t.getName() + "\"";
                 return look;
             }
             if (look == Look.AT_REST) {
@@ -164,11 +167,14 @@ final class PlainThreads {
         ThreadGroup group = t.getThreadGroup();
         if (group == null
                 || group.getParent() == null
-                || group.getParent().getParent() == null
-                        && (group.getName().equals("InnocuousThreadGroup")
-                                || group.getName().equals("CarrierThreads"))) {
+                || group.getParent().getParent() == null && group.getName().equals("InnocuousThreadGroup")) {
             // Ended, or a thread of the JVM.
             return Look.LEFT_OUT;
+        }
+        if (group.getParent().getParent() == null
+                && group.getName().equals("CarrierThreads")
+                && t instanceof ForkJoinWorkerThread) {
+            return VirtualThreads.lookAtCarrier(((ForkJoinWorkerThread) t).getPool());
         }
         Thread.State state = t.getState();
         StackTraceElement[] stack = t.getStackTrace();
@@ -253,6 +259,18 @@ final class PlainThreads {
                 Pattern.compile("#(\\d+) \"(.*)\"( virtual)?(?: ([A-Z_]+) \\S+)?");
 
         private VirtualThreads() {}
+
+        /**
+         * Whether a virtual thread runs at present, other than the calling one. There is no dump then: the one of Java
+         * 25.0.1 can crash the JVM while virtual threads run.
+         */
+        private static Look lookAtCarrier(ForkJoinPool carriers) {
+            // The group of all virtual threads.
+            boolean isVirtual = Thread.currentThread().getThreadGroup().getName().equals("VirtualThreads");
+            return carriers.getActiveThreadCount() > (isVirtual ? 1 : 0) || carriers.hasQueuedSubmissions()
+                    ? Look.GOES_ON
+                    : Look.LEFT_OUT;
+        }
 
         private static Look look(String[] goesOn) {
             if ("false".equalsIgnoreCase(System.getProperty("jdk.trackAllThreads"))) {
