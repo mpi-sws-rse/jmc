@@ -27,8 +27,9 @@ import org.mpi_sws.jmc.api.mp.MpThread;
  * <p>Left out are the threads of the JVM, of the test engine and of JMC ({@link #leaveOut}). A thread at rest does not
  * count either: one that waits without a time limit, and a worker of a pool that waits for its next task. Only another
  * thread can make it go on, and that one counts. Three waits are no rest, because no thread that counts ends them:
- * the one for the end of a process, the one for a {@code ReferenceQueue}, and that of a virtual thread for a socket. A thread that was just woken still
- * looks as if it were at rest, so each has to be at rest for {@link #REST_NANOS}, in every look of that time.
+ * the one for the end of a process, the one for a {@code ReferenceQueue}, and that of a virtual thread for a socket. A
+ * thread that was just woken still looks as if it were at rest, so each has to be at rest for {@link #REST_NANOS}, in
+ * every look of that time.
  *
  * <p>A look counts only if no thread was started during it: otherwise one that ends could have handed its work to one
  * that the look does not contain.
@@ -44,7 +45,7 @@ final class PlainThreads {
     /** How long {@link #left} waits for the threads to end or to come to rest: 1 s. */
     private static final long WAIT_NANOS = TimeUnit.SECONDS.toNanos(1);
 
-    /** The time between two looks: 1 ms, and 5 ms if each look needs a dump of the virtual threads. */
+    /** The time between two looks: 1 ms, and 5 ms if there can be virtual threads, which need a dump. */
     private static final long POLL_NANOS =
             TimeUnit.MILLISECONDS.toNanos(Runtime.version().feature() < 21 ? 1 : 5);
 
@@ -96,7 +97,8 @@ final class PlainThreads {
             return left(caller);
         }
         // The caller must not run during a dump of the threads (see VirtualThreads).
-        String[] left = new String[1];
+        // Stays if the look ends with an exception or an error.
+        String[] left = {"the look for such threads has failed"};
         Thread looks = new Thread(() -> left[0] = left(caller), "jmc-looks-for-threads");
         looks.setDaemon(true);
         looks.start();
@@ -191,7 +193,7 @@ final class PlainThreads {
                 goesOn[0] =
                         t.getClass().getName().equals(CARRIER)
                                 ? "virtual thread on \"" + t.getName() + "\""
-                                : t.getClass().getName() + " \"" + t.getName() + "\"";
+                                : t.getThreadGroup() == null ? STARTED : describe(t);
                 return look;
             }
             if (look == Look.AT_REST) {
@@ -203,6 +205,25 @@ final class PlainThreads {
             return Look.GOES_ON;
         }
         return all;
+    }
+
+    /** The class and the name of the thread, and the code that it was started with if that is not of the JDK. */
+    private static String describe(Thread t) {
+        StackTraceElement[] stack = t.getStackTrace();
+        String code = "";
+        for (int i = stack.length - 1; i >= 0 && code.isEmpty(); i--) {
+            if (!isOfTheJdk(stack[i])) {
+                code = " in " + stack[i].getClassName() + "." + stack[i].getMethodName();
+            }
+        }
+        return t.getClass().getName()
+                + " \"" + t.getName() + "\"" + code
+                + (isWokenByTheJvm(stack) ? ", which waits for a process or for the garbage collector" : "");
+    }
+
+    private static boolean isOfTheJdk(StackTraceElement frame) {
+        String module = frame.getModuleName();
+        return module != null && (module.startsWith("java.") || module.startsWith("jdk."));
     }
 
     private static Look lookAt(Thread t) {
@@ -257,8 +278,7 @@ final class PlainThreads {
      */
     private static boolean isOfTheEngine(String name, StackTraceElement[] stack) {
         for (int i = stack.length - 1; i >= 0; i--) {
-            String module = stack[i].getModuleName();
-            if (module == null || !module.startsWith("java.") && !module.startsWith("jdk.")) {
+            if (!isOfTheJdk(stack[i])) {
                 return ENGINES.stream().anyMatch(stack[i].getClassName()::startsWith);
             }
         }

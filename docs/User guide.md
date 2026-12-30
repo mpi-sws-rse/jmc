@@ -229,7 +229,10 @@ libraries that are not instrumented have threads of their own, and these can run
   the test engine (JUnit, Gradle, Maven, IntelliJ) are left out.
   To avoid the refusal, end the thread in the program or before the check: cancel the timer, close the client or the
   server, shut the pool down, or join the thread. This also concerns the threads that a library keeps, such as the
-  selector of an HTTP client or the housekeeping of a connection pool. If a thread of yours waits for a check on another
+  selector of an HTTP client or the housekeeping of a connection pool. A library with a thread that cannot be ended,
+  such as the one of Guava's `FinalizableReferenceQueue`, cannot be used in the JVM of a check. Do not run tests that
+  start threads beside a check in the same JVM: a check in which threads are started all the time is refused too.
+  If a thread of yours waits for a check on another
   thread, let it wait without a time limit.
 - **Not seen:** a thread that was woken at the end of the check and that the operating system does not run for 20 ms;
   what the program has given to a thread of the JVM, such as a finalizer or the action for the end of a process,

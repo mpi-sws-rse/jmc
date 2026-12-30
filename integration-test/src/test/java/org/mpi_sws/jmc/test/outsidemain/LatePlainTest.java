@@ -75,7 +75,7 @@ class LatePlainTest {
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void aThreadThatWouldCallLaterIsRefused(boolean before) throws Exception {
-        refused("calls late", before, "still runs at the end of the check (java.lang.Thread \"library\")");
+        refused("calls late", before, "still runs at the end of the check (java.lang.Thread \"library\" in org.mpi_sws.jmc.test.");
     }
 
     @ParameterizedTest
