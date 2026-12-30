@@ -982,7 +982,7 @@ public class JmcRuntimeUtils {
      * @param clazz the instrumented class to register
      */
     public static void registerStaticInitializedClass(Class<?> clazz) {
-        Generation.exitIfLeftover();
+        // Also by a thread that is left over: it ends at its next call, and not here, inside the initializer.
         // Outside a check, threads can initialize classes at the same time.
         synchronized (staticInitializedClassesList) {
             if (staticInitializedClasses.add(clazz.getName())) {
@@ -1182,7 +1182,10 @@ public class JmcRuntimeUtils {
      * @param fieldName the name of the static ExecutorService field
      */
     public static void registerStaticExecutorField(String className, String fieldName) {
-        Generation.exitIfLeftover();
+        if (Generation.isLeftover()) {
+            // The thread must not end here, inside the initializer. The next execution runs it again and makes a new one.
+            return;
+        }
         try {
             Class<?> clazz = Class.forName(className);
             java.lang.reflect.Field field = clazz.getDeclaredField(fieldName);

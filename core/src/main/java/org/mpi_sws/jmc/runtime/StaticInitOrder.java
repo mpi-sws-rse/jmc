@@ -107,6 +107,9 @@ public final class StaticInitOrder {
         /** Whether it has made a call that can reach a field which is not seen. */
         boolean unseen;
 
+        /** Whether {@link Generation#initializerBegins} has said so. */
+        boolean late;
+
         /** The text of the refusal if it takes part in a dependence, or null. */
         String refusal;
 
@@ -208,7 +211,9 @@ public final class StaticInitOrder {
      * @param type the class
      */
     public static void begin(Class<?> type) {
-        RUNNING.get().push(new Frame(type));
+        Frame frame = new Frame(type);
+        frame.late = Generation.initializerBegins();
+        RUNNING.get().push(frame);
         running.incrementAndGet();
     }
 
@@ -225,10 +230,14 @@ public final class StaticInitOrder {
             begun |= frame.type == type;
         }
         if (begun) {
-            while (stack.pop().type != type) {
+            Frame ended;
+            do {
+                ended = stack.pop();
                 running.decrementAndGet();
-            }
-            running.decrementAndGet();
+                if (ended.late) {
+                    Generation.lateInitializerEnds();
+                }
+            } while (ended.type != type);
         }
     }
 

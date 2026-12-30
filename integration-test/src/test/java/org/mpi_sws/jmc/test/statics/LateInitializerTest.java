@@ -89,8 +89,8 @@ class LateInitializerTest {
     }
 
     private static JmcModelCheckerReport check(String strategy, Runnable program) throws Exception {
-        return new JmcModelChecker(new JmcCheckerConfiguration.Builder().strategyType(strategy).numIterations(20).seed(1L)
-                .reportPath("build/test-results/late-initializer").build())
+        return new JmcModelChecker(new JmcCheckerConfiguration.Builder().strategyType(strategy).numIterations(20)
+                .seed(1L).reportPath("build/test-results/late-initializer").build())
                 .check(new JmcFunctionalTestTarget("late", program::run));
     }
 

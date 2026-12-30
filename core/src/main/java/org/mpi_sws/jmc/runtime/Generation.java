@@ -1,6 +1,7 @@
 package org.mpi_sws.jmc.runtime;
 
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 
@@ -21,6 +22,8 @@ import java.util.concurrent.locks.ReentrantReadWriteLock;
  * <ul>
  *   <li>The thread that calls the model checker is assumed not to be a carrier. If a check were run on
  *       a {@code JmcThread}, that thread would be left over after the check's first iteration.
+ *   <li>A leftover thread that is the first to use a class runs the class's static initializer to its end ({@link
+ *       #isFinishingAnInitializer}). One that never ends keeps the thread.
  *   <li>A leftover thread runs program code between two runtime entries as before; under the {@code
  *       sync_points_only} instrumentation level plain field accesses are no entries, so it runs
  *       further before it ends. Program state it writes there is not undone.
@@ -238,7 +241,8 @@ public final class Generation {
      */
     static void beginDelivery() {
         DELIVERY.readLock().lock();
-        if (isLeftover()) {
+        // Also in an initializer that began late: no event of it may come here.
+        if (isOfAnEarlierOne()) {
             DELIVERY.readLock().unlock();
             throw new LeftoverThreadExit();
         }
@@ -265,6 +269,10 @@ public final class Generation {
      * @return {@code true} if the calling thread is left over
      */
     public static boolean isLeftover() {
+        return !isFinishingAnInitializer() && isOfAnEarlierOne();
+    }
+
+    private static boolean isOfAnEarlierOne() {
         Thread t = Thread.currentThread();
         if (t instanceof GenerationCarrier) {
             long g = ((GenerationCarrier) t).carriedGeneration();
@@ -272,6 +280,50 @@ public final class Generation {
         }
         Long g = CARRIED.get();
         return g != null && g != current;
+    }
+
+    /** How many threads are {@linkplain #isFinishingAnInitializer finishing an initializer}, nested ones counted. */
+    private static final AtomicInteger FINISHING = new AtomicInteger();
+
+    /** How many static initializers the calling thread is running that have begun late; unset if none. */
+    private static final ThreadLocal<Integer> LATE_INITIALIZERS = new ThreadLocal<>();
+
+    /**
+     * Whether the calling thread is in a static initializer that has begun after the end of the thread's task or of its
+     * execution. The JVM runs an initializer only once: if JMC ended the thread there, no later execution could use the
+     * class. So the thread is not left over until the initializer has ended. It goes on as plain Java, and none of its
+     * operations reaches the scheduler or a strategy.
+     *
+     * @return whether it is
+     */
+    public static boolean isFinishingAnInitializer() {
+        return FINISHING.get() > 0 && LATE_INITIALIZERS.get() != null;
+    }
+
+    /**
+     * Called when the JVM begins a static initializer in the calling thread.
+     *
+     * @return whether it begins late; {@link #lateInitializerEnds} must then follow
+     */
+    static boolean initializerBegins() {
+        if (!isKnownThread() || !(isFinishingAnInitializer() || isLeftover() || JmcRuntime.isPastItsEnd())) {
+            return false;
+        }
+        Integer outer = LATE_INITIALIZERS.get();
+        LATE_INITIALIZERS.set(outer == null ? 1 : outer + 1);
+        FINISHING.incrementAndGet();
+        return true;
+    }
+
+    /** Called when an initializer has ended that began late. */
+    static void lateInitializerEnds() {
+        FINISHING.decrementAndGet();
+        int left = LATE_INITIALIZERS.get() - 1;
+        if (left == 0) {
+            LATE_INITIALIZERS.remove();
+        } else {
+            LATE_INITIALIZERS.set(left);
+        }
     }
 
     /**

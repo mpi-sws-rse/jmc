@@ -414,10 +414,15 @@ public final class JmcRefusal {
      * the calling thread does all of it, nothing is refused here; for parallel streams see {@link
      * #refuseDividedWork}. A thread that an earlier check has left behind is refused in this one.
      *
-     * @return {@code true} if a check is running and the calling thread runs no task
+     * @return {@code true} if a check is running and the calling thread runs no task, or if the thread is {@linkplain
+     *     Generation#isFinishingAnInitializer finishing an initializer}
      * @throws JmcUnsupportedFeatureException if such a thread goes on for too long
      */
     static boolean isUnknownThread() {
+        if (Generation.isFinishingAnInitializer()) {
+            // Such a thread goes on in the same way, and there is nothing to refuse.
+            return true;
+        }
         Run current = run;
         Thread caller = Thread.currentThread();
         if (current == null || caller == current.checker || Generation.isKnownThread()) {
