@@ -21,8 +21,8 @@ import java.util.concurrent.TimeUnit;
  * The agent's output for a fixed corpus — every class of {@code integration-test}'s main and test
  * output and of {@code core}'s test output — is the same with the option omitted and {@code off}.
  * Each list comes from {@link TransformHashLister} in a child JVM and is written to {@code
- * build/staticinit-offidentity/}. {@link OffModeReferenceIdentity} compares the same lists with
- * those of another build of the agent.
+ * build/staticinit-offidentity/}. {@link OffModeReferenceIdentityTest} compares the same lists
+ * with those of another build of the agent.
  *
  * <p>The corpus must be compiled: run with the extra Gradle tasks {@code
  * :integration-test:testClasses :core:testClasses}, or after runs of those modules. Classes whose

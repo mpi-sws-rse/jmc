@@ -12,6 +12,7 @@ import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
 import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
 import org.mpi_sws.jmc.checker.JmcModelChecker;
 import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
+import org.mpi_sws.jmc.runtime.JmcClassMetadata;
 import org.mpi_sws.jmc.runtime.JmcRefusal;
 import org.mpi_sws.jmc.uninstrumented.Library;
 
@@ -508,12 +509,20 @@ public class LibraryMethodTest {
         }
     }
 
-    /** The class is initialised once in the JVM, so the call is made by one program only. */
+    /**
+     * The first use of the class, in a thread, runs its initialiser, and the store is refused in
+     * the first execution. By default the agent moves the initialiser to another method before it
+     * looks at the store; if it manages static initialisation, it does so afterwards, and the
+     * message has the name in the class file. By default a second check finds the class unusable, so only one
+     * program uses it.
+     */
     @Test
     public void storeInAStaticInitialiser() {
+        boolean managed =
+                "on".equals(System.getProperty(JmcClassMetadata.MANAGED_STATICS_PROPERTY));
         assertEquals(
                 "not supported: a java.lang.Thread that JMC did not make, stored in an array in "
-                        + HERE + "$Fields.$staticInitBody",
+                        + HERE + "$Fields." + (managed ? "<clinit>" : "$staticInitBody"),
                 refusal("trust", () -> inThread(() -> caught(() -> same(Fields.ARRAY.length, 1)))));
     }
 }
