@@ -107,14 +107,12 @@ class JmtEventsThatHappenOnceTest {
         assertEquals(FAILURE, assertThrows(JmcCheckerException.class, () -> check("jmt", program)).getMessage());
     }
 
-    /** JMC repeats the events of an interface that is initialized already in every execution. */
+    /** JMC repeats the events of an interface that is initialized already in every execution, also if none uses it. */
     @Test
     void anInterfaceThatIsInitializedBefore() {
         JmtEventsThatHappenOnceProgram.use("interface");
-        JmcCheckerException e = assertThrows(JmcCheckerException.class, () -> check("jmt", () -> {
-            JmtEventsThatHappenOnceProgram.use("interface");
-            JmtEventsThatHappenOnceProgram.two(true);
-        }));
+        JmcCheckerException e = assertThrows(JmcCheckerException.class,
+                () -> check("jmt", () -> JmtEventsThatHappenOnceProgram.two(true)));
         assertEquals(FAILURE, e.getMessage());
         assertTrue(runs.get() > 1);
     }
