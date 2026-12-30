@@ -160,7 +160,11 @@ class RefusalAtTearDownTest {
         try {
             String message =
                     assertThrows(JmcCheckerException.class, () -> checker.replay(target(() -> {}))).getMessage();
-            assertTrue(message.contains("still runs at the end of the check (java.lang.Thread \"left\" in " + RefusalAtTearDownTest.class.getName() + "."), message);
+            assertTrue(
+                    message.contains(
+                            "still runs at the end of the check (java.lang.Thread \"left\" in "
+                                    + RefusalAtTearDownTest.class.getName()),
+                    message);
             checker.replay(
                     target(
                             () -> {

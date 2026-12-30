@@ -213,7 +213,13 @@ final class PlainThreads {
         String code = "";
         for (int i = stack.length - 1; i >= 0 && code.isEmpty(); i--) {
             if (!isOfTheJdk(stack[i])) {
-                code = " in " + stack[i].getClassName() + "." + stack[i].getMethodName();
+                String name = stack[i].getClassName();
+                int lambda = name.indexOf("$$Lambda");
+                code =
+                        " in "
+                                + (lambda >= 0
+                                        ? name.substring(0, lambda)
+                                        : name + "." + stack[i].getMethodName());
             }
         }
         return t.getClass().getName()
