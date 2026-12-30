@@ -695,9 +695,9 @@ public class JmcModelChecker {
         try {
             HaltTaskException halted = null;
             try {
-                target.invoke();
+                invoke(target);
             } catch (Throwable e) {
-                if (JmcRuntime.strategy().endedInDeadlock()) {
+                if (JmcRuntime.strategy().endedInDeadlock() && JmcRuntime.errorOfTheVirtualMachine(e) == null) {
                     LOGGER.debug("Main ended after a deadlock by {}", e.getClass().getName());
                 } else if (runOn && e instanceof HaltTaskException) {
                     JmcRuntime.checkBound();
@@ -745,7 +745,9 @@ public class JmcModelChecker {
                 }
                 throw HaltCheckerException.error(message);
             }
-            if (JmcRuntime.endsForDeadlock() && !JmcRuntime.strategy().endedInDeadlock()) {
+            if (JmcRuntime.endsForDeadlock()
+                    && !JmcRuntime.strategy().endedInDeadlock()
+                    && (thrown == null || JmcRuntime.errorOfTheVirtualMachine(thrown) == null)) {
                 // If the strategy has found it, the strategy decides whether the execution counts.
                 throw HaltTaskException.blocked(1L);
             }
@@ -777,6 +779,37 @@ public class JmcModelChecker {
             if (interrupted) {
                 Thread.currentThread().interrupt();
             }
+        }
+    }
+
+    /**
+     * Runs the target. If JMC had stopped main, by an assumption that does not hold for example, what a
+     * {@code finally} block throws after that is not a behaviour of the program, and what has stopped main
+     * is thrown in its place ({@link JmcRuntime#rethrowIfHalted}). Nor is a failure from before the
+     * stop that has not left main a behaviour: if main waits for ever in {@code close()} or a {@code
+     * finally} block, the failure never gets out. An error of the virtual machine is reported
+     * all the same, see {@link JmcRuntime#errorOfTheVirtualMachine}.
+     */
+    private static void invoke(JmcTestTarget target) {
+        try {
+            target.invoke();
+        } catch (Throwable e) {
+            if (JmcRuntime.isTaskHalted()
+                    && JmcRuntime.boundMessage() == null
+                    && !(e instanceof HaltCheckerException)
+                    && !(e instanceof ThreadExit)) {
+                VirtualMachineError error = JmcRuntime.errorOfTheVirtualMachine(e);
+                if (error == null) {
+                    JmcRuntime.rethrowIfHalted();
+                } else {
+                    LOGGER.error("In the clean-up of main, which JMC had stopped: {}", JmcRuntime.textOf(error));
+                    if (isSignal(ExceptionUtil.withoutReflection(e))) {
+                        // It came from close(), and Java throws what was thrown first.
+                        throw error;
+                    }
+                }
+            }
+            throw e;
         }
     }
 }
