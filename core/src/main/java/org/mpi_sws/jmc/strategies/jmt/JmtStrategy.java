@@ -493,6 +493,7 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
     public synchronized void initIteration(int iteration, JmcModelCheckerReport report)
             throws HaltCheckerException {
         super.initIteration(iteration, report);
+        initializedOnce = null;
         if (!Boolean.getBoolean(READ_VALUES_PROPERTY)) {
             throw HaltCheckerException.error(
                     "the strategy jmt needs the agent option readValues=true");
