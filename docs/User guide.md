@@ -398,11 +398,11 @@ whose class does not define one; and a generator that lives on from one executio
 
 ## Objects of the JDK that threads share
 
-A call to a JDK object that JMC does not replace is no event, for example `add` of an `ArrayList` or a `Vector`, `put` of a
+A call to a JDK object that JMC does not replace is no event, for example `add` of an `ArrayList`, `put` of a
 `HashMap` or a `Hashtable`, `append` of a `StringBuffer`, `nextInt` of a `Random`, or `System.setProperty`. JMC does not
 know that two such calls of different threads depend on each other:
 
-- `trust`, the estimators built on it and `jmt` can miss executions. If two threads call `add` on one `Vector`, `trust` and
+- `trust`, the estimators built on it and `jmt` can miss executions. If two threads call `add` on one `ArrayList`, `trust` and
   `jmt` explore one order of the two calls and say "completed". `trust` explores both orders if the threads hold a common
   lock or `synchronized` around the calls. `must` and `mp-state` see no such call either; see "Memory" in
   [must-api.md](must-api.md).
@@ -410,7 +410,7 @@ know that two such calls of different threads depend on each other:
   call they switch only if it runs code of the program, such as an `equals`. So no strategy finds an error that needs two
   threads inside such calls at the same time, such as an element that is lost when two threads call `add` on one
   `ArrayList`; the check passes, without a note. If the object has a monitor of its own, as a
-  `Vector` or a `Hashtable` has, the check can hang then.
+  `Hashtable` has, the check can hang then.
 
 So protect such an object with a lock that JMC models, or use a class that it replaces.
 
