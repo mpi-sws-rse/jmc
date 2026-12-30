@@ -32,31 +32,39 @@ public class JmtEventsThatHappenOnceProgram {
     }
 
     @JmcIgnoreInstrumentation
+    static final class WithBlocked {
+        static final Object VALUE = make();
+
+        static void use() {}
+    }
+
+    @JmcIgnoreInstrumentation
+    static final class WellBehaved {
+        static final Object VALUE = make();
+
+        static void use() {}
+    }
+
+    @JmcIgnoreInstrumentation
     static final class HolderBeforeAFailure {
         static final Object VALUE = make();
 
         static void use() {}
     }
 
-    /** The constructor of the replacement of the counter has an event. */
+    enum Constants {
+        ONE;
+
+        static final Object VALUE = make();
+
+        static void use() {}
+    }
+
+    /** The code of an enum has no events of its own. */
     enum Counters {
         ONE;
 
         final AtomicInteger count = new AtomicInteger();
-
-        static void use() {}
-    }
-
-    /** No events in the initializer. */
-    enum Plain {
-        ONE;
-
-        static void use() {}
-    }
-
-    /** Runs again in every execution. */
-    static final class Instrumented {
-        static Object value = make();
 
         static void use() {}
     }
@@ -92,9 +100,10 @@ public class JmtEventsThatHappenOnceProgram {
     static void use(String name) {
         switch (name) {
             case "class" -> Holder.use();
-            case "enum" -> Counters.use();
-            case "enum without events" -> Plain.use();
-            case "instrumented" -> Instrumented.use();
+            case "jmt-blocked" -> WithBlocked.use();
+            case "jmt-well-behaved" -> WellBehaved.use();
+            case "enum" -> Constants.use();
+            case "enum without events" -> Counters.use();
             case "in a thread" -> {
                 Thread t = new Thread(HolderThatAThreadUses::use);
                 t.start();

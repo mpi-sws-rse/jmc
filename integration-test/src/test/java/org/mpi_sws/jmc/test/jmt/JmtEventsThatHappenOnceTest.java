@@ -8,7 +8,6 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
-import org.junit.jupiter.params.provider.ValueSource;
 import org.mpi_sws.jmc.annotations.JmcIgnoreInstrumentation;
 import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
 import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
@@ -22,6 +21,8 @@ import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
  */
 @JmcIgnoreInstrumentation
 class JmtEventsThatHappenOnceTest {
+
+    private static final String FAILURE = "Assertion error: null";
 
     private final AtomicInteger runs = new AtomicInteger();
 
@@ -40,27 +41,38 @@ class JmtEventsThatHappenOnceTest {
 
     /** The initializer has run to its end, so the second check is one of a class that the program has used before. */
     @ParameterizedTest
-    @CsvSource({"class, Holder", "in a thread, HolderThatAThreadUses", "enum, Counters"})
+    @CsvSource({"class, Holder", "in a thread, HolderThatAThreadUses", "enum, Constants"})
     void theFirstCheckIsRefused(String name, String type) throws Exception {
         Runnable program = () -> {
             JmtEventsThatHappenOnceProgram.use(name);
             JmtEventsThatHappenOnceProgram.two(true);
         };
         JmcCheckerException e = assertThrows(JmcCheckerException.class, () -> check("jmt", program));
-        assertTrue(e.getMessage().startsWith("not supported: accesses to shared memory or other events in the static"
-                + " initializer of org.mpi_sws.jmc.test.jmt.JmtEventsThatHappenOnceProgram$" + type + ","), e.getMessage());
+        String text = "not supported: accesses to shared memory or other events in the static initializer of "
+                + JmtEventsThatHappenOnceProgram.class.getName() + "$" + type + ", which the JVM runs in the first"
+                + " execution only; let the program use the class before the check";
+        assertEquals(text, e.getMessage());
         assertEquals(1, runs.get());
-        assertEquals("null", assertThrows(Throwable.class, () -> check("jmt", program)).getMessage());
+        assertEquals(FAILURE, assertThrows(JmcCheckerException.class, () -> check("jmt", program)).getMessage());
     }
 
-    @ParameterizedTest
-    @ValueSource(strings = {"enum without events", "instrumented"})
-    void othersAreNot(String name) {
-        assertEquals("null", assertThrows(Throwable.class, () -> check("jmt", () -> {
-            JmtEventsThatHappenOnceProgram.use(name);
+    @Test
+    void anEnumWithoutEventsIsNot() {
+        JmcCheckerException e = assertThrows(JmcCheckerException.class, () -> check("jmt", () -> {
+            JmtEventsThatHappenOnceProgram.use("enum without events");
             JmtEventsThatHappenOnceProgram.two(true);
-        })).getMessage());
+        }));
+        assertEquals(FAILURE, e.getMessage());
         assertTrue(runs.get() > 1);
+    }
+
+    /** The other strategies of the family compute executions again too. */
+    @ParameterizedTest
+    @CsvSource({"jmt-blocked, WithBlocked", "jmt-well-behaved, WellBehaved"})
+    void theWholeFamily(String strategy, String type) {
+        JmcCheckerException e = assertThrows(JmcCheckerException.class,
+                () -> check(strategy, () -> JmtEventsThatHappenOnceProgram.use(strategy)));
+        assertTrue(e.getMessage().contains("$" + type + ", which the JVM runs"), e.getMessage());
     }
 
     /** jmt reports a failure only if it is certain, and it is not here. The refusal must not say "passed". */
