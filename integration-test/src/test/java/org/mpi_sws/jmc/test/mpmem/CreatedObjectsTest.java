@@ -30,6 +30,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 import org.mpi_sws.jmc.agent.CreatedNames;
+import org.mpi_sws.jmc.annotations.JmcIgnoreInstrumentation;
 import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
 import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
 import org.mpi_sws.jmc.checker.JmcModelChecker;
@@ -77,7 +78,13 @@ public class CreatedObjectsTest {
                                 .numIterations(1)
                                 .reportPath(reports.toString())
                                 .build())
-                .check(new JmcFunctionalTestTarget("created", program::run));
+                .check(
+                        new JmcFunctionalTestTarget(
+                                "created",
+                                () -> {
+                                    names.begin();
+                                    program.run();
+                                }));
         return names;
     }
 
@@ -118,6 +125,38 @@ public class CreatedObjectsTest {
                 };
         assertEquals(List.of("1 Base"), run(program).names);
         assertEquals(List.of("1 Base"), run(program).names);
+    }
+
+    @SuppressWarnings("removal")
+    static class WithAFinalizer {
+        static final Base MADE_ONCE = new Base(new int[1]);
+
+        @Override
+        protected void finalize() {}
+    }
+
+    @JmcIgnoreInstrumentation
+    static class NotInstrumented {
+        static final Base MADE_ONCE = new Base(null);
+
+        static Base made() {
+            return MADE_ONCE;
+        }
+    }
+
+    /** As for an enum. */
+    @Test
+    void notInAnotherInitializerThatRunsOnce() throws Exception {
+        for (Runnable use :
+                List.<Runnable>of(() -> WithAFinalizer.MADE_ONCE.hashCode(), () -> NotInstrumented.made().hashCode())) {
+            Runnable program =
+                    () -> {
+                        use.run();
+                        new Base(null);
+                    };
+            assertEquals(List.of("1 Base"), run(program).names);
+            assertEquals(List.of("1 Base"), run(program).names);
+        }
     }
 
     /** The object is known before its first field is written, and only once. */

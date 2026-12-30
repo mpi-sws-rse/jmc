@@ -674,11 +674,6 @@ public final class JmcRefusal {
         }
     }
 
-    /** Whether the calling thread is running the static initializer of an enum. */
-    static boolean isInAnEnumInitializer() {
-        return ENUM_INITIALIZERS.get()[0] != 0;
-    }
-
     /**
      * Called before an access to a field of an enum constant that can change, inside the
      * instrumented packages: the check ends as not supported. An enum constant is one object

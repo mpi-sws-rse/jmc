@@ -219,6 +219,8 @@ public interface SchedulingStrategy {
      *
      * <p>Events can name an object that never comes here: one made before this execution; an enum constant or a {@code Class};
      * one made by reflection, by deserialization, by code that is not instrumented, or by the clean-up of a stopped task;
+     * one made while the JVM runs a static initializer, also by the code that this calls. Most classes run theirs again
+     * in every later execution, and the objects do come then: see the event {@code START_STATIC_INIT_EVENT};
      * and an inner array of {@code Array.newInstance}. An object comes too late if the constructor of a superclass that is
      * not instrumented calls a method that the object's class overrides.
      *
@@ -226,6 +228,16 @@ public interface SchedulingStrategy {
      * @param object the object or array
      */
     default void created(Long taskId, Object object) {}
+
+    /**
+     * Whether {@link #created} is called. A strategy that defines that method has to return {@code true} here: the call
+     * costs time, since the stack of the calling thread is looked at for each object.
+     *
+     * @return {@code false} by default
+     */
+    default boolean needsCreatedObjects() {
+        return false;
+    }
 
     /**
      * Whether the strategy knows an atomic update as one event: a read event with the parameters {@code

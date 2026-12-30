@@ -31,6 +31,23 @@ public final class CreatedNames extends RandomSchedulingStrategy {
     }
 
     @Override
+    public boolean needsCreatedObjects() {
+        return true;
+    }
+
+    /**
+     * The program begins. What came before is of the static initializers of all classes that the JVM has loaded, those
+     * of other tests included, which JMC runs again at the start of an execution.
+     */
+    public void begin() {
+        names.clear();
+        threads.clear();
+        monitors.clear();
+        unknown.clear();
+        unknownValues.clear();
+    }
+
+    @Override
     public void created(Long taskId, Object object) {
         if (!taskId.equals(creators.computeIfAbsent(object, o -> taskId))) {
             unknown.add("two creators of " + object.getClass().getSimpleName());
