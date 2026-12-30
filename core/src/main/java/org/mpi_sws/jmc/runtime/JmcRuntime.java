@@ -1518,6 +1518,7 @@ public class JmcRuntime {
         if (JmcRefusal.refuseDividedWork(PLAIN_OUTSIDE.contains(event.getType()))) {
             return;
         }
+        refuseEventThatHappensOnce();
         HaltTaskException stop = null;
         Generation.beginDelivery();
         try {
@@ -1777,6 +1778,23 @@ public class JmcRuntime {
             }
         } finally {
             Generation.endDelivery();
+        }
+    }
+
+    /**
+     * Ends the check after this execution, if the strategy cannot do without the events that only this one has. The
+     * initializer runs to its end: a second check in the same JVM can then use the class.
+     */
+    private static void refuseEventThatHappensOnce() {
+        if (!strategy().refusesEventsThatHappenOnce() || JmcRefusal.refused() != null || hasTaskFailure()) {
+            return;
+        }
+        String once = initializerThatRunsOnce();
+        if (once != null) {
+            JmcRefusal.record(
+                    "accesses to shared memory or other events in the static initializer of " + once
+                            + ", which the JVM runs in the first execution only; let the program use the class before"
+                            + " the check");
         }
     }
 

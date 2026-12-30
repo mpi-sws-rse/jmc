@@ -482,6 +482,12 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
         return !wellBehavedOnly;
     }
 
+    /** The explorer follows an execution only if it can repeat its events. */
+    @Override
+    public boolean refusesEventsThatHappenOnce() {
+        return true;
+    }
+
     @Override
     public synchronized void initIteration(int iteration, JmcModelCheckerReport report)
             throws HaltCheckerException {
