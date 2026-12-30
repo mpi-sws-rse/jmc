@@ -1,0 +1,12 @@
+# The tests of BlockInfoManagerTest that have to fail with the BlockInfoManager that Spark 4.3.0 has published.
+# One line per test: its method, a tab, and the text that the failure has to contain. " | " separates two texts of which
+# one is enough: it depends on the order of the threads that a strategy finds first. A line holds for each strategy
+# (random, pct, trust). The tests that are not named here pass. With the repaired class all tests pass.
+aReaderOfARemovedBlockGetsNothing	task 2 has a lock on a removed block
+aWriterOfARemovedBlockGetsNothing	task 2 has a lock on a removed block
+aReaderThatDoesNotWaitGetsNothing	task 2 has a lock on a removed block
+aWriterThatDoesNotWaitGetsNothing	task 2 has a lock on a removed block
+aReaderDoesNotHoldTheOldBlock	task 2 has a lock on a removed block | is not locked for reading
+aWriterDoesNotHoldTheOldBlock	task 2 has a lock on a removed block | is not locked for reading
+aTaskWithAnOldReadLockGivesUpItsLocks	task 2 has ended and test_kept
+aTaskWithAnOldWriteLockGivesUpItsLocks	task 2 has ended and test_kept
