@@ -31,6 +31,11 @@ public final class CreatedNames extends RandomSchedulingStrategy {
     }
 
     @Override
+    public boolean needsCreatedObjects() {
+        return true;
+    }
+
+    @Override
     public void created(Long taskId, Object object) {
         if (!taskId.equals(creators.computeIfAbsent(object, o -> taskId))) {
             unknown.add("two creators of " + object.getClass().getSimpleName());

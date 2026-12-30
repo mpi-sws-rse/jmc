@@ -1642,13 +1642,13 @@ public class JmcRuntime {
 
     /**
      * Tells the strategy of an object that the calling task has created, if it is one of the check. Not while the JVM
-     * runs a static initializer in the calling thread: for an enum, a class with a finalizer and a class that is not
-     * instrumented it does so once, and only one execution would have the object. The initializer of any other class
+     * runs a static initializer in the calling thread: for an enum, an interface, a class with a finalizer and a class
+     * that is not instrumented it does so once, and only one execution would have the object. The initializer of any other class
      * runs again in every execution, but only the first time by the JVM: a strategy that is told of such objects has to
      * look at the event of its start.
      */
     static void created(Object object) {
-        if (taskOfCaller() == null || isBelowAStaticInitializer()) {
+        if (taskOfCaller() == null || !strategy().needsCreatedObjects() || isBelowAStaticInitializer()) {
             return;
         }
         try {

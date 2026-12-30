@@ -207,6 +207,11 @@ public class MeasureGraphCoverageStrategy implements SchedulingStrategy {
         this.schedulingStrategy.created(taskId, object);
     }
 
+    @Override
+    public boolean needsCreatedObjects() {
+        return this.schedulingStrategy.needsCreatedObjects();
+    }
+
     /** {@inheritDoc} */
     @Override
     public boolean missesRacesOnArrayElements() {
