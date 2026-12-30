@@ -141,6 +141,7 @@ class RefusalAtTearDownTest {
         JmcModelChecker checker =
                 new JmcModelChecker(
                         new JmcCheckerConfiguration.Builder()
+                                .numIterations(1)
                                 .reportPath(reportPath.toString())
                                 .strategyConstructor(config -> new Replays(reportPath))
                                 .build());
