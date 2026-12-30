@@ -18,7 +18,7 @@ Runnable example: [`examples/pingpong/PingPong.java`](examples/pingpong/PingPong
 | `handle.await()` | waits for the process to end; rethrows on the awaiting thread whatever ended the process body (e.g. an `AssertionError`) |
 | `handle.tid()`, `pending.tid()` | the process's identity, valid in the current execution only |
 | `MpProcess.self()` | the caller's `Tid` |
-| `MpProcess.assume(cond)` | `assume(false)` ends the calling process as *blocked*; the rest of the program continues |
+| `MpProcess.assume(cond)` | `assume(false)` stops the calling process there for good, as *blocked*, and its clean-up counts for nothing; the rest of the program continues. At present `must` still reports an assertion that fails in the clean-up, and refuses a call of this API there |
 
 Rules the runtime enforces:
 - every spawned process must be awaited (or have ended) before main returns; JMC does not wait for spawned tasks,

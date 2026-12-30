@@ -9,9 +9,13 @@ import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
  *
  * <p>Unlike an assertion, a failed assumption is not a bug: {@link #assume(boolean)} reports an
  * {@code ASSUME_EVENT} and yields, and when the condition is false it throws {@code
- * HaltTaskException.blocked(...)} to block the current task — pruning this execution from the search
- * rather than reporting a failure. It lets a test restrict exploration to schedules that satisfy a
- * precondition.
+ * HaltTaskException.blocked(...)} to block the current task. It lets a test restrict exploration to
+ * schedules that satisfy a precondition.
+ *
+ * <p>The rule: a failed assumption stops the task there for good, and its clean-up counts for nothing.
+ * What the task did before, and what the other tasks do, counts. At present the {@code finally} blocks
+ * of the task still run and the other tasks see their effects, so a check can report a failure that
+ * exists only because of them.
  */
 public class JmcAssume {
 

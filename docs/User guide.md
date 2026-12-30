@@ -71,10 +71,11 @@ An `Error` that the thread or the task catches itself does not fail the test. A 
 test in whichever thread it occurs. So does an exception of the strategy itself on an operation of the program, even if
 the program catches it: the strategy has lost an event, so the rest of the exploration cannot be trusted. An `Error`
 thrown there counts as one of the program, so it does not fail the test if the program catches it. An assumption that
-does not hold (`JmcAssume`) is no failure: it halts its thread or task, and whoever calls `get()` on that task. What
-the other threads do still counts. The `finally` blocks of the halted thread run, and it leaves its `synchronized`
-blocks: the other threads see what this writes and that it releases a lock. So a check can report a failure that exists
-only because of this clean-up. The processes of the message-passing API have
+does not hold (`JmcAssume`) is no failure. The rule: a failed assumption stops the task there for good, and its clean-up
+counts for nothing. What the task did before, and what the other threads do, counts. This version does not keep the rule
+in full: the `finally` blocks of the stopped thread run, it leaves its `synchronized` blocks, and the other threads see
+what this writes and that it releases a lock. So a check can report a failure that exists only because of this clean-up;
+no failure is missed. The processes of the message-passing API have
 [their own rules](must-api.md#failures-finally-assertions).
 
 ## Time limits
@@ -381,7 +382,8 @@ an array that a library uses, for example in `InputStream.read`, about an enum w
 instrumentation level `sync_points_only`; and of one array only the last 256 separate ranges of accesses are compared. Two threads
 whose order comes only from `Thread.isAlive()`, from `getState()`, or from a lock that is taken in code that JMC does not
 see get the limit although they do not race. `pct` switches threads at a few places only, so it needs more executions to show
-the race. The search for such elements takes about a microsecond for each access.
+the race. The search compares each access with at most these 256 ranges, so it takes about a microsecond for each access, whatever
+the size of the array; a program that does little else can take several times as long.
 
 To look for such races, use `trust`, or the agent option `readValues=true` (it cannot be set in the `jmc` block). The option
 gives `random` more places to switch threads, so it can need many more executions to find other bugs; `pct` suffers less.
