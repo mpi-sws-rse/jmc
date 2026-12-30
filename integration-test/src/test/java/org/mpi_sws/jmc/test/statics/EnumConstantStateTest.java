@@ -810,6 +810,33 @@ public class EnumConstantStateTest {
     }
 
     /**
+     * The declared type is a list, so the object decides, after the read. The agent does not
+     * replace what an enum creates: the object is the JDK's vector and not JMC's.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "trust"})
+    void vectorInAFieldDeclaredAsAList(String strategy) {
+        refused(
+                strategy,
+                EnumConstantStatePrograms.WithVectorAsList.class.getName(),
+                "names",
+                holds("java.util.Vector"),
+                EnumConstantStatePrograms::addsToVectorAsList);
+    }
+
+    /** As {@link #vectorInAFieldDeclaredAsAList}, for a static field. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "trust"})
+    void vectorInAStaticFieldDeclaredAsAList(String strategy) {
+        refusedStatic(
+                strategy,
+                EnumConstantStatePrograms.WithVectorAsList.class.getName(),
+                "ALL",
+                holds("java.util.Vector"),
+                EnumConstantStatePrograms::addsToStaticVectorAsList);
+    }
+
+    /**
      * The class of the constant has the access; the message names the enum, which declares the
      * field.
      */

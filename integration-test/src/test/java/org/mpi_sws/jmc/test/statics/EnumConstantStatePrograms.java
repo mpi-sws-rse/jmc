@@ -1221,6 +1221,27 @@ final class EnumConstantStatePrograms {
         return WithStaticStack.S.size();
     }
 
+    /** Its fields are declared as lists and hold vectors. */
+    enum WithVectorAsList {
+        ONE;
+
+        static final List<String> ALL = new Vector<>();
+
+        final List<String> names = new Vector<>();
+    }
+
+    /** Java gives 1. */
+    static int addsToVectorAsList() {
+        WithVectorAsList.ONE.names.add("a");
+        return WithVectorAsList.ONE.names.size();
+    }
+
+    /** Java gives 1. */
+    static int addsToStaticVectorAsList() {
+        WithVectorAsList.ALL.add("a");
+        return WithVectorAsList.ALL.size();
+    }
+
     /** Is changed by a class that the agent leaves out. */
     enum ByIgnoredClass {
         ONE;
