@@ -894,7 +894,8 @@ public class JmcModelChecker {
         } catch (RuntimeException e) {
             // A target that calls a method by reflection wraps what the method throws.
             if (ExceptionUtil.isAssertionError(e)) {
-                throw new JmcCheckerException("Assertion error in the replay: " + e.getMessage(), e);
+                String text = JmcRuntime.textOf(ExceptionUtil.withoutReflection(e));
+                throw new JmcCheckerException("Assertion error in the replay: " + text, e);
             }
             throw e;
         }

@@ -114,7 +114,7 @@ public class JmcTestExecutor {
         } else {
             LOGGER.info("The strategy does not read the stored schedule: the whole check runs again");
             checker.check(perIterationTarget(testMethod, instanceSource));
-            LOGGER.warn("The replay ended without a failure: with this seed the check has found none");
+            LOGGER.warn("The replay ended without a failure: the check has found none in the executions that ran");
         }
     }
 

@@ -1,5 +1,7 @@
 package org.mpi_sws.jmc.test.checker;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -7,9 +9,13 @@ import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.lang.reflect.Method;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.mpi_sws.jmc.annotations.JmcIgnoreInstrumentation;
 import org.mpi_sws.jmc.api.util.statements.JmcAssume;
 import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
 import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
@@ -91,6 +97,32 @@ public class ReplayFailsTest {
         assertTrue(textOf(again).contains(text), textOf(again));
         // What a test that expects the failure asks for.
         assertTrue(ExceptionUtil.isAssertionError(again.getCause()), "cause: " + again.getCause());
+    }
+
+    /** What a receiver has seen; no part of the program. */
+    @JmcIgnoreInstrumentation
+    static final class Seen {
+        static final List<Object> RECEIVERS = new ArrayList<>();
+    }
+
+    /** Fails always; notes its receiver. */
+    public void notesItsReceiver() {
+        Seen.RECEIVERS.add(this);
+        throw new AssertionError("always");
+    }
+
+    @Test
+    void aReplayUnderTrustIsOneRunOnTheReceiver(@TempDir Path reports) throws Exception {
+        Method method = ReplayFailsTest.class.getMethod("notesItsReceiver");
+        ReplayFailsTest receiver = new ReplayFailsTest();
+        assertThrows(JmcCheckerException.class,
+                () -> JmcTestExecutor.execute(method, receiver, configuration("trust", reports)));
+        Seen.RECEIVERS.clear();
+        JmcCheckerException e = assertThrows(JmcCheckerException.class,
+                () -> JmcTestExecutor.executeReplay(method, receiver, configuration("trust", reports)));
+        assertTrue(e.getMessage().contains("always"), e.getMessage());
+        assertEquals(1, Seen.RECEIVERS.size());
+        assertSame(receiver, Seen.RECEIVERS.get(0));
     }
 
     /** A program that has been repaired since. */
