@@ -283,7 +283,8 @@ final class JmcEnumState {
                 if (isValue(descriptor)) {
                     return null;
                 }
-                return new String[] {type, isOfConcurrency(descriptor) ? typeName(descriptor) : null};
+                String always = isOfConcurrency(descriptor) ? typeName(descriptor) : null;
+                return new String[] {type, always};
             }
             type = info.superName;
         }
