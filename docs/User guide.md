@@ -87,6 +87,18 @@ that they find. The same holds for a deadlock after a call that can end a wait i
 the execution: `Future.cancel`, `shutdownNow`, `invokeAll`, `invokeAny`, a periodic task, or an interrupt of main or of
 a pool's thread. The failure of a thread or task that came before is reported instead. `invokeAll` and `invokeAny` ignore their time limit.
 
+## Conditions, and tasks that wait for a worker
+
+- **Conditions**: `ReentrantLock.newCondition()` is refused ("not supported") under every strategy, and with it every
+  wait at a condition, with or without a time limit.
+- **Pools under `trust`, `trust-estimation`, `wg-trust-estimation` and `testor`**: a task that finds no free worker ends
+  the check as incomplete ("a task has to wait for a worker of a thread pool"), because the order in which such tasks
+  start is not explored. This holds for pools with two or more workers, and for a scheduled pool also with one. Use a
+  pool with as many workers as tasks, or the strategy `random` or `pct`, which do not explore every execution. In a pool
+  with one worker made by `newFixedThreadPool` or `newSingleThreadExecutor` tasks can wait: they run in the order of
+  their submission. Under these four strategies, `isTerminated()` of any pool that is shut down ends the check as
+  incomplete, unless the same thread has called `awaitTermination()` after the shutdown and before it.
+
 ## Threads that main does not join
 
 With the strategy `trust` and the estimators built on it, the other threads run on after main has ended, as in Java, and
@@ -101,6 +113,9 @@ the execution ends when none can go on.
 The strategies `random`, `pct` and `fair-pct` end an execution with main. What the other threads would do after
 that, a failure included, is not seen: let main join its threads. Such a thread still runs its `finally` blocks when it is
 ended, possibly while the next execution has begun, which can then read a static field that the block has written.
+
+A second `start()` of a thread throws `IllegalThreadStateException`, as in Java. If another thread has made the first one, the
+check refuses it, also when a join fixes the order: which of the two fails is no event.
 
 ## Threads that JMC does not control
 
@@ -120,6 +135,26 @@ libraries that are not instrumented have threads of their own, and these can run
   not explored the other orders. The same holds for any library that gives work to its own threads only sometimes.
 - **Not seen:** a thread that gets there only after the last execution has ended, and one that does nothing that is an
   event. Under `random` and `pct`, for example, accesses to array elements are no events by default.
+
+## Fields reached without a field instruction
+
+Instrumented code can read and write a field without naming it. JMC treats the ways differently:
+
+- `java.lang.reflect.Field`: `get`, `set` and their typed forms are events, as a direct access to the field is. A write to
+  a final field of an object is refused, because reads of final fields are no events. A write to a static final field, for
+  which Java throws an exception, can succeed in instrumented classes and is not refused.
+- `VarHandle`, `Unsafe` and the `get` and `set` methods of `java.lang.reflect.Array` are refused ("not supported"). Calls that
+  touch no shared memory, such as fences, look-ups, offsets and `allocateInstance`, are allowed. This holds under every
+  strategy, also for array elements under `random` and `pct`, where a direct access is no event.
+- `MethodHandle`: `invoke`, `invokeExact` and `invokeWithArguments` are allowed for a direct handle to a method or a
+  constructor, except to the methods named above that reach a field. Every other handle is refused, also a bound or
+  combined one, because JMC cannot tell what it does.
+- **Not seen:** the calls above made by `Method.invoke`; a handle that a library invokes; other methods of the JDK that the
+  program calls through a handle, such as `System.arraycopy`, which are modelled when called directly; and what classes do that are not
+  instrumented, among them enums and classes with a finalizer.
+- A lazy val of Scala 3 is expected to be refused in instrumented classes, because its code uses `Unsafe` or a `VarHandle`,
+  depending on the version of the compiler. This is not tested.
+- With `instrumentationLevel=sync_points_only` field accesses are no events, those by `Field` neither.
 
 ## Array elements
 
@@ -180,13 +215,30 @@ There are two remedies:
   and the Gradle plugin has no setting for it. Much of what it cannot handle ends with "not supported", for example an
   interface with a field that is not a constant, or under `trust` a class that is first used after a thread was started
   and then used by a second thread, main included. The static fields of an enum, and of a class that is not instrumented,
-  keep their values from one execution to the next.
+  keep their values from one execution to the next. A check also ends with "not supported" once a
+  class outside the instrumented packages has been loaded that reads or writes a static field of a
+  class inside them: that access would not initialise the class. The message names the class; have
+  it instrumented too. An access by reflection from such a class is not noticed, nor is an access
+  from a class of the packages `org.apache.logging.log4j` or `org.objectweb.asm` that is loaded
+  before the agent starts.
 
 Not everything is noticed: a difference in values alone, as long as the program reads, writes and locks the same, and a
 difference after the part that is run again.
 
 A correct program is refused too, with "not supported", if a part that is run again contains an operation that `trust`
-does not record: a number of `JmcRandom`, or an access through `null` whose exception the program catches.
+does not record: an access through `null` whose exception the program catches.
+
+## Random numbers
+
+A `JmcRandom` gets its numbers from the strategy under `random`, `pct`, `fair-pct`, `mp-random` and the estimators built
+on `random`. They try some values, not all. A seed given to `JmcRandom` is ignored. The strategies `trust`, `must`, `jmt`
+and `mp-state`, and those built on them, do not give any numbers: the check ends with an error that names the event
+`REACTIVE_EVENT_RANDOM_VALUE`. This includes a thread that JMC has halted and that asks in a `finally` block, because other
+threads can see the number: after a `JmcAssume`, or under `must` when it waits for ever. Under `must`, use `Nondet`: every choice is explored.
+
+**Not noticed:** random numbers of Java itself, such as `java.util.Random`, `Math.random()` and `ThreadLocalRandom`. No
+strategy chooses or records them. A check tries the values that happen to come, and it can say "completed" although
+another value fails.
 
 ## Visualizing the execution graphs
 
