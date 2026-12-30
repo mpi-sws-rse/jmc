@@ -44,6 +44,11 @@ public final class CreatedNames extends RandomSchedulingStrategy {
                 unknown.add(instance.getClass().getSimpleName());
             }
         }
+        if (event.getType() == JmcRuntimeEvent.Type.START_EVENT
+                && event.getTaskId() != 1L
+                && !threads.contains(event.getTaskId())) {
+            unknown.add("task " + event.getTaskId());
+        }
         if (event.getType() == JmcRuntimeEvent.Type.LOCK_ACQUIRED_EVENT) {
             monitors.add(JmcRuntimeUtils.objectOfMonitor(event.getParam("instance")));
         }

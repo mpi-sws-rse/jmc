@@ -1,6 +1,7 @@
 package org.mpi_sws.jmc.test.mpmem;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertSame;
 
 import org.junit.jupiter.api.Test;
@@ -19,6 +20,8 @@ import java.util.Vector;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentSkipListMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
@@ -147,6 +150,21 @@ public class CreatedObjectsTest {
                             int[] a = new int[1];
                             a[0] = 1;
                         });
+        assertEquals(Set.of(), names.unknown);
+    }
+
+    /** Also the threads of an executor, which JMC makes. */
+    @Test
+    void beforeTheStart() throws Exception {
+        CreatedNames names =
+                run(() -> {
+                            ExecutorService pool = Executors.newFixedThreadPool(2);
+                            pool.submit(() -> 1);
+                            pool.submit(() -> 2);
+                            pool.shutdown();
+                            new Thread(() -> {}).start();
+                        });
+        assertTrue(names.threads.size() >= 3, names.threads.toString());
         assertEquals(Set.of(), names.unknown);
     }
 
