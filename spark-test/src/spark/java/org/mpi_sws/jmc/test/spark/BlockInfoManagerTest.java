@@ -1,6 +1,7 @@
 package org.mpi_sws.jmc.test.spark;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.google.common.collect.ConcurrentHashMultiset;
@@ -184,7 +185,10 @@ public class BlockInfoManagerTest {
         }
     }
 
-    /** Main removes the block while task 2 asks for a lock. Until then main holds it, so nothing is left. */
+    /**
+     * Main removes the block while task 2 asks for a lock. Main holds the block for writing until it is
+     * removed. So there is no time at which task 2 can get it, and its call has to return nothing.
+     */
     private static void remove(boolean write, boolean blocking) {
         Blocks blocks = new Blocks();
         blocks.register();
@@ -353,9 +357,10 @@ public class BlockInfoManagerTest {
      * Checks a program. A thread that waits for ever is no failure for JMC, only a blocked execution, so the
      * report has to have none.
      *
-     * @return the number of executions
+     * @param orders the number of executions that trust needs for all orders of the threads. With the
+     *     published class a program that shows the race fails before this number is compared.
      */
-    private static int executions(String strategy, Runnable program) throws JmcCheckerException {
+    private static void explore(String strategy, int orders, Runnable program) throws JmcCheckerException {
         JmcModelCheckerReport report =
                 new JmcModelChecker(
                                 new JmcCheckerConfiguration.Builder()
@@ -366,70 +371,92 @@ public class BlockInfoManagerTest {
                                         .build())
                         .check(new JmcFunctionalTestTarget("block-info-manager", program::run));
         assertEquals(0, report.getBlockedIterations(), "executions in which a thread waits for ever");
-        int total = report.getTotalIterations();
-        assertTrue(total > 1, "only one order was explored");
         if (strategy.equals("trust")) {
-            assertTrue(total < EXECUTIONS, "trust did not come to its end");
+            assertNull(report.getIncomplete(), "trust did not come to its end");
+            assertEquals(orders, report.getTotalIterations(), "executions of trust");
+        } else {
+            assertTrue(report.getTotalIterations() > 1, "only one order was explored");
         }
-        return total;
+    }
+
+    /** Whether the class on the class path gives a lock on a removed block. */
+    private static boolean hasRace() {
+        try {
+            explore("trust", 3, () -> remove(false, true));
+            return false;
+        } catch (JmcCheckerException e) {
+            return true;
+        }
     }
 
     @ParameterizedTest(name = "{displayName} {0}")
     @ValueSource(strings = {"random", "pct", "trust"})
     public void aReaderOfARemovedBlockGetsNothing(String strategy) throws JmcCheckerException {
-        executions(strategy, () -> remove(false, true));
+        explore(strategy, 3, () -> remove(false, true));
     }
 
     @ParameterizedTest(name = "{displayName} {0}")
     @ValueSource(strings = {"random", "pct", "trust"})
     public void aWriterOfARemovedBlockGetsNothing(String strategy) throws JmcCheckerException {
-        executions(strategy, () -> remove(true, true));
+        explore(strategy, 3, () -> remove(true, true));
     }
 
     @ParameterizedTest(name = "{displayName} {0}")
     @ValueSource(strings = {"random", "pct", "trust"})
     public void aReaderThatDoesNotWaitGetsNothing(String strategy) throws JmcCheckerException {
-        executions(strategy, () -> remove(false, false));
+        explore(strategy, 3, () -> remove(false, false));
     }
 
     @ParameterizedTest(name = "{displayName} {0}")
     @ValueSource(strings = {"random", "pct", "trust"})
     public void aWriterThatDoesNotWaitGetsNothing(String strategy) throws JmcCheckerException {
-        executions(strategy, () -> remove(true, false));
+        explore(strategy, 3, () -> remove(true, false));
     }
 
     @ParameterizedTest(name = "{displayName} {0}")
     @ValueSource(strings = {"random", "pct", "trust"})
     public void aReaderDoesNotHoldTheOldBlock(String strategy) throws JmcCheckerException {
-        executions(strategy, () -> removeAndRegister(false));
+        explore(strategy, 15, () -> removeAndRegister(false));
     }
 
     @ParameterizedTest(name = "{displayName} {0}")
     @ValueSource(strings = {"random", "pct", "trust"})
     public void aWriterDoesNotHoldTheOldBlock(String strategy) throws JmcCheckerException {
-        executions(strategy, () -> removeAndRegister(true));
+        explore(strategy, 15, () -> removeAndRegister(true));
     }
 
-    /** The removed block comes first when the task ends, so an exception there hides the kept block. */
+    /**
+     * The removed block comes first when the task ends, so an exception there hides the kept block.
+     *
+     * <p>Not with random: in most seeds it does not find the failure within 1,000 executions.
+     */
     @ParameterizedTest(name = "{displayName} {0}")
-    @ValueSource(strings = {"random", "pct", "trust"})
+    @ValueSource(strings = {"pct", "trust"})
     public void aTaskWithAnOldReadLockGivesUpItsLocks(String strategy) throws JmcCheckerException {
-        executions(strategy, () -> endTask(false, false));
+        explore(strategy, 8, () -> endTask(false, false));
     }
 
-    /** The kept block comes first and is free before the exception: right even with an old lock. */
+    /**
+     * The kept block comes first and is free before the exception: right even with an old lock. So this test
+     * passes with both classes. The repaired one looks into the map once more, so it has more orders.
+     */
     @ParameterizedTest(name = "{displayName} {0}")
     @ValueSource(strings = {"random", "pct", "trust"})
     public void aTaskWithAnOldReadLockGivesUpItsLocksInTheOtherOrder(String strategy)
             throws JmcCheckerException {
-        executions(strategy, () -> endTask(false, true));
+        int orders = strategy.equals("trust") && hasRace() ? 6 : 8;
+        explore(strategy, orders, () -> endTask(false, true));
     }
 
-    /** All write locks come before the read locks, so here the order of the two blocks does not matter. */
+    /**
+     * All write locks come before the read locks, so here the order of the two blocks does not matter.
+     *
+     * <p>Not with random: in most seeds it does not find the failure within 1,000 executions.
+     */
     @ParameterizedTest(name = "{displayName} {0}")
-    @ValueSource(strings = {"random", "pct", "trust"})
+    @ValueSource(strings = {"pct", "trust"})
     public void aTaskWithAnOldWriteLockGivesUpItsLocks(String strategy) throws JmcCheckerException {
-        executions(strategy, () -> endTask(true, true));
+        explore(strategy, 8, () -> endTask(true, true));
     }
 
     /**
@@ -439,19 +466,13 @@ public class BlockInfoManagerTest {
     @ParameterizedTest(name = "{displayName} {0}")
     @ValueSource(strings = {"random", "pct", "trust"})
     public void twoWritersWait(String strategy) throws JmcCheckerException {
-        int total = executions(strategy, BlockInfoManagerTest::writers);
-        if (strategy.equals("trust")) {
-            assertEquals(46, total);
-        }
+        explore(strategy, 46, BlockInfoManagerTest::writers);
     }
 
     /** Task 2 comes before the removal and waits, or after it. */
     @ParameterizedTest(name = "{displayName} {0}")
     @ValueSource(strings = {"random", "pct", "trust"})
     public void aTaskRegistersARemovedBlockAgain(String strategy) throws JmcCheckerException {
-        int total = executions(strategy, BlockInfoManagerTest::registerAgain);
-        if (strategy.equals("trust")) {
-            assertEquals(2, total);
-        }
+        explore(strategy, 2, BlockInfoManagerTest::registerAgain);
     }
 }
