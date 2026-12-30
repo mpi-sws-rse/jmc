@@ -874,6 +874,9 @@ public final class SplitWorker implements MustStrategy.SplitControl {
                     .strategyConstructor(c -> strategy)
                     .timeout(Duration.ofSeconds(worker.run.get("timeoutSeconds").getAsLong()))
                     .build();
+            // A worker reports a full heap itself, as a failure that can be retried; the checker's own end as
+            // incomplete would not reach the result of the split.
+            System.setProperty(JmcModelChecker.HEAP_PROPERTY, "0");
             new JmcModelChecker(config).check(new JmcFunctionalTestTarget(worker.run.get("program").getAsString(),
                     () -> MpProcess.runMain(program)));
             if (!worker.verified) {

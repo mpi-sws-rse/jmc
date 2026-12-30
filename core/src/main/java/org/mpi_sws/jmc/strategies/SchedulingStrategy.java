@@ -66,10 +66,12 @@ public interface SchedulingStrategy {
     }
 
     /**
-     * Whether executions are left that the strategy would still explore. Asked when the bound on iterations
-     * ends the check without a failure, at most once, after the last {@link #resetIteration} and after {@link
-     * ExecutionReportingStrategy#reportLastIteration}. If so, the check ends as incomplete, and the report says
-     * why. A strategy that never claims to have explored every execution leaves the default.
+     * Whether executions are left that the strategy would still explore. Asked when the bound on iterations, or
+     * the checker's watch of the heap, ends the check without a failure, at most once, after the last {@link
+     * #resetIteration} and after {@link ExecutionReportingStrategy#reportLastIteration}. If so, the check ends as
+     * incomplete, and the report says why. A strategy that never claims to have explored every execution leaves
+     * the default, and must leave it: the checker takes a strategy that defines this method for one that explores
+     * every execution.
      *
      * <p>No iteration follows, so the strategy may search for the next execution to find the answer, and change
      * its state by that; {@link #teardown} must still work. It must say no if the bound is exactly the number of
@@ -78,6 +80,17 @@ public interface SchedulingStrategy {
      * @return whether the exploration is not complete
      */
     default boolean hasUnexplored() {
+        return false;
+    }
+
+    /**
+     * Whether the strategy itself ends its exploration when the heap of the JVM is nearly full, and says so in the
+     * report. The checker then leaves the heap to the strategy; for any other strategy it looks at the heap
+     * between two iterations and ends the check there.
+     *
+     * @return whether the strategy watches the heap
+     */
+    default boolean watchesTheHeap() {
         return false;
     }
 

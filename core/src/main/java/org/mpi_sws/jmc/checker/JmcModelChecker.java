@@ -18,6 +18,9 @@ import org.mpi_sws.jmc.runtime.ThreadExit;
 import org.mpi_sws.jmc.solver.SolverUtil;
 import org.mpi_sws.jmc.strategies.ExecutionReportingStrategy;
 import org.mpi_sws.jmc.strategies.SchedulingStrategy;
+import org.mpi_sws.jmc.strategies.estimation.EstimationStrategy;
+import org.mpi_sws.jmc.strategies.state.HeapWatch;
+import org.mpi_sws.jmc.strategies.trust.MeasureGraphCoverageStrategy;
 import org.mpi_sws.jmc.util.ExceptionUtil;
 
 import java.util.List;
@@ -38,6 +41,54 @@ public class JmcModelChecker {
 
     /** Logger for run-level progress and error reporting. */
     private static final Logger LOGGER = LogManager.getLogger(JmcModelChecker.class);
+
+    /**
+     * The system property that sets when the checker ends a check because the heap of the JVM is nearly full: a
+     * percentage of the greatest heap size, from 1 to 100; 0 turns the check off. Without it the limit is 90. The
+     * heap is looked at between two iterations; while less than the limit is in use that costs two calls of the
+     * runtime. From the limit on, one collection is asked for, and the check ends if the part in use is still
+     * within 10 points of the limit. A strategy that watches the heap itself ({@code mp-state}) is left alone.
+     * A JVM that ignores requests for a collection ({@code -XX:+DisableExplicitGC}) makes garbage count as in use,
+     * so the check can end there although a collection would have made room. The workers of a split check turn
+     * the check off: each is a JVM of its own that reports a full heap in its own way, and an end as incomplete
+     * here would not be carried into the result of the split.
+     */
+    public static final String HEAP_PROPERTY = "jmc.maxHeapPercent";
+
+    /**
+     * What the report says when the checker ended the check because the heap was nearly full, before every
+     * execution that was asked for had run or every execution had been explored; the number of executions that
+     * ran follows it.
+     */
+    public static final String ENDED_BY_THE_HEAP =
+            "the check ended early because the heap was nearly full; give the JVM more memory (-Xmx) or bound the"
+                    + " check";
+
+    /**
+     * Whether a strategy claims to explore every execution, so that its answer to {@link
+     * SchedulingStrategy#hasUnexplored} says whether a check that ends early is incomplete. A strategy that samples
+     * leaves the default of that method, which answers no for another reason: it never claims to be complete. An
+     * estimation answers no too, since its iterations are trials.
+     *
+     * @param strategy the strategy of the check
+     * @return whether the strategy defines {@code hasUnexplored} itself
+     */
+    static boolean exploresEveryExecution(SchedulingStrategy strategy) {
+        if (strategy instanceof MeasureGraphCoverageStrategy coverage) {
+            strategy = coverage.measured();
+        }
+        if (strategy instanceof EstimationStrategy) {
+            return false;
+        }
+        try {
+            return strategy.getClass().getMethod("hasUnexplored").getDeclaringClass() != SchedulingStrategy.class;
+        } catch (NoSuchMethodException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** Tells when the heap is nearly full of what the strategy keeps; asked between two iterations. */
+    private final HeapWatch heap = HeapWatch.ofJvm(HEAP_PROPERTY);
 
     /** The immutable configuration driving this run (iterations, strategy, timeout, ...). */
     private final JmcCheckerConfiguration config;
@@ -476,6 +527,26 @@ public class JmcModelChecker {
                         }
                         throw HaltCheckerException.ok();
                     }
+                    if (successfulIteration && !JmcRuntime.strategy().watchesTheHeap() && heap.full()) {
+                        // Between two iterations, as the bound above: what the strategy holds for this
+                        // iteration is reported first, and a failure among it ends the check in place of
+                        // the heap.
+                        reportLastIteration();
+                        LOGGER.warn("The heap is nearly full after {} iterations ({}); the check ends here",
+                                iteration, heap.found());
+                        // Not noted only if a strategy that explores every execution has none left. A strategy
+                        // that samples has no end of its own: whatever it was asked for, it ran less.
+                        if (!exploresEveryExecution(JmcRuntime.strategy()) || JmcRuntime.strategy().hasUnexplored()) {
+                            // The local bound grows with each re-execution; the count is taken against the bound
+                            // that was asked for.
+                            boolean bounded = numIterations != 0;
+                            int counted = iteration - (numIterations - config.getNumIterations());
+                            JmcRuntime.noteEndedByALimit(ENDED_BY_THE_HEAP + ": after "
+                                    + (bounded ? counted + " of " + config.getNumIterations() : "" + iteration)
+                                    + " executions");
+                        }
+                        throw HaltCheckerException.ok();
+                    }
                     long curTime = System.currentTimeMillis();
                     if (timeoutMarker != 0L && curTime > timeoutMarker && successfulIteration) {
                         // Likewise in place of the timeout.
@@ -569,9 +640,15 @@ public class JmcModelChecker {
                 throw unexpected(new JmcUnsupportedFeatureException(late), report);
             }
             int totalIterations = report.getTotalIterations();
-            LOGGER.info("Model checking explored: {} completed iterations", totalIterations -
-                    report.getBlockedIterations());
-            LOGGER.info("Model checking explored: {} blocked iterations", report.getBlockedIterations());
+            int completed = report.getCompletedIterations();
+            int blocked = report.getBlockedIterations();
+            LOGGER.info("Model checking explored: {} completed iterations", completed);
+            LOGGER.info("Model checking explored: {} blocked iterations", blocked);
+            if (completed + blocked != totalIterations) {
+                // A strategy that stops an iteration at a state it has visited before, or at one of its limits.
+                LOGGER.info("Model checking explored: {} iterations that ended before the end of an execution",
+                        totalIterations - completed - blocked);
+            }
             report.setLimits(CheckLimits.noted());
             logLimits(report.getLimits());
         }

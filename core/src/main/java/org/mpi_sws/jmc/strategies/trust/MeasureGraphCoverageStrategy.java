@@ -344,6 +344,11 @@ public class MeasureGraphCoverageStrategy implements SchedulingStrategy {
     }
 
     @Override
+    public boolean watchesTheHeap() {
+        return schedulingStrategy.watchesTheHeap();
+    }
+
+    @Override
     public boolean needsAnEventInEachStep() {
         return schedulingStrategy.needsAnEventInEachStep();
     }

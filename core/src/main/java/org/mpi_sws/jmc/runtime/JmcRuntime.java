@@ -1474,12 +1474,16 @@ public class JmcRuntime {
         if (JmcRefusal.refuseDividedWork(PLAIN_OUTSIDE.contains(event.getType()))) {
             return;
         }
+        HaltTaskException stop = null;
         Generation.beginDelivery();
         try {
             StaticInit.beforeEvent();
             StartedThreads.note(event);
             SharedArrays.event(event);
             deliver(event);
+        } catch (HaltTaskException t) {
+            noteCutShort(t, true);
+            stop = t;
         } catch (Throwable t) {
             noteCutShort(t, true);
             if (t instanceof HaltExecutionException) {
@@ -1489,6 +1493,14 @@ public class JmcRuntime {
             throw t;
         } finally {
             Generation.endDelivery();
+        }
+        if (stop != null) {
+            if (scheduler.isBoundPassed()) {
+                // The program can catch the stop and call again, for ever. No scheduling step comes then unless this
+                // one, and only such a step ends the execution at the bound of the events.
+                JmcRuntime.yield();
+            }
+            throw stop;
         }
     }
 

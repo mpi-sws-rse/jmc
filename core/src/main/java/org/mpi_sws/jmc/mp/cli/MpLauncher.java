@@ -753,7 +753,12 @@ public final class MpLauncher {
             int blocked = report.getBlockedIterations();
             System.out.println("ran:        " + total + " iterations");
             System.out.println("blocked:    " + blocked + " (counted by the strategy)");
-            System.out.println("completed:  " + (total - blocked));
+            int completed = report.getCompletedIterations();
+            System.out.println("completed:  " + completed);
+            if (completed + blocked != total) {
+                System.out.println("cut short:  " + (total - completed - blocked)
+                        + " (ended at a state visited before, or at a limit)");
+            }
             System.out.printf(
                     Locale.ROOT,
                     "rate:       %.1f iterations/s%n",

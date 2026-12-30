@@ -273,7 +273,7 @@ public class JmcMethodTestDescriptor extends AbstractTestDescriptor
                 if (testMethod.getAnnotation(JmcExpectExecutions.class) != null) {
                     JmcExpectExecutions expectExecutions =
                             testMethod.getAnnotation(JmcExpectExecutions.class);
-                    int completeIteration = report.getTotalIterations() - report.getBlockedIterations();
+                    int completeIteration = report.getCompletedIterations();
                     if (completeIteration != expectExecutions.value()) {
                         throw new JmcCheckerException(
                                 "Expected "

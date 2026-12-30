@@ -421,6 +421,12 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
     /** The number of iterations that ended in a blocked terminal state. */
     private int blockedIterations;
 
+    /**
+     * The number of iterations that ended in a complete terminal state. The other iterations, neither completed
+     * nor blocked, stopped at a state visited before or at a limit.
+     */
+    private int completedIterations;
+
     /** Main has ended the check itself: the search was stopped there, and the log says so. */
     private boolean endedByProgram;
 
@@ -455,6 +461,11 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
 
     /** Tells when the heap is nearly full of what the search remembers; looked at between iterations. */
     private HeapWatch heap = HeapWatch.ofJvm();
+
+    @Override
+    public boolean watchesTheHeap() {
+        return true;
+    }
 
     /** Whether the search was stopped because the heap was nearly full. Never reset. */
     private boolean heapFull;
@@ -975,6 +986,7 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
                 blockedGraphs.clear();
                 terminalBlockedByKey.clear();
                 blockedIterations = 0;
+                completedIterations = 0;
             } else if (search.status() == Search.Status.RUNNING) {
                 if (!searchClosed) {
                     // Main ended the iteration by a path the strategy did not see as a state.
@@ -990,9 +1002,12 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
                     }
                     if (terminalReached && terminalBlocked) {
                         blockedIterations++;
-                        if (report != null) {
-                            report.setBlockedIterations(blockedIterations);
-                        }
+                    } else if (terminalReached) {
+                        completedIterations++;
+                    }
+                    if (report != null) {
+                        report.setBlockedIterations(blockedIterations);
+                        report.setCompletedIterations(completedIterations);
                     }
                     // Backtracks: the next iteration takes the next open decision.
                     search.endIteration();
@@ -1025,6 +1040,7 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
             return;
         }
         report.setBlockedIterations(blockedIterations);
+        report.setCompletedIterations(completedIterations);
         logOutcome();
         if (mainMessagePending) {
             mainMessagePending = false;
