@@ -223,13 +223,17 @@ while read -r TEST; do
 done < <(comm -13 "$OUT/found" "$OUT/ran")
 
 # A test that an assumption ended has started and is in the results of JUnit as skipped: named here, since it has
-# shown nothing. A row of a parameterized test counts by itself.
+# shown nothing. A row of a parameterized test counts by itself, and the results name it without its method, as in
+# "Class#[1] random". The output of the tests is left out, as in keep: a test can print such lines.
 find "$OUT/results" -name 'TEST-*.xml' -print0 | sort -z | xargs -0 -r awk '
-  /<testcase / {
+  FNR == 1 { cut = 0 }
+  /^ *<system-(out|err)><!\[CDATA\[/ { cut = 1 }
+  !cut && /^ *<testcase / {
     name = $0; sub(/.*<testcase name="/, "", name); sub(/".*/, "", name)
     class = $0; sub(/.* classname="/, "", class); sub(/".*/, "", class)
   }
-  /<skipped/ { print class "#" name }
+  !cut && /^ *<skipped/ { print class "#" name }
+  /\]\]><\/system-(out|err)>/ { cut = 0 }
 ' > "$OUT/skipped"
 
 echo "===================== test summary (elapsed ${SECONDS}s) ====================="
