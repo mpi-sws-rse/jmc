@@ -187,7 +187,8 @@ class ArrayMethodPrograms {
             return Arrays.asList(words.length == 2 ? words : new String[] {"x"});
         }
 
-        private final int[] cell = {0};
+        /** Static: a use of an array in a field of a constant is refused. */
+        private static final int[] cell = {0};
 
         void increment() {
             cell[0]++;

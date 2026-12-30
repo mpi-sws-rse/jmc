@@ -27,13 +27,16 @@ import java.util.function.Consumer;
  */
 public class LibraryPoolTest {
 
-    /** The agent does not transform enums, so these are pools of the JDK. */
+    /**
+     * The agent does not replace the classes that an enum names, so these are pools of the JDK. The
+     * fields are static: those of a constant are refused.
+     */
     private enum Pools {
         ONE;
 
-        final ThreadPoolExecutor pool =
+        static final ThreadPoolExecutor pool =
                 new ThreadPoolExecutor(1, 1, 1, TimeUnit.SECONDS, new LinkedBlockingQueue<>());
-        final ScheduledThreadPoolExecutor scheduled = new ScheduledThreadPoolExecutor(1);
+        static final ScheduledThreadPoolExecutor scheduled = new ScheduledThreadPoolExecutor(1);
     }
 
     private static JmcModelCheckerReport check(String strategy, Runnable program)
@@ -64,24 +67,24 @@ public class LibraryPoolTest {
         refused(
                 strategy,
                 "ThreadPoolExecutor.execute(Runnable)",
-                () -> Pools.ONE.pool.execute(LibraryPoolTest::fail));
+                () -> Pools.pool.execute(LibraryPoolTest::fail));
         refused(
                 strategy,
                 "ThreadPoolExecutor.submit(Runnable)",
-                () -> Pools.ONE.pool.submit(LibraryPoolTest::fail));
+                () -> Pools.pool.submit(LibraryPoolTest::fail));
         refused(
                 strategy,
                 "ThreadPoolExecutor.getActiveCount()",
-                () -> Pools.ONE.pool.getActiveCount());
+                () -> Pools.pool.getActiveCount());
         refused(
                 strategy,
                 "ScheduledThreadPoolExecutor.schedule(Runnable, long, TimeUnit)",
-                () -> Pools.ONE.scheduled.schedule(LibraryPoolTest::fail, 1, TimeUnit.SECONDS));
+                () -> Pools.scheduled.schedule(LibraryPoolTest::fail, 1, TimeUnit.SECONDS));
         refused(
                 strategy,
                 "ThreadPoolExecutor.execute(Runnable)",
                 () -> {
-                    Consumer<Runnable> execute = Pools.ONE.pool::execute;
+                    Consumer<Runnable> execute = Pools.pool::execute;
                     List.<Runnable>of(LibraryPoolTest::fail).forEach(execute);
                 });
     }
