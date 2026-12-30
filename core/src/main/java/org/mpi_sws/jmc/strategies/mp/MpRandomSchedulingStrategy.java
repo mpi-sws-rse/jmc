@@ -24,6 +24,7 @@ import org.mpi_sws.jmc.runtime.scheduling.PrimitiveValue;
 import org.mpi_sws.jmc.runtime.scheduling.SchedulingChoice;
 import org.mpi_sws.jmc.runtime.scheduling.SchedulingChoiceValue;
 import org.mpi_sws.jmc.strategies.RandomSchedulingStrategy;
+import org.mpi_sws.jmc.strategies.StaticInitRules;
 import org.mpi_sws.jmc.strategies.must.MustStrategy;
 
 import java.util.ArrayList;
@@ -246,6 +247,12 @@ public class MpRandomSchedulingStrategy extends RandomSchedulingStrategy
      */
     public MpRandomSchedulingStrategy(Long seed, String reportPath) {
         super(seed, reportPath);
+    }
+
+    /** Not tested with message passing. */
+    @Override
+    public StaticInitRules staticInitRules() {
+        return StaticInitRules.NONE;
     }
 
     @Override
