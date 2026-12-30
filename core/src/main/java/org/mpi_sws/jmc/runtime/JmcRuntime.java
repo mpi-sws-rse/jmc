@@ -1318,7 +1318,9 @@ public class JmcRuntime {
      */
     public static void updateEvent(JmcRuntimeEvent event) throws HaltTaskException {
         if (isOutside()) {
-            // The strategy does not get the event, so a cutoff run is told here.
+            // The strategy does not get the event, so a cutoff run is told here. It knows already of a thread that
+            // isOutside() has refused; this is for the time after the check, and for an evaluation at a reset.
+            org.mpi_sws.jmc.strategies.mp.ApiCallers.noteEvaluation();
             org.mpi_sws.jmc.strategies.mp.ApiCallers.note();
             if (!PLAIN_OUTSIDE.contains(event.getType())) {
                 refuseOutside("the operation of a " + event.getType());
