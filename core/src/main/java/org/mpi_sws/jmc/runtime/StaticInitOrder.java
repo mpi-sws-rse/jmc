@@ -203,6 +203,9 @@ public final class StaticInitOrder {
      */
     private static final Map<Object, String> FAILED_IN = new ConcurrentHashMap<>();
 
+    /** The entries of {@link #FAILED_IN} for initializers that have begun late. */
+    private static final Map<Object, String> LATE_FAILURES = new ConcurrentHashMap<>();
+
     /** Whether {@link #INTERFACES} has an element. */
     private static volatile boolean anyInterface;
 
@@ -219,8 +222,9 @@ public final class StaticInitOrder {
         if (frame.late) {
             lateOnes.incrementAndGet();
         }
-        RUNNING.get().push(frame);
+        // In this order: after an error of the JVM in between, the number is too large, which only costs time.
         running.incrementAndGet();
+        RUNNING.get().push(frame);
     }
 
     /**
@@ -332,10 +336,22 @@ public final class StaticInitOrder {
             String refused = start + "; JMC cannot run it again, so the check cannot go on";
             FAILED_IN.putIfAbsent(check, refused);
             if (isInALateOne()) {
-                // Java does not run this code, and there may be no next execution.
-                JmcRefusal.record(refused);
+                LATE_FAILURES.putIfAbsent(check, refused);
             }
         }
+    }
+
+    /**
+     * Says why the check under way cannot pass although nothing was refused: clean-up code that Java does not run was
+     * the first to use a class, and the initializer has failed there. To be asked when the check would pass, since a
+     * failure of the program comes first; after an execution that is not the last, the next one is refused.
+     *
+     * @return the text of the refusal, or {@code null} if there is no reason
+     */
+    public static String failedLate() {
+        Object check = JmcRefusal.current();
+        String text = check == null ? null : LATE_FAILURES.get(check);
+        return text == null ? null : "not supported: " + text;
     }
 
     /** Names what ended an initializer: the program's throwable, or JMC ending the thread. */
@@ -413,6 +429,7 @@ public final class StaticInitOrder {
         if (!FAILED_IN.isEmpty()) {
             Object check = JmcRefusal.current();
             FAILED_IN.keySet().removeIf(other -> other != check);
+            LATE_FAILURES.keySet().removeIf(other -> other != check);
             String text = check == null ? null : FAILED_IN.get(check);
             if (text != null) {
                 JmcRefusal.record(text);

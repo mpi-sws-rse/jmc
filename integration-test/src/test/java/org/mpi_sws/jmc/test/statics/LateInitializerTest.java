@@ -250,11 +250,13 @@ class LateInitializerTest {
     @ValueSource(strings = {"random", "pct", "fair-pct", "trust"})
     void afterAFailedAssumptionInAThread(String strategy) throws Exception {
         Use use = uses.get("D " + strategy);
+        // Read here: a thread that is left over ends at an access to a field.
+        Runnable first = use.first;
         checkBoth(strategy, use, () -> new Thread(() -> {
             try {
                 JmcAssume.assume(false);
             } finally {
-                use.first.run();
+                first.run();
             }
         }).start());
     }
@@ -289,6 +291,36 @@ class LateInitializerTest {
     @Test
     void anInitializerThatFailsIsRefused() throws Exception {
         isRefused(() -> Fails.n++);
+    }
+
+    static class FailsAfterAFailure {
+        static int n = 0;
+
+        static {
+            n = 1 / n;
+        }
+    }
+
+    /** The failure of the program is reported, and not that the class is lost. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "trust"})
+    void aFailureOfTheProgramComesFirst(String strategy) {
+        JmcCheckerException e = assertThrows(JmcCheckerException.class, () -> check(strategy, () -> {
+            new Thread(() -> {
+                throw new AssertionError("of the program");
+            }).start();
+            Object monitor = new Object();
+            synchronized (monitor) {
+                try {
+                    monitor.wait();
+                } catch (InterruptedException x) {
+                    throw new IllegalStateException(x);
+                } finally {
+                    FailsAfterAFailure.n++;
+                }
+            }
+        }));
+        assertTrue(e.getMessage().contains("of the program"), e.getMessage());
     }
 
     private static void isRefused(Runnable use) throws Exception {

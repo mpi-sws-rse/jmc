@@ -14,6 +14,7 @@ import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeConfiguration;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
 import org.mpi_sws.jmc.runtime.RegionProfiler;
+import org.mpi_sws.jmc.runtime.StaticInitOrder;
 import org.mpi_sws.jmc.runtime.ThreadExit;
 import org.mpi_sws.jmc.solver.SolverUtil;
 import org.mpi_sws.jmc.strategies.ExecutionReportingStrategy;
@@ -628,6 +629,9 @@ public class JmcModelChecker {
                     // refusal after it. A thread of the program that is left over records none.
                     String left = JmcRefusal.refused() == null ? JmcRefusal.plainThreadLeft() : null;
                     JmcRefusal.throwIfRefused();
+                    if (left == null) {
+                        left = StaticInitOrder.failedLate();
+                    }
                     if (left != null) {
                         throw new JmcUnsupportedFeatureException(left);
                     }
