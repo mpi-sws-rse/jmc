@@ -107,6 +107,17 @@ public class JmtMapKeysTest {
         }
     }
 
+    /** Not "1 true": the read happens before the put, that before the lookup, and that before the write. */
+    @Test
+    public void objectIsPutAfterARacyRead() throws Exception {
+        for (Supplier<Object> value : List.<Supplier<Object>>of(() -> 1, () -> "b", Object::new)) {
+            Set<String> outcomes = new TreeSet<>();
+            executions(() -> JmtMapKeysProgram.racyReadAndPut(value, outcomes));
+            assertNull(lastReport.getIncomplete());
+            assertEquals(Set.of("0 false", "0 true", "1 false"), outcomes);
+        }
+    }
+
     /** The map has one location for all keys, which this strategy must not use. */
     @Test
     public void mapOfAnEarlierCheck() throws Exception {
