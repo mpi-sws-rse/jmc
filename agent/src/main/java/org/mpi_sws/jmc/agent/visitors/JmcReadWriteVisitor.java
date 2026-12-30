@@ -13,6 +13,7 @@ import java.util.Map;
 import java.util.HashSet;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.BiPredicate;
 
 
 /**
@@ -34,26 +35,14 @@ public class JmcReadWriteVisitor {
         /** Set of final field names in this class (format: "owner/name") */
         private final Set<String> finalFields = new HashSet<>();
 
-        /** The names of the fields that the compiler has added to this class. */
-        private final Set<String> syntheticFields = new HashSet<>();
+        /** The final instance fields that another thread can read before they are written. */
+        private final Set<String> earlyFinalFields;
 
-        /**
-         * Whether only the compiler writes fields before the call of {@code super(...)}: the class file
-         * names a Java source file and is older than Java 22, which allows such writes in the source.
-         */
-        private boolean onlySyntheticBeforeSuper;
+        /** The writes that cannot be reported. */
+        private final WritesBeforeSuper writesBeforeSuper;
 
-        /** Whether the class file is older than Java 22. */
-        private boolean beforeJava22;
-
-        /**
-         * Constructor.
-         *
-         * @param cv The underlying ClassVisitor
-         */
-        public ReadWriteClassVisitor(ClassVisitor cv) {
-            this(cv, false, Set.of(), null);
-        }
+        /** The number of constructors visited so far. */
+        private int constructors;
 
         /**
          * Constructor.
@@ -64,13 +53,20 @@ public class JmcReadWriteVisitor {
          * @param withoutArrays the methods (name and descriptor) whose array instructions stay as they
          *     are, because the method would become too large; the runtime is told when one runs
          * @param hierarchy Knows which classes are of a library, or {@code null}
+         * @param earlyFinalFields the names of the final instance fields of the class that another
+         *     thread can read before they are written; see {@link EarlyFinalFields}
+         * @param writesBeforeSuper the writes that cannot be reported
          */
         public ReadWriteClassVisitor(
                 ClassVisitor cv,
                 boolean readValues,
                 Set<String> withoutArrays,
-                ClassHierarchy hierarchy) {
+                ClassHierarchy hierarchy,
+                Set<String> earlyFinalFields,
+                WritesBeforeSuper writesBeforeSuper) {
             super(Opcodes.ASM9, cv);
+            this.earlyFinalFields = earlyFinalFields;
+            this.writesBeforeSuper = writesBeforeSuper;
             this.readValues = readValues;
             this.withoutArrays = withoutArrays;
             this.hierarchy = hierarchy;
@@ -104,14 +100,21 @@ public class JmcReadWriteVisitor {
          * @param withoutArrays the methods whose array instructions stay as they are, see the other
          *     constructor
          * @param hierarchy Knows which classes are of a library, or {@code null}
+         * @param earlyFinalFields the names of the final instance fields of the class that another
+         *     thread can read before they are written; see {@link EarlyFinalFields}
+         * @param writesBeforeSuper the writes that cannot be reported
          */
         public ReadWriteClassVisitor(
                 ClassVisitor cv,
                 boolean readValues,
                 Set<String> emittedFinalStatics,
                 Set<String> withoutArrays,
-                ClassHierarchy hierarchy) {
+                ClassHierarchy hierarchy,
+                Set<String> earlyFinalFields,
+                WritesBeforeSuper writesBeforeSuper) {
             super(Opcodes.ASM9, cv);
+            this.earlyFinalFields = earlyFinalFields;
+            this.writesBeforeSuper = writesBeforeSuper;
             this.readValues = readValues;
             this.withoutArrays = withoutArrays;
             this.hierarchy = hierarchy;
@@ -146,7 +149,6 @@ public class JmcReadWriteVisitor {
                 String superName,
                 String[] interfaces) {
             className = name;
-            beforeJava22 = (version & 0xFFFF) < Opcodes.V22;
 
             if ((access & Opcodes.ACC_INTERFACE) != 0) {
                 isInterface = true;
@@ -155,16 +157,10 @@ public class JmcReadWriteVisitor {
             super.visit(version, access, name, signature, superName, interfaces);
         }
 
-        @Override
-        public void visitSource(String source, String debug) {
-            onlySyntheticBeforeSuper =
-                    beforeJava22 && source != null && source.endsWith(".java");
-            super.visitSource(source, debug);
-        }
-
         /**
-         * Records final fields so read/write instrumentation can skip them — final fields cannot
-         * race — then forwards the field declaration. In the legacy chain a field is recorded as
+         * Records final fields so read/write instrumentation can skip them — a final field that no
+         * other thread can read before it is written cannot race; for the others see {@link
+         * EarlyFinalFields} — then forwards the field declaration. In the legacy chain a field is recorded as
          * {@code "owner/name"}. When static initialization is managed it is recorded under its
          * {@link JmcClassMetadata#key name-and-descriptor key}, and a static field only if it is
          * still final in the emitted class: in a class, if the passed set names it; in an
@@ -193,9 +189,6 @@ public class JmcReadWriteVisitor {
                 }
             } else if ((access & Opcodes.ACC_FINAL) != 0) {
                 finalFields.add(className + "/" + name);
-            }
-            if ((access & Opcodes.ACC_SYNTHETIC) != 0) {
-                syntheticFields.add(name);
             }
             return super.visitField(access, name, descriptor, signature, value);
         }
@@ -233,7 +226,11 @@ public class JmcReadWriteVisitor {
                             readValues, emittedFinalStatics != null,
                             !withoutArrays.contains(name + descriptor), hierarchy,
                             formatsOwnArray(className, name));
-            method.syntheticFields = onlySyntheticBeforeSuper ? syntheticFields : null;
+            method.earlyFinalFields = earlyFinalFields;
+            if ("<init>".equals(name)) {
+                int number = constructors++;
+                method.unreported = (write, field) -> writesBeforeSuper.contains(number, write, field);
+            }
             return method;
         }
 
@@ -266,8 +263,15 @@ public class JmcReadWriteVisitor {
         private boolean constructorInitialized = false;
         /** The objects made in the arguments of that call whose own constructor has not been called yet. */
         private int newObjects = 0;
-        /** The fields that the compiler has added, or {@code null} if others can be written before {@code super(...)}. */
-        private Set<String> syntheticFields;
+
+        /** For a constructor: whether the write with this number, to this field of the class, is not reported. */
+        private BiPredicate<Integer, String> unreported;
+
+        /** The number of writes to fields of the class so far. */
+        private int writes;
+
+        /** The final instance fields of the class whose accesses are reported. */
+        private Set<String> earlyFinalFields = Set.of();
 
         /** Internal name of the class being visited. */
         private final String className;
@@ -374,8 +378,8 @@ public class JmcReadWriteVisitor {
          * field is exempt.
          *
          * <p>Exemptions (no instrumentation): {@code java/lang/System} fields, a write to the object of
-         * the constructor before {@code super(...)} has run (see {@link #mayWriteNewObject}), and
-         * the fields {@link #isExemptField} names: final fields and, in the legacy chain only,
+         * the constructor before {@code super(...)} has run (see {@link WritesBeforeSuper}), and
+         * the fields {@link #isExemptField} names: final fields that nobody can read early and, in the legacy chain only,
          * every field called {@code $assertionsDisabled}. When instrumentation is emitted,
          * {@link #instrumented} is set so the caller inserts a following yield.
          *
@@ -389,9 +393,6 @@ public class JmcReadWriteVisitor {
                 String owner, boolean isStatic, boolean isWrite, String name, String descriptor) {
             if (Objects.equals(owner, "java/lang/System")) {
                 // Ignore System calls
-                return;
-            }
-            if (isWrite && mayWriteNewObject(owner, name)) {
                 return;
             }
             if (isExemptField(owner, name, descriptor)) {
@@ -419,22 +420,6 @@ public class JmcReadWriteVisitor {
         }
 
         /**
-         * Whether a write can be one to the object of the constructor before {@code super(...)} has run.
-         * The object cannot be passed to a method then, so the write is not reported. No other thread
-         * can see it.
-         *
-         * <p>Before Java 22 the source cannot contain such a write; the compiler adds some, for the
-         * outer object and captured variables. From Java 22 on, and in other languages, there can be
-         * more. In a class file of Java 22 or later, or one that does not name a Java source file, a
-         * write to another object of the same class is therefore not reported here.
-         */
-        private boolean mayWriteNewObject(String owner, String name) {
-            return constructorNotInitialized()
-                    && owner.equals(className)
-                    && (syntheticFields == null || syntheticFields.contains(name));
-        }
-
-        /**
          * Instrument field accesses. GETFIELD and GETSTATIC are considered "Read" accesses,
          * PUTFIELD and PUTSTATIC are considered "Write" accesses.
          *
@@ -444,6 +429,13 @@ public class JmcReadWriteVisitor {
         @Override
         public void visitFieldInsn(int opcode, String owner, String name, String descriptor) {
             fresh = false;
+            if (opcode == Opcodes.PUTFIELD
+                    && unreported != null
+                    && owner.equals(className)
+                    && unreported.test(writes++, name)) {
+                super.visitFieldInsn(opcode, owner, name, descriptor);
+                return;
+            }
             boolean shouldInstrument = false;
             boolean isWrite = false;
             boolean isStatic = false;
@@ -488,6 +480,10 @@ public class JmcReadWriteVisitor {
                         insertUseOfStatic("written", owner, name);
                     }
                 }
+            } else if (shouldInstrument
+                    && owner.equals(className)
+                    && earlyFinalFields.contains(name)) {
+                accessEarlyFinalField(opcode, owner, name, descriptor);
             } else if (shouldInstrument) {
                 // For instance fields: instrument first, then execute
                 insertUpdateEventCall(owner, false, isWrite, name, descriptor);
@@ -504,6 +500,37 @@ public class JmcReadWriteVisitor {
                 // No instrumentation needed
                 super.visitFieldInsn(opcode, owner, name, descriptor);
             }
+        }
+
+        /**
+         * An access to a final field that is reported if the strategy wants it: one for message passing
+         * does not, because the guard of a receive reads final fields while the runtime handles the
+         * event.
+         */
+        private void accessEarlyFinalField(
+                int opcode, String owner, String name, String descriptor) {
+            Label silent = new Label();
+            Label done = new Label();
+            mv.visitMethodInsn(
+                    Opcodes.INVOKESTATIC,
+                    "org/mpi_sws/jmc/runtime/JmcRuntimeUtils",
+                    "reportsFinalFields",
+                    "()Z",
+                    false);
+            mv.visitJumpInsn(Opcodes.IFEQ, silent);
+            if (opcode == Opcodes.PUTFIELD) {
+                VisitorHelper.insertWrite(mv, false, owner, name, descriptor);
+                super.visitFieldInsn(opcode, owner, name, descriptor);
+                VisitorHelper.insertYield(mv);
+            } else {
+                VisitorHelper.insertRead(mv, false, owner, name, descriptor);
+                super.visitFieldInsn(opcode, owner, name, descriptor);
+                insertYieldAfterRead(descriptor);
+            }
+            mv.visitJumpInsn(Opcodes.GOTO, done);
+            mv.visitLabel(silent);
+            super.visitFieldInsn(opcode, owner, name, descriptor);
+            mv.visitLabel(done);
         }
 
         /**
@@ -648,6 +675,14 @@ public class JmcReadWriteVisitor {
                     }
                 }
             }
+            if (writesFieldsUnseen(owner, name)) {
+                super.visitMethodInsn(
+                        Opcodes.INVOKESTATIC,
+                        "org/mpi_sws/jmc/runtime/JmcRuntimeUtils",
+                        "noteUnseenWrites",
+                        "()V",
+                        false);
+            }
             if (arrays && JmcArrayCalls.replace(mv, hierarchy, opcode, owner, name, descriptor)) {
                 fresh = JmcArrayCalls.makesArray(hierarchy, opcode, owner, name, descriptor);
                 return;
@@ -676,6 +711,16 @@ public class JmcReadWriteVisitor {
             super.visitMethodInsn(opcode, owner, name, descriptor, isInterface);
         }
 
+        /**
+         * Whether the method of the JDK writes fields of objects of the program, which JMC does not see. A write
+         * by reflection is reported or refused by {@code JmcFieldAccess}. Not found: a call by a method reference
+         * or method handle, and one in a class that is not instrumented.
+         */
+        private static boolean writesFieldsUnseen(String owner, String name) {
+            return (owner.equals("java/io/ObjectInputStream") || owner.equals("java/io/ObjectInput"))
+                    && (name.equals("readObject") || name.equals("readUnshared"));
+        }
+
         private void noteUnknown(String called, String name, boolean kept) {
             String owner =
                     called.equals(JmcUnmodelledVisitor.FIELD_ACCESS)
@@ -691,7 +736,11 @@ public class JmcReadWriteVisitor {
                     false);
         }
 
-        /** A reference to a method is noted where it is made, not where it is called. */
+        /**
+         * A reference to a method is noted where it is made, not where it is called. The generated methods of a
+         * record read its components without an instruction for it. If one of them can be read before it is written,
+         * such a method ends the check as not supported.
+         */
         @Override
         public void visitInvokeDynamicInsn(
                 String name, String descriptor, Handle bootstrap, Object... arguments) {
@@ -711,6 +760,16 @@ public class JmcReadWriteVisitor {
                     // The program can keep the reference and call it in a later check.
                     noteUnknown(handle.getOwner(), handle.getName(), true);
                 }
+            }
+            if (!earlyFinalFields.isEmpty()
+                    && bootstrap.getOwner().equals("java/lang/runtime/ObjectMethods")) {
+                super.visitLdcInsn(className.replace('/', '.') + "." + name + "()");
+                super.visitMethodInsn(
+                        Opcodes.INVOKESTATIC,
+                        "org/mpi_sws/jmc/runtime/JmcRuntimeUtils",
+                        "refuseEarlyRecord",
+                        "(Ljava/lang/String;)V",
+                        false);
             }
             fresh = false;
             super.visitInvokeDynamicInsn(name, descriptor, bootstrap, arguments);

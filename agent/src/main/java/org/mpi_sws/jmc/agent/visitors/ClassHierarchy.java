@@ -483,7 +483,7 @@ final class ClassHierarchy {
     }
 
     /** The class file, or null if there is none that ASM can read. */
-    private ClassReader reader(String type) {
+    ClassReader reader(String type) {
         Optional<ClassReader> known = readers.get(type);
         if (known == null) {
             known = Optional.ofNullable(readClassFile(type));

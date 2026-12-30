@@ -363,6 +363,7 @@ public class JmcVisitor {
             accept(
                     cr,
                     managedChain(
+                            cr,
                             guarded,
                             syncScanData,
                             staticScan,
@@ -382,7 +383,12 @@ public class JmcVisitor {
             innermost = cw;
         } else {
             innermost = new JmcReadWriteVisitor.ReadWriteClassVisitor(
-                            cw, readValues, withoutArrays, hierarchy);
+                            cw,
+                            readValues,
+                            withoutArrays,
+                            hierarchy,
+                            new EarlyFinalFields(hierarchy).of(cr),
+                            new WritesBeforeSuper(cr));
         }
 
         innermost = new JmcThreadNameVisitor(innermost, hierarchy);
@@ -417,6 +423,7 @@ public class JmcVisitor {
      * JmcManagedStaticVisitor} as the last transforming visitor; between it and the class writer
      * stands {@link JmcMemberCountGuard}, which refuses a class with too many fields or methods.
      *
+     * @param cr the class
      * @param cw the end of the chain: the class writer behind its member-count guard
      * @param syncScanData the result of the pre-scan for synchronized methods and blocks
      * @param staticScan the result of the pre-pass over the class's static fields
@@ -431,6 +438,7 @@ public class JmcVisitor {
      * @return the outermost visitor of the chain
      */
     private static ClassVisitor managedChain(
+            ClassReader cr,
             ClassVisitor cw,
             JmcSyncScanData syncScanData,
             JmcStaticInitScan staticScan,
@@ -447,7 +455,9 @@ public class JmcVisitor {
                             readValues,
                             staticScan.getEmittedFinalStatics(),
                             withoutArrays,
-                            hierarchy);
+                            hierarchy,
+                            new EarlyFinalFields(hierarchy).of(cr),
+                            new WritesBeforeSuper(cr));
         }
         inner = new JmcThreadNameVisitor(inner, hierarchy);
         // sees what the visitors before it have not replaced
