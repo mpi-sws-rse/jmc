@@ -55,26 +55,22 @@ class P4CharTest {
     // ------------------------------------------------------------------ core JmcAssume.assume(false) under Must
 
     /**
-     * Main with nothing outstanding. Derived: ASSUME_EVENT has no case in MustStrategy.updateEvent; main resumes
-     * and throws HaltTaskException.blocked, which the checker catches without FINISH; resetIteration finds no
-     * parked task, the (empty) guide consumed, no Block: one complete graph, no blocked iteration. Unchanged.
+     * Main with nothing outstanding. By the rule for failed assumptions main waits there for ever, as at {@code
+     * MpProcess.assume(false)}: no complete graph, 1 blocked.
      */
     @Test
-    void coreAssume_main_nothingOutstanding_countedComplete() {
+    void coreAssume_main_nothingOutstanding_countedBlocked() {
         Run r = must("core_assume_main_false", probe("core_assume_main_false"));
-        counts(r, 1, 0);
-        assertEquals(0, r.report().getBlockedIterations(), "blocked iterations");
+        counts(r, 0, 1);
+        assertEquals(1, r.report().getBlockedIterations(), "blocked iterations");
     }
 
-    /**
-     * Main's nondet chooses TRUE (index 0), then FALSE: the pruned execution is counted as a second complete
-     * graph (main: ND(2,1), no Block). Derived: 2 complete, 0 blocked, 2 iterations. Unchanged.
-     */
+    /** Main's nondet chooses TRUE (index 0), then FALSE, which ends at the assumption: 1 complete, 1 blocked. */
     @Test
-    void coreAssume_main_afterNondet_prunedCountedComplete() {
+    void coreAssume_main_afterNondet_countedBlocked() {
         Run r = must("core_assume_main_nondet", probe("core_assume_main_nondet"));
-        counts(r, 2, 0);
-        assertEquals(0, r.report().getBlockedIterations(), "blocked iterations");
+        counts(r, 1, 1);
+        assertEquals(1, r.report().getBlockedIterations(), "blocked iterations");
     }
 
     /**
@@ -97,28 +93,23 @@ class P4CharTest {
     }
 
     /**
-     * With another task parked: P (stable 2) parked on a receive, Q finished and awaited, then main's core
-     * assume(false). Derived: main halts with HaltTaskException; resetIteration finds P parked and throws
-     * "must: iteration ended with parked tasks [2]"; nothing is counted. Unchanged.
+     * With another task parked: P (stable 2) waits at a receive, Q finished and awaited, then main's core
+     * assume(false). Both wait for ever: 1 blocked graph.
      */
     @Test
     @Timeout(120)
-    void coreAssume_withAnotherTaskParked_iterationFault_must() {
-        P4Must s = probe("core_assume_other_parked");
-        Run r = must("core_assume_other_parked", s);
-        J2cTest.fails(r, "must: iteration ended with parked tasks [2]");
-        assertEquals(0, s.distinctCompleteGraphs() + s.distinctBlockedGraphs(), "nothing counted");
+    void coreAssume_withAnotherTaskParked_blocked_must() {
+        counts(must("core_assume_other_parked", probe("core_assume_other_parked")), 0, 1);
     }
 
-    /**
-     * The same under mp-random: the ASSUME_EVENT(false) of main runs the live-process check. Derived: refused
-     * with "main halted on assume(false) while process(es) [2] were still live". Unchanged.
-     */
+    /** The same under mp-random: every iteration is blocked. */
     @Test
     @Timeout(120)
-    void coreAssume_withAnotherTaskParked_liveRule_mpRandom() {
-        J2cTest.fails(random("core_assume_other_parked", 3), "main halted on assume(false) while process(es) [2]"
-                + " were still live");
+    void coreAssume_withAnotherTaskParked_blocked_mpRandom() {
+        Run r = random("core_assume_other_parked", 3);
+        assertNull(r.thrown(), r.failure());
+        assertEquals(3, r.report().getTotalIterations(), "iterations");
+        assertEquals(3, r.report().getBlockedIterations(), "blocked iterations");
     }
 
     // ------------------------------------------------------------------ removed in round 02
@@ -127,12 +118,12 @@ class P4CharTest {
     // coordinator's order). They passed on the base tree (f3a5de93 + the four old-API P4 files, brain03, one
     // method per invocation; plan/jmc-must/log/dev/P4/round-01.report.md §2 and round-02.report.md) and failed
     // after the change, as intended. Removed, with their replacements:
-    //   ce1_finallyNondet_blockItemsAndDrift_today        -> P4AssumeTest.ce1_refused_recv, ce1_refused_assume
-    //   ce2_suppressedBlock_blockItemsAndDrift_today      -> P4AssumeTest.ce2_refused_recv, ce2_refused_assume
-    //   ce3_threadStartedFromCleanup_blockItemsAndDrift_today -> P4AssumeTest.ce3_refused_recv, ce3_refused_assume
+    //   ce1_finallyNondet_blockItemsAndDrift_today        -> P4AssumeTest.ce1_hasNoEffect_recv, ce1_hasNoEffect_assume
+    //   ce2_suppressedBlock_blockItemsAndDrift_today      -> P4AssumeTest.ce2_hasNoEffect_recv, ce2_hasNoEffect_assume
+    //   ce3_threadStartedFromCleanup_blockItemsAndDrift_today -> P4AssumeTest.ce3_hasNoEffect_recv, ce3_hasNoEffect_assume
     //   ce4_programCallsRunMain_blockItemsAndDrift_today  -> P4AssumeTest.ce4_refused_recv, ce4_refused_assume
     //   ce5_schedulerReissue_blockItemAndDrift_today      -> P4AssumeTest.ce5_refused_recv, ce5_refused_assume
-    //   ce1_split_boundaryEntriesHoldBlock_andDrift_today -> P4AssumeTest.ce1_refused_recv (refused in iteration 0,
+    //   ce1_split_boundaryEntriesHoldBlock_andDrift_today -> P4AssumeTest.ce1_hasNoEffect_recv (refused in iteration 0,
     //                                                        before any split boundary)
     //   send99_must_today                                 -> P4AddressingTest.send99_refused_must
     //   send99_mpRandom_buffered_today                    -> P4AddressingTest.send99_refused_mpRandom

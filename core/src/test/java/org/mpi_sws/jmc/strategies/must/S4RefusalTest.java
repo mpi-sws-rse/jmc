@@ -134,14 +134,17 @@ class S4RefusalTest {
 
     @Test
     void n9_afterABlock_andNoSolver() {
-        failed(run(prog("N9", c -> {
+        S3Support.Run blocked = run(prog("N9", c -> {
             c.tryRecv();
             try {
                 c.recv();
             } finally {
                 c.eval(X.gt(0));
             }
-        }), setup()), "a symbolic condition after process", "was blocked");
+        }), setup());
+        // The process waits for ever, so nobody asks for the condition.
+        assertNull(blocked.thrown, blocked.text());
+        assertEquals("(0,1)", blocked.counts(), blocked.text());
         for (String solver : new String[] {"off", null, "cvc5"}) {
             refused(run(T1, setup().solver(solver)), "without a path solver");
         }

@@ -265,19 +265,32 @@ class S3RepairTest {
 
     private static final S3Support.Proc CONDITION = c -> c.eval(X.gt(0));
 
+    /** The process waits for ever, so nobody asks for the condition: one blocked graph for each choice. */
+    @Test
+    void x1_afterABlock() {
+        for (boolean left : new boolean[] {false, true}) {
+            S3Support.Run r = run(prog("X/after a block", c -> {
+                if (left) {
+                    c.choose(2);
+                }
+                try {
+                    c.recv();
+                } finally {
+                    c.eval(X.gt(0));
+                }
+            }), new S3Support.Setup());
+            assertNull(r.thrown, r.text());
+            assertEquals(left ? "(0,2)" : "(0,1)", r.counts(), r.text());
+            assertTrue(r.s.exhausted(), r.text());
+        }
+    }
+
     @Test
     void x1_refusals() {
         symbolic("no solver", u -> u.solver("off"), "without a path solver", CONDITION);
         symbolic("export", u -> u.roles("p0"), "in an export", CONDITION);
         symbolic("guard", u -> { }, "inside a receive guard", c -> c.send(1, X),
                 c -> c.recv(m -> Symbolic.eval(X.gt(0))));
-        symbolic("after a block", u -> { }, "was blocked", c -> {
-            try {
-                c.recv();
-            } finally {
-                c.eval(X.gt(0));
-            }
-        });
         symbolic("after a failed assertion", u -> u.configure(s -> s.setAssertionsAsErr(true)),
                 "after its failed assertion", c -> {
                     try {
