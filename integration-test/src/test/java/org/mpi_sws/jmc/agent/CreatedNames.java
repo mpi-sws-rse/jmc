@@ -38,9 +38,11 @@ public final class CreatedNames extends RandomSchedulingStrategy {
 
     @Override
     public void updateEvent(JmcRuntimeEvent event) throws HaltExecutionException {
-        Object instance = event.getParam("instance");
-        if (event.getType() == JmcRuntimeEvent.Type.WRITE_EVENT && instance != null && !seen.contains(instance)) {
-            unknown.add(instance.getClass().getSimpleName());
+        if (event.getType() == JmcRuntimeEvent.Type.WRITE_EVENT) {
+            Object instance = event.getParam("instance");
+            if (instance != null && !seen.contains(instance)) {
+                unknown.add(instance.getClass().getSimpleName());
+            }
         }
         if (event.getType() == JmcRuntimeEvent.Type.LOCK_ACQUIRED_EVENT) {
             monitors.add(JmcRuntimeUtils.objectOfMonitor(event.getParam("instance")));

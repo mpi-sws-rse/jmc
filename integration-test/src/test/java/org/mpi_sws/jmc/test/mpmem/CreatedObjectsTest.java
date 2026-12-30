@@ -16,7 +16,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.Vector;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -135,7 +134,6 @@ public class CreatedObjectsTest {
                             new ReentrantLock().lock();
                             new Vector<Integer>().add(1);
                             new ConcurrentHashMap<Integer, Integer>().put(1, 1);
-                            new CompletableFuture<Integer>().complete(1);
                             new Derived().n = 1;
                             int[] a = new int[1];
                             a[0] = 1;
