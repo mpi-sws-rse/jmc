@@ -505,6 +505,7 @@ public class JmcRuntime {
                     JmcRuntimeUtils.invokeStaticInitializedClasses(iteration);
                 } finally {
                     initializersRunAgain = false;
+                    noteHeldBack();
                 }
             } finally {
                 RegionProfiler.exit(RegionProfiler.Region.RESET_STATICS);
@@ -1685,14 +1686,29 @@ public class JmcRuntime {
     private static volatile boolean initializersRunAgain;
 
     /**
-     * Notes the constructor of a class if the strategy misses executions because of it. Not while JMC runs static
-     * initializers again, also those of classes that this program does not use: every thread that starts later has the
-     * write before its start.
+     * The classes whose constructors have run in that time, before there was another task. Nothing is missed if there is
+     * still none at the end: every thread that starts later has the write before its start.
+     */
+    private static final Set<String> HELD_BACK = new ConcurrentSkipListSet<>();
+
+    private static void noteHeldBack() {
+        if (taskCount() > 1) {
+            HELD_BACK.forEach(JmcRuntime::handsOutBeforeItsEnd);
+        }
+        HELD_BACK.clear();
+    }
+
+    /**
+     * Notes the constructor of a class if the strategy misses executions because of it. While JMC runs static
+     * initializers again, also those of classes that this program does not use, the note can wait: see {@link
+     * #HELD_BACK}.
      */
     static void handsOutBeforeItsEnd(String type) {
-        if (taskOfCaller() == null
-                || !strategy().missesDefaultsOfFinalFields()
-                || initializersRunAgain && taskCount() == 1) {
+        if (taskOfCaller() == null || !strategy().missesDefaultsOfFinalFields()) {
+            return;
+        }
+        if (initializersRunAgain && taskCount() == 1) {
+            HELD_BACK.add(type);
             return;
         }
         try {
