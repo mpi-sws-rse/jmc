@@ -459,7 +459,7 @@ not repeat an execution" and names the first difference. This says nothing about
 
 - a static field that keeps its value from an earlier execution, for example a cache or a counter;
 - a static initialiser: the execution that uses a class first in the JVM runs it at that point, later ones at their
-  start. The class can be one that the compiler adds, as for a `switch` over an enum;
+  start. The table that `javac` adds for a `switch` over an enum is not such a class: JMC leaves it filled once;
 - the clock, and random numbers other than those of `JmcRandom` and `ThreadLocalRandom`.
 
 The second cause concerns correct programs too: one is refused if it uses a class with a static initialiser for the

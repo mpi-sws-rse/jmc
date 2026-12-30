@@ -307,17 +307,16 @@ public class FirstUseTest {
 
     /**
      * Two threads are the first to reach a switch over an enum. The compiler puts the table of the
-     * switch into a class of its own that has an initialiser, which is then late.
+     * switch into a class of its own that has an initialiser. It is no late class of the program:
+     * the JVM fills the table once, which reports no event, and both threads read it. They write
+     * to different objects, so there is one execution up to equivalence.
      */
     @Test
-    void lateSwitchOfTwoThreadsIsRefusedUnderTrust() {
-        assertRefused(
-                "trust",
-                LateUsePrograms::twoThreadsSwitch,
-                "class " + LateUsePrograms.class.getName() + "$1 is ");
+    void lateSwitchOfTwoThreadsUnderTrust() throws JmcCheckerException {
+        assertEquals(Map.of(4, 1), explored(LateUsePrograms::twoThreadsSwitch));
     }
 
-    /** Under the other strategies one of the threads initialises the table. */
+    /** As the test before, under the other strategies. */
     @ParameterizedTest
     @ValueSource(strings = {"random", "pct"})
     void lateSwitchOfTwoThreads(String strategy) throws JmcCheckerException {
