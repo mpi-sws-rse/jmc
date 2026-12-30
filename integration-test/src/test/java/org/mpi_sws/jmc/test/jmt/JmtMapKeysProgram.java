@@ -130,7 +130,11 @@ public final class JmtMapKeysProgram {
         static final ConcurrentHashMap<String, String> MAP = new ConcurrentHashMap<>();
 
         static {
-            MAP.put("a", "1");
+            // Every later check of this JVM runs this block again. A put has events, which not every
+            // strategy accepts.
+            if (JmtMapKeysTest.initializerPuts) {
+                MAP.put("a", "1");
+            }
         }
     }
 

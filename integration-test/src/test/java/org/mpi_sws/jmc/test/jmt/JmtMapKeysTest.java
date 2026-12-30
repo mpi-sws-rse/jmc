@@ -176,13 +176,21 @@ public class JmtMapKeysTest {
         assertEquals(1, kept.size());
     }
 
+    /** Whether the initializer of the program puts an entry into its map. */
+    static boolean initializerPuts;
+
     /** Every execution runs the initializer again, so the map is always one of its own. */
     @Test
     public void mapOfAnInitializer() throws Exception {
-        for (String strategy : List.of("random", "jmt", "jmt", "random")) {
-            executions(strategy, JmtMapKeysProgram::mapOfAnInitializer);
+        initializerPuts = true;
+        try {
+            for (String strategy : List.of("random", "jmt", "jmt", "random")) {
+                executions(strategy, JmtMapKeysProgram::mapOfAnInitializer);
+            }
+            assertEquals(2, executions(JmtMapKeysProgram::twoExecutions));
+        } finally {
+            initializerPuts = false;
         }
-        assertEquals(2, executions(JmtMapKeysProgram::twoExecutions));
     }
 
     @Test
