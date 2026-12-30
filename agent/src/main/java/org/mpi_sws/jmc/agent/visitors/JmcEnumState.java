@@ -31,6 +31,11 @@ import java.util.function.Predicate;
  * The class of a constant with a body counts as an enum: a class inside the instrumented
  * packages whose superclass is an enum.
  *
+ * <p>A static field of such an enum is treated in the same way, since the agent does not run
+ * the static initializer of an enum again: one that is not final, or a final one that holds an
+ * object that can change. The constants themselves and the fields that a compiler adds are
+ * left out.
+ *
  * <p>The call stands before the instruction that reads or writes a field that is not final or
  * is of such a type of the JDK, and after the instruction that reads another final one, with
  * the object that was read, in the enum
@@ -158,8 +163,11 @@ final class JmcEnumState {
                     @Override
                     public void visitFieldInsn(
                             int opcode, String owner, String field, String fieldDescriptor) {
-                        if (opcode == Opcodes.GETFIELD || opcode == Opcodes.PUTFIELD) {
-                            String[] found = changeable(owner, field);
+                        boolean ofClass =
+                                opcode == Opcodes.GETSTATIC || opcode == Opcodes.PUTSTATIC;
+                        boolean read = opcode == Opcodes.GETFIELD || opcode == Opcodes.GETSTATIC;
+                        {
+                            String[] found = changeable(owner, field, ofClass);
                             if (found != null && found[1] != null && !found[1].isEmpty()) {
                                 // The read itself can fail: the refusal stands before it.
                                 added = true;
@@ -169,13 +177,13 @@ final class JmcEnumState {
                                 super.visitMethodInsn(
                                         Opcodes.INVOKESTATIC,
                                         RUNTIME,
-                                        "enumStateOfType",
+                                        ofClass ? "enumStaticOfType" : "enumStateOfType",
                                         "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V",
                                         false);
                                 super.visitFieldInsn(opcode, owner, field, fieldDescriptor);
                                 return;
                             }
-                            if (found != null && found[1] == null && opcode == Opcodes.GETFIELD) {
+                            if (found != null && found[1] == null && read) {
                                 // The object decides: the call follows the read and gets it.
                                 added = true;
                                 super.visitFieldInsn(opcode, owner, field, fieldDescriptor);
@@ -185,7 +193,7 @@ final class JmcEnumState {
                                 super.visitMethodInsn(
                                         Opcodes.INVOKESTATIC,
                                         RUNTIME,
-                                        "enumStateRead",
+                                        ofClass ? "enumStaticRead" : "enumStateRead",
                                         "(Ljava/lang/Object;Ljava/lang/String;Ljava/lang/String;)V",
                                         false);
                                 return;
@@ -197,7 +205,7 @@ final class JmcEnumState {
                                 super.visitMethodInsn(
                                         Opcodes.INVOKESTATIC,
                                         RUNTIME,
-                                        "enumStateUsed",
+                                        ofClass ? "enumStaticUsed" : "enumStateUsed",
                                         "(Ljava/lang/String;Ljava/lang/String;)V",
                                         false);
                             }
@@ -263,14 +271,14 @@ final class JmcEnumState {
      *     text; or {@code null} if no enum inside the instrumented packages declares the field
      *     or it cannot change
      */
-    private String[] changeable(String owner, String field) {
+    private String[] changeable(String owner, String field, boolean ofClass) {
         String type = owner;
         for (int depth = 0; type != null && depth < 64 && !type.startsWith("["); depth++) {
             if (!inScope.test(type.replace('/', '.'))) {
                 return null;
             }
             Info info = info(type);
-            String descriptor = info.fields.get(field);
+            String descriptor = (ofClass ? info.statics : info.fields).get(field);
             if (descriptor != null) {
                 if (!isEnum(type)) {
                     return null;
@@ -363,9 +371,12 @@ final class JmcEnumState {
                             String descriptor,
                             String signature,
                             Object value) {
+                        String kept = (access & Opcodes.ACC_FINAL) != 0 ? descriptor : "";
                         if ((access & Opcodes.ACC_STATIC) == 0) {
-                            info.fields.put(
-                                    name, (access & Opcodes.ACC_FINAL) != 0 ? descriptor : "");
+                            info.fields.put(name, kept);
+                        } else if ((access & (Opcodes.ACC_ENUM | Opcodes.ACC_SYNTHETIC)) == 0) {
+                            // Not a constant, and not a field that the compiler added.
+                            info.statics.put(name, kept);
                         }
                         return null;
                     }
