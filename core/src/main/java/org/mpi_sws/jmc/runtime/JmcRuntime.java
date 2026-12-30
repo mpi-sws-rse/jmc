@@ -1640,9 +1640,12 @@ public class JmcRuntime {
                 : null;
     }
 
-    /** Tells the strategy of an object that the calling task has created, if it is one of the check. */
+    /**
+     * Tells the strategy of an object that the calling task has created, if it is one of the check. Not in the static
+     * initializer of an enum: it runs once for the JVM, so only one execution would have the object.
+     */
     static void created(Object object) {
-        if (taskOfCaller() == null) {
+        if (taskOfCaller() == null || JmcRefusal.isInAnEnumInitializer()) {
             return;
         }
         try {

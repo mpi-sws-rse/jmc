@@ -99,6 +99,27 @@ public class CreatedObjectsTest {
                         .names);
     }
 
+    enum Kind {
+        A;
+
+        Kind() {
+            new Base(new int[1]);
+        }
+    }
+
+    /** The initializer of an enum runs once for the JVM: the strategy is told the same in every execution. */
+    @Test
+    void notInTheInitializerOfAnEnum() throws Exception {
+        Runnable program =
+                () -> {
+                    Kind kind = Kind.A;
+                    new Base(null);
+                    kind.name();
+                };
+        assertEquals(List.of("1 Base"), run(program).names);
+        assertEquals(List.of("1 Base"), run(program).names);
+    }
+
     /** The object is known before its first field is written, and only once. */
     @Test
     void theTaskThatCreates() throws Exception {
