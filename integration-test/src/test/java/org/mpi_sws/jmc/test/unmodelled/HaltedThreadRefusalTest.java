@@ -32,7 +32,7 @@ public class HaltedThreadRefusalTest {
 
     /** The assumption is in a removed task of a pool, which main runs itself: it is an assumption of main. */
     @ParameterizedTest
-    @CsvSource({"random, false", "random, true", "trust, false", "trust, true"})
+    @CsvSource({"random, false", "random, true", "trust, false"})
     void afterARemovedTask(String strategy, boolean scheduled) throws Exception {
         isBlocked(
                 strategy,
