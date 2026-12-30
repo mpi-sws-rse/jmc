@@ -63,9 +63,25 @@ class ThreadsAfterMainTest {
         }
     }
 
+    /** The strategies for processes refuse the static field of the programs if the agent manages static fields. */
+    private static boolean refusedForItsStaticField(String strategy, String how) {
+        if (!"on".equals(System.getProperty("jmc.managedStatics"))) {
+            return false;
+        }
+        String message = assertThrows(JmcCheckerException.class, () -> check(strategy, 20, how)).getMessage();
+        assertTrue(
+                message.startsWith("not supported: class ")
+                        && message.endsWith(" is initialized at its first use, not supported by this strategy"),
+                message);
+        return true;
+    }
+
     /** The clean-up of a process still runs when its check has failed. */
     @Test
     void theNextCheckDoesNotSeeTheWriteOfAProcess() throws Exception {
+        if (refusedForItsStaticField("must", "looks twice")) {
+            return;
+        }
         PlainLocks.forgetCleanUps();
         String message =
                 assertThrows(JmcCheckerException.class, () -> check("must", 20, "process of a failed check"))
@@ -77,6 +93,9 @@ class ThreadsAfterMainTest {
 
     @Test
     void theNextExecutionDoesNotSeeTheWriteOfADaemon() throws Exception {
+        if (refusedForItsStaticField("mp-random", "daemon writes late")) {
+            return;
+        }
         assertEquals(20, check("mp-random", 20, "daemon writes late").getTotalIterations());
     }
 

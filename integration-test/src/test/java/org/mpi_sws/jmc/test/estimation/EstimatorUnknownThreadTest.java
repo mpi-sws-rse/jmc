@@ -95,7 +95,9 @@ class EstimatorUnknownThreadTest {
     @CsvSource({"trust-estimation", "wg-trust-estimation", "testor"})
     void aThreadOfALibraryIsRefusedInEveryExecution(String strategy) {
         int givenUp = 0;
-        for (long seed = 1; seed <= 40; seed++) {
+        int checks = 0;
+        // The estimators draw their samples without the seed, so the number of checks until both cases have come varies.
+        for (long seed = 1; seed <= 40 || (givenUp == 0 || givenUp == checks) && seed <= 2000; seed++) {
             JmcCheckerConfiguration.Builder config =
                     new JmcCheckerConfiguration.Builder()
                             .numIterations(5)
@@ -116,8 +118,9 @@ class EstimatorUnknownThreadTest {
                             + " (java.lang.Thread \"library\")",
                     e.getMessage());
             givenUp += Library.givenUp ? 1 : 0;
+            checks++;
         }
-        assertTrue(givenUp > 0, "no seed has the case that this test is for");
-        assertTrue(givenUp < 40, "every seed has it: the other case is not tested");
+        assertTrue(givenUp > 0, "no check has the case that this test is for");
+        assertTrue(givenUp < checks, "every check has it: the other case is not tested");
     }
 }

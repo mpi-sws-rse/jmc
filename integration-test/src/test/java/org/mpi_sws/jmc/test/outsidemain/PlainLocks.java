@@ -67,6 +67,19 @@ final class PlainLocks {
         }
     }
 
+    /**
+     * As {@code lock(0)}. With {@code jmcManagedStatics} the agent puts a call of JMC at the start of a static method, so
+     * also at that of a lambda, and a thread of an execution that is over ends there. A reference to this method has none.
+     */
+    void lockFirst() {
+        lock(0);
+    }
+
+    /** As {@code lock(1)}; see {@link #lockFirst}. */
+    void lockSecond() {
+        lock(1);
+    }
+
     void unlock(int number) {
         locks[number].unlock();
     }

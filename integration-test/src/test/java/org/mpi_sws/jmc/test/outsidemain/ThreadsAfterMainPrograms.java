@@ -92,13 +92,13 @@ final class ThreadsAfterMainPrograms {
             }
             case "lock of main" -> {
                 locks.lock(0);
-                start(never, () -> {}, () -> locks.lock(0));
+                start(never, () -> {}, locks::lockFirst);
                 never.awaitReady(1);
             }
             case "circle" -> {
-                start(never, () -> locks.lock(0), () -> locks.lock(1));
+                start(never, () -> locks.lock(0), locks::lockSecond);
                 never.awaitReady(1);
-                start(never, () -> locks.lock(1), () -> locks.lock(0));
+                start(never, () -> locks.lock(1), locks::lockFirst);
                 never.awaitReady(2);
             }
             case "goes on in a pool" -> {
@@ -111,7 +111,7 @@ final class ThreadsAfterMainPrograms {
             }
             case "lock of main in a pool" -> {
                 locks.lock(0);
-                Executors.newFixedThreadPool(1).submit(task(never, () -> {}, () -> locks.lock(0)));
+                Executors.newFixedThreadPool(1).submit(task(never, () -> {}, locks::lockFirst));
                 never.awaitReady(1);
             }
             case "lock of a parked thread in a pool" -> {
