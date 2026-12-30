@@ -3,6 +3,7 @@ package org.mpi_sws.jmc.checker;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -14,6 +15,7 @@ import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 import org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException;
+import org.mpi_sws.jmc.runtime.JmcRefusal;
 
 /** A check does not begin while another one runs in the JVM, also if nobody waits for that one any more. */
 @Timeout(120)
@@ -29,6 +31,14 @@ class OneCheckTest {
                         .numIterations(3)
                         .reportPath(reports.toString())
                         .build());
+    }
+
+    private static void await(CountDownLatch latch) {
+        try {
+            latch.await();
+        } catch (InterruptedException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     private static void assertRefused(JmcCheckerException e, String thread) {
@@ -59,7 +69,7 @@ class OneCheckTest {
                                                                 "left",
                                                                 () -> {
                                                                     runs.countDown();
-                                                                    goOn.await();
+                                                                    await(goOn);
                                                                 }))
                                                 .getTotalIterations());
                             } catch (Throwable e) {
@@ -75,6 +85,8 @@ class OneCheckTest {
             assertRefused(assertThrows(JmcCheckerException.class, () -> checker().check(next)), "left behind");
             assertRefused(assertThrows(JmcCheckerException.class, () -> checker().replay(next)), "left behind");
             assertFalse(ran[0]);
+            // The refused ones leave nothing in the check that still runs.
+            assertNull(JmcRefusal.refused());
         } finally {
             goOn.countDown();
             left.join();

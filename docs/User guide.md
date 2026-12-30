@@ -479,6 +479,11 @@ records them. A check tries the values that happen to come, and it can say "comp
 
 ## Instrumented code outside a check
 
+Only one check runs at a time in a JVM. A check whose caller has given it up can still run, for example after a time limit
+of JUnit with `threadMode = SEPARATE_THREAD` or after `assertTimeoutPreemptively`. The next check then waits up to 10
+seconds for it, and is refused with "not supported: a check while another one runs in this JVM" if it has not ended. Give
+such tests a JVM of their own, or limit the check itself (`timeout` of the configuration).
+
 A test can call instrumented code before a check, between two checks and after the last one, for example to prepare the
 input. That code runs as plain Java: its steps are no part of any execution, and no strategy chooses anything in it.
 `Random` and `ThreadLocalRandom` give random numbers there. Locks and `synchronized` exclude the threads of the test from
