@@ -258,6 +258,11 @@ steps of the processes between two decisions), the check is "incomplete" as well
 and the reason is `mp-state ended its search because the heap was nearly full; give the JVM more memory (-Xmx) or bound
 the search`.
 
+A check under `jmt` or `jmt-blocked` is "incomplete" as well if a read that was to take a value written by another thread
+had to wait until that thread had created the object, with the reason `the strategy jmt made a read wait for an object
+that the run had not yet written, so executions may be missing`: the strategy does not run the executions in which the
+waiting thread goes on before the writing thread has reached the write.
+
 ## A program that ends the check itself
 
 If main throws `HaltCheckerException.ok()` or `HaltCheckerException.timeout()`, the check ends at once and its result is
