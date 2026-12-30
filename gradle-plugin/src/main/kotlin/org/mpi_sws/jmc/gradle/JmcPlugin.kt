@@ -1,5 +1,6 @@
 package org.mpi_sws.jmc.gradle
 
+import org.gradle.api.GradleException
 import org.gradle.api.Plugin
 import org.gradle.api.Project
 import org.gradle.api.tasks.testing.Test
@@ -267,6 +268,20 @@ open class JmcExtension {
             field = value
             managedStaticsGiven = true
         }
+
+    /**
+     * Stops the build if a Groovy build script gives a text, such as `managedStatics = "off"`. Without
+     * this method, Groovy would take every text that is not empty as `true`.
+     *
+     * @param value the text
+     * @throws GradleException always
+     */
+    fun setManagedStatics(value: CharSequence?) {
+        throw GradleException(
+            "The property managedStatics in the jmc block must be true or false, without quotes; found: " +
+                if (value == null) "null" else "\"$value\""
+        )
+    }
 
     /** Whether the build script sets [managedStatics]; if not, the agent gets no such option. */
     internal var managedStaticsGiven: Boolean = false
