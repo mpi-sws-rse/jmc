@@ -1,8 +1,11 @@
 package org.mpi_sws.jmc.test.statics;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -11,8 +14,12 @@ import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
 import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
 import org.mpi_sws.jmc.checker.JmcModelChecker;
 import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
+import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 
 import java.util.Map;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -65,6 +72,18 @@ class LateInitializerTest {
     static class C3 { static int n = 0; static Box box = make(n); }
 
     static class C4 { static int n = 0; static Box box = make(n); }
+
+    static class WithAPool {
+        static ExecutorService pool = Executors.newFixedThreadPool(1);
+    }
+
+    static class WithAThread {
+        static int n = 0;
+
+        static {
+            new Thread(() -> n++).start();
+        }
+    }
 
     private record Use(Runnable first, Runnable read) {}
 
@@ -126,7 +145,16 @@ class LateInitializerTest {
 
     /** The program, then another one that uses the class as usual. */
     private static void checkBoth(String strategy, Use use, Runnable program) throws Exception {
-        JmcModelCheckerReport first = check(strategy, program);
+        JmcModelCheckerReport first;
+        try {
+            first = check(strategy, program);
+        } catch (JmcCheckerException e) {
+            // Trust compares: the first execution did not have the events of the initializer, the next ones have them at
+            // their start. It says so, and the class is not lost: the same program passes from now on.
+            assertEquals("trust", strategy, e.getMessage());
+            assertTrue(e.getMessage().contains("did not repeat an execution"), e.getMessage());
+            first = check(strategy, program);
+        }
         assertNull(first.getErrorMessage());
         assertTrue(first.getTotalIterations() > 0);
         JmcModelCheckerReport next = check(strategy, use.read);
@@ -159,5 +187,28 @@ class LateInitializerTest {
     void inAThreadThatCleanUpCodeStarts(String strategy) throws Exception {
         Use use = USES.get("C " + strategy);
         checkBoth(strategy, use, () -> waitForEver(() -> new Thread(use.first).start()));
+    }
+
+    @Test
+    void aPoolInAStaticField() throws Exception {
+        JmcModelCheckerReport first = check("random", () -> waitForEver(() -> WithAPool.pool.isShutdown()));
+        assertNull(first.getErrorMessage());
+        JmcModelCheckerReport next = check("random", () -> {
+            try {
+                expect(WithAPool.pool.submit(() -> 1).get());
+            } catch (InterruptedException | ExecutionException e) {
+                throw new IllegalStateException(e);
+            }
+            WithAPool.pool.shutdown();
+        });
+        assertNull(next.getErrorMessage());
+    }
+
+    /** Nobody could run that thread. */
+    @Test
+    void anInitializerThatStartsAThreadIsRefused() {
+        JmcCheckerException e = assertThrows(JmcCheckerException.class,
+                () -> check("random", () -> waitForEver(() -> WithAThread.n++)));
+        assertTrue(e.getMessage().contains("not supported"), e.getMessage());
     }
 }

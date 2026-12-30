@@ -1182,7 +1182,7 @@ public class JmcRuntimeUtils {
      * @param fieldName the name of the static ExecutorService field
      */
     public static void registerStaticExecutorField(String className, String fieldName) {
-        if (Generation.isLeftover()) {
+        if (Generation.isLeftover() || JmcRefusal.inACheck() && JmcRuntime.isPastItsEnd()) {
             // The thread must not end here, inside the initializer. The next execution runs it again and makes a new one.
             return;
         }
