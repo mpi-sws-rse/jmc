@@ -104,12 +104,17 @@ class JmtEventsThatHappenOnceTest {
         assertTrue(e.getMessage().contains("ConcurrentSkipListMap"), e.getMessage());
     }
 
-    /** The second check has no such events. */
+    /** The second check has no such events. For jmt-blocked a deadlock is no failure, so there the refusal stays. */
     @ParameterizedTest
     @ValueSource(strings = {"jmt", "jmt-blocked", "jmt-well-behaved"})
-    void aDeadlockOfTheSameExecutionIsReported(String strategy) {
+    void aDeadlockOfTheSameExecutionIsReported(String strategy) throws Exception {
         Runnable program = () -> JmtEventsThatHappenOnceProgram.deadlocksAfterIt(strategy);
         String first = assertThrows(JmcCheckerException.class, () -> check(strategy, program)).getMessage();
+        if (strategy.equals("jmt-blocked")) {
+            assertTrue(first.startsWith("not supported: accesses to shared memory"), first);
+            check(strategy, program);
+            return;
+        }
         String second = assertThrows(JmcCheckerException.class, () -> check(strategy, program)).getMessage();
         assertTrue(first.toLowerCase().contains("deadlock"), first);
         assertEquals(second, first);
