@@ -4,6 +4,7 @@ import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassVisitor;
 import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.FieldVisitor;
+import org.objectweb.asm.Label;
 import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
 
@@ -27,8 +28,10 @@ import java.util.function.Predicate;
  * <p>The call stands before the instruction that reads or writes the field, in the enum itself
  * and in every class that goes through the agent's transformation. It is left out in the
  * constructors and the static initializer of an enum: they run once, when the JVM makes the
- * constants. The call changes neither the operand stack nor the local variables, so the stack
- * map frames of the class stay valid.
+ * constants. For the code that they call, the static initializer of an enum with such a field
+ * tells the runtime when it begins and ends, and the runtime leaves out an access made in
+ * between by the same thread. The calls change neither the operand stack nor the local
+ * variables of the code around them, so the stack map frames of the class stay valid.
  *
  * <p>Limits: an access by reflection or through a handle, an access in a class that the agent
  * does not transform, a field of an enum outside the instrumented packages, and state that a
@@ -89,8 +92,27 @@ final class JmcEnumState {
     }
 
     private ClassVisitor visitor(ClassVisitor next, String className) {
-        boolean inEnum = infos.get(className).isEnum;
+        Info own = infos.get(className);
+        boolean inEnum = own.isEnum;
+        boolean brackets = false;
+        for (String descriptor : own.fields.values()) {
+            brackets |= inEnum && (descriptor.isEmpty() || !isValue(descriptor));
+        }
+        boolean bracketsInitializer = brackets;
         return new ClassVisitor(Opcodes.ASM9, next) {
+            private boolean writesFrames;
+
+            @Override
+            public void visit(
+                    int version,
+                    int access,
+                    String name,
+                    String signature,
+                    String superName,
+                    String[] interfaces) {
+                writesFrames = (version & 0xFFFF) >= Opcodes.V1_6;
+                super.visit(version, access, name, signature, superName, interfaces);
+            }
             @Override
             public MethodVisitor visitMethod(
                     int access,
@@ -100,7 +122,13 @@ final class JmcEnumState {
                     String[] exceptions) {
                 MethodVisitor mv =
                         super.visitMethod(access, name, descriptor, signature, exceptions);
-                if (mv == null || inEnum && (name.equals("<init>") || name.equals("<clinit>"))) {
+                if (mv == null) {
+                    return mv;
+                }
+                if (inEnum && name.equals("<clinit>")) {
+                    return bracketsInitializer ? bracketed(mv) : mv;
+                }
+                if (inEnum && name.equals("<init>")) {
                     return mv;
                 }
                 return new MethodVisitor(Opcodes.ASM9, mv) {
@@ -125,6 +153,52 @@ final class JmcEnumState {
                         super.visitFieldInsn(opcode, owner, field, fieldDescriptor);
                     }
                 };
+            }
+        };
+    }
+
+    /** Tells the runtime when the static initializer of an enum begins and ends. */
+    private MethodVisitor bracketed(MethodVisitor next) {
+        added = true;
+        return new MethodVisitor(Opcodes.ASM9, next) {
+            private final Label start = new Label();
+
+            private void call(String method) {
+                super.visitMethodInsn(Opcodes.INVOKESTATIC, RUNTIME, method, "()V", false);
+            }
+
+            @Override
+            public void visitCode() {
+                super.visitCode();
+                call("enumInitializerBegins");
+                super.visitLabel(start);
+            }
+
+            @Override
+            public void visitInsn(int opcode) {
+                if (opcode == Opcodes.RETURN) {
+                    call("enumInitializerEnds");
+                }
+                super.visitInsn(opcode);
+            }
+
+            @Override
+            public void visitMaxs(int maxStack, int maxLocals) {
+                Label handler = new Label();
+                super.visitLabel(handler);
+                // After the handlers of the method, which keep their precedence.
+                super.visitTryCatchBlock(start, handler, handler, null);
+                if (writesFrames) {
+                    super.visitFrame(
+                            Opcodes.F_FULL,
+                            0,
+                            new Object[0],
+                            1,
+                            new Object[] {"java/lang/Throwable"});
+                }
+                call("enumInitializerEnds");
+                super.visitInsn(Opcodes.ATHROW);
+                super.visitMaxs(maxStack, maxLocals);
             }
         };
     }

@@ -540,10 +540,30 @@ public final class JmcRefusal {
         recordMessage("not supported: " + name);
     }
 
+    /** The number of static initializers of enums that the calling thread is running. */
+    private static final ThreadLocal<int[]> ENUM_INITIALIZERS =
+            ThreadLocal.withInitial(() -> new int[1]);
+
+    /**
+     * Called when the static initializer of an enum begins: what it does to its constants,
+     * also through the methods it calls, is done once for the JVM and is not a use of state
+     * by an execution.
+     */
+    public static void enumInitializerBegins() {
+        ENUM_INITIALIZERS.get()[0]++;
+    }
+
+    /** Called when the static initializer of an enum ends, also with a throwable. */
+    public static void enumInitializerEnds() {
+        ENUM_INITIALIZERS.get()[0]--;
+    }
+
     /**
      * Called before an access to a field of an enum constant that can change, inside the
      * instrumented packages: the check ends as not supported. An enum constant is one object
-     * for the whole JVM, so what one execution writes there the next one reads.
+     * for the whole JVM, so what one execution writes there the next one reads. Not for an
+     * access that the static initializer of an enum makes in the calling thread, and not in a
+     * task that is past its end.
      *
      * @param type the name of the enum that declares the field
      * @param field the name of the field
@@ -551,7 +571,10 @@ public final class JmcRefusal {
      */
     public static void enumStateUsed(String type, String field, String why) {
         Run current = run;
-        if (current != null && current.refused.get() == null) {
+        if (current != null
+                && current.refused.get() == null
+                && ENUM_INITIALIZERS.get()[0] == 0
+                && !JmcRuntime.isPastItsEnd()) {
             record(
                     "enum "
                             + type
