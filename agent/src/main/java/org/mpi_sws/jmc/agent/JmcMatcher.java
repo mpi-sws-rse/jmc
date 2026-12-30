@@ -38,7 +38,10 @@ public class JmcMatcher {
      * {@code ExecutionContextImpl$} reads objects of {@code scala.math} and {@code scala.runtime}
      * and does not use what it finds, and that of {@code ExecutionContext$} only for default
      * arguments. Nothing in the library asks it for these, but a class of the program could, and
-     * would find {@code null} if that object is not initialized yet.
+     * would find {@code null} if that object is not initialized yet. With {@code
+     * jmcManagedStatics=on} this is not enough: {@code ExecutionContext$}, through which the program
+     * gets the pool, is instrumented. Its use outside a check is refused if no execution has
+     * initialized it.
      *
      * <p>Two symbols with one name have to be one object. The JVM keeps the symbol of a literal at
      * its call site (see {@code scala.runtime.SymbolLiteral}). If {@code Symbol$} were

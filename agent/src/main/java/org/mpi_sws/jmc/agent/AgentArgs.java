@@ -72,12 +72,18 @@ public class AgentArgs {
     /**
      * Whether the classes of the Scala library are instrumented, except a few that JMC leaves out
      * so that the global pool works outside a check and a symbol stays the same object; defaults to
-     * {@code false}. By default JMC runs static initialisers again at the start of an execution,
-     * and the library has many: then with {@code true} a correct program can be refused, because
-     * initialisers need each other, and the strategy {@code trust} can hang. With {@code false}, a
-     * class in the package {@code scala} is instrumented only if {@link #instrumentingPackages} has
-     * a prefix of its name that is longer than {@code scala.}, such as {@code
-     * scala.concurrent.mytest} for a program with that package. The prefixes {@code scala} and
+     * {@code false}. With {@code jmcManagedStatics=on} the pool works there only if {@code
+     * scala.concurrent.} is excluded or an execution has initialised {@code ExecutionContext$}.
+     *
+     * <p>By default JMC runs static initialisers again at the start of an execution, and the library
+     * has many: then with {@code true} a correct program can be refused, because initialisers need
+     * each other, and the strategy {@code trust} can hang. A check is also refused if its program
+     * and code outside a check, such as a set-up, use the same static field of the library with an
+     * object that can change; both do if both call {@code println}.
+     *
+     * <p>With {@code false}, a class in the package {@code scala} is instrumented only if {@link
+     * #instrumentingPackages} has a prefix of its name that is longer than {@code scala.}, such as
+     * {@code scala.concurrent.mytest} for a program with that package. The prefixes {@code scala} and
      * {@code scala.} do not turn the library on, and are an error if the option is absent. So is
      * {@code scala.*}, since prefixes have no wildcards and it covers nothing. With {@code false}
      * given, {@code scala} still covers other packages, such as {@code scalax} and {@code
@@ -275,7 +281,8 @@ public class AgentArgs {
 
     /**
      * Checks whether the classes of the Scala library are instrumented, except a few that JMC
-     * leaves out so that the global pool works outside a check and a symbol stays the same object.
+     * leaves out so that the global pool works outside a check (not always with {@code
+     * jmcManagedStatics=on}) and a symbol stays the same object.
      * By default they are not. Then a prefix in {@code instrumentingPackages} that is longer than
      * {@code scala.} still has the classes instrumented whose names begin with it, for a program
      * whose own package is in {@code scala}. The prefixes {@code scala}, {@code scala.} and {@code

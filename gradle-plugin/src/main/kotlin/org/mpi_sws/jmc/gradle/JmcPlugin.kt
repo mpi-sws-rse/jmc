@@ -220,8 +220,9 @@ open class JmcExtension {
      * few that JMC leaves out so that the global pool works outside a check and a symbol stays the
      * same object. It is off by default: JMC by default runs static initialisers again at the start
      * of an execution, and then with `true` a correct program can be refused, because initialisers
-     * need each other, and the strategy `trust` can hang. Without it, JMC does not see what the
-     * program does inside the library, for example in a mutable collection or a `Promise`.
+     * need each other, and the strategy `trust` can hang. A check is also refused if its program and
+     * code outside a check, such as a set-up, both call `println`. Without it, JMC does not see what
+     * the program does inside the library, for example in a mutable collection or a `Promise`.
      *
      * To see most races in the mutable collections only, name `scala.collection.mutable.` in
      * `instrumentingPackage` next to the packages of the program, which is left out if it is not
