@@ -206,6 +206,7 @@ public interface SchedulingStrategy {
      *
      * <p>Events can name an object that never comes here: one made before this execution; an enum constant or a {@code Class};
      * one made by reflection, by deserialization, by code that is not instrumented, or by the clean-up of a stopped task;
+     * one made while the JVM runs a static initializer, also by the code that this calls;
      * and an inner array of {@code Array.newInstance}. An object comes too late if the constructor of a superclass that is
      * not instrumented calls a method that the object's class overrides.
      *
