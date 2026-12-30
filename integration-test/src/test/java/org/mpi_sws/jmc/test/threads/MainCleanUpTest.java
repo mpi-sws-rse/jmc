@@ -105,11 +105,6 @@ class MainCleanUpTest {
         assertTrue(isInTheCauses(error, e), "the error is not in the causes: " + e);
     }
 
-    private interface Resource extends AutoCloseable {
-        @Override
-        void close();
-    }
-
     /** Java throws the stop of the assumption, and adds what {@code close()} throws as suppressed. */
     @ParameterizedTest
     @CsvSource({"random, true", "random, false", "pct, true", "pct, false", "trust, true", "trust, false"})
