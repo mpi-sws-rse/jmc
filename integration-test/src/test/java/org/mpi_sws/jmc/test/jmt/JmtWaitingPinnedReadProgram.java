@@ -85,4 +85,25 @@ public class JmtWaitingPinnedReadProgram {
             throw new AssertionError("the read took the write, and the volatile field is 2");
         }
     }
+
+    /**
+     * One thread reads the field and the other writes it; no field is volatile and there is no
+     * lock. The program has no failure.
+     *
+     * @param reference whether the field is the one of reference type
+     */
+    public void readAndWrite(boolean reference) {
+        boolean[] seen = new boolean[1];
+        Thread first = new Thread(() -> seen[0] = reference ? object != null : number != 0);
+        Thread second =
+                new Thread(
+                        () -> {
+                            if (reference) {
+                                object = new Object();
+                            } else {
+                                number = 1;
+                            }
+                        });
+        join(first, second);
+    }
 }

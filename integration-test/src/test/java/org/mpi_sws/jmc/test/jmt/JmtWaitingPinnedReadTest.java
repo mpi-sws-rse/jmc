@@ -92,4 +92,30 @@ public class JmtWaitingPinnedReadTest {
         assertNull(report.getErrorMessage());
         assertNull(report.getIncomplete());
     }
+
+    /**
+     * Without an access of a volatile field and without a lock the wait excludes no execution,
+     * but the strategy does not tell these checks apart: a racy read of an object that has to
+     * wait makes the check incomplete here too. With a field of type int it is complete.
+     */
+    @Test
+    public void aRacyObjectReadWithoutVolatileAccessesIsIncompleteToo() throws Exception {
+        for (String strategy : new String[] {"jmt", "jmt-blocked"}) {
+            JmcModelCheckerReport number =
+                    check(strategy, () -> new JmtWaitingPinnedReadProgram().readAndWrite(false));
+            assertNull(number.getErrorMessage(), strategy);
+            assertNull(number.getIncomplete(), strategy);
+            incomplete(strategy, () -> new JmtWaitingPinnedReadProgram().readAndWrite(true));
+        }
+    }
+
+    /** The reason of one check does not stay for the next check of the same virtual machine. */
+    @Test
+    public void aCheckAfterAnIncompleteOneIsNotIncomplete() throws Exception {
+        incomplete("jmt", () -> new JmtWaitingPinnedReadProgram().readAndWrite(true));
+        JmcModelCheckerReport next =
+                check("jmt", () -> new JmtWaitingPinnedReadProgram().readAndWrite(false));
+        assertNull(next.getErrorMessage());
+        assertNull(next.getIncomplete());
+    }
 }
