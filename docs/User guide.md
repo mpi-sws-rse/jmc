@@ -473,8 +473,8 @@ int x = Table.first;        // the first use of Table, which has a static initia
 
 Such a first use can also make the check hang, without a message: `trust` can give the turn to another thread while one
 thread is inside the static initialiser of a class. If that other thread uses the same class, it waits in the JVM for
-the initialiser, where JMC does not see it, and the check never ends. Both remedies below avoid this; with the option,
-the check ends with "not supported".
+the initialiser, where JMC does not see it, and the check never ends. With the option `jmcManagedStatics=on`, described
+below, the check ends with "not supported" instead.
 
 There are two remedies:
 
