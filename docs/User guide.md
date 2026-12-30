@@ -388,11 +388,6 @@ had to wait until that thread had written the object to the field, with the reas
 that the run had not yet written, so executions may be missing`: the strategy does not run the executions in which the
 waiting thread goes on before the writing thread has reached the write.
 
-A check under `jmt`, `jmt-blocked` or `jmt-well-behaved` ends with "not supported" if the static initializer of an enum, an
-interface or a class that is not instrumented uses instrumented code that accesses shared memory. The JVM runs such an
-initializer once, so only the first execution has these accesses, and the strategy could not repeat it. Let the test use the
-class before the check, or run the check again in the same JVM.
-
 ## A program that ends the check itself
 
 If main throws `HaltCheckerException.ok()` or `HaltCheckerException.timeout()`, the check ends at once and its result is

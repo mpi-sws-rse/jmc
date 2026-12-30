@@ -52,6 +52,20 @@ public class JmtEventsThatHappenOnceProgram {
         static void use() {}
     }
 
+    @JmcIgnoreInstrumentation
+    static final class HolderBeforeAFailureWithBlocked {
+        static final Object VALUE = make();
+
+        static void use() {}
+    }
+
+    @JmcIgnoreInstrumentation
+    static final class HolderBeforeAFailureWellBehaved {
+        static final Object VALUE = make();
+
+        static void use() {}
+    }
+
     enum Constants {
         ONE;
 
@@ -117,8 +131,12 @@ public class JmtEventsThatHappenOnceProgram {
         }
     }
 
-    static void failsAfterIt() {
-        HolderBeforeAFailure.use();
+    static void failsAfterIt(String strategy) {
+        switch (strategy) {
+            case "jmt" -> HolderBeforeAFailure.use();
+            case "jmt-blocked" -> HolderBeforeAFailureWithBlocked.use();
+            default -> HolderBeforeAFailureWellBehaved.use();
+        }
         throw new AssertionError("of the program");
     }
 }

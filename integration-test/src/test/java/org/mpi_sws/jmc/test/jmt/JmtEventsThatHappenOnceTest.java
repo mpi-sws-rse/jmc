@@ -8,6 +8,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mpi_sws.jmc.annotations.JmcIgnoreInstrumentation;
 import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
 import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
@@ -49,8 +50,8 @@ class JmtEventsThatHappenOnceTest {
         };
         JmcCheckerException e = assertThrows(JmcCheckerException.class, () -> check("jmt", program));
         String text = "not supported: accesses to shared memory or other events in the static initializer of "
-                + JmtEventsThatHappenOnceProgram.class.getName() + "$" + type + ", which the JVM runs in the first"
-                + " execution only; let the program use the class before the check";
+                + JmtEventsThatHappenOnceProgram.class.getName() + "$" + type + ", which the JVM runs"
+                + " only once";
         assertEquals(text, e.getMessage());
         assertEquals(1, runs.get());
         assertEquals(FAILURE, assertThrows(JmcCheckerException.class, () -> check("jmt", program)).getMessage());
@@ -75,10 +76,13 @@ class JmtEventsThatHappenOnceTest {
         assertTrue(e.getMessage().contains("$" + type + ", which the JVM runs"), e.getMessage());
     }
 
-    /** jmt reports a failure only if it is certain, and it is not here. The refusal must not say "passed". */
-    @Test
-    void aFailureInTheSameExecution() {
-        Throwable e = assertThrows(Throwable.class, () -> check("jmt", JmtEventsThatHappenOnceProgram::failsAfterIt));
-        System.out.println("ONCE " + e.getMessage());
+    /** The failure comes after the events, and is certain: the refusal does not take its place. */
+    @ParameterizedTest
+    @ValueSource(strings = {"jmt", "jmt-blocked", "jmt-well-behaved"})
+    void aCertainFailureOfTheSameExecutionIsReported(String strategy) {
+        JmcCheckerException e = assertThrows(JmcCheckerException.class,
+                () -> check(strategy, () -> JmtEventsThatHappenOnceProgram.failsAfterIt(strategy)));
+        assertEquals("Assertion error: of the program", e.getMessage());
+        assertEquals(1, runs.get());
     }
 }

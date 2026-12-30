@@ -254,18 +254,6 @@ public interface SchedulingStrategy {
     }
 
     /**
-     * Whether a check has to end with "not supported" at an event from inside a static initializer that the JVM runs
-     * only once, such as that of a class that is not instrumented: only the first execution that uses the class has
-     * these events, and the strategy takes the executions that lack them for others than those it looks for, so it can
-     * leave them out without a word.
-     *
-     * @return {@code false} by default
-     */
-    default boolean refusesEventsThatHappenOnce() {
-        return false;
-    }
-
-    /**
      * What every result of this strategy takes for granted and the strategy does not check, whatever the program does.
      * The checker states it with each result. What only some programs make necessary is noted during the check instead,
      * see {@link org.mpi_sws.jmc.runtime.CheckAssumptions}.

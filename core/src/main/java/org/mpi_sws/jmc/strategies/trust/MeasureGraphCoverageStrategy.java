@@ -213,11 +213,6 @@ public class MeasureGraphCoverageStrategy implements SchedulingStrategy {
     }
 
     @Override
-    public boolean refusesEventsThatHappenOnce() {
-        return this.schedulingStrategy.refusesEventsThatHappenOnce();
-    }
-
-    @Override
     public String premise() {
         return this.schedulingStrategy.premise();
     }
