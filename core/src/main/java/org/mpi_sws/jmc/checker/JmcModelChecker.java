@@ -512,7 +512,11 @@ public class JmcModelChecker {
                 if (passed) {
                     // A scheduling step or a delivery that outlasted the last reset can record a
                     // refusal after it. A thread of the program that is left over records none.
+                    String left = JmcRefusal.refused() == null ? JmcRefusal.plainThreadLeft() : null;
                     JmcRefusal.throwIfRefused();
+                    if (left != null) {
+                        throw new JmcUnsupportedFeatureException(left);
+                    }
                 }
             } catch (JmcUnsupportedFeatureException e) {
                 throw unexpected(e, report);

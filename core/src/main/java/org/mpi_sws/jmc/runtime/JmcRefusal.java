@@ -91,6 +91,8 @@ public final class JmcRefusal {
         final ReentrantLock plain = new ReentrantLock();
         /** The generation in which the check began; its executions have this one or a later one. */
         final long began = Generation.current();
+        /** The threads that lived when the check began. */
+        final PlainThreads threads = new PlainThreads();
     }
 
     /** The running check, or null. */
@@ -301,6 +303,25 @@ public final class JmcRefusal {
     }
 
     /**
+     * Whether a thread that JMC does not control can still run code of the program ({@link PlainThreads}). To be
+     * asked when the last execution of the check or replay is over and before its result is given; waits up to 1 s
+     * for such a thread. A call that it makes in that time is refused as during the check.
+     *
+     * @return the text of the refusal, or {@code null} if there is no such thread or no check
+     */
+    public static String plainThreadLeft() {
+        Run current = run;
+        Thread left = current == null ? null : current.threads.left();
+        return left == null
+                ? null
+                : "not supported: a thread that JMC does not control still runs at the end of the check ("
+                        + left.getClass().getName()
+                        + " \""
+                        + left.getName()
+                        + "\"); what it does later in the program is not seen";
+    }
+
+    /**
      * Refuses a call of the runtime by a thread that runs no task, for example a thread of the JDK or of
      * a library that calls a function of the program. The runtime would take it for the task whose turn
      * it is, and the check would miss executions or report failures that do not exist.
@@ -313,8 +334,8 @@ public final class JmcRefusal {
      *
      * <p>Always recorded, also while the scheduler stops the tasks: the thread is none of them.
      *
-     * <p>Limits. The check ends with the refusal only if the thread comes here before the last iteration
-     * has ended. It does not end if the thread waits for ever without an event, or the program for a thread
+     * <p>Limits. The check ends with the refusal only if the thread comes here before the check has
+     * ended; for one that comes later see {@link #plainThreadLeft}. The check does not end if the thread waits for ever without an event, or the program for a thread
      * that got the exception. If a library shares work between the calling thread and its own, and
      * the calling thread does all of it, nothing is refused here; for parallel streams see {@link
      * #refuseDividedWork}. A thread that an earlier check has left behind is refused in this one.

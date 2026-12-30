@@ -7,15 +7,16 @@ final class LatePlainPrograms {
 
     private LatePlainPrograms() {}
 
-    static void run(long delay, boolean before) {
-        if (!before) {
-            LateLibrary.callLater(delay, LatePlainPrograms::write);
-        }
+    static void run(String how) {
+        written = 0;
+        LateLibrary.use(how, LatePlainPrograms::write);
+    }
+
+    static void runWithout() {
         written = 0;
     }
 
     static void write() {
         written = 1;
-        LateLibrary.returned();
     }
 }
