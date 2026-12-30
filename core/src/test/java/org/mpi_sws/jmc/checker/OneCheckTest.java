@@ -13,6 +13,10 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.mpi_sws.jmc.api.util.concurrent.JmcExecutorService;
+import org.mpi_sws.jmc.api.util.concurrent.JmcThread;
 import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 import org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException;
 import org.mpi_sws.jmc.runtime.JmcRefusal;
@@ -96,22 +100,79 @@ class OneCheckTest {
         assertTrue(ran[0]);
     }
 
-    /** A check in the program of a check is refused at once, and the next check begins as usual. */
-    @Test
-    void insideACheck() throws Exception {
+    /** The program catches the refusal of a check that it starts itself: its own check fails all the same. */
+    @ParameterizedTest
+    @ValueSource(strings = {"main", "thread", "pool"})
+    void insideACheck(String caller) throws Exception {
         AtomicReference<JmcCheckerException> inner = new AtomicReference<>();
-        checker()
-                .check(
-                        new JmcFunctionalTestTarget(
-                                "outer",
-                                () -> {
-                                    try {
-                                        checker().check(new JmcFunctionalTestTarget("inner", () -> {}));
-                                    } catch (JmcCheckerException e) {
-                                        inner.set(e);
-                                    }
-                                }));
-        assertRefused(inner.get(), Thread.currentThread().getName());
+        boolean[] ran = new boolean[1];
+        Runnable starts =
+                () -> {
+                    try {
+                        checker().check(new JmcFunctionalTestTarget("inner", () -> ran[0] = true));
+                    } catch (JmcCheckerException e) {
+                        inner.set(e);
+                    }
+                };
+        JmcCheckerException outer =
+                assertThrows(
+                        JmcCheckerException.class,
+                        () -> checker().check(new JmcFunctionalTestTarget("outer", () -> run(caller, starts))));
+        String text = "not supported: a check inside the program of another check";
+        assertEquals(text, outer.getMessage());
+        assertEquals(text, inner.get().getMessage());
+        assertFalse(ran[0]);
         assertEquals(3, checker().check(new JmcFunctionalTestTarget("after", () -> {})).getTotalIterations());
+    }
+
+    private static void run(String caller, Runnable starts) {
+        switch (caller) {
+            case "main" -> starts.run();
+            case "thread" -> {
+                JmcThread thread = new JmcThread(starts);
+                thread.start();
+                try {
+                    thread.join1();
+                } catch (InterruptedException e) {
+                    throw new IllegalStateException(e);
+                }
+            }
+            default -> {
+                JmcExecutorService pool = new JmcExecutorService(1);
+                pool.execute(starts);
+                pool.shutdown();
+            }
+        }
+    }
+
+    /** The caller is interrupted before the check, for example by an earlier one: the check runs as usual. */
+    @Test
+    void theCallerIsInterrupted() throws Exception {
+        Thread.currentThread().interrupt();
+        try {
+            assertEquals(
+                    3,
+                    checker()
+                            .check(new JmcFunctionalTestTarget("interrupted", () -> run("thread", () -> {})))
+                            .getTotalIterations());
+        } finally {
+            assertTrue(Thread.interrupted());
+        }
+    }
+
+    /** A tool keeps the checks out while it runs executions itself. */
+    @Test
+    void aHoldKeepsChecksOut() throws Exception {
+        JmcFunctionalTestTarget target = new JmcFunctionalTestTarget("held", () -> {});
+        OneCheck.Hold hold = OneCheck.hold();
+        try {
+            assertRefused(
+                    assertThrows(JmcCheckerException.class, () -> checker().check(target)),
+                    Thread.currentThread().getName());
+        } finally {
+            hold.close();
+        }
+        hold.close();
+        assertEquals(3, checker().check(target).getTotalIterations());
     }
 }

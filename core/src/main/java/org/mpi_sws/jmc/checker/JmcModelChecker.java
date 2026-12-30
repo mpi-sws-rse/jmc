@@ -243,11 +243,8 @@ public class JmcModelChecker {
      *     invalid configuration surfaced while deriving the runtime configuration)
      */
     public JmcModelCheckerReport check(JmcTestTarget target) throws JmcCheckerException {
-        OneCheck.enter();
-        try {
+        try (OneCheck.Hold hold = OneCheck.hold()) {
             return checkAlone(target);
-        } finally {
-            OneCheck.leave();
         }
     }
 
@@ -651,11 +648,8 @@ public class JmcModelChecker {
      *     support
      */
     public void replay(JmcTestTarget target) throws JmcCheckerException {
-        OneCheck.enter();
-        try {
+        try (OneCheck.Hold hold = OneCheck.hold()) {
             replayAlone(target);
-        } finally {
-            OneCheck.leave();
         }
     }
 

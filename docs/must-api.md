@@ -64,7 +64,7 @@ Optional<MpMessage> r = Channel.tryRecv(M);           // non-blocking
 - **Guards** must be pure and deterministic, read only their argument and captured locals or final fields (under
   `mp-state` captured locals only, see [its restrictions](#the-mp-state-strategy)), never call the JMC API (not even
   `MpProcess.self()`; capture the id before the receive) and never throw. A guard that throws fails the receiver.
-- **Final fields** are not checked by the message-passing strategies without `readValues=true`, not even for ownership.
+- **Final fields** are checked by `must` only, and only with `readValues=true`; without it not even for ownership.
   A constructor must write them before it gives its object to anyone, for example to a process that it spawns; else a
   read by that process, or by a guard, can be too early, and no strategy for message passing reports it. Copy the value
   into a local variable otherwise.
