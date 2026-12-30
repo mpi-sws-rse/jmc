@@ -87,6 +87,9 @@ final class JmcEnumState {
 
     private boolean added;
 
+    /** Whether the class file has stack map frames, so that added code needs its own. */
+    private boolean writesFrames;
+
     private JmcEnumState(ClassLoader loader, Predicate<String> inScope) {
         this.loader = loader;
         this.inScope = inScope;
@@ -118,8 +121,6 @@ final class JmcEnumState {
         }
         boolean bracketsInitializer = brackets;
         return new ClassVisitor(Opcodes.ASM9, next) {
-            private boolean writesFrames;
-
             @Override
             public void visit(
                     int version,
