@@ -12,6 +12,7 @@ import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.util.Arrays;
 import java.util.List;
 
 import static org.junit.platform.commons.util.ReflectionUtils.HierarchyTraversalMode.TOP_DOWN;
@@ -114,7 +115,10 @@ public class JmcClassTestDescriptor extends AbstractTestDescriptor {
     /**
      * Logs a warning that names the methods that {@link JmcCheckConfiguration} on the class does not
      * make tests only because they return a value. Such a method can be meant as a test, above all in
-     * Scala, where the result type of a method can be left out.
+     * Scala, where the result type of a method can be left out. Inherited methods are named too, because
+     * they would be tests if they returned nothing. Static methods and overrides of the methods of
+     * {@link Object}, such as {@code toString}, are not named: they would be no tests in any case, or
+     * are not meant as tests.
      */
     private void warnOfMethodsWithResult() {
         if (!testClass.isAnnotationPresent(JmcCheckConfiguration.class)) {
@@ -140,12 +144,18 @@ public class JmcClassTestDescriptor extends AbstractTestDescriptor {
         }
     }
 
-    /** Whether a method of the program is not private, has no parameters and returns a value. */
+    /**
+     * Whether a method of the program is not private and not static, has no parameters, returns a value
+     * and does not override a method of {@link Object}.
+     */
     private static boolean returnsValueWithoutParameters(Method method) {
         return !method.isSynthetic()
                 && !Modifier.isPrivate(method.getModifiers())
+                && !Modifier.isStatic(method.getModifiers())
                 && method.getParameterCount() == 0
-                && method.getReturnType() != void.class;
+                && method.getReturnType() != void.class
+                && Arrays.stream(Object.class.getDeclaredMethods())
+                        .noneMatch(ofObject -> JmcDescriptorUtil.haveSameSignature(ofObject, method));
     }
 
     /**

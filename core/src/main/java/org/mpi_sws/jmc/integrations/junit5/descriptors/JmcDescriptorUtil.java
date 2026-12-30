@@ -182,7 +182,7 @@ public class JmcDescriptorUtil {
     }
 
     /** Whether two methods have the same name and the same parameter types. */
-    private static boolean haveSameSignature(Method first, Method second) {
+    static boolean haveSameSignature(Method first, Method second) {
         return first.getName().equals(second.getName())
                 && Arrays.equals(first.getParameterTypes(), second.getParameterTypes());
     }
