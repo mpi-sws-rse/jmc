@@ -88,9 +88,10 @@ class MainCleanUpTest {
     @CsvSource({"random, true", "random, false", "pct, true", "pct, false", "trust, true", "trust, false"})
     void anErrorOfTheVirtualMachineInTheCleanUpFailsTheCheck(String strategy, boolean wrapped) {
         Error error = new StackOverflowError("in the clean-up");
-        JmcCheckerException e =
+        // The checker passes the error itself on if it has no wrapper.
+        Throwable e =
                 assertThrows(
-                        JmcCheckerException.class,
+                        Throwable.class,
                         () ->
                                 run(
                                         strategy,
