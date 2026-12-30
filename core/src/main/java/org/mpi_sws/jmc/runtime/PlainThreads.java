@@ -109,7 +109,8 @@ final class PlainThreads {
             }
             ofTheProgram |= isOlder && !ofTheProgram && isOfTheProgram(frame, t);
         }
-        return !isOlder || ofTheProgram && !stack[0].isNativeMethod();
+        // A thread that sleeps or waits with a time limit is in a native method too, but not RUNNABLE.
+        return !isOlder || ofTheProgram && !(state == Thread.State.RUNNABLE && stack[0].isNativeMethod());
     }
 
     /** Whether the worker of a pool waits for a task; one that waits for the time of a delayed task does not. */
