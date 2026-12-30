@@ -947,7 +947,7 @@ public class MustStrategy extends TrackActiveTasksStrategy
         PathSolver.Answer base = PathSolver.Answer.SAT;
         String why = null;
         try {
-            solver = newSolver == null ? new PathSolver() : newSolver.get();
+            solver = newSolver == null ? new PathSolver(JmcRefusal::ownThread) : newSolver.get();
             resetSolver(graph);
             if (baseConstraint != null) {
                 base = solver.sat();

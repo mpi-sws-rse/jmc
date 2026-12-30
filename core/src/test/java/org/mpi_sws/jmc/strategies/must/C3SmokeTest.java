@@ -24,6 +24,7 @@ import org.mpi_sws.jmc.mp.symbolic.SymBool;
 import org.mpi_sws.jmc.mp.symbolic.SymInt;
 import org.mpi_sws.jmc.runtime.HaltCheckerException;
 import org.mpi_sws.jmc.runtime.HaltExecutionException;
+import org.mpi_sws.jmc.runtime.JmcRefusal;
 import org.mpi_sws.jmc.runtime.ThreadExit;
 import org.mpi_sws.jmc.strategies.mp.MpFailureKind;
 
@@ -64,7 +65,7 @@ class C3SmokeTest {
         Run(MustStrategy must) {
             this.must = must;
             must.setSolver("z3");
-            must.newSolver = () -> solver = new PathSolver();
+            must.newSolver = () -> solver = new PathSolver(JmcRefusal::ownThread);
         }
 
         Run check(Runnable program) {
@@ -234,7 +235,7 @@ class C3SmokeTest {
             int skip = k;
             Run r = new Run();
             r.must.newSolver = () -> {
-                r.solver = new PathSolver();
+                r.solver = new PathSolver(JmcRefusal::ownThread);
                 r.solver.injectUnknown(skip);
                 return r.solver;
             };
@@ -279,7 +280,7 @@ class C3SmokeTest {
 
         Run unknown = new Run();
         unknown.must.newSolver = () -> {
-            unknown.solver = new PathSolver();
+            unknown.solver = new PathSolver(JmcRefusal::ownThread);
             unknown.solver.injectUnknown(0);
             return unknown.solver;
         };
@@ -368,7 +369,7 @@ class C3SmokeTest {
         Thread[] check = new Thread[1];
         r.must.newSolver = () -> {
             check[0] = Thread.currentThread();
-            r.solver = new PathSolver();
+            r.solver = new PathSolver(JmcRefusal::ownThread);
             r.solver.beforeQuery(() -> {
                 check[0].interrupt();
                 Thread.sleep(3_000);
@@ -629,7 +630,7 @@ class C3SmokeTest {
          */
         public static void main(String[] args) {
             String out;
-            try (PathSolver other = new PathSolver()) {
+            try (PathSolver other = new PathSolver(JmcRefusal::ownThread)) {
                 Verdict v = CutoffRun.run(() -> MpProcess.create("p").start(() -> Nondet.chooseIndex(2)),
                         CutoffRun.Options.defaults().withReportPath("build/test-results/c3-cutoff")).verdict();
                 out = v.kind() + " " + v.reason() + " " + v.detail() + " terminated=" + other.terminated();

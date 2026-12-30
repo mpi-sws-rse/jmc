@@ -16,6 +16,7 @@ import java.util.Objects;
 import java.util.SortedMap;
 import java.util.TreeMap;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Consumer;
 import java.util.function.UnaryOperator;
 
 /**
@@ -147,7 +148,8 @@ public final class PathSolver implements AutoCloseable {
     private int generation;
 
     /**
-     * Starts a solver with the time limit {@link #DEFAULT_LIMIT_MILLIS} and no conditions.
+     * Starts a solver with the time limit {@link #DEFAULT_LIMIT_MILLIS} and no conditions. A check of JMC that ends
+     * while the solver lives is refused; see {@link #PathSolver(Consumer)}.
      *
      * @throws Failure if the solver cannot be started, for example because its native library is missing
      */
@@ -156,7 +158,8 @@ public final class PathSolver implements AutoCloseable {
     }
 
     /**
-     * Starts a solver with no conditions. The native library is loaded before the constructor returns.
+     * Starts a solver with no conditions. The native library is loaded before the constructor returns. A check of JMC
+     * that ends while the solver lives is refused; see {@link #PathSolver(Consumer)}.
      *
      * @param limitMillis the time limit of each question
      * @throws IllegalArgumentException if the limit is not positive
@@ -166,8 +169,24 @@ public final class PathSolver implements AutoCloseable {
         this(limitMillis, GRACE_MILLIS);
     }
 
+    /**
+     * As {@link #PathSolver()}, for a solver that lives during a check of JMC. The check looks for threads that it does
+     * not control and refuses because of the solver's, unless {@code beforeStart} names that thread to JMC.
+     *
+     * @param beforeStart gets the thread of the solver before its start and may only mark it: it must not start, change
+     *     or keep it
+     * @throws Failure if the solver cannot be started
+     */
+    public PathSolver(Consumer<Thread> beforeStart) {
+        this(DEFAULT_LIMIT_MILLIS, GRACE_MILLIS, beforeStart);
+    }
+
     PathSolver(long limitMillis, long graceMillis) {
         this(new SolverService(limitMillis, graceMillis), true);
+    }
+
+    PathSolver(long limitMillis, long graceMillis, Consumer<Thread> beforeStart) {
+        this(new SolverService(limitMillis, graceMillis, beforeStart), true);
     }
 
     private PathSolver(SolverService service, boolean owner) {

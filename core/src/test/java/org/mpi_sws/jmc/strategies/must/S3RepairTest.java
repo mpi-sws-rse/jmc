@@ -21,6 +21,7 @@ import org.mpi_sws.jmc.mp.events.CommunicationModel;
 import org.mpi_sws.jmc.mp.symbolic.SymBool;
 import org.mpi_sws.jmc.mp.symbolic.SymInt;
 import org.mpi_sws.jmc.runtime.HaltCheckerException;
+import org.mpi_sws.jmc.runtime.JmcRefusal;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 
 import java.util.ArrayList;
@@ -90,7 +91,7 @@ class S3RepairTest {
             if (how == Program.CATCHES_AND_SAYS_OK && second == null) {
                 throw HaltCheckerException.ok();
             }
-        }), new S3Support.Setup().solverMaker(() -> w.solver = new PathSolver()).configure(s -> {
+        }), new S3Support.Setup().solverMaker(() -> w.solver = new PathSolver(JmcRefusal::ownThread)).configure(s -> {
             w.s = s;
             s.mayDisagree = true;
             s.solverHook = at -> {

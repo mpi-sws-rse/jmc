@@ -24,6 +24,7 @@ import org.mpi_sws.jmc.mp.events.Tid;
 import org.mpi_sws.jmc.mp.symbolic.SymBool;
 import org.mpi_sws.jmc.mp.symbolic.SymInt;
 import org.mpi_sws.jmc.runtime.HaltExecutionException;
+import org.mpi_sws.jmc.runtime.JmcRefusal;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
 import org.mpi_sws.jmc.runtime.ThreadExit;
 import org.mpi_sws.jmc.strategies.mp.MpFailureKind;
@@ -153,7 +154,7 @@ class C4SmokeTest {
             this.bodies = List.of(bodies);
             must.setSolver("z3");
             must.newSolver = () -> {
-                solver = new PathSolver();
+                solver = new PathSolver(JmcRefusal::ownThread);
                 solver.beforeQuery(() -> {
                     if (questions++ == undecided) {
                         throw new IllegalStateException("injected");
@@ -568,7 +569,7 @@ class C4SmokeTest {
         int[] asked = {0};
         r.must.newSolver = () -> {
             check[0] = Thread.currentThread();
-            r.solver = new PathSolver();
+            r.solver = new PathSolver(JmcRefusal::ownThread);
             r.solver.beforeQuery(() -> {
                 // The first two are for the new condition.
                 if (++asked[0] == 3) {

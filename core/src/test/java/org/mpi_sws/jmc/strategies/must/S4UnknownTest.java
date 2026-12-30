@@ -17,6 +17,7 @@ import static org.mpi_sws.jmc.strategies.must.S4Support.setup;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.mpi_sws.jmc.runtime.HaltCheckerException;
+import org.mpi_sws.jmc.runtime.JmcRefusal;
 import org.mpi_sws.jmc.strategies.must.S4Support.Row;
 
 import java.util.ArrayList;
@@ -157,7 +158,7 @@ class S4UnknownTest {
     void u7_theTimeLimit() {
         Row r = S4Rows.t1();
         S3Support.Run x = unknown(run(prog(r, listed(r), null),
-                setup(r).solverMaker(() -> new PathSolver(2_000, 20_000)).configure(s -> {
+                setup(r).solverMaker(() -> new PathSolver(2_000, 20_000, JmcRefusal::ownThread)).configure(s -> {
                     var inner = s.newSolver;
                     int[] asked = new int[1];
                     s.newSolver = () -> {

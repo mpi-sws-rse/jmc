@@ -21,6 +21,7 @@ import org.mpi_sws.jmc.mp.cli.MpLauncher;
 import org.mpi_sws.jmc.mp.cli.MpProgram;
 import org.mpi_sws.jmc.mp.events.CommunicationModel;
 import org.mpi_sws.jmc.mp.symbolic.SymBool;
+import org.mpi_sws.jmc.runtime.JmcRefusal;
 
 import java.nio.file.Path;
 import java.time.Duration;
@@ -89,7 +90,8 @@ class S3StateTest {
                             throw t;
                         }
                     }
-                }), new S3Support.Setup().solverMaker(() -> solver[0] = new PathSolver()).configure(x -> {
+                }), new S3Support.Setup().solverMaker(
+                        () -> solver[0] = new PathSolver(JmcRefusal::ownThread)).configure(x -> {
                     s[0] = x;
                     var inner = x.newSolver;
                     x.newSolver = () -> {
@@ -125,7 +127,8 @@ class S3StateTest {
                         throw t;
                     }
                 }
-            }), new S3Support.Setup().solverMaker(() -> solver[0] = new PathSolver()).configure(x -> {
+            }), new S3Support.Setup().solverMaker(
+                        () -> solver[0] = new PathSolver(JmcRefusal::ownThread)).configure(x -> {
                 s[0] = x;
                 x.solverHook = at -> {
                     if (at == MustStrategy.SolverStep.ANSWERED && ++answered[0] == step) {

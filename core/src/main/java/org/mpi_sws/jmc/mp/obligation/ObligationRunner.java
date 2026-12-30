@@ -57,7 +57,7 @@ public final class ObligationRunner {
     /** Test seam: the bound on the entries of {@link Transitions}. */
     int tableLimit = Transitions.LIMIT;
     /** Test seam: makes the solver of the layer, once for each {@link #run()}. */
-    Supplier<PathSolver> newSolver = PathSolver::new;
+    Supplier<PathSolver> newSolver = () -> new PathSolver(JmcRefusal::ownThread);
     /** Test seam: gets the strategy of each run before its check. */
     Consumer<MustStrategy> onStrategy = s -> { };
 

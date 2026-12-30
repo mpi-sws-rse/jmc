@@ -21,6 +21,7 @@ import org.mpi_sws.jmc.mp.events.MpMessage;
 import org.mpi_sws.jmc.mp.events.Tid;
 import org.mpi_sws.jmc.mp.symbolic.SymBool;
 import org.mpi_sws.jmc.mp.symbolic.SymInt;
+import org.mpi_sws.jmc.runtime.JmcRefusal;
 
 import java.lang.reflect.Field;
 import java.math.BigInteger;
@@ -240,7 +241,7 @@ final class S3Support {
         boolean oneByOne;
         /** What main sends to the first process before it starts it; {@code null} for nothing. */
         SymInt mainSends;
-        Supplier<PathSolver> solverMaker = PathSolver::new;
+        Supplier<PathSolver> solverMaker = () -> new PathSolver(JmcRefusal::ownThread);
         Consumer<Recorder> configure = s -> { };
 
         Setup base(SymBool b) {

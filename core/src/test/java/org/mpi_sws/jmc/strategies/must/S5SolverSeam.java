@@ -1,5 +1,7 @@
 package org.mpi_sws.jmc.strategies.must;
 
+import org.mpi_sws.jmc.runtime.JmcRefusal;
+
 /** Lets the tests of the obligation layer, in another package, make a path solver that gives no answer. */
 public final class S5SolverSeam {
 
@@ -7,7 +9,7 @@ public final class S5SolverSeam {
 
     /** A solver whose question number {@code skip}, from 0, is undecided. */
     public static PathSolver unknownAt(int skip) {
-        PathSolver s = new PathSolver();
+        PathSolver s = new PathSolver(JmcRefusal::ownThread);
         s.injectUnknown(skip);
         return s;
     }

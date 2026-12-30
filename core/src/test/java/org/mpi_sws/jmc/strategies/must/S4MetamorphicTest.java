@@ -10,6 +10,7 @@ import static org.mpi_sws.jmc.strategies.must.S4Support.setup;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.mpi_sws.jmc.runtime.JmcRefusal;
 import org.mpi_sws.jmc.strategies.must.S4Support.Row;
 
 import java.util.ArrayList;
@@ -91,7 +92,7 @@ class S4MetamorphicTest {
             int[] most = new int[1];
             S4Support.Deletions d = new S4Support.Deletions();
             exact(r, listed(r), d.watch(setup(r).solverMaker(() -> {
-                PathSolver p = new PathSolver();
+                PathSolver p = new PathSolver(JmcRefusal::ownThread);
                 Object service = S3Support.field(PathSolver.class, p, "service");
                 Map<?, ?> provers = (Map<?, ?>) S3Support.field(SolverService.class, service, "provers");
                 p.before(SolverService.Place.ASSERTION, () -> most[0] = Math.max(most[0], provers.size()));

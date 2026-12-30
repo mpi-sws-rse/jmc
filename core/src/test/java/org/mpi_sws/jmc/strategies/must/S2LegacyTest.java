@@ -25,6 +25,7 @@ import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
 import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
 import org.mpi_sws.jmc.checker.JmcModelChecker;
 import org.mpi_sws.jmc.mp.symbolic.SymInt;
+import org.mpi_sws.jmc.runtime.JmcRefusal;
 import org.mpi_sws.jmc.solver.SymbolicSolver;
 import org.mpi_sws.jmc.solver.SymbolicSolverSingletonFactory;
 import org.mpi_sws.jmc.solver.incremental.IncrementalSolver;
@@ -109,7 +110,7 @@ class S2LegacyTest {
         legacy();
         questions();
         legacy();
-        try (PathSolver p = new PathSolver()) {
+        try (PathSolver p = new PathSolver(JmcRefusal::ownThread)) {
             questions(p);
             legacy();
             questions(p);

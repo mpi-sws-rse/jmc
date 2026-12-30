@@ -14,6 +14,7 @@ import org.mpi_sws.jmc.mp.events.EventKey;
 import org.mpi_sws.jmc.mp.events.MpLabel;
 import org.mpi_sws.jmc.mp.symbolic.SymBool;
 import org.mpi_sws.jmc.mp.symbolic.SymInt;
+import org.mpi_sws.jmc.runtime.JmcRefusal;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -269,7 +270,7 @@ final class S4Support {
         r.s = new S3Support.Recorder();
         r.s.setSolver("z3");
         r.s.newSolver = () -> {
-            PathSolver p = new PathSolver();
+            PathSolver p = new PathSolver(JmcRefusal::ownThread);
             r.solvers.add(p);
             return p;
         };

@@ -165,7 +165,7 @@ class C5SmokeTest {
     void solverUnknown_isUnknown() {
         ObligationRunner layer = runner(requestReply(), 1, requestReplyTemplates());
         layer.newSolver = () -> {
-            PathSolver s = new PathSolver();
+            PathSolver s = new PathSolver(JmcRefusal::ownThread);
             s.setDeadline(System.nanoTime() - 1);
             return s;
         };
@@ -189,7 +189,7 @@ class C5SmokeTest {
     void unknownInTheEntailment_isUnknown() {
         ObligationRunner r = runner(requestReply(), 4, t0(L.lt(X)));
         PathSolver[] made = new PathSolver[1];
-        r.newSolver = () -> made[0] = new PathSolver();
+        r.newSolver = () -> made[0] = new PathSolver(JmcRefusal::ownThread);
         r.onStrategy = s -> made[0].setDeadline(System.nanoTime() - 1);
         Report report = answered(Answer.UNKNOWN, r.run());
         assertEquals(Answer.UNKNOWN, report.result("T0", 2, 2).answer(), report.toString());

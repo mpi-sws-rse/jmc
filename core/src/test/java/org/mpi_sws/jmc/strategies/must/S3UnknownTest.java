@@ -14,6 +14,7 @@ import static org.mpi_sws.jmc.strategies.must.S3Support.unknown;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.mpi_sws.jmc.api.util.statements.JmcAssert;
+import org.mpi_sws.jmc.runtime.JmcRefusal;
 
 import java.nio.file.Path;
 import java.util.List;
@@ -120,7 +121,8 @@ class S3UnknownTest {
             S3Support.Run r = run(prog("U10", c -> {
                 c.eval(X.gt(0));
                 c.eval(X.gt(1));
-            }), new S3Support.Setup().solverMaker(() -> new PathSolver(2_000, 20_000)).configure(s -> {
+            }), new S3Support.Setup().solverMaker(
+                    () -> new PathSolver(2_000, 20_000, JmcRefusal::ownThread)).configure(s -> {
                 var inner = s.newSolver;
                 s.newSolver = () -> {
                     PathSolver p = inner.get();
@@ -146,7 +148,7 @@ class S3UnknownTest {
         for (boolean withBase : new boolean[] {false, true}) {
             for (S3Support.Prog p : List.of(R2, prog("P2/choice", c -> c.choose(2)))) {
                 S3Support.Setup u = new S3Support.Setup().solverMaker(() -> {
-                    PathSolver closed = new PathSolver();
+                    PathSolver closed = new PathSolver(JmcRefusal::ownThread);
                     closed.close();
                     closed.sat(); // throws Failure
                     throw new AssertionError("a closed solver answered");

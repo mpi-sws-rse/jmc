@@ -3,7 +3,6 @@ package org.mpi_sws.jmc.strategies.must;
 import com.microsoft.z3.Native;
 import org.mpi_sws.jmc.mp.symbolic.SymBool;
 import org.mpi_sws.jmc.mp.symbolic.SymInt;
-import org.mpi_sws.jmc.runtime.JmcRefusal;
 import org.sosy_lab.common.ShutdownManager;
 import org.sosy_lab.common.configuration.Configuration;
 import org.sosy_lab.common.configuration.InvalidConfigurationException;
@@ -40,6 +39,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.locks.LockSupport;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
@@ -201,6 +201,16 @@ final class SolverService {
     private long bound = MANY_FORMULAS;
 
     SolverService(long limitMillis, long graceMillis) {
+        this(limitMillis, graceMillis, thread -> { });
+    }
+
+    /**
+     * Starts the thread.
+     *
+     * @param beforeStart gets the thread before its start and may only mark it: it must not start, change or keep it.
+     *     The thread runs no code of the program: a term holds only JMC's classes and numbers of the JDK
+     */
+    SolverService(long limitMillis, long graceMillis, Consumer<Thread> beforeStart) {
         if (limitMillis <= 0 || graceMillis <= 0) {
             throw new IllegalArgumentException("a time limit must be positive");
         }
@@ -209,10 +219,9 @@ final class SolverService {
         thread = new Thread(null, this::serve, "jmc-path-solver", STACK_BYTES, false);
         thread.setDaemon(true);
         room(ROOM);
-        // It runs no code of the program: a term holds only JMC's classes and numbers of the JDK.
-        JmcRefusal.ownThread(thread);
-        thread.start();
         try {
+            beforeStart.accept(thread);
+            thread.start();
             call(() -> {
                 renew();
                 return true;

@@ -87,8 +87,10 @@ class S2BoundaryTest {
     void t49_referencesOfTheClassFiles() throws Exception {
         assertEquals(List.of(), refersTo("mp/symbolic/", "sosy_lab", "java_smt", "z3", "jmc/api", "jmc/runtime",
                 "jmc/strategies", "jmc/solver"));
-        assertEquals(List.of(), refersTo("strategies/must/PathSolver", "jmc/runtime", "jmc/api", "jmc/solver"));
-        assertEquals(List.of(), refersTo("strategies/must/SolverService", "jmc/runtime", "jmc/api", "jmc/solver"));
+        assertEquals(List.of(), refersTo("strategies/must/PathSolver", "jmc/runtime", "jmc/api", "jmc/solver",
+                "jmc/checker"));
+        assertEquals(List.of(), refersTo("strategies/must/SolverService", "jmc/runtime", "jmc/api", "jmc/solver",
+                "jmc/checker"));
         // the scan finds what is there
         assertFalse(refersTo("strategies/must/SolverService", "java_smt").isEmpty());
     }

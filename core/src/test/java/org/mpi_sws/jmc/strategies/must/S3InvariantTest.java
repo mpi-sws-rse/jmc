@@ -18,6 +18,7 @@ import org.mpi_sws.jmc.api.mp.MpProcess;
 import org.mpi_sws.jmc.api.mp.Nondet;
 import org.mpi_sws.jmc.api.mp.Symbolic;
 import org.mpi_sws.jmc.mp.symbolic.SymInt;
+import org.mpi_sws.jmc.runtime.JmcRefusal;
 
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
@@ -133,7 +134,7 @@ class S3InvariantTest {
                         }
                         case "plain" -> count(PLAIN, new S3Support.Setup().solver("off"), 4, 0).counts();
                         case "cutoff" -> cutoffRun(false);
-                        case "solver" -> "" + new PathSolver().sat();
+                        case "solver" -> "" + new PathSolver(JmcRefusal::ownThread).sat();
                         case "condition" -> cutoffRun(true);
                         default -> throw new IllegalArgumentException(s);
                     };
