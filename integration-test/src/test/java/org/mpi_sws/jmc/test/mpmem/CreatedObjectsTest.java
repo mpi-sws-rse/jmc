@@ -78,7 +78,13 @@ public class CreatedObjectsTest {
                                 .numIterations(1)
                                 .reportPath(reports.toString())
                                 .build())
-                .check(new JmcFunctionalTestTarget("created", program::run));
+                .check(
+                        new JmcFunctionalTestTarget(
+                                "created",
+                                () -> {
+                                    names.begin();
+                                    program.run();
+                                }));
         return names;
     }
 
