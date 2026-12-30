@@ -328,8 +328,8 @@ final class JmcEnumState {
     /**
      * Whether a type is one of the JDK's for threads, locks, atomic values, executors and
      * concurrent collections, or a vector or stack. Their objects are state, and the agent can
-     * give instrumented
-     * code another type for them than the enum declares, so that a read of the field fails.
+     * give instrumented code another type for them than the enum declares, so that a read of
+     * the field fails.
      */
     private static boolean isOfConcurrency(String descriptor) {
         // An array of such a type gets another type in instrumented code as well.
