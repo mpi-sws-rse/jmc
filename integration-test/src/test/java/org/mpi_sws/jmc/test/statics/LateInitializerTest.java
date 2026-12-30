@@ -68,12 +68,6 @@ class LateInitializerTest {
 
     static class C1 { static int n = 0; static Box box = make(n); }
 
-    static class C2 { static int n = 0; static Box box = make(n); }
-
-    static class C3 { static int n = 0; static Box box = make(n); }
-
-    static class C4 { static int n = 0; static Box box = make(n); }
-
     static class D1 { static int n = 0; static Box box = make(n); }
 
     static class D2 { static int n = 0; static Box box = make(n); }
@@ -125,10 +119,7 @@ class LateInitializerTest {
             Map.entry("D pct", new Use(() -> D2.box.value++, () -> expect(D2.box.value))),
             Map.entry("D fair-pct", new Use(() -> D3.box.value++, () -> expect(D3.box.value))),
             Map.entry("D trust", new Use(() -> D4.box.value++, () -> expect(D4.box.value))),
-            Map.entry("C random", new Use(() -> C1.box.value++, () -> expect(C1.box.value))),
-            Map.entry("C pct", new Use(() -> C2.box.value++, () -> expect(C2.box.value))),
-            Map.entry("C fair-pct", new Use(() -> C3.box.value++, () -> expect(C3.box.value))),
-            Map.entry("C trust", new Use(() -> C4.box.value++, () -> expect(C4.box.value))));
+            Map.entry("C trust", new Use(() -> C1.box.value++, () -> expect(C1.box.value))));
 
     private static void expect(int value) {
         if (value != 1) {
@@ -196,7 +187,7 @@ class LateInitializerTest {
         assertTrue(next.getTotalIterations() > 0);
     }
 
-    /** The other rows can take another way: once all tasks are being stopped, no event of them counts anyway. */
+    /** Fails if the row did not come to an initializer that has begun late: it would show nothing then. */
     private static void beginsLate(Row row) throws Exception {
         int before = StaticInitOrder.lateOnesForTest();
         row.run();
@@ -208,57 +199,43 @@ class LateInitializerTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"random", "pct", "fair-pct"})
+    @ValueSource(strings = {"random", "pct", "fair-pct", "trust"})
     void afterAWaitForEver(String strategy) throws Exception {
         Use use = uses.get("A " + strategy);
         beginsLate(() -> checkBoth(strategy, use, () -> waitForEver(use.first)));
-    }
-
-    @Test
-    void afterAWaitForEverUnderTrust() throws Exception {
-        Use use = uses.get("A trust");
-        checkBoth("trust", use, () -> waitForEver(use.first));
     }
 
     @ParameterizedTest
     @ValueSource(strings = {"random", "pct", "fair-pct", "trust"})
     void afterAFailedAssumption(String strategy) throws Exception {
         Use use = uses.get("B " + strategy);
-        checkBoth(strategy, use, () -> {
-            try {
-                JmcAssume.assume(false);
-            } finally {
-                use.first.run();
-            }
-        });
-    }
-
-    @ParameterizedTest
-    @ValueSource(strings = {"random", "pct", "fair-pct"})
-    void inAThreadThatCleanUpCodeStarts(String strategy) throws Exception {
-        Use use = uses.get("C " + strategy);
-        checkBoth(strategy, use, () -> waitForEver(() -> new Thread(use.first).start()));
-    }
-
-    @Test
-    void inAThreadThatCleanUpCodeStartsUnderTrust() throws Exception {
-        Use use = uses.get("C trust");
-        beginsLate(() -> checkBoth("trust", use, () -> waitForEver(() -> new Thread(use.first).start())));
+        // Read here: clean-up code can end at an access to a field.
+        Runnable first = use.first;
+        beginsLate(() -> checkBoth(strategy, use, () -> assumeFalseThen(first)));
     }
 
     @ParameterizedTest
     @ValueSource(strings = {"random", "pct", "fair-pct", "trust"})
     void afterAFailedAssumptionInAThread(String strategy) throws Exception {
         Use use = uses.get("D " + strategy);
-        // Read here: a thread that is left over ends at an access to a field.
         Runnable first = use.first;
-        checkBoth(strategy, use, () -> new Thread(() -> {
-            try {
-                JmcAssume.assume(false);
-            } finally {
-                first.run();
-            }
-        }).start());
+        beginsLate(() -> checkBoth(strategy, use, () -> new Thread(() -> assumeFalseThen(first)).start()));
+    }
+
+    private static void assumeFalseThen(Runnable cleanUp) {
+        try {
+            JmcAssume.assume(false);
+        } finally {
+            cleanUp.run();
+        }
+    }
+
+    /** Under the other strategies the thread that waits is left over, and such a thread cannot start another one. */
+    @Test
+    void inAThreadThatCleanUpCodeStarts() throws Exception {
+        Use use = uses.get("C trust");
+        Runnable first = use.first;
+        beginsLate(() -> checkBoth("trust", use, () -> waitForEver(() -> new Thread(first).start())));
     }
 
     @Test
