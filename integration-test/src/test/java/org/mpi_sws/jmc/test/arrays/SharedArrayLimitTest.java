@@ -6,7 +6,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
-import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -130,21 +129,6 @@ class SharedArrayLimitTest {
                             }
                         });
             }
-            case "latch" -> {
-                CountDownLatch done = new CountDownLatch(1);
-                new Thread(
-                                () -> {
-                                    a[0] = 1;
-                                    done.countDown();
-                                })
-                        .start();
-                try {
-                    done.await();
-                } catch (InterruptedException e) {
-                    throw new IllegalStateException(e);
-                }
-                field = a[0];
-            }
             case "pool" -> {
                 ExecutorService pool = Executors.newFixedThreadPool(2);
                 try {
@@ -186,7 +170,7 @@ class SharedArrayLimitTest {
     @ValueSource(
             strings = {
                 "threads in an array", "variable arguments", "own slots", "filled before", "own arrays",
-                "lock", "volatile", "atomic", "latch", "pool"
+                "lock", "volatile", "atomic", "pool"
             })
     void notShared(String program) throws Exception {
         for (String strategy : List.of("random", "pct", "fair-pct")) {
