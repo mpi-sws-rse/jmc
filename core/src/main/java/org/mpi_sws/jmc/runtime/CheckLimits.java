@@ -36,7 +36,7 @@ public final class CheckLimits {
      * @param limit what the check does not cover, as a sentence
      */
     public static synchronized void note(String limit) {
-        if (!Generation.isLeftover() && NOTED.add(limit)) {
+        if (!Generation.isOfAnEarlierOne() && NOTED.add(limit)) {
             LOGGER.warn("{}", limit);
         }
     }

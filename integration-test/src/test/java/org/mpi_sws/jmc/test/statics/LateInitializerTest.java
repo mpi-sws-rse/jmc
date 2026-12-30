@@ -15,6 +15,7 @@ import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
 import org.mpi_sws.jmc.checker.JmcModelChecker;
 import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
 import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
+import org.mpi_sws.jmc.runtime.StaticInitOrder;
 
 import java.util.Map;
 import java.util.concurrent.ExecutionException;
@@ -73,6 +74,29 @@ class LateInitializerTest {
 
     static class C4 { static int n = 0; static Box box = make(n); }
 
+    static class D1 { static int n = 0; static Box box = make(n); }
+
+    static class D2 { static int n = 0; static Box box = make(n); }
+
+    static class D3 { static int n = 0; static Box box = make(n); }
+
+    static class D4 { static int n = 0; static Box box = make(n); }
+
+    /** Its initializer needs the one of another class. */
+    static class Outer {
+        static Box box = new Box(Inner.box.value);
+    }
+
+    static class Inner { static int n = 0; static Box box = make(n); }
+
+    static class Fails {
+        static int n = 0;
+
+        static {
+            n = 1 / n;
+        }
+    }
+
     static class WithAPool {
         static ExecutorService pool = Executors.newFixedThreadPool(1);
     }
@@ -87,7 +111,8 @@ class LateInitializerTest {
 
     private record Use(Runnable first, Runnable read) {}
 
-    private static final Map<String, Use> USES = Map.ofEntries(
+    // Not static: with managed statics a static field of an instrumented class cannot be used outside a check.
+    private final Map<String, Use> uses = Map.ofEntries(
             Map.entry("A random", new Use(() -> A1.box.value++, () -> expect(A1.box.value))),
             Map.entry("A pct", new Use(() -> A2.box.value++, () -> expect(A2.box.value))),
             Map.entry("A fair-pct", new Use(() -> A3.box.value++, () -> expect(A3.box.value))),
@@ -96,6 +121,10 @@ class LateInitializerTest {
             Map.entry("B pct", new Use(() -> B2.box.value++, () -> expect(B2.box.value))),
             Map.entry("B fair-pct", new Use(() -> B3.box.value++, () -> expect(B3.box.value))),
             Map.entry("B trust", new Use(() -> B4.box.value++, () -> expect(B4.box.value))),
+            Map.entry("D random", new Use(() -> D1.box.value++, () -> expect(D1.box.value))),
+            Map.entry("D pct", new Use(() -> D2.box.value++, () -> expect(D2.box.value))),
+            Map.entry("D fair-pct", new Use(() -> D3.box.value++, () -> expect(D3.box.value))),
+            Map.entry("D trust", new Use(() -> D4.box.value++, () -> expect(D4.box.value))),
             Map.entry("C random", new Use(() -> C1.box.value++, () -> expect(C1.box.value))),
             Map.entry("C pct", new Use(() -> C2.box.value++, () -> expect(C2.box.value))),
             Map.entry("C fair-pct", new Use(() -> C3.box.value++, () -> expect(C3.box.value))),
@@ -108,7 +137,11 @@ class LateInitializerTest {
     }
 
     private static JmcModelCheckerReport check(String strategy, Runnable program) throws Exception {
-        return new JmcModelChecker(new JmcCheckerConfiguration.Builder().strategyType(strategy).numIterations(20)
+        return check(strategy, 20, program);
+    }
+
+    private static JmcModelCheckerReport check(String strategy, int iterations, Runnable program) throws Exception {
+        return new JmcModelChecker(new JmcCheckerConfiguration.Builder().strategyType(strategy).numIterations(iterations)
                 .seed(1L).reportPath("build/test-results/late-initializer").build())
                 .check(new JmcFunctionalTestTarget("late", program::run));
     }
@@ -143,8 +176,14 @@ class LateInitializerTest {
         }
     }
 
+    /** Whether JMC runs the initializers itself, in every execution anew. */
+    private static boolean isManaged() {
+        return "on".equals(System.getProperty("jmc.managedStatics"));
+    }
+
     /** The program, then another one that uses the class as usual. */
     private static void checkBoth(String strategy, Use use, Runnable program) throws Exception {
+        int before = StaticInitOrder.lateOnesForTest();
         JmcModelCheckerReport first;
         try {
             first = check(strategy, program);
@@ -157,6 +196,9 @@ class LateInitializerTest {
         }
         assertNull(first.getErrorMessage());
         assertTrue(first.getTotalIterations() > 0);
+        if (!isManaged()) {
+            assertTrue(StaticInitOrder.lateOnesForTest() > before, "no initializer has begun late");
+        }
         JmcModelCheckerReport next = check(strategy, use.read);
         assertNull(next.getErrorMessage());
         assertTrue(next.getTotalIterations() > 0);
@@ -165,14 +207,14 @@ class LateInitializerTest {
     @ParameterizedTest
     @ValueSource(strings = {"random", "pct", "fair-pct", "trust"})
     void afterAWaitForEver(String strategy) throws Exception {
-        Use use = USES.get("A " + strategy);
+        Use use = uses.get("A " + strategy);
         checkBoth(strategy, use, () -> waitForEver(use.first));
     }
 
     @ParameterizedTest
     @ValueSource(strings = {"random", "pct", "fair-pct", "trust"})
     void afterAFailedAssumption(String strategy) throws Exception {
-        Use use = USES.get("B " + strategy);
+        Use use = uses.get("B " + strategy);
         checkBoth(strategy, use, () -> {
             try {
                 JmcAssume.assume(false);
@@ -185,8 +227,27 @@ class LateInitializerTest {
     @ParameterizedTest
     @ValueSource(strings = {"random", "pct", "fair-pct", "trust"})
     void inAThreadThatCleanUpCodeStarts(String strategy) throws Exception {
-        Use use = USES.get("C " + strategy);
+        Use use = uses.get("C " + strategy);
         checkBoth(strategy, use, () -> waitForEver(() -> new Thread(use.first).start()));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "fair-pct", "trust"})
+    void afterAFailedAssumptionInAThread(String strategy) throws Exception {
+        Use use = uses.get("D " + strategy);
+        checkBoth(strategy, use, () -> new Thread(() -> {
+            try {
+                JmcAssume.assume(false);
+            } finally {
+                use.first.run();
+            }
+        }).start());
+    }
+
+    @Test
+    void anInitializerInAnotherOne() throws Exception {
+        checkBoth("random", new Use(null, () -> expect(Outer.box.value + Inner.box.value - 1)),
+                () -> waitForEver(() -> Outer.box.value++));
     }
 
     @Test
@@ -204,11 +265,24 @@ class LateInitializerTest {
         assertNull(next.getErrorMessage());
     }
 
-    /** Nobody could run that thread. */
+    /** Nobody could run that thread. The class is lost, so the check says so, also if this was its last execution. */
     @Test
-    void anInitializerThatStartsAThreadIsRefused() {
-        JmcCheckerException e = assertThrows(JmcCheckerException.class,
-                () -> check("random", () -> waitForEver(() -> WithAThread.n++)));
+    void anInitializerThatStartsAThreadIsRefused() throws Exception {
+        isRefused(() -> WithAThread.n++);
+    }
+
+    @Test
+    void anInitializerThatFailsIsRefused() throws Exception {
+        isRefused(() -> Fails.n++);
+    }
+
+    private static void isRefused(Runnable use) throws Exception {
+        if (isManaged()) {
+            assertNull(check("random", 1, () -> waitForEver(use)).getErrorMessage());
+            return;
+        }
+        JmcCheckerException e =
+                assertThrows(JmcCheckerException.class, () -> check("random", 1, () -> waitForEver(use)));
         assertTrue(e.getMessage().contains("not supported"), e.getMessage());
     }
 }

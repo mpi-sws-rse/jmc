@@ -1515,6 +1515,9 @@ public class JmcRuntime {
             // isOutside() has refused; this is for the time after the check, and for an evaluation at a reset.
             org.mpi_sws.jmc.strategies.mp.ApiCallers.noteEvaluation();
             org.mpi_sws.jmc.strategies.mp.ApiCallers.note();
+            if (Generation.isFinishingAnInitializer()) {
+                noteLateWrite(event);
+            }
             if (!PLAIN_OUTSIDE.contains(event.getType())) {
                 refuseOutside("the operation of a " + event.getType());
             }
@@ -1552,6 +1555,17 @@ public class JmcRuntime {
                 JmcRuntime.yield();
             }
             throw stop;
+        }
+    }
+
+    /** The value that a late initializer writes stays in memory, as one that other clean-up code writes. */
+    private static void noteLateWrite(JmcRuntimeEvent event) {
+        if (running && Generation.tryBeginDelivery()) {
+            try {
+                scheduler.noteWriteAfterTheEnd(event);
+            } finally {
+                Generation.endDelivery();
+            }
         }
     }
 
@@ -1704,7 +1718,11 @@ public class JmcRuntime {
      * one. Refuses nothing.
      */
     static Long taskOfCaller() {
-        return running && IN_GUARD.get() == null && !Generation.isLeftover() && JmcRefusal.isOfTheCheck() && !isPastItsEnd()
+        return running
+                        && IN_GUARD.get() == null
+                        && !Generation.isOfAnEarlierOne()
+                        && JmcRefusal.isOfTheCheck()
+                        && !isPastItsEnd()
                 ? scheduler.currentTask()
                 : null;
     }

@@ -1,7 +1,6 @@
 package org.mpi_sws.jmc.runtime;
 
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 
@@ -272,7 +271,8 @@ public final class Generation {
         return !isFinishingAnInitializer() && isOfAnEarlierOne();
     }
 
-    private static boolean isOfAnEarlierOne() {
+    /** As {@link #isLeftover}, also for a thread that {@linkplain #isFinishingAnInitializer finishes an initializer}. */
+    static boolean isOfAnEarlierOne() {
         Thread t = Thread.currentThread();
         if (t instanceof GenerationCarrier) {
             long g = ((GenerationCarrier) t).carriedGeneration();
@@ -282,48 +282,37 @@ public final class Generation {
         return g != null && g != current;
     }
 
-    /** How many threads are {@linkplain #isFinishingAnInitializer finishing an initializer}, nested ones counted. */
-    private static final AtomicInteger FINISHING = new AtomicInteger();
-
-    /** How many static initializers the calling thread is running that have begun late; unset if none. */
-    private static final ThreadLocal<Integer> LATE_INITIALIZERS = new ThreadLocal<>();
-
     /**
      * Whether the calling thread is in a static initializer that has begun after the end of the thread's task or of its
      * execution. The JVM runs an initializer only once: if JMC ended the thread there, no later execution could use the
      * class. So the thread is not left over until the initializer has ended. It goes on as plain Java, and none of its
-     * operations reaches the scheduler or a strategy.
+     * operations is an event of an execution.
      *
      * @return whether it is
      */
     public static boolean isFinishingAnInitializer() {
-        return FINISHING.get() > 0 && LATE_INITIALIZERS.get() != null;
+        return StaticInitOrder.isInALateOne();
+    }
+
+    /** Whether an initializer that the calling thread begins now is late; see {@link #isFinishingAnInitializer}. */
+    static boolean beginsLate() {
+        return isFinishingAnInitializer()
+                || isLeftover()
+                || (isKnownThread() || JmcRefusal.isOfTheCheck()) && JmcRuntime.isPastItsEnd();
     }
 
     /**
-     * Called when the JVM begins a static initializer in the calling thread.
+     * As {@link #beginDelivery}, for a thread that must not end here.
      *
-     * @return whether it begins late; {@link #lateInitializerEnds} must then follow
+     * @return {@code false} if the thread is of an earlier iteration; then no delivery has begun
      */
-    static boolean initializerBegins() {
-        if (!isKnownThread() || !(isFinishingAnInitializer() || isLeftover() || JmcRuntime.isPastItsEnd())) {
+    static boolean tryBeginDelivery() {
+        DELIVERY.readLock().lock();
+        if (isOfAnEarlierOne()) {
+            DELIVERY.readLock().unlock();
             return false;
         }
-        Integer outer = LATE_INITIALIZERS.get();
-        LATE_INITIALIZERS.set(outer == null ? 1 : outer + 1);
-        FINISHING.incrementAndGet();
         return true;
-    }
-
-    /** Called when an initializer has ended that began late. */
-    static void lateInitializerEnds() {
-        FINISHING.decrementAndGet();
-        int left = LATE_INITIALIZERS.get() - 1;
-        if (left == 0) {
-            LATE_INITIALIZERS.remove();
-        } else {
-            LATE_INITIALIZERS.set(left);
-        }
     }
 
     /**

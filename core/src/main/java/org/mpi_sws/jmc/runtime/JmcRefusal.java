@@ -326,7 +326,7 @@ public final class JmcRefusal {
             // Java does not come here. An exception for the call would take the place of what stops the task,
             // and the check would report it.
             JmcRuntime.rethrowIfCutShort();
-        } else {
+        } else if (!Generation.isOfAnEarlierOne()) {
             enter(current, new Refusal(message, null, null));
         }
         throw new JmcUnsupportedFeatureException(message);
@@ -637,7 +637,9 @@ public final class JmcRefusal {
         Run current = run;
         if (current != null && !JmcRuntime.isPastItsEnd()) {
             Generation.exitIfLeftover();
-            enter(current, new Refusal(refusal.getMessage(), refusal.type(), refusal.by()));
+            if (!Generation.isOfAnEarlierOne()) {
+                enter(current, new Refusal(refusal.getMessage(), refusal.type(), refusal.by()));
+            }
         }
         return refusal;
     }
@@ -975,7 +977,9 @@ public final class JmcRefusal {
         Run current = run;
         if (current != null) {
             Generation.exitIfLeftover();
-            enter(current, new Refusal(message, null, null));
+            if (!Generation.isOfAnEarlierOne()) {
+                enter(current, new Refusal(message, null, null));
+            }
         }
     }
 

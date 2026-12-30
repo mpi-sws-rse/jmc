@@ -107,7 +107,7 @@ public final class StaticInitOrder {
         /** Whether it has made a call that can reach a field which is not seen. */
         boolean unseen;
 
-        /** Whether {@link Generation#initializerBegins} has said so. */
+        /** Whether it has begun after the end of the task or of its execution. */
         boolean late;
 
         /** The text of the refusal if it takes part in a dependence, or null. */
@@ -166,6 +166,9 @@ public final class StaticInitOrder {
                     "Ljava/lang/Float;",
                     "Ljava/lang/Double;");
 
+    /** The number of initializers that have begun late, since the JVM started. */
+    private static final AtomicInteger lateOnes = new AtomicInteger();
+
     /** The number of initializers that the JVM is running, in all threads. */
     private static final AtomicInteger running = new AtomicInteger();
 
@@ -212,9 +215,43 @@ public final class StaticInitOrder {
      */
     public static void begin(Class<?> type) {
         Frame frame = new Frame(type);
-        frame.late = Generation.initializerBegins();
+        frame.late = Generation.beginsLate();
+        if (frame.late) {
+            lateOnes.incrementAndGet();
+        }
         RUNNING.get().push(frame);
         running.incrementAndGet();
+    }
+
+    /**
+     * The number of static initializers that have begun after the end of their task or of its execution. For tests.
+     *
+     * @return the number since the JVM started
+     */
+    public static int lateOnesForTest() {
+        return lateOnes.get();
+    }
+
+    /** Whether the calling thread is in an initializer that has begun late; see {@link Generation#beginsLate}. */
+    static boolean isInALateOne() {
+        if (running.get() == 0) {
+            return false;
+        }
+        // One that begins inside a late one is late too.
+        Frame inner = RUNNING.get().peek();
+        return inner != null && inner.late;
+    }
+
+    /**
+     * Called when a thread of a pool takes a task: it is in no initializer then. After an error of the JVM, such as a
+     * {@link StackOverflowError}, inside {@link #failed}, one can still be noted.
+     */
+    public static void threadTakesATask() {
+        if (running.get() > 0) {
+            ArrayDeque<Frame> stack = RUNNING.get();
+            running.addAndGet(-stack.size());
+            stack.clear();
+        }
     }
 
     /**
@@ -234,9 +271,6 @@ public final class StaticInitOrder {
             do {
                 ended = stack.pop();
                 running.decrementAndGet();
-                if (ended.late) {
-                    Generation.lateInitializerEnds();
-                }
             } while (ended.type != type);
         }
     }
@@ -261,6 +295,14 @@ public final class StaticInitOrder {
      * @param thrown the throwable
      */
     public static void failed(Class<?> type, Throwable thrown) {
+        try {
+            noteFailure(type, thrown);
+        } finally {
+            end(type);
+        }
+    }
+
+    private static void noteFailure(Class<?> type, Throwable thrown) {
         String start =
                 "the static initializer of class "
                         + type.getName()
@@ -287,10 +329,13 @@ public final class StaticInitOrder {
         if (check != null && JmcRefusal.includes(check, Generation.ofCallingThread())) {
             // A use of the class itself fails in the JVM before it is seen here, so the rest of
             // this check is refused whatever it uses.
-            FAILED_IN.putIfAbsent(
-                    check, start + "; JMC cannot run it again, so the check cannot go on");
+            String refused = start + "; JMC cannot run it again, so the check cannot go on";
+            FAILED_IN.putIfAbsent(check, refused);
+            if (isInALateOne()) {
+                // Java does not run this code, and there may be no next execution.
+                JmcRefusal.record(refused);
+            }
         }
-        end(type);
     }
 
     /** Names what ended an initializer: the program's throwable, or JMC ending the thread. */

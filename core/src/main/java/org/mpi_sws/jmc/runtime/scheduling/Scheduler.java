@@ -384,8 +384,10 @@ public class Scheduler {
         }
     }
 
-    private void noteWriteAfterTheEnd(JmcRuntimeEvent event) {
-        if (event.getType() == JmcRuntimeEvent.Type.WRITE_EVENT) {
+    /** Tells the strategy of a write that it does not get as an event because the execution has ended. */
+    public void noteWriteAfterTheEnd(JmcRuntimeEvent event) {
+        if (event.getType() == JmcRuntimeEvent.Type.WRITE_EVENT
+                && (isInStopAllMode() || strategy.endedInDeadlock())) {
             strategy.writtenAfterTheEnd(event);
         }
     }

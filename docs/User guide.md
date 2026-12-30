@@ -80,8 +80,10 @@ can keep the check from ending. If another thread waits for the stopped task in 
 `awaitTermination` with a time limit, or after `shutdownNow` or `Future.cancel`, the test ends with "not supported": JMC
 has no execution in which that wait ends. A static field that such a block writes and no static initialiser sets keeps
 the value for the next execution, as after any other write. If such a block is the first code of all that uses a class,
-the static initialiser of the class runs to its end, unless it starts a thread or waits for one: then the test ends with
-"not supported". The estimation strategies do not follow the rule; there the other threads see the clean-up.
+the static initialiser of the class runs to its end. If it starts a thread, waits, uses the message-passing API or
+throws an exception there, the test ends with "not supported". Under `trust` such a first use can end the test with "it
+did not repeat an execution"; the class can be used all the same, and the next run of the test in the JVM does not say so.
+The estimation strategies do not follow the rule; there the other threads see the clean-up.
 The processes of the message-passing API have [their own rules](must-api.md#failures-finally-assertions).
 
 ## Time limits
@@ -507,7 +509,8 @@ Two more uses of static initialisers end a check with "not supported":
   as `Duration LIMIT = Duration.ofSeconds(2)`: the JVM sets such a field once and JMC cannot set it again in every
   execution. Declare the field in a class.
 - without the option, the static initialiser of an instrumented class that ends with an exception, or that JMC ends
-  with its thread. JMC does so only if the thread was already in the initialiser when its execution ended.
+  with its thread. JMC does so if the thread was already in the initialiser when its execution ended, or if the initialiser began later
+  and does what JMC cannot let it do without an execution, such as starting a thread.
   The JVM never runs it again, so the check is refused from its next execution on, and so is a later
   check in the same JVM that uses a static field of a class of which the initialiser had written a field or read one
   that holds an object other than a `String` or a boxed value. A use of the failed class itself still ends with the

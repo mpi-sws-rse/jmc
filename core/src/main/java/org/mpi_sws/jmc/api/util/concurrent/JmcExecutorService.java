@@ -7,6 +7,7 @@ import org.mpi_sws.jmc.runtime.GenerationCarrier;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeUtils;
 import org.mpi_sws.jmc.runtime.LeftoverThreadExit;
+import org.mpi_sws.jmc.runtime.StaticInitOrder;
 import org.mpi_sws.jmc.strategies.SchedulingStrategy;
 
 import java.util.ArrayList;
@@ -860,6 +861,7 @@ public class JmcExecutorService extends ThreadPoolExecutor {
                     LOGGER.debug("Received task {} in worker {}", task.getTaskId(), id);
                     workCounter.incrementAndGet();
                     carried = task.taskGeneration();
+                    StaticInitOrder.threadTakesATask();
                     names.start(carried);
                     try {
                         JmcRuntime.threadStarts(task.getTaskId());
