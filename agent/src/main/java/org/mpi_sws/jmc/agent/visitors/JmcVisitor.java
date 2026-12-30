@@ -413,7 +413,7 @@ public class JmcVisitor {
                         new JmcStaticMethodVisitor(
                                 new JmcSyncMethodVisitor(replacing, syncScanData),
                                 level != InstrumentationLevel.SYNC_POINTS_ONLY));
-        accept(cr, readValues ? new JmcCreationVisitor(cv, hierarchy) : cv);
+        accept(cr, tellsCreations(readValues, level) ? new JmcCreationVisitor(cv, hierarchy) : cv);
         return cw.toByteArray();
     }
 
@@ -478,7 +478,12 @@ public class JmcVisitor {
         // a static synchronized method is taken, as the JVM initializes the class before it.
         inner = new JmcStaticUseVisitor(inner);
         ClassVisitor outer = new JmcWaitNotifyVisitor(new JmcSyncMethodVisitor(inner, syncScanData));
-        return readValues ? new JmcCreationVisitor(outer, hierarchy) : outer;
+        return tellsCreations(readValues, level) ? new JmcCreationVisitor(outer, hierarchy) : outer;
+    }
+
+    /** Whether the created objects are told: for a strategy that gives the values of fields. */
+    private static boolean tellsCreations(boolean readValues, InstrumentationLevel level) {
+        return readValues && level != InstrumentationLevel.SYNC_POINTS_ONLY;
     }
 
     /**
