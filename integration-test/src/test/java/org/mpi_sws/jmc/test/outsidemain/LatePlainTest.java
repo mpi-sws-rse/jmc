@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
@@ -11,8 +12,6 @@ import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
-import org.junit.jupiter.api.condition.EnabledForJreRange;
-import org.junit.jupiter.api.condition.JRE;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -30,6 +29,11 @@ import org.mpi_sws.jmc.runtime.JmcRefusal;
 class LatePlainTest {
 
     private static final String[] STRATEGIES = {"random", "trust"};
+
+    /** Not a condition on the test: it would then never start, and a run of it alone would find no test. */
+    private static void assumeVirtualThreads() {
+        assumeTrue(Runtime.version().feature() >= 21, "virtual threads need Java 21");
+    }
 
     private static void check(String strategy, JmcFunctionalTestTarget.Target program) throws JmcCheckerException {
         assertEquals(1, reportOf(strategy, program).getTotalIterations());
@@ -116,8 +120,8 @@ class LatePlainTest {
     @ParameterizedTest
     @CsvSource({"virtual sleeps, false", "virtual sleeps, true", "virtual computes, false", "virtual accepts, true",
         "virtual waits for a process, true"})
-    @EnabledForJreRange(min = JRE.JAVA_21)
     void aVirtualThreadThatCanStillCallIsRefused(String how, boolean before) throws Exception {
+        assumeVirtualThreads();
         // From Java 25 on, or so, a thread of the carriers' pool waits for the time of a sleeping one.
         // A process is met before the virtual thread that waits for it.
         String thread = how.endsWith("process") ? "a process that " : how.endsWith("sleeps") ? "" : "virtual thread ";
@@ -152,8 +156,8 @@ class LatePlainTest {
 
     /** The JDK's timer for virtual threads still waits for the time that is of no use any more. */
     @Test
-    @EnabledForJreRange(min = JRE.JAVA_21)
     void aVirtualThreadThatHasEndedPasses() throws Exception {
+        assumeVirtualThreads();
         passes("virtual has waited with a time limit", true);
     }
 
@@ -170,8 +174,8 @@ class LatePlainTest {
 
     /** The threads that carry the virtual ones are workers of a ForkJoinPool; the virtual thread has a name of its own. */
     @Test
-    @EnabledForJreRange(min = JRE.JAVA_21)
     void theCarrierOfAVirtualThreadCannotBeVouchedFor() throws Exception {
+        assumeVirtualThreads();
         System.setProperty("jmc.threads.vouched", "ForkJoinPool-*");
         try {
             refused("virtual computes", true, "still runs at the end of the check (virtual thread ");
@@ -193,14 +197,14 @@ class LatePlainTest {
 
     /** The dump of the threads is then not clear. */
     @Test
-    @EnabledForJreRange(min = JRE.JAVA_21)
     void aVirtualThreadThatCannotBeExcludedIsRefused() throws Exception {
+        assumeVirtualThreads();
         refused("virtual with a line break in its name", true, "a virtual thread cannot be excluded");
     }
 
     @Test
-    @EnabledForJreRange(min = JRE.JAVA_21)
     void aCheckCanRunOnAVirtualThread() throws Exception {
+        assumeVirtualThreads();
         Throwable[] failure = new Throwable[1];
         Thread t =
                 (Thread)
@@ -268,8 +272,8 @@ class LatePlainTest {
     }
 
     @Test
-    @EnabledForJreRange(min = JRE.JAVA_21)
     void aVirtualThreadAtRestIsNoReason() throws Exception {
+        assumeVirtualThreads();
         passes("virtual waits", false);
         passes("virtual waits", true);
     }
