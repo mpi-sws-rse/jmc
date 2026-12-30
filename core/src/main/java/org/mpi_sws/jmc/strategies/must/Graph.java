@@ -5,8 +5,10 @@ import org.mpi_sws.jmc.mp.events.MpLabel;
 import org.mpi_sws.jmc.mp.events.MpMessage;
 import org.mpi_sws.jmc.mp.graph.ExecutionGraph;
 import org.mpi_sws.jmc.mp.graph.GraphEvent;
+import org.mpi_sws.jmc.mp.state.ValueKey;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
@@ -16,7 +18,9 @@ import java.util.Map;
 import java.util.Set;
 import java.util.SortedMap;
 import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.function.Predicate;
+import java.util.function.UnaryOperator;
 
 /**
  * The Must strategy's working execution graph (an execution graph of the Must paper, together
@@ -51,6 +55,11 @@ import java.util.function.Predicate;
  * restriction ({@link #restrictTo}) removes no porf ancestor of a kept event. With
  * {@code -Djmc.must.checkPrefixes=true} (not by {@code -ea} alone), every update is checked
  * against a from-scratch computation of all prefixes ({@link #checkPrefixes}).
+ *
+ * <p><b>Declared states.</b> What a process declared in the local segment after an event is kept at that event
+ * ({@link Node#after}), and for the segment before its first event in {@link #initial}. It is no part of the graph's
+ * identity or of {@link #toExecutionGraph()}. A copy and a restriction keep it, also when the process's next event is
+ * deleted; a receive whose answer changes loses its own, and no other event does. {@link PrefixKey} reads it.
  */
 final class Graph {
 
@@ -137,6 +146,18 @@ final class Graph {
         final Slots slots;
         /** The events ordered before this one by a spawn or a join (immutable). */
         final Set<EventKey> hbIn;
+        /**
+         * What the process declared between this event and its next request; written by {@link Graph#setAfter} only,
+         * and unknown again when this receive's answer changes.
+         */
+        Declaration after = Declaration.UNKNOWN;
+        /**
+         * The key of this event with its prefix, once {@link PrefixKey} has computed it, else {@code null}. It depends
+         * on the prefix alone, so only a change of this receive's answer clears it.
+         */
+        PrefixKey prefixKey;
+        /** For a send, the key of its message, once installed, else {@code null}. */
+        private ValueKey messageKey;
 
         /** Creates a node with no rf yet and an empty prefix; {@code hbIn} is copied. */
         Node(EventKey key, MpLabel label, Predicate<MpMessage> guard, int stamp, Set<EventKey> hbIn,
@@ -149,13 +170,40 @@ final class Graph {
             this.slots = slots;
         }
 
-        /** A copy with the same stamp, rf and prefix (the clock is immutable and shared). */
+        /** A copy with the same stamp, rf, prefix, declaration and keys (all immutable and shared). */
         Node copy() {
             Node n = new Node(key, label, guard, stamp, hbIn, slots);
             n.rf = rf;
             n.bottom = bottom;
             n.clock = clock;
+            n.after = after;
+            n.prefixKey = prefixKey;
+            n.messageKey = messageKey;
             return n;
+        }
+
+        /**
+         * The key of a send's message, or {@code null} if none was installed. It is not computed here: that runs code
+         * of the program, and reading a graph must not change it (DESIGN-A 4.8 (9), helper 2).
+         */
+        ValueKey messageKey() {
+            return messageKey;
+        }
+
+        /** Stores the key of this send's message; a stored one is kept. */
+        void installMessageKey(ValueKey k) {
+            if (!isSend()) {
+                throw new IllegalArgumentException("not a send: " + key);
+            }
+            if (messageKey == null) {
+                messageKey = k;
+            }
+        }
+
+        /** This receive's answer changed: its prefix is another one, and the segment after it has not run. */
+        private void answerChanged() {
+            after = Declaration.UNKNOWN;
+            prefixKey = null;
         }
 
         /** Whether {@code e} is porf-before this node. */
@@ -216,6 +264,8 @@ final class Graph {
     private final Map<EventKey, EventKey> readerOf = new HashMap<>();
     /** Per location, its writes in coherence order (the initial value implicitly first). */
     private final TreeMap<String, List<EventKey>> co = new TreeMap<>();
+    /** Per process, what it declared before its first request; an entry for every process added. */
+    private final Map<Long, Declaration> initial = new HashMap<>();
     /** The stamp the next appended node gets; it never decreases along a graph's lineage. */
     private int nextStamp;
     /** The thread slots of this graph's lineage, shared with its copies and restrictions. */
@@ -248,6 +298,7 @@ final class Graph {
         }
         g.readerOf.putAll(readerOf);
         co.forEach((x, l) -> g.co.put(x, new ArrayList<>(l)));
+        g.initial.putAll(initial);
         g.nextStamp = nextStamp;
         if (CHECK) {
             g.checkPrefixes("copy");
@@ -299,6 +350,7 @@ final class Graph {
                 g.co.put(x, kept);
             }
         });
+        g.initial.putAll(initial);
         g.nextStamp = nextStamp;
         if (CHECK) {
             g.checkPrefixes("restrictTo");
@@ -370,6 +422,7 @@ final class Graph {
         r.bottom = false;
         readerOf.put(send, recv);
         r.clock = clockOf(r);
+        r.answerChanged();
         if (CHECK) {
             checkPrefixes("setRf " + recv + " <- " + send);
         }
@@ -390,6 +443,7 @@ final class Graph {
         r.rf = null;
         r.bottom = true;
         r.clock = clockOf(r);
+        r.answerChanged();
         if (CHECK) {
             checkPrefixes("setBottom " + recv);
         }
@@ -416,6 +470,7 @@ final class Graph {
         r.rf = write;
         r.bottom = false;
         r.clock = clockOf(r);
+        r.answerChanged();
         if (CHECK) {
             checkPrefixes("setMrf " + read + " <- " + write);
         }
@@ -433,6 +488,7 @@ final class Graph {
         r.rf = null;
         r.bottom = true;
         r.clock = clockOf(r);
+        r.answerChanged();
         if (CHECK) {
             checkPrefixes("setInit " + read);
         }
@@ -484,6 +540,231 @@ final class Graph {
             }
         }
         return false;
+    }
+
+    /**
+     * Makes a process known to the graph before its first event, its initial segment not complete. A process that has
+     * neither been added nor has an event is in no {@link PrefixKey}.
+     */
+    void addProcess(long task) {
+        initial.putIfAbsent(task, Declaration.UNKNOWN);
+    }
+
+    /** The processes added or with an event, in id order. */
+    Set<Long> processes() {
+        Set<Long> out = new TreeSet<>(initial.keySet());
+        out.addAll(tasks.keySet());
+        return out;
+    }
+
+    /** What a process declared before its first request. */
+    Declaration initial(long task) {
+        return initial.getOrDefault(task, Declaration.UNKNOWN);
+    }
+
+    /**
+     * Records the result of a process's complete initial segment; a known result is never overwritten.
+     *
+     * @param task the process, which is added if the graph does not know it
+     * @param d a known result
+     * @return whether the graph now holds {@code d}: {@code false} if it already held another result
+     */
+    boolean setInitial(long task, Declaration d) {
+        Declaration old = initial(task);
+        if (checkKnown(d) && old == Declaration.UNKNOWN) {
+            initial.put(task, d);
+            return true;
+        }
+        return old.equals(d);
+    }
+
+    /**
+     * Records the result of the complete segment after an event; a known result is never overwritten.
+     *
+     * @param e the event
+     * @param d a known result
+     * @return whether the event now holds {@code d}: {@code false} if it already held another result
+     */
+    boolean setAfter(EventKey e, Declaration d) {
+        Node n = node(e);
+        if (checkKnown(d) && n.after == Declaration.UNKNOWN) {
+            n.after = d;
+            return true;
+        }
+        return n.after.equals(d);
+    }
+
+    /**
+     * Stores the result of a process's initial segment, or of the segment after its event {@code last}, which must be
+     * unknown so far. Compares nothing, so it calls no program code (DESIGN-A 4.8 (9), helper 3).
+     *
+     * @param task the process
+     * @param last its last event before the segment; {@code null} for the initial segment
+     * @param d a known result
+     * @throws IllegalStateException if the graph already holds a result
+     */
+    void installDeclaration(long task, EventKey last, Declaration d) {
+        checkKnown(d);
+        if (declaration(task, last) != Declaration.UNKNOWN) {
+            throw new IllegalStateException("a declaration of task " + task + " is known already");
+        }
+        if (last == null) {
+            initial.put(task, d);
+        } else {
+            node(last).after = d;
+        }
+    }
+
+    /** The result of a process's segment after its event {@code last}; {@code null} for the initial segment. */
+    Declaration declaration(long task, EventKey last) {
+        return last == null ? initial(task) : node(last).after;
+    }
+
+    private static boolean checkKnown(Declaration d) {
+        if (d == Declaration.UNKNOWN) {
+            throw new IllegalArgumentException("an unknown declaration is not a result");
+        }
+        return true;
+    }
+
+    /** The event and its prefix, as a clock (per slot the largest index in the set, −1 for none). */
+    static int[] cutOf(Node e) {
+        int own = e.slots.find(e.key.tid());
+        int[] cut = java.util.Arrays.copyOf(e.clock, Math.max(e.clock.length, own + 1));
+        java.util.Arrays.fill(cut, e.clock.length, cut.length, -1);
+        cut[own] = (int) e.key.idx();
+        return cut;
+    }
+
+    /** The number of a task's events in a set given as a clock. */
+    int eventsIn(int[] cut, long task) {
+        int s = slots.find(task);
+        return s < 0 || s >= cut.length ? 0 : cut[s] + 1;
+    }
+
+    /** Whether a receive in the set, given as a clock, reads the send. */
+    boolean readIn(int[] cut, EventKey send) {
+        EventKey r = readerOf(send);
+        return r != null && r.idx() < eventsIn(cut, r.tid());
+    }
+
+    /**
+     * What is wrong with the structure of a set given as a clock, or {@code null} if nothing is: a receive has at most
+     * one of a source and ⊥; its source is a send of the set, which names it as its reader; a send of the set is read
+     * by no other event; the spawn and join predecessors are in the set; and every clock is the one that these
+     * predecessors give. Then the set is closed under the real edges, and so is the prefix of each of its events, by
+     * induction along the clocks. The stored clocks alone would not show it: they may be out of date.
+     *
+     * <p>Whether a source has the destination and the model of its receive, and is accepted by its guard, is not tested
+     * here; that belongs to the consistency check.
+     *
+     * <p>Reads the graph only and calls no code of the program (DESIGN-A 4.8 (9), validation).
+     *
+     * @param cut the set; it names no event that the graph does not have
+     */
+    String defect(int[] cut) {
+        for (Map.Entry<Long, List<Node>> t : tasks.entrySet()) {
+            int count = eventsIn(cut, t.getKey());
+            for (int i = 0; i < count; i++) {
+                Node n = t.getValue().get(i);
+                if (!n.key.equals(new EventKey(t.getKey(), i))) {
+                    return n.key + " is not at its position";
+                }
+                if (n.rf != null && n.bottom) {
+                    return n.key + " has a source and reads ⊥";
+                }
+                if (n.rf != null && !(n.isRecv() && isIn(cut, n.rf) && node(n.rf).isSend())) {
+                    return "the source of " + n.key + " is no send of the set";
+                }
+                if (n.rf != null && !n.key.equals(readerOf(n.rf))) {
+                    return "the source of " + n.key + " has another reader";
+                }
+                EventKey reader = n.isSend() ? readerOf(n.key) : null;
+                if (reader != null && !(contains(reader) && n.key.equals(node(reader).rf))) {
+                    return n.key + " names a reader that does not read it";
+                }
+                for (EventKey h : n.hbIn) {
+                    if (!isIn(cut, h)) {
+                        return "a predecessor of " + n.key + " is not in the set";
+                    }
+                }
+                if (!hasRightClock(n)) {
+                    return "the clock of " + n.key + " is not that of its predecessors";
+                }
+            }
+        }
+        return null;
+    }
+
+    private boolean isIn(int[] cut, EventKey e) {
+        return contains(e) && e.idx() < eventsIn(cut, e.tid());
+    }
+
+    /** Whether the clock of a node is the join of its predecessors, and does not contain the node itself. */
+    private boolean hasRightClock(Node n) {
+        int[] right = clockOf(n);
+        for (int s = 0; s < Math.max(right.length, n.clock.length); s++) {
+            if ((s < right.length ? right[s] : -1) != (s < n.clock.length ? n.clock[s] : -1)) {
+                return false;
+            }
+        }
+        return !n.inPrefix(n.key);
+    }
+
+    /** An object of a {@link #fingerprint}, compared by identity so that no {@code equals} of the program runs. */
+    private record Same(Object object) {
+        @Override
+        public boolean equals(Object o) {
+            return o instanceof Same s && s.object == object;
+        }
+
+        @Override
+        public int hashCode() {
+            return System.identityHashCode(object);
+        }
+    }
+
+    /**
+     * All data stored in this graph, for the debug check that a queued item is not changed before it is popped (O6.2 of
+     * DESIGN-A 7). Two fingerprints of one graph are equal iff nothing was stored in between. Calls no program code.
+     */
+    List<Object> fingerprint() {
+        List<Object> out = new ArrayList<>();
+        out.add(nextStamp);
+        for (Node n : byStamp.values()) {
+            List<Integer> prefix = new ArrayList<>();
+            for (int i : n.clock) {
+                prefix.add(i);
+            }
+            out.add(Arrays.asList(n.key, new Same(n.label), new Same(n.guard), n.stamp, n.rf, n.bottom, prefix, n.hbIn,
+                    new Same(n.after), new Same(n.prefixKey), new Same(n.messageKey)));
+        }
+        out.add(new HashMap<>(readerOf));
+        Map<Long, Same> declared = new HashMap<>();
+        initial.forEach((t, d) -> declared.put(t, new Same(d)));
+        out.add(declared);
+        Map<String, List<EventKey>> coherence = new HashMap<>();
+        co.forEach((x, l) -> coherence.put(x, List.copyOf(l)));
+        out.add(coherence);
+        return out;
+    }
+
+    /**
+     * Checks that a set given as a clock is porf-closed ({@link #CHECK} only).
+     *
+     * @throws IllegalStateException if an event of the set has a porf predecessor outside it
+     */
+    void checkClosed(int[] cut) {
+        for (Node n : byStamp.values()) {
+            if (n.key.idx() >= eventsIn(cut, n.key.tid())) {
+                continue;
+            }
+            for (EventKey x : n.prefix()) {
+                if (x.idx() >= eventsIn(cut, x.tid())) {
+                    throw new IllegalStateException("cut not porf-closed: " + n.key + " without " + x);
+                }
+            }
+        }
     }
 
     /**
@@ -674,10 +955,18 @@ final class Graph {
      * a reads-from edge, which the consistency check reports.
      */
     ExecutionGraph toExecutionGraph() {
+        return toExecutionGraph(guard -> guard);
+    }
+
+    /**
+     * As {@link #toExecutionGraph()}, where the guard of each receive is replaced by what {@code guards} gives for it,
+     * for a caller that must see every evaluation of a guard. Evaluates none itself.
+     */
+    ExecutionGraph toExecutionGraph(UnaryOperator<Predicate<MpMessage>> guards) {
         ExecutionGraph.Builder b = new ExecutionGraph.Builder();
         for (Node n : byStamp.values()) {
             if (n.isRecv()) {
-                b.add(GraphEvent.receive(n.key, (MpLabel.Recv) n.label, n.guard));
+                b.add(GraphEvent.receive(n.key, (MpLabel.Recv) n.label, guards.apply(n.guard)));
             } else {
                 b.add(GraphEvent.of(n.key, n.label));
             }

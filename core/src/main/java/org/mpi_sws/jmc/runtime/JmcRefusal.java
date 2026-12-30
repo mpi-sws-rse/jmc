@@ -146,12 +146,26 @@ public final class JmcRefusal {
     }
 
     /**
-     * The one place where a refusal enters the record of a check. The first one stays.
+     * The one place where a refusal enters the record of a check. The first one stays. A cutoff run is told before
+     * another thread can see the record.
      *
      * @return whether it is the first
      */
     private static boolean enter(Run check, Refusal refusal) {
+        if (check == run) {
+            org.mpi_sws.jmc.strategies.mp.ApiCallers.noteRefusal(refusal.message());
+        }
         return check.refused.compareAndSet(null, refusal);
+    }
+
+    /**
+     * Tells a cutoff run that JMC cannot answer the calling task, which gets an exception that the program can catch.
+     * Nothing is told for a task past its end or a thread of an earlier check. Never throws.
+     */
+    static void tellTheRun(String message) {
+        if (run != null && !Generation.isLeftover() && !JmcRuntime.isPastItsEnd()) {
+            org.mpi_sws.jmc.strategies.mp.ApiCallers.noteRefusal(message);
+        }
     }
 
     /**

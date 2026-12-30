@@ -35,6 +35,9 @@
  *       <td>any</td><td></td></tr>
  *   <tr><td>summary export (one declared model, {@code MpProgram.model()})</td><td>yes</td><td>no</td>
  *       <td>yes (sampled)</td><td>no</td></tr>
+ *   <tr><td>symbolic conditions that are not constant ({@link org.mpi_sws.jmc.api.mp.Symbolic})</td>
+ *       <td>explored exhaustively with a solver ({@code solver = "z3"}); else refused</td>
+ *       <td>refused</td><td>refused</td><td>refused</td></tr>
  *   <tr><td>online check, graph store, split runs</td><td>yes</td><td>no</td><td>no</td><td>no</td></tr>
  * </table>
  * {@code must} explores one execution per execution graph and stores no states. {@code mp-state} is a

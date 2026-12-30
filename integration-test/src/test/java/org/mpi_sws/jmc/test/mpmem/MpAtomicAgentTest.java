@@ -7,12 +7,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import org.junit.jupiter.api.Test;
 import org.mpi_sws.jmc.api.mp.Channel;
 import org.mpi_sws.jmc.api.mp.MpProcess;
+import org.mpi_sws.jmc.api.mp.Symbolic;
 import org.mpi_sws.jmc.api.util.statements.JmcAssert;
 import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
 import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
 import org.mpi_sws.jmc.checker.JmcModelChecker;
 import org.mpi_sws.jmc.mp.events.CommunicationModel;
 import org.mpi_sws.jmc.mp.events.MpMessage;
+import org.mpi_sws.jmc.mp.symbolic.SymInt;
 import org.mpi_sws.jmc.strategies.must.MustStrategy;
 
 import java.time.Duration;
@@ -253,6 +255,33 @@ public class MpAtomicAgentTest {
             both(body, body);
         });
         assertTrue(s.collisions() > 0, "no iteration ended at a collision");
+    }
+
+    /**
+     * The same with a symbolic condition, which {@code must} refuses in an execution of the program: here only an
+     * operation that a collision has cut off is followed by one.
+     */
+    @Test
+    void symbolicConditionOnlyAtACollision_isIgnored() throws Exception {
+        Set<String> cutOff = new ConcurrentSkipListSet<>();
+        MustStrategy s = graphs(2, "atomic-finally-symbolic", () -> {
+            AtomicInteger x = new AtomicInteger(0);
+            Runnable body = () -> {
+                boolean done = false;
+                try {
+                    x.getAndIncrement();
+                    done = true;
+                } finally {
+                    if (!done) {
+                        cutOff.add("cut off");
+                        Symbolic.eval(SymInt.variable("x").lt(0));
+                    }
+                }
+            };
+            both(body, body);
+        });
+        assertTrue(s.collisions() > 0, "no iteration ended at a collision");
+        assertTrue(!cutOff.isEmpty(), "no condition was evaluated after a collision");
     }
 
     /** The same on main: a collision cuts off its awaits, which complete in both executions. */
