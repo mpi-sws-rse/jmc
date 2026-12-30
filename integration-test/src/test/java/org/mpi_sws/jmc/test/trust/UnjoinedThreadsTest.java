@@ -103,8 +103,16 @@ public class UnjoinedThreadsTest {
         JmcCheckerException thrown =
                 assertThrows(
                         JmcCheckerException.class,
-                        () -> check(policy, UnjoinedThreadsProgram::threadWaits));
+                        () -> check(policy, UnjoinedThreadsProgram::threadWaitsOnAThread));
         assertEquals(
-                "not supported: java.lang.Object.wait() under trust", thrown.getMessage());
+                "not supported: java.lang.Object.wait() on a thread, under trust",
+                thrown.getMessage());
+    }
+
+    /** A thread that waits for ever after the end of main blocks the only execution. */
+    @ParameterizedTest
+    @EnumSource(SchedulingPolicy.class)
+    public void waitsForEverAfterMain(SchedulingPolicy policy) throws Exception {
+        counts(0, 1, policy, UnjoinedThreadsProgram::threadWaits);
     }
 }

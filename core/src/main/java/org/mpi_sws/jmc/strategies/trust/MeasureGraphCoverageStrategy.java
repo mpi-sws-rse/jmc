@@ -65,7 +65,7 @@ public class MeasureGraphCoverageStrategy implements SchedulingStrategy {
     public MeasureGraphCoverageStrategy(
             SchedulingStrategy schedulingStrategy, MeasureGraphCoverageStrategyConfig config) {
         this.schedulingStrategy = schedulingStrategy;
-        this.simulator = new ExecutionGraphSimulator();
+        this.simulator = new ExecutionGraphSimulator(true);
         this.coveredGraphs = new HashSet<>();
         this.visitedGraphs = new ConcurrentHashMap<>();
         this.coverages = new ArrayList<>();

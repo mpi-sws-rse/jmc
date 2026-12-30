@@ -30,6 +30,19 @@ public class CoverageGraph {
     /** Reserved for thread-join edges (currently unused). */
     private Map<Event, Event> tj = null;
 
+    /** Whether a read may observe the initial value of its location. */
+    private final boolean initialValues;
+
+    /**
+     * Creates an empty graph.
+     *
+     * @param initialValues whether a read may observe the initial value of its location; else {@link
+     *     #addRf} throws an exception for a read before the first write
+     */
+    CoverageGraph(boolean initialValues) {
+        this.initialValues = initialValues;
+    }
+
     /**
      * Appends an event to its task's program order.
      *
@@ -63,12 +76,14 @@ public class CoverageGraph {
     }
 
     /**
-     * Records that the given read observes the current coherence-maximal write to its location.
+     * Records that the given read observes the current coherence-maximal write to its location, or the
+     * initial value if nothing has been written there.
      *
      * @param r the read to record.
      */
     public void addRf(Event r) {
-        Event w = getMaxCo(r);
+        Event w =
+                initialValues && !coKey.containsKey(r.getLocation()) ? Event.init() : getMaxCo(r);
         rf.put(r, w);
     }
 

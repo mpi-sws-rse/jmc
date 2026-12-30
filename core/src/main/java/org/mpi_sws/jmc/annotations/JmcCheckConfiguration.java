@@ -144,9 +144,6 @@ public @interface JmcCheckConfiguration {
      * <ul>
      *   <li>A thread that loops without an event (no shared access, no call that JMC replaces) is not
      *       noticed, and the check does not end.
-     *   <li>Under trust, a thread that only notifies in a loop gives no other thread a turn. Without a
-     *       bound the check does not end, and with one the failure of another thread after that is not
-     *       found.
      *   <li>The execution is ended by an exception, and then by an error, in the main thread. If the
      *       program catches every {@link Throwable} in a loop there, the check does not end.
      *   <li>The estimators and the replay of a message-passing graph can stop all threads of an

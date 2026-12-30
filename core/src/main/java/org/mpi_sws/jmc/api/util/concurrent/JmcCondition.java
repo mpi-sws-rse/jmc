@@ -39,15 +39,15 @@ import java.util.concurrent.locks.Condition;
  * a wait to end without a signal; the JDK's class does not do this, and neither does this one.
  *
  * <p>A signal that comes before the wait is lost, and the thread can wait without end. The strategy
- * jmt reports this as a deadlock. Under random and pct such a check does not end, as for {@link
- * Object#wait()}.
+ * jmt reports this as a deadlock. Under random, pct and fair-pct the execution ends, is counted as
+ * blocked, and the check goes on.
  *
  * <p>A thread that holds the lock more than once gives it up as often, and takes it as often after
  * the wait.
  *
- * <p>Not modelled, and ends the check: a wait with a time limit, and a wait under a strategy that has
- * no waiting. An interrupt of a waiting thread is not modelled either; the report of the check
- * names this limit.
+ * <p>Not modelled, and ends the check: a wait with a time limit, and a wait under a strategy other
+ * than random, pct, fair-pct and jmt. An interrupt of a waiting thread is not modelled either; the
+ * report of the check names this limit.
  */
 final class JmcCondition implements Condition {
 
@@ -132,6 +132,10 @@ final class JmcCondition implements Condition {
         if (holds == 0) {
             throw new IllegalMonitorStateException();
         }
+        if (JmcObject.notifiesNobody()) {
+            // It would take a signal from another thread. It is halted again, with the lock held.
+            JmcRuntime.rethrowIfCutShort();
+        }
         JmcReentrantLock mine = new JmcReentrantLock(new Object());
         mine.lock();
         // The program works with this class also for main and the threads of a pool.
@@ -144,8 +148,8 @@ final class JmcCondition implements Condition {
             JmcObject.waitOn(mine);
             mine.unlock();
         } catch (Throwable t) {
-            // It waits no longer: a signal after this goes to the next thread. No other thread has
-            // run since the wait ended.
+            // It waits no longer: a signal after this goes to the next thread. If the wait has ended, no
+            // other thread has run since.
             waiting().remove(waiter);
             throw t;
         } finally {
@@ -159,12 +163,18 @@ final class JmcCondition implements Condition {
     @Override
     public void signal() {
         checkHeld();
-        wakeFirst();
+        // The queue stays as it is: the thread that is not woken now waits for the next signal.
+        if (!JmcObject.notifiesNobody()) {
+            wakeFirst();
+        }
     }
 
     @Override
     public void signalAll() {
         checkHeld();
+        if (JmcObject.notifiesNobody()) {
+            return;
+        }
         while (!waiting().isEmpty()) {
             wakeFirst();
         }
@@ -201,7 +211,7 @@ final class JmcCondition implements Condition {
         throw refused("awaitUntil(Date)");
     }
 
-    /** These strategies drop the events of a wait, and the thread would go on without a signal. */
+    /** Conditions are not tested under these strategies; most of them have no waiting at all. */
     private static void refuseWithoutWaiting(String method) {
         SchedulingStrategy strategy = JmcRuntime.strategy();
         if (strategy == null
