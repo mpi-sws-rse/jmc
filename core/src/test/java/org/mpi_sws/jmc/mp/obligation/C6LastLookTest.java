@@ -296,12 +296,18 @@ class C6LastLookTest {
             }), 1, C5SmokeTest.at("T", first), C5SmokeTest.at("T2", second));
         }
 
+        /**
+         * Returns when the thread has ended. The result is there a little earlier, and JMC names a thread that still
+         * lives then as one of the program, in place of the limit that these tests ask for.
+         */
         private static String onAThread(Callable<String> what) {
             FutureTask<String> check = new FutureTask<>(what);
             Thread t = new Thread(check, "other-check");
             t.start();
             try {
-                return check.get();
+                String said = check.get();
+                t.join();
+                return said;
             } catch (InterruptedException | ExecutionException e) {
                 throw new IllegalStateException(e);
             }
