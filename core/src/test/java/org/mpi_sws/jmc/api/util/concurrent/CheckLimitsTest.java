@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Test;
 import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
 import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
 import org.mpi_sws.jmc.checker.JmcModelChecker;
+import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
 import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 
 import java.util.Enumeration;
@@ -20,6 +21,7 @@ import java.util.function.Supplier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** The report of a check names the limits of the replacements that the program used, and no others. */
@@ -32,6 +34,12 @@ public class CheckLimitsTest {
 
     private static List<String> limits(String strategy, JmcFunctionalTestTarget.Target program)
             throws JmcCheckerException {
+        return report(strategy, program).getLimits();
+    }
+
+    private static JmcModelCheckerReport report(
+            String strategy, JmcFunctionalTestTarget.Target program)
+            throws JmcCheckerException {
         JmcCheckerConfiguration config =
                 new JmcCheckerConfiguration.Builder()
                         .strategyType(strategy)
@@ -39,8 +47,7 @@ public class CheckLimitsTest {
                         .reportPath("build/test-results/check-limits")
                         .build();
         return new JmcModelChecker(config)
-                .check(new JmcFunctionalTestTarget("limits", program))
-                .getLimits();
+                .check(new JmcFunctionalTestTarget("limits", program));
     }
 
     @Test
@@ -102,6 +109,24 @@ public class CheckLimitsTest {
         assertEquals(
                 List.of(JmcThreadLocalRandom.LIMIT),
                 limits(() -> JmcThreadLocalRandom.current().nextInt()));
+    }
+
+    /** Every way to draw a number is assumed to give one sequence; asking for the object is not. */
+    @Test
+    public void numbersDrawnAreAnAssumption() throws JmcCheckerException {
+        assertNull(report("trust", () -> JmcThreadLocalRandom.current()).getAssumption());
+        List<Consumer<JmcThreadLocalRandom>> draws =
+                List.of(
+                        r -> r.nextInt(),
+                        r -> r.nextGaussian(),
+                        r -> r.ints(1).sum(),
+                        r -> r.longs(1).sum(),
+                        r -> r.doubles(1).sum());
+        for (Consumer<JmcThreadLocalRandom> draw : draws) {
+            assertEquals(
+                    JmcThreadLocalRandom.ASSUMPTION,
+                    report("trust", () -> draw.accept(JmcThreadLocalRandom.current())).getAssumption());
+        }
     }
 
     @Test

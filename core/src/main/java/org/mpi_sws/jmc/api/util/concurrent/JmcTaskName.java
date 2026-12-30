@@ -133,6 +133,12 @@ public record JmcTaskName(JmcTaskName maker, int number, String initialized) {
         throw new UnsupportedOperationException(use);
     }
 
+    /** Whether no thread, pool's task or process has been made in the current execution. */
+    static synchronized boolean onlyMain() {
+        renew();
+        return NAMES.size() == 1;
+    }
+
     /** The name of a task of the current execution, or null if it has none. */
     static synchronized JmcTaskName of(Long task) {
         renew();
