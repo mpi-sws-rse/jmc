@@ -1,5 +1,7 @@
 package org.mpi_sws.jmc.integrations.junit5.descriptors;
 
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 import org.junit.platform.commons.util.ReflectionUtils;
 import org.junit.platform.engine.TestDescriptor;
 import org.junit.platform.engine.support.descriptor.AbstractTestDescriptor;
@@ -7,6 +9,10 @@ import org.junit.platform.engine.support.descriptor.ClassSource;
 import org.mpi_sws.jmc.annotations.JmcCheck;
 import org.mpi_sws.jmc.annotations.JmcCheckConfiguration;
 import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
+
+import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
+import java.util.List;
 
 import static org.junit.platform.commons.util.ReflectionUtils.HierarchyTraversalMode.TOP_DOWN;
 
@@ -22,6 +28,10 @@ import static org.junit.platform.commons.util.ReflectionUtils.HierarchyTraversal
  * Type#CONTAINER_AND_TEST}.
  */
 public class JmcClassTestDescriptor extends AbstractTestDescriptor {
+
+    /** Logger for discovery diagnostics. */
+    private static final Logger LOGGER = LogManager.getLogger(JmcClassTestDescriptor.class);
+
     /**
      * The class-level {@link JmcCheckConfiguration}, or {@code null} if the class has none (e.g. it is
      * marked only with {@link JmcCheck}). Read by child method descriptors as a fallback config.
@@ -85,16 +95,13 @@ public class JmcClassTestDescriptor extends AbstractTestDescriptor {
     /**
      * Enumerates this class's test methods and adds a {@link JmcMethodTestDescriptor} child for each.
      *
-     * <p>Using a top-down search, it selects the methods that {@link JmcDescriptorUtil#isTestMethod}
-     * accepts. If there is none, it adds a {@link JmcNoTestsDescriptor}, which fails, so that an
-     * annotated class without tests does not count as a success. Called from the constructor when
-     * self-discovery is requested.
+     * <p>The methods are those of {@link JmcDescriptorUtil#findTestMethods}. If there is none, it adds a
+     * {@link JmcNoTestsDescriptor}, which fails, so that an annotated class without tests does not
+     * count as a success. Called from the constructor when self-discovery is requested.
      */
     private void discoverChildren() {
-        ReflectionUtils.findMethods(
-                        testClass,
-                        method -> JmcDescriptorUtil.isTestMethod(testClass, method),
-                        TOP_DOWN)
+        warnOfMethodsWithResult();
+        JmcDescriptorUtil.findTestMethods(testClass)
                 .forEach(
                         method -> {
                             addChild(new JmcMethodTestDescriptor(method, this));
@@ -102,6 +109,64 @@ public class JmcClassTestDescriptor extends AbstractTestDescriptor {
         if (getChildren().isEmpty()) {
             addChild(new JmcNoTestsDescriptor(testClass, this));
         }
+    }
+
+    /**
+     * Logs a warning that names the methods that {@link JmcCheckConfiguration} on the class does not
+     * make tests only because they return a value. Such a method can be meant as a test, above all in
+     * Scala, where the result type of a method can be left out.
+     */
+    private void warnOfMethodsWithResult() {
+        if (!testClass.isAnnotationPresent(JmcCheckConfiguration.class)) {
+            return;
+        }
+        List<String> leftOut =
+                ReflectionUtils.findMethods(
+                                testClass,
+                                method ->
+                                        !JmcDescriptorUtil.isTestMethod(testClass, method)
+                                                && returnsValueWithoutParameters(method),
+                                TOP_DOWN)
+                        .stream()
+                        .map(Method::getName)
+                        .distinct()
+                        .toList();
+        if (!leftOut.isEmpty()) {
+            LOGGER.warn(
+                    "{}: these methods return a value and are not run as tests: {}. A test returns void"
+                            + " or has the annotation @JmcCheck.",
+                    testClass.getName(),
+                    String.join(", ", leftOut));
+        }
+    }
+
+    /** Whether a method of the program is not private, has no parameters and returns a value. */
+    private static boolean returnsValueWithoutParameters(Method method) {
+        return !method.isSynthetic()
+                && !Modifier.isPrivate(method.getModifiers())
+                && method.getParameterCount() == 0
+                && method.getReturnType() != void.class;
+    }
+
+    /**
+     * Adds a test of this class. A test that is there already is not added again.
+     *
+     * @param child the descriptor to add
+     * @throws IllegalStateException if another test has the same unique id; it would be lost otherwise
+     */
+    @Override
+    public void addChild(TestDescriptor child) {
+        for (TestDescriptor known : getChildren()) {
+            if (known.equals(child)) {
+                if (known instanceof JmcMethodTestDescriptor knownTest
+                        && child instanceof JmcMethodTestDescriptor test
+                        && knownTest.getTestMethod().equals(test.getTestMethod())) {
+                    return;
+                }
+                throw new IllegalStateException("Two tests have the id " + child.getUniqueId());
+            }
+        }
+        super.addChild(child);
     }
 
     /**

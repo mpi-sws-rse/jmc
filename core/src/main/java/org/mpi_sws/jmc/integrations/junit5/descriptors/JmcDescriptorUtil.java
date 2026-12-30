@@ -1,5 +1,6 @@
 package org.mpi_sws.jmc.integrations.junit5.descriptors;
 
+import org.junit.platform.commons.util.ReflectionUtils;
 import org.mpi_sws.jmc.annotations.JmcCheck;
 import org.mpi_sws.jmc.annotations.JmcCheckConfiguration;
 import org.mpi_sws.jmc.annotations.JmcExpectAssertionFailure;
@@ -20,10 +21,12 @@ import java.lang.annotation.Annotation;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.time.Duration;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Optional;
 
 /**
- * Utility class for handling JMC descriptor configurations.
+ * Utility class for handling JMC descriptor configurations and for finding test methods.
  *
  * <p>This class provides methods to check and update JMC checker configurations based on
  * annotations present on classes or methods, and decides which methods are tests.
@@ -63,20 +66,125 @@ public class JmcDescriptorUtil {
         if (method.isSynthetic()) {
             return false;
         }
-        if (method.isAnnotationPresent(JmcCheckConfiguration.class)
-                || method.isAnnotationPresent(JmcCheck.class)) {
+        if (isMarked(method)) {
             return true;
         }
         if (!testClass.isAnnotationPresent(JmcCheckConfiguration.class)) {
             return false;
         }
-        if (OTHER_TEST_ANNOTATIONS.stream().anyMatch(method::isAnnotationPresent)) {
+        if (hasOtherTestAnnotation(method)) {
             return true;
         }
         return !Modifier.isPrivate(method.getModifiers())
                 && !Modifier.isStatic(method.getModifiers())
                 && method.getParameterCount() == 0
                 && method.getReturnType() == void.class;
+    }
+
+    /**
+     * @param method the method to inspect
+     * @return {@code true} if the method carries any JMC annotation that is meant for a test method
+     */
+    public static boolean hasTestAnnotation(Method method) {
+        return isMarked(method) || hasOtherTestAnnotation(method);
+    }
+
+    /** Whether the method carries one of the two annotations that make a test in every class. */
+    private static boolean isMarked(Method method) {
+        return method.isAnnotationPresent(JmcCheckConfiguration.class)
+                || method.isAnnotationPresent(JmcCheck.class);
+    }
+
+    /** Whether the method carries one of the {@link #OTHER_TEST_ANNOTATIONS}. */
+    private static boolean hasOtherTestAnnotation(Method method) {
+        return OTHER_TEST_ANNOTATIONS.stream().anyMatch(method::isAnnotationPresent);
+    }
+
+    /**
+     * Finds the JMC tests of a class, the inherited ones first.
+     *
+     * <p>Several tests can have the same name and parameters: a private method of a superclass, or a
+     * package-private one of another package, is not overridden by a method of the class. Each of them
+     * runs. A default method of an interface that another of the methods replaces is left out, because
+     * a call of it runs the other one.
+     *
+     * @param testClass the class that is searched for tests
+     * @return the methods that {@link #isTestMethod} accepts
+     */
+    public static List<Method> findTestMethods(Class<?> testClass) {
+        List<Method> found =
+                ReflectionUtils.findMethods(
+                        testClass,
+                        method -> isTestMethod(testClass, method),
+                        ReflectionUtils.HierarchyTraversalMode.TOP_DOWN);
+        return found.stream()
+                .filter(method -> found.stream().noneMatch(other -> replaces(other, method)))
+                .toList();
+    }
+
+    /**
+     * Finds the test that a selected method stands for, which is a test that the search of the class
+     * finds.
+     *
+     * <p>It is the method itself, or the test with the same name and parameters if the selected method
+     * is synthetic or overridden. Selection by name gives a synthetic bridge method for a public method
+     * that is inherited from a superclass that is not public.
+     *
+     * @param testClass the selected class
+     * @param selected  the selected method
+     * @return the test method, or empty if the selected method is no test
+     */
+    public static Optional<Method> findTestMethod(Class<?> testClass, Method selected) {
+        List<Method> tests = findTestMethods(testClass);
+        if (tests.contains(selected)) {
+            return Optional.of(selected);
+        }
+        if (!selected.isSynthetic() && !isTestMethod(testClass, selected)) {
+            return Optional.empty();
+        }
+        return tests.stream()
+                .filter(test -> haveSameSignature(test, selected))
+                .reduce((first, second) -> second);
+    }
+
+    /**
+     * Whether a test of the class has the same name and parameters as another one that is nearer to the
+     * class. The nearest one keeps the plain name; the others need their declaring class to be told
+     * apart.
+     *
+     * @param testClass the class that is searched for tests
+     * @param method    a test method of the class
+     * @return {@code true} if the name and the parameters do not identify the method
+     */
+    static boolean isHidden(Class<?> testClass, Method method) {
+        if (method.getDeclaringClass() == testClass) {
+            return false;
+        }
+        List<Method> tests =
+                findTestMethods(testClass).stream()
+                        .filter(test -> haveSameSignature(test, method))
+                        .toList();
+        return tests.size() > 1 && !tests.get(tests.size() - 1).equals(method);
+    }
+
+    /** Whether a call of {@code method}, a default method of an interface, runs {@code other}. */
+    private static boolean replaces(Method other, Method method) {
+        Class<?> declaring = method.getDeclaringClass();
+        Class<?> otherDeclaring = other.getDeclaringClass();
+        return declaring.isInterface()
+                && !Modifier.isStatic(method.getModifiers())
+                && Modifier.isPublic(other.getModifiers())
+                && !Modifier.isStatic(other.getModifiers())
+                && haveSameSignature(other, method)
+                && (!otherDeclaring.isInterface()
+                        || declaring != otherDeclaring
+                                && declaring.isAssignableFrom(otherDeclaring));
+    }
+
+    /** Whether two methods have the same name and the same parameter types. */
+    private static boolean haveSameSignature(Method first, Method second) {
+        return first.getName().equals(second.getName())
+                && Arrays.equals(first.getParameterTypes(), second.getParameterTypes());
     }
 
     /**

@@ -46,7 +46,11 @@ public class JmcMethodTestDescriptor extends AbstractTestDescriptor
      * <p>Sets the unique id (parent's id + {@code ("method", methodName)}, with the parameter types
      * after the name if there are any, so that overloaded methods differ), the method name as the
      * display name, and a {@link MethodSource} that names the test class, also for an inherited method.
-     * Records whether the method is a {@link JmcReplay} test and captures the parent's
+     * If a method nearer to the test class has the same name and parameters but does not override this
+     * one, the id and the display name begin with the declaring class (see {@link
+     * JmcDescriptorUtil#isHidden}).
+     *
+     * <p>Records whether the method is a {@link JmcReplay} test and captures the parent's
      * class-level configuration for use as a fallback in {@link #execute()}.
      *
      * @param testMethod the test method to describe
@@ -54,8 +58,8 @@ public class JmcMethodTestDescriptor extends AbstractTestDescriptor
      */
     public JmcMethodTestDescriptor(Method testMethod, JmcClassTestDescriptor parent) {
         super(
-                parent.getUniqueId().append("method", idOf(testMethod)),
-                testMethod.getName(),
+                parent.getUniqueId().append("method", idOf(testMethod, parent.getTestClass())),
+                displayNameOf(testMethod, parent.getTestClass()),
                 MethodSource.from(parent.getTestClass(), testMethod));
         this.testMethod = testMethod;
         this.testClass = parent.getTestClass();
@@ -63,14 +67,35 @@ public class JmcMethodTestDescriptor extends AbstractTestDescriptor
         this.parentConfigAnnotation = parent.getConfigAnnotation();
     }
 
-    /** The name of the method, followed by its parameter types if it has any. */
-    private static String idOf(Method method) {
+    /**
+     * The name of the method, followed by its parameter types if it has any, and after its declaring
+     * class if it is hidden.
+     */
+    private static String idOf(Method method, Class<?> testClass) {
+        String name = method.getName();
+        if (JmcDescriptorUtil.isHidden(testClass, method)) {
+            name = method.getDeclaringClass().getName() + "." + name;
+        }
         if (method.getParameterCount() == 0) {
-            return method.getName();
+            return name;
         }
         return Arrays.stream(method.getParameterTypes())
                 .map(Class::getName)
-                .collect(Collectors.joining(", ", method.getName() + "(", ")"));
+                .collect(Collectors.joining(", ", name + "(", ")"));
+    }
+
+    /** The name of the method, or its id if it is hidden, so that reports tell the two tests apart. */
+    private static String displayNameOf(Method method, Class<?> testClass) {
+        return JmcDescriptorUtil.isHidden(testClass, method)
+                ? idOf(method, testClass)
+                : method.getName();
+    }
+
+    /**
+     * @return the test method
+     */
+    Method getTestMethod() {
+        return testMethod;
     }
 
     /**

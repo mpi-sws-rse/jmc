@@ -1,9 +1,9 @@
 package org.mpi_sws.jmc.integrations.junit5.engine;
 
+import org.apache.logging.log4j.Level;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.junit.platform.commons.support.AnnotationSupport;
-import org.junit.platform.commons.support.HierarchyTraversalMode;
 import org.junit.platform.commons.support.ReflectionSupport;
 import org.junit.platform.engine.*;
 import org.junit.platform.engine.discovery.ClassSelector;
@@ -22,6 +22,7 @@ import org.mpi_sws.jmc.integrations.junit5.descriptors.JmcMethodTestDescriptor;
 import java.lang.reflect.Method;
 import java.net.URI;
 import java.util.List;
+import java.util.Optional;
 import java.util.function.Predicate;
 
 /**
@@ -63,7 +64,7 @@ public class JmcTestEngine implements TestEngine {
      * looks only at classes that are annotated themselves with {@link JmcCheck} or {@link
      * JmcCheckConfiguration}. It creates a test descriptor for the JMC test engine and adds discovered
      * tests as children of the engine descriptor. A selected method is added alone, and only if
-     * {@link JmcDescriptorUtil#isTestMethod} accepts it.
+     * it stands for one of these tests (see {@link JmcDescriptorUtil#findTestMethod}).
      *
      * @param request The discovery request containing selectors for classpath roots, packages,
      *     classes, and methods.
@@ -172,7 +173,7 @@ public class JmcTestEngine implements TestEngine {
      *
      * <p>If {@code javaClass} is itself a JMC container, it is added as a self-discovering {@link
      * JmcClassTestDescriptor} (its test methods become children). Otherwise the class is searched
-     * (top-down) for test methods (see {@link JmcDescriptorUtil#isTestMethod}): if none
+     * for test methods (see {@link JmcDescriptorUtil#findTestMethods}): if none
      * exist nothing is added; if some exist, a non-self-discovering {@link JmcClassTestDescriptor} is
      * added and a {@link JmcMethodTestDescriptor} child is created for each of them.
      *
@@ -187,11 +188,7 @@ public class JmcTestEngine implements TestEngine {
             engineDescriptor.addChild(
                     new JmcClassTestDescriptor(javaClass, engineDescriptor, true));
         } else {
-            List<Method> methods =
-                    ReflectionSupport.findMethods(
-                            javaClass,
-                            (method) -> JmcDescriptorUtil.isTestMethod(javaClass, method),
-                            HierarchyTraversalMode.TOP_DOWN);
+            List<Method> methods = JmcDescriptorUtil.findTestMethods(javaClass);
 
             if (methods.isEmpty()) {
                 return;
@@ -209,9 +206,13 @@ public class JmcTestEngine implements TestEngine {
     }
 
     /**
-     * Adds a single selected method below the descriptor of its class, if it is a test (see {@link
-     * JmcDescriptorUtil#isTestMethod}). The descriptor of the class is shared with the other
+     * Adds a single selected method below the descriptor of its class, if it stands for a test (see
+     * {@link JmcDescriptorUtil#findTestMethod}). The descriptor of the class is shared with the other
      * selectors of the request.
+     *
+     * <p>Otherwise it adds nothing and says so in the log: as a warning if the class or the method has
+     * to do with JMC. It is no failure, because every engine gets the selector and the method can be a
+     * test of another one.
      *
      * @param javaClass the selected class; the method can be an inherited one
      * @param method the selected method
@@ -221,17 +222,27 @@ public class JmcTestEngine implements TestEngine {
     private void appendTestMethod(
             Class<?> javaClass, Method method, TestDescriptor engineDescriptor)
             throws JmcCheckerException {
-        if (!JmcDescriptorUtil.isTestMethod(javaClass, method)) {
+        Optional<Method> test = JmcDescriptorUtil.findTestMethod(javaClass, method);
+        if (test.isEmpty()) {
+            boolean usesJmc =
+                    IS_JMC_TEST_CONTAINER.test(javaClass)
+                            || JmcDescriptorUtil.hasTestAnnotation(method)
+                            || !JmcDescriptorUtil.findTestMethods(javaClass).isEmpty();
+            LOGGER.log(
+                    usesJmc ? Level.WARN : Level.DEBUG,
+                    "The selected method {} of {} is not a JMC test and is not run by JMC",
+                    method,
+                    javaClass.getName());
             return;
         }
         JmcClassTestDescriptor testDescriptor =
                 new JmcClassTestDescriptor(javaClass, engineDescriptor, false);
-        // Has no effect if the class is there already: descriptors are equal by their id.
+        // Has no effect if the class is there already.
         engineDescriptor.addChild(testDescriptor);
         engineDescriptor
                 .findByUniqueId(testDescriptor.getUniqueId())
                 .orElseThrow()
-                .addChild(new JmcMethodTestDescriptor(method, testDescriptor));
+                .addChild(new JmcMethodTestDescriptor(test.get(), testDescriptor));
     }
 
     /**
