@@ -553,9 +553,16 @@ public final class JmcRefusal {
         ENUM_INITIALIZERS.get()[0]++;
     }
 
-    /** Called when the static initializer of an enum ends, also with a throwable. */
+    /**
+     * Called when the static initializer of an enum ends, also with a throwable. A second call
+     * for one beginning changes nothing: code that follows the first call can throw into the
+     * handler that calls this again.
+     */
     public static void enumInitializerEnds() {
-        ENUM_INITIALIZERS.get()[0]--;
+        int[] depth = ENUM_INITIALIZERS.get();
+        if (depth[0] > 0) {
+            depth[0]--;
+        }
     }
 
     /**

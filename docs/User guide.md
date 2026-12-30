@@ -348,7 +348,8 @@ An enum constant is one object for the whole JVM: it is not created again in eve
 set again. A check ends with "not supported" when instrumented code, or the enum itself, reads or writes a field of a
 constant that can change: a field that is not final, or a final one whose type is not a primitive type, `String`, a
 class such as `Integer`, or an enum. The message names the enum and the field. Keep such state in an object that the
-program makes in every execution. Not noticed: an access by reflection, one in a class marked
+program makes in every execution. What the static initialiser of the enum does to its constants, also through the
+methods it calls, is not refused: it happens once, as in Java. Not noticed: an access by reflection, one in a class marked
 `@JmcIgnoreInstrumentation`, a field of an enum outside the instrumented packages, and state that a constant keeps
 elsewhere, for example in a static map of the enum; there the next execution reads what the last one wrote.
 
