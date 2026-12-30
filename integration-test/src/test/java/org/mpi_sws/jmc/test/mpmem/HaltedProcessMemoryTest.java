@@ -1,6 +1,7 @@
 package org.mpi_sws.jmc.test.mpmem;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.Duration;
@@ -17,6 +18,7 @@ import org.mpi_sws.jmc.api.util.statements.JmcAssume;
 import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
 import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
 import org.mpi_sws.jmc.checker.JmcModelChecker;
+import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 import org.mpi_sws.jmc.strategies.must.MustStrategy;
 
 /**
@@ -101,6 +103,7 @@ public class HaltedProcessMemoryTest {
     static final class Statics {
         static int first;
         static int second;
+        static int third;
     }
 
     /** Runs a daemon that waits for ever and writes in its {@code finally} block. */
@@ -138,30 +141,46 @@ public class HaltedProcessMemoryTest {
         return s;
     }
 
+    /**
+     * The write to a static field is in memory before the strategy is told of it, so a use by another process is
+     * refused.
+     */
+    private static void refused(String text, Runnable write, Runnable other, Runnable after) {
+        JmcCheckerException e =
+                assertThrows(JmcCheckerException.class, () -> afterRunMain(write, other, after));
+        assertTrue(e.getMessage().contains("ownership") && e.getMessage().contains(text), e.getMessage());
+    }
+
     /** Main reads after the last process has ended, when the daemon has been stopped. */
     @Test
-    void aStaticFieldThatMainReadsAfterRunMain() throws Exception {
-        Statics.first = 0;
+    void aStaticFieldThatMainReadsAfterRunMain() {
         Set<Integer> seen = new ConcurrentSkipListSet<>();
-        afterRunMain(() -> Statics.first = 1, () -> { }, () -> seen.add(Statics.first));
-        assertEquals(Set.of(0), new TreeSet<>(seen));
+        refused(
+                "process main read static field",
+                () -> Statics.first = 1,
+                () -> { },
+                () -> seen.add(Statics.first));
     }
 
     /** No initializer sets the field again before the next execution. */
     @Test
-    void aStaticFieldInTheNextExecution() throws Exception {
-        Statics.second = 0;
+    void aStaticFieldInTheNextExecution() {
         Set<Integer> seen = new ConcurrentSkipListSet<>();
-        MustStrategy s =
-                afterRunMain(
-                        () -> Statics.second = 1,
-                        () -> {
-                            seen.add(Statics.second);
-                            Nondet.chooseBoolean();
-                        },
-                        () -> { });
+        refused(
+                "wrote static field",
+                () -> Statics.second = 1,
+                () -> {
+                    seen.add(Statics.second);
+                    Nondet.chooseBoolean();
+                },
+                () -> { });
         assertEquals(Set.of(0), new TreeSet<>(seen));
-        assertTrue(s.exhausted());
+    }
+
+    /** Nobody else uses the field, so nobody sees the write. */
+    @Test
+    void aStaticFieldOfTheStoppedProcessOnly() throws Exception {
+        assertTrue(afterRunMain(() -> Statics.third = 1, Nondet::chooseBoolean, () -> { }).exhausted());
     }
 
     /** The control: without an assumption that fails, the write is seen. */

@@ -99,14 +99,38 @@ class FailedAssumptionTest {
 
     static class Statics {
         static int set = 0;
+    }
+
+    /** The other task fails because of what the stopped one did before its assumption. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "fair-pct", "trust"})
+    void aFailureOfAnotherTaskIsFound(String strategy) {
+        JmcCheckerException e =
+                assertThrows(
+                        JmcCheckerException.class,
+                        () ->
+                                check(
+                                        strategy,
+                                        () -> {
+                                            Shared s = new Shared();
+                                            start(
+                                                    () -> {
+                                                        s.set = true;
+                                                        JmcAssume.assume(false);
+                                                    });
+                                            join(start(() -> seen(s.set)));
+                                        }));
+        assertTrue(e.getMessage().contains("seen"), e.getMessage());
+    }
+
+    static class Bare {
         static int never;
     }
 
-    /** Neither in this execution nor in the next one; no initializer sets the second field again. */
+    /** The clean-up runs when the other threads have ended; the initializer sets the field again. */
     @ParameterizedTest
     @ValueSource(strings = {"random", "pct", "fair-pct", "trust"})
     void aStaticWriteOfTheCleanUpIsNotSeen(String strategy) throws Exception {
-        Statics.never = 0;
         allBlocked(
                 strategy,
                 () -> {
@@ -122,6 +146,12 @@ class FailedAssumptionTest {
                     join(other);
                     JmcAssume.assume(false);
                 });
+    }
+
+    /** No initializer sets the field again. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "fair-pct", "trust"})
+    void aStaticFieldWithoutAnInitializerInTheNextExecution(String strategy) throws Exception {
         allBlocked(
                 strategy,
                 () -> {
@@ -130,10 +160,10 @@ class FailedAssumptionTest {
                                 try {
                                     JmcAssume.assume(false);
                                 } finally {
-                                    Statics.never = 1;
+                                    Bare.never = 1;
                                 }
                             });
-                    Thread other = start(() -> seen(Statics.never == 1));
+                    Thread other = start(() -> seen(Bare.never == 1));
                     join(other);
                     JmcAssume.assume(false);
                 });

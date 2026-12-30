@@ -1545,7 +1545,8 @@ public class MustStrategy extends TrackActiveTasksStrategy
         if (iterationListener != null) {
             iterationListener.eventRaised(event);
         }
-        if (!collided && (event.getType() == JmcRuntimeEvent.Type.MP_CONSTRAINT_EVENT
+        boolean ofAStopped = !collided && !inGuard && isOfAStoppedProcess(event);
+        if (!collided && (event.getType() == JmcRuntimeEvent.Type.MP_CONSTRAINT_EVENT && !ofAStopped
                 || isLegacySymbolic(event.getType()))) {
             // First, before anything of the iteration changes; a guard on the scheduler thread has no task either.
             // After a collision the iteration is no execution of the program, and the event is ignored like any other.
@@ -1561,7 +1562,7 @@ public class MustStrategy extends TrackActiveTasksStrategy
             }
         }
         if (event.getType() == JmcRuntimeEvent.Type.MP_ASSERT_FAILED_EVENT) {
-            if (!collided && !isOfAStoppedProcess(event)) {
+            if (!collided && !ofAStopped) {
                 onAssertFailed(event);
             }
             return;
@@ -1572,7 +1573,7 @@ public class MustStrategy extends TrackActiveTasksStrategy
             failureToMain = false;
             throw HaltExecutionException.error("must: " + fault);
         }
-        if (!collided && isOfAStoppedProcess(event)) {
+        if (ofAStopped) {
             ofAStoppedProcess(event);
             return;
         }
@@ -3808,10 +3809,11 @@ public class MustStrategy extends TrackActiveTasksStrategy
     /**
      * Takes an event of a stopped process, or the start of a process by one. Nothing is added to the graph.
      *
+     * @throws HaltExecutionException for a write to a static field that another process uses
      * @throws HaltTaskException if the event needs an answer or would be seen by another process: the process is
      *     stopped again, or the new one before its code runs
      */
-    private void ofAStoppedProcess(JmcRuntimeEvent event) throws HaltTaskException {
+    private void ofAStoppedProcess(JmcRuntimeEvent event) throws HaltTaskException, HaltExecutionException {
         long runtimeTask = event.getTaskId();
         switch (event.getType()) {
             case START_EVENT -> {
@@ -3823,8 +3825,15 @@ public class MustStrategy extends TrackActiveTasksStrategy
                 }
                 throw HaltTaskException.blocked(runtimeTask);
             }
+            case WRITE_EVENT -> {
+                // The event of a write to a static field follows the write, so that is in memory already.
+                if ((memory || ownership) && optParam(event, "instance") == null) {
+                    checkOwnership(event, stableOfRuntime.get(runtimeTask));
+                }
+                throw HaltTaskException.blocked(runtimeTask);
+            }
             case MP_SEND_EVENT, MP_RECV_REQUEST_EVENT, ND_EVENT, MP_CONSTRAINT_EVENT, TASK_CREATED_EVENT, READ_EVENT,
-                    WRITE_EVENT, REACTIVE_EVENT_RANDOM_VALUE -> throw HaltTaskException.blocked(runtimeTask);
+                    REACTIVE_EVENT_RANDOM_VALUE -> throw HaltTaskException.blocked(runtimeTask);
             case FINISH_EVENT -> {
                 super.updateEvent(event);
                 unfinished.remove(stableOfRuntime.get(runtimeTask));

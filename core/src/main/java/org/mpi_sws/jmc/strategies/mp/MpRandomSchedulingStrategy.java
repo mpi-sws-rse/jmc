@@ -220,9 +220,8 @@ public class MpRandomSchedulingStrategy extends RandomSchedulingStrategy
      * message-passing API that it calls has no effect and stops the task again, and its failure is no failure of
      * the program.
      *
-     * <p>A task that ended itself by {@code JmcAssume.assume(false)} is in neither today: it ends at once, while
-     * the other tasks can still run, and what its {@code finally} blocks send or choose keeps its effect.
-     * Emptied at the start of every iteration.
+     * <p>A task whose assumption failed waits like one at a receive that nothing matches, also after {@code
+     * JmcAssume.assume(false)}. Emptied at the start of every iteration.
      */
     private final Set<Long> stopped = new TreeSet<>();
 
@@ -289,6 +288,10 @@ public class MpRandomSchedulingStrategy extends RandomSchedulingStrategy
                     + " while a guard was being evaluated); a guard may read only its argument and "
                     + "captured locals or final fields", task == 1L);
         }
+        if (type == JmcRuntimeEvent.Type.MP_CONSTRAINT_EVENT
+                && (stopped.contains(task) || JmcRuntime.isPastItsEnd())) {
+            throw HaltTaskException.blocked(task);
+        }
         if (type == JmcRuntimeEvent.Type.MP_CONSTRAINT_EVENT || MustStrategy.isLegacySymbolic(type)) {
             throw refusal(type);
         }
@@ -316,9 +319,7 @@ public class MpRandomSchedulingStrategy extends RandomSchedulingStrategy
             throw deliverFault();
         }
         if ((stopped.contains(task) || JmcRuntime.isPastItsEnd()) && operationOfAStoppedTask(event)) {
-            // Before the event has any effect: nothing is sent, read, chosen or created. A task that ended
-            // itself by an assumption that does not hold is not among these: Java runs its clean-up code while
-            // the other tasks go on, and what that code sends is part of the execution.
+            // Before the event has any effect: nothing is sent, read, chosen or created.
             LOGGER.debug("Task {} was stopped; its {} has no effect and stops it again", task, type);
             throw HaltTaskException.blocked(task);
         }
@@ -374,9 +375,9 @@ public class MpRandomSchedulingStrategy extends RandomSchedulingStrategy
                 latch("process " + task + " failed: " + optParam(event, "failure"), MpFailureKind.PROCESS);
             }
         } else if (type == JmcRuntimeEvent.Type.ASSUME_EVENT) {
-            // assume(false) halts the task with a HaltTaskException after this event; for main
-            // that ends the iteration without a FINISH_EVENT, so the abandoned-process check
-            // must run here.
+            // JmcAssume.assume(false) raises no such event between processes, see MpThread.stopsAtAssumptions().
+            // Where it does, the task halts after it; for main that ends the iteration without a FINISH_EVENT, so
+            // the abandoned-process check must run here.
             if (task == 1L && Boolean.FALSE.equals(event.getParam("result"))) {
                 requireNoLiveProcess("halted on assume(false)");
             }

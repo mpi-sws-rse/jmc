@@ -268,6 +268,17 @@ class S3RepairTest {
     /** The process waits for ever, so nobody asks for the condition: one blocked graph for each choice. */
     @Test
     void x1_afterABlock() {
+        for (String solver : new String[] {"off", null}) {
+            S3Support.Run r = run(prog("X/no solver", c -> {
+                try {
+                    c.recv();
+                } finally {
+                    c.eval(X.gt(0));
+                }
+            }), new S3Support.Setup().solver(solver));
+            assertNull(r.thrown, r.text());
+            assertEquals("(0,1)", r.counts(), r.text());
+        }
         for (boolean left : new boolean[] {false, true}) {
             S3Support.Run r = run(prog("X/after a block", c -> {
                 if (left) {

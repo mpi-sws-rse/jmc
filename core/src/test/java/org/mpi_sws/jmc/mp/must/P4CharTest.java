@@ -123,8 +123,8 @@ class P4CharTest {
     //   ce3_threadStartedFromCleanup_blockItemsAndDrift_today -> P4AssumeTest.ce3_hasNoEffect_recv, ce3_hasNoEffect_assume
     //   ce4_programCallsRunMain_blockItemsAndDrift_today  -> P4AssumeTest.ce4_refused_recv, ce4_refused_assume
     //   ce5_schedulerReissue_blockItemAndDrift_today      -> P4AssumeTest.ce5_refused_recv, ce5_refused_assume
-    //   ce1_split_boundaryEntriesHoldBlock_andDrift_today -> P4AssumeTest.ce1_hasNoEffect_recv (refused in iteration 0,
-    //                                                        before any split boundary)
+    //   ce1_split_boundaryEntriesHoldBlock_andDrift_today -> P4AssumeTest.ce1_hasNoEffect_recv (no operation follows
+    //                                                        the block; no test looks at the boundary entries)
     //   send99_must_today                                 -> P4AddressingTest.send99_refused_must
     //   send99_mpRandom_buffered_today                    -> P4AddressingTest.send99_refused_mpRandom
     // Their fixtures (P4CharPrograms ce1_recv .. ce5_recv, send_99) stay: the replacement tests use them.

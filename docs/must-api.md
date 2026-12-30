@@ -18,7 +18,7 @@ Runnable example: [`examples/pingpong/PingPong.java`](examples/pingpong/PingPong
 | `handle.await()` | waits for the process to end; rethrows on the awaiting thread whatever ended the process body (e.g. an `AssertionError`) |
 | `handle.tid()`, `pending.tid()` | the process's identity, valid in the current execution only |
 | `MpProcess.self()` | the caller's `Tid` |
-| `MpProcess.assume(cond)` | `assume(false)` stops the calling process there for good, as *blocked*, and its clean-up counts for nothing; the rest of the program continues. At present `must` still reports an assertion that fails in the clean-up, and refuses a call of this API there |
+| `MpProcess.assume(cond)` | `assume(false)` stops the calling process there for good, as *blocked*, and its clean-up counts for nothing; the rest of the program continues |
 
 Rules the runtime enforces:
 - every spawned process must be awaited (or have ended) before main returns; JMC does not wait for spawned tasks,
@@ -310,7 +310,8 @@ visible message may name main, a visible role or a payload-nameable role, never 
 - A `finally` block of a process may run after the process was stopped; it must not block or loop. Under `must`,
   `mp-state` and `mp-random` a call of this API from such code has no effect and stops the process again, what the code
   throws is no failure, and a process it starts does not run; the verdict is that of the program without that code. The
-  same holds for shared memory if the check models it under `must`. A process is stopped in this way only when no
+  same holds for shared memory if the check models it under `must`; but a static field that such code writes and another
+  process or main uses ends the run with "ownership". A process is stopped in this way only when no
   process can run any more, when main has returned and it is a daemon, or when the search has finished with this
   execution. Under `mp-state`, what such code writes to shared memory is not covered, nor what a process other than main
   does after it has awaited a stopped process that went on. All this is about a process that waits or whose assumption
