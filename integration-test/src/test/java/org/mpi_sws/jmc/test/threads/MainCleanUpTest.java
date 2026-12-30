@@ -31,6 +31,7 @@ import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
 import org.mpi_sws.jmc.strategies.RandomSchedulingStrategy;
 import org.mpi_sws.jmc.strategies.SchedulingStrategy;
+import org.mpi_sws.jmc.strategies.SchedulingStrategyConfiguration;
 import org.mpi_sws.jmc.strategies.estimation.EstimationStrategy;
 
 /** What the clean-up of main throws after an assumption has stopped main is no failure. */
@@ -362,6 +363,9 @@ class MainCleanUpTest {
         private FailingEstimator(String reportPath, RuntimeException error, int times) {
             super(reportPath, error, times);
         }
+
+        @Override
+        public void recordEstimation() {}
     }
 
     private static int runsWithCleanUp(RuntimeException ofStrategy, int times, Consumer<ReentrantLock> cleanUp)
@@ -380,7 +384,7 @@ class MainCleanUpTest {
      * @return how often the program has run
      */
     private static int runs(
-            Function<JmcCheckerConfiguration, SchedulingStrategy> strategy, Consumer<ReentrantLock> cleanUp)
+            Function<SchedulingStrategyConfiguration, SchedulingStrategy> strategy, Consumer<ReentrantLock> cleanUp)
             throws Exception {
         int[] runs = {0};
         new JmcModelChecker(
