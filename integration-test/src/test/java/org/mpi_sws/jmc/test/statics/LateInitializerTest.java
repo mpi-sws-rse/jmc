@@ -400,6 +400,151 @@ class LateInitializerTest {
         }
     }
 
+    /** What the initializers below do; changed between checks. */
+    @JmcIgnoreInstrumentation
+    static final class Switch {
+        static volatile boolean chain;
+        static volatile boolean fail;
+        static volatile boolean usesFailing;
+    }
+
+    static class Base { static Box box = make(0); }
+
+    static class Sub extends Base {
+        static Box read() {
+            return box;
+        }
+    }
+
+    static class BaseOfARegistered { static Box box = make(0); }
+
+    static class Registered extends BaseOfARegistered {
+        static int own = 0;
+
+        static {
+            own = 1;
+        }
+
+        static Box read() {
+            return box;
+        }
+    }
+
+    /** The field is accessed under the name of a class that does not declare it. */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void anInheritedFieldIsAUse(boolean registered) throws Exception {
+        assumeFalse(isManaged());
+        check("random", () -> waitForEver(() -> (registered ? BaseOfARegistered.box : Base.box).value = 7));
+        for (int i = 0; i < 2; i++) {
+            assertNull(check("random", () -> {
+                Box seen = registered ? Registered.read() : Sub.read();
+                expect(seen.value);
+                seen.value = 5;
+            }).getErrorMessage());
+        }
+    }
+
+    static class Third { static Box box = make(0); }
+
+    static class Second { static Box box = new Box(Third.box.value); }
+
+    static class First {
+        static Box box = new Box(Switch.chain ? Second.box.value : 1);
+    }
+
+    /** Each initializer has to run after the one that it needs, also in the later executions. */
+    @Test
+    void aChainOfFirstUsesKeepsItsOrder() throws Exception {
+        assumeFalse(isManaged());
+        assertNull(check("random", () -> expect(First.box.value)).getErrorMessage());
+        check("random", () -> waitForEver(() -> {
+            Second.box.value = 7;
+            Third.box.value = 7;
+        }));
+        Switch.chain = true;
+        for (int i = 0; i < 2; i++) {
+            assertNull(check("random", () -> {
+                expect(First.box.value);
+                expect(Second.box.value);
+                expect(Third.box.value);
+                Third.box.value = 5;
+            }).getErrorMessage());
+        }
+    }
+
+    static class FailsLater {
+        static Box box = make(0);
+
+        static {
+            if (Switch.fail) {
+                throw new IllegalStateException("later");
+            }
+        }
+    }
+
+    static class UsesTheFailing {
+        static Box box = new Box(Switch.usesFailing ? FailsLater.box.value : 1);
+    }
+
+    /** The class is not used by the program at first, only by an initializer that is run again. */
+    @Test
+    void aFailureInAnotherInitializerMakesTheClassWrong() throws Exception {
+        assumeFalse(isManaged());
+        assertNull(check("random", () -> expect(UsesTheFailing.box.value)).getErrorMessage());
+        check("random", () -> waitForEver(() -> FailsLater.box.value = 7));
+        Switch.fail = true;
+        Switch.usesFailing = true;
+        JmcCheckerException e = assertThrows(JmcCheckerException.class,
+                () -> check("random", () -> expect(FailsLater.box.value)));
+        assertTrue(e.getMessage().contains("not supported"), e.getMessage());
+    }
+
+    static class FailsAtItsFirstUse {
+        static Box box = make(0);
+
+        static {
+            if (Switch.fail) {
+                throw new IllegalStateException("at its first use");
+            }
+        }
+    }
+
+    @Test
+    void everyUseAfterAFailureFails() throws Exception {
+        assumeFalse(isManaged());
+        check("random", () -> waitForEver(() -> FailsAtItsFirstUse.box.value = 7));
+        Switch.fail = true;
+        JmcCheckerException e = assertThrows(JmcCheckerException.class, () -> check("random", () -> {
+            try {
+                FailsAtItsFirstUse.box.value++;
+            } catch (ExceptionInInitializerError first) {
+                FailsAtItsFirstUse.box.value++;
+            }
+        }));
+        assertTrue(e.toString().contains("NoClassDefFoundError") || e.getCause() instanceof NoClassDefFoundError
+                || e.getMessage().contains("Could not initialize class"), e.toString() + e.getCause());
+    }
+
+    static class Counter { static int n = 0; }
+
+    static class ReadsTheCounter {
+        static Box box = new Box(Counter.n + 1);
+
+        ReadsTheCounter(int unused) {}
+    }
+
+    /** Java initializes the class before it evaluates the arguments of the constructor. */
+    @Test
+    void theInitializerRunsBeforeTheArguments() throws Exception {
+        assumeFalse(isManaged());
+        check("random", () -> waitForEver(() -> ReadsTheCounter.box.value = 7));
+        assertNull(check("random", () -> {
+            new ReadsTheCounter(Counter.n++);
+            expect(ReadsTheCounter.box.value);
+        }).getErrorMessage());
+    }
+
     /** Nobody could run that thread. The class is lost, so the check cannot go on. */
     @Test
     void anInitializerThatStartsAThreadIsRefused() throws Exception {

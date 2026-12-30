@@ -219,8 +219,20 @@ public final class StaticInitOrder {
      */
     private static final Set<Class<?>> WAITING = ConcurrentHashMap.newKeySet();
 
-    /** Whether {@link #WAITING} or {@link #FIRST_USES} has an element. */
+    /**
+     * The classes whose initializer has failed at their first use. For the JVM they are initialized, but in Java every
+     * later use fails.
+     */
+    private static final Set<Class<?>> LOST = ConcurrentHashMap.newKeySet();
+
+    /**
+     * Whether a use has to be looked at: {@link #BEGUN_LATE}, {@link #WAITING}, {@link #FIRST_USES} or {@link #LOST} has
+     * an element. Written under the monitor of {@link #WAITING}.
+     */
     private static volatile boolean anyWaiting;
+
+    /** The registered class whose turn it is at the start of an execution, while its initializer initializes others. */
+    private static final ThreadLocal<Class<?>> TURN = new ThreadLocal<>();
 
     /** The classes of {@link #WAITING} whose initializer a thread runs for the first use, with that thread. */
     private static final Map<Class<?>, Thread> FIRST_USES = new ConcurrentHashMap<>();
@@ -240,7 +252,10 @@ public final class StaticInitOrder {
         frame.late = Generation.beginsLate();
         if (frame.late) {
             lateOnes.incrementAndGet();
-            BEGUN_LATE.add(type);
+            synchronized (WAITING) {
+                BEGUN_LATE.add(type);
+                anyWaiting = true;
+            }
         }
         // In this order: after an error of the JVM in between, the number is too large, which only costs time.
         running.incrementAndGet();
@@ -308,7 +323,8 @@ public final class StaticInitOrder {
      */
     private static void refuseWhatItHasWritten(Frame late) {
         for (Class<?> other : late.written) {
-            if (other != late.type) {
+            // The initializer of a class that waits as well runs again before an execution uses it.
+            if (other != late.type && !WAITING.contains(other) && !BEGUN_LATE.contains(other)) {
                 anyFound = true;
                 markWrong(
                         other,
@@ -509,16 +525,18 @@ public final class StaticInitOrder {
      * @return whether its initializer has begun late
      */
     static boolean waitsForItsFirstUse(Class<?> type) {
-        if (!BEGUN_LATE.remove(type)) {
+        if (!BEGUN_LATE.contains(type)) {
             return false;
         }
-        WAITING.add(type);
-        anyWaiting = true;
+        synchronized (WAITING) {
+            WAITING.add(type);
+            BEGUN_LATE.remove(type);
+        }
         return true;
     }
 
     /**
-     * Called at the entry of a static method and of a constructor of a class with a static initializer.
+     * Called at the entry of a static method and of a constructor, and before an object is made.
      *
      * @param type the class
      */
@@ -537,7 +555,7 @@ public final class StaticInitOrder {
     public static void firstUse(String owner, String name) {
         if (anyWaiting) {
             // The class that declares the field is the one that the JVM initializes. The classes that wait are few.
-            for (Set<Class<?>> types : List.of(WAITING, FIRST_USES.keySet())) {
+            for (Set<Class<?>> types : List.of(BEGUN_LATE, WAITING, LOST)) {
                 for (Class<?> type : types) {
                     if (declaring(owner, name, type.getClassLoader()) == type) {
                         useOf(type);
@@ -548,65 +566,93 @@ public final class StaticInitOrder {
         }
     }
 
-    /** Runs the initializer of a class that waits, if the calling thread uses it in an execution. */
+    /** Runs the initializers of a class and its superclasses that wait, if the calling thread uses it in an execution. */
     private static void useOf(Class<?> type) {
-        Thread other = FIRST_USES.get(type);
-        if (other == null && !WAITING.contains(type)) {
-            return;
-        }
         Class<?> again = AGAIN.get();
         if (again == null && (Generation.beginsLate() || JmcRuntime.isOutside())) {
             return;
         }
+        Class<?> parent = type.getSuperclass();
+        if (parent != null) {
+            useOf(parent);
+        }
+        if (LOST.contains(type)) {
+            throw new NoClassDefFoundError("Could not initialize class " + type.getName());
+        }
+        if (BEGUN_LATE.contains(type)) {
+            // The JVM lets the use wait until that run has ended; only then does the class wait here.
+            try {
+                Class.forName(type.getName(), true, type.getClassLoader());
+            } catch (ClassNotFoundException e) {
+                throw new IllegalStateException(e);
+            }
+        }
+        if (!WAITING.contains(type)) {
+            return;
+        }
+        Thread other = FIRST_USES.putIfAbsent(type, Thread.currentThread());
         if (other != null) {
             if (other != Thread.currentThread()) {
                 JmcRefusal.record("class " + type.getName() + " is used by a task while another task initializes it");
             }
             return;
         }
-        for (Class<?> parent = type.getSuperclass(); parent != null; parent = parent.getSuperclass()) {
-            if (WAITING.contains(parent)) {
-                useOf(parent);
-                break;
-            }
-        }
-        if (FIRST_USES.putIfAbsent(type, Thread.currentThread()) != null) {
-            return;
-        }
         boolean stays = false;
         try {
-            if (again != null) {
-                // The initializer of a registered class uses it, at the start of an execution.
-                AGAIN.set(type);
-                try {
-                    run(type, "$staticInitExplicit");
-                } finally {
-                    AGAIN.set(again);
+            // Another thread can have ended the first use since the question above.
+            if (WAITING.contains(type)) {
+                if (again == null) {
+                    initialize(type);
+                } else {
+                    initializeAgain(type, again);
                 }
-                JmcRuntimeUtils.register(type, again);
-            } else {
-                begin(type);
-                run(type, "$staticInitImplicit");
-                end(type);
-                JmcRuntimeUtils.register(type, null);
             }
         } catch (Throwable thrown) {
-            if (again == null) {
-                if (isAStop(thrown)) {
-                    // JMC has ended the task. The class can be used in the next execution, unlike in the JVM.
-                    stays = true;
-                    end(type);
-                } else {
-                    failed(type, thrown);
-                }
+            // If JMC has ended the task, the class can be used in the next execution, unlike in the JVM.
+            stays = isAStop(thrown);
+            if (again != null) {
+                failedAgain(type, thrown);
+            } else if (stays) {
+                end(type);
+            } else {
+                LOST.add(type);
+                failed(type, thrown);
             }
             throw thrown;
         } finally {
-            if (!stays) {
-                WAITING.remove(type);
+            synchronized (WAITING) {
+                if (!stays) {
+                    WAITING.remove(type);
+                }
+                FIRST_USES.remove(type);
+                anyWaiting = !WAITING.isEmpty() || !FIRST_USES.isEmpty() || !BEGUN_LATE.isEmpty() || !LOST.isEmpty();
             }
-            FIRST_USES.remove(type);
-            anyWaiting = !WAITING.isEmpty() || !FIRST_USES.isEmpty();
+        }
+    }
+
+    private static void initialize(Class<?> type) {
+        begin(type);
+        run(type, "$staticInitImplicit");
+        end(type);
+        JmcRuntimeUtils.register(type, null);
+    }
+
+    /**
+     * For a use by an initializer that is run again at the start of an execution. The class registers before the
+     * registered class whose turn it is: from then on its initializer has to run before all that need it.
+     */
+    private static void initializeAgain(Class<?> type, Class<?> again) {
+        Class<?> turn = TURN.get();
+        TURN.set(turn == null ? again : turn);
+        AGAIN.set(type);
+        try {
+            run(type, "$staticInitExplicit");
+            JmcRuntimeUtils.register(type, TURN.get());
+        } finally {
+            AGAIN.set(again);
+            if (turn == null) {
+                TURN.remove();
+            }
         }
     }
 
@@ -615,6 +661,8 @@ public final class StaticInitOrder {
                 || thrown instanceof HaltExecutionException
                 || thrown instanceof HaltTaskException
                 || thrown instanceof HaltCheckerException
+                || thrown instanceof JmcUnsupportedFeatureException
+                || thrown instanceof JmcUnsupportedEventException
                 || JmcRuntime.isToldToStop();
     }
 
