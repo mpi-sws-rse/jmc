@@ -260,6 +260,16 @@ public final class StaticInitOrder {
         // In this order: after an error of the JVM in between, the number is too large, which only costs time.
         running.incrementAndGet();
         RUNNING.get().push(frame);
+        Class<?> parent = type.getSuperclass();
+        if (anyWaiting && parent != null) {
+            // For the JVM it is initialized. In Java it would be now, before the body of this initializer.
+            try {
+                useOf(parent);
+            } catch (Throwable thrown) {
+                failed(type, thrown);
+                throw thrown;
+            }
+        }
     }
 
     /**
@@ -323,8 +333,8 @@ public final class StaticInitOrder {
      */
     private static void refuseWhatItHasWritten(Frame late) {
         for (Class<?> other : late.written) {
-            // The initializer of a class that waits as well runs again before an execution uses it.
-            if (other != late.type && !WAITING.contains(other) && !BEGUN_LATE.contains(other)) {
+            // Also of a class that waits as well: its initializer sets back only the fields that it assigns.
+            if (other != late.type) {
                 anyFound = true;
                 markWrong(
                         other,
@@ -553,11 +563,18 @@ public final class StaticInitOrder {
      * @param name the name of the field
      */
     public static void firstUse(String owner, String name) {
-        if (anyWaiting) {
+        // Not from inside a lookup: a class loader of the program can access a static field itself.
+        if (anyWaiting && LOOKING.get() == null) {
             // The JVM initializes the class that declares the field, after its superclasses. Few classes wait.
             for (Set<Class<?>> types : List.of(BEGUN_LATE, WAITING, LOST)) {
                 for (Class<?> type : types) {
-                    Class<?> declaring = declaring(owner, name, type.getClassLoader());
+                    Class<?> declaring;
+                    LOOKING.set(Boolean.TRUE);
+                    try {
+                        declaring = declaring(owner, name, type.getClassLoader());
+                    } finally {
+                        LOOKING.remove();
+                    }
                     if (declaring != null && type.isAssignableFrom(declaring)) {
                         useOf(declaring);
                         return;
@@ -586,6 +603,10 @@ public final class StaticInitOrder {
                 Class.forName(type.getName(), true, type.getClassLoader());
             } catch (ClassNotFoundException e) {
                 throw new IllegalStateException(e);
+            }
+            if (again == null && Generation.beginsLate()) {
+                // The execution has ended meanwhile.
+                return;
             }
         }
         if (!WAITING.contains(type)) {
@@ -626,6 +647,8 @@ public final class StaticInitOrder {
                     WAITING.remove(type);
                 }
                 FIRST_USES.remove(type);
+                // It is there if the execution has ended just before the initializer has begun.
+                BEGUN_LATE.remove(type);
                 anyWaiting = !WAITING.isEmpty() || !FIRST_USES.isEmpty() || !BEGUN_LATE.isEmpty() || !LOST.isEmpty();
             }
         }

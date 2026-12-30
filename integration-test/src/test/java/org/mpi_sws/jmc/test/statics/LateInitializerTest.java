@@ -475,6 +475,69 @@ class LateInitializerTest {
         }
     }
 
+    static class Log { static int n = 0; }
+
+    static class WritesTheLog {
+        static int b = 0;
+
+        static {
+            b = Log.n + 1;
+        }
+    }
+
+    static class NeedsItsParent extends WritesTheLog {
+        private static int seen = b;
+
+        static {
+            b = 9;
+        }
+
+        static int seen() {
+            return seen;
+        }
+    }
+
+    /** The JVM runs the initializer of the subclass before the method that the program calls begins. */
+    @Test
+    void aSuperclassIsInitializedBeforeTheSubclass() throws Exception {
+        assumeFalse(isManaged());
+        check("random", () -> waitForEver(() -> WritesTheLog.b = 7));
+        for (int i = 0; i < 2; i++) {
+            assertNull(check("random", () -> {
+                expect(NeedsItsParent.seen());
+                if (WritesTheLog.b != 9) {
+                    throw new AssertionError("the superclass ran last: " + WritesTheLog.b);
+                }
+            }).getErrorMessage());
+        }
+    }
+
+    static class Hits {
+        static int hits;
+        static Box box = make(0);
+    }
+
+    static class WritesTheHits {
+        static int n = 0;
+
+        static {
+            Hits.hits = 7;
+        }
+    }
+
+    /** The initializer of the other class runs again as well, but does not assign the field. */
+    @Test
+    void aFieldOfAnotherWaitingClassIsRefused() throws Exception {
+        assumeFalse(isManaged());
+        JmcCheckerException e = assertThrows(JmcCheckerException.class, () -> check("random", () -> {
+            if (Hits.hits != 0) {
+                throw new AssertionError("found " + Hits.hits);
+            }
+            waitForEver(() -> WritesTheHits.n++);
+        }));
+        assertTrue(e.getMessage().contains("has written a static field of class"), e.getMessage());
+    }
+
     static class Third { static Box box = make(0); }
 
     static class Second { static Box box = new Box(Third.box.value); }
