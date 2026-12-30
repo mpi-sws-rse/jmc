@@ -193,11 +193,13 @@ public class InterruptRefusedTest {
     }
 
     /**
-     * A worker that a failed assumption has halted interrupts itself. The other threads go on and can see what
-     * is missing after the call: it is refused.
+     * A worker that a failed assumption has halted interrupts itself in its clean-up code, which counts for nothing:
+     * the interrupt is not refused, and main waits for the worker for ever.
      */
-    private static void haltedWorker(String strategy) {
-        refused(strategy, InterruptPrograms::haltedWorkerInterruptsItself);
+    private static void haltedWorker(String strategy) throws Exception {
+        JmcModelCheckerReport report = check(strategy, InterruptPrograms::haltedWorkerInterruptsItself);
+        assertEquals(report.getTotalIterations(), report.getBlockedIterations(), "blocked iterations");
+        assertTrue(report.getBlockedIterations() > 0, "no execution");
     }
 
     /**
@@ -234,19 +236,36 @@ public class InterruptRefusedTest {
     }
 
     /**
-     * The interrupt of the task after a halted one, on the same thread of a pool, is refused in the first
-     * iteration.
+     * A failed assumption stops the first task of a pool with one thread for good: the second task, which would
+     * interrupt its thread, never runs, and only the time limit would end the wait for the pool.
      */
     private static void nextPoolTask(String strategy, boolean scheduled) {
-        int[] left = new int[1];
+        assertStaysStopped(strategy, scheduled, false, true);
+    }
+
+    private static void assertStaysStopped(
+            String strategy, boolean scheduled, boolean firstInterrupts, boolean secondInterrupts) {
         int[] second = new int[1];
-        refused(
-                strategy,
-                p ->
-                        p.haltedPoolTaskAndAnother(
-                                scheduled, false, () -> left[0]++, () -> second[0]++, true));
-        assertEquals(1, left[0], "ends of the halted task");
-        assertEquals(1, second[0], "runs of the second task");
+        JmcCheckerException thrown =
+                assertThrows(
+                        JmcCheckerException.class,
+                        () ->
+                                check(
+                                        strategy,
+                                        p ->
+                                                p.haltedPoolTaskAndAnother(
+                                                        scheduled,
+                                                        firstInterrupts,
+                                                        () -> {},
+                                                        () -> second[0]++,
+                                                        secondInterrupts)));
+        assertEquals(
+                strategy.equals("trust")
+                        ? "not supported: awaitTermination of a thread pool in a deadlock, under trust"
+                        : "not supported: java.util.concurrent.ExecutorService.awaitTermination that only its time"
+                                + " limit ends",
+                thrown.getMessage());
+        assertEquals(0, second[0], "runs of the second task");
     }
 
     /** Trust does not explore the orders of the tasks of a scheduled pool, and says so. */
@@ -264,39 +283,10 @@ public class InterruptRefusedTest {
         assertTrue(thrown.getMessage().startsWith(start), thrown.getMessage());
     }
 
-    /**
-     * The next task after a halted one runs on the same thread of a pool, and the check passes. An interrupt by
-     * the halted task is refused.
-     */
-    private static void haltedPoolTask(String strategy, boolean scheduled) throws Exception {
-        refused(
-                strategy,
-                p -> p.haltedPoolTaskAndAnother(scheduled, true, () -> {}, () -> {}, false));
-        int[] left = new int[1];
-        int[] second = new int[1];
-        Thread[] first = new Thread[1];
-        int[] otherThread = new int[1];
-        int iterations =
-                passes(
-                        strategy,
-                        p ->
-                                p.haltedPoolTaskAndAnother(
-                                        scheduled,
-                                        false,
-                                        () -> {
-                                            left[0]++;
-                                            first[0] = Thread.currentThread();
-                                        },
-                                        () -> {
-                                            second[0]++;
-                                            if (Thread.currentThread() != first[0]) {
-                                                otherThread[0]++;
-                                            }
-                                        },
-                                        false));
-        assertEquals(iterations, left[0], "iterations in which the halted task went on");
-        assertEquals(iterations, second[0], "iterations in which the second task ran");
-        assertEquals(0, otherThread[0], "iterations in which it ran on another thread");
+    /** The interrupt by the halted task itself counts for nothing. */
+    private static void haltedPoolTask(String strategy, boolean scheduled) {
+        assertStaysStopped(strategy, scheduled, true, false);
+        assertStaysStopped(strategy, scheduled, false, false);
     }
 
     /** What is read back from the serialized form of the object. */
@@ -683,19 +673,19 @@ public class InterruptRefusedTest {
 
     /** An assumption halts the worker; strategy random. */
     @Test
-    public void haltedWorkerRandom() {
+    public void haltedWorkerRandom() throws Exception {
         haltedWorker("random");
     }
 
     /** An assumption halts the worker; strategy pct. */
     @Test
-    public void haltedWorkerPct() {
+    public void haltedWorkerPct() throws Exception {
         haltedWorker("pct");
     }
 
     /** An assumption halts the worker; strategy trust. */
     @Test
-    public void haltedWorkerTrust() {
+    public void haltedWorkerTrust() throws Exception {
         haltedWorker("trust");
     }
 
