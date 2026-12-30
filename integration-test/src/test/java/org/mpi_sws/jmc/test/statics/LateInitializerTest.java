@@ -278,10 +278,30 @@ class LateInitializerTest {
         }
     }
 
+    static class FailsAfterAFailureUnderTrust {
+        static int n = 0;
+
+        static {
+            n = 1 / n;
+        }
+    }
+
     /** The failure of the program is reported, and not that the class is lost. */
     @ParameterizedTest
     @ValueSource(strings = {"random", "trust"})
-    void aFailureOfTheProgramComesFirst(String strategy) {
+    void aFailureOfTheProgramComesFirst(String strategy) throws Exception {
+        boolean trust = strategy.equals("trust");
+        Runnable cleanUp = () -> {
+            if (trust) {
+                FailsAfterAFailureUnderTrust.n++;
+            } else {
+                FailsAfterAFailure.n++;
+            }
+        };
+        beginsLate(() -> failsFirst(strategy, cleanUp));
+    }
+
+    private static void failsFirst(String strategy, Runnable cleanUp) {
         JmcCheckerException e = assertThrows(JmcCheckerException.class, () -> check(strategy, () -> {
             new Thread(() -> {
                 throw new AssertionError("of the program");
@@ -293,7 +313,7 @@ class LateInitializerTest {
                 } catch (InterruptedException x) {
                     throw new IllegalStateException(x);
                 } finally {
-                    FailsAfterAFailure.n++;
+                    cleanUp.run();
                 }
             }
         }));

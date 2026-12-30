@@ -852,6 +852,9 @@ public class JmcModelChecker {
                 tearDown(dummyReport);
                 if (!failed && dummyReport.getErrorMessage() == null && JmcRefusal.refused() == null) {
                     left = JmcRefusal.plainThreadLeft();
+                    if (left == null) {
+                        left = StaticInitOrder.failedLate();
+                    }
                 }
             } finally {
                 refused = JmcRefusal.end();
