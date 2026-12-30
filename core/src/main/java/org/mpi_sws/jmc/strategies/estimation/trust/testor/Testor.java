@@ -55,6 +55,9 @@ public class Testor implements MetaTreeEstimator {
     /** The frontier node currently being expanded. */
     private ExplorationStack.Item currentItem;
 
+    /** The root of the tree. It has no graph; it is a leaf if the program has one execution only. */
+    private ExplorationStack.Item root;
+
     /**
      * Creates a TeStor with the given frontier budget, seeded with a single dummy leaf (the root).
      *
@@ -65,6 +68,7 @@ public class Testor implements MetaTreeEstimator {
         ExplorationStack.Item dummy = ExplorationStack.Item.continueCurrent();
         currentLeaves.put(dummy, true);
         currentItem = dummy;
+        root = dummy;
     }
 
     /** Creates a TeStor with the default frontier budget of 2. */
@@ -241,7 +245,8 @@ public class Testor implements MetaTreeEstimator {
 
     /**
      * Counts the current frontier's leaves — nodes still marked as leaves whose graph is a complete,
-     * consistent execution graph (a genuine maximal graph of {@code P}).
+     * consistent execution graph (a genuine maximal graph of {@code P}), and the root, which has no
+     * graph.
      *
      * @return the number of leaves.
      */
@@ -257,9 +262,9 @@ public class Testor implements MetaTreeEstimator {
             }
         }*/
         for (Map.Entry<ExplorationStack.Item, Boolean> entry : currentLeaves.entrySet()) {
-            if (entry.getValue() &&
-                    entry.getKey().getGraph() != null &&
-                    entry.getKey().getGraph().isConsistent()) {
+            ExplorationStack.Item node = entry.getKey();
+            if (entry.getValue()
+                    && (node == root || (node.getGraph() != null && node.getGraph().isConsistent()))) {
                 count++;
             }
         }
@@ -499,6 +504,7 @@ public class Testor implements MetaTreeEstimator {
         ExplorationStack.Item dummy = ExplorationStack.Item.continueCurrent();
         currentLeaves.put(dummy, true);
         currentItem = dummy;
+        root = dummy;
         next.clear();
         resetReExecutionFlag();
     }

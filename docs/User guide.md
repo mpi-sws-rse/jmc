@@ -150,22 +150,25 @@ joined before, the text can differ when an execution is repeated, and the report
 
 ## Collections
 
-JMC replaces three collections of `java.util.concurrent`, so that the strategy sees their accesses:
+JMC replaces three collections of `java.util.concurrent`, and `Vector` and `Stack` of `java.util`, so that the strategy
+sees their accesses:
 
 | Class | Modelled as | Refused |
 |---|---|---|
-| `CopyOnWriteArrayList` | one read event for a call that reads; a critical section for a call that modifies | `subList`, `reversed` |
-| `ConcurrentSkipListMap` | the same for each entry; an iterator or a bulk call reads once for each step | submaps, descending views, `clone` |
+| `CopyOnWriteArrayList` | one read event for a call that reads, and events for the position of an iterator or a spliterator; a critical section for a call that modifies | `subList`, `reversed` |
+| `ConcurrentSkipListMap` | the same for each entry; an iterator or a bulk call reads the map once for each step | submaps, descending views, `clone` |
 | `ConcurrentHashMap`, `newKeySet` | as above; `compute`, `computeIfAbsent`, `computeIfPresent` and `merge` run their function in the critical section | bulk calls with a parallelism threshold, a modification of the map by such a function |
+| `Vector`, `Stack` | a critical section of the object's monitor for a call that is synchronized in the JDK, also if it only reads; a bulk call writes element by element; a read event for `hasNext()` of an iterator and `hasMoreElements()`, and for each element that a stream reads; read and write events for the positions of iterators, enumerations and spliterators | `subList`, `reversed`, access of a subclass to the protected fields, `stream()` and `spliterator()` under `jmt` |
 
-All three refuse parallel streams (`parallelStream()`, `stream().parallel()`), `trySplit()` of a spliterator and
+All of them refuse parallel streams (`parallelStream()`, `stream().parallel()`), `trySplit()` of a spliterator and
 serialization; the strategy `jmt` does not support the two maps. A refused call ends the check with "not supported" and
 the name of the call. Other classes of `java.util.concurrent` with shared state, such as `ConcurrentLinkedQueue`, are
 refused where they are created. A collection of these classes that a library has made is refused where the program uses
-it through a type of `java.util.concurrent`.
+it through a type of `java.util.concurrent`, or as a `Vector` or `Stack`.
 
 The report names the limits of the calls that the program has used. For both maps `size()` is exact, while the JDK's can
-miss unfinished modifications, and an iterator takes a value and finds the next entry in one step. For
+miss unfinished modifications, and an iterator takes a value and finds the next entry in one step. If several threads
+share an iterator, an enumeration or a spliterator of a map, not every result that Java allows there is explored. For
 `ConcurrentHashMap`:
 
 - the entries come in the order in which their keys were first added, not in the order of the hash codes;
@@ -173,6 +176,17 @@ miss unfinished modifications, and an iterator takes a value and finds the next 
   so a deadlock that JMC finds there may not exist in the JDK;
 - a stream that is made before the map has had an entry sees later entries, and `estimateSize()` of a spliterator is
   `Long.MAX_VALUE`.
+
+For `Vector` and `Stack`:
+
+- `getClass()` gives the class of the replacement;
+- `addAll(c)` counts its modification before it takes the monitor, as in the JDK;
+- `sort` writes the elements that change from the first to the last. While it runs, a stream of the same vector can see
+  other intermediate states than in Java. If the comparator throws an exception, the elements stay in their order, while
+  the JDK can leave them partly sorted. The report names both limits when they apply;
+- `Collections.synchronizedList(vector)` is refused in a check, as for the other collections;
+- a library that is not instrumented and synchronizes on a vector of the program takes another lock than the calls of
+  the vector, so JMC does not see that they exclude each other.
 
 ## Calls that JMC does not see
 
@@ -238,9 +252,11 @@ Instrumented code can read and write a field without naming it. JMC treats the w
 If the bound (`numIterations`) ends a check under `trust`, `must`, `jmt` or `mp-state` while executions are left to
 explore, the result is "incomplete", with the reason `the bound of 100 iterations ended the exploration`; a JUnit test still passes. If the bound
 is the number of executions that the program needs, the check is complete. `random`, `pct` and `fair-pct` never explore
-every execution and do not say so, nor do the estimators. The other limits of `mp-state` (its time limit, the length of a path, the number of states, the steps of a task
-between two waits) also end the check as "incomplete", with the reason `mp-state ended its search at a limit of its own`
-and the list of these limits.
+every execution and do not say so, nor do the estimators. If one of the other limits of `mp-state` was reached (its time limit, the length of a path, the number of states, the
+steps of the processes between two decisions), the check is "incomplete" as well, with the reason
+`mp-state reached a limit of its own` and the list of these limits. If the heap was nearly full, the search is stopped
+and the reason is `mp-state ended its search because the heap was nearly full; give the JVM more memory (-Xmx) or bound
+the search`.
 
 ## A program that ends the check itself
 
@@ -283,6 +299,8 @@ Scala's library, which gets generic arrays in this way. (`Option`, tuples and fu
 
 `pestor`, `fj-pestor` and `abs-dag-estimation` end the check with "Reading from an empty coKey" at a read of a field or an
 array element that nothing has written before, such as `a[0]++` on a new array. Let the program write the first value itself.
+They refuse a program that takes a lock, because the estimate would be wrong. Monitors, updates of atomic variables and
+changes of concurrent collections take one.
 
 `random`, `pct` and `fair-pct` have no events for array elements and do not say so: they do not switch threads there.
 
@@ -319,9 +337,31 @@ There are two remedies:
   keep their values from one execution to the next. A check also ends with "not supported" once a
   class outside the instrumented packages has been loaded that reads or writes a static field of a
   class inside them: that access would not initialise the class. The message names the class; have
-  it instrumented too. An access by reflection from such a class is not noticed, nor is an access
-  from a class of the packages `org.apache.logging.log4j` or `org.objectweb.asm` that is loaded
-  before the agent starts.
+  it instrumented too. The JVM does not show the agent a class that is loaded while another class
+  is being loaded. Such a class ends the check as well if it is inside the instrumented packages,
+  or if it is outside them and a class loader of the program defines it or it has no class file;
+  the message says so, and loading the class before the check starts avoids it, unless the
+  program makes a new class loader in every execution. One on the class
+  path is read then and refused only for such an access; classes that Java generates for
+  reflection, proxies and lambdas are left out. Not noticed: an access by reflection from a class
+  outside the packages; an access from a class of the packages `org.apache.logging.log4j` or
+  `org.objectweb.asm` that the agent was not shown; and, if no packages are named, a class
+  inside the default scope that was loaded without being shown to the agent.
+
+Two more uses of static initialisers end a check with "not supported":
+
+- with or without the option, the use by instrumented code of a field of an interface that is not a constant, such
+  as `Duration LIMIT = Duration.ofSeconds(2)`: the JVM sets such a field once and JMC cannot set it again in every
+  execution. Declare the field in a class.
+- without the option, the static initialiser of an instrumented class that ends with an exception, or that JMC ends
+  with its thread. The JVM never runs it again, so the check is refused from its next execution on, and so is a later
+  check in the same JVM that uses a static field of a class of which the initialiser had written a field or read one
+  that holds an object other than a `String` or a boxed value. A use of the failed class itself still ends with the
+  `NoClassDefFoundError` of the JVM in two cases: in the execution in which another thread made the initialiser
+  fail, and in a later check. Not covered: the initialiser of an enum, of an interface or of a class that is not
+  instrumented, what the initialiser changed through such a class, a thread that JMC ends just after its initialiser
+  has returned, and both refusals under `instrumentationLevel=sync_points_only`. With the option, the initialiser of a class
+  runs again at the first use in every execution and its exception is the program's, as in Java.
 
 Not everything is noticed: a difference in values alone, as long as the program reads, writes and locks the same, and a
 difference after the part that is run again.
@@ -348,11 +388,14 @@ records them. A check tries the values that happen to come, and it can say "comp
 
 A test can call instrumented code before a check, between two checks and after the last one, for example to prepare the
 input. That code runs as plain Java: its steps are no part of any execution, and no strategy chooses anything in it.
-`Random` gives random numbers there. Locks and `synchronized` exclude the threads of the test from each other, and the
-operations of the atomic classes are atomic. What JMC refuses in a check, such as `Semaphore` or `LockSupport`, works too.
+`Random` and `ThreadLocalRandom` give random numbers there. Locks and `synchronized` exclude the threads of the test from
+each other, and the operations of the atomic classes are atomic. A `ReentrantReadWriteLock` keeps two readers apart there
+too. Classes that JMC refuses as a whole in a check, such as `Semaphore` or `LockSupport`, work too. A single method that
+JMC refuses on a class that it replaces, such as `tryLock` of a read-write lock, throws an exception there as well.
 
-Creating or starting an instrumented thread, giving a task to a thread pool, `Object.wait`, `Condition.await`, `join` and `tryLock` with a time limit
-need the scheduler. Outside a check they throw `JmcUnsupportedFeatureException` ("not supported outside a check").
+Creating or starting an instrumented thread, giving a task to a thread pool, `Object.wait`, `Condition.await`, `join` and
+`tryLock` with a time limit need the scheduler. Outside a check they throw `JmcUnsupportedFeatureException` ("not
+supported outside a check").
 
 No thread may hold a lock or a monitor that instrumented code has taken when a check starts: the check is refused then.
 This section does not cover a thread of the test that runs instrumented code while a check runs.

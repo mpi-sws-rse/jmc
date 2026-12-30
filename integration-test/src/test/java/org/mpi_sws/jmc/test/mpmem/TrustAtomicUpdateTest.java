@@ -15,8 +15,7 @@ import org.mpi_sws.jmc.checker.JmcModelChecker;
 import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 import org.mpi_sws.jmc.strategies.RandomSchedulingStrategy;
 import org.mpi_sws.jmc.strategies.SchedulingStrategy;
-import org.mpi_sws.jmc.strategies.estimation.dag.DagEstimationStrategy;
-import org.mpi_sws.jmc.strategies.estimation.dag.DagEstimator;
+import org.mpi_sws.jmc.strategies.estimation.trust.TrustEstimationStrategy;
 import org.mpi_sws.jmc.strategies.trust.MeasureGraphCoverageStrategy;
 import org.mpi_sws.jmc.strategies.trust.MeasureGraphCoverageStrategyConfig;
 import org.mpi_sws.jmc.strategies.trust.TrustStrategy.SchedulingPolicy;
@@ -24,7 +23,6 @@ import org.mpi_sws.jmc.strategies.trust.TrustStrategy.SchedulingPolicy;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
@@ -94,19 +92,12 @@ class TrustAtomicUpdateTest {
         assertEquals(2, seen.size(), seen.toString());
     }
 
-    /** The estimate of each execution; two updates conflict. */
-    private static List<Float> estimates() throws Exception {
-        List<Float> estimates = new ArrayList<>();
-        DagEstimator estimator = new DagEstimator();
-        run(
-                new DagEstimationStrategy(1L, estimator) {
-                    @Override
-                    public void recordEstimation() {
-                        estimates.add(estimator.getExpectedValue());
-                        super.recordEstimation();
-                    }
-                });
-        return estimates;
+    /** The estimate of the number of executions; two updates conflict. */
+    private static double estimate(Path directory) throws Exception {
+        TrustEstimationStrategy strategy =
+                new TrustEstimationStrategy(1L, SchedulingPolicy.FIFO, false, directory.toString());
+        run(strategy);
+        return strategy.getEstimationCollector().finalEstimate();
     }
 
     /** The number of different graphs that random executions have. */
@@ -184,16 +175,15 @@ class TrustAtomicUpdateTest {
     @Test
     void theOptionChangesNoEstimateAndNoCoverage(@TempDir Path with, @TempDir Path without)
             throws Exception {
-        List<Float> estimates = estimates();
+        assertEquals(2, estimate(with));
         String coverage = coverage(with);
         System.setProperty("jmc.agent.readValues", "false");
         try {
-            assertEquals(estimates(), estimates);
+            assertEquals(2, estimate(without));
             assertEquals(coverage(without), coverage);
         } finally {
             System.setProperty("jmc.agent.readValues", "true");
         }
-        assertTrue(new HashSet<>(estimates).stream().anyMatch(e -> e > 1), estimates.toString());
         assertTrue(coverage.contains(",2]"), coverage);
     }
 }

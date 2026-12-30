@@ -419,10 +419,18 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
     /** Main has ended the check itself: the search was stopped there, and the log says so. */
     private boolean endedByProgram;
 
-    /** What the report says when a limit of this strategy ended the search. */
+    /**
+     * What the report says when a limit of this strategy was reached: the time limit, which ends the search, or
+     * the length of a path, the number of states or the steps between two decisions, which cut one execution.
+     */
     public static final String ENDED_BY_A_LIMIT =
-            "mp-state ended its search at a limit of its own (its time limit, the length of a path, the number of"
-                    + " states or the steps of a task between two waits)";
+            "mp-state reached a limit of its own (its time limit, the length of a path, the number of states or the"
+                    + " steps of the processes between two decisions)";
+
+    /** What the report says when the search was stopped because the heap was nearly full. */
+    public static final String ENDED_BY_THE_HEAP =
+            "mp-state ended its search because the heap was nearly full; give the JVM more memory (-Xmx) or bound"
+                    + " the search";
 
     /** The time of the start of iteration 0; the time limit counts from it. */
     private long startMillis;
@@ -746,7 +754,7 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
             if (search.status() == Search.Status.BOUNDED && !endedByProgram) {
                 // The report is built when the check ends, before the teardown. A limit that a search meets
                 // in an iteration is noted when that iteration ends; the time limit, looked at above, is not.
-                JmcRuntime.noteEndedByALimit(ENDED_BY_A_LIMIT);
+                JmcRuntime.noteEndedByALimit(heapFull ? ENDED_BY_THE_HEAP : ENDED_BY_A_LIMIT);
             }
             throw HaltCheckerException.ok();
         }
@@ -848,7 +856,7 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
      *
      * <p>The limits of this strategy (its time limit, the depth of a path, the number of states, the heap) do not
      * come here: they end the search itself, and the check then ends when the next iteration would begin, with
-     * {@link #ENDED_BY_A_LIMIT} as the reason in the report.
+     * {@link #ENDED_BY_A_LIMIT} or {@link #ENDED_BY_THE_HEAP} as the reason in the report.
      */
     @Override
     public boolean hasUnexplored() {
@@ -934,7 +942,7 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
         if (search.status() == Search.Status.BOUNDED && !endedByProgram) {
             // Noted here as well as where the next iteration would begin: if the bound on iterations falls on
             // this iteration, the check ends without asking for another one.
-            JmcRuntime.noteEndedByALimit(ENDED_BY_A_LIMIT);
+            JmcRuntime.noteEndedByALimit(heapFull ? ENDED_BY_THE_HEAP : ENDED_BY_A_LIMIT);
         }
         fault = null;
         if (f != null && !recorded) {

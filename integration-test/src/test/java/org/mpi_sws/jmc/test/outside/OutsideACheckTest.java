@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.ExecutorService;
 import java.util.function.Consumer;
 import org.junit.jupiter.api.MethodOrderer;
@@ -86,8 +87,8 @@ class OutsideACheckTest {
     /** Java would block the program's threads there. */
     @ParameterizedTest
     @Order(3)
-    @ValueSource(booleans = {false, true})
-    void aCheckDoesNotStartWhileALockIsHeld(boolean monitor) throws Exception {
+    @ValueSource(strings = {"lock", "monitor", "vector"})
+    void aCheckDoesNotStartWhileALockIsHeld(String held) throws Exception {
         for (String strategy : List.of("random", "trust")) {
             Runnable refused =
                     () -> {
@@ -97,7 +98,11 @@ class OutsideACheckTest {
                         assertTrue(message.contains("holds a lock or a monitor"), message);
                         assertTrue(message.contains(Thread.currentThread().getName()), message);
                     };
-            OutsidePrograms.holding(monitor, refused);
+            if (held.equals("vector")) {
+                OutsidePrograms.insideAVector(refused);
+            } else {
+                OutsidePrograms.holding(held.equals("monitor"), refused);
+            }
             check(strategy);
         }
     }
@@ -160,6 +165,20 @@ class OutsideACheckTest {
         }
     }
 
+    /** A check can use a map that was made outside it. For the strategy jmt see the tests there. */
+    @ParameterizedTest
+    @Order(6)
+    @ValueSource(booleans = {false, true})
+    void aMapFromOutside(boolean sorted) throws Exception {
+        unlessStaticsAreManaged();
+        for (int i = 0; i < 2; i++) {
+            ConcurrentMap<Integer, Integer> map = OutsidePrograms.newMap(sorted);
+            assertEquals(2, OutsidePrograms.read(map));
+            check("trust", () -> assertEquals(2, OutsidePrograms.read(map)));
+            assertEquals(2, OutsidePrograms.read(map));
+        }
+    }
+
     private static void oneThread() throws InterruptedException {
         assertEquals("7 2 true true false true false", OutsidePrograms.oneThread());
         assertEquals(1, OutsidePrograms.unmodelled());
@@ -167,6 +186,13 @@ class OutsideACheckTest {
         assertTrue(OutsidePrograms.poolWithoutATask());
         assertFalse(OutsidePrograms.poolThatIsNotShutDown(false));
         assertFalse(OutsidePrograms.poolThatIsNotShutDown(true));
+        assertEquals("1 2 0 1 0", OutsidePrograms.readWriteLock());
+        assertTrue(OutsidePrograms.threadLocalRandom());
+        assertEquals(2, OutsidePrograms.read(OutsidePrograms.newMap(false)));
+        assertEquals(2, OutsidePrograms.read(OutsidePrograms.newMap(true)));
+        assertThrows(
+                IllegalMonitorStateException.class, OutsidePrograms::unlockWriteWithoutLock);
+        assertThrows(IllegalMonitorStateException.class, OutsidePrograms::unlockReadOfAWriter);
         assertThrows(IllegalMonitorStateException.class, OutsidePrograms::unlockWithoutLock);
         assertThrows(IllegalMonitorStateException.class, OutsidePrograms::notifyWithoutMonitor);
     }
@@ -175,6 +201,9 @@ class OutsideACheckTest {
         refused("a new thread or a task of a thread pool", OutsidePrograms::newThread);
         refused("a new thread or a task of a thread pool", OutsidePrograms::pool);
         refused("java.lang.Object.wait()", OutsidePrograms::waits);
+        refused(
+                "java.util.concurrent.locks.Condition.await(long, TimeUnit)",
+                OutsidePrograms::waitsWithATimeLimit);
     }
 
     private static void refused(String operation, Executable program) {
@@ -188,19 +217,27 @@ class OutsideACheckTest {
                 List.of(
                         counter -> counter.lock(20_000),
                         counter -> counter.block(20_000),
+                        counter -> counter.write(20_000),
                         counter -> counter.add(20_000));
         for (Consumer<OutsidePrograms.Counter> program : programs) {
             OutsidePrograms.Counter counter = new OutsidePrograms.Counter();
-            List<Thread> threads = new ArrayList<>();
-            for (int i = 0; i < 4; i++) {
-                Thread thread = new Thread(() -> program.accept(counter));
-                threads.add(thread);
-                thread.start();
-            }
-            for (Thread thread : threads) {
-                thread.join();
-            }
+            inFourThreads(() -> program.accept(counter));
             assertEquals(80_000, counter.count + counter.added());
+        }
+        OutsidePrograms.VectorCounter counter = new OutsidePrograms.VectorCounter();
+        inFourThreads(() -> counter.add(20_000));
+        assertEquals(80_000, counter.count);
+    }
+
+    private static void inFourThreads(Runnable body) throws InterruptedException {
+        List<Thread> threads = new ArrayList<>();
+        for (int i = 0; i < 4; i++) {
+            Thread thread = new Thread(body);
+            threads.add(thread);
+            thread.start();
+        }
+        for (Thread thread : threads) {
+            thread.join();
         }
     }
 }

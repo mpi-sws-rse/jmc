@@ -82,6 +82,9 @@ public final class ManagedStaticsScenarios {
                 case "stack-limit":
                     stackLimit();
                     break;
+                case "new-objects":
+                    newObjects();
+                    break;
                 default:
                     throw new IllegalArgumentException(args[0]);
             }
@@ -154,6 +157,50 @@ public final class ManagedStaticsScenarios {
             }
         }));
         return cause[0];
+    }
+
+    /**
+     * Makes objects whose constructor arguments contain a branch, in an enum, a class with a
+     * finalizer, a class with the annotation {@code JmcIgnoreInstrumentation} and a class that is
+     * instrumented in full: each in a check of three executions. Prints what the executions
+     * found.
+     *
+     * @throws Exception if a step fails
+     */
+    private static void newObjects() throws Exception {
+        List<String> users = new ArrayList<>(NewObjectSources.ONLY_CALLS);
+        users.add(NewObjectSources.IN_FULL);
+        String[] debug = {"-g", "-g:none"};
+        for (int i = 0; i < debug.length; i++) {
+            Map<String, byte[]> out = new HashMap<>();
+            for (Map.Entry<String, byte[]> e : NewObjectSources.classes(debug[i]).entrySet()) {
+                out.put(e.getKey(), ManagedStaticsSupport.on(e.getKey(), e.getValue()));
+            }
+            ClassLoader loader = new StaticsAsm.BytesLoader(out);
+            for (String user : users) {
+                String id = user.toUpperCase(java.util.Locale.ROOT) + "_" + i;
+                Method run = Class.forName(NewObjectSources.PKG + user, true, loader)
+                        .getMethod("run");
+                List<Object> found = new ArrayList<>();
+                JmcCheckerConfiguration config = new JmcCheckerConfiguration.Builder()
+                        .strategyType("random")
+                        .numIterations(3)
+                        .seed(1L)
+                        .reportPath(Files.createTempDirectory("jmc-statics-check").toString())
+                        .build();
+                new JmcModelChecker(config).check(new JmcFunctionalTestTarget(id, () -> {
+                    try {
+                        found.add(run.invoke(null));
+                    } catch (InvocationTargetException e) {
+                        found.add(e.getCause());
+                    } catch (IllegalAccessException e) {
+                        throw new IllegalStateException(e);
+                    }
+                }));
+                fact(id, found);
+            }
+        }
+        printRecorded();
     }
 
     /** A loader with no behaviour. */
