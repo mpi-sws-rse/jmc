@@ -9,6 +9,7 @@ import org.mpi_sws.jmc.api.mp.MpThread;
 import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
 import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
 import org.mpi_sws.jmc.checker.JmcModelChecker;
+import org.mpi_sws.jmc.runtime.CheckLimits;
 import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 import org.mpi_sws.jmc.mp.graph.GraphCanon;
 import org.mpi_sws.jmc.mp.summary.SpecificationFile;
@@ -433,6 +434,7 @@ public final class SplitWorker implements MustStrategy.SplitControl {
         if (graphs != null) {
             endGraphs(runDir.resolve(SplitCoordinator.itemGraphs(addr, attempt)));
         }
+        writeLimits();
         SplitCoordinator.writeAtomically(result, env);
         if (injected("die-after", addr, attempt)) {
             Runtime.getRuntime().halt(INJECTED_DEATH_STATUS);
@@ -884,12 +886,12 @@ public final class SplitWorker implements MustStrategy.SplitControl {
         } catch (JmcCheckerException e) {
             failure = e.getMessage() != null ? e.getMessage() : e.toString();
             thrown = e;
-            outcome = MpOutcome.ofFailure(strategy.failureKind(), MainWatch.seenBy(program));
+            outcome = MpOutcome.ofFailure(strategy.failureKind(), MainWatch.seenBy(program), e);
             outOfMemory = outOfMemory(e);
         } catch (RuntimeException | Error e) {
             failure = e.toString();
             thrown = e;
-            outcome = MpOutcome.ofFailure(strategy.failureKind(), MainWatch.seenBy(program));
+            outcome = MpOutcome.ofFailure(strategy.failureKind(), MainWatch.seenBy(program), e);
             outOfMemory = outOfMemory(e);
         }
         if (worker.depth > 1) {
@@ -925,6 +927,42 @@ public final class SplitWorker implements MustStrategy.SplitControl {
             thrown.printStackTrace(System.err);
         }
         return 1;
+    }
+
+    /**
+     * Writes the limits noted in this JVM so far, for the result of the run; called before each result of an item,
+     * so that a result that counts has its limits. The file names the JVM, because a
+     * restarted worker has the id of the dead one, whose committed results count.
+     */
+    private void writeLimits() {
+        com.google.gson.JsonArray limits = new com.google.gson.JsonArray();
+        CheckLimits.noted().forEach(limits::add);
+        if (!limits.isEmpty()) {
+            JsonObject file = new JsonObject();
+            file.add("limits", limits);
+            SplitCoordinator.writeAtomically(
+                    runDir.resolve(LIMITS + workerId + "-" + ProcessHandle.current().pid() + ".json"), file);
+        }
+    }
+
+    /** How the names of the files of {@link #writeLimits} begin. */
+    private static final String LIMITS = "limits-w";
+
+    /**
+     * The limits that the workers of a run have noted.
+     *
+     * @param runDir the run directory
+     * @return each limit once
+     * @throws IOException if a file cannot be read
+     */
+    public static Set<String> limits(Path runDir) throws IOException {
+        Set<String> limits = new java.util.TreeSet<>();
+        try (java.nio.file.DirectoryStream<Path> files = Files.newDirectoryStream(runDir, LIMITS + "*.json")) {
+            for (Path file : files) {
+                SplitCoordinator.readJson(file).getAsJsonArray("limits").forEach(l -> limits.add(l.getAsString()));
+            }
+        }
+        return limits;
     }
 
     /** Whether a failure is, or was caused by, an {@link OutOfMemoryError}. */

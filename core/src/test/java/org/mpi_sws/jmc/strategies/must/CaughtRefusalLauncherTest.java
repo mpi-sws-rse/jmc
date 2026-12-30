@@ -8,7 +8,9 @@ import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 import org.mpi_sws.jmc.api.mp.Channel;
 import org.mpi_sws.jmc.api.mp.MpProcess;
+import org.mpi_sws.jmc.api.mp.Nondet;
 import org.mpi_sws.jmc.api.util.JmcRandom;
+import org.mpi_sws.jmc.api.util.concurrent.JmcReentrantLock;
 import org.mpi_sws.jmc.mp.cli.MpLauncher;
 import org.mpi_sws.jmc.mp.cli.MpProgram;
 import org.mpi_sws.jmc.mp.events.CommunicationModel;
@@ -51,21 +53,28 @@ class CaughtRefusalLauncherTest {
         private final boolean byMain;
         private final boolean guard;
         private final boolean random;
+        private final boolean lock;
+        private final int branch;
+        private final boolean miss;
         private final String end;
 
         /**
          * A program.
          *
          * @param args {@code main} or {@code client}, who sends (or, with {@code random-} before it, asks for a
-         *     random number instead), or {@code guard}: main receives with a guard that throws; and {@code clean}: no refused send; {@code clean-ok}, {@code clean-timeout}: none, and the sender ends the check; {@code alone}: the
+         *     random number instead; with {@code lock-}, for a lock with a time limit), or {@code guard}: main receives with a guard that throws; and {@code clean}: no refused send; {@code clean-ok}, {@code clean-timeout}: none, and the sender ends the check; {@code alone}: the
          *     sender does not catch the refusal; {@code return}, {@code ok}, {@code timeout}: it catches it and then
-         *     ends so
+         *     ends so; and, if given, the number from 0 to 3 that the client must choose first to make the call; and, if
+         *     given, {@code miss}: with another number it sends something else
          */
         public Program(String... args) {
             byMain = args[0].endsWith("main");
             random = args[0].startsWith("random-");
+            lock = args[0].startsWith("lock-");
             guard = args[0].equals("guard");
             end = args[1];
+            branch = args.length > 2 ? Integer.parseInt(args[2]) : -1;
+            miss = args.length > 3;
         }
 
         /** Main receives with a guard that throws when the message comes. */
@@ -93,8 +102,9 @@ class CaughtRefusalLauncherTest {
             }
             MpProcess.Handle server = MpProcess.spawn("server", () -> Channel.recv(CommunicationModel.P2P));
             MpProcess.Handle client = MpProcess.spawn("client", () -> {
-                Channel.send(CommunicationModel.P2P, server.tid(), new Number(1));
-                if (!byMain) {
+                boolean asks = branch < 0 || Nondet.chooseIndex(4) == branch;
+                Channel.send(CommunicationModel.P2P, server.tid(), new Number(miss && !asks ? 9 : 1));
+                if (!byMain && asks) {
                     refused(server);
                 }
             });
@@ -118,6 +128,8 @@ class CaughtRefusalLauncherTest {
             try {
                 if (random) {
                     new JmcRandom().nextInt(2);
+                } else if (lock) {
+                    lockWithATimeLimit();
                 } else {
                     Channel.send(CommunicationModel.MBOX, server.tid(), new Number(2));
                 }
@@ -126,6 +138,15 @@ class CaughtRefusalLauncherTest {
                 return;
             }
             throw new IllegalStateException("not refused");
+        }
+
+        /** A call that JMC itself refuses, not the strategy. */
+        private static void lockWithATimeLimit() {
+            try {
+                new JmcReentrantLock(new Object()).tryLock(1, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                throw new AssertionError(e);
+            }
         }
 
         private void end(RuntimeException caught) {
@@ -201,11 +222,13 @@ class CaughtRefusalLauncherTest {
     }
 
     /** The online check against the complete export of the clean program. */
-    private String online(String end) throws Exception {
+    private String online(String end, String... options) throws Exception {
         Path spec = Files.createTempDirectory(dir, "spec").resolve("spec.jsonl");
         assertEquals("exit 0; graphs: 1 distinct complete, 0 distinct blocked; stack exhausted",
                 launch("export", "main,clean", "--out", spec.toString()));
-        return launch("online", end, "--spec", spec.toString());
+        List<String> all = new ArrayList<>(List.of("--spec", spec.toString()));
+        all.addAll(List.of(options));
+        return launch("online", end, all.toArray(new String[0]));
     }
 
     private static final String NOTHING = "; graphs: 0 distinct complete, 0 distinct blocked; stack exhausted";
@@ -246,6 +269,46 @@ class CaughtRefusalLauncherTest {
             assertEquals("exit 2" + nothing + "; FAILED",
                     failed(launch("count", end), "RANDOM_VALUE is not supported by the strategy must"), end);
         }
+    }
+
+    /** A call that JMC refuses under every strategy: the status of a refusal too, whoever makes the call. */
+    @Test
+    void callThatJmcRefusesIsNoViolation() throws Exception {
+        String why = "not supported: java.util.concurrent.locks.ReentrantLock.tryLock(long, TimeUnit)";
+        for (String end : List.of("lock-client,alone", "lock-client,return", "lock-client,ok", "lock-main,alone",
+                "lock-main,return", "lock-main,ok")) {
+            String s = launch("count", end);
+            assertTrue(s.startsWith("exit 2; ") && s.contains("; FAILED: " + why), end + ": " + s);
+        }
+        for (String end : List.of("lock-client,alone", "lock-main,alone")) {
+            String s = launch("count", end, "--split", "2", "--k", "1");
+            assertTrue(s.startsWith("exit 2; ") && s.contains(why), end + ", split: " + s);
+        }
+        // whatever the root explores first, some of these calls are made in a worker only
+        int byAWorker = 0;
+        for (int branch = 0; branch < 4; branch++) {
+            String s = launch("count", "lock-client,alone," + branch, "--split", "2", "--k", "1");
+            assertTrue(s.startsWith("exit 2; ") && s.contains(why), branch + ", split: " + s);
+            byAWorker += s.contains("worker") ? 1 : 0;
+        }
+        assertTrue(byAWorker > 0, "no worker has made the call");
+    }
+
+    /** The online check has found a miss before the refused call, or not: with workers the same status. */
+    @Test
+    void missBeforeTheRefusalIsAViolation() throws Exception {
+        int misses = 0;
+        for (int branch = 0; branch < 4; branch++) {
+            String program = "lock-client,alone," + branch + ",miss";
+            String one = online(program);
+            boolean miss = one.contains("; verdict: reports");
+            assertTrue(one.startsWith(miss ? "exit 1; " : "exit 2; ") && one.contains("; FAILED: not supported"), one);
+            String split = online(program, "--split", "2", "--k", "1");
+            boolean splitMiss = split.contains("; verdict: reports");
+            assertTrue(split.startsWith(splitMiss ? "exit 1; " : "exit 2; ") && split.contains("not supported"), split);
+            misses += miss ? 1 : 0;
+        }
+        assertTrue(misses > 0 && misses < 4, misses + " of 4 with a miss before the refusal");
     }
 
     /** Without a refusal, a main that ends the check itself is no failure; the run is not complete either. */

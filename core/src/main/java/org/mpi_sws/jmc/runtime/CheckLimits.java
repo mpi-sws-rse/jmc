@@ -13,8 +13,8 @@ import java.util.Set;
  * does not show every behaviour of the original notes this when the program uses it. The checker
  * puts the notes into its report, so that a check that completes says what it has not covered.
  *
- * <p>Executions that run in other JVMs, as those of a split check, note their limits there; these do
- * not reach the report.
+ * <p>Executions that run in other JVMs, as those of a split check, note their limits there; the
+ * result of the split check names them too, but not the report of a check in this JVM.
  */
 public final class CheckLimits {
 

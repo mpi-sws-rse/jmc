@@ -231,8 +231,8 @@ public class OffTurnPathsChecks {
     /**
      * As {@link #mainReturnsWithParkedThread()}, but a worker released by the tear-down waits in the
      * wake hook (outside the instrumented code, at most 3 s) until the next check of the JVM has
-     * started an iteration, and only then reaches the task manager's check; run twice in one JVM, so
-     * that a thread of the first check leaves during the second.
+     * started an iteration, and only then reaches the task manager's check; run twice in one JVM. The
+     * second check waits for the thread of the first, so that none leaves during it.
      */
     @JmcCheck
     @JmcCheckConfiguration(numIterations = 1, strategy = "random")

@@ -90,6 +90,8 @@ class LeftoverThreadTest {
         }
 
         private void body() {
+            // Else the next execution would wait for this thread, which waits for the next execution.
+            StartedThreads.forgetCaller();
             try {
                 prepare.run();
             } catch (Exception e) {

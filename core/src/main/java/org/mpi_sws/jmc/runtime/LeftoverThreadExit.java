@@ -25,9 +25,10 @@ public final class LeftoverThreadExit extends Error implements ThreadExit {
     /** The message of every instance. */
     static final String MESSAGE = "thread of an earlier iteration or check ends";
 
-    /** Constructs an exit; only {@link Generation#exitIfLeftover()} does so. */
+    /** Constructs an exit, and counts it for the calling thread; only {@link Generation} does so. */
     LeftoverThreadExit() {
         super(MESSAGE);
+        StartedThreads.noteExit();
     }
 
     /**

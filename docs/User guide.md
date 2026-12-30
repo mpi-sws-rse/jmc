@@ -125,7 +125,16 @@ the execution ends when none can go on.
 
 The strategies `random`, `pct` and `fair-pct` end an execution with main. What the other threads would do after
 that, a failure included, is not seen: let main join its threads. Such a thread still runs its `finally` blocks when it is
-ended, possibly while the next execution has begun, which can then read a static field that the block has written.
+ended, and the next execution begins when it has ended. If it does not end, the check ends with "not supported: a thread
+that main has not joined and that does not end with its execution". It names the thread and one of three reasons:
+
+- The thread catches the error by which JMC ends it, again and again (10,000 times, also if it would end later).
+- It waits without a time limit for a lock that is never given back, such as the lock of a library that main has kept.
+- It still runs after a time limit, 10 s. The system property `jmc.reset.threadWaitMillis` changes the limit.
+  For a process of the message-passing API the limit is at least 30 s.
+
+The same holds for a task of a thread pool; the thread is then the worker that runs it. It also holds for a second check in
+the same JVM, which waits for the threads and processes that an earlier check has left and is refused if one does not end.
 
 A second `start()` of a thread throws `IllegalThreadStateException`, as in Java. If another thread has made the first one, the
 check refuses it, also when a join fixes the order: which of the two fails is no event.
@@ -202,6 +211,10 @@ The agent rewrites the calls in the classes that it instruments. It does not see
   interface of the program gives the name without a note in the report, and a `ConcurrentHashMap` that a library has made
   and that the program holds as a `java.util.Map` runs the JDK's code.
 
+If a method of a class with a finalizer (`protected void finalize()`) runs in a check, the result says so: "the code of
+the class ... is not tracked, because it has a finalizer". A race or a lock in such a class is not seen. It is a limit under
+every strategy, and under `trust` the result is also "incomplete". Remove the finalizer for the test.
+
 What a library does with threads of its own is described under "Threads that JMC does not control".
 
 ## What a result assumes
@@ -215,7 +228,8 @@ check finds no failure, the log says "completed, assuming ..." with the assumpti
   action in the order Java gives the volatile accesses and the locks.
 
 A check that is incomplete, or that ends at its time limit, states the assumption too. A failure is reported without it.
-Assumptions and limits of executions in other JVMs are not stated, when `must` splits a check over several of them.
+When `must` splits a check over several JVMs, the launcher prints the limits of all of them; the assumptions of the workers
+are not stated.
 
 A result without an assumption can still have limits, for example on the `size()` of a map under `trust`. The limits
 that JMC notes are in `JmcModelCheckerReport.getLimits()`, and the log warns of each.
@@ -243,8 +257,33 @@ libraries that are not instrumented have threads of their own, and these can run
   something else in the JVM has used the common pool before.
 - **Not always seen:** a library that gives work to threads of its own only sometimes. If the calling thread happens to do
   all the work, the check can say "completed" although it has not explored the other orders.
-- **Not seen:** a thread that gets there only after the last execution has ended, and one that does nothing that is an
-  event. Under `random` and `pct`, for example, accesses to array elements are no events by default.
+- A check that would pass looks once more for threads that JMC does not control. If one can still go on, whoever started
+  it and also if it is older than the check, the check ends with "not supported: a thread that JMC does not control still
+  runs at the end of the check" and names the thread. JMC waits up to 1 second for such threads to end. A thread that
+  waits without a time limit and an idle worker of a pool are no reason, because only another thread can make them go
+  on; the wait for the end of a process or for a `ReferenceQueue`, and that of a virtual thread for a socket, are one.
+  So is, on Java 21, a virtual thread that waits in `Object.wait` or inside `synchronized`. Threads of the JVM and of
+  the test engine (JUnit, Gradle, Maven, IntelliJ) are left out.
+  A process that Java code has started, or for whose end it waits, counts while it lives, because of what follows its end; so do a finalizer
+  that runs, and code in JUnit's `assertTimeoutPreemptively` that goes on after its time limit.
+  To avoid the refusal, end the thread in the program or before the check: cancel the timer, close the client or the
+  server, shut the pool down, or join the thread. This also concerns the threads that a library keeps, such as the
+  selector of an HTTP client or the housekeeping of a connection pool. Do not run tests that start threads beside a
+  check in the same JVM: a check in which threads are started all the time is refused too.
+  If a thread of yours waits for a check on another thread, let it wait without a time limit.
+- A library can have a thread that cannot be ended, such as the one of Guava's `FinalizableReferenceQueue`. If you know
+  that it has nothing to do with the program, name it in the system property `jmc.threads.vouched`, for example
+  `-Djmc.threads.vouched=com.google.common.base.internal.Finalizer,pool-housekeeper*`: names of threads, separated by
+  commas; `*` at the end stands for any rest. JMC does not check this. The result then says "a thread that JMC does not control could still run at the end
+  of the check", with the class, the name and the code of each such thread that was there, as a limit. A virtual thread
+  has to be named itself, not the worker that carries it. `process reaper*` stands for every process that Java code has
+  started or waits for, and `RMI *,JMX *` for the threads of a JMX connection to the JVM. With `--split` the property has no effect in the worker JVMs:
+  such a thread there is refused.
+- **Not seen:** a finalizer or the action of a `Cleaner` that a library has registered and that has not begun yet when the
+  check ends: the JVM does not tell of them, and the check says "completed". Elsewhere than on Linux with HotSpot also a
+  thread that was woken at the end of the check and that the operating system does not run for 20 ms. And a thread that
+  does nothing that is an event. Under `random` and
+  `pct`, for example, accesses to array elements are no events by default.
 
 ## Fields reached without a field instruction
 
@@ -309,7 +348,7 @@ such as `array elements not tracked in java.nio.ByteBuffer.wrap`: executions can
   seen. An array made for the call alone, as for `String.format("%s", x)`, does not count. If the call came in a static
   initializer or before the check, all later checks of the JVM say so. Copy the elements in a loop instead, or let the
   agent instrument the library.
-- An enum or a class with a finalizer uses an array: the agent does not change such classes.
+- An enum or a class with a finalizer uses an array: the agent makes no events in such classes.
 - A method is too large for the added code.
 
 JMC knows what these methods do with the elements, so they are no such reason: `clone` of an array, `System.arraycopy`,
@@ -406,8 +445,10 @@ static field of another class, stays as the first execution computed it, and not
 the check ends as not supported. What another thread does in that time is refused. An object of a class of the
 program without fields, such as the companion object of a Kotlin enum, and a logger are no state; a logger of your
 own that keeps what it is given is taken as none all the same. An object of an anonymous class that is made in the
-initialiser of a field of a constant can have a field for its constant and is then state. Not noticed: an access by reflection, through a `VarHandle` or a field updater, one in a class marked
-`@JmcIgnoreInstrumentation`, a field of an enum outside the instrumented packages, and state that a constant keeps
+initialiser of a field of a constant can have a field for its constant and is then state. An access through
+`java.lang.reflect.Field` counts as a direct one, and there an enum outside the instrumented packages counts too; but not
+with `instrumentationLevel=sync_points_only`, and not from a method of an enum or of a class with a finalizer. Not noticed: an access through a field updater, one in a class that is not
+instrumented or is marked `@JmcIgnoreInstrumentation`, a field of an enum outside the instrumented packages, and state that a constant keeps
 elsewhere, for example in a static field of another class that JMC does not set again; there the next execution reads
 what the last one wrote. A static field of an enum is judged like a field of a constant, with or without
 `jmcManagedStatics`, since the static
@@ -437,6 +478,13 @@ that needs other numbers is not covered. In an enum, in a class with a finalizer
 records them. A check tries the values that happen to come, and it can say "completed" although another value fails.
 
 ## Instrumented code outside a check
+
+Only one check runs at a time in a JVM. A check whose caller has given it up can still run, for example after a time limit
+of JUnit with `threadMode = SEPARATE_THREAD` or after `assertTimeoutPreemptively`. The next check then waits up to 10
+seconds for it (`jmc.reset.threadWaitMillis`), and is refused with "not supported: a check while another one runs in this JVM" if it has not ended.
+So are all later ones while it runs, which can be until the end of the JVM. Give such tests a JVM of their own, or limit
+the check itself (`timeout` of the configuration). A program that starts a check on one of its
+threads that JMC controls fails its own check.
 
 A test can call instrumented code before a check, between two checks and after the last one, for example to prepare the
 input. That code runs as plain Java: its steps are no part of any execution, and no strategy chooses anything in it.

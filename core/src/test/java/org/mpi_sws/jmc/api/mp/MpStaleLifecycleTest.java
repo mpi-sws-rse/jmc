@@ -1,6 +1,7 @@
 package org.mpi_sws.jmc.api.mp;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
@@ -11,6 +12,7 @@ import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
 import org.mpi_sws.jmc.mp.events.CommunicationModel;
 import org.mpi_sws.jmc.mp.events.MpMessage;
 import org.mpi_sws.jmc.mp.events.Tid;
+import org.mpi_sws.jmc.runtime.RuntimeTestAccess;
 import org.mpi_sws.jmc.runtime.TaskManager;
 
 import java.util.ArrayList;
@@ -22,6 +24,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * The lifecycle of a stale process: a process thread left over from a failed run while the next run
@@ -73,6 +76,8 @@ class MpStaleLifecycleTest {
         volatile boolean actionReturned;
         volatile Throwable actionThrew;
         volatile MpProcess.Handle other;
+        /** Whether the next run begins although the holder is alive; otherwise it waits for the holder first. */
+        volatile boolean unknownToTheNextRun;
     }
 
     record Outcome(JmcModelCheckerReport report, String failure) {}
@@ -142,6 +147,9 @@ class MpStaleLifecycleTest {
             final Tid main = MpProcess.self();
             MpProcess.spawn("holder", () -> {
                 h.thread = Thread.currentThread();
+                if (h.unknownToTheNextRun) {
+                    RuntimeTestAccess.keepCallerIntoTheNextExecution();
+                }
                 try {
                     Channel.send(M, main, new Ready(0));
                     Channel.recv(M, Never.class);
@@ -198,11 +206,22 @@ class MpStaleLifecycleTest {
      * {@code point} only after creating {@code responder}, and that creation waits at the barrier
      * until the holder has ended: {@code point} is not reached while the holder is held. Once let go,
      * the holder removes its own future, exits silently, the creation proceeds, and the run completes
-     * (1 iteration, 0 blocked).
+     * (1 iteration, 0 blocked). The start of the next run is told nothing of the holder here.
      */
     @Test
     void m1_barrier_newRunWaitsForTheStaleThread_thenCompletes() throws Exception {
+        m1a(true);
+    }
+
+    /** As above, but the next run knows the holder: it waits before its main begins. */
+    @Test
+    void m1_start_newRunWaitsForTheStaleThread_thenCompletes() throws Exception {
+        m1a(false);
+    }
+
+    private static void m1a(boolean unknownToTheNextRun) throws Exception {
         Hold h = new Hold();
+        h.unknownToTheNextRun = unknownToTheNextRun;
         h.release.countDown();
         try {
             m1a(h);
@@ -215,9 +234,11 @@ class MpStaleLifecycleTest {
     private static void m1a(Hold h) throws Exception {
         holdingRunFails(h, true);
         assertTrue(h.thread.isAlive(), "the held holder is alive");
+        CountDownLatch began = new CountDownLatch(1);
         CountDownLatch point = new CountDownLatch(1);
         CountDownLatch go = new CountDownLatch(1);
         Future<JmcModelCheckerReport> run2 = start("ci1-r3-next", 1, 11L, () -> {
+            began.countDown();
             final Tid main = MpProcess.self();
             MpProcess.Handle responder = MpProcess.spawn("responder", () -> {
                 Ping p = Channel.recv(M, Ping.class);
@@ -232,6 +253,7 @@ class MpStaleLifecycleTest {
         List<String> seen = new ArrayList<>();
         boolean earlyPoint = point.await(3, TimeUnit.SECONDS);
         seen.add("point reached while the holder was held: " + earlyPoint);
+        seen.add("main began while the holder was held: " + (began.getCount() == 0));
         h.letGo.countDown();
         h.thread.join(10_000L);
         seen.add("holder alive after it was let go: " + h.thread.isAlive());
@@ -242,6 +264,7 @@ class MpStaleLifecycleTest {
                 : "total " + o.report().getTotalIterations() + " blocked " + o.report().getBlockedIterations()));
         System.out.println("CI1-R3 m1a " + seen);
         assertEquals(List.of("point reached while the holder was held: false",
+                "main began while the holder was held: " + h.unknownToTheNextRun,
                 "holder alive after it was let go: false", "point reached after it was let go: true",
                 "next run: total 1 blocked 0"), seen);
     }
@@ -249,18 +272,39 @@ class MpStaleLifecycleTest {
     /**
      * M1 (b): the holder's {@code finally} never returns (its latch is released only at the end), so a
      * thread of an earlier iteration stays alive; the next run's first process creation fails after the
-     * barrier's bound (30 s) with the message naming the holder's task id 2.
+     * barrier's bound (30 s) with the message naming the holder's task id 2. The start of the next run is told
+     * nothing of the holder here: it would wait for it first.
      */
     @Test
     void m1_barrier_failsLoudlyWhenTheStaleThreadNeverEnds() throws Exception {
         Hold h = new Hold();
         try {
+            h.unknownToTheNextRun = true;
             holdingRunFails(h, false);
             assertTrue(h.inFinally.await(10, TimeUnit.SECONDS), "the stale holder is in its finally");
             Outcome o = await(start("ci1-r3-next", 1, 11L, MpStaleLifecycleTest::pingPong), 60);
             System.out.println("CI1-R3 m1b " + o);
             assertTrue(o.failure() != null && o.failure().contains("process thread(s) [2] of an earlier iteration"),
                     "the next run must fail naming the stale thread: " + o);
+        } finally {
+            h.release.countDown();
+        }
+    }
+
+    /** As above, but the next run knows the holder: it is refused before its main takes a step. */
+    @Test
+    void m1_start_isRefusedWhenTheStaleThreadNeverEnds() throws Exception {
+        Hold h = new Hold();
+        AtomicBoolean ran = new AtomicBoolean();
+        try {
+            holdingRunFails(h, false);
+            assertTrue(h.inFinally.await(10, TimeUnit.SECONDS), "the stale holder is in its finally");
+            Outcome o = await(start("ci1-r3-next", 1, 11L, () -> ran.set(true)), 60);
+            assertTrue(
+                    o.failure() != null
+                            && o.failure().contains(", of an earlier check in this JVM, still runs after the time limit"),
+                    "the next run must be refused: " + o);
+            assertFalse(ran.get(), "main has run");
         } finally {
             h.release.countDown();
         }
@@ -274,6 +318,7 @@ class MpStaleLifecycleTest {
      * runtime, the holder's thread ends, and the next run completes (3 iterations, 0 blocked).
      */
     static List<String> staleAction(Hold h) throws Exception {
+        h.unknownToTheNextRun = true;
         holdingRunFails(h, false);
         assertTrue(h.inFinally.await(10, TimeUnit.SECONDS), "the stale holder is in its finally");
         CountDownLatch point = new CountDownLatch(1);

@@ -23,6 +23,11 @@ public final class RuntimeTestAccess {
         }
     }
 
+    /** Takes the calling thread out of the wait before the next execution, for a test that keeps it until then. */
+    public static void keepCallerIntoTheNextExecution() {
+        StartedThreads.forgetCaller();
+    }
+
     /**
      * Sets how long the end of a check waits for the threads it has released.
      *

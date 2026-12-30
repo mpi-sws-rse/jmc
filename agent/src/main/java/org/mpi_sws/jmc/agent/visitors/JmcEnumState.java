@@ -46,11 +46,16 @@ import java.util.function.Predicate;
  * between by the same thread. The calls change neither the operand stack nor the local
  * variables of the code around them, so the stack map frames of the class stay valid.
  *
- * <p>Limits: an access by reflection or through a handle, an access in a class that the agent
- * does not transform, a field of an enum outside the instrumented packages, a field of an enum
- * whose class file the loader of the class that uses it does not give as a resource, and state
- * that a constant keeps elsewhere, for example in a static field of another class that is not
- * set again, are not seen.
+ * <p>An access by {@code java.lang.reflect.Field} in transformed code is seen by the calls
+ * that the agent puts around it, see {@link JmcRefusal#enumFieldRead}.
+ *
+ * <p>Limits: an access through a handle, an access by reflection that is itself made by
+ * reflection or by code that the agent does not transform, an access by a field instruction
+ * in a class that the agent does not transform, a field of an enum outside the instrumented
+ * packages that a field instruction accesses, a field of an enum whose class file the loader
+ * of the class that uses it does not give as a resource, and state that a constant keeps
+ * elsewhere, for example in a static field of another class that is not set again, are not
+ * seen.
  */
 final class JmcEnumState {
 
