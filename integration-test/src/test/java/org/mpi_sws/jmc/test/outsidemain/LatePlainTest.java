@@ -5,8 +5,12 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.condition.EnabledForJreRange;
+import org.junit.jupiter.api.condition.JRE;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mpi_sws.jmc.annotations.JmcIgnoreInstrumentation;
 import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
@@ -60,7 +64,7 @@ class LatePlainTest {
         refused("calls soon", before, "not supported: code of the program on a thread that JMC does not control");
     }
 
-    /** The call would come after the check; an older thread is in code of the program then. */
+    /** The call would come after the check; an older thread counts as well. */
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void aThreadThatWouldCallLaterIsRefused(boolean before) throws Exception {
@@ -68,28 +72,39 @@ class LatePlainTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"timer", "server"})
-    void aThreadThatCanStillCallIsRefused(String how) throws Exception {
-        refused(how, false, "still runs at the end of the check");
+    @CsvSource({"timer, false", "timer, true", "server, false", "server, true"})
+    void aThreadThatCanStillCallIsRefused(String how, boolean before) throws Exception {
+        refused(how, before, "still runs at the end of the check");
     }
 
-    /** These threads cannot go on by themselves. */
+    @ParameterizedTest
+    @CsvSource({"virtual sleeps, false", "virtual sleeps, true", "virtual computes, false"})
+    @EnabledForJreRange(min = JRE.JAVA_21)
+    void aVirtualThreadThatCanStillCallIsRefused(String how, boolean before) throws Exception {
+        refused(how, before, "still runs at the end of the check (virtual thread ");
+    }
+
+    @Test
+    @EnabledForJreRange(min = JRE.JAVA_21)
+    void aVirtualThreadAtRestIsNoReason() throws Exception {
+        passes("virtual waits", false);
+        passes("virtual waits", true);
+    }
+
+    /** Only another thread can make these go on. */
     @ParameterizedTest
     @ValueSource(strings = {"idle worker", "idle worker with a limit", "common pool", "waits"})
     void aThreadAtRestIsNoReason(String how) throws Exception {
-        for (String strategy : STRATEGIES) {
-            check(strategy, () -> LatePlainPrograms.run(how));
-            LateLibrary.close();
-        }
+        passes(how, false);
+        passes(how, true);
     }
 
-    /** What a set-up has started and what waits in the JDK or in a native method is no reason either. */
-    @ParameterizedTest
-    @ValueSource(strings = {"timer", "server", "idle worker", "idle worker with a limit", "waits"})
-    void anOlderThreadOutsideTheProgramIsNoReason(String how) throws Exception {
+    private static void passes(String how, boolean before) throws Exception {
         for (String strategy : STRATEGIES) {
-            LateLibrary.use(how, LatePlainPrograms::write);
-            check(strategy, LatePlainPrograms::runWithout);
+            if (before) {
+                LateLibrary.use(how, LatePlainPrograms::write);
+            }
+            check(strategy, before ? LatePlainPrograms::runWithout : () -> LatePlainPrograms.run(how));
             LateLibrary.close();
         }
     }

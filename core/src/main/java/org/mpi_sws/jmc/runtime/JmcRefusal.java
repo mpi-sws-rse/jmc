@@ -91,8 +91,6 @@ public final class JmcRefusal {
         final ReentrantLock plain = new ReentrantLock();
         /** The generation in which the check began; its executions have this one or a later one. */
         final long began = Generation.current();
-        /** The threads that lived when the check began. */
-        final PlainThreads threads = new PlainThreads();
     }
 
     /** The running check, or null. */
@@ -310,15 +308,23 @@ public final class JmcRefusal {
      * @return the text of the refusal, or {@code null} if there is no such thread or no check
      */
     public static String plainThreadLeft() {
-        Run current = run;
-        Thread left = current == null ? null : current.threads.left();
+        String left = run == null ? null : PlainThreads.left();
         return left == null
                 ? null
                 : "not supported: a thread that JMC does not control still runs at the end of the check ("
-                        + left.getClass().getName()
-                        + " \""
-                        + left.getName()
-                        + "\"); what it does later in the program is not seen";
+                        + left
+                        + "); what it does later in the program is not seen";
+    }
+
+    /**
+     * Leaves a thread of JMC out of {@link #plainThreadLeft}. Only for a thread that never runs code of the program.
+     *
+     * @param t the thread, before its start; what it starts itself is not left out
+     * @return the thread
+     */
+    public static Thread ownThread(Thread t) {
+        PlainThreads.leaveOut(t);
+        return t;
     }
 
     /**

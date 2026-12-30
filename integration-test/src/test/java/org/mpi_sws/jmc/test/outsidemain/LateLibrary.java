@@ -59,11 +59,42 @@ final class LateLibrary {
                     };
                     PlainLocks.sleep(200);
                 }
+                case "virtual sleeps" -> virtual(() -> PlainLocks.sleep(3000));
+                case "virtual computes" -> {
+                    boolean[] ends = new boolean[1];
+                    virtual(
+                            () -> {
+                                while (!isSet(ends)) {
+                                    Thread.onSpinWait();
+                                }
+                            });
+                    open = () -> set(ends);
+                }
+                case "virtual waits" -> {
+                    CountDownLatch never = new CountDownLatch(1);
+                    virtual(() -> awaitQuietly(never));
+                    open = never::countDown;
+                    PlainLocks.sleep(200);
+                }
                 default -> throw new IllegalArgumentException(how);
             }
         } catch (Exception e) {
             throw new IllegalStateException(e);
         }
+    }
+
+    private static synchronized boolean isSet(boolean[] flag) {
+        return flag[0];
+    }
+
+    private static synchronized void set(boolean[] flag) {
+        flag[0] = true;
+    }
+
+    /** Java 17 has no virtual threads. */
+    private static void virtual(Runnable body) throws ReflectiveOperationException {
+        Thread t = (Thread) Thread.class.getMethod("startVirtualThread", Runnable.class).invoke(null, body);
+        open = () -> t.join(10_000);
     }
 
     private static void thread(long millis, Runnable callback) {
