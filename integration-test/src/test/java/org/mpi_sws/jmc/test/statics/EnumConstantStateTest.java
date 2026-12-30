@@ -18,6 +18,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mpi_sws.jmc.annotations.JmcIgnoreInstrumentation;
 import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
+import org.mpi_sws.jmc.uninstrumented.LibraryMode;
 
 /**
  * Fields of enum constants, whether or not the agent manages static initialisation. The JVM makes
@@ -1099,12 +1100,153 @@ public class EnumConstantStateTest {
                 observe("random", 3, EnumConstantStatePrograms::writesInIgnoredClass));
     }
 
-    /** Pins the same wrong result for an access by reflection, which is not seen. Java gives 1. */
+    /** The read by {@code getInt} is the first access, before the write by {@code setInt}. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "trust"})
+    void accessByReflection(String strategy) {
+        refused(
+                strategy,
+                EnumConstantStatePrograms.ByReflection.class.getName(),
+                "n",
+                NOT_FINAL,
+                EnumConstantStatePrograms::writesByReflection);
+    }
+
+    /** The write is the only access. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "trust"})
+    void writeOfAnIntByReflection(String strategy) {
+        refused(
+                strategy,
+                EnumConstantStatePrograms.Reflected.class.getName(),
+                "written",
+                NOT_FINAL,
+                EnumConstantStatePrograms::setsIntByReflection);
+    }
+
+    /** A static field that is not final, read by {@code Field.get(null)}. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "trust"})
+    void readOfAStaticFieldByReflection(String strategy) {
+        refusedStatic(
+                strategy,
+                EnumConstantStatePrograms.Reflected.class.getName(),
+                "count",
+                NOT_FINAL,
+                EnumConstantStatePrograms::readsStaticByReflection);
+    }
+
+    /** In a final static field the object decides. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "trust"})
+    void readOfAStaticListByReflection(String strategy) {
+        refusedStatic(
+                strategy,
+                EnumConstantStatePrograms.Reflected.class.getName(),
+                "ALL",
+                holds("java.util.ArrayList"),
+                EnumConstantStatePrograms::readsStaticListByReflection);
+    }
+
+    /** In a final field of a constant the object decides. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "trust"})
+    void readOfAListByReflection(String strategy) {
+        refused(
+                strategy,
+                EnumConstantStatePrograms.Reflected.class.getName(),
+                "names",
+                holds("java.util.ArrayList"),
+                EnumConstantStatePrograms::readsListByReflection);
+    }
+
+    /** A text and a number in final fields cannot change: as in Java. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "trust"})
+    void readOfValuesByReflection(String strategy) throws JmcCheckerException {
+        assertTwoChecksInitial(
+                strategy,
+                "a 5",
+                EnumConstantStatePrograms::readsValuesByReflection);
+    }
+
+    /**
+     * The refusal for the enum is recorded first. The one for the write of any final field, which
+     * follows and ends the task, is not reported.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "trust"})
+    void writeOfAFinalFieldByReflection(String strategy) {
+        refused(
+                strategy,
+                EnumConstantStatePrograms.Reflected.class.getName(),
+                "replaced",
+                "it is written by reflection",
+                EnumConstantStatePrograms::writesFinalByReflection);
+    }
+
+    /** The message names the class of the constant, which declares the field. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "trust"})
+    void fieldOfABodyByReflection(String strategy) {
+        refused(
+                strategy,
+                EnumConstantStatePrograms.ReflectedBody.class.getName() + "$1",
+                "own",
+                NOT_FINAL,
+                EnumConstantStatePrograms::readsFieldOfBodyByReflection);
+    }
+
+    /** By reflection an enum outside the instrumented packages counts too. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "trust"})
+    void enumOutsideThePackagesByReflection(String strategy) {
+        refused(
+                strategy,
+                LibraryMode.class.getName(),
+                "uses",
+                NOT_FINAL,
+                EnumConstantStatePrograms::readsLibraryModeByReflection);
+    }
+
+    /** The constants themselves are no state, in an enum of a library and in one of the JDK. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "trust"})
+    void constantsOfOtherEnumsByReflection(String strategy) throws JmcCheckerException {
+        assertTwoChecksInitial(
+                strategy,
+                "ONE SECONDS",
+                EnumConstantStatePrograms::readsConstantsOfOthersByReflection);
+    }
+
+    /** Every field is read, also the array of the constants that the compiler adds. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "trust"})
+    void allFieldsByReflection(String strategy) throws JmcCheckerException {
+        assertTwoChecksInitial(
+                strategy,
+                "[ONE=ONE, TWO=TWO, number=2]",
+                EnumConstantStatePrograms::readsAllFieldsOfHarmless);
+    }
+
+    /** The same with a final text. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "trust"})
+    void allFieldsWithATextByReflection(String strategy) throws JmcCheckerException {
+        assertTwoChecksInitial(
+                strategy,
+                "[ONE=ONE, TWO=TWO, number=2, text=TWO!]",
+                EnumConstantStatePrograms::readsAllFieldsOfHarmlessWithText);
+    }
+
+    /**
+     * Outside a check nothing is refused: 5 is set, 1 added. The check after it, which does not use
+     * the field, passes.
+     */
     @Test
-    void accessByReflectionIsNotSeen() throws JmcCheckerException {
-        assertEquals(
-                List.of(1, 2, 3),
-                observe("random", 3, EnumConstantStatePrograms::writesByReflection));
+    void reflectionOutsideACheck() throws JmcCheckerException {
+        assertEquals(6, EnumConstantStatePrograms.writesReflectedOutside());
+        nameIsUsable(EnumConstantStatePrograms::usesNameOfReflectedOutside);
     }
 
     /** An enum of the test itself, which carries no annotation. */
