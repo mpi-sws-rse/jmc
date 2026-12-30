@@ -1,6 +1,7 @@
 package org.mpi_sws.jmc.agent;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 /**
@@ -119,7 +120,8 @@ public class AgentArgs {
         if (agentArgs != null) {
             boolean scalaLibraryGiven = false;
             String[] args = agentArgs.split(",");
-            for (String arg : args) {
+            for (String untrimmed : args) {
+                String arg = untrimmed.trim().replaceFirst("\\s*=\\s*", "=");
                 if (arg.equals(SCALA_LIBRARY_FLAG) || arg.startsWith(SCALA_LIBRARY_FLAG + "=")) {
                     scalaLibrary = parseScalaLibrary(arg);
                     scalaLibraryGiven = true;
@@ -143,16 +145,17 @@ public class AgentArgs {
                     }
                     continue;
                 }
-                String[] parts = arg.split("=");
-                if (parts.length == 2) {
+                // A path can contain the sign too.
+                String[] parts = arg.split("=", 2);
+                if (parts.length == 2 && !parts[1].isEmpty()) {
                     if (parts[0].equals(DEBUG_FLAG)) {
                         debug = Boolean.parseBoolean(parts[1]);
                     } else if (parts[0].equals(DEBUG_PATH_FLAG)) {
                         debugSavePath = parts[1];
                     } else if (parts[0].equals(INSTRUMENTING_PKG_FLAG)) {
-                        instrumentingPackages = List.of(parts[1].split(";"));
+                        instrumentingPackages = names(parts[1]);
                     } else if (parts[0].equals(EXCLUDED_PKG_FLAG)) {
-                        excludedPackages = List.of(parts[1].split(";"));
+                        excludedPackages = names(parts[1]);
                     } else if (parts[0].equals(JMC_RUNTIME_JAR_PATH_FLAG)) {
                         jmcRuntimeJarPath = parts[1];
                     } else if (parts[0].equals(INSTRUMENTATION_LEVEL_FLAG)) {
@@ -205,6 +208,11 @@ public class AgentArgs {
                                     + " must be true or false, found: "
                                     + arg);
         };
+    }
+
+    /** The names of a list, without the spaces around them: no name of a class begins with one. */
+    private static List<String> names(String list) {
+        return Arrays.stream(list.split(";")).map(String::trim).toList();
     }
 
     /**
