@@ -130,12 +130,16 @@ class LatePlainTest {
         try {
             LateLibrary.use("calls late", LatePlainPrograms::write);
             List<String> limits = reportOf("random", LatePlainPrograms::runWithout).getLimits();
-            assertEquals(
-                    List.of(
-                            "a thread that JMC does not control could still run at the end of the check (java.lang.Thread"
-                                    + " \"library\" in org.mpi_sws.jmc.test.outsidemain.LateLibrary); the system property"
-                                    + " jmc.threads.vouched says that this does not matter"),
-                    limits);
+            assertEquals(1, limits.size(), limits.toString());
+            // Whether the class of a lambda is in the stack depends on the version of Java.
+            assertTrue(
+                    limits.get(0)
+                            .matches(
+                                    "a thread that JMC does not control could still run at the end of the check"
+                                            + " \\(java\\.lang\\.Thread \"library\" in"
+                                            + " org\\.mpi_sws\\.jmc\\.test\\.outsidemain\\.LateLibrary[^ ]*\\); the system"
+                                            + " property jmc\\.threads\\.vouched says that this does not matter"),
+                    limits.toString());
             LateLibrary.close();
             // Not used, so no limit.
             assertEquals(List.of(), reportOf("random", LatePlainPrograms::runWithout).getLimits());

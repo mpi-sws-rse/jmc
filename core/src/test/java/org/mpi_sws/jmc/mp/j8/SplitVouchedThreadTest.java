@@ -36,12 +36,8 @@ class SplitVouchedThreadTest {
         @Tag("Number")
         public record Number(int n) implements MpMessage {}
 
-        /**
-         * A program.
-         *
-         * @param args none
-         */
-        public Program(String... args) {
+        /** Starts the thread. */
+        public Program() {
             Thread library = new Thread(Program::sleep, "library");
             library.setDaemon(true);
             library.start();

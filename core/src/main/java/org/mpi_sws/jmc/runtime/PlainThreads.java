@@ -461,9 +461,13 @@ final class PlainThreads {
      */
     static final class Sleepers {
 
-        /** The first line of a thread, or the last part of it: the name can have quotes and line breaks. */
+        /**
+         * The first line of a thread, or the last part of it: the name can have quotes and line breaks. From Java 21 on,
+         * or so, the number is in brackets, and a thread that carries a virtual one has it only there.
+         */
         private static final Pattern FIRST =
-                Pattern.compile("^.*\" #(\\d+)[ \\[].* nid=(0x[0-9a-f]+|\\d+)\\b.*$", Pattern.MULTILINE);
+                Pattern.compile(
+                        "^.*\" #(\\d+) (?:\\[(\\d+)\\] .*|.* nid=(0x[0-9a-f]+|\\d+)\\b.*)$", Pattern.MULTILINE);
 
         private static final ObjectName COMMANDS = commands();
 
@@ -497,7 +501,8 @@ final class PlainThreads {
             Map<Long, Long> numbers = new HashMap<>();
             Matcher thread = FIRST.matcher(dump);
             while (thread.find()) {
-                numbers.put(Long.parseLong(thread.group(1)), Long.decode(thread.group(2)));
+                String number = thread.group(2) != null ? thread.group(2) : thread.group(3);
+                numbers.put(Long.parseLong(thread.group(1)), Long.decode(number));
             }
             return numbers;
         }

@@ -3,6 +3,7 @@ package org.mpi_sws.jmc.test.outsidemain;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.time.Duration;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -138,8 +139,12 @@ final class LateLibrary {
                 }
                 case "action for the end of a process that is no child" -> {
                     ProcessHandle process = grandchild();
-                    process.onExit().thenRun(callback);
-                    open = () -> end(process);
+                    CompletableFuture<Void> action = process.onExit().thenRun(callback);
+                    // The next check must not meet the action.
+                    open = () -> {
+                        end(process);
+                        action.handle((result, failure) -> null).join();
+                    };
                 }
                 case "waits for the action of a process that is no child" -> {
                     ProcessHandle process = grandchild();

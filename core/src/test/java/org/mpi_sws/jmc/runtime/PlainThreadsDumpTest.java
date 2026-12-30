@@ -27,13 +27,14 @@ class PlainThreadsDumpTest {
     @Test
     void theNumbersOfTheKernel() {
         assertEquals(
-                Map.of(12L, 0x169L, 13L, 1517501L, 14L, 77L, 15L, 78L),
+                Map.of(12L, 0x169L, 13L, 1517501L, 14L, 77L, 15L, 78L, 16L, 79L),
                 Sleepers.numbers(
                         "\"a\" #12 prio=5 os_prio=0 cpu=0.10ms elapsed=1.00s tid=0x01 nid=0x169 waiting on condition  [0x0]\n"
                                 + "   java.lang.Thread.State: WAITING (parking)\n\n"
                                 + "\"b \" #9 c\" #13 [1517501] daemon prio=5 os_prio=0 tid=0x02 nid=1517501 waiting\n\n"
                                 + "\"c\" #14 [77] prio=5 os_prio=0 tid=0x03 nid=77 waiting\n\n"
                                 + "\"with a\nline break\" #15 [78] prio=5 os_prio=0 tid=0x03 nid=78 waiting\n\n"
+                                + "\"carrier\" #16 [79] daemon prio=5 os_prio=0 tid=0x05  [0x0]\n   Carrying virtual thread #24\n\n"
                                 + "\"VM Thread\" os_prio=0 cpu=2ms tid=0x04 nid=0x16a runnable\n"));
     }
 
