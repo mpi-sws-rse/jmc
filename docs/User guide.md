@@ -471,6 +471,11 @@ Config.size = 5;            // a write of a static field
 int x = Table.first;        // the first use of Table, which has a static initialiser
 ```
 
+Such a first use can also make the check hang, without a message: `trust` can give the turn to another thread while one
+thread is inside the static initialiser of a class. If that other thread uses the same class, it waits in the JVM for
+the initialiser, where JMC does not see it, and the check never ends. Both remedies below avoid this; with the option,
+the check ends with "not supported".
+
 There are two remedies:
 
 - Have such classes initialised before the check starts, for example with `Class.forName("com.example.Table")` in a static
