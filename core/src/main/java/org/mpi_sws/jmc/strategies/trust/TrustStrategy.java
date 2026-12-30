@@ -16,6 +16,7 @@ import org.mpi_sws.jmc.runtime.RegionProfiler.Counter;
 import org.mpi_sws.jmc.runtime.RegionProfiler.Region;
 import org.mpi_sws.jmc.runtime.scheduling.SchedulingChoice;
 import org.mpi_sws.jmc.runtime.scheduling.SchedulingChoiceValue;
+import org.mpi_sws.jmc.strategies.estimation.EstimationStrategy;
 import org.mpi_sws.jmc.strategies.ReplayableSchedulingStrategy;
 import org.mpi_sws.jmc.strategies.tracker.TrackActiveTasksStrategy;
 import org.mpi_sws.jmc.strategies.tracker.TrackTasks;
@@ -75,6 +76,9 @@ public class TrustStrategy extends TrackActiveTasksStrategy
     /** The schedule currently being replayed, or {@code null} when exploring normally. */
     private List<SchedulingChoice<?>> recordedTrace;
     /** Whether main has ended in the current iteration; the other tasks may still run. */
+    /** Whether an assumption of a task has failed in this iteration. */
+    private boolean assumptionFailed;
+
     private boolean mainEnded;
 
     /**
@@ -255,6 +259,7 @@ public class TrustStrategy extends TrackActiveTasksStrategy
         idsChanged = false;
         deadlocked = false;
         mainEnded = false;
+        assumptionFailed = false;
         algoInstance.initIteration(iteration, report);
         if (debug) {
             algoInstance.writeExecutionGraphToFile(
@@ -338,6 +343,11 @@ public class TrustStrategy extends TrackActiveTasksStrategy
         if (mainEnded && activeScheduleAbleTasks.isEmpty()) {
             // No other task can run any more: main ends the iteration.
             return SchedulingChoice.task(1L);
+        }
+        if (assumptionFailed && activeScheduleAbleTasks.isEmpty()) {
+            // The others wait for the task that has stopped at its assumption, or main is that task.
+            endDeadlock();
+            return SchedulingChoice.blockExecution();
         }
 
         // If the policy is FIFO, return the first active, schedule-able task
@@ -493,7 +503,9 @@ public class TrustStrategy extends TrackActiveTasksStrategy
                                 algoInstance.getWaitingTasks().stream())
                         .map((t) -> runtimeId(t + 1))
                         .toList();
-        if (deadlocks == 1) {
+        if (assumptionFailed) {
+            LOGGER.debug("The execution is blocked: an assumption of a task has failed");
+        } else if (deadlocks == 1) {
             LOGGER.warn(
                     "Deadlock, or a lock held by a task that has ended: no task can run, and the"
                             + " tasks {} wait for a lock or a notification. The execution is"
@@ -551,7 +563,7 @@ public class TrustStrategy extends TrackActiveTasksStrategy
                             .filter(t -> !replayedWaits.containsKey(t))
                             .min(Long::compare)
                             .orElse(mainEnded ? 1L : null);
-            if (task == null && !replayedWaits.isEmpty()) {
+            if (task == null && (assumptionFailed || !replayedWaits.isEmpty())) {
                 return SchedulingChoice.blockExecution();
             }
         } else {
@@ -805,6 +817,13 @@ public class TrustStrategy extends TrackActiveTasksStrategy
             super.updateEvent(event);
         } finally {
             RegionProfiler.exit(Region.SCHED);
+        }
+        if (event.getType() == JmcRuntimeEvent.Type.ASSUME_EVENT
+                && Boolean.FALSE.equals(event.getParam("result"))
+                && !(this instanceof EstimationStrategy)) {
+            // The task waits here for ever; no task sees what its clean-up does.
+            waitForEver(event.getTaskId());
+            assumptionFailed = true;
         }
         if (event.getType() == JmcRuntimeEvent.Type.MP_CONSTRAINT_EVENT) {
             // Here and not only in the EventFactory: a replay does not reach that.

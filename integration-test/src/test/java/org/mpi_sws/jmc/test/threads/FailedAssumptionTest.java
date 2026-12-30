@@ -42,8 +42,10 @@ class FailedAssumptionTest {
 
     private static void allBlocked(String strategy, Runnable program) throws JmcCheckerException {
         JmcModelCheckerReport report = check(strategy, program);
-        assertEquals(ITERATIONS, report.getTotalIterations());
-        assertEquals(ITERATIONS, report.getBlockedIterations());
+        if (!strategy.equals("trust")) {
+            assertEquals(ITERATIONS, report.getTotalIterations());
+        }
+        assertEquals(report.getTotalIterations(), report.getBlockedIterations());
     }
 
     private static Thread start(Runnable body) {
@@ -67,7 +69,7 @@ class FailedAssumptionTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"random", "pct", "fair-pct"})
+    @ValueSource(strings = {"random", "pct", "fair-pct", "trust"})
     void aWriteOfTheCleanUpIsNotSeen(String strategy) throws Exception {
         allBlocked(
                 strategy,
@@ -89,7 +91,7 @@ class FailedAssumptionTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"random", "pct", "fair-pct"})
+    @ValueSource(strings = {"random", "pct", "fair-pct", "trust"})
     void aFailureBeforeTheAssumptionIsFound(String strategy) {
         JmcCheckerException e =
                 assertThrows(
@@ -111,7 +113,7 @@ class FailedAssumptionTest {
 
     /** The clean-up of the thread that is stopped first waits for the one that is stopped after it. */
     @ParameterizedTest
-    @ValueSource(strings = {"random", "pct", "fair-pct"})
+    @ValueSource(strings = {"random", "pct", "fair-pct", "trust"})
     void aJoinInTheCleanUpDoesNotHang(String strategy) throws Exception {
         allBlocked(
                 strategy,
@@ -131,7 +133,7 @@ class FailedAssumptionTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"random", "pct", "fair-pct"})
+    @ValueSource(strings = {"random", "pct", "fair-pct", "trust"})
     void aLoopThatCatchesTheStopEnds(String strategy) throws Exception {
         allBlocked(
                 strategy,
@@ -153,7 +155,7 @@ class FailedAssumptionTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"random", "pct", "fair-pct"})
+    @ValueSource(strings = {"random", "pct", "fair-pct", "trust"})
     void aLoopOfMainThatCatchesTheStopEnds(String strategy) throws Exception {
         allBlocked(
                 strategy,
@@ -172,7 +174,7 @@ class FailedAssumptionTest {
 
     /** The second task has no worker in Java. */
     @ParameterizedTest
-    @ValueSource(strings = {"random", "pct", "fair-pct"})
+    @ValueSource(strings = {"random", "pct", "fair-pct", "trust"})
     void aTaskBehindTheStoppedOneDoesNotHang(String strategy) throws Exception {
         check(
                 strategy,
