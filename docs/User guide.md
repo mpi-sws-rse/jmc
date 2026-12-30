@@ -351,16 +351,18 @@ constant that can change: a field that is not final, or a final one that holds a
 of these kinds cannot: a `String`, an `Integer` or the like, an enum constant, a `Class`, an object of exactly the
 class `BigDecimal`, `Duration` or another such class of the JDK, a lambda that uses no variable from around it,
 and a list, set or map made by `List.of`, `Set.of` or `Map.of` that holds only such objects. An array, a collection
-that can be changed and an object of a class of the program are taken as state, also if the program only reads
-them. A final field declared with a type of `java.util.concurrent` (other than `Callable` and `TimeUnit`), `Thread` or
+that can be changed and an object of a class of the program that has fields are taken as state, also if the program
+only reads them. A final field declared with a type of `java.util.concurrent` (other than `Callable` and `TimeUnit`), `Thread` or
 `ThreadLocal` is refused by that type, whatever it holds. The message names the enum and the field. Keep such state in
 an object that the program makes in every execution. What the static initialiser of an enum does to constants in its own
 thread, also through the methods it calls, is not refused. It happens once in the JVM, where Java does it once in
 every run of the program: a value that the initialiser computes from something an execution can change, such as a
-static field of another class, stays as the first execution computed it; without `jmcManagedStatics` nothing tells
-you, with it the check ends as not supported. What another thread does in that time is refused. An object without
-fields of its own, such as the companion object of a Kotlin enum, and a logger are no state; an object of an anonymous
-class that is made in the initialiser of a field of a constant has a field for its constant and is state. Not noticed: an access by reflection, through a `VarHandle` or a field updater, one in a class marked
+static field of another class, stays as the first execution computed it, and nothing tells you; only with
+`jmcManagedStatics`, and only if the value comes from a static field of an instrumented class that JMC initialises,
+the check ends as not supported. What another thread does in that time is refused. An object of a class of the
+program without fields, such as the companion object of a Kotlin enum, and a logger are no state; a logger of your
+own that keeps what it is given is taken as none all the same. An object of an anonymous class that is made in the
+initialiser of a field of a constant can have a field for its constant and is then state. Not noticed: an access by reflection, through a `VarHandle` or a field updater, one in a class marked
 `@JmcIgnoreInstrumentation`, a field of an enum outside the instrumented packages, and state that a constant keeps
 elsewhere, for example in a static field of another class that JMC does not set again; there the next execution reads
 what the last one wrote. A static field of an enum is judged like a field of a constant, with or without

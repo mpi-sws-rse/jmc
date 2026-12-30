@@ -707,9 +707,9 @@ public final class JmcRefusal {
                     "java.net.URI");
 
     /**
-     * Whether an object of a class has nothing that can change: a logger, or a class other
-     * than {@code Object} that declares no instance field and inherits none. An {@code Object}
-     * serves as a lock or a mark and counts as state.
+     * Whether an object of a class has nothing that can change: a logger, or a class that
+     * declares no instance field and inherits none, and that has no class of the JDK above it
+     * but {@code Object}. An {@code Object} serves as a lock or a mark and counts as state.
      */
     private static final ClassValue<Boolean> WITHOUT_STATE =
             new ClassValue<>() {
@@ -721,14 +721,23 @@ public final class JmcRefusal {
                     if (OutsideStatics.isLogger(type)) {
                         return true;
                     }
-                    for (Class<?> c = type; c != Object.class; c = c.getSuperclass()) {
-                        for (java.lang.reflect.Field field : c.getDeclaredFields()) {
-                            if (!java.lang.reflect.Modifier.isStatic(field.getModifiers())) {
+                    try {
+                        for (Class<?> c = type; c != Object.class; c = c.getSuperclass()) {
+                            // A class of the JDK can hide its fields from this question.
+                            if (c.getClassLoader() == null) {
                                 return false;
                             }
+                            for (java.lang.reflect.Field field : c.getDeclaredFields()) {
+                                if (!java.lang.reflect.Modifier.isStatic(field.getModifiers())) {
+                                    return false;
+                                }
+                            }
                         }
+                        return true;
+                    } catch (LinkageError | RuntimeException e) {
+                        // The type of a field is missing, for example: taken as state.
+                        return false;
                     }
-                    return true;
                 }
             };
 
