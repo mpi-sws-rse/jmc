@@ -207,7 +207,10 @@ states.
 
   A program that is not deterministic (when an execution is repeated it sends, receives or chooses differently,
   or exceeds the 1,000,000 steps) does not pass: the test fails with a message that says the program is not
-  deterministic. The timeout is looked
+  deterministic. This is a condition on the whole program: it must do the same in every execution, given the
+  same answers of the strategy. A difference is reported when a repeated path meets it; one that no repeated
+  path meets is not seen (a counter outside the check that a process puts into a message after its last
+  repeated decision, say, with the default big steps). The timeout is looked
   at between two executions; it does not interrupt one. A program that uses an object of `api.mp.sync` runs its
   body through `MpProcess.runMain` inside the test method.
 
