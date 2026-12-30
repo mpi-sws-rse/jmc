@@ -388,6 +388,28 @@ had to wait until that thread had written the object to the field, with the reas
 that the run had not yet written, so executions may be missing`: the strategy does not run the executions in which the
 waiting thread goes on before the writing thread has reached the write.
 
+A check under `jmt` or `jmt-blocked` is also incomplete if a constructor writes a final field and can then give its
+object to other code before it ends. Another thread that reads the object in a data race is never shown the default
+value of that field. The check may name a constructor whose object reaches no other thread; nothing is lost then.
+
+Under `jmt` and `jmt-blocked` these cases are known and are not noticed: a check can end as completed although
+executions are missing, and in the first case it can also report a failure that no execution has.
+
+- Objects are told apart by the order in which they are first accessed. If threads access two objects of a class first,
+  in an order that depends on a value read in a data race, one object can be taken for the other. If you can, access
+  every shared object in the main thread before the first thread starts.
+- A thread makes more or fewer accesses to one location before an access that two executions share, as in
+  `if (r == 1) z = 1; z = 2;`.
+- A thread constructs another thread only under a condition, as in `if (r == 0) new Thread(..);`, before it constructs
+  a further thread.
+- The static initialiser of a class that is not instrumented, such as a class of a library or an enum, calls
+  instrumented code. The JVM runs it once, in the first execution; the later executions lack its events, and `jmt`
+  does not take them as executions.
+
+`jmt` does not model the guarantees of Java for final fields (JLS 17.5): it can report a failure in which a thread that
+got an object in a data race reads the default value of something reached through a final field of that object,
+although Java excludes that.
+
 ## A program that ends the check itself
 
 If main throws `HaltCheckerException.ok()` or `HaltCheckerException.timeout()`, the check ends at once and its result is
