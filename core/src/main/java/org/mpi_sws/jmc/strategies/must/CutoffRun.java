@@ -68,6 +68,9 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiFunction;
+import java.util.regex.MatchResult;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 /**
  * One supervised run of a message-passing program, given by an <em>initialiser</em> that creates and starts all
@@ -197,6 +200,12 @@ public final class CutoffRun {
 
     /**
      * The limits and the declared kinds of failure of a run.
+     *
+     * <p>The time limits are those of a phase: the set-up, each iteration, and the tear-down. The last search for
+     * further work, which finds none, has the limit of an iteration too. By default nothing limits the whole run: one
+     * with k iterations can take about k times {@code iterationMillis}. {@link #withTotal} sets a limit for it, from
+     * the start of the check. What item R8 promises is an end after a phase stops making progress, not a length of the
+     * run.
      *
      * @param setupMillis limit of the set-up of the check, at least 1
      * @param iterationMillis limit of each iteration, at least 1
@@ -724,7 +733,10 @@ public final class CutoffRun {
     /** The exit code of a run that was refused by an exception. */
     static final int REFUSED_CODE = 30;
 
-    /** The exit code of a verdict: 0 SAFE, 10 UNSAFE, 20 UNKNOWN. */
+    /**
+     * The exit code of a verdict: 0 SAFE, 10 UNSAFE, 20 UNKNOWN. 0 means SAFE under the premises that are
+     * printed ({@link #ASSUMPTIONS}); a caller must not take it for a verdict without conditions.
+     */
     static int exitCode(Verdict.Kind kind) {
         return switch (kind) {
             case SAFE -> 0;
@@ -733,14 +745,24 @@ public final class CutoffRun {
         };
     }
 
-    /** The one result line. */
+    /** The labels of {@link #ASSUMPTIONS}, each with its parentheses, in their order. */
+    static String labels() {
+        return Pattern.compile("^\\([^)]*\\)", Pattern.MULTILINE).matcher(ASSUMPTIONS).results().map(MatchResult::group)
+                .collect(Collectors.joining(", "));
+    }
+
+    /**
+     * The one result line. For SAFE it ends with "assuming" and the labels of {@link #ASSUMPTIONS}, whose text is
+     * printed above it. They come after the last field, so a reader of the fields finds the same as before.
+     */
     static String resultLine(Result r) {
         Verdict v = r.verdict();
         String text = "CUTOFF-RESULT verdict=" + v.kind() + " reason=" + (v.reason() == null ? "-" : v.reason())
                 + " process=" + v.process() + " class=" + (v.failureClass() == null ? "-" : v.failureClass())
                 + " complete=" + r.complete() + " blocked=" + r.blocked() + " cut=" + r.cut()
                 + " receiveDeadlock=" + r.receiveDeadlock() + " assumeOnly=" + r.assumeOnly()
-                + " missing=" + String.join(",", r.certificate().missing()) + " detail=" + v.detail();
+                + " missing=" + String.join(",", r.certificate().missing()) + " detail=" + v.detail()
+                + (v.kind() == Verdict.Kind.SAFE ? " assuming " + labels() : "");
         return text.replace('\n', ' ').replace('\r', ' ');
     }
 
