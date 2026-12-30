@@ -75,10 +75,9 @@ public class TrustStrategy extends TrackActiveTasksStrategy
     private final String reportPath;
     /** The schedule currently being replayed, or {@code null} when exploring normally. */
     private List<SchedulingChoice<?>> recordedTrace;
-    /** Whether main has ended in the current iteration; the other tasks may still run. */
     /** Whether an assumption of a task has failed in this iteration. */
     private boolean assumptionFailed;
-
+    /** Whether main has ended in the current iteration; the other tasks may still run. */
     private boolean mainEnded;
 
     /**
@@ -340,14 +339,14 @@ public class TrustStrategy extends TrackActiveTasksStrategy
             endDeadlock();
             return SchedulingChoice.blockExecution();
         }
+        if (assumptionFailed && activeScheduleAbleTasks.isEmpty() && !(mainEnded && isOnlyWaitingForEver(true))) {
+            // Main or another task has stopped at its assumption, or waits for one that has. The wait can end in Java.
+            endDeadlock();
+            return SchedulingChoice.blockExecution();
+        }
         if (mainEnded && activeScheduleAbleTasks.isEmpty()) {
             // No other task can run any more: main ends the iteration.
             return SchedulingChoice.task(1L);
-        }
-        if (assumptionFailed && activeScheduleAbleTasks.isEmpty()) {
-            // The others wait for the task that has stopped at its assumption, or main is that task.
-            endDeadlock();
-            return SchedulingChoice.blockExecution();
         }
 
         // If the policy is FIFO, return the first active, schedule-able task
@@ -467,6 +466,9 @@ public class TrustStrategy extends TrackActiveTasksStrategy
 
     /** Why a program would go on in Java where no task can run here, or {@code null}. */
     private String waitThatEndsInJava() {
+        if (assumptionFailed && isOnlyWaitingForEver(mainEnded)) {
+            return null;
+        }
         if (algoInstance.isWaitingForItself()) {
             return "taking a lock or monitor again while holding it, under trust";
         }

@@ -238,6 +238,25 @@ public class LockDeadlockTest {
         assertTrue(withDeadlock >= 15, "programs that can deadlock: " + withDeadlock);
     }
 
+    /** The same programs, with an assumption at a random place of one thread. */
+    @ParameterizedTest
+    @EnumSource(SchedulingPolicy.class)
+    void randomProgramsWithAnAssumption(SchedulingPolicy policy) throws Exception {
+        Random random = new Random(11);
+        int stopped = 0;
+        for (int i = 0; i < 60; i++) {
+            String[] scripts = randomProgram(random).split("\\|");
+            int thread = random.nextInt(scripts.length);
+            List<String> steps = new ArrayList<>(List.of(scripts[thread].split(" ")));
+            steps.add(random.nextInt(steps.size() + 1), "a");
+            scripts[thread] = String.join(" ", steps);
+            String program = String.join("|", scripts);
+            stopped += new Interleavings(List.of(scripts)).stopped > 0 ? 1 : 0;
+            compare(program, policy, false);
+        }
+        assertTrue(stopped >= 10, "programs in which the assumption can fail: " + stopped);
+    }
+
     private static String randomProgram(Random random) {
         List<String> scripts = new ArrayList<>();
         int threads = 2 + random.nextInt(2);

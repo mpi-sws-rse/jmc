@@ -3,6 +3,7 @@ package org.mpi_sws.jmc.strategies.tracker;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
+import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
 import org.mpi_sws.jmc.runtime.scheduling.PrimitiveValue;
 import org.mpi_sws.jmc.runtime.scheduling.SchedulingChoice;
@@ -77,6 +78,23 @@ public abstract class TrackActiveTasksStrategy implements SchedulingStrategy {
         synchronized (tasksLock) {
             waitingForEver.add(threadId);
             activeTasks.remove(threadId);
+        }
+    }
+
+    /**
+     * Whether each task that has not ended was taken out by {@link #waitForEver(Long)}. Then none is left that could
+     * go on, whatever would end a wait in Java.
+     *
+     * @param mainEnded whether main has ended
+     */
+    protected boolean isOnlyWaitingForEver(boolean mainEnded) {
+        synchronized (tasksLock) {
+            for (Long task : allTasks) {
+                if (!waitingForEver.contains(task) && !JmcRuntime.hasEnded(task) && !(mainEnded && task == 1L)) {
+                    return false;
+                }
+            }
+            return true;
         }
     }
 

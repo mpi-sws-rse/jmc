@@ -83,9 +83,52 @@ class FailedAssumptionTest {
                                     s.x = 1;
                                 }
                             });
-                    // Long enough for the thread to come to its assumption in every schedule that lets it start.
                     Thread other = start(() -> seen(s.x == 1));
                     join(other);
+                    JmcAssume.assume(false);
+                });
+    }
+
+    /** In Java the time runs out and the thread fails, also after the end of main. JMC has no such execution. */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aWaitWithALimitForTheStoppedTaskIsRefusedAfterMain(boolean joined) {
+        JmcCheckerException e =
+                assertThrows(
+                        JmcCheckerException.class,
+                        () ->
+                                check(
+                                        "trust",
+                                        () -> {
+                                            ExecutorService pool = Executors.newFixedThreadPool(1);
+                                            pool.execute(() -> JmcAssume.assume(false));
+                                            pool.shutdown();
+                                            Thread waiting =
+                                                    start(
+                                                            () -> {
+                                                                try {
+                                                                    pool.awaitTermination(1, TimeUnit.SECONDS);
+                                                                } catch (InterruptedException i) {
+                                                                    throw new IllegalStateException(i);
+                                                                }
+                                                                seen(true);
+                                                            });
+                                            if (joined) {
+                                                join(waiting);
+                                            }
+                                        }));
+        assertTrue(e.getMessage().contains("awaitTermination"), e.getMessage());
+    }
+
+    /** No task waits, so nothing that shutdownNow() interrupts in Java could go on. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "fair-pct", "trust"})
+    void shutdownNowBeforeTheAssumptionIsNotRefused(String strategy) throws Exception {
+        allBlocked(
+                strategy,
+                () -> {
+                    ExecutorService pool = Executors.newFixedThreadPool(1);
+                    pool.shutdownNow();
                     JmcAssume.assume(false);
                 });
     }

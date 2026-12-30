@@ -400,15 +400,11 @@ public class PoolTaskFailureTest {
         int x;
     }
 
-    /**
-     * Main runs a removed task itself, which an assumption halts: main is halted too. JMC does not know that the
-     * interrupt of shutdownNow() would end no wait here, and says so.
-     */
+    /** Main runs a removed task itself, which an assumption halts: main is halted too. */
     @ParameterizedTest
     @ValueSource(strings = {"random", "pct"})
     public void removedTaskRunByTheProgramIsHalted(String strategy) {
-        failsWith("not supported: java.util.concurrent.ExecutorService.shutdownNow", strategy, target(
-                PoolTaskFailureTest::runRemovedTasks));
+        passes(strategy, PoolTaskFailureTest::runRemovedTasks);
     }
 
     private static void runRemovedTasks() throws Exception {

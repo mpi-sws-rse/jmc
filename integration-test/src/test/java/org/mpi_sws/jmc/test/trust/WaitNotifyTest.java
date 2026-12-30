@@ -426,12 +426,15 @@ public class WaitNotifyTest {
     @ParameterizedTest
     @EnumSource(SchedulingPolicy.class)
     void waitOfAHaltedThread(SchedulingPolicy policy) throws Exception {
+        int[] blocked = new int[1];
         assertEquals(
                 List.of("0", "1"),
                 results(
                         configuration(policy).build(),
                         WaitNotifyProgram::waitsAfterAnAssumption,
-                        new int[1]));
+                        blocked));
+        // The halted thread first, or after main, or after the other thread, or last: with a wait and without.
+        assertEquals(6, blocked[0]);
     }
 
     /** As above: main joins the thread that waits in every execution. */
@@ -477,12 +480,15 @@ public class WaitNotifyTest {
     @ParameterizedTest
     @EnumSource(SchedulingPolicy.class)
     void awaitOfAHaltedThreadTrust(SchedulingPolicy policy) throws Exception {
+        int[] blocked = new int[1];
         assertEquals(
                 List.of("0", "1"),
                 results(
                         configuration(policy).build(),
                         WaitNotifyProgram::awaitsAfterAnAssumption,
-                        new int[1]));
+                        blocked));
+        // The halted thread first, or after main, or after the other thread, or last: with a wait and without.
+        assertEquals(6, blocked[0]);
     }
 
     /** The signal comes after the wait has begun, or before it and is lost. */

@@ -145,6 +145,10 @@ public class RandomSchedulingStrategy extends TrackActiveTasksStrategy
             // A refused call can end a thread that holds a lock. The check then ends with the refusal.
             return true;
         }
+        if (assumptionFailed && isOnlyWaitingForEver(false)) {
+            LOGGER.debug("Iteration {} ends as blocked: only failed assumptions hold tasks.", iteration);
+            return true;
+        }
         String unsupported = waitThatJavaHasNot();
         if (unsupported == null) {
             unsupported = JmcRuntime.missingWakeUp();
