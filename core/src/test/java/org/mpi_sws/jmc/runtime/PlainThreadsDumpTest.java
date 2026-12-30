@@ -76,7 +76,7 @@ class PlainThreadsDumpTest {
     void anUnknownDumpExcludesNothing() {
         assertEquals(Look.GOES_ON, look("#22 \"a\nb\" virtual\n" + PARKED));
         assertEquals(Look.GOES_ON, look("#22 [v] virtual\n" + PARKED));
-        assertEquals(Look.GOES_ON, VirtualThreads.look("", 99, new String[1]));
-        assertEquals(Look.GOES_ON, VirtualThreads.look("{ \"threadDump\": {} }", 99, new String[1]));
+        assertEquals(Look.GOES_ON, VirtualThreads.look("", 99, new TreeSet<>(), new String[1]));
+        assertEquals(Look.GOES_ON, VirtualThreads.look("{ \"threadDump\": {} }", 99, new TreeSet<>(), new String[1]));
     }
 }
