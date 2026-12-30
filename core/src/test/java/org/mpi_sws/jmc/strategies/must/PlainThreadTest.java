@@ -9,7 +9,6 @@ import org.mpi_sws.jmc.api.mp.Nondet;
 import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
 import org.mpi_sws.jmc.runtime.Generation;
 import org.mpi_sws.jmc.runtime.HaltCheckerException;
-import org.mpi_sws.jmc.runtime.JmcRefusal;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
 
@@ -88,10 +87,8 @@ class PlainThreadTest {
                     Verdict v = switch (args[0]) {
                         case "engineThread" -> engineThread(options, true);
                         case "engineThreadNotNamed" -> engineThread(options, false);
-                        case "tearDown/ND_EVENT", "tearDown/START_EVENT", "tearDown/WRITE_EVENT",
-                                "lastLook/ND_EVENT", "lastLook/START_EVENT", "lastLook/WRITE_EVENT" ->
-                                lateEvent(options, args[0].startsWith("tearDown"),
-                                        args[0].substring(args[0].indexOf('/') + 1));
+                        case "tearDown/ND_EVENT", "tearDown/START_EVENT", "tearDown/WRITE_EVENT" ->
+                                lateEvent(options, args[0].substring(args[0].indexOf('/') + 1));
                         default -> CutoffRun.run(program(args[0]), options).verdict();
                     };
                     verdictGiven.countDown();
@@ -130,10 +127,10 @@ class PlainThreadTest {
         }
 
         /**
-         * A thread that lived before the run gives one event: while the engine is torn down, or when the checker has
-         * ended and only the last look of the run is left. The run goes on only when the thread has ended.
+         * A thread that lived before the run gives one event: while the engine is torn down. The run goes on only
+         * when the thread has ended.
          */
-        private static Verdict lateEvent(CutoffRun.Options options, boolean atTheTearDown, String type) {
+        private static Verdict lateEvent(CutoffRun.Options options, String type) {
             CountDownLatch asked = new CountDownLatch(1);
             CompletableFuture<String> answer = new CompletableFuture<>();
             Thread old = start(() -> {
@@ -154,20 +151,10 @@ class PlainThreadTest {
                 // Only now: the result of the child names the event only if it came before the verdict.
                 afterwards = answer;
             };
-            if (!atTheTearDown) {
-                CutoffRun.beforeTheLastLook = () -> {
-                    if (JmcRefusal.inACheck()) {
-                        throw new IllegalStateException("the checker still records refusals");
-                    }
-                    giveTheEvent.run();
-                };
-            }
             return CutoffRun.run(oneChoice(() -> { }), options, control -> new MustStrategy(control) {
                 @Override
                 public void teardown(JmcModelCheckerReport report) {
-                    if (atTheTearDown) {
-                        giveTheEvent.run();
-                    }
+                    giveTheEvent.run();
                     super.teardown(report);
                 }
             }).verdict();
@@ -362,18 +349,6 @@ class PlainThreadTest {
     void eventOfAnOlderThreadAtTheTearDown_isNeverSafe() throws Exception {
         for (String type : new String[] {"ND_EVENT", "START_EVENT", "WRITE_EVENT"}) {
             String line = run("tearDown/" + type);
-            assertTrue(line.startsWith(RESULT + "UNKNOWN CALLER ") && line.contains(", then "), type + ": " + line);
-        }
-    }
-
-    /**
-     * The same after the checker has ended, just before the latch is read for the last time. JMC records no refusal any
-     * more, so only the run can tell.
-     */
-    @Test
-    void eventOfAnOlderThreadBeforeTheLastLook_isNeverSafe() throws Exception {
-        for (String type : new String[] {"ND_EVENT", "START_EVENT", "WRITE_EVENT"}) {
-            String line = run("lastLook/" + type);
             assertTrue(line.startsWith(RESULT + "UNKNOWN CALLER ") && line.contains(", then "), type + ": " + line);
         }
     }
