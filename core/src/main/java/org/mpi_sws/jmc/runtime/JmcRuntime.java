@@ -1794,7 +1794,8 @@ public class JmcRuntime {
      * of an enum, an interface, a class with a finalizer or a class that is not instrumented runs once; that of any
      * other class runs again in every execution. JMC repeats the events of an interface that an earlier execution has
      * initialized: those are not such events.
-     * What a thread that such an initializer starts does is not seen. Walks the stack.
+     * What a thread that such an initializer starts does is not seen here: a caller has to ask when the task is made.
+     * Walks the stack.
      *
      * @return the name of the class, or {@code null} if there is none
      */
@@ -1843,8 +1844,9 @@ public class JmcRuntime {
 
     /**
      * Whether a thread has run a method of the class with no static initializer on its stack. Then the JVM has
-     * initialized the class, so no stack has its initializer from then on. This saves the names of the methods, which
-     * are most of the cost of a walk.
+     * initialized the class, so no stack has its initializer from then on. An instance method can also run while another
+     * thread initializes the class; that thread has made an event or a task before, and was asked about then. This saves the
+     * names of the methods, which are most of the cost of a walk.
      */
     private static final ClassValue<boolean[]> INITIALIZED =
             new ClassValue<>() {
