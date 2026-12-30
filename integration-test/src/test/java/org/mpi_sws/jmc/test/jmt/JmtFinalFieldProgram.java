@@ -26,8 +26,19 @@ final class JmtFinalFieldProgram {
         }
     }
 
+    /** Its constructor writes the field and then hands out the object; Java guarantees the field from its end on. */
+    private static final class HandsOut {
+        final int number;
+
+        HandsOut(Shared shared) {
+            number = 5;
+            shared.handedOut = this;
+        }
+    }
+
     private static final class Shared {
         Box box;
+        HandsOut handedOut;
     }
 
     private JmtFinalFieldProgram() {}
@@ -43,6 +54,17 @@ final class JmtFinalFieldProgram {
         writer.start();
         Box box = shared.box;
         String result = box == null ? "none" : box.number + box.text;
+        join(writer);
+        return result;
+    }
+
+    /** Java also allows the result 0. */
+    static String handedOutByARace() {
+        Shared shared = new Shared();
+        Thread writer = new Thread(() -> new HandsOut(shared));
+        writer.start();
+        HandsOut object = shared.handedOut;
+        String result = object == null ? "none" : "" + object.number;
         join(writer);
         return result;
     }

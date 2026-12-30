@@ -73,6 +73,17 @@ final class EarlyFinalFields {
 
     private final Map<String, ClassNode> classes = new HashMap<>();
 
+    /**
+     * What {@link #of} has found about a constructor.
+     *
+     * @param finals the final instance fields of the class that it writes
+     * @param letsOut whether another thread can have the object before the end of the constructor, which is where Java
+     *     guarantees the fields from; known only if it writes one
+     */
+    record Constructor(Set<String> finals, boolean letsOut) {}
+
+    private final List<Constructor> constructors = new ArrayList<>();
+
     /** Whether a constructor lets its object out, by class and descriptor. */
     private final Map<String, Boolean> letsOut = new HashMap<>();
 
@@ -91,6 +102,7 @@ final class EarlyFinalFields {
         ClassNode node = new ClassNode();
         reader.accept(node, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
         classes.put(node.name, node);
+        constructors.clear();
         Set<String> candidates = new HashSet<>();
         for (FieldNode field : node.fields) {
             if ((field.access & Opcodes.ACC_FINAL) != 0
@@ -99,13 +111,13 @@ final class EarlyFinalFields {
             }
         }
         Set<String> early = new HashSet<>();
-        if (candidates.isEmpty()) {
-            return early;
-        }
         for (MethodNode method : node.methods) {
             Set<String> written = writes(node, method, null);
             written.retainAll(candidates);
             if (written.isEmpty()) {
+                if (method.name.equals("<init>")) {
+                    constructors.add(new Constructor(Set.of(), false));
+                }
                 continue;
             }
             if (!method.name.equals("<init>")) {
@@ -114,6 +126,8 @@ final class EarlyFinalFields {
                 continue;
             }
             Body body = analyze(node, method);
+            constructors.add(
+                    new Constructor(Set.copyOf(written), body == null || !body.exits.isEmpty()));
             if (body == null) {
                 early.addAll(written);
             } else {
@@ -123,6 +137,11 @@ final class EarlyFinalFields {
             }
         }
         return early;
+    }
+
+    /** The constructors of the class in the order of the class file. To be called after {@link #of}. */
+    List<Constructor> constructors() {
+        return constructors;
     }
 
     /** The fields of the class that a method writes, at the given places or, if null, at any. */

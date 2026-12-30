@@ -388,7 +388,8 @@ public class JmcVisitor {
                             readValues,
                             withoutArrays,
                             hierarchy,
-                            new EarlyFinalFields(hierarchy).of(cr),
+                            new EarlyFinalFields(hierarchy),
+                            cr,
                             new WritesBeforeSuper(cr));
         }
 
@@ -457,7 +458,8 @@ public class JmcVisitor {
                             staticScan.getEmittedFinalStatics(),
                             withoutArrays,
                             hierarchy,
-                            new EarlyFinalFields(hierarchy).of(cr),
+                            new EarlyFinalFields(hierarchy),
+                            cr,
                             new WritesBeforeSuper(cr));
         }
         inner = new JmcThreadNameVisitor(inner, hierarchy);

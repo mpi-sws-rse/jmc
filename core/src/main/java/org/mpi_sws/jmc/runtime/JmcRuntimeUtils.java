@@ -821,6 +821,16 @@ public class JmcRuntimeUtils {
     }
 
     /**
+     * Called when a constructor begins that writes a final field and lets its object out later, before it ends, with
+     * the agent option {@code readValues}. Java guarantees the field only from the end of the constructor on.
+     *
+     * @param type the name of the class
+     */
+    public static void handsOutBeforeItsEnd(String type) {
+        JmcRuntime.handsOutBeforeItsEnd(type);
+    }
+
+    /**
      * As {@link #created} for a new array of several dimensions, whose inner arrays are new too and come after it.
      *
      * @param array the array

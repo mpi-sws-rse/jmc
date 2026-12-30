@@ -1676,6 +1676,17 @@ public class JmcRuntime {
                 : null;
     }
 
+    /** Notes the constructor of a class if the strategy misses executions because of it. */
+    static void handsOutBeforeItsEnd(String type) {
+        if (taskOfCaller() != null && strategy().missesDefaultsOfFinalFields()) {
+            noteIncomplete(
+                    "the constructor of "
+                            + type
+                            + " writes a final field and then hands out its object before it ends: executions in which"
+                            + " another thread reads the default value of that field are not explored");
+        }
+    }
+
     /**
      * Tells the strategy of an object that the calling task has created, if it is one of the check. Not while the JVM
      * runs a static initializer in the calling thread: for an enum, an interface, a class with a finalizer and a class

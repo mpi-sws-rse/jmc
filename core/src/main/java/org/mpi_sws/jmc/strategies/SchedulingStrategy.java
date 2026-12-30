@@ -242,6 +242,17 @@ public interface SchedulingStrategy {
     }
 
     /**
+     * Whether the strategy explores executions of the Java memory model, but none in which a read gives the default
+     * value of a final field although the field has been written. Java allows that if the constructor hands out its
+     * object after the write and before it ends (JLS 17.5). A check in which such a constructor runs is then incomplete.
+     *
+     * @return {@code false} by default: with sequential consistency there is no such execution
+     */
+    default boolean missesDefaultsOfFinalFields() {
+        return false;
+    }
+
+    /**
      * Whether the strategy knows an atomic update as one event: a read event with the parameters {@code
      * updateWrites} and {@code updateValue}. A strategy that orders the accesses to a location and does
      * not know them would take the update as a read and miss the orders of two updates. It gets a read
