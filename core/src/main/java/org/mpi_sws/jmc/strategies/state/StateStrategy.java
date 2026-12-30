@@ -442,6 +442,12 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
     private boolean heapFull;
 
     /**
+     * Whether a limit had cut an execution while the search was still running, as seen when an iteration was
+     * about to begin. Never reset.
+     */
+    private boolean limitCut;
+
+    /**
      * The message of the first error found, or {@code null}. Never reset. May be {@link #MAIN_FAILED} until
      * the teardown, and after it if the checker reports no text.
      */
@@ -737,6 +743,10 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
             startMillis = System.currentTimeMillis();
         }
         // The time limit is looked at only between iterations, so it never interrupts an iteration.
+        if (search.status() == Search.Status.RUNNING && search.cutByABudget()) {
+            // Asked before the stops below: after a stop the search no longer tells a cut from the stop itself.
+            limitCut = true;
+        }
         if (options.maxMillis() > 0 && System.currentTimeMillis() - startMillis > options.maxMillis()) {
             search.stop();
         }
@@ -754,7 +764,7 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
             if (search.status() == Search.Status.BOUNDED && !endedByProgram) {
                 // The report is built when the check ends, before the teardown. A limit that a search meets
                 // in an iteration is noted when that iteration ends; the time limit, looked at above, is not.
-                JmcRuntime.noteEndedByALimit(heapFull ? ENDED_BY_THE_HEAP : ENDED_BY_A_LIMIT);
+                noteLimits();
             }
             throw HaltCheckerException.ok();
         }
@@ -842,6 +852,11 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
             return fault.getMessage();
         }
         if (replay == null && search.status() == Search.Status.RUNNING) {
+            if (search.cutByABudget()) {
+                // The program ends a search of which a limit had already cut an execution: the report names
+                // the limit beside the program's end.
+                JmcRuntime.noteEndedByALimit(ENDED_BY_A_LIMIT);
+            }
             endedByProgram = true;
             restart = false;
             search.stop();
@@ -855,12 +870,32 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
      * the number of iterations that the search needs. A replay explores nothing and says no.
      *
      * <p>The limits of this strategy (its time limit, the depth of a path, the number of states, the heap) do not
-     * come here: they end the search itself, and the check then ends when the next iteration would begin, with
-     * {@link #ENDED_BY_A_LIMIT} or {@link #ENDED_BY_THE_HEAP} as the reason in the report.
+     * come here when they have ended the search or cut its last execution: the check then ends when the next
+     * iteration would begin, with {@link #ENDED_BY_A_LIMIT} or {@link #ENDED_BY_THE_HEAP} as the reason in the
+     * report. If a limit has cut an execution and the search still had decisions to take when the bound on
+     * iterations ended the check, the answer is yes and the limit is noted here as a second reason: the checker
+     * asks this once, when the bound has ended the check, and builds its report next.
      */
     @Override
     public boolean hasUnexplored() {
-        return replay == null && search.status() == Search.Status.RUNNING;
+        boolean unexplored = replay == null && search.status() == Search.Status.RUNNING;
+        if (unexplored && search.cutByABudget()) {
+            JmcRuntime.noteEndedByALimit(ENDED_BY_A_LIMIT);
+        }
+        return unexplored;
+    }
+
+    /**
+     * Notes in the report why a search that ended {@code BOUNDED} is incomplete: the heap, a limit, or both if a
+     * limit had cut an execution before the heap ended the search.
+     */
+    private void noteLimits() {
+        if (heapFull) {
+            JmcRuntime.noteEndedByALimit(ENDED_BY_THE_HEAP);
+        }
+        if (!heapFull || limitCut) {
+            JmcRuntime.noteEndedByALimit(ENDED_BY_A_LIMIT);
+        }
     }
 
     /**
@@ -942,7 +977,7 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
         if (search.status() == Search.Status.BOUNDED && !endedByProgram) {
             // Noted here as well as where the next iteration would begin: if the bound on iterations falls on
             // this iteration, the check ends without asking for another one.
-            JmcRuntime.noteEndedByALimit(heapFull ? ENDED_BY_THE_HEAP : ENDED_BY_A_LIMIT);
+            noteLimits();
         }
         fault = null;
         if (f != null && !recorded) {
