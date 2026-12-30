@@ -1,6 +1,7 @@
 package org.mpi_sws.jmc.test.mpmem;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.Duration;
@@ -16,12 +17,14 @@ import org.mpi_sws.jmc.api.util.statements.JmcAssume;
 import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
 import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
 import org.mpi_sws.jmc.checker.JmcModelChecker;
+import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 import org.mpi_sws.jmc.strategies.must.MustStrategy;
 
 /**
  * Shared memory that a process writes in a {@code finally} block after its assumption has failed, under {@code must}.
  * {@link MpProcess#assume} stands for a receive that nothing matches: the process waits for ever, the block is no part of
- * the execution, and nobody reads what it writes. After {@link JmcAssume#assume} the block counts as in Java.
+ * the execution, and an access to shared memory in it is refused. After {@link JmcAssume#assume} the block counts as in
+ * Java.
  */
 public class HaltedProcessMemoryTest {
 
@@ -79,26 +82,34 @@ public class HaltedProcessMemoryTest {
         JmcAssume.assume(false);
     }
 
-    @Test
-    void aFieldWrittenWhileTheProcessWaitsForEver() throws Exception {
-        assertEquals(Set.of(0), read(HaltedProcessMemoryTest::waitsForEver, s -> s.field = 1, s -> s.field));
+    /** As a send there: refused by name, because Java never comes to the block. */
+    private static void refused(String what, Consumer<Shared> write) {
+        JmcCheckerException e =
+                assertThrows(
+                        JmcCheckerException.class,
+                        () -> read(HaltedProcessMemoryTest::waitsForEver, write, s -> s.field));
+        assertTrue(e.getMessage().contains("task m/0 raised " + what + " after process m/0 was blocked"), e.getMessage());
     }
 
     @Test
-    void anElementWrittenWhileTheProcessWaitsForEver() throws Exception {
-        assertEquals(Set.of(0), read(HaltedProcessMemoryTest::waitsForEver, s -> s.array[1] = 1, s -> s.array[1]));
+    void aFieldWrittenWhileTheProcessWaitsForEver() {
+        refused("a write to shared memory", s -> s.field = 1);
     }
 
     @Test
-    void anAtomicSetWhileTheProcessWaitsForEver() throws Exception {
-        assertEquals(Set.of(0), read(HaltedProcessMemoryTest::waitsForEver, s -> s.atomic.set(1), s -> s.atomic.get()));
+    void anElementWrittenWhileTheProcessWaitsForEver() {
+        // The array itself is read first.
+        refused("a read of shared memory", s -> s.array[1] = 1);
     }
 
     @Test
-    void anAtomicUpdatedWhileTheProcessWaitsForEver() throws Exception {
-        assertEquals(
-                Set.of(0),
-                read(HaltedProcessMemoryTest::waitsForEver, s -> s.atomic.incrementAndGet(), s -> s.atomic.get()));
+    void anAtomicSetWhileTheProcessWaitsForEver() {
+        refused("a read of shared memory", s -> s.atomic.set(1));
+    }
+
+    @Test
+    void anAtomicUpdatedWhileTheProcessWaitsForEver() {
+        refused("a read of shared memory", s -> s.atomic.incrementAndGet());
     }
 
     /** The program sees 0 before the write and 1 after it. */
