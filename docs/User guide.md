@@ -72,11 +72,14 @@ test in whichever thread it occurs. So does an exception of the strategy itself 
 the program catches it: the strategy has lost an event, so the rest of the exploration cannot be trusted. An `Error`
 thrown there counts as one of the program, so it does not fail the test if the program catches it. An assumption that
 does not hold (`JmcAssume`) is no failure. The rule: a failed assumption stops the task there for good, and its clean-up
-counts for nothing. What the task did before, and what the other threads do, counts. This version does not keep the rule
-in full: the `finally` blocks of the stopped thread run, it leaves its `synchronized` blocks, and the other threads see
-what this writes and that it releases a lock. So a check can report a failure that exists only because of this clean-up;
-no failure is missed. The processes of the message-passing API have
-[their own rules](must-api.md#failures-finally-assertions).
+counts for nothing. What the task did before, and what the other threads do, counts. The task keeps its locks and
+monitors, and a thread that joins it waits for ever; such an execution counts as blocked. Its `finally` blocks run only
+when the execution is over, and nothing in them is a failure, with one exception: if the memory or the stack of the JVM
+runs out there, the test fails, because JMC itself may have been cut short. A loop there that catches every `Throwable`
+can keep the check from ending. If another thread waits for the stopped task in a way that Java can end, by
+`awaitTermination` with a time limit, or after `shutdownNow` or `Future.cancel`, the test ends with "not supported": JMC
+has no execution in which that wait ends. The estimation strategies do not follow the rule; there the other threads see
+the clean-up. The processes of the message-passing API have [their own rules](must-api.md#failures-finally-assertions).
 
 ## Time limits
 

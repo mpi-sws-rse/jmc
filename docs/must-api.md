@@ -307,11 +307,12 @@ visible message may name main, a visible role or a payload-nameable role, never 
   `assert` statements need `-ea` on the launcher's JVM; `throw new AssertionError(...)` works without it. The
   launcher tests `exit1_assertionInProcess`, `exit1_assertionInMain` and `exit1_assertionInMain_onLastIteration`
   (`core/src/test/java/org/mpi_sws/jmc/mp/launch/MpLauncherTest.java`) prove this.
-- A `finally` block of a process may run after the process was stopped; it must not block, loop, use this
-  API or, if the check models shared memory, use that. Under `mp-state` and `mp-random` a call of this API from
-  such code has no effect and stops the process again, what the code throws is no failure, and a process it starts
-  does not run; the verdict is that of the program without that code. A process is stopped in this way only when no
+- A `finally` block of a process may run after the process was stopped; it must not block or loop. Under `must`,
+  `mp-state` and `mp-random` a call of this API from such code has no effect and stops the process again, what the code
+  throws is no failure, and a process it starts does not run; the verdict is that of the program without that code. The
+  same holds for shared memory if the check models it under `must`. A process is stopped in this way only when no
   process can run any more, when main has returned and it is a daemon, or when the search has finished with this
-  execution. What such code writes to shared memory is not covered, nor what a process other than main does after it
-  has awaited a stopped process that went on. All this is about a process that waits or has called
-  `MpProcess.assume(false)`; after `JmcAssume.assume(false)` the clean-up still has its effect in this version.
+  execution. Under `mp-state`, what such code writes to shared memory is not covered, nor what a process other than main
+  does after it has awaited a stopped process that went on. All this is about a process that waits or whose assumption
+  has failed. `JmcAssume.assume(false)` does the same as `MpProcess.assume(false)` under `must` and `mp-random`;
+  `mp-state` does not accept it.

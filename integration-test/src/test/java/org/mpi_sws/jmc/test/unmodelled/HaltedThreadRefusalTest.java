@@ -2,7 +2,6 @@ package org.mpi_sws.jmc.test.unmodelled;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
@@ -34,32 +33,30 @@ public class HaltedThreadRefusalTest {
     /** The assumption is in a removed task of a pool, which main runs itself: it is an assumption of main. */
     @ParameterizedTest
     @CsvSource({"random, false", "random, true", "trust, false", "trust, true"})
-    void afterARemovedTask(String strategy, boolean scheduled) {
-        JmcCheckerException e =
-                failure(
-                        strategy,
-                        () -> {
-                            ExecutorService pool =
-                                    scheduled
-                                            ? Executors.newScheduledThreadPool(1)
-                                            : Executors.newFixedThreadPool(1);
-                            ReentrantLock lock = new ReentrantLock();
-                            lock.lock();
-                            pool.execute(
-                                    () -> {
-                                        lock.lock();
-                                        lock.unlock();
-                                    });
-                            pool.execute(() -> JmcAssume.assume(false));
-                            List<Runnable> removed = pool.shutdownNow();
-                            lock.unlock();
-                            try {
-                                removed.get(removed.size() - 1).run();
-                            } finally {
-                                new Semaphore(1);
-                            }
-                        });
-        assertTrue(e.getMessage().contains("not supported"), e.getMessage());
+    void afterARemovedTask(String strategy, boolean scheduled) throws Exception {
+        isBlocked(
+                strategy,
+                () -> {
+                    ExecutorService pool =
+                            scheduled
+                                    ? Executors.newScheduledThreadPool(1)
+                                    : Executors.newFixedThreadPool(1);
+                    ReentrantLock lock = new ReentrantLock();
+                    lock.lock();
+                    pool.execute(
+                            () -> {
+                                lock.lock();
+                                lock.unlock();
+                            });
+                    pool.execute(() -> JmcAssume.assume(false));
+                    List<Runnable> removed = pool.shutdownNow();
+                    lock.unlock();
+                    try {
+                        removed.get(removed.size() - 1).run();
+                    } finally {
+                        new Semaphore(1);
+                    }
+                });
     }
 
     private static void unlockWithoutTheLock() {
@@ -244,10 +241,6 @@ public class HaltedThreadRefusalTest {
                         }
                     }
                 });
-    }
-
-    private static JmcCheckerException failure(String strategy, Runnable program) {
-        return assertThrows(JmcCheckerException.class, () -> check(strategy, program));
     }
 
     /** No execution of the program is complete, and the report names nothing that JMC could not do. */

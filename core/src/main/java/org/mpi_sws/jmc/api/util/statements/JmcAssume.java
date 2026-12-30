@@ -15,9 +15,9 @@ import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
  * schedules that satisfy a precondition.
  *
  * <p>The rule: a failed assumption stops the task there for good, and its clean-up counts for nothing.
- * What the task did before, and what the other tasks do, counts. At present the {@code finally} blocks
- * of the task still run and the other tasks see their effects, so a check can report a failure that
- * exists only because of them.
+ * What the task did before, and what the other tasks do, counts. The {@code finally} blocks of the task
+ * run only when the execution is over. The estimators do not follow the rule: there the other tasks
+ * see what these blocks do.
  */
 public class JmcAssume {
 
