@@ -24,11 +24,12 @@ final class JmcFinalizerClass {
      * Adds the notes.
      *
      * @param classFile a class with a finalizer
-     * @return the class with the notes
+     * @return the class with the notes, or {@code classFile} itself if it needs none
      */
     static byte[] note(byte[] classFile) {
         ClassNode node = new ClassNode();
         new ClassReader(classFile).accept(node, 0);
+        boolean noted = false;
         for (MethodNode method : node.methods) {
             if (method.instructions.size() == 0
                     || method.name.equals("<clinit>")
@@ -46,6 +47,10 @@ final class JmcFinalizerClass {
                             "(Ljava/lang/String;)V",
                             false));
             method.instructions.insert(note);
+            noted = true;
+        }
+        if (!noted) {
+            return classFile;
         }
         ClassWriter writer = new ClassWriter(ClassWriter.COMPUTE_MAXS);
         node.accept(writer);
