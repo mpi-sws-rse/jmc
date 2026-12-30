@@ -63,9 +63,11 @@ Optional<MpMessage> r = Channel.tryRecv(M);           // non-blocking
   (a change is reported as nondeterminism). Graph files mark a hidden event with `"hidden":true`.
 - **Guards** must be pure and deterministic, read only their argument and captured locals or final fields (under
   `mp-state` captured locals only, see [its restrictions](#the-mp-state-strategy)), never call the JMC API (not even
-  `MpProcess.self()`; capture the id before the receive) and never throw. A guard that throws fails the receiver. A
-  final field must have been written before the constructor gives its object to anyone, for example to a process that
-  it spawns; copy the value into a local variable otherwise.
+  `MpProcess.self()`; capture the id before the receive) and never throw. A guard that throws fails the receiver.
+- **Final fields** are not checked by the message-passing strategies without `readValues=true`, not even for ownership.
+  A constructor must write them before it gives its object to anyone, for example to a process that it spawns; else a
+  read by that process, or by a guard, can be too early, and no strategy for message passing reports it. Copy the value
+  into a local variable otherwise.
 - **Fields** (`must` with the agent option `readValues=true`). A field or array element has, before its first access in
   an execution, the value that is in memory. So an object that was made outside the check keeps what the execution
   before wrote into it; make the objects inside the checked program. Writes by the JDK or by classes that the agent

@@ -136,7 +136,7 @@ final class ClassHierarchy {
     }
 
     /** Whether a value of the type {@code from} can be assigned to the type {@code to}. */
-    private boolean isAssignable(String to, String from) {
+    boolean isAssignable(String to, String from) {
         if (to.equals(OBJECT)) {
             return true;
         }

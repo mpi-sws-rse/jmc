@@ -2,8 +2,8 @@ package org.mpi_sws.jmc.test.mpmem;
 
 import java.awt.Point;
 import java.util.AbstractList;
-import java.util.Arrays;
 import java.util.List;
+import java.util.stream.IntStream;
 import org.mpi_sws.jmc.api.mp.MpProcess;
 
 /** The programs of {@link MpFinalFieldTest}. Each adds what its process has read. */
@@ -52,8 +52,8 @@ final class MpFinalFieldProgram {
     }
 
     static void anArrayFilledByTheJdk(List<String> seen) {
-        int[] numbers = new int[2];
-        Arrays.fill(numbers, 3);
+        // the JDK writes the elements without an event
+        int[] numbers = IntStream.of(3, 3).toArray();
         MpProcess.Handle reader = MpProcess.spawn("reader", () -> seen.add("" + numbers[1]));
         numbers[1] = 7;
         reader.await();
@@ -81,8 +81,8 @@ final class MpFinalFieldProgram {
     }
 
     static void readsAnElementThatTheJdkHasWritten(List<String> seen) {
-        int[] numbers = new int[2];
-        Arrays.fill(numbers, 3);
+        // the JDK writes the elements without an event
+        int[] numbers = IntStream.of(3, 3).toArray();
         both(() -> seen.add("" + numbers[1]), () -> numbers[1] = 7);
     }
 

@@ -714,11 +714,14 @@ public class JmcReadWriteVisitor {
         /**
          * Whether the method of the JDK writes fields of objects of the program, which JMC does not see. A write
          * by reflection is reported or refused by {@code JmcFieldAccess}. Not found: a call by a method reference
-         * or method handle, and one in a class that is not instrumented.
+         * or method handle, and one in a class that is not instrumented, such as an enum.
          */
-        private static boolean writesFieldsUnseen(String owner, String name) {
-            return (owner.equals("java/io/ObjectInputStream") || owner.equals("java/io/ObjectInput"))
-                    && (name.equals("readObject") || name.equals("readUnshared"));
+        private boolean writesFieldsUnseen(String owner, String name) {
+            return (name.equals("readObject") || name.equals("readUnshared"))
+                    && (owner.equals("java/io/ObjectInputStream")
+                            || owner.equals("java/io/ObjectInput")
+                            || hierarchy != null
+                                    && hierarchy.isAssignable("java/io/ObjectInput", owner));
         }
 
         private void noteUnknown(String called, String name, boolean kept) {

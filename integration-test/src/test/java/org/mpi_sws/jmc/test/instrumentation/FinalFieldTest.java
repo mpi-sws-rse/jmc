@@ -139,31 +139,42 @@ class FinalFieldTest {
                 e.getMessage());
     }
 
-    /** trust does not see the write by reflection: it shows one of the two results, and the report says so. */
+    private JmcModelCheckerReport checkWithTrust(Runnable program) throws Exception {
+        return check(
+                new TrustStrategy(
+                        1L, TrustStrategy.SchedulingPolicy.FIFO, false, reports.toString()),
+                100,
+                program);
+    }
+
+    /** The reads of the field are no events, so a write by reflection cannot be ordered with them. */
     @Test
-    void aWriteByReflectionIsNamedInTheReport() throws Exception {
-        List<String> seen = new ArrayList<>();
-        JmcModelCheckerReport report =
-                check(
-                        new TrustStrategy(
-                                1L, TrustStrategy.SchedulingPolicy.FIFO, false, reports.toString()),
-                        100,
-                        () -> seen.add(FinalFieldPrograms.writtenByReflection()));
-        assertEquals(1, seen.size(), seen.toString());
+    void aWriteByReflectionIsRefused() {
+        JmcCheckerException e =
+                assertThrows(
+                        JmcCheckerException.class,
+                        () -> checkWithTrust(FinalFieldPrograms::writtenByReflection));
         assertTrue(
-                report.getLimits().toString().contains("by reflection or deserialization"),
+                e.getMessage().startsWith("not supported: a write to the final field ")
+                        && e.getMessage().endsWith(".v by reflection"),
+                e.getMessage());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aWriteByDeserializationIsNamedInTheReport(boolean ownStream) throws Exception {
+        List<Integer> seen = new ArrayList<>();
+        JmcModelCheckerReport report =
+                checkWithTrust(() -> seen.add(FinalFieldPrograms.deserialized(ownStream)));
+        assertEquals(List.of(5), seen);
+        assertTrue(
+                report.getLimits().toString().contains("a write of a field by deserialization"),
                 report.getLimits().toString());
-        assertEquals(
-                List.of(),
-                check(
-                                new TrustStrategy(
-                                        1L,
-                                        TrustStrategy.SchedulingPolicy.FIFO,
-                                        false,
-                                        reports.toString()),
-                                100,
-                                FinalFieldPrograms::publishedByARace)
-                        .getLimits());
+    }
+
+    @Test
+    void aProgramWithoutSuchWritesHasNoLimit() throws Exception {
+        assertEquals(List.of(), checkWithTrust(FinalFieldPrograms::publishedByARace).getLimits());
     }
 
     /** Counts the events of a check by type, and those that name the field of a message. */

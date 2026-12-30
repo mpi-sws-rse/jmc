@@ -1,5 +1,12 @@
 package org.mpi_sws.jmc.test.instrumentation;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.ObjectInputStream;
+import java.io.ObjectOutputStream;
+import java.io.Serializable;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.List;
@@ -378,6 +385,40 @@ final class FinalFieldPrograms {
         String result = "" + object.v;
         join(writer);
         return result;
+    }
+
+    private static final class Saved implements Serializable {
+        private static final long serialVersionUID = 1;
+
+        final int v;
+
+        Saved(int v) {
+            this.v = v;
+        }
+    }
+
+    private static final class OwnStream extends ObjectInputStream {
+        OwnStream(InputStream in) throws IOException {
+            super(in);
+        }
+    }
+
+    /** Writes an object and reads it back, which writes its final field without a constructor. */
+    static int deserialized(boolean ownStream) {
+        try {
+            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+            ObjectOutputStream out = new ObjectOutputStream(bytes);
+            out.writeObject(new Saved(5));
+            out.close();
+            InputStream in = new ByteArrayInputStream(bytes.toByteArray());
+            if (ownStream) {
+                OwnStream own = new OwnStream(in);
+                return ((Saved) own.readObject()).v;
+            }
+            return ((Saved) new ObjectInputStream(in).readObject()).v;
+        } catch (IOException | ClassNotFoundException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     static String immutableWithHashCode() {
