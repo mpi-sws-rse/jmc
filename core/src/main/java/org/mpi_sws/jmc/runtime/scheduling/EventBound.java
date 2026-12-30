@@ -24,6 +24,9 @@ final class EventBound {
     /** The number of steps of the task that is being stopped, in its clean-up code. */
     private long afterTheStop;
 
+    /** The task that is being stopped, or 0. */
+    private long stopped;
+
     /** The number of events of each task, by task id. */
     private long[] eventsOfTask = new long[16];
 
@@ -57,6 +60,7 @@ final class EventBound {
     synchronized void reset() {
         events = 0;
         afterTheStop = 0;
+        stopped = 0;
         message = null;
         ended = false;
         Arrays.fill(eventsOfTask, 0);
@@ -90,9 +94,12 @@ final class EventBound {
         return passed();
     }
 
-    /** The next task is stopped, with a count of its own. */
-    synchronized void nextStop() {
-        afterTheStop = 0;
+    /** A task is stopped. It has a count of its own, which goes on if the same task is stopped again. */
+    synchronized void nextStop(long task) {
+        if (task != stopped) {
+            stopped = task;
+            afterTheStop = 0;
+        }
     }
 
     /**

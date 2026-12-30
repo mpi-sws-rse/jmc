@@ -317,7 +317,7 @@ public class Scheduler {
         }
         LOGGER.debug("The next task to be stopped: {}", taskId);
         RegionProfiler.decidedStop(taskId);
-        bound.nextStop();
+        bound.nextStop(taskId);
         setCurrentTask(taskId);
         // We must reset the stopAllMode flag before trying to stop the main (last remaining active) thread
         if (taskId == 1L && !deadlock) {
