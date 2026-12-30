@@ -74,6 +74,7 @@ class CleanUpUsesAClassFirstTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"must", "mp-random"})
+    @RefusedAtFirstUse
     void ofAProcess(String strategy) throws Exception {
         Use use = uses.get(strategy);
         check(
