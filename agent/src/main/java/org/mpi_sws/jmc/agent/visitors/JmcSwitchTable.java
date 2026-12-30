@@ -142,8 +142,9 @@ final class JmcSwitchTable {
             public void visitCode() {
                 super.visitCode();
                 order("begin");
-                call("startStaticInitEventWithoutYield");
+                // From here on a throwable is a failed initializer, also one of the call below.
                 super.visitLabel(start);
+                call("startStaticInitEventWithoutYield");
             }
 
             @Override
@@ -169,8 +170,8 @@ final class JmcSwitchTable {
                             1,
                             new Object[] {"java/lang/Throwable"});
                 }
-                call("endStaticInitEventWithoutYield");
                 // The runtime refuses to go on with a check in which an initializer has failed.
+                // First this: the call after it can throw too.
                 super.visitInsn(Opcodes.DUP);
                 super.visitLdcInsn(type);
                 super.visitInsn(Opcodes.SWAP);
@@ -180,6 +181,7 @@ final class JmcSwitchTable {
                         "failed",
                         "(Ljava/lang/Class;Ljava/lang/Throwable;)V",
                         false);
+                call("endStaticInitEventWithoutYield");
                 super.visitInsn(Opcodes.ATHROW);
                 super.visitMaxs(maxStack, maxLocals);
             }
