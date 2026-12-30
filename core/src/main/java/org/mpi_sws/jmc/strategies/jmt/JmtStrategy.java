@@ -122,10 +122,10 @@ import java.util.function.UnaryOperator;
  * and only those of the runs of one check. A write that reports no event is not noticed,
  * and a later run then starts from changed memory without an error: a write in code that
  * is not instrumented, which is the code of a class with a finalizer, of an enum, of a
- * class or method marked as ignored, and of the classes of the Java library, such as a
+ * class marked as ignored, and of the classes of the Java library, such as a
  * collection that is created outside the test method and changed by every run. The same
- * holds for an element that is set in a {@code Vector} or a {@code Stack}: under this
- * strategy only the lock of such a call is an event.
+ * holds for an element that is set in, or a call that only reads, a {@code Vector} or a
+ * {@code Stack}: under this strategy only the lock of such a call is an event.
  * Every event the strategy has no case for is rejected with {@link
  * JmcUnsupportedEventException}: {@code tryLock} with a timeout, futures, executors, message
  * passing and parking among them, and also the join of a thread that is not started. The

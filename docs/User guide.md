@@ -515,10 +515,11 @@ Under `jmt`, `jmt-blocked` and `jmt-well-behaved`, a check ends with "not suppor
 the field ...") when an execution reads or writes a field or an element of an object that is not created again in every
 execution, such as one that the test creates before the check, after an earlier execution has written any field or
 element of it: create the object inside the test method, so that every execution has its own. A counter that the test
-keeps over all executions on purpose belongs in a class or method with `@JmcIgnoreInstrumentation`.
-Not noticed: a change that JMC is not told of, such as one of a collection of the Java library (`ArrayList`, `HashMap`),
-an element set in a `Vector` or `Stack`, or a write in code that is not instrumented; the next execution then starts
-from the changed object.
+keeps over all executions on purpose belongs, with the code that changes it, in a class with
+`@JmcIgnoreInstrumentation`.
+Not noticed: a change or a read that JMC is not told of, such as one of a collection of the Java library (`ArrayList`,
+`HashMap`), an element set in a `Vector` or `Stack` or a read of one (`get`, `size`), or an access in code that is
+not instrumented; the execution then goes on from the changed object.
 
 An enum constant is one object for the whole JVM: it is not created again in every execution, and its fields are not
 set again. A check ends with "not supported" when instrumented code, or the enum itself, reads or writes a field of a
