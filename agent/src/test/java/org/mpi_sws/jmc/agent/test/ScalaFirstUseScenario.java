@@ -18,8 +18,8 @@ import org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException;
 import org.mpi_sws.jmc.runtime.StaticInit;
 
 /**
- * Runs one program of the directory {@code scala-first-use}, {@code scala-library-calls} or {@code
- * scala-symbols}, or the
+ * Runs one program of the directory {@code scala-first-use}, {@code scala-library-calls}, {@code
+ * scala-symbols}, {@code scala-console} or {@code scala-streams}, or the
  * global pool outside a check, in a JVM of its own. The classes are defined as the agent transforms them. Prints one {@code KEY=value}
  * line for each fact, then {@code DONE=1}.
  */
