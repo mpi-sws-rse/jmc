@@ -1,5 +1,7 @@
 package org.mpi_sws.jmc.agent.visitors;
 
+import java.util.LinkedHashSet;
+import java.util.Set;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.tree.AbstractInsnNode;
@@ -25,8 +27,9 @@ import org.objectweb.asm.tree.TryCatchBlockNode;
  *
  * <p>Limits. Only the form of {@code javac} is recognized; a class that another compiler adds for
  * the same purpose is instrumented like any class. The initializer calls {@code values()} of each
- * enum: if that is the first use of an enum whose own initializer makes events, the wait
- * described above is still possible.
+ * enum, which can be the first use of that enum: then the initializer of the enum runs inside,
+ * and it can make events. Whoever leaves such a class as it is has to know that its enums are in
+ * use already ({@link #enums}); one that is loaded but not yet initialized is not told apart.
  */
 final class JmcSwitchTable {
 
@@ -80,6 +83,29 @@ final class JmcSwitchTable {
             }
         }
         return true;
+    }
+
+    /**
+     * The enums whose constants the initializer of such a class reads.
+     *
+     * @param classFile a class for which {@link #is} holds
+     * @return the internal names of the enums
+     */
+    static Set<String> enums(byte[] classFile) {
+        Set<String> enums = new LinkedHashSet<>();
+        ClassNode node = new ClassNode();
+        new ClassReader(classFile).accept(node, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+        for (MethodNode method : node.methods) {
+            for (AbstractInsnNode instruction : method.instructions) {
+                if (instruction.getOpcode() == Opcodes.INVOKESTATIC) {
+                    enums.add(((MethodInsnNode) instruction).owner);
+                } else if (instruction.getOpcode() == Opcodes.GETSTATIC
+                        && !((FieldInsnNode) instruction).owner.equals(node.name)) {
+                    enums.add(((FieldInsnNode) instruction).owner);
+                }
+            }
+        }
+        return enums;
     }
 
     /** Whether an instruction is one that filling such an array needs. */
