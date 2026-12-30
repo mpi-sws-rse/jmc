@@ -2946,12 +2946,18 @@ public class MustStrategy extends TrackActiveTasksStrategy
                 && optParam(event, "drainDaemons") == null && !Boolean.TRUE.equals(optParam(event, "assume"));
     }
 
-    /** The fault of a message-passing operation after the iteration's first Block. */
+    /** The fault of a message-passing operation, or of an access to shared memory, after the iteration's first Block. */
     private String afterBlock(long task, JmcRuntimeEvent.Type type) {
-        String what = type == JmcRuntimeEvent.Type.MP_SEND_EVENT ? "a send"
-                : type == JmcRuntimeEvent.Type.ND_EVENT ? "a nondet" : "a receive";
+        String what = switch (type) {
+            case MP_SEND_EVENT -> "a send";
+            case ND_EVENT -> "a nondet";
+            case READ_EVENT -> "a read of shared memory";
+            case WRITE_EVENT -> "a write to shared memory";
+            default -> "a receive";
+        };
+        String operation = memory ? "message-passing operation or access to shared memory" : "message-passing operation";
         return "task " + nameOfId.get(task) + " raised " + what + " after process " + nameOfId.get(firstBlocked)
-                + " was blocked; no message-passing operation may run once a process is blocked (a modeled operation"
+                + " was blocked; no " + operation + " may run once a process is blocked (a modeled operation"
                 + " in a finally block, a suppressed JMC control-flow exception, a thread started from a blocked"
                 + " process's cleanup, or runMain called by the program)";
     }

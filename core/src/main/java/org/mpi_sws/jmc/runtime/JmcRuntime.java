@@ -19,6 +19,8 @@ import org.mpi_sws.jmc.strategies.ReplayableSchedulingStrategy;
 import org.mpi_sws.jmc.strategies.SchedulingStrategy;
 import org.mpi_sws.jmc.strategies.tracker.TrackExecutors;
 
+import java.util.ArrayDeque;
+import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Set;
@@ -112,7 +114,8 @@ public class JmcRuntime {
 
     /**
      * Notes that a limit of the strategy itself (its time limit or a bound of its search, say) has ended the
-     * exploration before every execution was explored. The strategy calls this before it ends the check: the
+     * exploration before every execution was explored, or has cut a part of it while the rest goes on. The
+     * strategy calls this before it ends the check: the
      * report takes the reasons when the check ends, which is before the strategy is torn down.
      *
      * @param limit what ended the exploration, as the report is to say it
@@ -589,8 +592,11 @@ public class JmcRuntime {
         return isTaskHalted() && BY_ASSUMPTION.get() == null;
     }
 
-    /** By what JMC has ended an operation of a thread, and the generation of that. */
-    private record CutShort(long generation, Throwable reason) {}
+    /**
+     * By what JMC has ended an operation of a thread, the generation of that, and whether it stays the
+     * reason whatever follows.
+     */
+    private record CutShort(long generation, Throwable reason, boolean kept) {}
 
     /**
      * Set if an event, a wait for a turn or an acquire of a lock of the calling thread has ended by a
@@ -599,9 +605,60 @@ public class JmcRuntime {
      */
     private static final ThreadLocal<CutShort> CUT_SHORT = new ThreadLocal<>();
 
-    /** Notes that an operation of the calling thread ends by a throwable that Java does not have there. */
+    /**
+     * Notes that an operation of the calling thread ends by a throwable that Java does not have there. A
+     * stop of the task stays the reason: what ends an operation of its clean-up is only a consequence. Two
+     * things that happen in the clean-up take its place, and the first of them stays, also if the program
+     * catches it: a request to run the execution again, and an exception of the strategy on an event that
+     * is no refusal of an operation. If nothing has stopped the task, or only its own
+     * assumption, the check fails with the exception of a strategy in any case ({@link #updateEvent}). After a
+     * stop by JMC it does so only if the exception is main's and main ends by a throwable.
+     */
     public static void noteCutShort(Throwable reason) {
-        CUT_SHORT.set(new CutShort(Generation.ofCallingThread(), reason));
+        noteCutShort(reason, false);
+    }
+
+    /**
+     * As {@link #noteCutShort(Throwable)}.
+     *
+     * @param byTheStrategy whether an exception of the strategy would arrive here
+     */
+    private static void noteCutShort(Throwable reason, boolean byTheStrategy) {
+        long generation = Generation.ofCallingThread();
+        CutShort first = CUT_SHORT.get();
+        boolean kept = isReexecution(reason);
+        if (first != null && first.generation() == generation) {
+            if (first.kept()) {
+                return;
+            }
+            if (first.reason().getClass() == HaltTaskException.class) {
+                kept |= byTheStrategy && isError(reason);
+                if (!kept) {
+                    return;
+                }
+            }
+        }
+        CUT_SHORT.set(new CutShort(generation, reason, kept));
+    }
+
+    private static boolean isReexecution(Throwable reason) {
+        return reason.getClass() == HaltExecutionException.class
+                && ((HaltExecutionException) reason).isReexecutionNeeded();
+    }
+
+    /** Whether this is a halt for an exception that neither refuses an operation nor stops anything. */
+    private static boolean isError(Throwable reason) {
+        if (reason.getClass() != HaltExecutionException.class || isReexecution(reason)) {
+            return false;
+        }
+        Throwable cause = ((HaltExecutionException) reason).givenCause();
+        if (cause != null && cause.getClass() == RuntimeException.class && cause.getCause() != null) {
+            cause = cause.getCause();
+        }
+        return !(cause instanceof JmcUnsupportedEventException
+                || cause instanceof JmcUnsupportedFeatureException
+                || cause != null && cause.getClass() == HaltTaskException.class
+                || cause != null && isReexecution(cause));
     }
 
     private static HaltExecutionException stopped(HaltExecutionException reason) {
@@ -646,6 +703,49 @@ public class JmcRuntime {
     }
 
     /**
+     * The error of the virtual machine, such as a stack that is too small, for which a task has ended: the throwable
+     * itself, a cause of it, or one that {@code close()} has thrown and Java has suppressed. It is reported even if the
+     * task was stopped before, because it can have cut short what JMC does itself; but not while all tasks are being
+     * stopped, nor after the bound of events. Not found is one inside an exception class of the program: a class can
+     * override {@code getCause()}, and no code of the program is run here.
+     *
+     * @return the error, or {@code null}
+     */
+    public static VirtualMachineError errorOfTheVirtualMachine(Throwable thrown) {
+        if (thrown == null) {
+            return null;
+        }
+        if (thrown instanceof VirtualMachineError error) {
+            // At once: there may be no memory for the rest.
+            return error;
+        }
+        ArrayDeque<Throwable> left = new ArrayDeque<>();
+        left.add(thrown);
+        // Causes can form a cycle.
+        for (int seen = 0; !left.isEmpty() && seen < 100; seen++) {
+            Throwable t = left.remove();
+            if (t instanceof VirtualMachineError error) {
+                return error;
+            }
+            if (t.getClass().getName().startsWith("java.") && t.getCause() != null) {
+                left.add(t.getCause());
+            }
+            left.addAll(Arrays.asList(t.getSuppressed()));
+        }
+        return null;
+    }
+
+    /**
+     * If the calling task is halted, also by its own assumption, throws what has halted it. Called with what
+     * the code of the task has thrown in the end: that is then no behaviour of the program.
+     */
+    public static void rethrowIfHalted() {
+        if (isTaskHalted()) {
+            haltAgain();
+        }
+    }
+
+    /**
      * Stops the calling task because it waits for the result of a task that JMC has stopped: the program
      * would never get one.
      *
@@ -653,12 +753,14 @@ public class JmcRuntime {
      */
     public static void stopWith(Throwable reason) {
         noteStop();
-        if (reason != null
-                && reason.getClass() == HaltExecutionException.class
-                && ((HaltExecutionException) reason).isReexecutionNeeded()) {
-            throw HaltExecutionException.reexecutionNeeded();
+        if (reason != null && isReexecution(reason)) {
+            HaltExecutionException halt = HaltExecutionException.reexecutionNeeded();
+            noteCutShort(halt);
+            throw halt;
         }
-        throw HaltTaskException.blocked(currentTask());
+        HaltTaskException halt = HaltTaskException.blocked(currentTask());
+        noteCutShort(halt);
+        throw halt;
     }
 
     /**
@@ -668,14 +770,13 @@ public class JmcRuntime {
      * @param reason what the code has thrown, or {@code null} if it has returned
      */
     public static void stopAgain(Throwable reason) {
-        boolean byAssumption = BY_ASSUMPTION.get() != null;
-        try {
+        if (BY_ASSUMPTION.get() == null || reason != null && isReexecution(reason)) {
             stopWith(reason);
-        } finally {
-            if (byAssumption) {
-                BY_ASSUMPTION.set(Boolean.TRUE);
-            }
         }
+        // Not noted as what has cut an operation short: the clean-up goes on as in Java.
+        noteStop();
+        BY_ASSUMPTION.set(Boolean.TRUE);
+        throw HaltTaskException.blocked(currentTask());
     }
 
     /**
@@ -794,7 +895,9 @@ public class JmcRuntime {
      *   <li>nothing is one if the runtime had told the task to stop before ({@link
      *       #noteStop()}), while the scheduler is stopping all tasks, or once the execution
      *       was ended for its number of events: what a task throws on its way out,
-     *       from a {@code finally} block for example, is not a behaviour of the program;
+     *       from a {@code finally} block for example, is not a behaviour of the program. Only an
+     *       error of the virtual machine is one after such a stop of this task
+     *       ({@link #errorOfTheVirtualMachine});
      *   <li>an {@link Error} (a failed assertion, a linkage error) is one, wherever the program
      *       threw it, unless it is a {@link ThreadExit};
      *   <li>an operation that the strategy refused ({@link JmcUnsupportedEventException}) is
@@ -840,8 +943,12 @@ public class JmcRuntime {
             // The program's own claim after a failed assumption says nothing, and the worker of a pool has no next
             // task then. A refusal and a failure of the strategy count: the other tasks go on without what the
             // task would have done.
+            // Not for the next task of the thread, which could not run if the stopped one waits for ever.
+            VirtualMachineError ofTheJvm = isTaskHalted() ? errorOfTheVirtualMachine(error) : null;
             if (error == null
-                    || stoppedBefore && (BY_ASSUMPTION.get() == null || error instanceof Error)) {
+                    || stoppedBefore
+                            && ofTheJvm == null
+                            && (BY_ASSUMPTION.get() == null || error instanceof Error)) {
                 return text;
             }
             Scheduler stopping = scheduler;
@@ -850,7 +957,9 @@ public class JmcRuntime {
                 return text;
             }
             Throwable failure = null;
-            if (error instanceof Error) {
+            if (ofTheJvm != null) {
+                failure = ofTheJvm;
+            } else if (error instanceof Error) {
                 failure = error instanceof ThreadExit ? null : error;
             } else if (error instanceof JmcUnsupportedEventException) {
                 failure = error;
@@ -870,6 +979,9 @@ public class JmcRuntime {
                     } catch (Throwable unexpected) {
                         recorded = "unreadable";
                     }
+                }
+                if (ofTheJvm != null) {
+                    recorded += " (in the clean-up of a task that JMC had stopped)";
                 }
                 TASK_FAILURES.putIfAbsent(generation, new TaskFailure(taskId, failure, recorded));
             }
@@ -1289,7 +1401,8 @@ public class JmcRuntime {
      * for that iteration.
      *
      * <p>If the strategy fails, the caller gets the failure as a halt of the execution, and the check
-     * fails with it, even if the program catches the halt.
+     * fails with it, even if the program catches the halt. In the clean-up of a task that JMC has stopped, other
+     * than by an assumption of the task, it does so only if the task is main and main ends by a throwable.
      *
      * @param event to be added
      */
@@ -1310,7 +1423,7 @@ public class JmcRuntime {
             StartedThreads.note(event);
             deliver(event);
         } catch (Throwable t) {
-            noteCutShort(t);
+            noteCutShort(t, true);
             if (t instanceof HaltExecutionException) {
                 // The program can catch it, and then nobody else learns that the strategy has failed.
                 taskFailed(event.getTaskId(), t);

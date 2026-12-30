@@ -269,6 +269,8 @@ public class JmcModelChecker {
         // Number of iterations for which initIteration returned, i.e. that actually ran. The loop
         // counter alone cannot give this, because a strategy may end the run from initIteration.
         int completedIterations = 0;
+        // Whether the checking ended without a failure.
+        boolean passed = false;
         RegionProfiler.begin();
         try {
             LOGGER.info("JMC checker started");
@@ -391,18 +393,16 @@ public class JmcModelChecker {
                             // assertion, a halt): a failure of the reset, such as a debug-mode
                             // consistency check that requires every task to end with a finish event,
                             // which a thread stopped by that failure has not, must not replace it.
-                            if (successfulIteration) {
+                            // Nor does it replace a refusal, which can be recorded during the reset.
+                            if (successfulIteration && JmcRefusal.refused() == null) {
                                 throw resetFailure;
                             }
-                            LOGGER.warn(
-                                    "Iteration {} failed; the reset after it also failed, "
-                                            + "not reported in its place: {}",
-                                    iteration,
-                                    resetFailure.getMessage());
+                            logResetFailure(iteration, resetFailure);
                         } catch (Error resetFailure) {
                             if (JmcRefusal.refused() == null) {
                                 throw resetFailure;
                             }
+                            logResetFailure(iteration, resetFailure);
                         }
                         RegionProfiler.iterationCommit(started);
                         if (iteration % 50000 == 0) {
@@ -470,6 +470,7 @@ public class JmcModelChecker {
                             ((ExecutionReportingStrategy) JmcRuntime.strategy())
                                     .exploredExecutions();
                 }
+                passed = true;
                 report.setTotalIterations(completedIterations);
                 String incomplete = JmcRuntime.incomplete();
                 if (incomplete == null) {
@@ -483,6 +484,7 @@ public class JmcModelChecker {
                             completedIterations);
                 }
             } else if (e.isTimeout()) {
+                passed = true;
                 report.setTotalIterations(
                         JmcRuntime.strategy() instanceof ExecutionReportingStrategy
                                 ? ((ExecutionReportingStrategy) JmcRuntime.strategy())
@@ -500,22 +502,20 @@ public class JmcModelChecker {
                 }
             }
         } catch (Exception e) {
-            report.setErrorIteration(-1);
-            report.setErrorMessage(
-                    String.format(
-                            "Model checking failed with unexpected exception: %s", e.getMessage()));
-            LOGGER.error("Model checking failed with unexpected exception: {}", e.getMessage());
-            if (e.getCause() != null) {
-                throw new JmcCheckerException(e.getMessage(), e.getCause());
-            } else {
-                throw new JmcCheckerException(e.getMessage(), e);
-            }
+            throw unexpected(e, report);
         } finally {
             RegionProfiler.end(runtimeConfig.getReportPath());
             // The duration runs from startTime to the end of teardown, and is recorded even when
             // teardown throws.
             try {
                 tearDown(report);
+                if (passed) {
+                    // A scheduling step or a delivery that outlasted the last reset can record a
+                    // refusal after it. A thread of the program that is left over records none.
+                    JmcRefusal.throwIfRefused();
+                }
+            } catch (JmcUnsupportedFeatureException e) {
+                throw unexpected(e, report);
             } finally {
                 JmcRefusal.end();
                 report.setTotalTimeMillis(System.currentTimeMillis() - startTime);
@@ -530,6 +530,23 @@ public class JmcModelChecker {
             }
         }
         return report;
+    }
+
+    private static void logResetFailure(int iteration, Throwable resetFailure) {
+        LOGGER.warn(
+                "The reset after iteration {} ended with an exception, which is not reported in place"
+                        + " of the failure or refusal before it: {}",
+                iteration,
+                resetFailure.getMessage());
+    }
+
+    /** The exception for an unexpected end of the checking, which is put into the report as well. */
+    private static JmcCheckerException unexpected(Exception e, JmcModelCheckerReport report) {
+        report.setErrorIteration(-1);
+        report.setErrorMessage(
+                String.format("Model checking failed with unexpected exception: %s", e.getMessage()));
+        LOGGER.error("Model checking failed with unexpected exception: {}", e.getMessage());
+        return new JmcCheckerException(e.getMessage(), e.getCause() != null ? e.getCause() : e);
     }
 
     /** Tears the runtime down. A failure of that does not replace a refusal. */
@@ -578,6 +595,8 @@ public class JmcModelChecker {
      * with which the strategy ends the replay when the iteration is reset takes the place of
      * that failure in the report. If the run made a call that JMC does not support, that
      * refusal is thrown at the end and is the text of the report, in place of everything else.
+     * That includes one recorded during the tear-down after main has failed; {@link #check} reports
+     * the failure of main then.
      *
      * @param target the test target to replay
      * @throws JmcCheckerException if an error occurs during replay (e.g. deriving the runtime
@@ -660,10 +679,11 @@ public class JmcModelChecker {
             throw e;
         } finally {
             long endTime = System.currentTimeMillis();
-            String refused = JmcRefusal.refused();
+            String refused;
             try {
                 tearDown(dummyReport);
             } finally {
+                refused = JmcRefusal.refused();
                 JmcRefusal.end();
             }
             dummyReport.setTotalTimeMillis(endTime - startTime);
@@ -695,9 +715,9 @@ public class JmcModelChecker {
         try {
             HaltTaskException halted = null;
             try {
-                target.invoke();
+                invoke(target);
             } catch (Throwable e) {
-                if (JmcRuntime.strategy().endedInDeadlock()) {
+                if (JmcRuntime.strategy().endedInDeadlock() && JmcRuntime.errorOfTheVirtualMachine(e) == null) {
                     LOGGER.debug("Main ended after a deadlock by {}", e.getClass().getName());
                 } else if (runOn && e instanceof HaltTaskException) {
                     JmcRuntime.checkBound();
@@ -745,7 +765,9 @@ public class JmcModelChecker {
                 }
                 throw HaltCheckerException.error(message);
             }
-            if (JmcRuntime.endsForDeadlock() && !JmcRuntime.strategy().endedInDeadlock()) {
+            if (JmcRuntime.endsForDeadlock()
+                    && !JmcRuntime.strategy().endedInDeadlock()
+                    && (thrown == null || JmcRuntime.errorOfTheVirtualMachine(thrown) == null)) {
                 // If the strategy has found it, the strategy decides whether the execution counts.
                 throw HaltTaskException.blocked(1L);
             }
@@ -777,6 +799,37 @@ public class JmcModelChecker {
             if (interrupted) {
                 Thread.currentThread().interrupt();
             }
+        }
+    }
+
+    /**
+     * Runs the target. If JMC had stopped main, by an assumption that does not hold for example, what a
+     * {@code finally} block throws after that is not a behaviour of the program, and what has stopped main
+     * is thrown in its place ({@link JmcRuntime#rethrowIfHalted}). Nor is a failure from before the
+     * stop that has not left main a behaviour: if main waits for ever in {@code close()} or a {@code
+     * finally} block, the failure never gets out. An error of the virtual machine is reported
+     * all the same, see {@link JmcRuntime#errorOfTheVirtualMachine}.
+     */
+    private static void invoke(JmcTestTarget target) {
+        try {
+            target.invoke();
+        } catch (Throwable e) {
+            if (JmcRuntime.isTaskHalted()
+                    && JmcRuntime.boundMessage() == null
+                    && !(e instanceof HaltCheckerException)
+                    && !(e instanceof ThreadExit)) {
+                VirtualMachineError error = JmcRuntime.errorOfTheVirtualMachine(e);
+                if (error == null) {
+                    JmcRuntime.rethrowIfHalted();
+                } else {
+                    LOGGER.error("In the clean-up of main, which JMC had stopped: {}", JmcRuntime.textOf(error));
+                    if (isSignal(ExceptionUtil.withoutReflection(e))) {
+                        // It came from close(), and Java throws what was thrown first.
+                        throw error;
+                    }
+                }
+            }
+            throw e;
         }
     }
 }

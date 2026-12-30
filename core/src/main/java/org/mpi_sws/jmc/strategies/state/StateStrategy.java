@@ -122,8 +122,8 @@ import java.util.function.Predicate;
  * handler that catches the halt). That code is no part of an execution of the program: what it throws is
  * no failure, its sends, requests and creations stop it again, and the process counts as ended blocked. A
  * process whose await of it returns all the same is treated alike, and if main's await of it returns, the
- * execution ends there as one in which main is blocked. Limitations: such code in main itself is not
- * told apart, and what it throws is reported as main's failure; and a process released from its await of
+ * execution ends there as one in which main is blocked. What such code
+ * throws in main itself is no failure either. A limitation: a process released from its await of
  * a halted process is resumed once more than it would be had the halt passed through, which counts against
  * the budget of eager steps, so a budget between the two counts gives a search that is not complete where
  * the other gives the program's result. Main is last, whether it can run or is paused: once
