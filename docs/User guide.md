@@ -131,10 +131,9 @@ the execution ends when none can go on.
   other threads have ended. Let the program end such threads, or join them.
 - Threads or pool tasks that wait for each other at a join or `get()` after the end of main are not reported: the
   execution counts as completed. While main itself waits, such a deadlock without a lock hangs the check.
-- When an execution ends, JMC stops the threads that still wait, the one created last first. A check can hang then,
-  without a result, if the clean-up code (`finally`, `catch`) of such a thread waits, by `join()` or `Future.get()`, for
-  a thread or a pool's task that was created before it and has not ended. This holds for `jmt` too. Let clean-up code
-  wait for no thread or task that can wait for ever.
+- When an execution ends, JMC stops the threads that still wait, the one created last first. If the clean-up code
+  (`finally`, `catch`) of such a thread waits, by `join()` or `Future.get()`, for a thread or a pool's task that has not
+  ended, JMC stops it again there.
 
 The strategies `random`, `pct` and `fair-pct` end an execution with main. What the other threads would do after
 that, a failure included, is not seen: let main join its threads. Such a thread still runs its `finally` blocks when it is
@@ -557,9 +556,7 @@ A `JmcRandom` gets its numbers from the strategy under `random`, `pct`, `fair-pc
 on `random`. They try some values, not all. A seed given to `JmcRandom` is ignored. The seed of a check that you have
 stored with an earlier version of JMC can lead to a different execution with this one. The strategies `trust`, `must`, `jmt`
 and `mp-state`, and those built on them, do not give any numbers: the check ends with an error that names the event
-`REACTIVE_EVENT_RANDOM_VALUE`. Under `trust` and `must` this includes a thread that asks in a `finally` block after a
-`JmcAssume` that does not hold, because other threads can see the number. Under `must`, use `Nondet`: every choice is
-explored.
+`REACTIVE_EVENT_RANDOM_VALUE`. Under `must`, use `Nondet`: every choice is explored.
 
 `ThreadLocalRandom` gives each task the same numbers in every execution, and the report of the check says that behaviour
 that needs other numbers is not covered. In an enum, in a class with a finalizer and in a library it is Java's own.

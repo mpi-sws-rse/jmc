@@ -47,8 +47,7 @@ public class JmcRandom extends java.util.Random {
         if (val == null) {
             if (JmcRuntime.isPastItsEnd() || JmcRuntime.isOutside()) {
                 // Outside a check the code runs as plain Java. Past its end it is no part of the execution, and an
-                // exception would replace what stops the task. After a failed assumption of its own the task is
-                // refused: the others can see what it does with the value.
+                // exception would replace what stops the task.
                 return super.next(bits);
             }
             throw JmcRefusal.recorded(
