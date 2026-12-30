@@ -667,7 +667,7 @@ public final class MpLauncher {
                 return usage("--tau, --depth and --cache need --split");
             }
             if (workerDir != null) {
-                // The limits of a worker do not reach the result, so no thread may be left out there.
+                // A worker notes a thread that is left out only after its last result, so none may be left out there.
                 System.clearProperty("jmc.threads.vouched");
                 // The worker summarises when run.json says so (an export or an online check), with the
                 // program's roles; it loads the specification named in run.json, never one of its own.
@@ -1521,7 +1521,7 @@ public final class MpLauncher {
                 }
                 partialNanos = System.nanoTime() - exportStart;
             }
-            printLimits(result);
+            printLimitsOfTheRun(runDir);
             if (result.timedOut()) {
                 // With or without an export: the distinct counts reached so far, marked partial.
                 printPartialCount(result, runDir);
@@ -1549,7 +1549,7 @@ public final class MpLauncher {
         System.out.println("ran:        " + result.ran() + " iterations");
         System.out.println("blocked:    " + result.blockedIterations() + " (counted by the strategy)");
         System.out.println("completed:  " + (result.ran() - result.blockedIterations()));
-        printLimits(result);
+        printLimitsOfTheRun(runDir);
         System.out.println("items:      " + result.itemIterations() + (result.workersLost() == 0 ? ""
                 : "; " + result.workersLost() + " worker(s) lost, the run continued without them"));
         System.out.printf(Locale.ROOT, "elapsed:    %.3f s%n", elapsedSeconds);
@@ -2542,12 +2542,15 @@ public final class MpLauncher {
         return 2;
     }
 
-    /** The limits of a run with {@code --split}: those of the root, whose check ran in this JVM. */
-    private static void printLimits(SplitCoordinator.Result result) {
-        printLimits(CheckLimits.noted());
-        if (result.split()) {
-            System.out.println("limit:      the limits of the workers' executions are only in their logs");
+    /** The limits of a run with {@code --split}: those of the root, whose check ran in this JVM, and of the workers. */
+    private static void printLimitsOfTheRun(Path runDir) {
+        java.util.Set<String> limits = new java.util.LinkedHashSet<>(CheckLimits.noted());
+        try {
+            limits.addAll(SplitWorker.limits(runDir));
+        } catch (IOException | RuntimeException e) {
+            limits.add("the limits of the workers' executions could not be read (" + e + ")");
         }
+        printLimits(List.copyOf(limits));
     }
 
     /** What the result does not cover, one line each; no line if there is nothing. */
