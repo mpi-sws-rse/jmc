@@ -6,8 +6,6 @@ import org.mpi_sws.jmc.strategies.estimation.trust.TrustEstimator;
 import org.mpi_sws.jmc.strategies.trust.Algo;
 import org.mpi_sws.jmc.strategies.trust.ExplorationStack;
 
-import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 
 /**
@@ -69,23 +67,22 @@ public class WgTrustEstimator extends TrustEstimator {
             return items.get(index);
         }
 
-        List<Integer> weights = new ArrayList<>();
+        int totalWeight = 0;
         for (ExplorationStack.Item item : items) {
-            weights.add(item.isBackwardRevisit() ? BWR_WEIGHT : FWR_WEIGHT);
+            totalWeight += weight(item);
         }
-        int[] cumulativeWeights = new int[items.size()];
-
-        int sum = 0;
-        int totalWeight;
-        for (int i = 0; i < weights.size(); i++) {
-            sum += weights.get(i);
-            cumulativeWeights[i] = sum;
-        }
-        totalWeight = sum;
+        // Each child owns as many of the numbers below the sum as its weight says.
         int r = random.nextInt(totalWeight);
-        int index = Arrays.binarySearch(cumulativeWeights, r);
-        if (index < 0) index = -index - 1;
+        int index = 0;
+        while (r >= weight(items.get(index))) {
+            r -= weight(items.get(index));
+            index++;
+        }
         return items.get(index);
+    }
+
+    private int weight(ExplorationStack.Item item) {
+        return item.isBackwardRevisit() ? BWR_WEIGHT : FWR_WEIGHT;
     }
 
     /**
