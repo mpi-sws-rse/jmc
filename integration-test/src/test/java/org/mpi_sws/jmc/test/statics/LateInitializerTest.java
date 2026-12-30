@@ -234,10 +234,16 @@ class LateInitializerTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"random", "pct", "fair-pct", "trust"})
+    @ValueSource(strings = {"random", "pct", "fair-pct"})
     void inAThreadThatCleanUpCodeStarts(String strategy) throws Exception {
         Use use = uses.get("C " + strategy);
-        beginsLate(() -> checkBoth(strategy, use, () -> waitForEver(() -> new Thread(use.first).start())));
+        checkBoth(strategy, use, () -> waitForEver(() -> new Thread(use.first).start()));
+    }
+
+    @Test
+    void inAThreadThatCleanUpCodeStartsUnderTrust() throws Exception {
+        Use use = uses.get("C trust");
+        beginsLate(() -> checkBoth("trust", use, () -> waitForEver(() -> new Thread(use.first).start())));
     }
 
     @ParameterizedTest
