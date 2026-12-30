@@ -28,6 +28,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.mpi_sws.jmc.agent.InstrumentationLevel;
 import org.mpi_sws.jmc.runtime.JmcRefusal;
@@ -806,6 +807,69 @@ class JmcEnumStateTest {
                                 made("made/Constant", "made/Base", Opcodes.ACC_ENUM, false));
         byte[] file = reader(Opcodes.V17, "made/Constant");
         assertSame(file, JmcEnumState.addCalls(file, loader, SCOPE));
+    }
+
+    /** How often the code of an enum, or of a constant without the mark, tells that it uses a field of another class. */
+    private static long usesOfOthers(boolean marked, byte[] reader, Files loader) {
+        ClassNode node = node(reader);
+        node.superName = marked ? "java/lang/Enum" : "made/Marked";
+        node.access |= marked ? Opcodes.ACC_ENUM : 0;
+        ClassWriter writer = new ClassWriter(0);
+        node.accept(writer);
+        loader.with("made/Marked", made("made/Marked", "java/lang/Enum", Opcodes.ACC_ENUM, false));
+        byte[] changed = JmcEnumState.addCalls(writer.toByteArray(), loader, SCOPE);
+        return node(changed).methods.stream()
+                .flatMap(method -> Stream.of(method.instructions.toArray()))
+                .filter(i -> i instanceof MethodInsnNode call && call.name.equals("noteEnumUsesFields"))
+                .count();
+    }
+
+    @Test
+    void fieldsOfOtherClassesInTheCodeOfAnEnum() {
+        byte[] own = reader(Opcodes.V17, "made/Other");
+        byte[] variable = made("made/Other", "java/lang/Object", 0, true);
+        assertEquals(1, usesOfOthers(true, own, new Files().with("made/Other", variable)));
+        assertEquals(
+                1,
+                usesOfOthers(
+                        true,
+                        own,
+                        new Files()
+                                .with("made/Other", made("made/Other", "made/Base", 0, false))
+                                .with("made/Base", made("made/Base", "java/lang/Object", 0, true))),
+                "of a superclass");
+        assertEquals(1, usesOfOthers(true, reader(Opcodes.V17, "java/awt/Point"), new Files()), "outside the scope");
+        assertEquals(1, usesOfOthers(true, own, new Files()), "missing");
+        assertEquals(1, usesOfOthers(true, own, new Files().failingAt("made/Other")), "a loader that throws");
+        assertEquals(
+                0,
+                usesOfOthers(
+                        true,
+                        own,
+                        new Files().with("made/Other", made("made/Other", "java/lang/Enum", Opcodes.ACC_ENUM, true))),
+                "of another enum, which has a call of its own");
+        assertEquals(
+                1,
+                usesOfOthers(
+                        true,
+                        staticReader("made/Other"),
+                        new Files().with("made/Other", madeStatic("made/Other", 0, 0))),
+                "static");
+        assertEquals(
+                0,
+                usesOfOthers(
+                        true,
+                        staticReader("made/Other"),
+                        new Files().with("made/Other", madeStatic("made/Other", 0, Opcodes.ACC_FINAL))),
+                "static and final");
+    }
+
+    /** The agent makes events in the class of a constant that is not marked as an enum. */
+    @Test
+    void fieldsOfOtherClassesInAConstantThatIsNotMarked() {
+        byte[] variable = made("made/Other", "java/lang/Object", 0, true);
+        byte[] own = reader(Opcodes.V17, "made/Other");
+        assertEquals(0, usesOfOthers(false, own, new Files().with("made/Other", variable)));
     }
 
     /** Pins a limit: an owner whose class file cannot be read counts as no enum. */

@@ -178,7 +178,8 @@ states.
         before;
       - a write by code that still runs after the check has ended its process (a `finally` block, say) is not
         looked at;
-      - a write that the agent does not report is not seen: by an enum's own code to a field of another class,
+      - a write that the agent does not report is not seen: by an enum's own code to a field of another class (the
+        result names the enum),
         by a class the agent does not instrument, by a `Field.set` that the program calls through
         `Method.invoke`, and by a handle that a library invokes. A direct `Field.set` is seen; a write by a
         `VarHandle` or `Unsafe` ends the run with "not supported", except in an enum's own code;

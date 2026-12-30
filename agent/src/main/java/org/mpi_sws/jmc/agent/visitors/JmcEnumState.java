@@ -46,8 +46,8 @@ import java.util.function.Predicate;
  * between by the same thread. The calls change neither the operand stack nor the local
  * variables of the code around them, so the stack map frames of the class stay valid.
  *
- * <p>The methods of an enum also tell the runtime when they use a field of another class inside the instrumented
- * packages that is not final: other threads can use it too, and such an access is no event.
+ * <p>The methods of an enum also tell the runtime when they use a field of another class that is not final: other
+ * threads can use it too, and such an access is no event. So they do for a field that is not found.
  *
  * <p>An access by {@code java.lang.reflect.Field} in transformed code is seen by the calls
  * that the agent puts around it, see {@link JmcRefusal#enumFieldRead}.
@@ -138,6 +138,8 @@ final class JmcEnumState {
 
     private ClassVisitor visitor(ClassVisitor next, String className) {
         boolean inEnum = isEnum(className);
+        // The agent makes no events in it. The class of a constant can be one without the mark, which has them.
+        boolean leftOut = info(className).isEnum;
         // Also an enum without such a field: its constructors can use the state of another.
         boolean bracketsInitializer = inEnum;
         return new ClassVisitor(Opcodes.ASM9, next) {
@@ -219,7 +221,7 @@ final class JmcEnumState {
                                         ofClass ? "enumStaticUsed" : "enumStateUsed",
                                         "(Ljava/lang/String;Ljava/lang/String;)V",
                                         false);
-                            } else if (inEnum && isVariableOfAnotherClass(owner, field, ofClass)) {
+                            } else if (leftOut && isVariableOfAnotherClass(owner, field, ofClass)) {
                                 added = true;
                                 super.visitLdcInsn(className.replace('/', '.'));
                                 super.visitMethodInsn(
@@ -318,12 +320,14 @@ final class JmcEnumState {
         return null;
     }
 
-    /** Whether a class inside the instrumented packages that is no enum declares the field, and it is not final. */
+    /** Whether a class that is no enum declares the field, and it is not final; {@code true} if it is not found. */
     private boolean isVariableOfAnotherClass(String owner, String field, boolean ofClass) {
         String type = owner;
-        for (int depth = 0;
-                type != null && depth < 64 && !type.startsWith("[") && inScope.test(type.replace('/', '.'));
-                depth++) {
+        for (int depth = 0; type != null && depth < 64; depth++) {
+            if (type.equals("java/lang/Object")) {
+                // A static field: a constant of an enum, one that a compiler added, or one of an interface, all final.
+                return !ofClass;
+            }
             Info info = info(type);
             String kept = (ofClass ? info.statics : info.fields).get(field);
             if (kept != null) {
@@ -331,7 +335,7 @@ final class JmcEnumState {
             }
             type = info.superName;
         }
-        return false;
+        return true;
     }
 
     private boolean isValue(String descriptor) {

@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.awt.Point;
 import java.util.List;
 import java.util.function.Consumer;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -22,7 +23,11 @@ class EnumCodeTest {
     }
 
     static class Cell extends Base {
-        final int same = 1;
+        final int same;
+
+        Cell() {
+            same = 1;
+        }
 
         int get() {
             return x;
@@ -35,6 +40,10 @@ class EnumCodeTest {
 
     static class Shared {
         static int x;
+    }
+
+    interface Holder {
+        Integer HELD = Integer.valueOf(3000);
     }
 
     enum ByFields {
@@ -74,6 +83,14 @@ class EnumCodeTest {
         }
     }
 
+    enum OfALibrary {
+        ONE;
+
+        void add(Cell c) {
+            new Point().x++;
+        }
+    }
+
     enum ByMethods {
         ONE;
 
@@ -87,10 +104,18 @@ class EnumCodeTest {
         ONE,
         TWO;
 
-        private final int own = 3;
+        static final Integer COUNT = Integer.valueOf(2000);
+        private final int own;
+
+        Quiet() {
+            own = 3;
+        }
 
         void add(Cell c) {
-            int unused = c.same + own + TWO.own + values().length;
+            if (c.same + own + TWO.own + values().length + COUNT + ByFields.ONE.ordinal() + Holder.HELD != 5009) {
+                throw new AssertionError("wrong sum");
+            }
+            System.out.flush();
         }
     }
 
@@ -139,6 +164,7 @@ class EnumCodeTest {
         isNamed(strategy, ByLambda.class, c -> ByLambda.ONE.add(c), 2);
         isNamed(strategy, WithBody.ONE.getClass(), c -> WithBody.ONE.add(c), 2);
         isNamed(strategy, OfClass.class, c -> OfClass.ONE.add(c), 0);
+        isNamed(strategy, OfALibrary.class, c -> OfALibrary.ONE.add(c), 0);
     }
 
     @ParameterizedTest

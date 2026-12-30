@@ -99,7 +99,7 @@ public class JmcRuntime {
     /**
      * Notes that code of a class with a finalizer runs. The agent puts the call there, since it leaves such a
      * class as it is: an access to a field or a lock in it is no event. This is a limit of the result; a check
-     * whose strategy needs the accesses to array elements, such as {@code trust}, is also incomplete.
+     * whose strategy claims to explore every execution, such as {@code trust}, is also incomplete.
      *
      * <p>The thread of the JVM that runs the finalizers notes nothing: it can have an object of an earlier check.
      *

@@ -216,11 +216,15 @@ The agent rewrites the calls in the classes that it instruments. It does not see
 
 If a method of a class with a finalizer (`protected void finalize()`) runs in a check, the result says so: "the code of
 the class ... is not tracked, because it has a finalizer". A race or a lock in such a class is not seen. It is a limit under
-every strategy, and under `trust` the result is also "incomplete". Remove the finalizer for the test.
+every strategy. The result is also "incomplete" under `trust`, and with `readValues=true` under every strategy that
+explores all executions, such as `jmt`. Remove the finalizer for the test.
 
 The same holds for an enum with a method that reads or writes a field of another class directly, as in
-`INC { void apply(Cell c) { c.x++; } }`: "the code of the enum ... reads or writes fields of other classes, which JMC does
-not see". Let the enum call a method of the class instead, such as `c.increment()`; its accesses are seen.
+`enum Op { INC; void apply(Cell c) { c.x++; } }`: "the code of the enum ... reads or writes fields of other classes, which
+JMC does not see". If no other thread uses these fields at the same time, no race is missed. Let the enum call a method of
+the class instead, such as `c.increment()`; its accesses are seen. Do not call it from a `synchronized` method or block of
+the enum: JMC does not know that lock, and the check can hang. What a constructor or the static initialiser of an enum does
+to fields of other classes is not named.
 
 What a library does with threads of its own is described under "Threads that JMC does not control".
 

@@ -73,7 +73,7 @@ public class JmcModelChecker {
      * @param strategy the strategy of the check
      * @return whether the strategy defines {@code hasUnexplored} itself
      */
-    static boolean exploresEveryExecution(SchedulingStrategy strategy) {
+    public static boolean exploresEveryExecution(SchedulingStrategy strategy) {
         if (strategy instanceof MeasureGraphCoverageStrategy coverage) {
             strategy = coverage.measured();
         }
