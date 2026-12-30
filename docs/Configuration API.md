@@ -23,6 +23,12 @@ helper methods included, and of every method with another JMC annotation for tes
 alone on a class makes no test of its methods. An annotated method that is static or has parameters is reported as a
 failed test, and so is a class with one of the two annotations but without a test.
 
+Earlier, `@JmcCheckConfiguration` on a class ran every method of the class, also one that is private or returns a value;
+such a method is now a test only with an annotation of its own, and a warning in the log names the methods that are left
+out because they return a value (in Scala, give a test the result type `Unit`). A scan of a package or of a class path
+finds only classes that have one of the two annotations on the class. Gradle does not run the tests of non-static inner
+classes. An abstract class that has tests and is itself selected fails.
+
 `@JmcCheckConfiguration` (method or class; the method's wins) sets the exploration:
 
 | Parameter | Default | Meaning |
