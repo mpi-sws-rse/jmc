@@ -9,6 +9,8 @@ import java.lang.invoke.MethodType;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Set;
+import java.util.Stack;
+import java.util.Vector;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentSkipListMap;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -350,6 +352,18 @@ public final class JmcRefusal {
      */
     public static Supervision supervise() {
         return PlainThreads.leaveOut(Thread.currentThread())::run;
+    }
+
+    /**
+     * Refuses an access that a replacement cannot answer outside a check either.
+     *
+     * @param name the name of what is not supported
+     * @throws JmcUnsupportedFeatureException if a check is running
+     * @throws UnsupportedOperationException if no check is running
+     */
+    public static void refuseAlways(String name) {
+        refuse(name);
+        throw new UnsupportedOperationException(name);
     }
 
     /**
@@ -709,8 +723,8 @@ public final class JmcRefusal {
 
     /**
      * The classes of the JDK that JMC replaces, that can be extended, and whose objects a call can reach
-     * through an interface or a class of {@code java.util.concurrent}. A subclass whose superclass is not
-     * JMC's runs the JDK's code, on threads or locks that JMC does not control.
+     * through an interface or a class of {@code java.util.concurrent}, or as a vector. A subclass whose
+     * superclass is not JMC's runs the JDK's code, on threads or locks that JMC does not control.
      */
     private static final Set<Class<?>> EXTENSIBLE =
             Set.of(
@@ -723,7 +737,9 @@ public final class JmcRefusal {
                     ReentrantReadWriteLock.WriteLock.class,
                     ConcurrentSkipListMap.class,
                     ConcurrentHashMap.class,
-                    CopyOnWriteArrayList.class);
+                    CopyOnWriteArrayList.class,
+                    Vector.class,
+                    Stack.class);
 
     /** The classes of the JDK that JMC replaces and whose objects a library can make. */
     private static final List<Class<?>> REPLACED =
@@ -884,7 +900,8 @@ public final class JmcRefusal {
                     boolean ends =
                             up == null
                                     || up.getClassLoader() == null
-                                            && !up.getName().startsWith("java.util.concurrent.");
+                                            && !up.getName().startsWith("java.util.concurrent.")
+                                            && !EXTENSIBLE.contains(up);
                     return ends ? Origin.PROGRAM : ORIGIN.get(up);
                 }
             };

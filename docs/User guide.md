@@ -159,19 +159,21 @@ joined before, the text can differ when an execution is repeated, and the report
 
 ## Collections
 
-JMC replaces three collections of `java.util.concurrent`, so that the strategy sees their accesses:
+JMC replaces three collections of `java.util.concurrent`, and `Vector` and `Stack` of `java.util`, so that the strategy
+sees their accesses:
 
 | Class | Modelled as | Refused |
 |---|---|---|
 | `CopyOnWriteArrayList` | one read event for a call that reads, and events for the position of an iterator or a spliterator; a critical section for a call that modifies | `subList`, `reversed` |
 | `ConcurrentSkipListMap` | the same for each entry; an iterator or a bulk call reads the map once for each step | submaps, descending views, `clone` |
 | `ConcurrentHashMap`, `newKeySet` | as above; `compute`, `computeIfAbsent`, `computeIfPresent` and `merge` run their function in the critical section | bulk calls with a parallelism threshold, a modification of the map by such a function |
+| `Vector`, `Stack` | a critical section of the object's monitor for a call that is synchronized in the JDK, also if it only reads; a bulk call writes element by element; a read event for `hasNext()` of an iterator and `hasMoreElements()`, and for each element that a stream reads; read and write events for the positions of iterators, enumerations and spliterators | `subList`, `reversed`, access of a subclass to the protected fields, `stream()` and `spliterator()` under `jmt` |
 
-All three refuse parallel streams (`parallelStream()`, `stream().parallel()`), `trySplit()` of a spliterator and
+All of them refuse parallel streams (`parallelStream()`, `stream().parallel()`), `trySplit()` of a spliterator and
 serialization; the strategy `jmt` does not support the two maps. A refused call ends the check with "not supported" and
 the name of the call. Other classes of `java.util.concurrent` with shared state, such as `ConcurrentLinkedQueue`, are
 refused where they are created. A collection of these classes that a library has made is refused where the program uses
-it through a type of `java.util.concurrent`.
+it through a type of `java.util.concurrent`, or as a `Vector` or `Stack`.
 
 The report names the limits of the calls that the program has used. For both maps `size()` is exact, while the JDK's can
 miss unfinished modifications, and an iterator takes a value and finds the next entry in one step. If several threads
@@ -183,6 +185,17 @@ share an iterator, an enumeration or a spliterator of a map, not every result th
   so a deadlock that JMC finds there may not exist in the JDK;
 - a stream that is made before the map has had an entry sees later entries, and `estimateSize()` of a spliterator is
   `Long.MAX_VALUE`.
+
+For `Vector` and `Stack`:
+
+- `getClass()` gives the class of the replacement;
+- `addAll(c)` counts its modification before it takes the monitor, as in the JDK;
+- `sort` writes the elements that change from the first to the last. While it runs, a stream of the same vector can see
+  other intermediate states than in Java. If the comparator throws an exception, the elements stay in their order, while
+  the JDK can leave them partly sorted. The report names both limits when they apply;
+- `Collections.synchronizedList(vector)` is refused in a check, as for the other collections;
+- a library that is not instrumented and synchronizes on a vector of the program takes another lock than the calls of
+  the vector, so JMC does not see that they exclude each other.
 
 ## Calls that JMC does not see
 

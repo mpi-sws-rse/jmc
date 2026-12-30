@@ -87,8 +87,8 @@ class OutsideACheckTest {
     /** Java would block the program's threads there. */
     @ParameterizedTest
     @Order(3)
-    @ValueSource(booleans = {false, true})
-    void aCheckDoesNotStartWhileALockIsHeld(boolean monitor) throws Exception {
+    @ValueSource(strings = {"lock", "monitor", "vector"})
+    void aCheckDoesNotStartWhileALockIsHeld(String held) throws Exception {
         for (String strategy : List.of("random", "trust")) {
             Runnable refused =
                     () -> {
@@ -98,7 +98,11 @@ class OutsideACheckTest {
                         assertTrue(message.contains("holds a lock or a monitor"), message);
                         assertTrue(message.contains(Thread.currentThread().getName()), message);
                     };
-            OutsidePrograms.holding(monitor, refused);
+            if (held.equals("vector")) {
+                OutsidePrograms.insideAVector(refused);
+            } else {
+                OutsidePrograms.holding(held.equals("monitor"), refused);
+            }
             check(strategy);
         }
     }
@@ -217,16 +221,23 @@ class OutsideACheckTest {
                         counter -> counter.add(20_000));
         for (Consumer<OutsidePrograms.Counter> program : programs) {
             OutsidePrograms.Counter counter = new OutsidePrograms.Counter();
-            List<Thread> threads = new ArrayList<>();
-            for (int i = 0; i < 4; i++) {
-                Thread thread = new Thread(() -> program.accept(counter));
-                threads.add(thread);
-                thread.start();
-            }
-            for (Thread thread : threads) {
-                thread.join();
-            }
+            inFourThreads(() -> program.accept(counter));
             assertEquals(80_000, counter.count + counter.added());
+        }
+        OutsidePrograms.VectorCounter counter = new OutsidePrograms.VectorCounter();
+        inFourThreads(() -> counter.add(20_000));
+        assertEquals(80_000, counter.count);
+    }
+
+    private static void inFourThreads(Runnable body) throws InterruptedException {
+        List<Thread> threads = new ArrayList<>();
+        for (int i = 0; i < 4; i++) {
+            Thread thread = new Thread(body);
+            threads.add(thread);
+            thread.start();
+        }
+        for (Thread thread : threads) {
+            thread.join();
         }
     }
 }
