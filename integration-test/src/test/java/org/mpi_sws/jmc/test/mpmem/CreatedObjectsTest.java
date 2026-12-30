@@ -161,6 +161,7 @@ public class CreatedObjectsTest {
                             ExecutorService pool = Executors.newFixedThreadPool(2);
                             pool.submit(() -> 1);
                             pool.submit(() -> 2);
+                            pool.execute(() -> {});
                             pool.shutdown();
                             new Thread(() -> {}).start();
                         });

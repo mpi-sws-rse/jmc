@@ -70,7 +70,7 @@ public class JmcScheduledFuture<T> implements RunnableScheduledFuture<T> {
      */
     public JmcScheduledFuture(Callable<T> function, Long taskId, long delay, TimeUnit unit, boolean periodic) {
         this.future = new CompletableFuture<>();
-        JmcRuntimeUtils.created(this);
+        JmcRuntimeUtils.created(this.future);
         JmcRuntimeUtils.writeEventWithoutYield(
                 this.future,
                 false, "java/util/concurrent/CompletableFuture", "result", "Z");
@@ -102,7 +102,7 @@ public class JmcScheduledFuture<T> implements RunnableScheduledFuture<T> {
      */
     public JmcScheduledFuture(Runnable runnable, Long taskId, long delay, TimeUnit unit, boolean periodic) {
         this.future = new CompletableFuture<>();
-        JmcRuntimeUtils.created(this);
+        JmcRuntimeUtils.created(this.future);
         JmcRuntimeUtils.writeEventWithoutYield(
                 this.future,
                 false, "java/util/concurrent/CompletableFuture", "result", "Z");
@@ -135,7 +135,7 @@ public class JmcScheduledFuture<T> implements RunnableScheduledFuture<T> {
      */
     public JmcScheduledFuture(Runnable runnable, T result, Long taskId, long delay, TimeUnit unit, boolean periodic) {
         this.future = new CompletableFuture<>();
-        JmcRuntimeUtils.created(this);
+        JmcRuntimeUtils.created(this.future);
         JmcRuntimeUtils.writeEventWithoutYield(
                 this.future,
                 false, "java/util/concurrent/CompletableFuture", "result", "Z");
@@ -173,7 +173,7 @@ public class JmcScheduledFuture<T> implements RunnableScheduledFuture<T> {
         thread.requireCurrentGeneration();
         thread.refuseOwnRunMethod();
         this.future = new CompletableFuture<>();
-        JmcRuntimeUtils.created(this);
+        JmcRuntimeUtils.created(this.future);
         JmcRuntimeUtils.writeEventWithoutYield(
                 this.future,
                 false, "java/util/concurrent/CompletableFuture", "result", "Z");
