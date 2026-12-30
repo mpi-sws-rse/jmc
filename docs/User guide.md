@@ -249,7 +249,8 @@ Every result of `must` and `mp-state` also states what these strategies take for
 that processes share nothing outside the message-passing API. By default this is not checked, so a program that breaks it
 can pass although it has a failure. `must` with `readValues=true` or with its ownership check looks at the fields of
 instrumented classes, and its sentence says what it leaves out. See `getPremise()` in the report and
-[the restrictions](must-api.md#the-mp-state-strategy).
+[the restrictions](must-api.md#the-mp-state-strategy). A cutoff run
+states it in its own list of premises instead, as (O-iso).
 
 A result without an assumption can still have limits, for example on the `size()` of a map under `trust`. The limits
 that JMC notes are in `JmcModelCheckerReport.getLimits()`, and the log warns of each.
