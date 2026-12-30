@@ -3825,14 +3825,19 @@ public class MustStrategy extends TrackActiveTasksStrategy
                 }
                 throw HaltTaskException.blocked(runtimeTask);
             }
-            case WRITE_EVENT -> {
+            case READ_EVENT, WRITE_EVENT -> {
                 // The event of a write to a static field follows the write, so that is in memory already.
-                if ((memory || ownership) && optParam(event, "instance") == null) {
+                if (event.getType() == JmcRuntimeEvent.Type.WRITE_EVENT && optParam(event, "instance") == null
+                        && (memory ? !isProgramLocation(event) : ownership)) {
                     checkOwnership(event, stableOfRuntime.get(runtimeTask));
                 }
-                throw HaltTaskException.blocked(runtimeTask);
+                if (!inAStaticInitializer()) {
+                    throw HaltTaskException.blocked(runtimeTask);
+                }
+                // A stop there would leave the class failed for the rest of the JVM.
+                super.updateEvent(event);
             }
-            case MP_SEND_EVENT, MP_RECV_REQUEST_EVENT, ND_EVENT, MP_CONSTRAINT_EVENT, TASK_CREATED_EVENT, READ_EVENT,
+            case MP_SEND_EVENT, MP_RECV_REQUEST_EVENT, ND_EVENT, MP_CONSTRAINT_EVENT, TASK_CREATED_EVENT,
                     REACTIVE_EVENT_RANDOM_VALUE -> throw HaltTaskException.blocked(runtimeTask);
             case FINISH_EVENT -> {
                 super.updateEvent(event);
@@ -3840,6 +3845,12 @@ public class MustStrategy extends TrackActiveTasksStrategy
             }
             default -> super.updateEvent(event);
         }
+    }
+
+    /** Whether the calling thread runs a static initializer: for the JVM, or a copy that the agent has made of it. */
+    private static boolean inAStaticInitializer() {
+        return StackWalker.getInstance().walk(frames -> frames.map(StackWalker.StackFrame::getMethodName)
+                .anyMatch(m -> m.equals("<clinit>") || m.startsWith("$staticInit") || m.startsWith("$jmc$staticInit")));
     }
 
     /** The fault of a message-passing operation, or of an access to shared memory, after the iteration's first Block. */

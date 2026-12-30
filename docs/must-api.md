@@ -310,8 +310,9 @@ visible message may name main, a visible role or a payload-nameable role, never 
 - A `finally` block of a process may run after the process was stopped; it must not block or loop. Under `must`,
   `mp-state` and `mp-random` a call of this API from such code has no effect and stops the process again, what the code
   throws is no failure, and a process it starts does not run; the verdict is that of the program without that code. The
-  same holds for shared memory if the check models it under `must`; but a static field that such code writes and another
-  process or main uses ends the run with "ownership". A process is stopped in this way only when no
+  same holds for shared memory if the check models it under `must`; but if such code writes a static field, and another
+  process or main uses a static field of the same class, the run ends with "ownership". Without `readValues` and the
+  ownership check `must` does not look at fields, and the write is seen. A process is stopped in this way only when no
   process can run any more, when main has returned and it is a daemon, or when the search has finished with this
   execution. Under `mp-state`, what such code writes to shared memory is not covered, nor what a process other than main
   does after it has awaited a stopped process that went on. All this is about a process that waits or whose assumption

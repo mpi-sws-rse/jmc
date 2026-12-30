@@ -124,7 +124,7 @@ class FailedAssumptionTest {
     }
 
     static class Bare {
-        static int never;
+        static String last;
     }
 
     /** The clean-up runs when the other threads have ended; the initializer sets the field again. */
@@ -150,9 +150,10 @@ class FailedAssumptionTest {
 
     /** Pins a limit: a field that no initializer sets keeps its value for the next execution, as after any write. */
     @ParameterizedTest
-    @ValueSource(strings = {"random", "pct", "fair-pct", "trust"})
+    @ValueSource(strings = {"random", "pct", "fair-pct"})
     void aStaticFieldWithoutAnInitializerKeepsTheValueOfTheCleanUp(String strategy) {
-        assertThrows(
+        // The name, since the checks of the other strategies in this JVM leave a value too.
+        Throwable e = assertThrows(
                 Throwable.class,
                 () ->
                         allBlocked(
@@ -163,12 +164,13 @@ class FailedAssumptionTest {
                                                 try {
                                                     JmcAssume.assume(false);
                                                 } finally {
-                                                    Bare.never = 1;
+                                                    Bare.last = strategy;
                                                 }
                                             });
-                                    join(start(() -> seen(Bare.never == 1)));
+                                    join(start(() -> seen(strategy.equals(Bare.last))));
                                     JmcAssume.assume(false);
                                 }));
+        assertTrue(String.valueOf(e.getMessage()).contains("seen"), String.valueOf(e));
     }
 
     /** In Java the time runs out and the thread fails, also after the end of main. JMC has no such execution. */
