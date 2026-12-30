@@ -87,6 +87,23 @@ class JmtEventsThatHappenOnceTest {
         assertEquals(1, runs.get());
     }
 
+    @Test
+    void anInitializerThatStartsAThread() {
+        JmcCheckerException e = assertThrows(JmcCheckerException.class,
+                () -> check("jmt", JmtEventsThatHappenOnceProgram::startsAThreadInIt));
+        assertTrue(e.getMessage().startsWith("not supported: accesses to shared memory or other events in the static"
+                + " initializer of " + JmtEventsThatHappenOnceProgram.class.getName() + "$HolderThatStartsAThread,"),
+                e.getMessage());
+    }
+
+    /** The refusal of the call ends the execution: it is the one that the check reports. */
+    @Test
+    void aRefusedCallInTheSameExecution() {
+        JmcCheckerException e = assertThrows(JmcCheckerException.class,
+                () -> check("jmt", JmtEventsThatHappenOnceProgram::makesARefusedCallAfterIt));
+        assertTrue(e.getMessage().contains("ConcurrentSkipListMap"), e.getMessage());
+    }
+
     /** The second check has no such events. */
     @ParameterizedTest
     @ValueSource(strings = {"jmt", "jmt-blocked", "jmt-well-behaved"})

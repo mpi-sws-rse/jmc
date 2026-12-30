@@ -1,5 +1,6 @@
 package org.mpi_sws.jmc.test.jmt;
 
+import java.util.concurrent.ConcurrentSkipListMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.mpi_sws.jmc.annotations.JmcIgnoreInstrumentation;
 
@@ -87,6 +88,20 @@ public class JmtEventsThatHappenOnceProgram {
         static void use() {}
     }
 
+    @JmcIgnoreInstrumentation
+    static final class HolderThatStartsAThread {
+        static final Object VALUE = startAThread();
+
+        static void use() {}
+    }
+
+    @JmcIgnoreInstrumentation
+    static final class HolderBeforeARefusedCall {
+        static final Object VALUE = make();
+
+        static void use() {}
+    }
+
     enum Constants {
         ONE;
 
@@ -166,6 +181,30 @@ public class JmtEventsThatHappenOnceProgram {
                 throw new IllegalStateException(e);
             }
         }
+    }
+
+    private static int written;
+
+    /** The events of the thread come from its own stack, which has no initializer. */
+    static Thread startAThread() {
+        Thread t = new Thread(() -> written = 1);
+        t.start();
+        return t;
+    }
+
+    static void startsAThreadInIt() {
+        HolderThatStartsAThread.use();
+        try {
+            ((Thread) HolderThatStartsAThread.VALUE).join();
+        } catch (InterruptedException e) {
+            throw new IllegalStateException(e);
+        }
+        two(true);
+    }
+
+    static void makesARefusedCallAfterIt() {
+        HolderBeforeARefusedCall.use();
+        new ConcurrentSkipListMap<Integer, Integer>().put(1, 1);
     }
 
     static void failsAfterIt(String strategy) {
