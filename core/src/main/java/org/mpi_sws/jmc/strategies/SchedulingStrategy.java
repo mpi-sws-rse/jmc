@@ -254,6 +254,17 @@ public interface SchedulingStrategy {
     }
 
     /**
+     * What every result of this strategy takes for granted and the strategy does not check, whatever the program does.
+     * The checker states it with each result. What only some programs make necessary is noted during the check instead,
+     * see {@link org.mpi_sws.jmc.runtime.CheckAssumptions}.
+     *
+     * @return a sentence without a full stop, or {@code null}, the default, if there is nothing to state
+     */
+    default String premise() {
+        return null;
+    }
+
+    /**
      * Whether the strategy knows an atomic update as one event: a read event with the parameters {@code
      * updateWrites} and {@code updateValue}. A strategy that orders the accesses to a location and does
      * not know them would take the update as a read and miss the orders of two updates. It gets a read

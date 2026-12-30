@@ -213,6 +213,11 @@ public class MeasureGraphCoverageStrategy implements SchedulingStrategy {
     }
 
     @Override
+    public String premise() {
+        return this.schedulingStrategy.premise();
+    }
+
+    @Override
     public boolean needsCreatedObjects() {
         return this.schedulingStrategy.needsCreatedObjects();
     }

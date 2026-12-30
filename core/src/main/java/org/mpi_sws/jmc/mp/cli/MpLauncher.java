@@ -10,6 +10,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
+import org.mpi_sws.jmc.mp.Premise;
 import org.mpi_sws.jmc.mp.events.CommunicationModel;
 import org.mpi_sws.jmc.mp.summary.PairingCheck;
 import org.mpi_sws.jmc.mp.summary.RunIdentity;
@@ -685,6 +686,7 @@ public final class MpLauncher {
 
         System.out.println("program:    " + programClass.getName());
         System.out.println("strategy:   " + strategy);
+        printPremise(strategy);
         System.out.println("iterations: " + (iterations == 0 ? "unbounded, timeout " + timeoutSeconds + " s"
                 : iterations + " requested"));
         System.out.println("seed:       " + seed);
@@ -1467,6 +1469,7 @@ public final class MpLauncher {
         String classPath = System.getProperty("java.class.path");
         System.out.println("program:    " + programClass.getName());
         System.out.println("strategy:   must");
+        printPremise("must");
         System.out.println("iterations: unbounded, timeout " + timeoutSeconds + " s");
         System.out.println("seed:       " + seed);
         System.out.println("reportPath: " + reportPath);
@@ -2564,6 +2567,15 @@ public final class MpLauncher {
             limits.add("the limits of the workers' executions could not be read (" + e + ")");
         }
         printLimits(List.copyOf(limits));
+    }
+
+    /** What every result of the strategy takes for granted. Printed at the start, so a run that is killed has it too. */
+    private static void printPremise(String strategy) {
+        String premise = strategy.equals("must") ? MustStrategy.premiseNow()
+                : strategy.equals("mp-state") ? Premise.NOTHING_SHARED : null;
+        if (premise != null) {
+            System.out.println("premise:    " + premise);
+        }
     }
 
     /** What the result does not cover, one line each; no line if there is nothing. */

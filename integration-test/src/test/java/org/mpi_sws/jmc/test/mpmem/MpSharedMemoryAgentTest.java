@@ -60,6 +60,14 @@ public class MpSharedMemoryAgentTest {
         return s;
     }
 
+    /** The options that the agent has set: the fields of these classes are looked at, other memory is not. */
+    @Test
+    void theResultSaysWhatIsNotLookedAt() throws Exception {
+        assertEquals("processes are assumed to share nothing outside the API but the fields and array elements of"
+                        + " instrumented classes; this is not checked",
+                MustStrategy.create(1L, REPORT_PATH).premise());
+    }
+
     /**
      * Main creates a cell ({@code x := 0}); process a writes {@code x := 1}; process b reads {@code x}. The read takes
      * main's write or a's (reading the initial value would put a from-read edge against the spawn edge from main's

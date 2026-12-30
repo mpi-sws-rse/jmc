@@ -115,7 +115,11 @@ states.
   - *Memory.* Processes communicate only through this API. `mp-state` does not see memory: a process may read and
     write its own objects, but an object that one process changes and another reads is not part of a state, so with
     such sharing the search can miss behaviour, and nothing reports it (with one exception, see *Exceptions*
-    below). This includes the atomics of
+    below). Every result of `mp-state` and `must` therefore states this premise: "processes are assumed to share
+    nothing outside the API; this is not checked". The log and the launcher print it, also for a check that fails, and
+    `JmcModelCheckerReport.getPremise()` returns it. Under `must` with `readValues=true`, or with
+    `-Djmc.must.ownership=true`, it names what is explored or checked; with
+    `instrumentationLevel=sync_points_only` nothing is. This includes the atomics of
     `java.util.concurrent`; between processes use the objects of `api.mp.sync` instead.
   - *Loops.* A process that loops over memory without ever calling this API (waiting for a shared flag, say) is
     stopped by no bound, and the run does not end.

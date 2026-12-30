@@ -245,6 +245,10 @@ A check that is incomplete, or that ends at its time limit, states the assumptio
 When `must` splits a check over several JVMs, the launcher prints the limits of all of them; the assumptions of the workers
 are not stated.
 
+Every result of `must` and `mp-state` also states what these strategies take for granted, whatever the program does:
+that processes share nothing outside the message-passing API. See `getPremise()` in the report and
+[the restrictions](must-api.md#the-mp-state-strategy).
+
 A result without an assumption can still have limits, for example on the `size()` of a map under `trust`. The limits
 that JMC notes are in `JmcModelCheckerReport.getLimits()`, and the log warns of each.
 
