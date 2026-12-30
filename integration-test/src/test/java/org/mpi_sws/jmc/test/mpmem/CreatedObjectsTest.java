@@ -6,52 +6,20 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
+import org.mpi_sws.jmc.agent.CreatedNames;
 import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
 import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
 import org.mpi_sws.jmc.checker.JmcModelChecker;
-import org.mpi_sws.jmc.runtime.HaltExecutionException;
-import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
-import org.mpi_sws.jmc.runtime.JmcRuntimeUtils;
-import org.mpi_sws.jmc.strategies.RandomSchedulingStrategy;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Collections;
-import java.util.IdentityHashMap;
 import java.util.List;
-import java.util.Set;
 
 /** With the agent option {@code readValues} the strategy is told which task creates which object. */
 @Timeout(120)
 public class CreatedObjectsTest {
 
     @TempDir Path reports;
-
-    /** Notes each object once, under the class it has. */
-    private static final class Names extends RandomSchedulingStrategy {
-        final List<String> names = new ArrayList<>();
-        final List<Object> monitors = new ArrayList<>();
-        private final Set<Object> seen = Collections.newSetFromMap(new IdentityHashMap<>());
-
-        Names(String path) {
-            super(1L, path);
-        }
-
-        @Override
-        public void created(Long taskId, Object object) {
-            if (seen.add(object)) {
-                names.add(taskId + " " + object.getClass().getSimpleName());
-            }
-        }
-
-        @Override
-        public void updateEvent(JmcRuntimeEvent event) throws HaltExecutionException {
-            if (event.getType() == JmcRuntimeEvent.Type.LOCK_ACQUIRED_EVENT) {
-                monitors.add(JmcRuntimeUtils.objectOfMonitor(event.getParam("instance")));
-            }
-            super.updateEvent(event);
-        }
-    }
 
     static class Base {
         int n;
@@ -80,8 +48,8 @@ public class CreatedObjectsTest {
         }
     }
 
-    private Names run(Runnable program) throws Exception {
-        Names names = new Names(reports.toString());
+    private CreatedNames run(Runnable program) throws Exception {
+        CreatedNames names = new CreatedNames(reports.toString());
         new JmcModelChecker(
                         new JmcCheckerConfiguration.Builder()
                                 .strategyType("random")
@@ -133,7 +101,7 @@ public class CreatedObjectsTest {
     @Test
     void theObjectOfAMonitor() throws Exception {
         Object[] lock = new Object[1];
-        Names names =
+        CreatedNames names =
                 run(() -> {
                             lock[0] = new Object();
                             synchronized (lock[0]) {
