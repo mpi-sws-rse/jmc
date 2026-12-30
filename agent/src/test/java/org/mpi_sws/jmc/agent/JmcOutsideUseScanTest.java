@@ -279,13 +279,74 @@ class JmcOutsideUseScanTest {
                         new Files().with(color, file)));
     }
 
-    /** The JVM initializes an interface at the access of a field that is not constant. */
+    /**
+     * The JVM initializes an interface at the access of a field that is not constant, but once:
+     * its object keeps what the execution before has done to it.
+     */
     @Test
-    void aFieldOfAnInterfaceIsNotFound() {
-        assertNull(
+    void aFieldOfAnInterfaceIsFound() {
+        assertEquals(
+                "inside.Owner.value",
                 findRead(
                         new Source(INTERFACE, OWNER, OBJECT)
                                 .field(STATIC_FINAL, "value", INT, null)));
+    }
+
+    /** The JVM gives the field its value itself; the agent does not count it either. */
+    @Test
+    void aConstantOfAnInterfaceIsNotFound() {
+        assertNull(
+                findRead(
+                        new Source(INTERFACE, OWNER, OBJECT)
+                                .field(STATIC_FINAL, "value", INT, 7)));
+    }
+
+    /** The annotation excludes an interface as it excludes a class. */
+    @Test
+    void aFieldOfAnIgnoredInterfaceIsNotFound() {
+        assertNull(
+                findRead(
+                        new Source(INTERFACE, OWNER, OBJECT)
+                                .annotation(
+                                        "Lorg/mpi_sws/jmc/annotations/JmcIgnoreInstrumentation;")
+                                .field(STATIC_FINAL, "value", INT, null)));
+    }
+
+    /** The interface is not in the packages of the agent, also if a class inside inherits it. */
+    @Test
+    void aFieldOfAnInterfaceOutsideIsNotFound() {
+        String constants = "outside/Constants";
+        Files files =
+                new Files()
+                        .with(
+                                constants,
+                                new Source(INTERFACE, constants, OBJECT)
+                                        .field(STATIC_FINAL, "value", INT, null)
+                                        .bytes())
+                        .with(OWNER, type(OWNER, OBJECT, constants).bytes());
+        assertNull(find(reader().reads(constants, "value", INT), files));
+        assertNull(find(reader().reads(OWNER, "value", INT), files));
+    }
+
+    /**
+     * The reference names a class inside, or an interface below the one that declares the field;
+     * the answer names the interface that declares it.
+     */
+    @Test
+    void aFieldThatAClassInsideInheritsFromAnInterfaceIsFound() {
+        String constants = "inside/Constants";
+        String below = "inside/Below";
+        Files files =
+                new Files()
+                        .with(
+                                constants,
+                                new Source(INTERFACE, constants, OBJECT)
+                                        .field(STATIC_FINAL, "value", INT, null)
+                                        .bytes())
+                        .with(below, new Source(INTERFACE, below, OBJECT, constants).bytes())
+                        .with(OWNER, type(OWNER, OBJECT, below).bytes());
+        assertEquals("inside.Constants.value", find(reader().reads(OWNER, "value", INT), files));
+        assertEquals("inside.Constants.value", find(reader().reads(below, "value", INT), files));
     }
 
     @Test
@@ -382,9 +443,9 @@ class JmcOutsideUseScanTest {
         assertNull(find(reader().reads(sub, "value", INT), files));
     }
 
-    /** The JVM initializes the interface that declares the field, whichever class is named. */
+    /** The interface that declares the field counts, whichever class is named. */
     @Test
-    void aFieldInheritedFromAnInterfaceInsideIsNotFound() {
+    void aFieldInheritedFromAnInterfaceInsideIsFound() {
         String constants = "inside/Constants";
         String sub = "outside/Sub";
         Files files =
@@ -395,7 +456,7 @@ class JmcOutsideUseScanTest {
                                         .field(STATIC_FINAL, "value", INT, null)
                                         .bytes())
                         .with(sub, type(sub, OBJECT, constants).bytes());
-        assertNull(find(reader().reads(sub, "value", INT), files));
+        assertEquals("inside.Constants.value", find(reader().reads(sub, "value", INT), files));
     }
 
     /**
@@ -421,7 +482,7 @@ class JmcOutsideUseScanTest {
                                         .field(STATIC_FINAL, "other", "J", null)
                                         .bytes())
                         .with(sub, type(sub, OWNER, constants).bytes());
-        assertNull(find(reader().reads(sub, "value", INT), files));
+        assertEquals("inside.Constants.value", find(reader().reads(sub, "value", INT), files));
         assertEquals("inside.Owner.other", find(reader().reads(sub, "other", INT), files));
     }
 

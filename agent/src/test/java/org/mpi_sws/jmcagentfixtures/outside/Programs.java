@@ -3,8 +3,12 @@ package org.mpi_sws.jmcagentfixtures.outside;
 import org.mpi_sws.jmcagentfixtures.excluded.ExcludedReader;
 import org.mpi_sws.jmcoutside.ColorReader;
 import org.mpi_sws.jmcoutside.CounterCaller;
+import org.mpi_sws.jmcoutside.IgnoredTagReader;
 import org.mpi_sws.jmcoutside.LimitReader;
 import org.mpi_sws.jmcoutside.NameReader;
+import org.mpi_sws.jmcoutside.TagLimitReader;
+import org.mpi_sws.jmcoutside.TagReader;
+import org.mpi_sws.jmcoutside.TaggedReader;
 
 /** Programs inside the agent's packages that call classes outside them. */
 public class Programs {
@@ -52,6 +56,27 @@ public class Programs {
     public static void countsFromEleven() {
         if (CounterCaller.callBoth() != 1112) {
             throw new AssertionError("wrong numbers");
+        }
+    }
+
+    /** Correct: the outside class adds the first element to the list of an interface. */
+    public static void oneTag() {
+        if (TagReader.add() != 1) {
+            throw new AssertionError("not one tag");
+        }
+    }
+
+    /** Correct, as {@link #oneTag}; the outside class names a class that inherits the list. */
+    public static void oneTagThroughTheClass() {
+        if (TaggedReader.add() != 1) {
+            throw new AssertionError("not one tag");
+        }
+    }
+
+    /** Correct: the outside class reads a constant, and a field of an interface left as it is. */
+    public static void limitOfTags() {
+        if (TagLimitReader.read() != 4 || !"set".equals(IgnoredTagReader.read())) {
+            throw new AssertionError("wrong value");
         }
     }
 

@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestMethodOrder;
 import org.junit.jupiter.api.Timeout;
@@ -36,7 +37,8 @@ import java.util.Set;
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 class ArrayElementsByDefaultTest {
 
-    /** What a library has got in one test counts for every later check of the JVM. */
+    /** What a library has got in one test, of an earlier class too, counts for every later check of the JVM. */
+    @BeforeEach
     @AfterEach
     void forgetTheLibraries() throws ReflectiveOperationException {
         Field kept = Class.forName("org.mpi_sws.jmc.runtime.JmcArrays").getDeclaredField("KEPT");

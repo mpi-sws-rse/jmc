@@ -16,6 +16,7 @@ import java.lang.reflect.Method;
 import java.net.URL;
 import java.net.URLClassLoader;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Predicate;
 import java.util.function.UnaryOperator;
 
@@ -52,7 +53,7 @@ public class JmcRuntimeUtils {
      */
     private static final List<Class<?>> staticInitializedClassesList = new ArrayList<>();
     /** Names of the registered static-initialized classes, used to deduplicate registrations. */
-    private static final Set<String> staticInitializedClasses = new HashSet<>();
+    private static final Set<String> staticInitializedClasses = ConcurrentHashMap.newKeySet();
 
     /** Private constructor to prevent instantiation of this utility class. */
     private JmcRuntimeUtils() {
@@ -118,12 +119,14 @@ public class JmcRuntimeUtils {
      * may supply the value of a read, and code that reports reads itself has to take the value
      * from {@link #yieldRead}, and an atomic update is one event ({@link #updateEventWithoutYield}).
      * A strategy that does not know this event gets a read and a write under a lock, as without the
-     * option (see {@link SchedulingStrategy#knowsUpdateEvents}).
+     * option (see {@link SchedulingStrategy#knowsUpdateEvents}). Outside a check there is no strategy
+     * that supplies a value.
      *
-     * @return whether the option is enabled, and the strategy knows the event of an update
+     * @return whether the option is enabled, an execution is under way, and the strategy knows the event
+     *     of an update
      */
     public static boolean readValuesEnabled() {
-        if (!Boolean.getBoolean("jmc.agent.readValues")) {
+        if (!Boolean.getBoolean("jmc.agent.readValues") || JmcRuntime.isOutside()) {
             return false;
         }
         SchedulingStrategy strategy = JmcRuntime.strategy();
@@ -198,6 +201,9 @@ public class JmcRuntimeUtils {
             Object instance, String owner, String name, String descriptor) {
         if (instance == null) {
             StaticInitOrder.used(owner, name, descriptor, false);
+            if (descriptor.length() == 1) {
+                OutsideStatics.readPrimitive(owner, name);
+            }
         }
         JmcRuntimeEvent.Builder builder = new JmcRuntimeEvent.Builder();
         builder.type(JmcRuntimeEvent.Type.READ_EVENT).taskId(JmcRuntime.currentTask());
@@ -224,6 +230,7 @@ public class JmcRuntimeUtils {
             Object instance, Object value, String owner, String name, String descriptor) {
         if (instance == null) {
             StaticInitOrder.used(owner, name, descriptor, true);
+            OutsideStatics.written(owner, name);
         }
         JmcRuntimeEvent.Builder builder = new JmcRuntimeEvent.Builder();
         builder.type(JmcRuntimeEvent.Type.WRITE_EVENT).taskId(JmcRuntime.currentTask());
@@ -627,7 +634,7 @@ public class JmcRuntimeUtils {
      */
     public static void syncMethodLock(Object instance) {
         Generation.exitIfLeftover();
-        syncMethodLocksStore.getWithRegister(instance).lock();
+        lockMonitor(instance);
     }
 
     /**
@@ -638,7 +645,7 @@ public class JmcRuntimeUtils {
      * @param instance the instance to unlock
      */
     public static void syncMethodUnLock(Object instance) {
-        if (Generation.isLeftover()) {
+        if (JmcReentrantLock.unlockUncontrolled() || Generation.isLeftover()) {
             return;
         }
         leaveMonitor(instance);
@@ -657,6 +664,20 @@ public class JmcRuntimeUtils {
             JmcRuntime.countStep();
             throw new NullPointerException();
         }
+        lockMonitor(instance);
+    }
+
+    private static void lockMonitor(Object instance) {
+        if (JmcReentrantLock.lockUncontrolled()) {
+            return;
+        }
+        if (JmcRuntime.isBetweenExecutions()) {
+            // A wait for the lock gives OUTSIDE up.
+            synchronized (JmcReentrantLock.OUTSIDE) {
+                syncMethodLocksStore.getWithRegister(instance).lock();
+            }
+            return;
+        }
         syncMethodLocksStore.getWithRegister(instance).lock();
     }
 
@@ -665,6 +686,19 @@ public class JmcRuntimeUtils {
      * example in a wait that has given the monitor up, and must not free it for another one.
      */
     private static void leaveMonitor(Object instance) {
+        if (JmcReentrantLock.unlockUncontrolled()) {
+            return;
+        }
+        if (JmcRuntime.isOutside()) {
+            synchronized (JmcReentrantLock.OUTSIDE) {
+                JmcReentrantLock lock = syncMethodLocksStore.getWithRegister(instance);
+                lock.unlock();
+                if (lock.isUnusedOutside()) {
+                    syncMethodLocksStore.remove(instance);
+                }
+            }
+            return;
+        }
         JmcReentrantLock lock = syncMethodLocksStore.getWithRegister(instance);
         if (lock.isHeldByCaller()) {
             lock.unlock();
@@ -679,7 +713,7 @@ public class JmcRuntimeUtils {
      * @param instance the instance to unlock
      */
     public static void syncBlockUnLock(Object instance) {
-        if (Generation.isLeftover()) {
+        if (JmcReentrantLock.unlockUncontrolled() || Generation.isLeftover()) {
             return;
         }
         leaveMonitor(instance);
@@ -695,6 +729,11 @@ public class JmcRuntimeUtils {
      * @return the JmcReentrantLock associated with the instance
      */
     public static JmcReentrantLock getSyncLock(Object instance) {
+        if (JmcRuntime.isOutside()) {
+            synchronized (JmcReentrantLock.OUTSIDE) {
+                return syncMethodLocksStore.getLock(instance);
+            }
+        }
         Generation.exitIfLeftover();
         return syncMethodLocksStore.getLock(instance);
     }
@@ -705,7 +744,9 @@ public class JmcRuntimeUtils {
      * <p>This method clears the internal store of synchronization locks.
      */
     public static void clearSyncLocks() {
-        syncMethodLocksStore.clear();
+        synchronized (JmcReentrantLock.OUTSIDE) {
+            syncMethodLocksStore.clear();
+        }
     }
 
     /**
@@ -765,6 +806,11 @@ public class JmcRuntimeUtils {
                 locks.put(object, lock);
             }
             return lock;
+        }
+
+        /** Forgets the lock of a monitor. */
+        void remove(Object object) {
+            numbers.remove(locks.remove(object).getInstance());
         }
 
         /**
@@ -829,11 +875,15 @@ public class JmcRuntimeUtils {
      */
     public static void registerStaticInitializedClass(Class<?> clazz) {
         Generation.exitIfLeftover();
-        if (!staticInitializedClasses.contains(clazz.getName())) {
-            LOGGER.debug("Static classes registered are : {}", clazz.getName());
-            staticInitializedClasses.add(clazz.getName());
-            staticInitializedClassesList.add(clazz);
-
+        // Outside a check, threads can initialize classes at the same time.
+        synchronized (staticInitializedClassesList) {
+            if (staticInitializedClasses.add(clazz.getName())) {
+                LOGGER.debug("Static classes registered are : {}", clazz.getName());
+                staticInitializedClassesList.add(clazz);
+                if (clazz.isInterface()) {
+                    StaticInitOrder.interfaceWithInitializer(clazz);
+                }
+            }
         }
     }
 
@@ -896,12 +946,15 @@ public class JmcRuntimeUtils {
      * Called by {@link #invokeStaticInitializedClasses(int)}.
      */
     private static void invokeInstrumentedStaticMethod() {
+        StaticInitOrder.beforeRunningAgain();
         if (staticInitializedClasses.isEmpty()) {
             LOGGER.debug("No static initialized classes to invoke.");
             return;
         }
-        List<Class<?>> snapshot = new ArrayList<>(staticInitializedClassesList);
-        StaticInitOrder.beforeRunningAgain();
+        List<Class<?>> snapshot;
+        synchronized (staticInitializedClassesList) {
+            snapshot = new ArrayList<>(staticInitializedClassesList);
+        }
 
         // Determine which method to call based on iteration
         String methodName = "$staticInitExplicit";
@@ -916,7 +969,9 @@ public class JmcRuntimeUtils {
                 } catch (NoClassDefFoundError e) {
                     // Not from the method, whose errors come as an InvocationTargetException: the
                     // initialization of the class has failed, and no program can use it any more.
-                    staticInitializedClassesList.remove(clazz);
+                    synchronized (staticInitializedClassesList) {
+                        staticInitializedClassesList.remove(clazz);
+                    }
                     LOGGER.warn(
                             "The initialization of {} has failed in this JVM: its static fields"
                                     + " are not set again",
@@ -927,6 +982,7 @@ public class JmcRuntimeUtils {
                 }
                 LOGGER.debug("Invoked {} in class: {}", methodName, clazz.getName());
             } catch (InvocationTargetException ite) {
+                StaticInitOrder.failedAgain(clazz, ite.getCause());
                 ite.getCause().printStackTrace();
                 LOGGER.error("Error invoking {} in {}", methodName, clazz.getName(), ite.getCause());
             } catch (IllegalAccessException e) {

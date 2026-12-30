@@ -13,6 +13,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.mpi_sws.jmc.api.util.concurrent.JmcReentrantLock;
 import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
 import org.mpi_sws.jmc.runtime.scheduling.SchedulingChoice;
 import org.mpi_sws.jmc.strategies.SchedulingStrategy;
@@ -66,8 +67,8 @@ class EventInFlightAtResetTest {
      * each), and can hold {@code updateEvent} after recording its entry.
      */
     static final class RecordingStrategy implements SchedulingStrategy {
-        /** Generation when the test began; records are relative to it. */
-        final long base = Generation.current();
+        /** Generation after the set-up; records are relative to it. */
+        volatile long base;
         /** Every entry and exit, in order. */
         final List<String> log = Collections.synchronizedList(new ArrayList<>());
         /** Released when {@code updateEvent} has recorded its entry. */
@@ -267,6 +268,7 @@ class EventInFlightAtResetTest {
         schedulersBefore = schedulerThreads();
         strategy = new RecordingStrategy();
         JmcRuntime.setup(new JmcRuntimeConfiguration.Builder().strategy(strategy).build());
+        strategy.base = Generation.current();
     }
 
     /**
@@ -517,6 +519,7 @@ class EventInFlightAtResetTest {
         Carrier after = new Carrier("carrier-after", plainEvent());
 
         JmcRuntime.resetIteration(0);
+        JmcRuntime.beginExecutionForTest();
         start(after);
         assertTrue(joinBounded(after), "carrier-after did not end");
         tornDown = true;
@@ -527,5 +530,18 @@ class EventInFlightAtResetTest {
         assertEquals(List.of("update-in", "update-out", "reset-in 1", "reset-out 1",
                         "teardown-in 2", "teardown-out 2"),
                 strategy.snapshot(), "records of the strategy");
+    }
+
+    /** A thread that is not of the check can take a lock between two executions; no check waits for it. */
+    @Test
+    @Timeout(60)
+    void aLockTakenBetweenTwoExecutionsStopsNoLaterCheck() {
+        JmcRuntime.resetIteration(0);
+        JmcReentrantLock lock = new JmcReentrantLock();
+        lock.lock();
+        JmcRuntime.beginExecutionForTest();
+        JmcRuntime.resetIteration(1);
+        JmcRuntime.tearDown(new JmcModelCheckerReport("build/test-results/jmc-report"));
+        JmcRuntime.setup(new JmcRuntimeConfiguration.Builder().strategy(strategy).build());
     }
 }

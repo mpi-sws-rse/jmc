@@ -154,8 +154,8 @@ JMC replaces three collections of `java.util.concurrent`, so that the strategy s
 
 | Class | Modelled as | Refused |
 |---|---|---|
-| `CopyOnWriteArrayList` | one read event for a call that reads; a critical section for a call that modifies | `subList`, `reversed` |
-| `ConcurrentSkipListMap` | the same for each entry; an iterator or a bulk call reads once for each step | submaps, descending views, `clone` |
+| `CopyOnWriteArrayList` | one read event for a call that reads, and events for the position of an iterator or a spliterator; a critical section for a call that modifies | `subList`, `reversed` |
+| `ConcurrentSkipListMap` | the same for each entry; an iterator or a bulk call reads the map once for each step | submaps, descending views, `clone` |
 | `ConcurrentHashMap`, `newKeySet` | as above; `compute`, `computeIfAbsent`, `computeIfPresent` and `merge` run their function in the critical section | bulk calls with a parallelism threshold, a modification of the map by such a function |
 
 All three refuse parallel streams (`parallelStream()`, `stream().parallel()`), `trySplit()` of a spliterator and
@@ -165,7 +165,8 @@ refused where they are created. A collection of these classes that a library has
 it through a type of `java.util.concurrent`.
 
 The report names the limits of the calls that the program has used. For both maps `size()` is exact, while the JDK's can
-miss unfinished modifications, and an iterator takes a value and finds the next entry in one step. For
+miss unfinished modifications, and an iterator takes a value and finds the next entry in one step. If several threads
+share an iterator, an enumeration or a spliterator of a map, not every result that Java allows there is explored. For
 `ConcurrentHashMap`:
 
 - the entries come in the order in which their keys were first added, not in the order of the hash codes;
@@ -198,11 +199,18 @@ libraries that are not instrumented have threads of their own, and these can run
   `Arrays.parallelPrefix`, `Arrays.parallelSort` of an array of objects, and the classes of `java.util.concurrent` that
   JMC does not replace.
 - Otherwise the check ends with "not supported: code of the program on a thread that JMC does not control" when such a
-  thread reaches an event or a scheduling point, and names the thread. If the program waits in a loop or inside a library
-  for what that thread should have done, the check can hang instead.
-- **Not always seen:** a parallel stream that a library starts, or that the program starts by reflection. If the calling
-  thread happens to do all the work itself, no other thread reaches JMC, and the check can say "completed" although it has
-  not explored the other orders. The same holds for any library that gives work to its own threads only sometimes.
+  thread reaches an event or a scheduling point, and names the thread. The thread itself goes on as plain Java, so that
+  the program does not wait for ever for what it does; the check ends after the running execution. Some operations
+  still throw an exception there: a new thread, a task for a thread pool, `join`, `Object.wait`, `tryLock` with a time
+  limit, and every call that JMC refuses by name. From 10 seconds after the first refused step of the check, every step
+  does. The check can then hang if a library waits for the result of that code. It also hangs if that code waits in a
+  library for a task of the program, because main keeps its turn meanwhile.
+- A parallel stream that a library starts, or that the program starts by reflection, is refused when a function of the
+  program reaches an event in it, also if the calling thread does all the work itself. The same holds for all work that is
+  divided by `java.util.concurrent.ForkJoinTask`. A stream that is too small to be divided can be refused too, if
+  something else in the JVM has used the common pool before.
+- **Not always seen:** a library that gives work to threads of its own only sometimes. If the calling thread happens to do
+  all the work, the check can say "completed" although it has not explored the other orders.
 - **Not seen:** a thread that gets there only after the last execution has ended, and one that does nothing that is an
   event. Under `random` and `pct`, for example, accesses to array elements are no events by default.
 
@@ -225,6 +233,29 @@ Instrumented code can read and write a field without naming it. JMC treats the w
 - A lazy val of Scala 3 is expected to be refused in instrumented classes, because its code uses `Unsafe` or a `VarHandle`,
   depending on the version of the compiler. This is not tested.
 - With `instrumentationLevel=sync_points_only` field accesses are no events, those by `Field` neither.
+
+## A check that ends at its bound on iterations
+
+If the bound (`numIterations`) ends a check under `trust`, `must`, `jmt` or `mp-state` while executions are left to
+explore, the result is "incomplete", with the reason `the bound of 100 iterations ended the exploration`; a JUnit test still passes. If the bound
+is the number of executions that the program needs, the check is complete. `random`, `pct` and `fair-pct` never explore
+every execution and do not say so, nor do the estimators. If one of the other limits of `mp-state` was reached (its time limit, the length of a path, the number of states, the
+steps of the processes between two decisions), the check is "incomplete" as well, with the reason
+`mp-state reached a limit of its own` and the list of these limits. If the heap was nearly full, the search is stopped
+and the reason is `mp-state ended its search because the heap was nearly full; give the JVM more memory (-Xmx) or bound
+the search`.
+
+## A program that ends the check itself
+
+If main throws `HaltCheckerException.ok()` or `HaltCheckerException.timeout()`, the check ends at once and its result is
+"incomplete", with the reason `the program ended the check with HaltCheckerException`: the execution under way is not
+judged, and other executions are missing. A failure found before is still reported. In another thread these exceptions end
+that thread only. Two limits:
+
+- With the strategy `jmt`, a failure, in this execution or an earlier one, is reported only if it is already certain that
+  Java has such an execution. Otherwise it is dropped with a warning in the log.
+- A strategy can stop an execution early. If main throws one of the two exceptions from a `finally` block then, the whole
+  check ends as incomplete too, although the strategy would have gone on with other executions.
 
 ## Array elements
 
@@ -252,6 +283,11 @@ each element before it reads the next, and `sort` reads all before it writes. Wh
 Not noticed, so the check says "completed": an array that a library returns and still uses, such as `ByteBuffer.array()`,
 an array that a library gets inside another object, and an array that is passed as `Object`, except to the methods that are known to use it, such as `Array.get`, and to
 Scala's library, which gets generic arrays in this way. (`Option`, tuples and functions only pass it on and do not count.)
+
+`pestor`, `fj-pestor` and `abs-dag-estimation` end the check with "Reading from an empty coKey" at a read of a field or an
+array element that nothing has written before, such as `a[0]++` on a new array. Let the program write the first value itself.
+They refuse a program that takes a lock, because the estimate would be wrong. Monitors, updates of atomic variables and
+changes of concurrent collections take one.
 
 `random`, `pct` and `fair-pct` have no events for array elements and do not say so: they do not switch threads there.
 
@@ -288,9 +324,31 @@ There are two remedies:
   keep their values from one execution to the next. A check also ends with "not supported" once a
   class outside the instrumented packages has been loaded that reads or writes a static field of a
   class inside them: that access would not initialise the class. The message names the class; have
-  it instrumented too. An access by reflection from such a class is not noticed, nor is an access
-  from a class of the packages `org.apache.logging.log4j` or `org.objectweb.asm` that is loaded
-  before the agent starts.
+  it instrumented too. The JVM does not show the agent a class that is loaded while another class
+  is being loaded. Such a class ends the check as well if it is inside the instrumented packages,
+  or if it is outside them and a class loader of the program defines it or it has no class file;
+  the message says so, and loading the class before the check starts avoids it, unless the
+  program makes a new class loader in every execution. One on the class
+  path is read then and refused only for such an access; classes that Java generates for
+  reflection, proxies and lambdas are left out. Not noticed: an access by reflection from a class
+  outside the packages; an access from a class of the packages `org.apache.logging.log4j` or
+  `org.objectweb.asm` that the agent was not shown; and, if no packages are named, a class
+  inside the default scope that was loaded without being shown to the agent.
+
+Two more uses of static initialisers end a check with "not supported":
+
+- with or without the option, the use by instrumented code of a field of an interface that is not a constant, such
+  as `Duration LIMIT = Duration.ofSeconds(2)`: the JVM sets such a field once and JMC cannot set it again in every
+  execution. Declare the field in a class.
+- without the option, the static initialiser of an instrumented class that ends with an exception, or that JMC ends
+  with its thread. The JVM never runs it again, so the check is refused from its next execution on, and so is a later
+  check in the same JVM that uses a static field of a class of which the initialiser had written a field or read one
+  that holds an object other than a `String` or a boxed value. A use of the failed class itself still ends with the
+  `NoClassDefFoundError` of the JVM in two cases: in the execution in which another thread made the initialiser
+  fail, and in a later check. Not covered: the initialiser of an enum, of an interface or of a class that is not
+  instrumented, what the initialiser changed through such a class, a thread that JMC ends just after its initialiser
+  has returned, and both refusals under `instrumentationLevel=sync_points_only`. With the option, the initialiser of a class
+  runs again at the first use in every execution and its exception is the program's, as in Java.
 
 Not everything is noticed: a difference in values alone, as long as the program reads, writes and locks the same, and a
 difference after the part that is run again.
@@ -303,14 +361,50 @@ does not record: an access through `null` whose exception the program catches.
 A `JmcRandom` gets its numbers from the strategy under `random`, `pct`, `fair-pct`, `mp-random` and the estimators built
 on `random`. They try some values, not all. A seed given to `JmcRandom` is ignored. The strategies `trust`, `must`, `jmt`
 and `mp-state`, and those built on them, do not give any numbers: the check ends with an error that names the event
-`REACTIVE_EVENT_RANDOM_VALUE`. This includes a thread that JMC has halted and that asks in a `finally` block, because other
-threads can see the number: after a `JmcAssume`, or under `must` when it waits for ever. Under `must`, use `Nondet`: every choice is explored.
+`REACTIVE_EVENT_RANDOM_VALUE`. Under `trust` and `must` this includes a thread that asks in a `finally` block after a
+`JmcAssume` that does not hold, because other threads can see the number. Under `must`, use `Nondet`: every choice is
+explored.
 
 `ThreadLocalRandom` gives each task the same numbers in every execution, and the report of the check says that behaviour
 that needs other numbers is not covered. In an enum, in a class with a finalizer and in a library it is Java's own.
 
 **Not noticed:** random numbers of Java itself, such as `java.util.Random` and `Math.random()`. No strategy chooses or
 records them. A check tries the values that happen to come, and it can say "completed" although another value fails.
+
+## Instrumented code outside a check
+
+A test can call instrumented code before a check, between two checks and after the last one, for example to prepare the
+input. That code runs as plain Java: its steps are no part of any execution, and no strategy chooses anything in it.
+`Random` and `ThreadLocalRandom` give random numbers there. Locks and `synchronized` exclude the threads of the test from
+each other, and the operations of the atomic classes are atomic. A `ReentrantReadWriteLock` keeps two readers apart there
+too. Classes that JMC refuses as a whole in a check, such as `Semaphore` or `LockSupport`, work too. A single method that
+JMC refuses on a class that it replaces, such as `tryLock` of a read-write lock, throws an exception there as well.
+
+Creating or starting an instrumented thread, giving a task to a thread pool, `Object.wait`, `Condition.await`, `join` and
+`tryLock` with a time limit need the scheduler. Outside a check they throw `JmcUnsupportedFeatureException` ("not
+supported outside a check").
+
+No thread may hold a lock or a monitor that instrumented code has taken when a check starts: the check is refused then.
+This section does not cover a thread of the test that runs instrumented code while a check runs.
+
+**Static fields.** Every execution runs the static initializers again. So what a set-up before the check leaves in a
+static field is gone, and an object that it got from one is no longer the object in the field. The check ends with "not
+supported" and names the field if it reads a static field that
+
+- instrumented code outside a check has written, for example `Config.limit = 3` in a set-up, or
+- such code has read, if the object can change: `Registry.LISTENERS.add(...)`, a static lock, atomic or array, or the
+  state of a Kotlin or Scala `object`; then also every other static field of that class whose object can change.
+
+Move such a set-up into the check. An assertion after an earlier check counts like a set-up for the next one. A field
+passes if its object cannot change (a string, a number, an enum constant, an object with only such final fields, an
+immutable collection of Scala other than `ArraySeq` and `LazyList`) or is a logger. The code of a static initializer
+that runs again does not count.
+
+Lost without a message: a set-up by code that JMC does not instrument, such as an enum or a test class that is not
+instrumented, or by reflection (both are seen with `jmcManagedStatics=on`, reflection through `Field.get` and
+`Field.set`); every such set-up with `instrumentationLevel=sync_points_only`; what the set-up changes in a logger, such as
+its level or the messages that a logger of your own keeps; an object or a value that the initializer of one class puts
+into a static field of another; and the identity of an object that cannot change, if a program compares it or locks it.
 
 ## Visualizing the execution graphs
 

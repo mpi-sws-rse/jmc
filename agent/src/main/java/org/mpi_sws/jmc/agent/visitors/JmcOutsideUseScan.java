@@ -1,16 +1,22 @@
 package org.mpi_sws.jmc.agent.visitors;
 
+import java.io.IOException;
 import java.io.InputStream;
+import java.lang.management.ManagementFactory;
 import java.lang.ref.WeakReference;
+import java.lang.reflect.Proxy;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.WeakHashMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.mpi_sws.jmc.agent.JmcMatcher;
@@ -33,23 +39,32 @@ import org.objectweb.asm.Opcodes;
  * class and changes none.
  *
  * <p>A reference counts if the field is static and is declared by a class inside the packages
- * whose initializer the agent moves. It does not count if the declaring class is an interface, an
- * enum, a class with a finalizer or a class marked to be ignored (the JVM initializes these), or
- * if the field is final with a constant value. A class file inside the packages that cannot be
+ * whose initializer the agent moves, or by an interface inside them: the field of an interface
+ * is never set again, and instrumented code that uses it is refused. It does not count if the
+ * declaring class is an enum, a class with a finalizer or a class or interface marked to be
+ * ignored (the JVM initializes these), or if the field is final with a constant value. A class
+ * file inside the packages that cannot be
  * read counts. One outside them does not, since such a class is often absent on purpose; the
  * lookup then uses the class file that the agent was shown for that class by the loader of the
  * reading class or one of its parents, or is kept and finished when it is shown.
  *
  * <p>Not seen: an access by reflection, by a method or variable handle that is looked up at run
  * time, or by native code; a use in a hidden class, or in a class of JMC other than its tests
- * and example programs; a use in a class that the JVM loads without showing it to the agent
- * (while another class is transformed, or before the agent starts) if its loader does not give
- * its class file; a use in a class of the packages {@code org.apache.logging.log4j} and {@code
- * org.objectweb.asm} (and the packages below them) that is loaded before the agent starts: the
- * agent loads these libraries itself, and they are not scanned then. A class inside the packages
- * has no instrumentation, and nothing reports it, if a loader of the program loads it inside its
- * own search for a class file during a transformation, or if the JVM loads it as the superclass
- * of a class whose loading then fails during a transformation. A use through a class without a
+ * and example programs; a use in a class that the JVM loaded before the agent started, if its
+ * loader does not give its class file; a use in a class of the packages {@code
+ * org.apache.logging.log4j} and {@code org.objectweb.asm} (and the packages below them) that
+ * the agent was not shown: the agent loads these libraries itself, before it starts and during
+ * a transformation. Any other class outside the packages that the JVM loads while another class
+ * is transformed, and whose class file is not seen, is reported when the records are next read
+ * as loaded without being shown to the agent; this refuses a correct program whose own class
+ * loader loads helper classes of its own inside a search for a class file. Classes that the
+ * JDK generates for reflection and proxies are not reported. A class inside the packages
+ * that the JVM loads while another class is transformed, without showing it to the agent, is
+ * reported as not instrumented when the records are next read, if the packages were named; if
+ * they were not, nothing reports it, and nothing reports one that is hidden, that the
+ * bootstrap or platform loader defines, or that is a class of JMC itself. A class that was
+ * shown, whose definition failed, and that
+ * the same loader then loads unseen counts as shown. A use through a class without a
  * readable class file is not seen either if that class is defined by a loader that is neither
  * the loader of the reading class nor one of its parents, or if it is never shown to the agent.
  */
@@ -65,6 +80,9 @@ public final class JmcOutsideUseScan {
     private static final class Info {
         boolean readable;
         boolean jvmInitialized;
+        /** An interface; unless it is marked to be ignored, its fields are never set again. */
+        boolean isInterface;
+        boolean ignored;
         String superName;
         String[] interfaces = new String[0];
         /** Name and descriptor of each static field; the value says whether it counts. */
@@ -120,7 +138,7 @@ public final class JmcOutsideUseScan {
     /** The class files of the classes outside the packages that the agent was shown. */
     private static final Map<LoaderKey, Map<String, Info>> SHOWN = new ConcurrentHashMap<>();
 
-    /** The classes inside the packages that the agent was shown, with dots, by loader. */
+    /** The classes that the agent was shown, inside the packages or not, by loader. */
     private static final Map<LoaderKey, Set<String>> SHOWN_INSIDE = new ConcurrentHashMap<>();
 
     /**
@@ -138,7 +156,148 @@ public final class JmcOutsideUseScan {
     /** Whether a class inside the packages that was loaded without the agent is reported. */
     private static volatile boolean reportsInside;
 
+    /** The loaded classes that were compared with the classes shown to the agent. */
+    private static final Set<Class<?>> COMPARED =
+            Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
+
+    /** Whether the agent was shown a class since the loaded classes were compared last. */
+    private static volatile boolean loadedSinceCompared;
+
+    /** Held during a comparison, so that a second reader waits for its records. */
+    private static final Object COMPARING = new Object();
+
+    /** The count of loaded classes at the last complete comparison; read under the lock. */
+    private static long countAtComparison = -2;
+
     private JmcOutsideUseScan() {}
+
+    /** Notes that a class is being loaded or has just been loaded. */
+    public static void noteLoad() {
+        loadedSinceCompared = true;
+    }
+
+    /**
+     * Takes the classes that were loaded before the agent started as compared.
+     *
+     * @param loaded these classes
+     */
+    public static void seenBefore(Class<?>[] loaded) {
+        COMPARED.addAll(List.of(loaded));
+    }
+
+    /**
+     * Compares the classes that the JVM has loaded with the classes that the agent was shown,
+     * if a transformation began or ended, or the JVM loaded a class, since the last comparison.
+     * A class inside the packages that was never shown has no instrumentation and is reported,
+     * if the packages were named. A class outside them that was never shown is scanned here if
+     * the application class loader of the JVM defines it and no lookup of a class of another
+     * loader has stopped at it, because the scan then runs no code of the program; any other
+     * one is reported as loaded without being shown to the agent. The JVM loads a class
+     * without showing it while another class is transformed.
+     * Nothing is thrown; a comparison that fails is made again at the next call.
+     *
+     * @param loaded gives the classes that the JVM has loaded
+     */
+    public static void checkLoaded(Supplier<Class<?>[]> loaded) {
+        synchronized (COMPARING) {
+            long count = loadedCount();
+            if (scope == null || (!loadedSinceCompared && count == countAtComparison)) {
+                return;
+            }
+            loadedSinceCompared = false;
+            try {
+                for (Class<?> c : loaded.get()) {
+                    if (!COMPARED.contains(c)) {
+                        compare(c);
+                        // Only now: a class at which the comparison fails is compared again.
+                        COMPARED.add(c);
+                    }
+                }
+                countAtComparison = count;
+            } catch (Throwable e) {
+                // Not compared to the end: the next reading of the records tries again.
+                loadedSinceCompared = true;
+                try {
+                    LOGGER.warn("The loaded classes could not be compared: {}", e.toString());
+                } catch (Throwable ignored) {
+                    // Nothing may leave this method.
+                }
+            }
+        }
+    }
+
+    /**
+     * The number of classes that the JVM has loaded so far, also those the agent was not shown;
+     * -1 if the JVM does not give it. Then only the transformations say that a class was loaded.
+     */
+    private static long loadedCount() {
+        try {
+            return ManagementFactory.getClassLoadingMXBean().getTotalLoadedClassCount();
+        } catch (Throwable e) {
+            return -1;
+        }
+    }
+
+    /** Whether a lookup that stopped at a class belongs to a reader of another loader. */
+    private static boolean waitsForAnotherLoader(String type, ClassLoader loader) {
+        List<Waiting> waiting = WAITING.get(type);
+        if (waiting != null) {
+            for (Waiting lookup : waiting) {
+                // A lookup whose loader is gone, or cannot see the class, is not finished.
+                ClassLoader reading = lookup.loader().get();
+                if (reading != null && reading != loader && isSelfOrParent(loader, reading)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /** Reports a loaded class that the agent was not shown, unless it is exempt. */
+    private static void compare(Class<?> c) {
+        ClassLoader loader = c.getClassLoader();
+        String name = c.getName();
+        // Only names are asked up to here: a loader of the program is not called.
+        if (loader == null
+                || c.isArray()
+                || c.isHidden()
+                || isLeftOut(loader, name)
+                || isShownInside(c)
+                || Proxy.isProxyClass(c)) {
+            return;
+        }
+        if (scope.test(name)) {
+            if (reportsInside) {
+                JmcRefusal.insideClassLoadedUnseen(name);
+            }
+            return;
+        }
+        // The agent loads classes of its own libraries during a transformation, and the JDK
+        // generates classes for reflection and proxies; none of them names a field of the
+        // program.
+        if (isAgentLibrary(name) || name.startsWith("jdk.internal.reflect.")) {
+            return;
+        }
+        if (loader == ClassLoader.getSystemClassLoader()
+                && loader.getClass().getName().startsWith("jdk.internal.loader.")) {
+            byte[] classFile = null;
+            try (InputStream in = loader.getResourceAsStream(name.replace('.', '/') + ".class")) {
+                if (in != null) {
+                    classFile = in.readAllBytes();
+                }
+            } catch (IOException | RuntimeException e) {
+                classFile = null;
+            }
+            // A lookup of a class of another loader that stopped at this class would be
+            // finished by the scan with that loader, which is code of the program.
+            if (classFile != null && !waitsForAnotherLoader(name.replace('.', '/'), loader)) {
+                check(classFile, loader, name, scope);
+                shownInside(loader, name);
+                return;
+            }
+        }
+        JmcRefusal.outsideClassLoadedUnseen(name);
+    }
 
     /**
      * Tells the scan which classes are inside the packages, for {@link #check(Class)}.
@@ -154,13 +313,14 @@ public final class JmcOutsideUseScan {
     }
 
     /**
-     * Notes that the agent is shown a class inside the packages, whatever it then does with it.
+     * Notes that the agent is shown a class, inside the packages or not, whatever it then does
+     * with it.
      *
      * @param loader the loader that defines the class
      * @param name the name of the class, with dots
      */
     public static void shownInside(ClassLoader loader, String name) {
-        if (loader != null) {
+        if (loader != null && !isLeftOut(loader, name)) {
             SHOWN_INSIDE
                     .computeIfAbsent(new LoaderKey(loader), l -> ConcurrentHashMap.newKeySet())
                     .add(name);
@@ -218,7 +378,7 @@ public final class JmcOutsideUseScan {
         }
         if (inScope.test(name)) {
             if (reportInside) {
-                JmcRefusal.classNotInstrumented(name);
+                JmcRefusal.insideClassLoadedUnseen(name);
             }
             return;
         }
@@ -232,6 +392,7 @@ public final class JmcOutsideUseScan {
             // The loader is code of the program; whatever it throws, there is no class file.
             return;
         }
+        shownInside(loader, name);
         check(classFile, loader, name, inScope);
     }
 
@@ -278,7 +439,17 @@ public final class JmcOutsideUseScan {
             return;
         }
         if (field != null) {
-            JmcRefusal.outsideClassUsesStatic(name, field);
+            record(name, field, loader);
+        }
+    }
+
+    /** Records the use of a field, given as the name of its class, a dot and its name. */
+    private static void record(String reader, String field, ClassLoader loader) {
+        String declaring = field.substring(0, field.lastIndexOf('.')).replace('.', '/');
+        if (info(declaring, loader).isInterface) {
+            JmcRefusal.outsideClassUsesInterfaceField(reader, field);
+        } else {
+            JmcRefusal.outsideClassUsesStatic(reader, field);
         }
     }
 
@@ -354,8 +525,7 @@ public final class JmcOutsideUseScan {
                     lookUp(lookup.owner(), lookup.field(), loader, lookup.inScope(), 0, missing);
             if (declaring != null && !declaring.isEmpty()) {
                 String name = lookup.field().substring(0, lookup.field().indexOf(':'));
-                JmcRefusal.outsideClassUsesStatic(
-                        lookup.reader(), declaring.replace('/', '.') + '.' + name);
+                record(lookup.reader(), declaring.replace('/', '.') + '.' + name, loader);
             } else if (declaring == null) {
                 waitFor(missing, lookup, loader);
             }
@@ -472,7 +642,8 @@ public final class JmcOutsideUseScan {
         }
         Boolean counts = info.statics.get(field);
         if (counts != null) {
-            return inside && counts && !info.jvmInitialized ? type : "";
+            boolean keptInterface = info.isInterface && !info.ignored;
+            return inside && counts && (!info.jvmInitialized || keptInterface) ? type : "";
         }
         if (info.instanceFields.contains(field)) {
             return "";
@@ -561,11 +732,13 @@ public final class JmcOutsideUseScan {
                 info.interfaces = interfaces == null ? new String[0] : interfaces;
                 info.jvmInitialized |=
                         (access & (Opcodes.ACC_INTERFACE | Opcodes.ACC_ENUM)) != 0;
+                info.isInterface = (access & Opcodes.ACC_INTERFACE) != 0;
             }
 
             @Override
             public AnnotationVisitor visitAnnotation(String descriptor, boolean visible) {
                 info.jvmInitialized |= IGNORE.equals(descriptor);
+                info.ignored |= IGNORE.equals(descriptor);
                 return null;
             }
 

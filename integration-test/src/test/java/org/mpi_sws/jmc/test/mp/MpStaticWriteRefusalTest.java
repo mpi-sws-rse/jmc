@@ -300,8 +300,9 @@ public class MpStaticWriteRefusalTest {
     }
 
     /**
-     * The compiler writes static fields for an enum, a switch over an enum, an {@code assert}, and constants that are
-     * computed: all in static initializers, of their own classes.
+     * The compiler writes static fields for an enum, a switch over an enum, an {@code assert},
+     * and a constant of a record that is computed: all in static initializers, of their own
+     * classes.
      */
     @RefusedAtFirstUse
     @Test
@@ -309,7 +310,6 @@ public class MpStaticWriteRefusalTest {
         expect(PASSED, () -> {
             harmless();
             assertEquals("other", name(Colour.GREEN));
-            assertEquals(3, Sizes.SIZE);
             assertEquals(0, Point.ORIGIN.x());
             assertEquals(2, Asserts.half(4));
             Runnable r = new Runnable() {
@@ -323,6 +323,14 @@ public class MpStaticWriteRefusalTest {
     }
 
     // ------------------------------------------------------------------ refused although harmless
+
+    /** The number is 3 in every execution; the field is no compile-time constant: refused. */
+    @Test
+    void computedFieldOfAnInterface_isRefused() {
+        expect("not supported: class " + HERE + "Sizes"
+                        + " is an interface with a field that is not a constant",
+                () -> assertEquals(3, Sizes.SIZE));
+    }
 
     static class Parent {
         static int s = Integer.parseInt("1");

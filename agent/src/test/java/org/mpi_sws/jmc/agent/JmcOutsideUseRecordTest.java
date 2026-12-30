@@ -56,6 +56,33 @@ class JmcOutsideUseRecordTest {
                 + " instrumented code only";
     }
 
+    /**
+     * The refusal for a class outside that the JVM loaded without showing it to the agent.
+     *
+     * @param name the name of the class
+     * @return the message
+     */
+    static String loadedUnseen(String name) {
+        return "not supported: class "
+                + name
+                + ", which is outside the instrumented packages, was loaded without being shown to"
+                + " the agent; it may use a static field that is initialized at its first use in"
+                + " instrumented code only. Have the class loaded before the check starts, for"
+                + " example with Class.forName";
+    }
+
+    /**
+     * The refusal for a class inside that the JVM loaded without showing it to the agent.
+     *
+     * @param name the name of the class
+     * @return the message
+     */
+    static String insideUnseen(String name) {
+        return "not supported: class "
+                + name
+                + " was loaded without being shown to the agent and is not instrumented";
+    }
+
     /** The refusal for a class that could not be instrumented. */
     private static String broken(String name) {
         return "not supported: class " + name + " could not be instrumented";
@@ -175,8 +202,8 @@ class JmcOutsideUseRecordTest {
      */
     @Test
     void aClassInsideThatWasNeverShownIsReported() throws Exception {
-        run("hook-never-shown", "HOOK", broken("inside.Owner"));
-        run("hook-never-shown-interface", "HOOK", broken("inside.Face"));
+        run("hook-never-shown", "HOOK", insideUnseen("inside.Owner"));
+        run("hook-never-shown-interface", "HOOK", insideUnseen("inside.Face"));
     }
 
     /**
@@ -192,13 +219,13 @@ class JmcOutsideUseRecordTest {
                 "HOOK", null,
                 "BEFORE_SUB", null,
                 "BEFORE_OWNER", null,
-                "BEFORE_OTHER", broken("inside.Owner"));
+                "BEFORE_OTHER", insideUnseen("inside.Owner"));
     }
 
     /** The class of the same name that was shown belongs to an unrelated loader. */
     @Test
     void aClassInsideThatWasShownForAnotherLoaderIsReported() throws Exception {
-        run("hook-shown-elsewhere", "HOOK", broken("inside.Owner"));
+        run("hook-shown-elsewhere", "HOOK", insideUnseen("inside.Owner"));
     }
 
     /** The JVM loads the classes above a class with it. */
@@ -217,6 +244,155 @@ class JmcOutsideUseRecordTest {
     @Test
     void aLoadedClassIsNotScannedBeforeTheStart() throws Exception {
         run("not-started", "LOADED", null);
+    }
+
+    /**
+     * The loaded classes are listed at the first call, and then only if a load was noted or the
+     * JVM has loaded a class since the last time. A load that is noted while they are listed
+     * counts for the next time.
+     */
+    @Test
+    void theLoadedClassesAreListedOnlyAfterALoad() throws Exception {
+        run(
+                "compare-asks",
+                "FIRST", "true",
+                "NO_LOAD", "false",
+                "NOTED", "true",
+                "LOADED", "true",
+                "DURING", "true");
+    }
+
+    /** The class of the same name in another loader was not loaded before the agent. */
+    @Test
+    void aClassLoadedBeforeTheAgentIsNotCompared() throws Exception {
+        run("compare-seen-before", "BEFORE", null, "AFTER", insideUnseen("inside.Owner"));
+    }
+
+    /** A class of the JDK and an array class are not shown either, and are not reported. */
+    @Test
+    void aLoadedClassIsReportedOnlyIfItWasNeverShown() throws Exception {
+        run("compare-shown", "SHOWN", null, "NOT_SHOWN", insideUnseen("inside.Owner"));
+    }
+
+    /** A class outside is reported all the same. */
+    @Test
+    void withoutNamedPackagesALoadedClassInsideIsNotReported() throws Exception {
+        run("compare-no-packages", "INSIDE", null, "OUTSIDE", loadedUnseen("outside.Sub"));
+    }
+
+    /**
+     * The comparison runs at the end of an execution and calls no loader of the program, so it
+     * does not scan a class outside that was never shown: a use in it cannot be excluded.
+     */
+    @Test
+    void aLoadedClassOutsideThatWasNeverShownIsReportedWithoutAScan() throws Exception {
+        run("compare-outside", "COMPARED", loadedUnseen("outside.Reader"), "ASKED", "0");
+    }
+
+    /** The agent has scanned a class that it loaded itself, if the loader gave the class file. */
+    @Test
+    void aLoadedClassOutsideThatWasScannedIsNotReported() throws Exception {
+        run("compare-scanned", "SUB", null, "MID", loadedUnseen("outside.Mid"));
+    }
+
+    /** The agent loads classes of its own libraries while it transforms a class. */
+    @Test
+    void aLoadedClassOfALibraryOfTheAgentIsNotReported() throws Exception {
+        run(
+                "compare-library",
+                "LIBRARY", null,
+                "SIMILAR", loadedUnseen("org.apache.logging.log4jx.Unseen"));
+    }
+
+    /** A check asks for the record at the end of each execution, and the agent looks then. */
+    @Test
+    void theAgentLooksBeforeTheRecordIsRead() throws Exception {
+        run("look", "LOOK", broken("c.Broken"));
+    }
+
+    /**
+     * The look throws each time. Both ways to read the records give what they hold all the same:
+     * nothing, a refused call, a use, and a class that could not be instrumented.
+     */
+    @Test
+    void whatTheLookThrowsChangesNoRecord() throws Exception {
+        String use = use("a.Outside", "b.Inside.field");
+        for (String thrown : new String[] {"exception", "linkage-error", "other-error"}) {
+            run(
+                    "look-throws-" + thrown,
+                    "NONE", null,
+                    "NONE_THROWN", null,
+                    "CALL", "not supported: the call",
+                    "CALL_THROWN", "not supported: the call",
+                    "USE", use,
+                    "USE_THROWN", use,
+                    "BROKEN", broken("c.Broken"),
+                    "BROKEN_THROWN", broken("c.Broken"),
+                    "LOOKS", "8");
+        }
+    }
+
+    /** A refused call is recorded; the look still runs, and what it records comes first. */
+    @Test
+    void theAgentLooksAlsoAfterARefusedCall() throws Exception {
+        String unseen = loadedUnseen("a.Outside");
+        run(
+                "look-after-call",
+                "CALL", "not supported: the call",
+                "LOOK", unseen,
+                "LOOK_THROWN", unseen);
+    }
+
+    /** The loaded classes cannot be listed three times; the class is found at the fourth. */
+    @Test
+    void aComparisonWithoutAListIsMadeAgain() throws Exception {
+        run(
+                "compare-fails",
+                "EXCEPTION", null,
+                "LINKAGE_ERROR", null,
+                "OTHER_ERROR", null,
+                "AGAIN", loadedUnseen("outside.Reader"));
+    }
+
+    /**
+     * The comparison fails at the class itself, which is then neither reported nor found to be
+     * in order. The next comparison has to look at this class again.
+     */
+    @Test
+    void aClassAtWhichTheComparisonFailedIsComparedAgain() throws Exception {
+        run("compare-fails-at-class", "FAILED", null, "AGAIN", loadedUnseen("outside.Reader"));
+    }
+
+    /**
+     * A class of the class path is scanned in the comparison, but not if a lookup for a class of
+     * another loader has stopped at it: the scan would finish that lookup and ask that loader,
+     * which is code of the program, for the class file of the superclass.
+     */
+    @Test
+    void aClassThatAReaderOfAnotherLoaderWaitsForIsReportedWithoutAScan() throws Exception {
+        run(
+                "compare-waited-for",
+                "NOT_WAITED_FOR", null,
+                "READER", null,
+                "ASKED_FIRST", "true",
+                "HEIR", loadedUnseen("org.mpi_sws.jmcoutside.NameHeir"),
+                "ASKED", "0");
+    }
+
+    /**
+     * A second thread reads the records while the first one lists the loaded classes. The second
+     * reading has to know the class as well.
+     */
+    @Test
+    void aReadingDuringTheComparisonOfAnotherThreadKnowsTheClass() throws Exception {
+        String unseen = loadedUnseen("outside.Reader");
+        run("compare-concurrent", "SECOND", unseen, "LATER", unseen);
+    }
+
+    /** The scan remembers which classes it has compared, but does not keep them loaded. */
+    @Test
+    void aComparedClassCanBeUnloaded() throws Exception {
+        run("compare-unloaded", "COMPARED", null, "UNLOADED", "true");
     }
 
     /** The loader throws an error for every class file; no exception leaves the scan. */

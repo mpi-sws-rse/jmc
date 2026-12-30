@@ -156,6 +156,9 @@ public class PremainInstrumentor implements ClassFileTransformer {
             throws IllegalClassFormatException, JmcUnsupportedFeatureException {
         String finalClassName = null;
         try {
+            if (this.agentArgs.isManagedStatics()) {
+                JmcOutsideUseScan.noteLoad();
+            }
             byte[] copiedClassBuffer = Arrays.copyOf(classFileBuffer, classFileBuffer.length);
             // A loader may define a class without giving its name; the class file has it.
             String internalName =
@@ -184,6 +187,7 @@ public class PremainInstrumentor implements ClassFileTransformer {
                 if (this.agentArgs.isManagedStatics()) {
                     // The class is loaded unchanged; a static field of an instrumented class
                     // that it uses would not be initialized by that use.
+                    JmcOutsideUseScan.shownInside(loader, finalClassName);
                     // The question does not keep the loader: the scan can hold it for long.
                     JmcOutsideUseScan.check(
                             copiedClassBuffer,
@@ -260,6 +264,11 @@ public class PremainInstrumentor implements ClassFileTransformer {
             } else {
                 throw new IllegalClassFormatException(
                         "Error instrumenting class: " + name + " Error: " + text);
+            }
+        } finally {
+            if (this.agentArgs.isManagedStatics()) {
+                // A class that was loaded during this transformation is loaded by now.
+                JmcOutsideUseScan.noteLoad();
             }
         }
     }
@@ -409,6 +418,12 @@ public class PremainInstrumentor implements ClassFileTransformer {
             } catch (RuntimeException | LinkageError e) {
                 LOGGER.warn("Class {} could not be scanned: {}", c.getName(), e.toString());
             }
+        }
+        if (instrumentation != null) {
+            JmcOutsideUseScan.seenBefore(loaded);
+            // Read with the refusal of a check, so at the end of every execution.
+            JmcRefusal.beforeTheRecordIsRead(
+                    () -> JmcOutsideUseScan.checkLoaded(instrumentation::getAllLoadedClasses));
         }
     }
 

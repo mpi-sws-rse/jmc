@@ -352,7 +352,7 @@ public void testCounter() {
 }
 ```
 
-To reduce the variance of Algorithm T, we implemented a variant, `wg-trust-estimation`, which assigns weights to the forward and backward revisit options in the algorithm. You can specify it as follows:
+To reduce the variance of Algorithm T, we implemented a variant, `wg-trust-estimation`, which assigns weights to the forward and backward revisit options in the algorithm. The weights are not corrected in the estimate, so it is biased. You can specify it as follows:
 
 ```java
 @JmcCheck
@@ -365,7 +365,7 @@ public void testCounter() {
 
 #### Pestor
 
-The `pestor` strategy is a polynomial-time, unbiased estimation algorithm based on Algorithm P [4] that runs on top of the `random` strategy. Compared to `testor`, it has higher variance but runs faster per trial because it relies on a lighter-weight exploration strategy. To use the `pestor` strategy, specify it in the `JmcCheckConfiguration` annotation:
+The `pestor` strategy is a polynomial-time, unbiased estimation algorithm based on Algorithm P [4] that runs on top of the `random` strategy. Compared to `testor`, it has higher variance but runs faster per trial because it relies on a lighter-weight exploration strategy. A good estimate can need tens of thousands of trials. To use the `pestor` strategy, specify it in the `JmcCheckConfiguration` annotation:
 
 ```java
 @JmcCheck
@@ -384,6 +384,8 @@ public void testCounter() {
    // ... same code as above
 }
 ```
+
+`pestor`, `fj-pestor` and `abs-dag-estimation` refuse a program that takes a lock, because their estimate would be wrong. Monitors, updates of atomic variables and changes of concurrent collections take one. `abs-dag-estimation` is experimental: its estimates are wrong also for programs without locks.
 
 ### Replay
 
@@ -505,7 +507,7 @@ Regular tests still run normally with `./gradlew :iceberg-core:test`.
 | Property               | Type    | Description                                                                                 | Default                          |
 |------------------------|---------|---------------------------------------------------------------------------------------------|----------------------------------|
 | `version`              | String  | JMC version                                                                                 | `"0.3.0"`                        |
-| `instrumentingPackage` | List    | Packages to instrument; the packages of your program have to be named                       | `[]`                             |
+| `instrumentingPackage` | List    | Packages to instrument; one is required, and those of your program have to be named         | `[]`                             |
 | `excludedPackages`     | List    | Packages to skip                                                                            | `[]`                             |
 | `instrumentationLevel` | String  | Instrumentation granularity: `"full"` or `"sync_points_only"` (see below)                   | `"full"`                         |
 | `scalaLibrary`         | boolean | Instrument the Scala library (`scala.*`) too (see below)                                    | `false`                          |
