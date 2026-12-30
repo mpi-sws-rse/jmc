@@ -1645,7 +1645,12 @@ public class JmcRuntime {
         if (taskOfCaller() == null) {
             return;
         }
-        Generation.beginDelivery();
+        try {
+            Generation.beginDelivery();
+        } catch (LeftoverThreadExit e) {
+            // The execution has ended meanwhile. The next event of the thread ends it; no event stands here.
+            return;
+        }
         try {
             Long task = taskOfCaller();
             if (task != null) {

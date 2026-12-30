@@ -667,6 +667,7 @@ public class JmcReadWriteVisitor {
             if (owner.equals("org/mpi_sws/jmc/runtime/JmcRuntimeUtils") && name.startsWith("created")) {
                 // JmcCreationVisitor has put it behind the instruction that makes an array, with a copy of the array.
                 fresh = freshBelow;
+                freshBelow = false;
                 super.visitMethodInsn(opcode, owner, name, descriptor, isInterface);
                 return;
             }

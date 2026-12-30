@@ -200,10 +200,11 @@ public interface SchedulingStrategy {
     /**
      * Tells of an object that a task has created, before any other task can have it, unless its constructor gives it away.
      * For the program's own code only with the agent option {@code readValues}; JMC's own classes always tell. The same
-     * object can come several times, always for the same task. This is no event: the method neither yields nor throws, and
+     * object can come several times; the first call counts, since a {@code toArray()} of the program can return an array
+     * that another task has made. This is no event: the method neither yields nor throws, and
      * must not keep the object longer than the execution.
      *
-     * <p>Events can name an object that never comes here: one made before the check; an enum constant or a {@code Class};
+     * <p>Events can name an object that never comes here: one made before this execution; an enum constant or a {@code Class};
      * one made by reflection, by deserialization, by code that is not instrumented, or by the clean-up of a stopped task;
      * and an inner array of {@code Array.newInstance}. An object comes too late if the constructor of a superclass that is
      * not instrumented calls a method that the object's class overrides.
