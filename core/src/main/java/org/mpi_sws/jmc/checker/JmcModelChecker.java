@@ -18,7 +18,9 @@ import org.mpi_sws.jmc.runtime.ThreadExit;
 import org.mpi_sws.jmc.solver.SolverUtil;
 import org.mpi_sws.jmc.strategies.ExecutionReportingStrategy;
 import org.mpi_sws.jmc.strategies.SchedulingStrategy;
+import org.mpi_sws.jmc.strategies.estimation.EstimationStrategy;
 import org.mpi_sws.jmc.strategies.state.HeapWatch;
+import org.mpi_sws.jmc.strategies.trust.MeasureGraphCoverageStrategy;
 import org.mpi_sws.jmc.util.ExceptionUtil;
 
 import java.util.List;
@@ -65,12 +67,19 @@ public class JmcModelChecker {
     /**
      * Whether a strategy claims to explore every execution, so that its answer to {@link
      * SchedulingStrategy#hasUnexplored} says whether a check that ends early is incomplete. A strategy that samples
-     * leaves the default of that method, which answers no for another reason: it never claims to be complete.
+     * leaves the default of that method, which answers no for another reason: it never claims to be complete. An
+     * estimation answers no too, since its iterations are trials.
      *
      * @param strategy the strategy of the check
      * @return whether the strategy defines {@code hasUnexplored} itself
      */
-    private static boolean exploresEveryExecution(SchedulingStrategy strategy) {
+    static boolean exploresEveryExecution(SchedulingStrategy strategy) {
+        if (strategy instanceof MeasureGraphCoverageStrategy coverage) {
+            strategy = coverage.measured();
+        }
+        if (strategy instanceof EstimationStrategy) {
+            return false;
+        }
         try {
             return strategy.getClass().getMethod("hasUnexplored").getDeclaringClass() != SchedulingStrategy.class;
         } catch (NoSuchMethodException e) {

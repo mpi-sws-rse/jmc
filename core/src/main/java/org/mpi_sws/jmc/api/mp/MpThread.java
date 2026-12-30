@@ -18,6 +18,7 @@ import org.mpi_sws.jmc.strategies.SchedulingStrategy;
 import org.mpi_sws.jmc.strategies.mp.AssertionSummariser;
 import org.mpi_sws.jmc.strategies.mp.CallMarks;
 import org.mpi_sws.jmc.strategies.mp.TrustedFailures;
+import org.mpi_sws.jmc.strategies.must.MustStrategy;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -564,16 +565,21 @@ public final class MpThread extends Thread {
                         .taskId(taskId)
                         .param("startedBy", startedBy)
                         .build();
+        boolean stoppedAtTheStart = false;
         try {
             JmcRuntime.updateEvent(start);
         } catch (HaltTaskException e) {
-            LOGGER.error("Failed to start task: {}", e.getMessage());
+            // Of a process that the clean-up of a stopped one has started: in the program it is never started.
+            stoppedAtTheStart = true;
+            LOGGER.debug("Process {} stopped at its start: {}", taskId, e.getMessage());
         }
         boolean stale = false;
         try {
             JmcRuntime.yield(taskId);
             exitIfStale();
-            body.run();
+            if (!stoppedAtTheStart) {
+                body.run();
+            }
         } catch (Throwable e) {
             if (e instanceof ThreadExit) {
                 // Stale or the runtime's LeftoverThreadExit: the thread of an iteration that is over ends here.
@@ -585,9 +591,11 @@ public final class MpThread extends Thread {
                 // Of a close(), for example: Java throws what was thrown first.
                 failure = JmcRuntime.errorOfTheVirtualMachine(e);
                 endedBlocked = failure == null;
+                noteErrorOfTheVirtualMachine(e);
             } else {
                 LOGGER.error("Exception running the process: {}", e.toString());
                 failure = e;
+                noteErrorOfTheVirtualMachine(e);
             }
         }
         // outlived() also covers a body that caught the exit and returned, including in the window in which the
@@ -596,6 +604,13 @@ public final class MpThread extends Thread {
             // The iteration this process belonged to is over: report nothing to the next one.
             LOGGER.debug("Process {} outlived its iteration; ending without events", taskId);
             return;
+        }
+        if (JmcRuntime.isPastItsEnd() && JmcRuntime.errorOfTheVirtualMachine(failure) == null
+                && !(JmcRuntime.strategy() instanceof MustStrategy)) {
+            // JMC stopped the process, and its code went on: it caught the stop, or its clean-up threw something else.
+            // In the program it waits for ever, and so does its awaiter. Under must the await returns, and the next
+            // operation of the awaiter is refused.
+            endedBlocked = true;
         }
         JmcRuntimeEvent finish =
                 new JmcRuntimeEvent.Builder()
@@ -648,6 +663,16 @@ public final class MpThread extends Thread {
                 ALIVE.remove(this);
                 ALIVE.notifyAll();
             }
+        }
+    }
+
+    /**
+     * In a process that JMC has stopped, the strategy takes no failure: its clean-up is no part of the execution. An
+     * error of the virtual machine there means that JMC cannot vouch for the execution, so the check learns of it here.
+     */
+    private void noteErrorOfTheVirtualMachine(Throwable e) {
+        if (JmcRuntime.isTaskHalted() && JmcRuntime.errorOfTheVirtualMachine(e) != null) {
+            JmcRuntime.taskFailed(taskId, e);
         }
     }
 

@@ -335,10 +335,14 @@ public class MpRandomSchedulingStrategy extends RandomSchedulingStrategy
                 }
             }
         } else if (type == JmcRuntimeEvent.Type.START_EVENT) {
-            pendingNotStarted.remove(task);
+            Long startedBy = event.getParam("startedBy");
+            if (startedBy == null || !stopped.contains(startedBy)) {
+                // Not for a start by the clean-up code of a stopped task: in the program that process stays
+                // created and never started, and is reported as any such process is.
+                pendingNotStarted.remove(task);
+            }
             // A started task is a valid destination even without a creation event (a JmcThread raises none).
             created.add(task);
-            Long startedBy = event.getParam("startedBy");
             if (startedBy != null) {
                 clocks = clocks.spawn(startedBy, task);
             }

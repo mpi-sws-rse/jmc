@@ -223,8 +223,8 @@ class CleanupOfAStoppedTaskTest {
     }
 
     /**
-     * Main awaits a process that swallows its stop, and then returns while another process still waits at a
-     * receive. In the program main never gets past its await, so it is not asked why a process is left.
+     * Main awaits a process that swallows its stop, while another process still waits at a receive. In the
+     * program main never gets past its await, so it is not asked why a process is left when its code ends.
      */
     @Test
     @Timeout(value = 300, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
@@ -232,7 +232,6 @@ class CleanupOfAStoppedTaskTest {
     void stoppedMainThatReturns_isNotAskedForItsProcesses() {
         Outcome o = check("mp-random", () -> {
             MpProcess.spawn("q", () -> Channel.recv(P2P));
-            MpProcess.Pending never = MpProcess.create("never");
             MpProcess.Handle p = MpProcess.spawn("p", () -> {
                 try {
                     Channel.recv(P2P);
@@ -241,7 +240,6 @@ class CleanupOfAStoppedTaskTest {
                 }
             });
             p.await();
-            never.tid();
         });
         System.out.println("CLEAN main returns: " + o.failure());
         noEffect("mp-random", o, true);
@@ -249,7 +247,8 @@ class CleanupOfAStoppedTaskTest {
 
     /**
      * The clean-up code of a stopped process starts a process that was created before the stop. In the program
-     * it is never started: its code does not run, and what it would send or throw does not count.
+     * it is never started: its code does not run, what it would send or throw does not count, and the check
+     * reports it as it reports any process that was created and never started.
      */
     @Test
     @Timeout(value = 300, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
@@ -275,7 +274,10 @@ class CleanupOfAStoppedTaskTest {
             });
             System.out.println("CLEAN started by clean-up " + strategy + ": returned " + RETURNED[0] + " "
                     + o.failure());
-            noEffect(strategy, o, true);
+            assertEquals(0, RETURNED[0], strategy + ": the code of the process ran");
+            assertTrue(o.failure().contains("never started"), strategy + ": " + o.failure());
+            assertTrue(!o.failure().contains("started by clean-up code ran") && !o.failure().contains("main got"),
+                    strategy + ": " + o.failure());
         }
     }
 

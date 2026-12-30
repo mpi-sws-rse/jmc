@@ -5,7 +5,12 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
+import org.mpi_sws.jmc.strategies.SchedulingStrategy;
+import org.mpi_sws.jmc.strategies.SchedulingStrategyConfiguration;
+import org.mpi_sws.jmc.strategies.SchedulingStrategyFactory;
 import org.mpi_sws.jmc.strategies.state.StateStrategy;
+import org.mpi_sws.jmc.strategies.trust.MeasureGraphCoverageStrategy;
+import org.mpi_sws.jmc.strategies.trust.MeasureGraphCoverageStrategyConfig;
 
 import java.io.File;
 import java.nio.charset.StandardCharsets;
@@ -155,5 +160,24 @@ class CheckerHeapCheckTest {
     @SuppressWarnings("checkstyle:MethodName")
     void strategyThatWatchesTheHeap_isLeftAlone() {
         assertTrue(new StateStrategy(StateStrategy.Options.DEFAULT).watchesTheHeap());
+    }
+
+    /** The end at the full heap is noted for each strategy that does not explore every execution. */
+    @Test
+    void strategiesThatExploreEveryExecution() throws Exception {
+        for (String name : new String[] {"random", "pct", "fair-pct", "mp-random", "trust", "must",
+                "jmt", "pestor", "trust-estimation", "testor"}) {
+            boolean expected = List.of("trust", "must", "jmt").contains(name);
+            assertEquals(expected, JmcModelChecker.exploresEveryExecution(strategy(name)), name);
+        }
+        assertFalse(JmcModelChecker.exploresEveryExecution(
+                new MeasureGraphCoverageStrategy(
+                strategy("random"), MeasureGraphCoverageStrategyConfig.builder()
+                        .recordPath("build/test-results/heap").recordPerIteration().build())));
+    }
+
+    private static SchedulingStrategy strategy(String name) throws Exception {
+        return SchedulingStrategyFactory.createSchedulingStrategy(name,
+                new SchedulingStrategyConfiguration.Builder().seed(1L).reportPath("build/test-results/heap").build());
     }
 }
