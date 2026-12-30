@@ -12,10 +12,15 @@ import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
 import org.mpi_sws.jmc.checker.JmcModelChecker;
 import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
 import org.mpi_sws.jmc.mp.state.Search;
+import org.mpi_sws.jmc.runtime.HaltCheckerException;
+import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.strategies.SchedulingStrategyConfiguration;
 import org.mpi_sws.jmc.strategies.state.StateStrategy.Granularity;
 import org.mpi_sws.jmc.strategies.state.StateStrategy.Options;
 import org.mpi_sws.jmc.strategies.state.StateStrategy.Store;
+
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * The report of mp-state says if the bound on iterations has ended the check with decisions left to take, and if a
@@ -81,6 +86,68 @@ class StateBoundEndsTheCheckTest {
             assertEquals(StateStrategy.ENDED_BY_THE_HEAP, report.getIncomplete(), granularity.name());
             assertEquals(1, report.getTotalIterations(), granularity.name());
         }
+    }
+
+    /**
+     * A limit on the decisions of a path cuts an execution, and something else then ends the check while
+     * decisions are left: the bound on iterations, the heap, or the program. The report names the limit as well.
+     * How many decisions a path has depends on the granularity, so each case is run with limits of 1 to 8
+     * decisions, and for one of them at least the report must name both reasons.
+     */
+    @Test
+    @SuppressWarnings("checkstyle:MethodName")
+    void limitCutAnExecution_thenSomethingElseEndedTheCheck_bothAreReported() throws Exception {
+        for (Granularity granularity : Granularity.values()) {
+            List<String> bound = new ArrayList<>();
+            List<String> heap = new ArrayList<>();
+            List<String> program = new ArrayList<>();
+            for (int depth = 1; depth <= 8; depth++) {
+                Options limited = new Options(granularity, Store.VALUE, false, depth, Long.MAX_VALUE,
+                        Options.DEFAULT.maxEagerSteps(), Options.DEFAULT.maxMillis());
+                bound.add(String.valueOf(branches(1, new StateStrategy(limited), false)));
+                StateStrategy filled = new StateStrategy(limited);
+                filled.watchHeap(new HeapWatch(() -> 1000, 1000, () -> { }, 90));
+                heap.add(String.valueOf(branches(100, filled, false)));
+                program.add(String.valueOf(branches(100, new StateStrategy(limited), true)));
+            }
+            both(granularity + " bound", bound, "the bound of 1 iteration ended the exploration");
+            both(granularity + " heap", heap, StateStrategy.ENDED_BY_THE_HEAP);
+            both(granularity + " program", program, JmcRuntime.ENDED_BY_THE_PROGRAM);
+        }
+    }
+
+    private static void both(String label, List<String> reasons, String other) {
+        assertTrue(reasons.stream().anyMatch(r -> r.contains(StateStrategy.ENDED_BY_A_LIMIT) && r.contains(other)),
+                label + ": no report names the limit and '" + other + "': " + reasons);
+    }
+
+    /**
+     * Main's first choice has a long branch, taken first, and a short one. If asked to, the program ends the check
+     * at the end of the short branch.
+     *
+     * @return the reason in the report, or {@code null}
+     */
+    private static String branches(int bound, StateStrategy strategy, boolean endAtTheShortBranch)
+            throws Exception {
+        boolean[] shortBranch = new boolean[1];
+        return new JmcModelChecker(new JmcCheckerConfiguration.Builder().strategyType("mp-state")
+                .strategyConstructor(c -> strategy).numIterations(bound).seed(1L)
+                .reportPath("build/test-results/state-bound").build())
+                .check(new JmcFunctionalTestTarget("bound", () -> {
+                    shortBranch[0] = false;
+                    MpProcess.runMain(() -> {
+                        if (Nondet.chooseIndex(2) == 0) {
+                            Nondet.chooseBoolean();
+                            Nondet.chooseBoolean();
+                            Nondet.chooseBoolean();
+                        } else {
+                            shortBranch[0] = true;
+                        }
+                    });
+                    if (endAtTheShortBranch && shortBranch[0]) {
+                        throw HaltCheckerException.ok();
+                    }
+                })).getIncomplete();
     }
 
     /** The same search without the limit is complete, and the report names no reason. */

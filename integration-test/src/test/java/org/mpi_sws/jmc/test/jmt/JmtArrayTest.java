@@ -121,7 +121,8 @@ public class JmtArrayTest {
     /**
      * One thread stores an object with its field 1 in an element; the other reads the element
      * and, if it is not null, the field. The reader sees no object, the object with field 0,
-     * or the object with field 1: three executions.
+     * or the object with field 1: three executions. The check is reported as incomplete, as
+     * the read of the element has to wait for the object in a run.
      */
     @JmcCheck
     @JmcCheckConfiguration(strategy = "jmt", numIterations = 10000)

@@ -63,6 +63,24 @@ public class ConcurrentHashMapTest {
         run(() -> map.get(1), () -> map.containsKey(2), () -> map.size());
     }
 
+    private static class WithDefault extends ConcurrentHashMap<String, String> {
+        @Override
+        public String get(Object key) {
+            String value = super.get(key);
+            return value == null ? "default" : value;
+        }
+    }
+
+    /** As in the JDK, the two calls use the {@code get} of a subclass. */
+    @JmcCheck
+    @JmcCheckConfiguration(numIterations = 10)
+    @JmcTrustStrategy
+    @JmcExpectExecutions(1)
+    public void subclassWithItsOwnGet() {
+        WithDefault map = new WithDefault();
+        Check.that(map.containsKey("a") && map.getOrDefault("a", "x").equals("default"));
+    }
+
     /** The reader runs before or after the writer. */
     @JmcCheck
     @JmcCheckConfiguration(numIterations = 1000)
