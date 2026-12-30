@@ -556,13 +556,13 @@ When using the agent directly (without the plugin):
 
 ### Static initialisers
 
-With `managedStatics = true` (agent option `jmcManagedStatics=on`), each execution initialises an instrumented class at its first use, instead of running its static initialiser again at the start of an execution. So its static fields keep no values from an earlier execution (those of an enum do), and `random` and `pct` do not refuse a program because its initialisers need each other. Costs:
+With `managedStatics = true` (agent option `jmcManagedStatics=on`), each execution initialises an instrumented class at its first use, instead of running its static initialiser again at the start of an execution. So its static fields keep no values from an earlier execution, except those of an enum or of a class with a finalizer. `random` and `pct` then accept classes whose initialisers need each other, if none of them is an enum, an interface or a class with a finalizer and no other thread uses them meanwhile. The released agent 0.3.0 does not have this option and ignores it without a message. The main costs:
 
 - Only `random`, `pct`, `fair-pct` and `trust` support this: under another strategy, a check ends with "not supported" at the first use of a class that has to be initialised in this way.
 - `trust` also refuses a class with a static initialiser that is first used after a thread was started, if two threads use it.
 - Code outside a check cannot use an instrumented class with a static initialiser before an execution has initialised it. So an ordinary JUnit test of a class with a static logger can fail with "not supported: class ... has a static initializer and is used outside a check". Without `testTask`, every `Test` task has the agent. The task that `testTask` creates runs all tests of the project, so select the JMC tests, for example with `--tests`.
 
-See the [user guide](docs/User%20guide.md#programs-that-do-not-repeat-an-execution).
+The [user guide](docs/User%20guide.md#programs-that-do-not-repeat-an-execution) lists more uses that are refused, for example a class outside the instrumented packages that uses a static field of one inside.
 
 ### Scala Library
 
