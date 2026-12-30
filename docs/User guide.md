@@ -344,6 +344,14 @@ Two more uses of static initialisers end a check with "not supported":
   has returned, and both refusals under `instrumentationLevel=sync_points_only`. With the option, the initialiser of a class
   runs again at the first use in every execution and its exception is the program's, as in Java.
 
+An enum constant is one object for the whole JVM: it is not created again in every execution, and its fields are not
+set again. A check ends with "not supported" when instrumented code, or the enum itself, reads or writes a field of a
+constant that can change: a field that is not final, or a final one whose type is not a primitive type, `String`, a
+class such as `Integer`, or an enum. The message names the enum and the field. Keep such state in an object that the
+program makes in every execution. Not noticed: an access by reflection, one in a class marked
+`@JmcIgnoreInstrumentation`, a field of an enum outside the instrumented packages, and state that a constant keeps
+elsewhere, for example in a static map of the enum; there the next execution reads what the last one wrote.
+
 Not everything is noticed: a difference in values alone, as long as the program reads, writes and locks the same, and a
 difference after the part that is run again.
 
