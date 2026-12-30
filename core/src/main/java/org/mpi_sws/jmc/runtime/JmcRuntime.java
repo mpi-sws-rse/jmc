@@ -1640,6 +1640,14 @@ public class JmcRuntime {
                 : null;
     }
 
+    /** Tells the strategy of an object that the calling task has created, if it is one of the check. */
+    static void created(Object object) {
+        Long task = taskOfCaller();
+        if (task != null) {
+            strategy().created(task, object);
+        }
+    }
+
     /** Called by a replacement that tells the calling task without an event that other tasks have ended. */
     public static void noteOrdered() {
         SharedArrays.ordered();

@@ -790,6 +790,47 @@ public class JmcRuntimeUtils {
     }
 
     /**
+     * The object whose monitor the events of a lock stand for.
+     *
+     * @param instance the {@code instance} of an event of a lock, or the {@code object} of one of {@code wait} and
+     *     {@code notify}
+     * @return the object; {@code instance} itself for a lock that is no monitor
+     */
+    public static Object objectOfMonitor(Object instance) {
+        Object object = instance instanceof Integer number ? syncMethodLocksStore.numbers.get(number) : null;
+        return object == null ? instance : object;
+    }
+
+    /**
+     * Called when a class has created an object or an array, with the agent option {@code readValues}. An object comes
+     * once for each constructor of an instrumented class that it runs, the superclass first, and once more after
+     * {@code new}.
+     *
+     * @param object the object
+     */
+    public static void created(Object object) {
+        if (object != null) {
+            JmcRuntime.created(object);
+        }
+    }
+
+    /**
+     * As {@link #created} for a new array of several dimensions, whose inner arrays are new too and come after it.
+     *
+     * @param array the array
+     */
+    public static void createdWithInner(Object[] array) {
+        created(array);
+        for (Object inner : array) {
+            if (inner instanceof Object[] deeper) {
+                createdWithInner(deeper);
+            } else {
+                created(inner);
+            }
+        }
+    }
+
+    /**
      * Clears all synchronization locks.
      *
      * <p>This method clears the internal store of synchronization locks.
@@ -830,7 +871,7 @@ public class JmcRuntimeUtils {
      */
     private static class JmcSyncLocksStore {
         private final Map<Object, JmcReentrantLock> locks = new IdentityHashMap<>();
-        private final Set<Integer> numbers = new HashSet<>();
+        private final Map<Integer, Object> numbers = new HashMap<>();
 
         /** Removes all locks. */
         public void clear() {
@@ -850,7 +891,7 @@ public class JmcRuntimeUtils {
             JmcReentrantLock lock = locks.get(object);
             if (lock == null) {
                 int number = System.identityHashCode(object);
-                while (!numbers.add(number)) {
+                while (numbers.putIfAbsent(number, object) != null) {
                     number++;
                 }
                 lock = new JmcReentrantLock(number);

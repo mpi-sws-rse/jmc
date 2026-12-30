@@ -198,6 +198,17 @@ public interface SchedulingStrategy {
     }
 
     /**
+     * Tells of an object that a task has created, before any other task can have it, unless its constructor gives it away.
+     * Only with the agent option {@code readValues}, and only for code that is instrumented. The same object can come
+     * several times. This is no event: the method neither yields nor throws, and must not keep the object longer than the
+     * execution.
+     *
+     * @param taskId the task
+     * @param object the object or array
+     */
+    default void created(Long taskId, Object object) {}
+
+    /**
      * Whether the strategy knows an atomic update as one event: a read event with the parameters {@code
      * updateWrites} and {@code updateValue}. A strategy that orders the accesses to a location and does
      * not know them would take the update as a read and miss the orders of two updates. It gets a read
