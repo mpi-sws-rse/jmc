@@ -371,8 +371,8 @@ of these kinds cannot: a `String`, an `Integer` or the like, an enum constant, a
 class `BigDecimal`, `Duration` or another such class of the JDK, a lambda that uses no variable from around it,
 and a list, set or map made by `List.of`, `Set.of` or `Map.of` that holds only such objects. An array, a collection
 that can be changed and an object of a class of the program that has fields are taken as state, also if the program
-only reads them. A final field declared with a type of `java.util.concurrent` (other than `Callable` and `TimeUnit`), `Thread` or
-`ThreadLocal` is refused by that type, whatever it holds. The message names the enum and the field. Keep such state in
+only reads them. A final field declared with a type of `java.util.concurrent` (other than `Callable` and `TimeUnit`), `Thread`,
+`ThreadLocal`, `Vector` or `Stack` is refused by that type, whatever it holds. The message names the enum and the field. Keep such state in
 an object that the program makes in every execution. What the static initialiser of an enum does to constants in its own
 thread, also through the methods it calls, is not refused. It happens once in the JVM, where Java does it once in
 every run of the program: a value that the initialiser computes from something an execution can change, such as a
