@@ -253,8 +253,8 @@ libraries that are not instrumented have threads of their own, and these can run
   commas; `*` at the end stands for any rest. JMC does not check this. The result then says "a thread that JMC does not control could still run at the end
   of the check", with the class, the name and the code of each such thread that was there, as a limit. A virtual thread
   has to be named itself, not the worker that carries it. `process reaper*` stands for every process that Java code has
-  started or waits for, and `RMI *,JMX *` for the threads of a JMX connection to the JVM. With `--split` the property has no effect in the worker JVMs, because their limits do not reach
-  the result: such a thread there is refused.
+  started or waits for, and `RMI *,JMX *` for the threads of a JMX connection to the JVM. With `--split` the property has no effect in the worker JVMs:
+  such a thread there is refused.
 - **Not seen:** a finalizer or the action of a `Cleaner` that a library has registered and that has not begun yet when the
   check ends: the JVM does not tell of them, and the check says "completed". Elsewhere than on Linux with HotSpot also a
   thread that was woken at the end of the check and that the operating system does not run for 20 ms. And a thread that

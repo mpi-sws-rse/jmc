@@ -12,6 +12,7 @@ import org.mpi_sws.jmc.mp.events.CommunicationModel;
 import org.mpi_sws.jmc.mp.events.MpMessage;
 import org.mpi_sws.jmc.mp.events.Tid;
 import org.mpi_sws.jmc.mp.summary.Tag;
+import org.mpi_sws.jmc.runtime.CheckLimits;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -25,8 +26,8 @@ import java.util.stream.Stream;
 @Timeout(600)
 class SplitVouchedThreadTest {
 
-    /** Four clients send their numbers to main; a thread that JMC does not control runs all the time. */
-    public static final class Program implements MpProgram {
+    /** Four clients send their numbers to main. */
+    public static class Orders implements MpProgram {
 
         /**
          * A message.
@@ -35,23 +36,6 @@ class SplitVouchedThreadTest {
          */
         @Tag("Number")
         public record Number(int n) implements MpMessage {}
-
-        /** Starts the thread. */
-        public Program() {
-            Thread library = new Thread(Program::sleep, "library");
-            library.setDaemon(true);
-            library.start();
-        }
-
-        private static void sleep() {
-            while (true) {
-                try {
-                    Thread.sleep(1000);
-                } catch (InterruptedException e) {
-                    return;
-                }
-            }
-        }
 
         @Override
         public void run() {
@@ -88,6 +72,39 @@ class SplitVouchedThreadTest {
         @Override
         public List<String> rolesInSpawnOrder() {
             return List.of("client0", "client1", "client2", "client3");
+        }
+    }
+
+    /** A thread that JMC does not control runs all the time. */
+    public static final class Program extends Orders {
+
+        /** Starts the thread. */
+        public Program() {
+            Thread library = new Thread(Program::sleep, "library");
+            library.setDaemon(true);
+            library.start();
+        }
+
+        private static void sleep() {
+            while (true) {
+                try {
+                    Thread.sleep(1000);
+                } catch (InterruptedException e) {
+                    return;
+                }
+            }
+        }
+    }
+
+    /** Notes a limit in the worker JVMs only, in every execution. */
+    public static final class Noting extends Orders {
+
+        @Override
+        public void run() {
+            if (System.getProperty("sun.java.command").contains("--worker")) {
+                CheckLimits.note("noted by a worker");
+            }
+            super.run();
         }
     }
 
@@ -129,5 +146,20 @@ class SplitVouchedThreadTest {
             }
         }
         assertTrue(logs.toString().contains("still runs at the end of the check"), out.text() + logs);
+    }
+
+    private static long limits(Class<?> program) throws Exception {
+        J8Launch.Out out = J8Launch.launch(List.of(), program.getName(), false, "--split", "2", "--k", "2");
+        assertEquals(0, out.exit(), out.text());
+        long lines = out.text().lines().filter(l -> l.startsWith("limit:")).count();
+        assertEquals(lines, out.text().lines().filter(l -> l.equals("limit:      noted by a worker")).count(), out.text());
+        return lines;
+    }
+
+    /** The result names a limit that only workers have noted, once; and says nothing of limits if there is none. */
+    @Test
+    void aLimitOfAWorkerIsInTheResult() throws Exception {
+        assertEquals(1, limits(Noting.class));
+        assertEquals(0, limits(Orders.class));
     }
 }
