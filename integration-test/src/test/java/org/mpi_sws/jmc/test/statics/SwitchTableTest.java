@@ -32,9 +32,11 @@ import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
 import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
 import org.mpi_sws.jmc.checker.JmcModelChecker;
 import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
+import org.mpi_sws.jmc.runtime.HaltExecutionException;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
 import org.mpi_sws.jmc.runtime.JmcUnsupportedEventException;
 import org.mpi_sws.jmc.strategies.RandomSchedulingStrategy;
+import org.mpi_sws.jmc.uninstrumented.SwitchTableOutsideOp;
 
 /**
  * A switch on an enum. The compiler adds a class whose static initialiser fills an array with a
@@ -55,6 +57,9 @@ public class SwitchTableTest {
 
     private static final String REPORTS = "build/test-results/statics";
 
+    private static final String REPORTS_AN_EVENT =
+            " has a static initializer that runs once and reports an event";
+
     /**
      * Defines the classes of the programs itself, from the files of the class path. It has no
      * parent: whoever runs the tests may have loaded a class of the same name there, and the agent
@@ -64,6 +69,9 @@ public class SwitchTableTest {
     private static final class ProgramLoader extends ClassLoader {
         private static final String PROGRAMS =
                 SwitchTableTest.class.getPackageName() + ".SwitchTable";
+
+        /** Of a class outside the packages that the agent instruments. */
+        private static final String OUTSIDE = SwitchTableOutsideOp.class.getName();
 
         private final ClassLoader others = SwitchTableTest.class.getClassLoader();
 
@@ -78,7 +86,9 @@ public class SwitchTableTest {
 
         @Override
         protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
-            if (!name.startsWith(PROGRAMS) || name.startsWith(SwitchTableTest.class.getName())) {
+            boolean ofProgram =
+                    name.startsWith(PROGRAMS) && !name.startsWith(SwitchTableTest.class.getName());
+            if (!ofProgram && !name.equals(OUTSIDE)) {
                 return others.loadClass(name);
             }
             synchronized (getClassLoadingLock(name)) {
@@ -256,7 +266,8 @@ public class SwitchTableTest {
     /**
      * As the test before, under trust: the steps of the constructor would be missing from every
      * later execution. Only an agent that manages static initialisation can refuse them; for the
-     * other one see {@link SwitchTableNewEnumTest}.
+     * other one see {@link SwitchTableNewEnumTest}. The message names the outer one of the two
+     * initialisers, which is that of the table.
      */
     @Test
     void enumThatWorksInsideTheTableIsRefusedUnderTrust() throws Exception {
@@ -264,8 +275,43 @@ public class SwitchTableTest {
         assertRefused(
                 "trust",
                 program(SwitchTableWorkingEnum.class)::get,
-                SwitchTableWorkingEnum.Op.class.getName()
-                        + " has a static initializer that runs once and reports an event");
+                SwitchTableWorkingEnum.class.getName() + "$1" + REPORTS_AN_EVENT);
+    }
+
+    /**
+     * As {@link #enumThatWorksInsideTheTable}, with an enum that the agent does not instrument, so
+     * that only the initialiser of the table can keep the other task out. Else the first thread
+     * gives the turn away in the constructor, and the second one waits for the JVM at its switch.
+     *
+     * <p>The strategy pct changes priorities at steps that it draws from the length of earlier
+     * executions, so the enum is first used in the third one. Whether a change falls into the
+     * constructor depends on the seed, so there are several, each with new classes.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct"})
+    void outsideEnumThatWorksInsideTheTable(String strategy) throws Exception {
+        for (long seed = 1; seed <= 10; seed++) {
+            Supplier<Integer> before = created(SwitchTableOutsideEnum.WithoutEnum.class);
+            Supplier<Integer> program = program(SwitchTableOutsideEnum.InThreads.class);
+            int[] execution = {0};
+            List<Integer> seen =
+                    observe(
+                            strategy,
+                            seed,
+                            4,
+                            () -> ++execution[0] < 3 ? before.get() : program.get());
+            assertEquals(List.of(12, 12, 12, 12), seen, strategy + ", seed " + seed);
+        }
+    }
+
+    /** As the test before, under trust, which refuses the first step of the constructor. */
+    @Test
+    void outsideEnumThatWorksInsideTheTableIsRefusedUnderTrust() throws Exception {
+        StaticChecks.assumeManagedStatics();
+        assertRefused(
+                "trust",
+                program(SwitchTableOutsideEnum.InThreads.class)::get,
+                SwitchTableOutsideEnum.class.getName() + "$1" + REPORTS_AN_EVENT);
     }
 
     /**
@@ -291,7 +337,7 @@ public class SwitchTableTest {
     }
 
     /**
-     * The same program with managed static initialisation, which leaves the table to the JVM:
+     * The same program with managed static initialisation, which runs the table once in the JVM:
      * nothing is refused. The first check has one execution, as a second one would give 212.
      */
     @ParameterizedTest
@@ -339,7 +385,7 @@ public class SwitchTableTest {
      * throws again when it tells that it ends. Else the next check in this thread is refused: main
      * reads an object there, and then an initialiser that reads it too would seem to run inside
      * the one of the table. The last check shows that the table has failed. With managed static
-     * initialisation the table tells nothing.
+     * initialisation the runtime keeps no such record of the initialisers that run.
      */
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
@@ -354,9 +400,14 @@ public class SwitchTableTest {
                                 .numIterations(1)
                                 .reportPath(REPORTS)
                                 .build());
-        assertThrows(
-                Throwable.class,
-                () -> checker.check(new JmcFunctionalTestTarget("statics", program::get)));
+        ExceptionInInitializerError thrown =
+                assertThrows(
+                        ExceptionInInitializerError.class,
+                        () -> checker.check(new JmcFunctionalTestTarget("statics", program::get)));
+        // The runtime wraps what a strategy throws, and the JVM wraps that.
+        assertEquals(HaltExecutionException.class, thrown.getCause().getClass());
+        assertEquals(
+                JmcUnsupportedEventException.class, thrown.getCause().getCause().getClass());
         assertEquals(1, strategy.beginnings, "the strategy has not seen the table");
         Supplier<Integer> later = created(SwitchTableLaterCheck.class);
         assertEquals(List.of(11, 11, 11), observe("random", 3, later));

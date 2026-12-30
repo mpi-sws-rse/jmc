@@ -244,26 +244,61 @@ class JmcSwitchTableTest {
                 name -> null);
     }
 
-    /** With managed static initialization the table comes back as the same array. */
+    /** With managed static initialization the table gets the calls that an enum gets. */
     @Test
-    void managedTableIsLeft() throws Exception {
-        byte[] table = compiledTable();
-        for (InstrumentationLevel level : InstrumentationLevel.values()) {
-            for (boolean readValues : new boolean[] {false, true}) {
-                String where = level + ", readValues " + readValues;
-                // Clears the answer for an earlier class.
-                JmcVisitor.lastGotOnlyCalls();
-                assertSame(table, transform(table, level, readValues, true), where);
-                assertTrue(JmcVisitor.lastGotOnlyCalls(), where);
-                assertFalse(JmcVisitor.lastGotOnlyCalls(), where + ": the answer is cleared");
+    void managedTableGetsTheCallsOfAnEnum() throws Exception {
+        for (byte[] table : List.of(compiledTable(), made(1, 2, 6), made())) {
+            byte[] expected = JmcVisitor.staticUseCalls(table);
+            for (InstrumentationLevel level : InstrumentationLevel.values()) {
+                for (boolean readValues : new boolean[] {false, true}) {
+                    String where = level + ", readValues " + readValues;
+                    // Clears the answer for an earlier class.
+                    JmcVisitor.lastGotOnlyCalls();
+                    assertArrayEquals(expected, transform(table, level, readValues, true), where);
+                    assertTrue(JmcVisitor.lastGotOnlyCalls(), where);
+                    assertFalse(JmcVisitor.lastGotOnlyCalls(), where + ": the answer is cleared");
+                }
             }
         }
+    }
+
+    /**
+     * These calls: around the initializer, and at each constant. The accesses to the array get
+     * none. The last call is that of the handler for every throwable.
+     */
+    @Test
+    void callsInAManagedTable() {
+        byte[] changed = transform(made(1, 2), InstrumentationLevel.FULL, false, true);
+        JmcVisitor.lastGotOnlyCalls();
+        List<String> calls = new ArrayList<>();
+        for (AbstractInsnNode instruction : initializer(node(changed)).instructions) {
+            if (instruction instanceof MethodInsnNode call
+                    && call.owner.startsWith("org/mpi_sws/jmc/runtime/")) {
+                calls.add(call.name);
+            }
+        }
+        assertEquals(
+                List.of(
+                        "enterRunOnce",
+                        "ensureField",
+                        "read",
+                        "ensureField",
+                        "read",
+                        "exitRunOnce",
+                        "exitRunOnce"),
+                calls);
     }
 
     /** Without it the initializer tells when it begins, ends and fails, and is else as before. */
     @Test
     void tableIsBracketed() throws Exception {
-        for (byte[] table : List.of(compiledTable(), made(1, 2, 6), made())) {
+        for (byte[] table :
+                List.of(
+                        compiledTable(),
+                        inVersion(compiledTable(), Opcodes.V1_5),
+                        inVersion(compiledTable(), Opcodes.V1_6),
+                        made(1, 2, 6),
+                        made())) {
             for (InstrumentationLevel level : InstrumentationLevel.values()) {
                 for (boolean readValues : new boolean[] {false, true}) {
                     String where = level + ", readValues " + readValues;
@@ -493,29 +528,34 @@ class JmcSwitchTableTest {
         return writer.toByteArray();
     }
 
-    /** The JVM verifies the class and fills both arrays, outside a check. */
+    /** Asserts that the JVM verifies the compiled table and fills both arrays, outside a check. */
+    private static void assertRuns(byte[] changed, String where) throws Exception {
+        TableLoader loader = new TableLoader(changed);
+        Class<?> loaded = Class.forName(loader.table, true, loader);
+        assertSame(loader, loaded.getClassLoader(), where);
+        int[] ofUnits = new int[TimeUnit.values().length];
+        ofUnits[TimeUnit.SECONDS.ordinal()] = 1;
+        ofUnits[TimeUnit.DAYS.ordinal()] = 2;
+        int fields = 0;
+        for (Field field : loaded.getDeclaredFields()) {
+            field.setAccessible(true);
+            int[] expected = field.getName().endsWith("TimeUnit") ? ofUnits : new int[] {1, 2};
+            assertArrayEquals(expected, (int[]) field.get(null), where + ", " + field.getName());
+            fields++;
+        }
+        assertEquals(2, fields, where);
+    }
+
+    /** The changed table still works, with stack map frames and without. */
     @Test
-    void bracketedTableRuns() throws Exception {
+    void changedTableRuns() throws Exception {
         for (int version : new int[] {Opcodes.V1_5, Opcodes.V1_6, Opcodes.V17}) {
             byte[] table = inVersion(compiledTable(), version);
-            byte[] changed = transform(table, InstrumentationLevel.FULL, false, false);
-            JmcVisitor.lastGotOnlyCalls();
-            assertBracketed(table, changed);
-            TableLoader loader = new TableLoader(changed);
-            Class<?> loaded = Class.forName(loader.table, true, loader);
-            assertSame(loader, loaded.getClassLoader(), "version " + version);
-            int[] ofUnits = new int[TimeUnit.values().length];
-            ofUnits[TimeUnit.SECONDS.ordinal()] = 1;
-            ofUnits[TimeUnit.DAYS.ordinal()] = 2;
-            int fields = 0;
-            for (Field field : loaded.getDeclaredFields()) {
-                field.setAccessible(true);
-                int[] expected =
-                        field.getName().endsWith("TimeUnit") ? ofUnits : new int[] {1, 2};
-                assertArrayEquals(expected, (int[]) field.get(null), field.getName());
-                fields++;
+            for (boolean managed : new boolean[] {false, true}) {
+                byte[] changed = transform(table, InstrumentationLevel.FULL, false, managed);
+                JmcVisitor.lastGotOnlyCalls();
+                assertRuns(changed, "version " + version + ", managed " + managed);
             }
-            assertEquals(2, fields, "version " + version);
         }
     }
 
