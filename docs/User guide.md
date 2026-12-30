@@ -161,7 +161,10 @@ sees their accesses:
 | `Vector`, `Stack` | a critical section of the object's monitor for a call that is synchronized in the JDK, also if it only reads; a bulk call writes element by element; a read event for `hasNext()` of an iterator and `hasMoreElements()`, and for each element that a stream reads; read and write events for the positions of iterators, enumerations and spliterators | `subList`, `reversed`, access of a subclass to the protected fields, `stream()` and `spliterator()` under `jmt` |
 
 All of them refuse parallel streams (`parallelStream()`, `stream().parallel()`), `trySplit()` of a spliterator and
-serialization; the strategy `jmt` does not support the two maps. A refused call ends the check with "not supported" and
+serialization. The strategy `jmt` does not support `ConcurrentSkipListMap`, and of `ConcurrentHashMap` only `new` without a
+map to copy, `get`, `put`, `putIfAbsent`, `containsKey` and `getOrDefault`, on a map that the execution itself has made. Its
+keys have to be strings, boxed values, enum constants or classes there; any other key (a record, a `UUID`, a list) only
+if main has put it into the map before it made the first thread. A refused call ends the check with "not supported" and
 the name of the call. Other classes of `java.util.concurrent` with shared state, such as `ConcurrentLinkedQueue`, are
 refused where they are created. A collection of these classes that a library has made is refused where the program uses
 it through a type of `java.util.concurrent`, or as a `Vector` or `Stack`.
@@ -199,7 +202,23 @@ The agent rewrites the calls in the classes that it instruments. It does not see
   interface of the program gives the name without a note in the report, and a `ConcurrentHashMap` that a library has made
   and that the program holds as a `java.util.Map` runs the JDK's code.
 
-What a library does with threads of its own is described in the next section.
+What a library does with threads of its own is described under "Threads that JMC does not control".
+
+## What a result assumes
+
+Two uses of the JDK make the result itself weaker, so the result states them. If the program uses one of them and the
+check finds no failure, the log says "completed, assuming ..." with the assumption, and
+`JmcModelCheckerReport.getAssumption()` returns it; a JUnit test still passes:
+
+- numbers from `ThreadLocalRandom`: each thread or pool task gets one fixed sequence;
+- under `jmt`, lookups and `putIfAbsent` of a `ConcurrentHashMap` after the program has made a thread: each call is one
+  action in the order Java gives the volatile accesses and the locks.
+
+A check that is incomplete, or that ends at its time limit, states the assumption too. A failure is reported without it.
+Assumptions and limits of executions in other JVMs are not stated, when `must` splits a check over several of them.
+
+A result without an assumption can still have limits, for example on the `size()` of a map under `trust`. The limits
+that JMC notes are in `JmcModelCheckerReport.getLimits()`, and the log warns of each.
 
 ## Threads that JMC does not control
 
@@ -251,12 +270,18 @@ Instrumented code can read and write a field without naming it. JMC treats the w
 
 If the bound (`numIterations`) ends a check under `trust`, `must`, `jmt` or `mp-state` while executions are left to
 explore, the result is "incomplete", with the reason `the bound of 100 iterations ended the exploration`; a JUnit test still passes. If the bound
-is the number of executions that the program needs, the check is complete. `random`, `pct` and `fair-pct` never explore
+is the number of executions that the program needs, the check is complete. For `jmt` and `jmt-blocked` the bound counts
+runs, not executions; for `jmt-well-behaved` the two numbers are the same. `random`, `pct` and `fair-pct` never explore
 every execution and do not say so, nor do the estimators. If one of the other limits of `mp-state` was reached (its time limit, the length of a path, the number of states, the
 steps of the processes between two decisions), the check is "incomplete" as well, with the reason
 `mp-state reached a limit of its own` and the list of these limits. If the heap was nearly full, the search is stopped
 and the reason is `mp-state ended its search because the heap was nearly full; give the JVM more memory (-Xmx) or bound
 the search`.
+
+A check under `jmt` or `jmt-blocked` is "incomplete" as well if a read that was to take a value written by another thread
+had to wait until that thread had written the object to the field, with the reason `the strategy jmt made a read wait for an object
+that the run had not yet written, so executions may be missing`: the strategy does not run the executions in which the
+waiting thread goes on before the writing thread has reached the write.
 
 ## A program that ends the check itself
 

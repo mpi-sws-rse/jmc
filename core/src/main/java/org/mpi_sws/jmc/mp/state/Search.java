@@ -426,6 +426,17 @@ public final class Search {
     }
 
     /**
+     * Whether a budget has kept a configuration from being expanded so far (the number of states, the depth of a
+     * path, a {@link #bound} of the caller), or {@link #stop} has ended the search. A search that is still
+     * {@link Status#RUNNING} and says yes here will not end {@link Status#COMPLETE}.
+     *
+     * @return whether the search is already known to be incomplete
+     */
+    public boolean cutByABudget() {
+        return bounded;
+    }
+
+    /**
      * Ends the whole search on a budget of the caller's (wall time, the heap): the status becomes
      * {@link Status#BOUNDED} at once, whatever the current iteration is doing. Without effect if the
      * search is no longer {@link Status#RUNNING}. After it no report is accepted: a terminal state

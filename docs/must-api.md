@@ -115,8 +115,8 @@ states.
   - *Exceptions.* The checker ends a process by an exception thrown from a call of this API (a receive, a choice,
     an await, also a send). Code of the process that still runs after that (a `finally` block, a handler) is no
     part of an execution: what it throws is not reported, and its sends, receives, choices and awaits have no
-    effect and end it again (a process it starts runs up to its first such call). In main such code is not told
-    apart, and what it throws is reported. If that code returns or throws something else and main awaits the
+    effect and end it again (a process it starts runs up to its first such call). The same holds
+    for what such code in main throws. If that code returns or throws something else and main awaits the
     process, the execution ends with main blocked and is not counted against `numIterations`. Such code must
     not write memory that another process or main reads (a `finally` block that sets a flag which main tests
     after `runMain`, say): the write is no part of an execution, but it would be seen. A read of such a field
@@ -190,7 +190,8 @@ states.
 - **Running it.** `@JmcCheckConfiguration(strategy = "mp-state", numIterations = N)`. One iteration is one execution
   of the program, and the search ends by itself when no state is left. A test in which no error is found passes
   whether or not the search was finished. If the bound on iterations, a limit of `mp-state`, a nearly full heap or the
-  program itself ended it, the report of the check says "incomplete" with the reason; if the timeout did, the report
+  program itself ended it or cut an execution, the report of the check says "incomplete" with the reason (with
+  each of them, if a limit cut an execution and something else then ended the search); if the timeout did, the report
   has the timeout as its error message. One line of the log says how the search ended:
   - `mp-state: search complete, every reachable state was visited`: the result is exhaustive;
   - `mp-state: search NOT complete, the check ended (iterations or time ran out)`: `N` iterations or the timeout
@@ -208,7 +209,10 @@ states.
 
   A program that is not deterministic (when an execution is repeated it sends, receives or chooses differently,
   or exceeds the 1,000,000 steps) does not pass: the test fails with a message that says the program is not
-  deterministic. The timeout is looked
+  deterministic. This is a condition on the whole program: it must do the same in every execution, given the
+  same answers of the strategy. A difference is reported when a repeated path meets it; one that no repeated
+  path meets is not seen (a counter outside the check that a process puts into a message after its last
+  repeated decision, say, with the default big steps). The timeout is looked
   at between two executions; it does not interrupt one. A program that uses an object of `api.mp.sync` runs its
   body through `MpProcess.runMain` inside the test method.
 
@@ -295,4 +299,5 @@ visible message may name main, a visible role or a payload-nameable role, never 
   `assert` statements need `-ea` on the launcher's JVM; `throw new AssertionError(...)` works without it. The
   launcher tests `exit1_assertionInProcess`, `exit1_assertionInMain` and `exit1_assertionInMain_onLastIteration`
   (`core/src/test/java/org/mpi_sws/jmc/mp/launch/MpLauncherTest.java`) prove this.
-- A `finally` block of a process may run after the process was stopped; it must not block, loop, or use this API.
+- A `finally` block of a process may run after the process was stopped; it must not block, loop, use this
+  API or, if the check models shared memory, use that.

@@ -264,7 +264,8 @@ public class JmtValidTest {
      * An object is published through a field that is not volatile while another thread reads
      * the field: the reader sees no object, or the object with its field still 0, or the
      * object with its field 1. Three executions; the reader is started first, so that its
-     * read of the object has to wait for the write of the reference.
+     * read of the object has to wait for the write of the reference. The check is therefore
+     * reported as incomplete.
      */
     @JmcCheck
     @JmcCheckConfiguration(strategy = "jmt", numIterations = 10000)

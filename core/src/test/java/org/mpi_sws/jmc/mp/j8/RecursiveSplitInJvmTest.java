@@ -33,7 +33,8 @@ import java.util.concurrent.Future;
  * sorted into it) equal the sequential sequence, blocked flags included; distinct complete and blocked, ran and
  * blocked iterations equal; the merged export (for the rows that export) byte-identical to the sequential export.
  * Non-vacuity: for each combination some row has a segment at depth D. Each run is a fresh JVM ({@link
- * J8Step0Probe}); evidence in {@code build/test-results/j8-tester/evidence-recursive-split-in-jvm.txt}.
+ * J8Step0Probe}); evidence in {@code build/test-results/j8-tester/evidence-recursive-split-in-jvm-<i>.txt},
+ * i the combination.
  */
 class RecursiveSplitInJvmTest {
 
@@ -82,116 +83,134 @@ class RecursiveSplitInJvmTest {
     }
 
     @Test
-    void p2_resplitEqualsSequential() throws Exception {
+    void p2_resplitEqualsSequential_tau0_depth2() throws Exception {
+        resplitEqualsSequential(0);
+    }
+
+    @Test
+    void p2_resplitEqualsSequential_tau1_depth3() throws Exception {
+        resplitEqualsSequential(1);
+    }
+
+    @Test
+    void p2_resplitEqualsSequential_tau0_depth3_reversed() throws Exception {
+        resplitEqualsSequential(2);
+    }
+
+    @Test
+    void p2_nothingResplitsWithALargeTau() throws Exception {
+        resplitEqualsSequential(3);
+    }
+
+    @Test
+    void p2_everyCombinationHasATest() {
+        assertEquals(4, COMBOS.length);
+    }
+
+    /**
+     * One combination against the sequential run, for every row. A test of its own each: all in one take 15
+     * minutes.
+     */
+    private static void resplitEqualsSequential(int combination) throws Exception {
+        int[] c = COMBOS[combination];
+        long tau = c[0];
+        int depth = c[1];
+        boolean sequential = c[2] == 0;
         Map<String, String> modes = new LinkedHashMap<>();
         for (J8Step0Test.Exp e : J8Step0Test.expectations()) {
             modes.putIfAbsent(e.row(), e.mode());
         }
         ExecutorService pool = Executors.newFixedThreadPool(6);
         List<String> bad = new ArrayList<>();
-        int[] atDepth = new int[COMBOS.length];
+        int atDepth = 0;
         StringBuilder evidence = new StringBuilder();
         try {
             Map<String, Future<J8Step0Test.Run>> seq = new LinkedHashMap<>();
-            Map<String, List<Future<J8Step0Test.Run>>> splits = new LinkedHashMap<>();
+            Map<String, Future<J8Step0Test.Run>> splits = new LinkedHashMap<>();
             for (Map.Entry<String, String> r : modes.entrySet()) {
                 seq.put(r.getKey(), pool.submit(() -> J8Step0Test.probe("seq", r.getKey(), r.getValue())));
-                List<Future<J8Step0Test.Run>> fs = new ArrayList<>();
-                for (int[] c : COMBOS) {
-                    fs.add(pool.submit(() -> J8Step0Test.probe("split", r.getKey(), r.getValue(), "1",
-                            c[2] == 0 ? "SEQUENTIAL" : "REVERSED", "-", Integer.toString(c[0]),
-                            Integer.toString(c[1]))));
-                }
-                splits.put(r.getKey(), fs);
+                splits.put(r.getKey(), pool.submit(() -> J8Step0Test.probe("split", r.getKey(), r.getValue(), "1",
+                        sequential ? "SEQUENTIAL" : "REVERSED", "-", Long.toString(tau), Integer.toString(depth))));
             }
             for (Map.Entry<String, String> r : modes.entrySet()) {
                 String row = r.getKey();
                 J8Step0Test.Run s = seq.get(row).get();
-                for (int i = 0; i < COMBOS.length; i++) {
-                    int depth = COMBOS[i][1];
-                    boolean sequential = COMBOS[i][2] == 0;
-                    String p = row + " tau=" + COMBOS[i][0] + " depth=" + depth
-                            + (sequential ? " SEQUENTIAL" : " REVERSED") + ": ";
-                    J8Step0Test.Run d = splits.get(row).get(i).get();
-                    if (!d.result().get("failure").equals("-")) {
-                        bad.add(p + "failed: " + d.result().get("failure"));
+                String p = row + " tau=" + tau + " depth=" + depth
+                        + (sequential ? " SEQUENTIAL" : " REVERSED") + ": ";
+                J8Step0Test.Run d = splits.get(row).get();
+                if (!d.result().get("failure").equals("-")) {
+                    bad.add(p + "failed: " + d.result().get("failure"));
+                    continue;
+                }
+                List<ASeg> segs = segments(d);
+                Set<List<Integer>> seen = new HashSet<>();
+                int deepest = 0;
+                for (ASeg g : segs) {
+                    if (g.address().size() > depth) {
+                        bad.add(p + "address deeper than D: " + g.address());
+                    }
+                    if (!seen.add(g.address())) {
+                        bad.add(p + "address twice: " + g.address());
+                    }
+                    if (g.address().size() > 1
+                            && !seen.contains(g.address().subList(0, g.address().size() - 1))) {
+                        bad.add(p + "parent not explored before " + g.address());
+                    }
+                    deepest = Math.max(deepest, g.address().size());
+                }
+                if (deepest == depth) {
+                    atDepth++;
+                }
+                // At each re-split: the prefix (the item's own age, not counting ancestors or siblings) is at
+                // least tau times its children, and it has at least two children.
+                for (ASeg g : segs) {
+                    if (g.address().isEmpty()) {
                         continue;
                     }
-                    List<ASeg> segs = segments(d);
-                    Set<List<Integer>> seen = new HashSet<>();
-                    int deepest = 0;
-                    for (ASeg g : segs) {
-                        if (g.address().size() > depth) {
-                            bad.add(p + "address deeper than D: " + g.address());
-                        }
-                        if (!seen.add(g.address())) {
-                            bad.add(p + "address twice: " + g.address());
-                        }
-                        if (g.address().size() > 1
-                                && !seen.contains(g.address().subList(0, g.address().size() - 1))) {
-                            bad.add(p + "parent not explored before " + g.address());
-                        }
-                        deepest = Math.max(deepest, g.address().size());
+                    long children = segs.stream().filter(x -> x.address().size() == g.address().size() + 1
+                            && x.address().subList(0, g.address().size()).equals(g.address())).count();
+                    if (children > 0 && (children < 2 || g.iterations() < tau * children)) {
+                        bad.add(p + "re-split of " + g.address() + " with age " + g.iterations() + " and "
+                                + children + " children breaks the re-split rule");
                     }
-                    if (deepest == depth) {
-                        atDepth[i]++;
-                    }
-                    // At each re-split: the prefix (the item's own age, not counting ancestors or siblings) is at
-                    // least tau times its children, and it has at least two children.
-                    long tau = COMBOS[i][0];
-                    for (ASeg g : segs) {
-                        if (g.address().isEmpty()) {
-                            continue;
-                        }
-                        long children = segs.stream().filter(c -> c.address().size() == g.address().size() + 1
-                                && c.address().subList(0, g.address().size()).equals(g.address())).count();
-                        if (children > 0 && (children < 2 || g.iterations() < tau * children)) {
-                            bad.add(p + "re-split of " + g.address() + " with age " + g.iterations() + " and "
-                                    + children + " children breaks the re-split rule");
-                        }
-                    }
-                    if (tau >= 1_000_000 && deepest > 1) {
-                        bad.add(p + "re-split although tau is " + tau);
-                    }
-                    List<ASeg> ordered = new ArrayList<>(segs);
-                    ordered.sort((a, b) -> preOrder(a.address(), b.address()));
-                    if (sequential && !ordered.equals(segs)) {
-                        bad.add(p + "segments did not run in the sequential pre-order");
-                    }
-                    List<String> outs = new ArrayList<>();
-                    for (ASeg g : ordered) {
-                        outs.addAll(g.outcomes());
-                    }
-                    if (!outs.equals(s.outs())) {
-                        bad.add(p + "outcome sequence differs (" + outs.size() + " vs " + s.outs().size() + ")");
-                    }
-                    if (!d.counts().equals(s.counts())) {
-                        bad.add(p + "counts " + d.counts() + " vs " + s.counts());
-                    }
-                    if (r.getValue().equals("export") && !d.export().equals(s.export())) {
-                        bad.add(p + "export differs");
-                    }
-                    evidence.append(p).append("segments=").append(segs.size()).append(" deepest=").append(deepest)
-                            .append('\n');
                 }
+                if (tau >= 1_000_000 && deepest > 1) {
+                    bad.add(p + "re-split although tau is " + tau);
+                }
+                List<ASeg> ordered = new ArrayList<>(segs);
+                ordered.sort((a, b) -> preOrder(a.address(), b.address()));
+                if (sequential && !ordered.equals(segs)) {
+                    bad.add(p + "segments did not run in the sequential pre-order");
+                }
+                List<String> outs = new ArrayList<>();
+                for (ASeg g : ordered) {
+                    outs.addAll(g.outcomes());
+                }
+                if (!outs.equals(s.outs())) {
+                    bad.add(p + "outcome sequence differs (" + outs.size() + " vs " + s.outs().size() + ")");
+                }
+                if (!d.counts().equals(s.counts())) {
+                    bad.add(p + "counts " + d.counts() + " vs " + s.counts());
+                }
+                if (r.getValue().equals("export") && !d.export().equals(s.export())) {
+                    bad.add(p + "export differs");
+                }
+                evidence.append(p).append("segments=").append(segs.size()).append(" deepest=").append(deepest)
+                        .append('\n');
             }
         } finally {
             pool.shutdownNow();
         }
-        for (int i = 0; i < COMBOS.length; i++) {
-            evidence.append("combo tau=").append(COMBOS[i][0]).append(" D=").append(COMBOS[i][1])
-                    .append(COMBOS[i][2] == 0 ? " SEQUENTIAL" : " REVERSED").append(": rows reaching depth D ")
-                    .append(atDepth[i]).append(" of ").append(modes.size()).append('\n');
-        }
+        evidence.append("combo tau=").append(tau).append(" D=").append(depth)
+                .append(sequential ? " SEQUENTIAL" : " REVERSED").append(": rows reaching depth D ")
+                .append(atDepth).append(" of ").append(modes.size()).append('\n');
         bad.forEach(b -> evidence.append("PROBLEM ").append(b).append('\n'));
         Path dir = Path.of("build/test-results/j8-tester");
         Files.createDirectories(dir);
-        Files.writeString(dir.resolve("evidence-recursive-split-in-jvm.txt"), evidence.toString(),
+        Files.writeString(dir.resolve("evidence-recursive-split-in-jvm-" + combination + ".txt"), evidence.toString(),
                 StandardCharsets.UTF_8);
-        for (int i = 0; i < COMBOS.length; i++) {
-            if (COMBOS[i][0] < 1_000_000) {
-                assertTrue(atDepth[i] > 0, "no row reached depth D for combination " + i);
-            }
+        if (tau < 1_000_000) {
+            assertTrue(atDepth > 0, "no row reached depth D for combination " + combination);
         }
         assertEquals(List.of(), bad);
     }

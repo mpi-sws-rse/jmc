@@ -64,6 +64,8 @@ import java.util.concurrent.locks.ReentrantReadWriteLock;
  * <p>Limits. As the runtime, this serves one check at a time. The check ends with the iteration, so
  * not at all if the program catches the exception and then runs for ever. A class whose static
  * initialiser is refused stays unusable in this JVM, also for a later check.
+ * A thread of the program whose event is still being delivered after the limit of the reset (1 s) is
+ * left over: a refusal of that event is not recorded, and the runtime logs that the wait has ended.
  */
 public final class JmcRefusal {
 
