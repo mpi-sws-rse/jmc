@@ -404,8 +404,7 @@ executions are missing, and in the first case it can also report a failure that 
   a further thread.
 - The static initialiser of a class that is not instrumented, such as a class of a library or an enum, calls
   instrumented code. The JVM runs it once, in the first execution; the later executions lack its events, and `jmt`
-  does not take them as executions. Load such a class before the check starts, for example in a `@BeforeAll` method.
-  The check then says nothing about what the initialiser itself does.
+  does not take them as executions.
 
 `jmt` does not model the guarantees of Java for final fields (JLS 17.5): it can report a failure in which a thread that
 got an object in a data race reads the default value of something reached through a final field of that object,
