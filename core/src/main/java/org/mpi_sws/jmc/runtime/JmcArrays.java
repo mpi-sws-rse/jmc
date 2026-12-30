@@ -94,7 +94,7 @@ public final class JmcArrays {
         if (needed) {
             JmcRuntime.noteIncomplete(NOT_TRACKED);
         }
-        SharedArrays.note();
+        SharedArrays.unseen("methods that are too large for the added code");
     }
 
     /**
@@ -104,7 +104,7 @@ public final class JmcArrays {
      */
     public static void notTrackedHere(String method) {
         notTrackedNow(method);
-        SharedArrays.note();
+        SharedArrays.unseen(method);
     }
 
     /**
@@ -400,8 +400,10 @@ public final class JmcArrays {
 
     /** Replaces {@code aastore}. */
     public static void storeRef(Object[] array, int index, Object value) {
-        if (isPlain(array, index, true)) {
+        if (isPlain()) {
             array[index] = value;
+            // Not before: the store can fail.
+            SharedArrays.access(array, index, index + 1, true);
             return;
         }
         checkIndex(index, array.length);

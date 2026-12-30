@@ -1472,7 +1472,7 @@ public class JmcRuntime {
         try {
             StaticInit.beforeEvent();
             StartedThreads.note(event);
-            SharedArrays.event(event.getTaskId());
+            SharedArrays.event(event);
             deliver(event);
         } catch (Throwable t) {
             noteCutShort(t, true);
@@ -1630,11 +1630,19 @@ public class JmcRuntime {
         return taskManager.size();
     }
 
-    /** The task that the calling thread runs, or {@code null} if it runs none now. Refuses nothing. */
+    /**
+     * The task that the calling thread runs, or {@code null} if it runs none now or only the clean-up of a stopped
+     * one. Refuses nothing.
+     */
     static Long taskOfCaller() {
-        return running && IN_GUARD.get() == null && !Generation.isLeftover() && JmcRefusal.isOfTheCheck()
+        return running && IN_GUARD.get() == null && !Generation.isLeftover() && JmcRefusal.isOfTheCheck() && !isPastItsEnd()
                 ? scheduler.currentTask()
                 : null;
+    }
+
+    /** Called by a replacement that tells the calling task without an event that other tasks have ended. */
+    public static void noteOrdered() {
+        SharedArrays.ordered();
     }
 
     /**

@@ -360,6 +360,9 @@ public class JmcExecutorService extends ThreadPoolExecutor {
                             && awaitedBy.contains(JmcRuntime.currentTask()));
         }
         boolean terminated = isShutdown.get() && counter.get() == 0 && !hasWaitingTask(queue);
+        if (terminated) {
+            JmcRuntime.noteOrdered();
+        }
         JmcRuntime.yield();
         return terminated;
     }

@@ -255,12 +255,9 @@ public final class JmcArrayMethods {
 
     /** Replaces {@code Collection.toArray(T[])}. */
     public static Object[] toArray(Collection<?> collection, Object[] array) {
-        if (array == null || JmcArrays.isPlain() || collection instanceof ReportsArrayWrites) {
-            Object[] filled = collection.toArray(array);
-            if (filled == array && !(collection instanceof ReportsArrayWrites)) {
-                SharedArrays.access(array, 0, collection.size() + 1, true);
-            }
-            return filled;
+        boolean plain = array == null || JmcArrays.isPlain() || collection instanceof ReportsArrayWrites;
+        if (plain && !(array != null && SharedArrays.isLooking() && !(collection instanceof ReportsArrayWrites))) {
+            return collection.toArray(array);
         }
         Object[] elements = collection.toArray(Arrays.copyOf(array, 0));
         if (elements.length > array.length) {

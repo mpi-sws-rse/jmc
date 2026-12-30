@@ -56,11 +56,27 @@ class SharedArrayLimitTest {
             thread.start();
         }
         for (Thread thread : threads) {
-            try {
-                thread.join();
-            } catch (InterruptedException e) {
-                throw new IllegalStateException(e);
-            }
+            join(thread);
+        }
+    }
+
+    private static void join(Thread thread) {
+        try {
+            thread.join();
+        } catch (InterruptedException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static void fill(int[] b, int from, int to) {
+        for (int i = from; i < to; i++) {
+            b[i] = 1;
+        }
+    }
+
+    private static void everySecond(int[] b, int from) {
+        for (int i = from; i < b.length; i += 2) {
+            b[i] = 1;
         }
     }
 
@@ -78,6 +94,27 @@ class SharedArrayLimitTest {
             case "toArray" -> {
                 Object[] o = new Object[3];
                 run(() -> List.of("x").toArray(o), () -> field = o[1] == null ? 0 : 1);
+            }
+            case "two locks" -> {
+                Object one = new Object();
+                Object two = new Object();
+                run(
+                        () -> {
+                            synchronized (one) {
+                                a[0]++;
+                            }
+                        },
+                        () -> {
+                            synchronized (two) {
+                                a[0]++;
+                            }
+                        });
+            }
+            case "with main" -> {
+                Thread t = new Thread(() -> a[0]++);
+                t.start();
+                a[0]++;
+                join(t);
             }
             case "enum" -> ArrayMethodPrograms.Register.ONE.increment();
             case "enum copy" -> ArrayMethodPrograms.Register.ONE.copy();
@@ -102,6 +139,63 @@ class SharedArrayLimitTest {
                             }
                         };
                 run(add, add);
+            }
+            case "halves" -> {
+                int[] b = new int[2500];
+                run(() -> fill(b, 0, 1250), () -> fill(b, 1250, 2500));
+            }
+            case "even and odd" -> {
+                int[] b = new int[600];
+                run(() -> everySecond(b, 0), () -> everySecond(b, 1));
+            }
+            case "clean-up" -> {
+                Object lock = new Object();
+                run(
+                        () -> {
+                            synchronized (lock) {
+                                try {
+                                    while (!ready) {
+                                        lock.wait();
+                                    }
+                                } catch (InterruptedException e) {
+                                    throw new IllegalStateException(e);
+                                } finally {
+                                    a[0] = 0;
+                                }
+                            }
+                        },
+                        () -> {
+                            synchronized (lock) {
+                                a[0] = 1;
+                            }
+                        });
+            }
+            case "terminated pool" -> {
+                ExecutorService pool = Executors.newFixedThreadPool(1);
+                pool.execute(() -> a[0] = 1);
+                pool.shutdown();
+                while (!pool.isTerminated()) {
+                    // looks again
+                }
+                field = a[0];
+            }
+            case "failed store" -> {
+                Object[] o = new String[1];
+                run(
+                        () -> {
+                            try {
+                                o[0] = 1;
+                            } catch (ArrayStoreException e) {
+                                field = 1;
+                            }
+                        },
+                        () -> field = o[0] == null ? 0 : 1);
+            }
+            case "many arrays" -> {
+                for (int i = 0; i < 20_000; i++) {
+                    byte[] b = new byte[1024];
+                    b[0] = 1;
+                }
             }
             case "volatile" -> {
                 ready = false;
@@ -158,7 +252,7 @@ class SharedArrayLimitTest {
     @CsvSource({
         "random, lost update", "pct, lost update", "fair-pct, lost update", "random, write and read",
         "random, clone", "random, arraycopy", "random, fill", "random, sort", "random, equals", "random, toArray",
-        "random, enum", "random, enum copy"
+        "random, two locks", "random, with main"
     })
     void shared(String strategy, String program) throws Exception {
         List<String> limits = limits(strategy, () -> program(program));
@@ -166,11 +260,24 @@ class SharedArrayLimitTest {
         assertTrue(limits.get(0).startsWith("Tasks share elements of an array"), limits.toString());
     }
 
+    /** JMC does not see the accesses there, so it names the place. */
+    @ParameterizedTest
+    @CsvSource({"enum, increment", "enum copy, copy"})
+    void inAnEnum(String program, String method) throws Exception {
+        assertEquals(
+                List.of(
+                        "JMC does not see the accesses to arrays in some code, so a race on an element there is not"
+                                + " covered: org.mpi_sws.jmc.test.arrays.ArrayMethodPrograms$Register."
+                                + method),
+                limits("random", () -> program(program)));
+    }
+
     @ParameterizedTest
     @ValueSource(
             strings = {
                 "threads in an array", "variable arguments", "own slots", "filled before", "own arrays",
-                "lock", "volatile", "atomic", "pool"
+                "lock", "volatile", "atomic", "pool",
+                "halves", "even and odd", "clean-up", "terminated pool", "failed store", "many arrays"
             })
     void notShared(String program) throws Exception {
         for (String strategy : List.of("random", "pct", "fair-pct")) {
