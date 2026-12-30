@@ -30,10 +30,10 @@ import org.objectweb.asm.tree.TryCatchBlockNode;
  *
  * <p>Limits. Only the form of {@code javac} is recognized; a class that another compiler adds for
  * the same purpose is instrumented like any class. The initializer calls {@code values()} of each
- * enum, which can be the first use of that enum: then the initializer of the enum runs inside,
- * and if that one makes events, a strategy that does not follow the calls that tell the
- * beginning and the end of an initializer can still give the turn to a thread that then waits
- * as described.
+ * enum, which can be the first use of that enum: then the initializer of the enum runs inside.
+ * If that one makes events, then without managed static initialization a strategy that does not
+ * follow the calls that tell the beginning and the end of an initializer can still give the
+ * turn to a thread that then waits as described; with it, such a strategy refuses the event.
  */
 final class JmcSwitchTable {
 
