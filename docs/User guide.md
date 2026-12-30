@@ -72,7 +72,9 @@ test in whichever thread it occurs. So does an exception of the strategy itself 
 the program catches it: the strategy has lost an event, so the rest of the exploration cannot be trusted. An `Error`
 thrown there counts as one of the program, so it does not fail the test if the program catches it. An assumption that
 does not hold (`JmcAssume`) is no failure: it halts its thread or task, and whoever calls `get()` on that task. What
-the other threads do still counts. The processes of the message-passing API have
+the other threads do still counts. The `finally` blocks of the halted thread run, and it leaves its `synchronized`
+blocks: the other threads see what this writes and that it releases a lock. So a check can report a failure that exists
+only because of this clean-up. The processes of the message-passing API have
 [their own rules](must-api.md#failures-finally-assertions).
 
 ## Time limits

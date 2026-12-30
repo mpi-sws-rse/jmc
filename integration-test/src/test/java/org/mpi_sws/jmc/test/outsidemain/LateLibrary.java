@@ -65,7 +65,6 @@ final class LateLibrary {
                             new Thread(
                                     () -> {
                                         awaitWithLimit(execution);
-                                        PlainLocks.sleep(100);
                                         called = System.nanoTime();
                                         callback.run();
                                     },
@@ -358,6 +357,7 @@ final class LateLibrary {
 
     private static void process(boolean virtual) throws Exception {
         Process process = new ProcessBuilder("sleep", "" + LONG_SECONDS).start();
+        open = () -> process.destroyForcibly().waitFor();
         Runnable body =
                 () -> {
                     try {
