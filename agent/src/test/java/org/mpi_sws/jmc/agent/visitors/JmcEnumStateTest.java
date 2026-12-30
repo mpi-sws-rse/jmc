@@ -133,9 +133,13 @@ class JmcEnumStateTest {
         final Thread thread = null;
         final ThreadLocal<String> local = null;
         final Callable<String> task = null;
+        final AtomicInteger[] counters = {new AtomicInteger(3)};
+        final Thread[][] threads = {};
 
         int get() {
-            return thread == null && local == null && task == null ? counter.get() : 0;
+            return thread == null && local == null && task == null
+                    ? counter.get() + counters[0].get() + threads.length
+                    : 0;
         }
     }
 
@@ -459,7 +463,7 @@ class JmcEnumStateTest {
                 reported(addCalls(classFile(Changeable.class))));
     }
 
-    /** The type stands in the call, which comes before the read. The class verifies and gives 2. */
+    /** The type stands in the call, which comes before the read. The class verifies: 2 + 3 + 0. */
     @Test
     void finalFieldsOfTypesForConcurrency() throws Exception {
         String of = "get get " + Concurrent.class.getName();
@@ -469,12 +473,14 @@ class JmcEnumStateTest {
                         of + ".counter: java.util.concurrent.atomic.AtomicInteger",
                         of + ".thread: java.lang.Thread",
                         of + ".local: java.lang.ThreadLocal",
+                        of + ".counters: java.util.concurrent.atomic.AtomicInteger[]",
+                        of + ".threads: java.lang.Thread[][]",
                         of + ".task: " + AFTER),
                 reported(changed));
         Files loader = new Files().with(internal(Concurrent.class), changed);
         Class<?> type = Class.forName(Concurrent.class.getName(), true, loader);
         assertSame(loader, type.getClassLoader());
-        assertEquals(2, call(type, type.getEnumConstants()[0], "get"));
+        assertEquals(5, call(type, type.getEnumConstants()[0], "get"));
     }
 
     /** The JVM verifies the class in every mode. One cell, 97 for "a" and 1 are 99. */

@@ -1,7 +1,6 @@
 package org.mpi_sws.jmc.test.statics;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mpi_sws.jmc.test.statics.StaticChecks.assertTwoChecksInitial;
 import static org.mpi_sws.jmc.test.statics.StaticChecks.assertTwoRacyChecksInitial;
 import static org.mpi_sws.jmc.test.statics.StaticChecks.observe;
@@ -39,11 +38,9 @@ public class EnumConstantStateTest {
         return "it holds an object of class " + className + ", which can change";
     }
 
-    /** The name of the class of a lambda, without the address that the JVM adds after a slash. */
-    private static String lambdaOf(Object lambda) {
-        String name = lambda.getClass().getName();
-        assertTrue(name.indexOf('/') > 0, name);
-        return name.substring(0, name.indexOf('/'));
+    /** The reason for a final field that holds a lambda made in the class. */
+    private static String holdsLambdaOf(Class<?> type) {
+        return "it holds a lambda of class " + type.getName() + ", which can change";
     }
 
     /** The reason for a final field of a type for concurrency, whatever it holds. */
@@ -124,7 +121,7 @@ public class EnumConstantStateTest {
                 strategy,
                 EnumConstantStatePrograms.WithCapture.class.getName(),
                 "function",
-                holds(lambdaOf(EnumConstantStatePrograms.WithCapture.ADD.function)),
+                holdsLambdaOf(EnumConstantStatePrograms.WithCapture.class),
                 EnumConstantStatePrograms::callsCapturingFunction);
     }
 
@@ -136,7 +133,7 @@ public class EnumConstantStateTest {
                 strategy,
                 EnumConstantStatePrograms.WithReferences.class.getName(),
                 "bound",
-                holds(lambdaOf(EnumConstantStatePrograms.WithReferences.ONE.bound)),
+                holdsLambdaOf(EnumConstantStatePrograms.WithReferences.class),
                 EnumConstantStatePrograms::callsBoundReference);
     }
 
@@ -325,20 +322,16 @@ public class EnumConstantStateTest {
                 EnumConstantStatePrograms::counts);
     }
 
-    /**
-     * The same for an array of counters, whose type the agent replaces as well. A NoSuchFieldError
-     * would be no result about the program: the check has to be refused and to name the field.
-     */
+    /** The same for an array of counters, whose type the agent replaces as well. */
     @ParameterizedTest
     @ValueSource(strings = {"random", "pct", "trust"})
     void arrayOfCountersInAFinalField(String strategy) {
-        String message =
-                refusalIn(1, strategy, List.of(), EnumConstantStatePrograms::countsInArray);
-        String start =
-                "not supported: enum "
-                        + EnumConstantStatePrograms.WithCounters.class.getName()
-                        + " has the field counters that can change (";
-        assertTrue(message.startsWith(start), message);
+        refused(
+                strategy,
+                EnumConstantStatePrograms.WithCounters.class.getName(),
+                "counters",
+                ofType("java.util.concurrent.atomic.AtomicInteger[]"),
+                EnumConstantStatePrograms::countsInArray);
     }
 
     /**
