@@ -1,9 +1,13 @@
 package org.mpi_sws.jmc.test.statics;
 
-import java.util.function.Supplier;
+/**
+ * A program without a switch for one test of {@link SwitchTableTest}, for a check that follows
+ * another. The JVM initialises its classes once, so no other test may use it. Its name does not
+ * begin as those of the programs that the test takes from new loaders.
+ */
+final class ReadsAfterSwitchTable {
 
-/** A program without a switch for {@link SwitchTableTest}, for a check that follows another. */
-final class SwitchTableLaterCheck implements Supplier<Integer> {
+    private ReadsAfterSwitchTable() {}
 
     /** Holds an object that its own initialiser makes. */
     static final class Shared {
@@ -16,8 +20,7 @@ final class SwitchTableLaterCheck implements Supplier<Integer> {
     }
 
     /** Main reads the object, and then uses the other class. Java gives 11. */
-    @Override
-    public Integer get() {
+    static int get() {
         int before = Shared.numbers[0];
         return 10 * before + Late.first;
     }

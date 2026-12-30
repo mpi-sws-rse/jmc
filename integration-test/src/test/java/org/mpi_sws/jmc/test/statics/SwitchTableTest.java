@@ -350,18 +350,13 @@ public class SwitchTableTest {
         assertRacyCheckInitial(strategy, 212, program, strategy);
     }
 
-    /**
-     * As random, but fails at the beginning of a static initialiser, and on request at the end of
-     * one too.
-     */
+    /** As random, but fails at the beginning and at the end of a static initialiser. */
     @JmcIgnoreInstrumentation
     private static final class FailsAtInitialisers extends RandomSchedulingStrategy {
-        private final boolean alsoAtTheEnd;
         private int beginnings;
 
-        FailsAtInitialisers(boolean alsoAtTheEnd) {
+        FailsAtInitialisers() {
             super(StaticChecks.SEED, REPORTS);
-            this.alsoAtTheEnd = alsoAtTheEnd;
         }
 
         @Override
@@ -371,9 +366,9 @@ public class SwitchTableTest {
             JmcRuntimeEvent.Type type = event.getType();
             if (type == JmcRuntimeEvent.Type.START_STATIC_INIT_EVENT) {
                 beginnings++;
-                throw new JmcUnsupportedEventException(type, "this strategy");
             }
-            if (type == JmcRuntimeEvent.Type.END_STATIC_INIT_EVENT && alsoAtTheEnd) {
+            if (type == JmcRuntimeEvent.Type.START_STATIC_INIT_EVENT
+                    || type == JmcRuntimeEvent.Type.END_STATIC_INIT_EVENT) {
                 throw new JmcUnsupportedEventException(type, "this strategy");
             }
         }
@@ -381,18 +376,22 @@ public class SwitchTableTest {
 
     /**
      * The strategy throws when the initialiser of the table tells that it begins, so the
-     * initialiser fails there. It must not count as running after that, also if the strategy
-     * throws again when it tells that it ends. Else the next check in this thread is refused: main
-     * reads an object there, and then an initialiser that reads it too would seem to run inside
-     * the one of the table. The last check shows that the table has failed. With managed static
-     * initialisation the runtime keeps no such record of the initialisers that run.
+     * initialiser fails there, and throws again when it tells that it ends. It must not count as
+     * running after that. Else the next check in this thread is refused: main reads an object
+     * there, and then an initialiser that reads it too would seem to run inside the one of the
+     * table. The last check shows that the table has failed. With managed static initialisation
+     * the runtime keeps no such record of the initialisers that run.
+     *
+     * <p>The runtime remembers a class whose initialiser has failed until the JVM ends, and takes a
+     * class of another loader with the same name for it. So no other test uses the first program.
+     * The class of the second one has the same meaning in every loader, or the runtime could look
+     * it up in the wrong one and not refuse it.
      */
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void strategyFailsAtTheBeginningOfTheTable(boolean alsoAtTheEnd) throws Exception {
+    @Test
+    void strategyFailsAtTheBeginningOfTheTable() throws Exception {
         StaticChecks.assumeNoManagedStatics();
-        Supplier<Integer> program = program(SwitchTableOneEnum.FirstInMain.class);
-        FailsAtInitialisers strategy = new FailsAtInitialisers(alsoAtTheEnd);
+        Supplier<Integer> program = program(SwitchTableUnderFailingStrategy.class);
+        FailsAtInitialisers strategy = new FailsAtInitialisers();
         JmcModelChecker checker =
                 new JmcModelChecker(
                         new JmcCheckerConfiguration.Builder()
@@ -409,8 +408,7 @@ public class SwitchTableTest {
         assertEquals(
                 JmcUnsupportedEventException.class, thrown.getCause().getCause().getClass());
         assertEquals(1, strategy.beginnings, "the strategy has not seen the table");
-        Supplier<Integer> later = created(SwitchTableLaterCheck.class);
-        assertEquals(List.of(11, 11, 11), observe("random", 3, later));
+        assertEquals(List.of(11, 11, 11), observe("random", 3, ReadsAfterSwitchTable::get));
         assertThrows(NoClassDefFoundError.class, () -> observe("random", 1, program));
     }
 
