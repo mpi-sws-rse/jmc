@@ -14,6 +14,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
+import java.util.concurrent.locks.Condition;
+import java.util.concurrent.locks.ReentrantLock;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -229,6 +231,46 @@ class SharedArrayLimitTest {
                         };
                 run(add, add);
             }
+            case "wait and notify" -> {
+                boolean[] flag = new boolean[1];
+                run(
+                        () -> {
+                            synchronized (flag) {
+                                while (!flag[0]) {
+                                    try {
+                                        flag.wait();
+                                    } catch (InterruptedException e) {
+                                        throw new IllegalStateException(e);
+                                    }
+                                }
+                            }
+                        },
+                        () -> {
+                            synchronized (flag) {
+                                flag[0] = true;
+                                flag.notify();
+                            }
+                        });
+            }
+            case "condition" -> {
+                boolean[] flag = new boolean[1];
+                ReentrantLock lock = new ReentrantLock();
+                Condition changed = lock.newCondition();
+                run(
+                        () -> {
+                            lock.lock();
+                            while (!flag[0]) {
+                                changed.awaitUninterruptibly();
+                            }
+                            lock.unlock();
+                        },
+                        () -> {
+                            lock.lock();
+                            flag[0] = true;
+                            changed.signal();
+                            lock.unlock();
+                        });
+            }
             case "halves" -> {
                 int[] b = new int[2500];
                 run(() -> fill(b, 0, 1250), () -> fill(b, 1250, 2500));
@@ -389,7 +431,7 @@ class SharedArrayLimitTest {
     @ValueSource(
             strings = {
                 "threads in an array", "variable arguments", "own slots", "filled before", "own arrays",
-                "lock", "volatile", "atomic", "pool",
+                "lock", "wait and notify", "condition", "volatile", "atomic", "pool",
                 "halves", "even and odd", "clean-up", "terminated pool", "enum, one thread",
                 "failed store", "many arrays", "neighbours"
             })
