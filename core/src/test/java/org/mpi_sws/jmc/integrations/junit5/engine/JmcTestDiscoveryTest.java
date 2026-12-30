@@ -2,7 +2,9 @@ package org.mpi_sws.jmc.integrations.junit5.engine;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -16,6 +18,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.ThrowingSupplier;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.platform.commons.JUnitException;
 import org.junit.platform.engine.DiscoverySelector;
 import org.junit.platform.engine.TestExecutionResult;
 import org.junit.platform.engine.discovery.DiscoverySelectors;
@@ -157,6 +160,45 @@ class JmcTestDiscoveryTest {
         assertTrue(capture.names("publicValue"), "warnings: " + capture.warnings);
         assertTrue(capture.names("packageValue"), "warnings: " + capture.warnings);
         assertFalse(capture.names("voidMethod"), "warnings: " + capture.warnings);
+    }
+
+    @Test
+    void annotatedClass_warnsOfAnInheritedMethodThatReturnsAValue() throws Exception {
+        Class<?> sample =
+                compileWithSuperclass(
+                        CONFIG,
+                        "Base",
+                        "public class Base { public int inheritedValue() { return 1; } }",
+                        "public void voidMethod() {}");
+
+        WarningCapture capture = new WarningCapture();
+        Run run = capture.around(() -> run(DiscoverySelectors.selectClass(sample)));
+
+        assertEquals(List.of("voidMethod()"), run.found);
+        assertTrue(capture.names("inheritedValue"), "warnings: " + capture.warnings);
+    }
+
+    /** The class has a method that is named, so the search for such methods has taken place. */
+    @Test
+    void annotatedClass_doesNotWarnOfStaticMethodsAndMethodsOfObject() throws Exception {
+        Class<?> sample =
+                compile(
+                        CONFIG,
+                        "public void voidMethod() {}",
+                        "public int leftOut() { return 1; }",
+                        "public static int staticValue() { return 1; }",
+                        "@Override public String toString() { return \"\"; }",
+                        "@Override public int hashCode() { return 1; }",
+                        "@Override public Sample clone() { return this; }");
+
+        WarningCapture capture = new WarningCapture();
+        Run run = capture.around(() -> run(DiscoverySelectors.selectClass(sample)));
+
+        assertEquals(List.of("voidMethod()"), run.found);
+        assertTrue(capture.names("leftOut"), "warnings: " + capture.warnings);
+        for (String method : List.of("staticValue", "toString", "hashCode", "clone")) {
+            assertFalse(capture.names(method), "warnings: " + capture.warnings);
+        }
     }
 
     @Test
@@ -486,6 +528,36 @@ class JmcTestDiscoveryTest {
     }
 
     @Test
+    void selectedMethodThatIsNoTest_isNamedInAWarningIfTheClassHasJmcTests() throws Exception {
+        for (String onClass : List.of(CONFIG, NO_ANNOTATION)) {
+            Class<?> sample =
+                    compile(
+                            onClass,
+                            CONFIG + "public void realTest() {}",
+                            "private void selectedHelper() {}");
+            assertEquals(List.of(), warningsOfSelection(sample, "realTest"));
+            List<String> warnings = warningsOfSelection(sample, "selectedHelper");
+            assertTrue(
+                    warnings.stream().anyMatch(warning -> warning.contains("selectedHelper")),
+                    "warnings: " + warnings);
+        }
+    }
+
+    /** The method can be a test of another engine, which gets the same selection. */
+    @Test
+    void selectedMethodOfAClassWithoutJmcTests_causesNoWarning() throws Exception {
+        Class<?> sample = compile(NO_ANNOTATION, "public void selectedHelper() {}");
+        assertEquals(List.of(), warningsOfSelection(sample, "selectedHelper"));
+    }
+
+    private static List<String> warningsOfSelection(Class<?> sample, String method) {
+        WarningCapture capture = new WarningCapture();
+        capture.around(
+                () -> discover(launcher(), DiscoverySelectors.selectMethod(sample, method)));
+        return List.copyOf(capture.warnings);
+    }
+
+    @Test
     void twoSelectedMethodsOfOneClass_areBothRun() throws Exception {
         for (String onClass : List.of(CONFIG, NO_ANNOTATION)) {
             String onMethod = onClass.equals(CONFIG) ? NO_ANNOTATION : CONFIG;
@@ -667,10 +739,115 @@ class JmcTestDiscoveryTest {
         }
     }
 
+    /** The test of the subclass keeps the plain name; the violation tells which one it is. */
+    @Test
+    void hiddenTest_isDisplayedWithItsDeclaringClass() throws Exception {
+        for (String visibility : List.of("", "private ")) {
+            Class<?> sub = compileSubclass(NO_ANNOTATION, CONFIG, "b", visibility, "Sub");
+            DiscoverySelector selector = DiscoverySelectors.selectClass(sub);
+
+            Map<String, String> idByName = idByDisplayName(selector);
+
+            assertEquals(Set.of("a.Base.same", "same"), idByName.keySet());
+            Map<String, Result> results = run(selector).results;
+            assertEquals(
+                    TestExecutionResult.Status.SUCCESSFUL,
+                    results.get(idByName.get("a.Base.same")).status);
+            assertEquals(
+                    TestExecutionResult.Status.FAILED, results.get(idByName.get("same")).status);
+        }
+    }
+
+    @Test
+    void inheritedTestThatIsNotHidden_hasThePlainNameAndId() throws Exception {
+        for (String onClass : List.of(CONFIG, NO_ANNOTATION)) {
+            Class<?> sample =
+                    compileWithSuperclass(
+                            onClass,
+                            "Base",
+                            "public class Base { " + CONFIG + "public void inherited() {} }",
+                            CONFIG + "public void own() {}");
+            String ofTheClass = "[engine:jmc-test-engine]/[class:samples.Sample]/";
+            assertEquals(
+                    Map.of(
+                            "inherited", ofTheClass + "[method:inherited]",
+                            "own", ofTheClass + "[method:own]"),
+                    idByDisplayName(DiscoverySelectors.selectClass(sample)));
+        }
+    }
+
+    /** A call of either method runs that of the superclass, so there is one test. */
+    @Test
+    void defaultMethodAndMethodOfTheSuperclass_areOneTest() throws Exception {
+        for (String onClass : List.of(CONFIG, NO_ANNOTATION)) {
+            Class<?> sample =
+                    compileWithSuperclass(
+                            onClass,
+                            "Base implements Own",
+                            "public class Base {\n"
+                                    + CONFIG
+                                    + "public void same() { Sample.LOG.add(\"Base\"); }\n"
+                                    + "}\n"
+                                    + "interface Own {\n"
+                                    + CONFIG
+                                    + "default void same() { Sample.LOG.add(\"Own\"); }\n"
+                                    + "}");
+
+            Run run = run(DiscoverySelectors.selectClass(sample));
+
+            assertEquals(List.of("same()"), run.found);
+            assertAllSuccessful(run);
+            assertEquals(List.of("new", "Base"), log(sample));
+            assertSameAsInTheClass(sample, sample.getSuperclass().getDeclaredMethod("same"));
+            assertSameAsInTheClass(sample, sample.getInterfaces()[0].getDeclaredMethod("same"));
+        }
+    }
+
+    /** Two loaders give two classes of one name, whose tests have the same ids. */
+    @Test
+    void testsOfTwoClassesOfOneName_areRefused() throws Exception {
+        for (String onClass : List.of(CONFIG, NO_ANNOTATION)) {
+            Class<?> one = compile(onClass, CONFIG + "public void first() {}");
+            try (URLClassLoader loader =
+                    new URLClassLoader(samples.getURLs(), getClass().getClassLoader())) {
+                Class<?> other = loader.loadClass(one.getName());
+                assertNotEquals(one, other);
+                assertRefused(
+                        one.getName(),
+                        DiscoverySelectors.selectClass(one),
+                        DiscoverySelectors.selectClass(other));
+                assertRefused(
+                        one.getName(),
+                        DiscoverySelectors.selectMethod(one, one.getMethod("first")),
+                        DiscoverySelectors.selectMethod(other, other.getMethod("first")));
+            }
+        }
+    }
+
+    private static void assertRefused(String name, DiscoverySelector... selectors) {
+        List<String> failures = failures(selectors);
+        assertTrue(
+                failures.stream().anyMatch(failure -> failure.contains(name)),
+                "no failure that names the class: " + failures);
+    }
+
+    private static Map<String, String> idByDisplayName(DiscoverySelector selector) {
+        TestPlan plan = discover(launcher(), selector);
+        Map<String, String> ids = new TreeMap<>();
+        plan.getRoots().stream()
+                .flatMap(root -> plan.getDescendants(root).stream())
+                .filter(test -> test.getSource().orElse(null) instanceof MethodSource)
+                .forEach(
+                        test ->
+                                assertNull(
+                                        ids.put(test.getDisplayName(), test.getUniqueId()),
+                                        "two tests with the name " + test.getDisplayName()));
+        return ids;
+    }
+
     /**
      * Neither method overrides the other. Both are tests of the subclass: they are run and reported
-     * with ids of their own, and a violation in either one shows. The engine may also refuse such a
-     * class, if the failure names the method.
+     * with ids of their own, and a violation in either one shows.
      */
     private void assertBothReported(
             String onClass, String onMethod, String packageOfSub, String visibility)
@@ -678,13 +855,6 @@ class JmcTestDiscoveryTest {
         for (String violator : List.of("none", "Base", "Sub")) {
             Class<?> sub = compileSubclass(onClass, onMethod, packageOfSub, visibility, violator);
             DiscoverySelector ofTheClass = DiscoverySelectors.selectClass(sub);
-            if (found(discover(launcher(), ofTheClass)).isEmpty()) {
-                List<String> failures = failures(ofTheClass);
-                assertTrue(
-                        failures.stream().anyMatch(failure -> failure.contains("same")),
-                        "no test, and no failure that names the method: " + failures);
-                continue;
-            }
 
             Run run = run(ofTheClass);
 
@@ -900,7 +1070,7 @@ class JmcTestDiscoveryTest {
 
     // Running the engine
 
-    /** What the engine reports for one test. */
+    /** What the engine reports for one test; the message includes those of the causes. */
     private record Result(String method, TestExecutionResult.Status status, String message) {}
 
     /** The methods found, sorted and with repetitions, and the results by the id of the test. */
@@ -959,7 +1129,9 @@ class JmcTestDiscoveryTest {
                     @Override
                     public void executionFinished(TestIdentifier test, TestExecutionResult result) {
                         String message =
-                                result.getThrowable().map(Throwable::getMessage).orElse(null);
+                                result.getThrowable()
+                                        .map(thrown -> messagesOf(thrown))
+                                        .orElse(null);
                         if (test.isTest()) {
                             Result one = new Result(methodOf(test), result.getStatus(), message);
                             if (results.put(test.getUniqueId(), one) != null) {
@@ -974,11 +1146,16 @@ class JmcTestDiscoveryTest {
         return new Run(found, results);
     }
 
-    /** The messages of everything that fails, the engine itself included, each with its causes. */
-    private static List<String> failures(DiscoverySelector selector) {
+    /** The messages of everything that fails, the search for tests included, each with its causes. */
+    private static List<String> failures(DiscoverySelector... selectors) {
         List<String> failures = Collections.synchronizedList(new ArrayList<>());
         Launcher launcher = launcher();
-        TestPlan plan = discover(launcher, selector);
+        TestPlan plan;
+        try {
+            plan = discover(launcher, selectors);
+        } catch (JUnitException e) {
+            return List.of(messagesOf(e));
+        }
         TestExecutionListener listener =
                 new TestExecutionListener() {
                     @Override
@@ -986,17 +1163,20 @@ class JmcTestDiscoveryTest {
                         if (result.getStatus() == TestExecutionResult.Status.SUCCESSFUL) {
                             return;
                         }
-                        StringBuilder text = new StringBuilder(test.getDisplayName());
-                        for (Throwable t = result.getThrowable().orElse(null);
-                                t != null;
-                                t = t.getCause()) {
-                            text.append(": ").append(t.getMessage());
-                        }
-                        failures.add(text.toString());
+                        failures.add(messagesOf(result.getThrowable().orElse(null)));
                     }
                 };
         assertTimeoutPreemptively(LIMIT, () -> launcher.execute(plan, listener));
         return failures;
+    }
+
+    /** The messages of a failure and its causes: what a test method throws is a cause. */
+    private static String messagesOf(Throwable thrown) {
+        StringBuilder text = new StringBuilder();
+        for (Throwable t = thrown; t != null; t = t.getCause()) {
+            text.append(t.getMessage()).append("; ");
+        }
+        return text.toString();
     }
 
     /** Collects what is logged as a warning or worse, by any class. */
@@ -1015,7 +1195,7 @@ class JmcTestDiscoveryTest {
             }
         }
 
-        Run around(Supplier<Run> action) {
+        <T> T around(Supplier<T> action) {
             Logger root = (Logger) LogManager.getRootLogger();
             start();
             root.addAppender(this);
