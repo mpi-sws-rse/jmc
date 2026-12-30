@@ -50,3 +50,5 @@ org.mpi_sws.jmc.runtime.TaskHaltedTest
 org.mpi_sws.jmc.integrations.junit5.engine.JmcTestDiscoveryTest
 # the list of the tests, for two tests of one name
 org.mpi_sws.jmctests.ListTestsTest
+# the record of the tests that started and of those that did not
+org.mpi_sws.jmctests.RecordTestsTest

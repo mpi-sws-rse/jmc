@@ -36,6 +36,7 @@ import java.io.File;
 import java.lang.reflect.Method;
 import java.net.URL;
 import java.net.URLClassLoader;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -47,6 +48,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.function.Supplier;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import javax.tools.JavaCompiler;
@@ -200,6 +202,63 @@ class JmcTestDiscoveryTest {
         for (String method : List.of("staticValue", "toString", "hashCode", "clone")) {
             assertFalse(capture.names(method), "warnings: " + capture.warnings);
         }
+    }
+
+    /**
+     * An accessor returns a field of its class, as those that Scala makes and getters do. A method
+     * that only looks like one is named, and so is one that can be meant as a test.
+     */
+    @Test
+    void annotatedClass_doesNotWarnOfAccessors() throws Exception {
+        Class<?> sample =
+                compileWithSuperclass(
+                        CONFIG,
+                        "Base",
+                        "public class Base {\n"
+                                + "private final Object ofBase = new Object();\n"
+                                + "public Object ofBase() { return ofBase; }\n"
+                                + "}",
+                        "private final Object guard = new Object();",
+                        "public Object guard() { return guard; }",
+                        "private int count;",
+                        "public int getCount() { return count; }",
+                        "private boolean ready;",
+                        "public boolean isReady() { return ready; }",
+                        "private final String sizeValue = \"\";",
+                        "public int sizeValue() { return 1; }",
+                        "public int getMore() { return 1; }",
+                        "public boolean testX() { return true; }",
+                        "public void voidMethod() {}");
+
+        WarningCapture capture = new WarningCapture();
+        Run run = capture.around(() -> run(DiscoverySelectors.selectClass(sample)));
+
+        assertEquals(List.of("voidMethod()"), run.found);
+        for (String method : List.of("testX", "getMore", "sizeValue")) {
+            assertTrue(capture.names(method), method + " in warnings: " + capture.warnings);
+        }
+        for (String accessor : List.of("guard", "ofBase", "getCount", "isReady")) {
+            assertFalse(capture.names(accessor), accessor + " in warnings: " + capture.warnings);
+        }
+    }
+
+    /** A test factory of JUnit Jupiter has to return a value. */
+    @Test
+    void annotatedClass_doesNotWarnOfATestFactory() throws Exception {
+        Class<?> sample =
+                compile(
+                        CONFIG,
+                        "public void voidMethod() {}",
+                        "public boolean testX() { return true; }",
+                        "@org.junit.jupiter.api.TestFactory",
+                        "public Object madeByFactory() { return null; }");
+
+        WarningCapture capture = new WarningCapture();
+        Run run = capture.around(() -> run(DiscoverySelectors.selectClass(sample)));
+
+        assertEquals(List.of("voidMethod()"), run.found);
+        assertTrue(capture.names("testX"), "warnings: " + capture.warnings);
+        assertFalse(capture.names("madeByFactory"), "warnings: " + capture.warnings);
     }
 
     @Test
@@ -580,6 +639,24 @@ class JmcTestDiscoveryTest {
         return List.copyOf(capture.warnings);
     }
 
+    /** The engine does not support this selection; those of other engines do not concern it. */
+    @Test
+    void selectedUniqueId_isNamedInAWarningIfItIsOfThisEngine() throws Exception {
+        compile(NO_ANNOTATION, CONFIG + "public void realTest() {}");
+        String test = "/[class:samples.Sample]/[method:realTest]";
+        List<String> own = warningsOfSelectedId("[engine:jmc-test-engine]" + test);
+        assertTrue(
+                own.stream().anyMatch(warning -> warning.contains("samples.Sample")),
+                "warnings: " + own);
+        assertEquals(List.of(), warningsOfSelectedId("[engine:junit-jupiter]" + test));
+    }
+
+    private static List<String> warningsOfSelectedId(String id) {
+        WarningCapture capture = new WarningCapture();
+        capture.around(() -> discover(launcher(), DiscoverySelectors.selectUniqueId(id)));
+        return List.copyOf(capture.warnings);
+    }
+
     @Test
     void twoSelectedMethodsOfOneClass_areBothRun() throws Exception {
         for (String onClass : List.of(CONFIG, NO_ANNOTATION)) {
@@ -885,6 +962,135 @@ class JmcTestDiscoveryTest {
         assertNotFound(sample, sample.getSuperclass().getDeclaredMethod("same"));
         assertNotFound(sample, sample.getInterfaces()[0].getDeclaredMethod("same"));
         assertFalse(log(sample).contains("Base"), "log: " + log(sample));
+    }
+
+    /**
+     * The methods return a value, so that that of the superclass is no test of an annotated class
+     * either. The warning gives the interface: another one can name the method of the superclass.
+     */
+    @Test
+    void defaultMethodReplacedByAMethodThatIsNoTest_isNamedInAWarning() throws Exception {
+        for (String onClass : List.of(CONFIG, NO_ANNOTATION)) {
+            for (String onReplacing : List.of(NO_ANNOTATION, CONFIG)) {
+                Class<?> sample =
+                        compileWithSuperclass(
+                                onClass,
+                                "Base implements Own",
+                                "public class Base {\n"
+                                        + onReplacing
+                                        + "public int same() { return 1; }\n"
+                                        + "}\n"
+                                        + "interface Own {\n"
+                                        + CONFIG
+                                        + "default int same() { return 2; }\n"
+                                        + "}",
+                                CONFIG + "public void realTest() {}");
+                boolean isTest = onReplacing.equals(CONFIG);
+
+                WarningCapture capture = new WarningCapture();
+                Run run = capture.around(() -> run(DiscoverySelectors.selectClass(sample)));
+
+                assertEquals(
+                        isTest ? List.of("realTest()", "same()") : List.of("realTest()"),
+                        run.found);
+                assertEquals(
+                        !isTest, capture.names("Own.same"), "warnings: " + capture.warnings);
+            }
+        }
+    }
+
+    /** The private method does not replace the default method, and no call on the class runs it. */
+    @Test
+    void defaultMethodNextToAPrivateMethodOfTheSuperclass_hasThePlainNameAndId() throws Exception {
+        for (String onClass : List.of(CONFIG, NO_ANNOTATION)) {
+            Class<?> sample =
+                    compileWithSuperclass(
+                            onClass,
+                            "Base implements Own",
+                            "public class Base {\n"
+                                    + "private void same() { Sample.LOG.add(\"Base\"); }\n"
+                                    + "}\n"
+                                    + "interface Own {\n"
+                                    + CONFIG
+                                    + "default void same() { Sample.LOG.add(\"Own\"); }\n"
+                                    + "}");
+            DiscoverySelector selector = DiscoverySelectors.selectClass(sample);
+
+            assertEquals(
+                    Map.of("same", "[engine:jmc-test-engine]/[class:samples.Sample]/[method:same]"),
+                    idByDisplayName(selector));
+            WarningCapture capture = new WarningCapture();
+            Run run = capture.around(() -> run(selector));
+            assertAllSuccessful(run);
+            assertEquals(List.of("new", "Own"), log(sample));
+            assertFalse(capture.names("Own.same"), "warnings: " + capture.warnings);
+            assertSameAsInTheClass(sample, sample.getInterfaces()[0].getDeclaredMethod("same"));
+        }
+    }
+
+    /**
+     * Other compilers than javac make such methods. A failed search would end that of all engines, so
+     * the class has to fail alone.
+     */
+    @Test
+    void testsThatDifferOnlyInTheReturnType_failWithoutStoppingOtherClasses() throws Exception {
+        for (String onClass : List.of(CONFIG, NO_ANNOTATION)) {
+            for (boolean twinsFirst : List.of(true, false)) {
+                ClassLoader loader = compileTwins(onClass);
+                Class<?> twins = loader.loadClass("samples.Twins");
+                Class<?> other = loader.loadClass("samples.Other");
+                assertEquals(
+                        Set.of(int.class, String.class),
+                        Arrays.stream(twins.getDeclaredMethods())
+                                .filter(method -> method.getName().equals("twinA"))
+                                .map(Method::getReturnType)
+                                .collect(Collectors.toSet()),
+                        "the sample");
+                DiscoverySelector ofTwins = DiscoverySelectors.selectClass(twins);
+                DiscoverySelector ofOther = DiscoverySelectors.selectClass(other);
+
+                List<String> failures =
+                        twinsFirst ? failures(ofTwins, ofOther) : failures(ofOther, ofTwins);
+
+                assertEquals(List.of("other"), log(other), "failures: " + failures);
+                assertTrue(
+                        failures.stream().anyMatch(JmcTestDiscoveryTest::namesBothTwins),
+                        "no failure that names both methods: " + failures);
+            }
+        }
+    }
+
+    private static boolean namesBothTwins(String failure) {
+        return failure.contains("twinA")
+                && Pattern.compile("\\bint\\b").matcher(failure).find()
+                && Pattern.compile("\\bString\\b").matcher(failure).find();
+    }
+
+    /** Compiles two methods of two names and gives the second one the name of the first. */
+    private ClassLoader compileTwins(String onClass) throws Exception {
+        String twins =
+                onClass
+                        + "public class Twins {\n"
+                        + CHECK
+                        + "public int twinA(List<String> list) { return 1; }\n"
+                        + CHECK
+                        + "public String twinB(List<String> list) { return null; }\n"
+                        + "}\n";
+        String other =
+                "public class Other {\n"
+                        + "public static final List<String> LOG = new ArrayList<>();\n"
+                        + CONFIG
+                        + "public void other() { LOG.add(\"other\"); }\n"
+                        + "}\n";
+        ClassLoader loader =
+                compileFiles(
+                        Map.of(
+                                "Twins", "package samples;\n" + IMPORTS + twins,
+                                "Other", "package samples;\n" + IMPORTS + other));
+        Path file = Path.of(loader.getResource("samples/Twins.class").toURI());
+        String bytes = Files.readString(file, StandardCharsets.ISO_8859_1);
+        Files.writeString(file, bytes.replace("twinB", "twinA"), StandardCharsets.ISO_8859_1);
+        return loader;
     }
 
     /** Two loaders give two classes of one name, whose tests have the same ids. */
