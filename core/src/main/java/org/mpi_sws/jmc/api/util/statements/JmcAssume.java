@@ -1,5 +1,7 @@
 package org.mpi_sws.jmc.api.util.statements;
 
+import org.mpi_sws.jmc.api.mp.MpProcess;
+import org.mpi_sws.jmc.api.mp.MpThread;
 import org.mpi_sws.jmc.runtime.HaltTaskException;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
@@ -27,6 +29,11 @@ public class JmcAssume {
      * @throws HaltTaskException if the condition is false
      */
     public static void assume(boolean condition) {
+        if (!condition && MpThread.stopsAtAssumptions()) {
+            // Between processes, the assumption is a receive that nothing matches.
+            MpProcess.assume(false);
+            return;
+        }
         JmcRuntimeEvent event =
                 new JmcRuntimeEvent.Builder()
                         .type(JmcRuntimeEvent.Type.ASSUME_EVENT)

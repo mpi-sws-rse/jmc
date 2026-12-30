@@ -564,6 +564,12 @@ public class MustStrategy extends TrackActiveTasksStrategy
      * message-passing operation may run (no stack item may snapshot a graph that holds a Block).
      */
     private Long firstBlocked;
+    /**
+     * The processes that wait for ever and that JMC has stopped so that the iteration can end. In the program none of
+     * their code runs any more; what still runs here (a {@code finally} block, a handler that catches the stop) is no
+     * part of the execution.
+     */
+    private final Set<Long> stopped = new HashSet<>();
 
     // across iterations
     /**
@@ -1487,6 +1493,7 @@ public class MustStrategy extends TrackActiveTasksStrategy
         }
         inGuard = false;
         firstBlocked = null;
+        stopped.clear();
         mainDraining = false;
         drainRaised = false;
         failureToMain = false;
@@ -1554,7 +1561,7 @@ public class MustStrategy extends TrackActiveTasksStrategy
             }
         }
         if (event.getType() == JmcRuntimeEvent.Type.MP_ASSERT_FAILED_EVENT) {
-            if (!collided) {
+            if (!collided && !isOfAStoppedProcess(event)) {
                 onAssertFailed(event);
             }
             return;
@@ -1564,6 +1571,10 @@ public class MustStrategy extends TrackActiveTasksStrategy
             // any process is an error of the iteration).
             failureToMain = false;
             throw HaltExecutionException.error("must: " + fault);
+        }
+        if (!collided && isOfAStoppedProcess(event)) {
+            ofAStoppedProcess(event);
+            return;
         }
         refuseAfterFinalRequest(event);
         super.updateEvent(event);
@@ -3517,6 +3528,7 @@ public class MustStrategy extends TrackActiveTasksStrategy
         if (firstBlocked == null) {
             firstBlocked = t;
         }
+        stopped.add(t);
         if (!iterationBlocked && countsBlocking(t)) {
             iterationBlocked = true;
             blockedIterations++;
@@ -3782,6 +3794,43 @@ public class MustStrategy extends TrackActiveTasksStrategy
     private static boolean isRequest(JmcRuntimeEvent event) {
         return createsItems(event) || event.getType() == JmcRuntimeEvent.Type.MP_RECV_REQUEST_EVENT
                 && Boolean.TRUE.equals(optParam(event, "assume"));
+    }
+
+    /** Whether an event comes from a process of {@link #stopped}, or is the start of a process by one. */
+    private boolean isOfAStoppedProcess(JmcRuntimeEvent event) {
+        if (stopped.isEmpty()) {
+            return false;
+        }
+        Long by = event.getType() == JmcRuntimeEvent.Type.START_EVENT ? event.getParam("startedBy") : event.getTaskId();
+        return by != null && stopped.contains(stableOfRuntime.get(by));
+    }
+
+    /**
+     * Takes an event of a stopped process, or the start of a process by one. Nothing is added to the graph.
+     *
+     * @throws HaltTaskException if the event needs an answer or would be seen by another process: the process is
+     *     stopped again, or the new one before its code runs
+     */
+    private void ofAStoppedProcess(JmcRuntimeEvent event) throws HaltTaskException {
+        long runtimeTask = event.getTaskId();
+        switch (event.getType()) {
+            case START_EVENT -> {
+                super.updateEvent(event);
+                Long task = stableOfRuntime.get(runtimeTask);
+                if (task != null) {
+                    pendingNotStarted.remove(task);
+                    stopped.add(task);
+                }
+                throw HaltTaskException.blocked(runtimeTask);
+            }
+            case MP_SEND_EVENT, MP_RECV_REQUEST_EVENT, ND_EVENT, MP_CONSTRAINT_EVENT, TASK_CREATED_EVENT, READ_EVENT,
+                    WRITE_EVENT, REACTIVE_EVENT_RANDOM_VALUE -> throw HaltTaskException.blocked(runtimeTask);
+            case FINISH_EVENT -> {
+                super.updateEvent(event);
+                unfinished.remove(stableOfRuntime.get(runtimeTask));
+            }
+            default -> super.updateEvent(event);
+        }
     }
 
     /** The fault of a message-passing operation, or of an access to shared memory, after the iteration's first Block. */
