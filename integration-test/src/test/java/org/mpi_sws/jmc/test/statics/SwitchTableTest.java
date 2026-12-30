@@ -1,0 +1,322 @@
+package org.mpi_sws.jmc.test.statics;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mpi_sws.jmc.test.statics.StaticChecks.assertAllInitial;
+import static org.mpi_sws.jmc.test.statics.StaticChecks.assertRacyCheckInitial;
+import static org.mpi_sws.jmc.test.statics.StaticChecks.assertRefused;
+import static org.mpi_sws.jmc.test.statics.StaticChecks.assertTwoRacyChecksInitial;
+import static org.mpi_sws.jmc.test.statics.StaticChecks.explored;
+import static org.mpi_sws.jmc.test.statics.StaticChecks.observe;
+import static org.mpi_sws.jmc.test.statics.StaticChecks.refusalIn;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.lang.reflect.Constructor;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.mpi_sws.jmc.annotations.JmcIgnoreInstrumentation;
+import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
+
+/**
+ * A switch on an enum. The compiler adds a class whose static initialiser fills an array with a
+ * number for each constant, at the first such switch. That is no part of the program: it must
+ * neither keep a thread waiting for the JVM nor count as static state that two tasks use.
+ *
+ * <p>The JVM runs that initialiser once, so each test takes the classes of its program from a new
+ * loader and has a first switch of its own, for each strategy. The strategy trust comes last: if a
+ * check hangs, the time limit fails the test, but the check still runs and the JVM refuses every
+ * later one. {@link SwitchTableNewEnumTest} has the one program that can hang.
+ */
+@JmcIgnoreInstrumentation
+@Timeout(value = 60, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+public class SwitchTableTest {
+
+    /** Enough iterations for random and pct to lose an addition of two threads. */
+    private static final int ITERATIONS = 500;
+
+    /**
+     * Defines the classes of the programs itself, from the files of the class path. It has no
+     * parent: whoever runs the tests may have loaded a class of the same name there, and the agent
+     * asks a loader and its parents whether an enum is loaded.
+     */
+    @JmcIgnoreInstrumentation
+    private static final class ProgramLoader extends ClassLoader {
+        private static final String PROGRAMS =
+                SwitchTableTest.class.getPackageName() + ".SwitchTable";
+
+        private final ClassLoader others = SwitchTableTest.class.getClassLoader();
+
+        ProgramLoader() {
+            super(null);
+        }
+
+        @Override
+        protected URL findResource(String name) {
+            return others.getResource(name);
+        }
+
+        @Override
+        protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
+            if (!name.startsWith(PROGRAMS) || name.startsWith(SwitchTableTest.class.getName())) {
+                return others.loadClass(name);
+            }
+            synchronized (getClassLoadingLock(name)) {
+                Class<?> loaded = findLoadedClass(name);
+                return loaded != null ? loaded : define(name);
+            }
+        }
+
+        private Class<?> define(String name) throws ClassNotFoundException {
+            try (InputStream in = getResourceAsStream(name.replace('.', '/') + ".class")) {
+                if (in == null) {
+                    throw new ClassNotFoundException(name);
+                }
+                byte[] bytes = in.readAllBytes();
+                return defineClass(name, bytes, 0, bytes.length);
+            } catch (IOException e) {
+                throw new ClassNotFoundException(name, e);
+            }
+        }
+    }
+
+    /** Whether the compiler has added a class with a table to the class around the program. */
+    private static boolean hasTable(Class<?> program) throws IOException {
+        Class<?> outer = program.getNestHost();
+        for (int i = 1; i <= 3; i++) {
+            String file = outer.getName().replace('.', '/') + "$" + i + ".class";
+            try (InputStream in = outer.getClassLoader().getResourceAsStream(file)) {
+                if (in != null
+                        && new String(in.readAllBytes(), StandardCharsets.ISO_8859_1)
+                                .contains("$SwitchMap$")) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /** Creates a program from classes that no check has used. */
+    static Supplier<Integer> program(Class<?> type)
+            throws ReflectiveOperationException, IOException {
+        assertTrue(hasTable(type), "this compiler makes no table for " + type.getName());
+        ProgramLoader loader = new ProgramLoader();
+        Class<?> loaded = loader.loadClass(type.getName());
+        assertSame(loader, loaded.getClassLoader());
+        Constructor<?> constructor = loaded.getDeclaredConstructor();
+        constructor.setAccessible(true);
+        @SuppressWarnings("unchecked")
+        Supplier<Integer> created = (Supplier<Integer>) constructor.newInstance();
+        return created;
+    }
+
+    /** Asserts the result in every execution of two checks, the first of which fills the table. */
+    private static void assertAlways(int expected, String strategy, Class<?> type)
+            throws ReflectiveOperationException, IOException, JmcCheckerException {
+        assertTwoRacyChecksInitial(strategy, expected, program(type));
+    }
+
+    /** Two threads come to their first switch. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "trust"})
+    void firstSwitchInTwoThreads(String strategy) throws Exception {
+        assertAlways(12, strategy, SwitchTableOneEnum.InThreads.class);
+    }
+
+    /** Main has a switch before it starts the threads. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "trust"})
+    void firstSwitchInMain(String strategy) throws Exception {
+        assertAlways(712, strategy, SwitchTableOneEnum.FirstInMain.class);
+    }
+
+    /** One of two threads has a switch. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "trust"})
+    void switchInOneThread(String strategy) throws Exception {
+        assertAlways(15, strategy, SwitchTableOneEnum.InOneThread.class);
+    }
+
+    /** The compiler makes the same table for a switch expression. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "trust"})
+    void switchExpression(String strategy) throws Exception {
+        assertAlways(21, strategy, SwitchTableOneEnum.Arrows.class);
+    }
+
+    /** Each thread switches on another enum, and one class has both arrays; main has used both. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "trust"})
+    void twoEnums(String strategy) throws Exception {
+        assertAlways(12, strategy, SwitchTableTwoEnums.InUse.class);
+    }
+
+    /**
+     * Both threads switch on one enum. The initialiser of the table also uses another enum for the
+     * first time, whose own initialiser does nothing that a check sees.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "trust"})
+    void secondEnumIsNew(String strategy) throws Exception {
+        assertAlways(132, strategy, SwitchTableTwoEnums.class);
+    }
+
+    /** The enum is one of the JDK, which the agent does not see. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "trust"})
+    void dayOfTheWeek(String strategy) throws Exception {
+        assertAlways(12, strategy, SwitchTableJdkEnums.Days.class);
+    }
+
+    /** As the test before, for an enum in the package of the locks. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "trust"})
+    void unitOfTime(String strategy) throws Exception {
+        assertAlways(34, strategy, SwitchTableJdkEnums.Units.class);
+    }
+
+    /** The switches are in a nested, an inner and an anonymous class. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "trust"})
+    void nestedClasses(String strategy) throws Exception {
+        assertAlways(123, strategy, SwitchTableNested.class);
+    }
+
+    /** The enum itself reads the table. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "trust"})
+    void switchInAMethodOfTheEnum(String strategy) throws Exception {
+        assertAlways(12, strategy, SwitchTableInEnum.InThreads.class);
+    }
+
+    /** The table is filled while the JVM initialises the enum, which happens once. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "trust"})
+    void switchInTheInitialiserOfTheEnum(String strategy) throws Exception {
+        assertAlways(132, strategy, SwitchTableInInitialiser.InThreads.class);
+    }
+
+    /** The threads lose an addition after their switches in some execution. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct"})
+    void raceNextToASwitch(String strategy) throws Exception {
+        List<Integer> seen =
+                observe(strategy, ITERATIONS, program(SwitchTableOneEnum.Racy.class));
+        Set<Integer> results = new TreeSet<>(seen);
+        assertTrue(Set.of(1, 2, 3).containsAll(results), "found " + results);
+        assertTrue(results.contains(1) || results.contains(2), "found " + results);
+    }
+
+    /** Trust finds all results, with the executions of the same program without a switch. */
+    @Test
+    void raceNextToASwitchUnderTrust() throws Exception {
+        Supplier<Integer> without = program(SwitchTableOneEnum.RacyWithoutSwitch.class);
+        Supplier<Integer> with = program(SwitchTableOneEnum.Racy.class);
+        Map<Integer, Integer> expected = explored(without::get);
+        assertEquals(Set.of(1, 2, 3), expected.keySet());
+        assertEquals(expected, explored(with::get));
+    }
+
+    /**
+     * The initialiser of the table makes the first use of an enum whose constructor makes steps. No
+     * other task runs until both initialisers have ended.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct"})
+    void enumThatWorksInsideTheTable(String strategy) throws Exception {
+        assertAllInitial(
+                12, observe(strategy, 5, program(SwitchTableWorkingEnum.class)), strategy);
+    }
+
+    /**
+     * As the test before, under trust: the steps of the constructor would be missing from every
+     * later execution. Only an agent that manages static initialisation can refuse them; for the
+     * other one see {@link SwitchTableNewEnumTest}.
+     */
+    @Test
+    void enumThatWorksInsideTheTableIsRefusedUnderTrust() throws Exception {
+        StaticChecks.assumeManagedStatics();
+        assertRefused(
+                "trust",
+                program(SwitchTableWorkingEnum.class)::get,
+                SwitchTableWorkingEnum.Op.class.getName()
+                        + " has a static initializer that runs once and reports an event");
+    }
+
+    /**
+     * The initialiser of the table ends with the error of the enum, which main catches. The other
+     * threads run after that: nobody waits for an initialiser that has ended. In Java each
+     * execution gives 112, but the JVM gives the first error once. Without managed static
+     * initialisation the check is therefore refused from its second execution on, as for every
+     * class whose initialiser fails. In a later check the JVM gives the error of a later use.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "trust"})
+    void enumThatFailsInsideTheTable(String strategy) throws Exception {
+        StaticChecks.assumeNoManagedStatics();
+        Supplier<Integer> program = program(SwitchTableFailingEnum.Caught.class);
+        assertEquals(
+                "not supported: the static initializer of class "
+                        + SwitchTableFailingEnum.class.getName()
+                        + "$1 has ended with an exception (java.lang.ExceptionInInitializerError);"
+                        + " JMC cannot run it again, so the check cannot go on",
+                refusalIn(2, strategy, List.of(112), program));
+        assertAlways(12, strategy, SwitchTableOneEnum.InThreads.class);
+        assertRacyCheckInitial(strategy, 212, program, strategy);
+    }
+
+    /**
+     * The same program with managed static initialisation, which leaves the table to the JVM:
+     * nothing is refused. The first check has one execution, as a second one would give 212.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "trust"})
+    void enumThatFailsInsideTheManagedTable(String strategy) throws Exception {
+        StaticChecks.assumeManagedStatics();
+        Supplier<Integer> program = program(SwitchTableFailingEnum.Caught.class);
+        assertEquals(List.of(112), observe(strategy, 1, program));
+        assertAlways(12, strategy, SwitchTableOneEnum.InThreads.class);
+        assertRacyCheckInitial(strategy, 212, program, strategy);
+    }
+
+    /**
+     * The strategy jmt refuses the beginning of the initialiser of the table, which fails there.
+     * It must not count as running after that: the next check in this thread initialises a class
+     * that reads an object which main has read before, and that depends on no other initialiser.
+     * The last check shows that the refusal came inside the initialiser. With managed static
+     * initialisation the table tells nothing, so there is nothing to refuse.
+     */
+    @Test
+    void refusedBeginningOfTheTable() throws Exception {
+        StaticChecks.assumeNoManagedStatics();
+        Supplier<Integer> program = program(SwitchTableOneEnum.FirstInMain.class);
+        assertThrows(Throwable.class, () -> observe("jmt", 1, program));
+        assertEquals(List.of(11, 11, 11), observe("random", 3, SwitchTableLaterCheck::get));
+        assertThrows(NoClassDefFoundError.class, () -> observe("random", 1, program));
+    }
+
+    /** As the test before; the error ends main and the check, and a later check is as usual. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "trust"})
+    void enumThatFailsInsideTheTableEndsTheCheck(String strategy) throws Exception {
+        Supplier<Integer> program = program(SwitchTableFailingEnum.Uncaught.class);
+        ExceptionInInitializerError thrown =
+                assertThrows(
+                        ExceptionInInitializerError.class, () -> observe(strategy, 5, program));
+        assertEquals(IllegalStateException.class, thrown.getCause().getClass());
+        assertAlways(12, strategy, SwitchTableOneEnum.InThreads.class);
+        assertThrows(NoClassDefFoundError.class, () -> observe(strategy, 5, program));
+    }
+}
