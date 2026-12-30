@@ -629,6 +629,10 @@ An instrumented library adds events to each execution, and the strategy `random`
 
 The refusals are written for Scala 2.13; Scala 2.11 and 2.12 build these classes differently, and some refusals can be missing there. Scala 3 has not been looked at.
 
+#### Example: a race in Apache Spark
+
+The module `spark-test` checks the class `BlockInfoManager` of Apache Spark 4.3.0. JMC finds that a task can get a lock on a block that another task has just removed. The same tests pass with a repaired copy of the class. Start them with `./gradlew --continue :spark-test:testLockRace`, which downloads Spark's jars; no other task does.
+
 ## Documentation
 
 - [docs/must-api.md](docs/must-api.md), [docs/conformance.md](docs/conformance.md), [docs/modelling.md](docs/modelling.md), [docs/agent-quickref.md](docs/agent-quickref.md): message-passing programs and conformance checking.
