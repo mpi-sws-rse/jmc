@@ -1005,7 +1005,7 @@ public class JmcRuntime {
             }
             Scheduler stopping = scheduler;
             if (stopping != null
-                    && (stopping.isInStopAllMode() || stopping.boundMessage() != null)) {
+                    && (stopping.boundMessage() != null || stopping.isInStopAllMode() && ofTheJvm == null)) {
                 return text;
             }
             Throwable failure = null;
