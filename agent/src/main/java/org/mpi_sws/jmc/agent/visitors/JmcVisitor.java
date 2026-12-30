@@ -236,11 +236,12 @@ public class JmcVisitor {
         syncCr.accept(syncScanVisitor, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
 
 
-        // The table that the compiler adds for a switch on an enum stays as it is.
-        if (JmcSwitchTable.is(classFileBuffer)
-                && (managedStatics || enumsAreInUse(classFileBuffer, inScope, loaded))) {
+        // The table that the compiler adds for a switch on an enum gets no events. With
+        // managed static initialization it stays as it is; else its initializer tells when
+        // it begins and ends, as that of every class does.
+        if (JmcSwitchTable.is(classFileBuffer)) {
             ONLY_CALLS.set(true);
-            return classFileBuffer;
+            return managedStatics ? classFileBuffer : JmcSwitchTable.bracketed(classFileBuffer);
         }
 
         // Phase 2: early opt-outs. Enums and classes with finalizers do not go through the main
@@ -316,24 +317,6 @@ public class JmcVisitor {
         return e.getMethodName().equals(JmcClassMetadata.STATIC_INIT_BODY_NAME)
                 ? "<clinit>"
                 : e.getMethodName();
-    }
-
-    /**
-     * Whether no enum of a table for a {@code switch} can be used for the first time by the
-     * initializer of the table: each is outside the instrumented packages, where its initializer
-     * makes no events of its own, or is loaded already. Without managed static initialization
-     * nothing keeps the other threads out while the initializer of an enum runs, so a table
-     * whose enum is new is instrumented like any class, which keeps them out of its own.
-     */
-    private static boolean enumsAreInUse(
-            byte[] table, Predicate<String> inScope, Function<String, Class<?>> loaded) {
-        for (String type : JmcSwitchTable.enums(table)) {
-            String name = type.replace('/', '.');
-            if (inScope.test(name) && loaded.apply(name) == null) {
-                return false;
-            }
-        }
-        return true;
     }
 
     /** Whether the last transformation by the calling thread left out the main chain. */

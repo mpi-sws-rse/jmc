@@ -1,8 +1,10 @@
 package org.mpi_sws.jmc.agent.visitors;
 
-import java.util.LinkedHashSet;
-import java.util.Set;
 import org.objectweb.asm.ClassReader;
+import org.objectweb.asm.ClassVisitor;
+import org.objectweb.asm.ClassWriter;
+import org.objectweb.asm.Label;
+import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.tree.AbstractInsnNode;
 import org.objectweb.asm.tree.ClassNode;
@@ -19,7 +21,7 @@ import org.objectweb.asm.tree.TryCatchBlockNode;
  * holds one array of numbers for each enum that the surrounding class switches on, and fills the
  * arrays in its static initializer from the constants of those enums.
  *
- * <p>Such a class stays as it is. Its initializer runs once for the JVM, at the first such
+ * <p>Such a class gets no events. Its initializer runs once for the JVM, at the first such
  * {@code switch}, and what it stores depends on the enums only, so every execution finds the same
  * arrays. With events inside, the initializer could give the turn to a second thread that comes
  * to its first {@code switch} and then waits in the JVM for the initialization to end, which the
@@ -28,12 +30,14 @@ import org.objectweb.asm.tree.TryCatchBlockNode;
  * <p>Limits. Only the form of {@code javac} is recognized; a class that another compiler adds for
  * the same purpose is instrumented like any class. The initializer calls {@code values()} of each
  * enum, which can be the first use of that enum: then the initializer of the enum runs inside,
- * and it can make events. Whoever leaves such a class as it is has to know that its enums are in
- * use already ({@link #enums}); one that is loaded but not yet initialized is not told apart.
+ * and if that one makes events, a strategy that does not follow the calls of {@link #bracketed}
+ * can still give the turn to a thread that then waits as described.
  */
 final class JmcSwitchTable {
 
     private static final String PREFIX = "$SwitchMap$";
+
+    private static final String RUNTIME = "org/mpi_sws/jmc/runtime/JmcRuntimeUtils";
 
     private JmcSwitchTable() {}
 
@@ -86,26 +90,78 @@ final class JmcSwitchTable {
     }
 
     /**
-     * The enums whose constants the initializer of such a class reads.
+     * Lets the static initializer of such a class tell the runtime when it begins and ends, also
+     * with a throwable, and changes nothing else. A strategy that follows these two calls gives
+     * no other thread the turn between them, which matters if the initializer is the first use
+     * of an enum whose own initializer makes events.
      *
      * @param classFile a class for which {@link #is} holds
-     * @return the internal names of the enums
+     * @return the class with the two calls
      */
-    static Set<String> enums(byte[] classFile) {
-        Set<String> enums = new LinkedHashSet<>();
-        ClassNode node = new ClassNode();
-        new ClassReader(classFile).accept(node, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
-        for (MethodNode method : node.methods) {
-            for (AbstractInsnNode instruction : method.instructions) {
-                if (instruction.getOpcode() == Opcodes.INVOKESTATIC) {
-                    enums.add(((MethodInsnNode) instruction).owner);
-                } else if (instruction.getOpcode() == Opcodes.GETSTATIC
-                        && !((FieldInsnNode) instruction).owner.equals(node.name)) {
-                    enums.add(((FieldInsnNode) instruction).owner);
-                }
+    static byte[] bracketed(byte[] classFile) {
+        ClassReader reader = new ClassReader(classFile);
+        boolean writesFrames = (reader.readInt(4) & 0xFFFF) >= Opcodes.V1_6;
+        ClassWriter writer = new ClassWriter(reader, ClassWriter.COMPUTE_MAXS);
+        ClassVisitor visitor =
+                new ClassVisitor(Opcodes.ASM9, writer) {
+                    @Override
+                    public MethodVisitor visitMethod(
+                            int access,
+                            String name,
+                            String descriptor,
+                            String signature,
+                            String[] exceptions) {
+                        MethodVisitor next =
+                                super.visitMethod(access, name, descriptor, signature, exceptions);
+                        return name.equals("<clinit>") ? bracketed(next, writesFrames) : next;
+                    }
+                };
+        reader.accept(visitor, 0);
+        return writer.toByteArray();
+    }
+
+    private static MethodVisitor bracketed(MethodVisitor next, boolean writesFrames) {
+        return new MethodVisitor(Opcodes.ASM9, next) {
+            private final Label start = new Label();
+
+            private void call(String method) {
+                super.visitMethodInsn(Opcodes.INVOKESTATIC, RUNTIME, method, "()V", false);
             }
-        }
-        return enums;
+
+            @Override
+            public void visitCode() {
+                super.visitCode();
+                call("startStaticInitEventWithoutYield");
+                super.visitLabel(start);
+            }
+
+            @Override
+            public void visitInsn(int opcode) {
+                if (opcode == Opcodes.RETURN) {
+                    call("endStaticInitEventWithoutYield");
+                }
+                super.visitInsn(opcode);
+            }
+
+            @Override
+            public void visitMaxs(int maxStack, int maxLocals) {
+                Label handler = new Label();
+                super.visitLabel(handler);
+                // After the handlers of the method, which keep their precedence.
+                super.visitTryCatchBlock(start, handler, handler, null);
+                if (writesFrames) {
+                    super.visitFrame(
+                            Opcodes.F_FULL,
+                            0,
+                            new Object[0],
+                            1,
+                            new Object[] {"java/lang/Throwable"});
+                }
+                call("endStaticInitEventWithoutYield");
+                super.visitInsn(Opcodes.ATHROW);
+                super.visitMaxs(maxStack, maxLocals);
+            }
+        };
     }
 
     /** Whether an instruction is one that filling such an array needs. */
