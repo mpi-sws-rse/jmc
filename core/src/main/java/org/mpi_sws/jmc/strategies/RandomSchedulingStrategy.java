@@ -233,7 +233,7 @@ public class RandomSchedulingStrategy extends TrackActiveTasksStrategy
                 && !(this instanceof MpAwareStrategy)) {
             // The task waits here for ever. It is stopped with the other waiting tasks at the end of the execution, so
             // no task sees what its clean-up does.
-            markInactive(event.getTaskId());
+            waitForEver(event.getTaskId());
         }
         if (event.getType() == JmcRuntimeEvent.Type.REACTIVE_EVENT_RANDOM_VALUE) {
             Long taskId = event.getTaskId();

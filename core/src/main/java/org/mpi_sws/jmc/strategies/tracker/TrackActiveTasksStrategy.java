@@ -64,6 +64,22 @@ public abstract class TrackActiveTasksStrategy implements SchedulingStrategy {
         this.trackers = trackers;
     }
 
+    /** The tasks that are not scheduled again in this iteration, whatever the trackers say. */
+    private final Set<Long> waitingForEver = new HashSet<>();
+
+    /**
+     * Takes a task out of the active ones until the end of the iteration. {@link #markInactive(Long)} holds
+     * only until the next event of any task.
+     *
+     * @param threadId the task
+     */
+    protected void waitForEver(Long threadId) {
+        synchronized (tasksLock) {
+            waitingForEver.add(threadId);
+            activeTasks.remove(threadId);
+        }
+    }
+
     /**
      * {@inheritDoc}
      *
@@ -104,6 +120,8 @@ public abstract class TrackActiveTasksStrategy implements SchedulingStrategy {
             if (LOGGER.isDebugEnabled()) {
                 LOGGER.debug("Active tasks: {}", new HashSet<>(localActiveTasks));
             }
+            localActiveTasks.removeAll(waitingForEver);
+
             // Refilled, not replaced: the set's internal history decides the iteration order that
             // getActiveTasks() copies, and strategies that pick by that order must see it unchanged.
             this.activeTasks.clear();
@@ -116,6 +134,7 @@ public abstract class TrackActiveTasksStrategy implements SchedulingStrategy {
         synchronized (tasksLock) {
             activeTasks.clear();
             allTasks.clear();
+            waitingForEver.clear();
         }
         for (Tracker tracker : trackers) {
             tracker.reset();
