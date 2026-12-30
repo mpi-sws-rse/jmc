@@ -9,6 +9,8 @@ import java.lang.invoke.MethodType;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Set;
+import java.util.Stack;
+import java.util.Vector;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentSkipListMap;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -89,6 +91,8 @@ public final class JmcRefusal {
         volatile boolean leavesWork;
         /** Stands for every lock in code that goes on as plain Java. */
         final ReentrantLock plain = new ReentrantLock();
+        /** The generation in which the check began; its executions have this one or a later one. */
+        final long began = Generation.current();
     }
 
     /** The running check, or null. */
@@ -97,8 +101,14 @@ public final class JmcRefusal {
     /** The first class of this JVM that the agent could not instrument, or null. */
     private static final AtomicReference<String> NOT_INSTRUMENTED = new AtomicReference<>();
 
-    /** The first use of a managed static field by a class outside the agent's packages, or null. */
+    /**
+     * The message for the first class outside the agent's packages that uses a managed static
+     * field, or that was loaded without being shown to the agent, or null.
+     */
     private static final AtomicReference<String> OUTSIDE_USE = new AtomicReference<>();
+
+    /** A class inside the agent's packages that was loaded without being shown to it, or null. */
+    private static volatile String notShown;
 
     private JmcRefusal() {}
 
@@ -136,7 +146,26 @@ public final class JmcRefusal {
      * @param className the name of the class, with dots
      */
     public static void classNotInstrumented(String className) {
-        NOT_INSTRUMENTED.compareAndSet(null, className);
+        synchronized (NOT_INSTRUMENTED) {
+            NOT_INSTRUMENTED.compareAndSet(null, className);
+        }
+    }
+
+    /**
+     * Records that a class inside the agent's packages was loaded without being shown to the
+     * agent, so without instrumentation. Called by the agent, on any thread, inside or outside a
+     * check; nothing is thrown.
+     *
+     * @param className the name of the class, with dots
+     */
+    public static void insideClassLoadedUnseen(String className) {
+        synchronized (NOT_INSTRUMENTED) {
+            if (NOT_INSTRUMENTED.get() == null) {
+                // Before the name: a reader that sees the name sees this as well.
+                notShown = className;
+                NOT_INSTRUMENTED.set(className);
+            }
+        }
     }
 
     /**
@@ -171,12 +200,69 @@ public final class JmcRefusal {
     }
 
     /**
+     * Records that a class outside the agent's packages was loaded without being shown to the
+     * agent, while the agent manages static initialization: what it uses is not known. Called by
+     * the agent, on any thread, inside or outside a check; nothing is thrown.
+     *
+     * @param className the name of the class, with dots
+     */
+    public static void outsideClassLoadedUnseen(String className) {
+        OUTSIDE_USE.compareAndSet(
+                null,
+                "not supported: class "
+                        + className
+                        + ", which is outside the instrumented packages, was loaded without being"
+                        + " shown to the agent; it may use a static field that is initialized at"
+                        + " its first use in instrumented code only. Have the class loaded before"
+                        + " the check starts, for example with Class.forName");
+    }
+
+    /**
      * Returns the first class of this JVM that the agent could not instrument.
      *
      * @return its name, or {@code null} if there is none
      */
     public static String notInstrumented() {
         return NOT_INSTRUMENTED.get();
+    }
+
+    /**
+     * The check or replay that is running, as an object that stands for it.
+     *
+     * @return the object, or {@code null} outside a check
+     */
+    static Object current() {
+        return run;
+    }
+
+    /**
+     * Whether a generation is one of a check.
+     *
+     * @param check the check, from {@link #current}
+     * @param generation the generation
+     * @return whether the check had begun in that generation
+     */
+    static boolean includes(Object check, long generation) {
+        return generation >= ((Run) check).began;
+    }
+
+    /**
+     * Records that a class outside the agent's packages uses a field of an interface inside them
+     * that is not a constant. The JVM initializes such a field once, and the runtime cannot set
+     * it again in every execution, whoever reads it.
+     *
+     * @param className the class outside the packages
+     * @param field the field, as the name of its interface, a dot and its name
+     */
+    public static void outsideClassUsesInterfaceField(String className, String field) {
+        OUTSIDE_USE.compareAndSet(
+                null,
+                "not supported: class "
+                        + className
+                        + ", which is outside the instrumented packages, uses the static field "
+                        + field
+                        + " of an interface, which is not a constant and is not set again in"
+                        + " every execution; declare the field in a class");
     }
 
     /**
@@ -214,6 +300,18 @@ public final class JmcRefusal {
             current.refused.compareAndSet(null, new Refusal(message, null, null));
         }
         throw new JmcUnsupportedFeatureException(message);
+    }
+
+    /**
+     * Refuses an access that a replacement cannot answer outside a check either.
+     *
+     * @param name the name of what is not supported
+     * @throws JmcUnsupportedFeatureException if a check is running
+     * @throws UnsupportedOperationException if no check is running
+     */
+    public static void refuseAlways(String name) {
+        refuse(name);
+        throw new UnsupportedOperationException(name);
     }
 
     /**
@@ -562,8 +660,8 @@ public final class JmcRefusal {
 
     /**
      * The classes of the JDK that JMC replaces, that can be extended, and whose objects a call can reach
-     * through an interface or a class of {@code java.util.concurrent}. A subclass whose superclass is not
-     * JMC's runs the JDK's code, on threads or locks that JMC does not control.
+     * through an interface or a class of {@code java.util.concurrent}, or as a vector. A subclass whose
+     * superclass is not JMC's runs the JDK's code, on threads or locks that JMC does not control.
      */
     private static final Set<Class<?>> EXTENSIBLE =
             Set.of(
@@ -576,7 +674,9 @@ public final class JmcRefusal {
                     ReentrantReadWriteLock.WriteLock.class,
                     ConcurrentSkipListMap.class,
                     ConcurrentHashMap.class,
-                    CopyOnWriteArrayList.class);
+                    CopyOnWriteArrayList.class,
+                    Vector.class,
+                    Stack.class);
 
     /** The classes of the JDK that JMC replaces and whose objects a library can make. */
     private static final List<Class<?>> REPLACED =
@@ -737,19 +837,49 @@ public final class JmcRefusal {
                     boolean ends =
                             up == null
                                     || up.getClassLoader() == null
-                                            && !up.getName().startsWith("java.util.concurrent.");
+                                            && !up.getName().startsWith("java.util.concurrent.")
+                                            && !EXTENSIBLE.contains(up);
                     return ends ? Origin.PROGRAM : ORIGIN.get(up);
                 }
             };
 
+    /** What runs before the JVM-wide records are read, or {@code null}. */
+    private static volatile Runnable beforeRead;
+
     /**
-     * The message for a class that could not be instrumented, else for a class outside the agent's
-     * packages that uses a managed static field, or {@code null} if there is neither.
+     * Sets what runs each time before the JVM-wide records are read: a last look of the agent
+     * for a class that it has to record. It has to be quick when there is nothing new. The
+     * records are read at the end of every execution, also of one that has failed. What the
+     * look throws is dropped, and the records are read as they are.
+     *
+     * @param look what runs
+     */
+    public static void beforeTheRecordIsRead(Runnable look) {
+        beforeRead = look;
+    }
+
+    /**
+     * The message for a class that is not instrumented, else for a class outside the agent's
+     * packages that uses a managed static field or was loaded without being shown to the agent,
+     * or {@code null} if there is neither.
      */
     private static String notInstrumentedMessage() {
+        Runnable first = beforeRead;
+        if (first != null) {
+            try {
+                first.run();
+            } catch (Throwable e) {
+                // The look is code of the agent; a failure there must not replace the result.
+            }
+        }
         String className = NOT_INSTRUMENTED.get();
-        return className == null
-                ? OUTSIDE_USE.get()
+        if (className == null) {
+            return OUTSIDE_USE.get();
+        }
+        return className.equals(notShown)
+                ? "not supported: class "
+                        + className
+                        + " was loaded without being shown to the agent and is not instrumented"
                 : "not supported: class " + className + " could not be instrumented";
     }
 

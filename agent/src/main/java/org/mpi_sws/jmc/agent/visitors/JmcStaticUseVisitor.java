@@ -10,7 +10,9 @@ import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.Type;
 
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -23,7 +25,11 @@ import java.util.Set;
  * <ul>
  *   <li>making an object: before the {@code new} instruction, so before the arguments of the
  *       constructor are evaluated, and as the first instruction of every constructor, for an
- *       object made by code that this visitor does not see;
+ *       object made by code that this visitor does not see. In a class that gets only the
+ *       calls ({@link #addCalls}), where an argument of the constructor has a branch, the
+ *       call follows the {@code new} instruction: there an initializer that the JVM runs at
+ *       that instruction, such as that of an interface of the class or of a subclass that the
+ *       agent leaves out, runs before the call;
  *   <li>calling a static method: as the first instruction of the method;
  *   <li>reading or writing a static field: before the instruction. The runtime finds the class
  *       that declares the field;
@@ -73,6 +79,12 @@ public class JmcStaticUseVisitor extends ClassVisitor {
     private final boolean marksInterfaces;
 
     /**
+     * For a method, as name and descriptor: the {@code new} instructions, counted from 0, that
+     * a stack map frame of the method names. Empty for a class whose frames are written anew.
+     */
+    private final Map<String, Set<Integer>> namedByFrames;
+
+    /**
      * Adds the calls to a class that gets no other instrumentation, such as an enum. Its own
      * static fields stay as the JVM initialized them, and an interface is not marked.
      *
@@ -81,10 +93,87 @@ public class JmcStaticUseVisitor extends ClassVisitor {
      */
     public static byte[] addCalls(byte[] classFile) {
         ClassReader reader = new ClassReader(classFile);
-        // The calls leave the operand stack as it was, so the frames of the class stay valid.
+        // The calls leave the operand stack as it was and none stands between a NEW and the
+        // label by which a frame names it, so the frames of the class stay valid.
         ClassWriter writer = new ClassWriter(reader, ClassWriter.COMPUTE_MAXS);
-        reader.accept(new JmcStaticUseVisitor(writer, false), 0);
+        reader.accept(new JmcStaticUseVisitor(writer, false, namedByFrames(reader)), 0);
         return writer.toByteArray();
+    }
+
+    /**
+     * Finds the {@code new} instructions that a stack map frame names: a frame between such an
+     * instruction and the call of the constructor, at a branch in the arguments, gives the
+     * new object by the position of the instruction.
+     */
+    private static Map<String, Set<Integer>> namedByFrames(ClassReader reader) {
+        Map<String, Set<Integer>> found = new HashMap<>();
+        reader.accept(
+                new ClassVisitor(Opcodes.ASM9) {
+                    @Override
+                    public MethodVisitor visitMethod(
+                            int access,
+                            String name,
+                            String descriptor,
+                            String signature,
+                            String[] exceptions) {
+                        return new MethodVisitor(Opcodes.ASM9) {
+                            private final Map<Label, Integer> next = new HashMap<>();
+                            private final Set<Label> pending = new HashSet<>();
+                            private final Set<Object> inFrames = new HashSet<>();
+                            private int news;
+
+                            @Override
+                            public void visitLabel(Label label) {
+                                pending.add(label);
+                            }
+
+                            @Override
+                            public void visitTypeInsn(int opcode, String type) {
+                                if (opcode == Opcodes.NEW) {
+                                    for (Label label : pending) {
+                                        next.put(label, news);
+                                    }
+                                    news++;
+                                }
+                                pending.clear();
+                            }
+
+                            @Override
+                            public void visitFrame(
+                                    int type,
+                                    int numLocal,
+                                    Object[] local,
+                                    int numStack,
+                                    Object[] stack) {
+                                note(local, numLocal);
+                                note(stack, numStack);
+                            }
+
+                            private void note(Object[] values, int count) {
+                                for (int i = 0; values != null && i < count; i++) {
+                                    if (values[i] instanceof Label) {
+                                        inFrames.add(values[i]);
+                                    }
+                                }
+                            }
+
+                            // At the end: a frame can stand before the instruction it names.
+                            @Override
+                            public void visitEnd() {
+                                for (Object label : inFrames) {
+                                    Integer index = next.get(label);
+                                    if (index != null) {
+                                        found.computeIfAbsent(
+                                                        name + descriptor, key -> new HashSet<>())
+                                                .add(index);
+                                    }
+                                }
+                            }
+                        };
+                    }
+                },
+                0);
+        return found;
     }
 
     /**
@@ -93,12 +182,14 @@ public class JmcStaticUseVisitor extends ClassVisitor {
      * @param cv the visitor that receives the class with the calls
      */
     public JmcStaticUseVisitor(ClassVisitor cv) {
-        this(cv, true);
+        this(cv, true, Map.of());
     }
 
-    private JmcStaticUseVisitor(ClassVisitor cv, boolean marksInterfaces) {
+    private JmcStaticUseVisitor(
+            ClassVisitor cv, boolean marksInterfaces, Map<String, Set<Integer>> namedByFrames) {
         super(Opcodes.ASM9, cv);
         this.marksInterfaces = marksInterfaces;
+        this.namedByFrames = namedByFrames;
     }
 
     @Override
@@ -161,8 +252,12 @@ public class JmcStaticUseVisitor extends ClassVisitor {
         // An initializer that stays with the JVM runs once, not in every execution; the runtime
         // is told while it runs.
         boolean runsOnce = isInitializer && (isInterface || !marksInterfaces);
+        Set<Integer> named = namedByFrames.getOrDefault(name + descriptor, Set.of());
         return new MethodVisitor(Opcodes.ASM9, mv) {
             private final Label start = new Label();
+
+            /** The number of {@code new} instructions of the method so far. */
+            private int news;
 
             @Override
             public void visitCode() {
@@ -208,10 +303,18 @@ public class JmcStaticUseVisitor extends ClassVisitor {
 
             @Override
             public void visitTypeInsn(int opcode, String type) {
-                if (opcode == Opcodes.NEW && isHooked(type)) {
+                boolean hooked = opcode == Opcodes.NEW && isHooked(type);
+                // In a class that keeps the frames of the compiler, a frame can name the new
+                // object by the position of its NEW, which must then stay the instruction at
+                // that label: the call follows it.
+                boolean after = opcode == Opcodes.NEW && named.contains(news++);
+                if (hooked && !after) {
                     ensure(this.mv, type);
                 }
                 super.visitTypeInsn(opcode, type);
+                if (hooked && after) {
+                    ensure(this.mv, type);
+                }
             }
 
             @Override

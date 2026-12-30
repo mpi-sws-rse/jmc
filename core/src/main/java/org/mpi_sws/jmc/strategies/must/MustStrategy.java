@@ -153,7 +153,8 @@ import java.util.function.UnaryOperator;
  * lines and first miss ({@link Online}).
  *
  * <p>An object is for one check: its stack, counts and results are those of that check. A second one with the same
- * object is refused at its start.
+ * object is refused at its start; after that, {@link #exhausted()} is false and {@link #failureKind()} can name the
+ * refusal.
  */
 public class MustStrategy extends TrackActiveTasksStrategy
         implements org.mpi_sws.jmc.strategies.mp.AssertionSummariser {

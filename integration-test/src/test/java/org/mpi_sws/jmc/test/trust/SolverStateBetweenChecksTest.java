@@ -194,7 +194,7 @@ public class SolverStateBetweenChecksTest {
         List<Integer> sizes = new ArrayList<>();
         Throwable error =
                 run(
-                        builder().strategyType("trust").solver("z3").numIterations(1),
+                        builder().strategyConstructor(c -> new OneExecution()).numIterations(1),
                         "provers",
                         () -> {
                             IncrementalSolver solver = SolverUtil.getIncrementalSolver();
@@ -251,5 +251,18 @@ public class SolverStateBetweenChecksTest {
         List<Object> seen = new ArrayList<>();
         assertEquals(null, check("without", "off", () -> seen.add(SolverUtil.getSolver())));
         assertEquals(Collections.singletonList(null), seen);
+    }
+
+    /** Does not look for another execution, for which the program would have to give the first prover back. */
+    @JmcIgnoreInstrumentation
+    private static final class OneExecution extends TrustStrategy {
+        OneExecution() {
+            super(1L, SchedulingPolicy.FIFO, false, "build/test-results/jmc-report", false, "z3");
+        }
+
+        @Override
+        public boolean hasUnexplored() {
+            return false;
+        }
     }
 }

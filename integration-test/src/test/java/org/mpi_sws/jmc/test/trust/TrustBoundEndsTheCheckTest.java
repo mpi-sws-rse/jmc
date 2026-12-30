@@ -28,7 +28,7 @@ import java.nio.file.Path;
 class TrustBoundEndsTheCheckTest {
 
     private static final String[] PROGRAMS = {
-        "store buffering", "reads in other threads", "deadlock", "assumption"
+        "store buffering", "reads in other threads", "deadlock", "assumption", "symbolic"
     };
 
     private static JmcModelCheckerReport check(JmcCheckerConfiguration.Builder configuration, String program)
@@ -48,34 +48,49 @@ class TrustBoundEndsTheCheckTest {
                 .numIterations(bound);
     }
 
+    private static JmcCheckerConfiguration.Builder trust(SchedulingPolicy policy, int bound, String solver) {
+        return configuration("trust", policy, bound).solver(solver);
+    }
+
     /** With each bound up to the number of executions; only the last one leaves nothing. */
     @ParameterizedTest
     @EnumSource(SchedulingPolicy.class)
     void eachBound(SchedulingPolicy policy) throws Exception {
         for (String program : PROGRAMS) {
-            JmcModelCheckerReport complete = check(configuration("trust", policy, 1000), program);
-            int executions = complete.getTotalIterations();
-            assertTrue(executions > 1 && executions < 20, program + " has " + executions);
-            assertNull(complete.getIncomplete(), program);
+            eachBound(policy, program, "z3");
+            if (!program.equals("symbolic")) {
+                eachBound(policy, program, "off");
+            }
+        }
+    }
+
+    private static void eachBound(SchedulingPolicy policy, String program, String solver) throws Exception {
+        String name = program + ", solver " + solver;
+        JmcModelCheckerReport complete = check(trust(policy, 1000, solver), program);
+        int executions = complete.getTotalIterations();
+        assertTrue(executions > 1 && executions < 20, name + " has " + executions);
+        if (program.equals("symbolic")) {
+            assertEquals(12, executions, "three executions, two results of each comparison");
+        }
+        assertNull(complete.getIncomplete(), name);
+        assertEquals(
+                program.equals("deadlock") || program.equals("assumption"),
+                complete.getBlockedIterations() > 0,
+                name);
+        for (int bound = 1; bound <= executions; bound++) {
+            String row = name + ", bound " + bound + " of " + executions;
+            JmcModelCheckerReport report = check(trust(policy, bound, solver), program);
+            assertEquals(bound, report.getTotalIterations(), row);
+            assertNull(report.getErrorMessage(), row);
             assertEquals(
-                    program.equals("deadlock") || program.equals("assumption"),
-                    complete.getBlockedIterations() > 0,
-                    program);
-            for (int bound = 1; bound <= executions; bound++) {
-                String row = program + ", bound " + bound + " of " + executions;
-                JmcModelCheckerReport report = check(configuration("trust", policy, bound), program);
-                assertEquals(bound, report.getTotalIterations(), row);
-                assertNull(report.getErrorMessage(), row);
-                assertEquals(
-                        bound == executions
-                                ? null
-                                : "the bound of " + bound + (bound == 1 ? " iteration" : " iterations")
-                                        + " ended the exploration",
-                        report.getIncomplete(),
-                        row);
-                if (bound == executions) {
-                    assertEquals(complete.getBlockedIterations(), report.getBlockedIterations(), row);
-                }
+                    bound == executions
+                            ? null
+                            : "the bound of " + bound + (bound == 1 ? " iteration" : " iterations")
+                                    + " ended the exploration",
+                    report.getIncomplete(),
+                    row);
+            if (bound == executions) {
+                assertEquals(complete.getBlockedIterations(), report.getBlockedIterations(), row);
             }
         }
     }
