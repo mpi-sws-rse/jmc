@@ -1,6 +1,7 @@
 package org.mpi_sws.jmc.strategies.state;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -12,7 +13,11 @@ import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
 import org.mpi_sws.jmc.checker.JmcModelChecker;
 import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
 import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
+import org.mpi_sws.jmc.mp.state.Search;
 import org.mpi_sws.jmc.strategies.state.StateStrategy.Options;
+
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * One strategy object serves one check. Its search is over when the check ends, so a second check with the same
@@ -64,6 +69,31 @@ class StateReusedObjectTest {
         JmcCheckerException second =
                 assertThrows(JmcCheckerException.class, () -> check(strategy, StateReusedObjectTest::four));
         assertTrue(String.valueOf(second.getMessage()).contains(StateStrategy.USED_BEFORE), second.getMessage());
+    }
+
+    /**
+     * The first check has one execution, a blocked one. The report of the refused second check does not get that
+     * count, and the results of the object still describe the first check.
+     */
+    @Test
+    @SuppressWarnings("checkstyle:MethodName")
+    void refusedCheck_getsNothingOfTheFirstOne() throws Exception {
+        List<JmcModelCheckerReport> reports = new ArrayList<>();
+        StateStrategy strategy = new StateStrategy(Options.DEFAULT) {
+            @Override
+            public void teardown(JmcModelCheckerReport report) {
+                super.teardown(report);
+                reports.add(report);
+            }
+        };
+        assertEquals(1, check(strategy, () -> MpProcess.runMain(() -> MpProcess.assume(false)))
+                .getBlockedIterations());
+        assertThrows(JmcCheckerException.class, () -> check(strategy, StateReusedObjectTest::four));
+        assertEquals(2, reports.size(), "teardowns");
+        assertEquals(1, reports.get(0).getBlockedIterations(), "blocked executions of the first check");
+        assertEquals(0, reports.get(1).getBlockedIterations(), "blocked executions written to the refused check");
+        assertEquals(Search.Status.COMPLETE, strategy.status(), "the status is the first check's");
+        assertNull(strategy.errorMessage(), "the error message is the first check's");
     }
 
     @Test
