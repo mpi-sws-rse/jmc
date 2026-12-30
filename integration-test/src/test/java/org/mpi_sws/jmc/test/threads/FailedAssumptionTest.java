@@ -97,6 +97,48 @@ class FailedAssumptionTest {
                 });
     }
 
+    static class Statics {
+        static int set = 0;
+        static int never;
+    }
+
+    /** Neither in this execution nor in the next one; no initializer sets the second field again. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "fair-pct", "trust"})
+    void aStaticWriteOfTheCleanUpIsNotSeen(String strategy) throws Exception {
+        Statics.never = 0;
+        allBlocked(
+                strategy,
+                () -> {
+                    start(
+                            () -> {
+                                try {
+                                    JmcAssume.assume(false);
+                                } finally {
+                                    Statics.set = 1;
+                                }
+                            });
+                    Thread other = start(() -> seen(Statics.set == 1));
+                    join(other);
+                    JmcAssume.assume(false);
+                });
+        allBlocked(
+                strategy,
+                () -> {
+                    start(
+                            () -> {
+                                try {
+                                    JmcAssume.assume(false);
+                                } finally {
+                                    Statics.never = 1;
+                                }
+                            });
+                    Thread other = start(() -> seen(Statics.never == 1));
+                    join(other);
+                    JmcAssume.assume(false);
+                });
+    }
+
     /** In Java the time runs out and the thread fails, also after the end of main. JMC has no such execution. */
     @ParameterizedTest
     @ValueSource(booleans = {false, true})

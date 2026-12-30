@@ -12,6 +12,7 @@ import java.util.function.Consumer;
 import java.util.function.ToIntFunction;
 import org.junit.jupiter.api.Test;
 import org.mpi_sws.jmc.api.mp.MpProcess;
+import org.mpi_sws.jmc.api.mp.Nondet;
 import org.mpi_sws.jmc.api.util.statements.JmcAssume;
 import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
 import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
@@ -95,6 +96,72 @@ public class HaltedProcessMemoryTest {
     @Test
     void anAtomicThatIsUpdated() throws Exception {
         notSeen(s -> s.atomic.incrementAndGet(), s -> s.atomic.get());
+    }
+
+    static final class Statics {
+        static int first;
+        static int second;
+    }
+
+    /** Runs a daemon that waits for ever and writes in its {@code finally} block. */
+    private static MustStrategy afterRunMain(Runnable write, Runnable other, Runnable after) throws Exception {
+        String reportPath = "build/test-results/jmc-report-halted-memory";
+        MustStrategy s = MustStrategy.create(1L, reportPath);
+        Runnable program =
+                () -> {
+                    MpProcess.spawnDaemon(
+                            () -> {
+                                try {
+                                    MpProcess.assume(false);
+                                } finally {
+                                    write.run();
+                                }
+                            });
+                    MpProcess.spawn("b", other).await();
+                };
+        new JmcModelChecker(
+                        new JmcCheckerConfiguration.Builder()
+                                .strategyType("must")
+                                .strategyConstructor(c -> s)
+                                .numIterations(0)
+                                .timeout(Duration.ofSeconds(60))
+                                .seed(1L)
+                                .reportPath(reportPath)
+                                .build())
+                .check(
+                        new JmcFunctionalTestTarget(
+                                "halted-memory",
+                                () -> {
+                                    MpProcess.runMain(program);
+                                    after.run();
+                                }));
+        return s;
+    }
+
+    /** Main reads after the last process has ended, when the daemon has been stopped. */
+    @Test
+    void aStaticFieldThatMainReadsAfterRunMain() throws Exception {
+        Statics.first = 0;
+        Set<Integer> seen = new ConcurrentSkipListSet<>();
+        afterRunMain(() -> Statics.first = 1, () -> { }, () -> seen.add(Statics.first));
+        assertEquals(Set.of(0), new TreeSet<>(seen));
+    }
+
+    /** No initializer sets the field again before the next execution. */
+    @Test
+    void aStaticFieldInTheNextExecution() throws Exception {
+        Statics.second = 0;
+        Set<Integer> seen = new ConcurrentSkipListSet<>();
+        MustStrategy s =
+                afterRunMain(
+                        () -> Statics.second = 1,
+                        () -> {
+                            seen.add(Statics.second);
+                            Nondet.chooseBoolean();
+                        },
+                        () -> { });
+        assertEquals(Set.of(0), new TreeSet<>(seen));
+        assertTrue(s.exhausted());
     }
 
     /** The control: without an assumption that fails, the write is seen. */
