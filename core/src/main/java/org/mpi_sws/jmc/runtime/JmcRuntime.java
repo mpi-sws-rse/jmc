@@ -8,22 +8,26 @@ import org.apache.logging.log4j.core.config.Configurator;
 import org.apache.logging.log4j.core.config.builder.api.ConfigurationBuilder;
 import org.apache.logging.log4j.core.config.builder.api.ConfigurationBuilderFactory;
 import org.apache.logging.log4j.core.config.builder.impl.BuiltConfiguration;
+import org.mpi_sws.jmc.api.util.concurrent.JmcReentrantLock;
 import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
 import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 import org.mpi_sws.jmc.runtime.scheduling.MpFaultValue;
+import org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException;
 import org.mpi_sws.jmc.runtime.scheduling.Scheduler;
 import org.mpi_sws.jmc.strategies.JmcReplayUnsupported;
 import org.mpi_sws.jmc.strategies.ReplayableSchedulingStrategy;
 import org.mpi_sws.jmc.strategies.SchedulingStrategy;
 import org.mpi_sws.jmc.strategies.tracker.TrackExecutors;
 
-import java.util.concurrent.ConcurrentSkipListSet;
-import java.util.Set;
+import java.util.EnumSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentSkipListSet;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
+import java.util.function.Predicate;
 
 /**
  * The Runtime environment complete with a scheduler and configuration options used by the model
@@ -94,13 +98,113 @@ public class JmcRuntime {
         return INCOMPLETE.isEmpty() ? null : String.join("; ", INCOMPLETE);
     }
 
+    /** Whether an execution of a check is under way, or about to begin. */
+    private static volatile boolean running;
+
+    /** What {@link #currentTask()} returns outside a check. Main of an execution has the ID 1. */
+    private static final Long NO_TASK = 0L;
+
+    /** The events of code outside a check that need no scheduler: that code runs as plain Java. */
+    private static final Set<JmcRuntimeEvent.Type> PLAIN_OUTSIDE =
+            EnumSet.of(
+                    JmcRuntimeEvent.Type.READ_EVENT,
+                    JmcRuntimeEvent.Type.WRITE_EVENT,
+                    JmcRuntimeEvent.Type.REACTIVE_EVENT_RANDOM_VALUE,
+                    JmcRuntimeEvent.Type.EXECUTOR_SHUTDOWN_EVENT,
+                    JmcRuntimeEvent.Type.START_STATIC_INIT_EVENT,
+                    JmcRuntimeEvent.Type.END_STATIC_INIT_EVENT);
+
+    /**
+     * Whether the calling thread runs instrumented code while no execution is under way: before the
+     * first check, after a check, or between two executions. Such code runs as plain Java. What needs
+     * a scheduler is refused by {@link #refuseOutside}.
+     *
+     * <p>Code that JMC refuses in a check, but that has to come to its end, runs in the same way: on a
+     * thread that JMC does not control, and in the work that a task takes over from such threads.
+     *
+     * @return {@code false} for a task in an execution
+     * @throws LeftoverThreadExit if the calling thread is left over from an execution
+     */
+    public static boolean isOutside() {
+        return isUncontrolled() || isBetweenExecutions();
+    }
+
+    /**
+     * {@link #isOutside} for a caller that has just found that it is not refused. It does not ask that again:
+     * another thread can be refused in between, and the answer would change.
+     *
+     * @return {@code true} if no execution is under way
+     */
+    public static boolean isBetweenExecutions() {
+        if (running) {
+            return false;
+        }
+        Generation.exitIfLeftover();
+        return true;
+    }
+
+    /**
+     * Whether the calling thread runs code that JMC has refused and that goes on as plain Java while the
+     * check runs: a thread that JMC does not control, or a task in the work that it takes over from one.
+     *
+     * @return {@code false} if no check is running
+     */
+    public static boolean isUncontrolled() {
+        return JmcRefusal.isUnknownThread() || running && JmcRefusal.helpsAfterARefusal();
+    }
+
+    /**
+     * As {@link #isUncontrolled}, but refuses divided work here if nothing has been refused before.
+     *
+     * @return {@code true} if the calling thread goes on as plain Java
+     * @throws JmcUnsupportedFeatureException if it is refused and cannot go on
+     */
+    public static boolean refusesCaller() {
+        return JmcRefusal.isUnknownThread() || running && JmcRefusal.refuseDividedWork(true);
+    }
+
+    /**
+     * Refuses an operation outside a check; does nothing in an execution.
+     *
+     * @param operation the operation, for the message
+     * @throws JmcUnsupportedFeatureException if no execution is under way
+     */
+    public static void refuseOutside(String operation) {
+        if (isOutside()) {
+            throw new JmcUnsupportedFeatureException(
+                    "not supported outside a check: " + operation + " in instrumented code");
+        }
+    }
+
+    /**
+     * Ends the time outside a check: what the code before it has left in the runtime does not belong
+     * to the first execution.
+     *
+     * @throws JmcUnsupportedFeatureException if a thread holds a lock or a monitor
+     */
+    private static void leaveOutside() {
+        synchronized (JmcReentrantLock.OUTSIDE) {
+            Thread holder = JmcReentrantLock.holderOutside();
+            if (holder != null) {
+                throw new JmcUnsupportedFeatureException(
+                        "not supported: a check that starts while a thread holds a lock or a monitor"
+                                + " that instrumented code has taken before the check; the thread is "
+                                + holder.getName());
+            }
+            Generation.advance();
+            JmcRuntimeUtils.clearSyncLocks();
+        }
+    }
+
     /**
      * Sets up the runtime with the given configuration.
      *
      * @param config the configuration (instance of {@link JmcRuntimeConfiguration})
+     * @throws JmcUnsupportedFeatureException if a thread holds a lock that it has taken before
      */
     public static void setup(JmcRuntimeConfiguration config) {
         LOGGER.debug("Setting up!");
+        leaveOutside();
         Generation.takeExpiredWaits();
         forgetTaskFailures();
         JmcRuntime.config = config;
@@ -113,6 +217,7 @@ public class JmcRuntime {
                         config.getSchedulerTrySleepTimeNanos());
         scheduler.setMaxEvents(config.getMaxEvents());
         scheduler.start();
+        running = true;
     }
 
     /**
@@ -128,6 +233,7 @@ public class JmcRuntime {
      */
     public static void setupReplay(JmcRuntimeConfiguration config) throws JmcCheckerException {
         LOGGER.debug("Setting up for replay!");
+        leaveOutside();
         Generation.takeExpiredWaits();
         forgetTaskFailures();
         JmcRuntime.config = config;
@@ -147,6 +253,7 @@ public class JmcRuntime {
                         config.getSchedulerTrySleepTimeNanos());
         scheduler.setMaxEvents(config.getMaxEvents());
         scheduler.start();
+        running = true;
     }
 
     /**
@@ -170,8 +277,12 @@ public class JmcRuntime {
         Generation.advance();
         forgetTaskFailures();
         LOGGER.debug("Tearing down!");
-        taskManager.reset();
-        Generation.awaitDeliveries();
+        try {
+            taskManager.reset();
+            Generation.awaitDeliveries();
+        } finally {
+            running = false;
+        }
         long expired = Generation.takeExpiredWaits();
         if (expired > 0) {
             LOGGER.warn(
@@ -257,6 +368,7 @@ public class JmcRuntime {
      * @param report the model checker report, forwarded to the strategy via the scheduler
      */
     public static void initIteration(int iteration, JmcModelCheckerReport report) {
+        running = true;
         RegionProfiler.iterationBegin();
         RegionProfiler.enter(RegionProfiler.Region.RESET_INIT);
         try {
@@ -314,6 +426,7 @@ public class JmcRuntime {
             Generation.awaitDeliveries();
             scheduler.awaitStep(Generation.deliveryWaitMillis());
         } finally {
+            running = false;
             RegionProfiler.exit(RegionProfiler.Region.RESET_ADVANCE);
         }
         RegionProfiler.enter(RegionProfiler.Region.RESET_STRATEGY);
@@ -343,12 +456,18 @@ public class JmcRuntime {
      * main, or a direct call of a run method, did not catch, an operation that the strategy refused, or
      * an error of the strategy while it handled an event of the task, main included.
      *
-     * @param taskId the task whose body threw or whose event failed
+     * @param taskId the task whose body threw or whose event failed; {@code null} for a call of JMC while no
+     *     task had the turn
      * @param error what was thrown; for a refused operation the {@link
      *     JmcUnsupportedEventException} itself, not the halt that carried it
      * @param text the text of {@code error} ({@link #textOf})
      */
-    public record TaskFailure(Long taskId, Throwable error, String text) {}
+    public record TaskFailure(Long taskId, Throwable error, String text) {
+        /** What failed, as the start of a sentence. */
+        public String who() {
+            return taskId == null ? "A call of JMC where no task runs, such as in the guard of a receive," : "Task " + taskId;
+        }
+    }
 
     /** Stands in {@link #TASK_FAILURES} for an iteration whose record was read without one. */
     private static final TaskFailure NO_FAILURE = new TaskFailure(0L, null, "");
@@ -369,6 +488,9 @@ public class JmcRuntime {
      */
     private static final ThreadLocal<Long> TOLD_TO_STOP = new ThreadLocal<>();
 
+    /** Set if the last stop of the calling thread was a failed assumption of its task. */
+    private static final ThreadLocal<Boolean> BY_ASSUMPTION = new ThreadLocal<>();
+
     /** Set if the calling thread, a worker of a pool, has begun another task since it was told to stop. */
     private static final ThreadLocal<Boolean> NEXT_TASK_BEGUN = new ThreadLocal<>();
 
@@ -380,13 +502,15 @@ public class JmcRuntime {
 
     /**
      * Whether the calling thread was told to stop ({@link #noteStop()}) in the task that it runs, and
-     * not in an earlier one.
+     * not in an earlier one. The guard of a receive is none of that task's code: the thread of any task can
+     * evaluate it.
      *
      * @return whether the current task is halted
      */
     public static boolean isTaskHalted() {
         Long stopped = TOLD_TO_STOP.get();
         return stopped != null
+                && IN_GUARD.get() == null
                 && stopped == Generation.ofCallingThread()
                 && NEXT_TASK_BEGUN.get() == null;
     }
@@ -399,7 +523,38 @@ public class JmcRuntime {
      */
     public static void noteStop() {
         TOLD_TO_STOP.set(Generation.ofCallingThread());
+        BY_ASSUMPTION.remove();
         NEXT_TASK_BEGUN.remove();
+    }
+
+    /**
+     * As {@link #noteStop()}, for a task that ends itself by an assumption that does not hold. Its {@code
+     * finally} blocks run in Java too, while the other tasks go on: see {@link #isPastItsEnd()}.
+     */
+    public static void noteFailedAssumption() {
+        if (isStoppedByJmc()) {
+            // An assumption in the clean-up code of a stopped task changes nothing.
+            return;
+        }
+        noteStop();
+        BY_ASSUMPTION.set(Boolean.TRUE);
+    }
+
+    /**
+     * Whether the calling task runs clean-up code that Java would not run at this point: JMC has stopped the
+     * task, whose wait never ends for example, or the execution has ended ({@link #hasExecutionEnded()}). What
+     * such code does is no part of an execution. It is one after a failed assumption of the task itself: the
+     * other tasks can see what the code does, and what is missing. If JMC stops the task later on, the
+     * assumption does not matter any more.
+     *
+     * @return {@code false} for a task that was not stopped, or only by its own assumption
+     */
+    public static boolean isPastItsEnd() {
+        return isStoppedByJmc() || hasExecutionEnded();
+    }
+
+    private static boolean isStoppedByJmc() {
+        return isTaskHalted() && BY_ASSUMPTION.get() == null;
     }
 
     /** By what JMC has ended an operation of a thread, and the generation of that. */
@@ -431,7 +586,7 @@ public class JmcRuntime {
     public static void rethrowIfCutShort() {
         CutShort cut = CUT_SHORT.get();
         if (cut == null || cut.generation() != Generation.ofCallingThread()) {
-            if (isToldToStop()) {
+            if (isPastItsEnd()) {
                 Long task = scheduler.currentTask();
                 throw HaltTaskException.blocked(task == null ? 1L : task);
             }
@@ -450,6 +605,15 @@ public class JmcRuntime {
     }
 
     /**
+     * Halts the calling task again, which is halted already ({@link #isTaskHalted()}), also if by its own
+     * assumption. Called where a halted task must not go on as in Java, such as at a wait.
+     */
+    public static void haltAgain() {
+        rethrowIfCutShort();
+        throw HaltTaskException.blocked(currentTask());
+    }
+
+    /**
      * Stops the calling task because it waits for the result of a task that JMC has stopped: the program
      * would never get one.
      *
@@ -463,6 +627,23 @@ public class JmcRuntime {
             throw HaltExecutionException.reexecutionNeeded();
         }
         throw HaltTaskException.blocked(currentTask());
+    }
+
+    /**
+     * Stops the calling task again after code that ran as a part of it and was halted. If that was by an
+     * assumption, it was the assumption of the calling task ({@link #isPastItsEnd()}).
+     *
+     * @param reason what the code has thrown, or {@code null} if it has returned
+     */
+    public static void stopAgain(Throwable reason) {
+        boolean byAssumption = BY_ASSUMPTION.get() != null;
+        try {
+            stopWith(reason);
+        } finally {
+            if (byAssumption) {
+                BY_ASSUMPTION.set(Boolean.TRUE);
+            }
+        }
     }
 
     /**
@@ -622,7 +803,13 @@ public class JmcRuntime {
         try {
             long generation = Generation.ofCallingThread();
             Long stopped = TOLD_TO_STOP.get();
-            if (error == null || (stopped != null && stopped == generation)) {
+            // A guard is none of the stopped task's code.
+            boolean stoppedBefore = stopped != null && stopped == generation && IN_GUARD.get() == null;
+            // The program's own claim after a failed assumption says nothing, and the worker of a pool has no next
+            // task then. A refusal and a failure of the strategy count: the other tasks go on without what the
+            // task would have done.
+            if (error == null
+                    || stoppedBefore && (BY_ASSUMPTION.get() == null || error instanceof Error)) {
                 return text;
             }
             Scheduler stopping = scheduler;
@@ -762,7 +949,7 @@ public class JmcRuntime {
      * @param reason what to report
      */
     public static void endCheck(String reason) {
-        if (isTaskHalted()
+        if (isStoppedByJmc()
                 || scheduler.isInStopAllMode()
                 || strategy().endedInDeadlock()) {
             return;
@@ -794,8 +981,10 @@ public class JmcRuntime {
      *     as a strategy-provided random value or a symbolic result); may be {@code null}
      */
     public static <T> T yield() {
-        JmcRefusal.refuseUnknownThread();
-        Long currentTask = scheduler.currentTask();
+        if (isOutside()) {
+            return null;
+        }
+        Long currentTask = IN_GUARD.get() == null ? scheduler.currentTask() : currentTask();
         try {
             LOGGER.debug("Yielding task {}", currentTask);
             scheduler.yield();
@@ -847,7 +1036,7 @@ public class JmcRuntime {
      * model the interrupt: a thread that waits for its turn would end by it, and the calls that
      * wait in the program would not throw {@link InterruptedException}. So during a check the
      * interrupt is refused, and the check ends as not supported. Outside a check the caller
-     * goes on to interrupt the thread. A task that was told to stop ({@link #isToldToStop()}:
+     * goes on to interrupt the thread. A task that is past its end ({@link #isPastItsEnd()}:
      * the runtime halted it, all tasks are being stopped, or the execution was ended for its
      * number of events or in a deadlock) is on its way out: its interrupt is neither refused
      * nor made, because the flag would stay with a thread that the next iteration uses again.
@@ -863,7 +1052,7 @@ public class JmcRuntime {
             return true;
         }
         Generation.exitIfLeftover();
-        if (isToldToStop()) {
+        if (isPastItsEnd()) {
             return false;
         }
         JmcRefusal.refuse(name);
@@ -965,9 +1154,12 @@ public class JmcRuntime {
     /**
      * Yields after an operation that reports no event. Under a strategy that needs an event in each
      * step ({@link org.mpi_sws.jmc.strategies.SchedulingStrategy#needsAnEventInEachStep}), the task
-     * goes on instead, and the operation is only counted.
+     * goes on instead, and the operation is only counted. Outside a check it does nothing.
      */
     public static void yieldWithoutEvent() {
+        if (isOutside()) {
+            return;
+        }
         if (strategy().needsAnEventInEachStep()) {
             countStep();
         } else {
@@ -981,7 +1173,12 @@ public class JmcRuntime {
      * thread that is left over from an earlier execution, as an event does.
      */
     public static void countStep() {
-        JmcRefusal.refuseUnknownThread();
+        if (isOutside() || JmcRefusal.refuseDividedWork(true)) {
+            return;
+        }
+        if (IN_GUARD.get() != null) {
+            currentTask();
+        }
         boolean passed;
         Generation.beginDelivery();
         try {
@@ -994,19 +1191,57 @@ public class JmcRuntime {
         }
     }
 
+    /** What a call of JMC in the guard of a receive throws. */
+    public static final String CALL_IN_GUARD =
+            "No current task. A receive guard performed an instrumented access or called JMC; a guard may read"
+                    + " only its argument and captured locals or final fields";
+
+    /** Set while the calling thread evaluates the guard of a receive. */
+    private static final ThreadLocal<Boolean> IN_GUARD = new ThreadLocal<>();
+
+    /**
+     * The guard of a receive, as the strategies get it. A strategy evaluates a guard when it needs its value, on
+     * the turn of the receiver or of another task or on no turn: no call of JMC in it has a current task.
+     *
+     * @param guard the guard of the program
+     * @return a guard with the same values, in which {@link #currentTask()} throws
+     */
+    public static <T> Predicate<T> asGuard(Predicate<T> guard) {
+        return m -> {
+            Boolean outer = IN_GUARD.get();
+            IN_GUARD.set(Boolean.TRUE);
+            try {
+                return guard.test(m);
+            } finally {
+                if (outer == null) {
+                    IN_GUARD.remove();
+                }
+            }
+        };
+    }
+
     /**
      * Returns the current task id: that of the task whose turn it is. A thread that runs no task is
-     * refused, because it would be taken for that task.
+     * refused, because it would be taken for that task. A call while no task has the turn, as in the guard of
+     * a receive, fails the check, also if the program catches the exception.
      *
      * @return the current task id
      */
     public static Long currentTask() {
         Generation.exitIfLeftover();
-        JmcRefusal.refuseUnknownThread();
-        Long currentTask = scheduler.currentTask();
+        if (isOutside()) {
+            return NO_TASK;
+        }
+        Long currentTask = IN_GUARD.get() == null ? scheduler.currentTask() : null;
         if (currentTask == null) {
-            LOGGER.error("No current task.");
-            throw HaltExecutionException.error("No current task.");
+            String text = IN_GUARD.get() == null ? "No current task." : CALL_IN_GUARD;
+            LOGGER.error(text);
+            HaltExecutionException e = HaltExecutionException.error(text);
+            if (JmcRefusal.inACheck()) {
+                // The program can catch it, in the guard of a receive for example, and go on without the result.
+                taskFailed(null, e);
+            }
+            throw e;
         }
         return currentTask;
     }
@@ -1027,7 +1262,16 @@ public class JmcRuntime {
      * @param event to be added
      */
     public static void updateEvent(JmcRuntimeEvent event) throws HaltTaskException {
+        if (isOutside()) {
+            if (!PLAIN_OUTSIDE.contains(event.getType())) {
+                refuseOutside("the operation of a " + event.getType());
+            }
+            return;
+        }
         RegionProfiler.runtimeEntry();
+        if (JmcRefusal.refuseDividedWork(PLAIN_OUTSIDE.contains(event.getType()))) {
+            return;
+        }
         Generation.beginDelivery();
         try {
             StaticInit.beforeEvent();
@@ -1121,11 +1365,62 @@ public class JmcRuntime {
      * @return the ID of the new task
      */
     public static Long addNewTask() {
-        Long newTaskId = taskManager.addNextTask();
+        return addNewTask(false);
+    }
+
+    /**
+     * Adds the task of a thread that the program makes, and may never start ({@link #threadStarts}).
+     *
+     * @return the ID of the new task
+     */
+    public static Long addNewThread() {
+        return addNewTask(true);
+    }
+
+    /**
+     * Notes that a task has to wait in the queue of a pool, because no worker is free ({@link #threadStarts}).
+     *
+     * @param taskId the task
+     */
+    public static void taskWaitsForAWorker(Long taskId) {
+        taskManager.waitsForAWorker(taskId);
+    }
+
+    /**
+     * Notes that a thread of {@link #addNewThread} is started, or given to a pool, or that a worker has taken a
+     * task of {@link #taskWaitsForAWorker}.
+     *
+     * @param taskId the task
+     */
+    public static void threadStarts(Long taskId) {
+        taskManager.starts(taskId);
+    }
+
+    private static Long addNewTask(boolean ofAThread) {
+        refuseOutside("a new thread or a task of a thread pool");
+        Long newTaskId = ofAThread ? taskManager.addThread() : taskManager.addNextTask();
         RegionProfiler.count(RegionProfiler.Counter.TASKS);
         RegionProfiler.firstStartClose();
         LOGGER.debug("Adding new task {}", newTaskId);
         return newTaskId;
+    }
+
+    /**
+     * Internal testing support, not part of JMC's user API: from here on the code is in an execution,
+     * as after {@link #initIteration}, but without its events.
+     */
+    static void beginExecutionForTest() {
+        running = true;
+    }
+
+    /**
+     * Internal testing support, not part of JMC's user API: the task that the scheduler has made the
+     * current one, also after the end of an iteration.
+     *
+     * @return its ID, or {@code null} if there is none
+     */
+    static Long scheduledTaskForTest() {
+        return scheduler.currentTask();
     }
 
     /**

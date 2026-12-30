@@ -91,14 +91,14 @@ public class JmcThread extends Thread implements GenerationCarrier {
      * Constructs a new JmcThread object.
      */
     public JmcThread() {
-        this(JmcRuntime.addNewTask());
+        this(JmcRuntime.addNewThread());
     }
 
     /**
      * Constructs a new JmcThread object with the given Runnable.
      */
     public JmcThread(Runnable r) {
-        this(r, JmcRuntime.addNewTask());
+        this(r, JmcRuntime.addNewThread());
     }
 
     /**
@@ -116,7 +116,7 @@ public class JmcThread extends Thread implements GenerationCarrier {
      * @throws NullPointerException if the name is null; no task is created then
      */
     public JmcThread(Runnable r, String name) {
-        this(r, Objects.requireNonNull(name, "'name' cannot be null"), JmcRuntime.addNewTask());
+        this(r, Objects.requireNonNull(name, "'name' cannot be null"), JmcRuntime.addNewThread());
     }
 
     private JmcThread(Runnable r, String name, Long jmcThreadId) {
@@ -680,6 +680,7 @@ public class JmcThread extends Thread implements GenerationCarrier {
     @Override
     public void start() {
         Generation.exitIfLeftover();
+        JmcRuntime.refuseOutside("java.lang.Thread.start()");
         requireCurrentGeneration();
         refuseOwnRunMethodAtStart();
         Long taskId = JmcRuntime.currentTask();
@@ -696,6 +697,7 @@ public class JmcThread extends Thread implements GenerationCarrier {
         // Thread.start() orders this write before run() reads it.
         startedBy = taskId;
         name.started(taskId);
+        JmcRuntime.threadStarts(jmcThreadId);
         JmcRuntime.pause(taskId);
         super.start();
         JmcRuntime.wait(taskId);
@@ -715,6 +717,7 @@ public class JmcThread extends Thread implements GenerationCarrier {
         inAPool = true;
         startedBy = JmcRuntime.currentTask();
         name.started(startedBy);
+        JmcRuntime.threadStarts(jmcThreadId);
         return this;
     }
 
@@ -792,6 +795,7 @@ public class JmcThread extends Thread implements GenerationCarrier {
      */
     public void join1(Long millis) throws InterruptedException {
         Generation.exitIfLeftover();
+        JmcRuntime.refuseOutside("java.lang.Thread.join()");
         requireCurrentGeneration();
         if (millis < 0) {
             throw new IllegalArgumentException("timeout value is negative");

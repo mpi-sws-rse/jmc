@@ -2,7 +2,7 @@ package org.mpi_sws.jmc.runtime;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mpi_sws.jmc.runtime.LeftoverSupport.await;
 import static org.mpi_sws.jmc.runtime.LeftoverSupport.joinBounded;
@@ -251,8 +251,7 @@ class StepInFlightAtResetTest {
         tearDown();
         assertTrue(joinBounded(strategy.stepThread), "the thread of the step did not end");
         // The end of task 1 has left no current task; scheduling task 7 would make it current.
-        assertThrows(
-                HaltExecutionException.class, JmcRuntime::currentTask, "a task was scheduled");
+        assertNull(JmcRuntime.scheduledTaskForTest(), "a task was scheduled");
         assertEquals(
                 List.of("step-in", "step-out", "reset-in", "reset-out"),
                 strategy.snapshot(),

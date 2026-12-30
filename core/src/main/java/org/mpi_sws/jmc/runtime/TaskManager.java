@@ -5,8 +5,10 @@ import org.apache.logging.log4j.Logger;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
@@ -73,6 +75,12 @@ public class TaskManager {
      * Completing the future resumes the task. Guarded by {@link #tasksLock}.
      */
     private final Map<Long, CompletableFuture<?>> taskFutures;
+
+    /**
+     * The tasks of threads that the program has made and neither started nor given to a pool, and the tasks that
+     * wait in the queue of a pool. Guarded by {@link #tasksLock}.
+     */
+    private final Set<Long> notStarted = new HashSet<>();
 
     /** The threads parked in {@link #wait(Long)}, by the future they wait for. */
     private final Map<CompletableFuture<?>, Thread> parked = new ConcurrentHashMap<>();
@@ -163,6 +171,7 @@ public class TaskManager {
         }
         synchronized (tasksLock) {
             taskStates.clear();
+            notStarted.clear();
             for (CompletableFuture<?> future : taskFutures.values()) {
                 boolean own = RegionProfiler.releasing(future, RegionProfiler.CAUSE_RESET);
                 boolean done = future.complete(null);
@@ -185,6 +194,47 @@ public class TaskManager {
             taskStates.put(customTaskId, TaskState.CREATED);
         }
         return customTaskId;
+    }
+
+    /**
+     * Adds the task of a thread that the program makes. It counts as waiting for nothing until {@link
+     * #starts}: the program need not start it.
+     *
+     * @return the ID of the task
+     */
+    public Long addThread() {
+        Long taskId = nextTaskId();
+        synchronized (tasksLock) {
+            Generation.exitIfLeftover();
+            taskStates.put(taskId, TaskState.CREATED);
+            notStarted.add(taskId);
+        }
+        return taskId;
+    }
+
+    /**
+     * Notes that no worker of the pool is free for the task. Called before the task is put into the queue.
+     *
+     * @param taskId the task
+     */
+    public void waitsForAWorker(Long taskId) {
+        synchronized (tasksLock) {
+            Generation.exitIfLeftover();
+            notStarted.add(taskId);
+        }
+    }
+
+    /**
+     * Notes that the thread of the task is started or given to a pool, or that a worker has taken the task from
+     * the queue. Called while the starting task still runs, or by the worker before it runs the task.
+     *
+     * @param taskId the task
+     */
+    public void starts(Long taskId) {
+        synchronized (tasksLock) {
+            Generation.exitIfLeftover();
+            notStarted.remove(taskId);
+        }
     }
 
     /**
@@ -318,8 +368,9 @@ public class TaskManager {
 
     /**
      * Whether every task that has not ended is parked, and only the scheduler can resume it. This is
-     * not so while a thread pool has yet to begin a task, while a thread is on its way to its park,
-     * or if one was interrupted.
+     * not so while a thread pool has yet to begin a task that a worker is free for, while a thread is on its way
+     * to its park, or if one was interrupted. A thread that the program has made but not started does not count,
+     * nor does a task for which no worker is free: only a task that goes on could start it, or free a worker.
      *
      * <p>Looks twice. A task that was not parked yet can interrupt one that was already looked at,
      * and park before its own turn comes. After the first look all were parked, so no task of the
@@ -337,7 +388,7 @@ public class TaskManager {
     private boolean lookForParked(Long own) {
         boolean any = false;
         for (Map.Entry<Long, TaskState> task : taskStates.entrySet()) {
-            if (task.getValue() == TaskState.TERMINATED) {
+            if (task.getValue() == TaskState.TERMINATED || notStarted.contains(task.getKey())) {
                 continue;
             }
             CompletableFuture<?> future = taskFutures.get(task.getKey());
