@@ -99,6 +99,9 @@ class LatePlainTest {
         "wake each other, true",
         "a process lives, false",
         "a process lives, true",
+        "waits for the action of a process that is no child, true",
+        "action for the end of a process that is no child, false",
+        "action for the end of a process that is no child, true",
         "goes on after the time limit of JUnit, false",
         "goes on after the time limit of JUnit, true",
         "a finalizer runs, false",
@@ -114,7 +117,9 @@ class LatePlainTest {
     @EnabledForJreRange(min = JRE.JAVA_21)
     void aVirtualThreadThatCanStillCallIsRefused(String how, boolean before) throws Exception {
         // From Java 25 on, or so, a thread of the carriers' pool waits for the time of a sleeping one.
-        refused(how, before, "still runs at the end of the check (" + (how.endsWith("sleeps") ? "" : "virtual thread "));
+        // A process is met before the virtual thread that waits for it.
+        String thread = how.endsWith("process") ? "a process that " : how.endsWith("sleeps") ? "" : "virtual thread ";
+        refused(how, before, "still runs at the end of the check (" + thread);
     }
 
     /** The user vouches for threads by name; the result says that this was used, and for which. */
@@ -127,12 +132,36 @@ class LatePlainTest {
             List<String> limits = reportOf("random", LatePlainPrograms::runWithout).getLimits();
             assertEquals(
                     List.of(
-                            "the thread \"library\", which JMC does not control, could still run at the end of the check; the"
-                                    + " system property jmc.threads.vouched says that this does not matter"),
+                            "a thread that JMC does not control could still run at the end of the check (java.lang.Thread"
+                                    + " \"library\" in org.mpi_sws.jmc.test.outsidemain.LateLibrary); the system property"
+                                    + " jmc.threads.vouched says that this does not matter"),
                     limits);
             LateLibrary.close();
             // Not used, so no limit.
             assertEquals(List.of(), reportOf("random", LatePlainPrograms::runWithout).getLimits());
+        } finally {
+            System.clearProperty("jmc.threads.vouched");
+        }
+    }
+
+    /** The one waits in one look and runs in the next. */
+    @Test
+    void aThreadThatTheUserVouchesForCanWaitNowAndThen() throws Exception {
+        System.setProperty("jmc.threads.vouched", "library");
+        try {
+            passes("wake each other", true);
+        } finally {
+            System.clearProperty("jmc.threads.vouched");
+        }
+    }
+
+    /** The threads that carry the virtual ones are workers of a ForkJoinPool; the virtual thread has a name of its own. */
+    @Test
+    @EnabledForJreRange(min = JRE.JAVA_21)
+    void theCarrierOfAVirtualThreadCannotBeVouchedFor() throws Exception {
+        System.setProperty("jmc.threads.vouched", "ForkJoinPool-*");
+        try {
+            refused("virtual computes", true, "still runs at the end of the check (virtual thread ");
         } finally {
             System.clearProperty("jmc.threads.vouched");
         }

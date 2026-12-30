@@ -136,6 +136,21 @@ final class LateLibrary {
                         threads[1].join();
                     };
                 }
+                case "action for the end of a process that is no child" -> {
+                    ProcessHandle process = grandchild();
+                    process.onExit().thenRun(callback);
+                    open = () -> end(process);
+                }
+                case "waits for the action of a process that is no child" -> {
+                    ProcessHandle process = grandchild();
+                    Thread t = new Thread(() -> process.onExit().join(), "library");
+                    t.start();
+                    open = () -> {
+                        end(process);
+                        t.join();
+                    };
+                    PlainLocks.sleep(200);
+                }
                 case "a process lives" -> {
                     Process process = new ProcessBuilder("sleep", "60").start();
                     open = () -> process.destroyForcibly().waitFor();
@@ -214,6 +229,19 @@ final class LateLibrary {
         } catch (Exception e) {
             throw new IllegalStateException(e);
         }
+    }
+
+    /** A process that a process of this JVM has started and left. */
+    private static ProcessHandle grandchild() throws Exception {
+        Process shell = new ProcessBuilder("sh", "-c", "sleep 60 > /dev/null 2>&1 & echo $!").start();
+        String pid = new String(shell.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.US_ASCII);
+        shell.waitFor();
+        return ProcessHandle.of(Long.parseLong(pid.trim())).orElseThrow();
+    }
+
+    private static void end(ProcessHandle process) throws Exception {
+        process.destroyForcibly();
+        process.onExit().get();
     }
 
     private static void dropFinalizable(CountDownLatch runs, CountDownLatch ends) {

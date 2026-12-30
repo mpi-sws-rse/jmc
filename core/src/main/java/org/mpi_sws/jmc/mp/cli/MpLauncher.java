@@ -1473,6 +1473,8 @@ public final class MpLauncher {
                         List<String> cmd = new ArrayList<>();
                         cmd.add(java);
                         cmd.addAll(jvmOptions);
+                        // The limits of a worker do not reach the result, so no thread may be left out there.
+                        cmd.add("-Djmc.threads.vouched=");
                         cmd.add("-cp");
                         cmd.add(classPath);
                         cmd.add(MpLauncher.class.getName());

@@ -227,7 +227,7 @@ libraries that are not instrumented have threads of their own, and these can run
   on; the wait for the end of a process or for a `ReferenceQueue`, and that of a virtual thread for a socket, are one.
   So is, on Java 21, a virtual thread that waits in `Object.wait` or inside `synchronized`. Threads of the JVM and of
   the test engine (JUnit, Gradle, Maven, IntelliJ) are left out.
-  A child process that Java code has started counts while it lives, because code can wait for its end; so do a finalizer
+  A process that Java code has started, or for whose end it waits, counts while it lives, because of what follows its end; so do a finalizer
   that runs, and code in JUnit's `assertTimeoutPreemptively` that goes on after its time limit.
   To avoid the refusal, end the thread in the program or before the check: cancel the timer, close the client or the
   server, shut the pool down, or join the thread. This also concerns the threads that a library keeps, such as the
@@ -237,10 +237,13 @@ libraries that are not instrumented have threads of their own, and these can run
 - A library can have a thread that cannot be ended, such as the one of Guava's `FinalizableReferenceQueue`. If you know
   that it has nothing to do with the program, name it in the system property `jmc.threads.vouched`, for example
   `-Djmc.threads.vouched=Finalizer,pool-housekeeper*`: names of threads, separated by commas; `*` at the end stands for
-  any rest. JMC does not check this. The result then says "the thread "Finalizer", which JMC does not control, could
-  still run at the end of the check" as a limit, for each such thread that was there.
-- **Not seen:** a finalizer or the action of a `Cleaner` that a library has registered, for an object that is not collected
-  yet when the check ends: the JVM does not tell of them, and the check says "completed". Elsewhere than on Linux also a
+  any rest. JMC does not check this. The result then says "a thread that JMC does not control could still run at the end
+  of the check", with the class, the name and the code of each such thread that was there, as a limit. A virtual thread
+  has to be named itself, not the worker that carries it. `process reaper*` stands for every process that Java code has
+  started or waits for. With `--split` the property has no effect in the worker JVMs, because their limits do not reach
+  the result: such a thread there is refused.
+- **Not seen:** a finalizer or the action of a `Cleaner` that a library has registered and that has not begun yet when the
+  check ends: the JVM does not tell of them, and the check says "completed". Elsewhere than on Linux with HotSpot also a
   thread that was woken at the end of the check and that the operating system does not run for 20 ms. And a thread that
   does nothing that is an event. Under `random` and
   `pct`, for example, accesses to array elements are no events by default.

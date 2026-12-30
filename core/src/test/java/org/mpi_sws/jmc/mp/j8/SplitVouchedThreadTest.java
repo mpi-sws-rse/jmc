@@ -1,0 +1,125 @@
+package org.mpi_sws.jmc.mp.j8;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import org.mpi_sws.jmc.api.mp.Channel;
+import org.mpi_sws.jmc.api.mp.MpProcess;
+import org.mpi_sws.jmc.mp.cli.MpProgram;
+import org.mpi_sws.jmc.mp.events.CommunicationModel;
+import org.mpi_sws.jmc.mp.events.MpMessage;
+import org.mpi_sws.jmc.mp.events.Tid;
+import org.mpi_sws.jmc.mp.summary.Tag;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.stream.Stream;
+
+/**
+ * A thread of a library that lives on, for which the user vouches with {@code jmc.threads.vouched}. The result must name
+ * it, and a worker of a split run has no way to do so.
+ */
+@Timeout(600)
+class SplitVouchedThreadTest {
+
+    /** Four clients send their numbers to main; a thread that JMC does not control runs all the time. */
+    public static final class Program implements MpProgram {
+
+        /**
+         * A message.
+         *
+         * @param n the number
+         */
+        @Tag("Number")
+        public record Number(int n) implements MpMessage {}
+
+        /**
+         * A program.
+         *
+         * @param args none
+         */
+        public Program(String... args) {
+            Thread library = new Thread(Program::sleep, "library");
+            library.setDaemon(true);
+            library.start();
+        }
+
+        private static void sleep() {
+            while (true) {
+                try {
+                    Thread.sleep(1000);
+                } catch (InterruptedException e) {
+                    return;
+                }
+            }
+        }
+
+        @Override
+        public void run() {
+            Tid main = MpProcess.self();
+            MpProcess.Handle[] clients = new MpProcess.Handle[4];
+            for (int i = 0; i < 4; i++) {
+                int n = i;
+                clients[i] = MpProcess.spawn("client" + i,
+                        () -> Channel.send(CommunicationModel.P2P, main, new Number(n)));
+            }
+            for (int i = 0; i < 4; i++) {
+                Channel.recv(CommunicationModel.P2P);
+            }
+            for (MpProcess.Handle client : clients) {
+                client.await();
+            }
+        }
+
+        @Override
+        public String programName() {
+            return "orders";
+        }
+
+        @Override
+        public String size() {
+            return "4";
+        }
+
+        @Override
+        public CommunicationModel model() {
+            return CommunicationModel.P2P;
+        }
+
+        @Override
+        public List<String> rolesInSpawnOrder() {
+            return List.of("client0", "client1", "client2", "client3");
+        }
+    }
+
+    private static J8Launch.Out launch(String vouched, String... options) throws Exception {
+        return J8Launch.launch(List.of("-Djmc.threads.vouched=" + vouched), Program.class.getName(), false, options);
+    }
+
+    @Test
+    void inOneJvmTheResultNamesTheThread() throws Exception {
+        J8Launch.Out out = launch("library");
+        assertEquals(0, out.exit(), out.text());
+        assertTrue(out.text().contains("could still run at the end of the check (java.lang.Thread \"library\""), out.text());
+
+        out = launch("other");
+        assertEquals(1, out.exit(), out.text());
+        assertTrue(out.text().contains("still runs at the end of the check"), out.text());
+    }
+
+    @Test
+    void aWorkerRefusesTheThread() throws Exception {
+        J8Launch.Out out = launch("library", "--split", "2", "--k", "2");
+        assertEquals(1, out.exit(), out.text());
+        StringBuilder logs = new StringBuilder();
+        try (Stream<Path> files = Files.walk(out.runDir())) {
+            for (Path log : files.filter(f -> f.getFileName().toString().matches("worker-.*\\.log")).toList()) {
+                logs.append(Files.readString(log));
+            }
+        }
+        assertTrue(logs.toString().contains("still runs at the end of the check"), out.text() + logs);
+    }
+}
