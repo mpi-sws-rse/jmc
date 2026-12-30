@@ -15,6 +15,7 @@
 # <module>/build/test-selection:
 #
 #   found, ran, problems   the tests to run, those that started, and what went wrong
+#   skipped                the tests, or rows of them, that started and ended as skipped
 #   logs/                  the output of each invocation, with what the tests have printed
 #   results/               the results of JUnit for each invocation
 #
@@ -212,8 +213,23 @@ while read -r TEST; do
   problem "ran, but is not one of the tests to run here: $TEST"
 done < <(comm -13 "$OUT/found" "$OUT/ran")
 
+# A test that an assumption ended has started and is in the results of JUnit as skipped: named here, since it has
+# shown nothing. A row of a parameterized test counts by itself.
+find "$OUT/results" -name 'TEST-*.xml' -print0 | sort -z | xargs -0 -r awk '
+  /<testcase / {
+    name = $0; sub(/.*<testcase name="/, "", name); sub(/".*/, "", name)
+    class = $0; sub(/.* classname="/, "", class); sub(/".*/, "", class)
+  }
+  /<skipped/ { print class "#" name }
+' > "$OUT/skipped"
+
 echo "===================== test summary (elapsed ${SECONDS}s) ====================="
-echo "Found by JUnit: $(wc -l < "$OUT/found"). Ran: $(comm -12 "$OUT/found" "$OUT/ran" | wc -l)."
+echo "Found by JUnit: $(wc -l < "$OUT/found"). Ran: $(comm -12 "$OUT/found" "$OUT/ran" | wc -l)." \
+  "Of those that ran, ended as skipped: $(wc -l < "$OUT/skipped")."
+if [ -s "$OUT/skipped" ]; then
+  head -n 50 "$OUT/skipped" | cut -c 1-300 | sed 's/^/  skipped: /'
+  [ "$(wc -l < "$OUT/skipped")" -le 50 ] || echo "  and more, see $OUT/skipped"
+fi
 if [ -s "$OUT/problems" ]; then
   cat "$OUT/problems"
   exit 1
