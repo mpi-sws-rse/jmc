@@ -1,20 +1,17 @@
 package org.mpi_sws.jmc.test.mpmem;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.Timeout;
-import org.junit.jupiter.api.io.TempDir;
-import org.mpi_sws.jmc.agent.CreatedNames;
-import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
-import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
-import org.mpi_sws.jmc.checker.JmcModelChecker;
-
+import java.lang.reflect.Array;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.Vector;
 import java.util.concurrent.ConcurrentHashMap;
@@ -27,7 +24,16 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.atomic.AtomicStampedReference;
+import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.ReentrantLock;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.io.TempDir;
+import org.mpi_sws.jmc.agent.CreatedNames;
+import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
+import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
+import org.mpi_sws.jmc.checker.JmcModelChecker;
+import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
 
 /** With the agent option {@code readValues} the strategy is told which task creates which object. */
 @Timeout(120)
@@ -180,5 +186,120 @@ public class CreatedObjectsTest {
                             new Sub();
                         })
                         .threads);
+    }
+
+    /** The parts of the iterators of JMC's collections have events too. */
+    @Test
+    void iterators() throws Exception {
+        CreatedNames names =
+                run(() -> {
+                            Vector<Integer> vector = new Vector<>(List.of(1, 2));
+                            sum(vector);
+                            vector.listIterator().next();
+                            vector.elements().nextElement();
+                            vector.spliterator().tryAdvance(i -> {});
+                            sum(new CopyOnWriteArrayList<>(List.of(1, 2)));
+                            sum(new ConcurrentHashMap<>(Map.of(1, 1)).values());
+                            sum(new ConcurrentSkipListMap<>(Map.of(1, 1)).keySet());
+                        });
+        assertEquals(Set.of(), names.unknown);
+    }
+
+    private static int sum(Iterable<Integer> numbers) {
+        int sum = 0;
+        for (int number : numbers) {
+            sum += number;
+        }
+        return sum;
+    }
+
+    /** A condition has a lock of its own for each waiter. */
+    @Test
+    void condition() throws Exception {
+        CreatedNames names =
+                run(() -> {
+                            ReentrantLock lock = new ReentrantLock();
+                            Condition changed = lock.newCondition();
+                            boolean[] done = new boolean[1];
+                            Thread other =
+                                    new Thread(
+                                            () -> {
+                                                lock.lock();
+                                                done[0] = true;
+                                                changed.signal();
+                                                lock.unlock();
+                                            });
+                            lock.lock();
+                            other.start();
+                            while (!done[0]) {
+                                changed.awaitUninterruptibly();
+                            }
+                            lock.unlock();
+                        });
+        assertEquals(Set.of(), names.unknown);
+    }
+
+    /** Arrays that a call of the JDK makes. */
+    @Test
+    void arraysOfCalls() throws Exception {
+        CreatedNames names =
+                run(() -> {
+                            int[] a = Arrays.copyOf(new int[] {1, 2}, 2);
+                            a[0] = 3;
+                            "a b".split(" ")[0] = "c";
+                            "ab".toCharArray()[0] = 'c';
+                            new ArrayList<>(List.of(1)).toArray()[0] = 2;
+                            ((int[]) Array.newInstance(int.class, 1))[0] = 1;
+                        });
+        assertEquals(Set.of(), names.unknown);
+    }
+
+    /** Its {@code clone()} makes nothing. */
+    static class Same implements Cloneable {
+        int n;
+
+        @Override
+        @SuppressWarnings({"checkstyle:SuperClone", "MethodDoesntCallSuperMethod"})
+        public Same clone() {
+            return this;
+        }
+    }
+
+    @Test
+    void aCloneThatIsTheObject() throws Exception {
+        CreatedNames names =
+                run(() -> {
+                            Same same = new Same();
+                            Thread other = new Thread(() -> same.clone().n = 1);
+                            other.start();
+                            try {
+                                other.join();
+                            } catch (InterruptedException e) {
+                                throw new IllegalStateException(e);
+                            }
+                        });
+        assertEquals(Set.of(), names.unknown);
+    }
+
+    /** The calls do not hide from the agent that only a call of the JDK gets the array. */
+    @Test
+    void trustIsStillComplete() throws Exception {
+        JmcModelCheckerReport report =
+                new JmcModelChecker(
+                                new JmcCheckerConfiguration.Builder()
+                                        .strategyType("trust")
+                                        .numIterations(0)
+                                        .timeout(Duration.ofSeconds(60))
+                                        .reportPath(reports.toString())
+                                        .build())
+                        .check(
+                                new JmcFunctionalTestTarget(
+                                        "arrays",
+                                        () -> {
+                                            String.format("x");
+                                            new String(new char[3]);
+                                            Arrays.toString(new int[] {1}.clone());
+                                        }));
+        assertNull(report.getIncomplete());
     }
 }

@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 
@@ -18,8 +19,9 @@ public final class CreatedNames extends RandomSchedulingStrategy {
     public final List<String> names = new ArrayList<>();
     public final List<Long> threads = new ArrayList<>();
     public final List<Object> monitors = new ArrayList<>();
-    /** The classes of the objects that a task has written before the strategy was told of them. */
+    /** The classes of the objects that an event names before the strategy was told of them. */
     public final Set<String> unknown = new TreeSet<>();
+    private final Map<Object, Long> creators = new IdentityHashMap<>();
     private final Set<Object> seen = Collections.newSetFromMap(new IdentityHashMap<>());
 
     public CreatedNames(String path) {
@@ -28,6 +30,9 @@ public final class CreatedNames extends RandomSchedulingStrategy {
 
     @Override
     public void created(Long taskId, Object object) {
+        if (!taskId.equals(creators.computeIfAbsent(object, o -> taskId))) {
+            unknown.add("two creators of " + object.getClass().getSimpleName());
+        }
         if (seen.add(object)) {
             names.add(taskId + " " + object.getClass().getSimpleName());
             if (object instanceof JmcThread thread) {
@@ -38,10 +43,12 @@ public final class CreatedNames extends RandomSchedulingStrategy {
 
     @Override
     public void updateEvent(JmcRuntimeEvent event) throws HaltExecutionException {
-        if (event.getType() == JmcRuntimeEvent.Type.WRITE_EVENT) {
-            Object instance = event.getParam("instance");
-            if (instance != null && !seen.contains(instance)) {
-                unknown.add(instance.getClass().getSimpleName());
+        if (event.getParams() != null) {
+            for (String key : List.of("instance", "object")) {
+                Object instance = JmcRuntimeUtils.objectOfMonitor(event.getParam(key));
+                if (instance != null && !seen.contains(instance)) {
+                    unknown.add(event.getType() + " " + instance.getClass().getSimpleName());
+                }
             }
         }
         if (event.getType() == JmcRuntimeEvent.Type.START_EVENT
