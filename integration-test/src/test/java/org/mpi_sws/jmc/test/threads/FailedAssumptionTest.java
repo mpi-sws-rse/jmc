@@ -1,5 +1,6 @@
 package org.mpi_sws.jmc.test.threads;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -10,6 +11,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantLock;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -148,13 +150,15 @@ class FailedAssumptionTest {
                 });
     }
 
-    /** Pins a limit: a field that no initializer sets keeps its value for the next execution, as after any write. */
+    /**
+     * Pins a limit: a field that no initializer sets keeps its value for the next execution, as after any write. With
+     * managed statics it does not, since every execution begins with the first value of the field.
+     */
     @ParameterizedTest
     @ValueSource(strings = {"random", "pct", "fair-pct"})
     void aStaticFieldWithoutAnInitializerKeepsTheValueOfTheCleanUp(String strategy) {
         // The name, since the checks of the other strategies in this JVM leave a value too.
-        Throwable e = assertThrows(
-                Throwable.class,
+        Executable check =
                 () ->
                         allBlocked(
                                 strategy,
@@ -169,7 +173,12 @@ class FailedAssumptionTest {
                                             });
                                     join(start(() -> seen(strategy.equals(Bare.last))));
                                     JmcAssume.assume(false);
-                                }));
+                                });
+        if ("on".equals(System.getProperty("jmc.managedStatics"))) {
+            assertDoesNotThrow(check);
+            return;
+        }
+        Throwable e = assertThrows(Throwable.class, check);
         assertTrue(String.valueOf(e.getMessage()).contains("seen"), String.valueOf(e));
     }
 

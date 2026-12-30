@@ -41,7 +41,8 @@ class CleanUpUsesAClassFirstTest {
 
     private record Use(Runnable write, Runnable read) {}
 
-    private static final Map<String, Use> USES =
+    // Not static: with managed statics a static field of an instrumented class cannot be used outside a check.
+    private final Map<String, Use> uses =
             Map.of(
                     "must", new Use(() -> OfMust.n++, () -> expect(OfMust.box.value)),
                     "mp-random", new Use(() -> OfMpRandom.n++, () -> expect(OfMpRandom.box.value)));
@@ -74,7 +75,7 @@ class CleanUpUsesAClassFirstTest {
     @ParameterizedTest
     @ValueSource(strings = {"must", "mp-random"})
     void ofAProcess(String strategy) throws Exception {
-        Use use = USES.get(strategy);
+        Use use = uses.get(strategy);
         check(
                 strategy,
                 () -> {
