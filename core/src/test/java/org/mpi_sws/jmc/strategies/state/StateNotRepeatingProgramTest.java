@@ -25,7 +25,9 @@ import java.util.concurrent.atomic.AtomicInteger;
 /**
  * mp-state explores by running the program again along the decisions it has recorded. A program whose behaviour
  * depends on something that changes from one execution to the next (a counter outside the check, here) does not
- * repeat itself, and the search cannot be trusted: the check fails and says that the program is not deterministic.
+ * repeat itself, and the search cannot be trusted: the check fails and says that the program is not deterministic,
+ * if the difference lies on a part of a path that is repeated. A difference that no repeated path meets is not seen
+ * (the last but one test).
  */
 class StateNotRepeatingProgramTest {
 
