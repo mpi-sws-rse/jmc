@@ -236,6 +236,12 @@ public class JmcVisitor {
         syncCr.accept(syncScanVisitor, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
 
 
+        // The table that the compiler adds for a switch on an enum stays as it is.
+        if (JmcSwitchTable.is(classFileBuffer)) {
+            ONLY_CALLS.set(true);
+            return classFileBuffer;
+        }
+
         // Phase 2: early opt-outs. Enums and classes with finalizers do not go through the main
         // chain; with managed static initialization they get the calls of staticUseCalls.
         ClassReader enumCr = new ClassReader(classFileBuffer);
