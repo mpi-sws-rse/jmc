@@ -2,6 +2,7 @@ package org.mpi_sws.jmc.agent;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
@@ -20,6 +21,12 @@ class PackageNamesTest {
     }
 
     @Test
+    void spacesDoNotHideTheScalaOption() {
+        assertTrue(new AgentArgs("instrumentingPackages=scala, scalaLibrary = true").isScalaLibrary());
+        assertThrows(IllegalArgumentException.class, () -> new AgentArgs("instrumentingPackages=com.a; scala"));
+    }
+
+    @Test
     void aPathKeepsItsSigns() {
         assertEquals("/a=b/c d", new AgentArgs("debugSavePath=/a=b/c d").getDebugSavePath());
         assertEquals(List.of(), new AgentArgs("excludedPackages=").getExcludedPackages());
@@ -28,7 +35,8 @@ class PackageNamesTest {
     @Test
     void anEmptyNameExcludesNothing() {
         AgentArgs args = new AgentArgs("instrumentingPackages=com.a,excludedPackages=;com.a.x");
-        JmcMatcher matcher = new JmcMatcher(args.getInstrumentingPackages(), args.getExcludedPackages());
+        JmcMatcher matcher =
+                new JmcMatcher(args.getInstrumentingPackages(), args.getExcludedPackages(), args.isScalaLibrary());
         assertTrue(matcher.matches("com.a.B", null));
         assertFalse(matcher.matches("com.a.x.B", null));
     }
